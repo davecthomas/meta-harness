@@ -1,6 +1,6 @@
-# Meta-Harness
+# Muxxy
 
-**Agentic engineering that takes a goal to merged code.**
+**You state a goal. Muxxy plans the work, writes the code, and reviews and fixes it until it can merge.**
 
 [![control plane](https://github.com/davecthomas/meta-harness/actions/workflows/control-plane.yml/badge.svg?branch=main)](https://github.com/davecthomas/meta-harness/actions/workflows/control-plane.yml)
 [![end-to-end](https://github.com/davecthomas/meta-harness/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/davecthomas/meta-harness/actions/workflows/e2e.yml)
@@ -12,16 +12,28 @@
 ![Temporal](https://img.shields.io/badge/workflows-Temporal-000000?logo=temporal&logoColor=white)
 ![Google Cloud](https://img.shields.io/badge/runs%20on-Google%20Cloud-4285F4?logo=googlecloud&logoColor=white)
 
-Meta-Harness is a control plane for coding agents. You state a goal. A planning
-agent reads your repos and turns the goal into dependency-ordered tasks. A router
-sends each task to the model and agent harness that fit its difficulty. Agents
-work in parallel in isolated sandboxes. A second model reviews every pull
-request, and fix runs address its findings before the pull request merges. You
-step in only where a decision needs a person, such as approving a plan.
+Coding agents write code in minutes. The slow part is now the decisions around
+the code: how to split a hard problem, which model to give each piece, whether
+a change is good enough to merge, and what to do when a run stops. With a
+coding agent in a terminal, a person makes every one of those decisions.
 
-Meta-Harness is self-hosting. Problems found while running it become goals in
-its own console, Muxxy, and it writes and merges many of the changes to this
-repository itself.
+Muxxy makes those decisions. For each goal, it:
+
+- **Breaks the problem down.** A planning agent reads your repos and turns the
+  goal into small tasks in dependency order, each sized for one pull request.
+- **Pairs each task with the right model.** A router picks the model and agent
+  harness that fit the task's difficulty, and switches to a stronger one when
+  a run fails.
+- **Runs the work in parallel.** Each task runs in its own isolated sandbox.
+- **Reviews and fixes its own work.** A second model reviews every pull
+  request, and fix runs correct the findings that would make main worse.
+- **Acts when a task stops.** The Task Manager takes the next step itself: it
+  resolves the conflict, reruns the check or tries a stronger model.
+- **Asks only for your decisions.** Approving a plan or raising a budget comes
+  with a button that does it.
+
+Muxxy is built with Muxxy. Problems found while running it become goals in
+its own console.
 
 ---
 
@@ -46,40 +58,32 @@ repository itself.
 
 ## First principles
 
-Most coding agents can write code in minutes, but then the wait begins:
-someone must decide what to build next, review the change, resolve a conflict
-with main and rerun a failed check. Each wait lasts until a person notices it.
+Muxxy follows these rules:
 
-Meta-Harness takes on that decision friction. It breaks a hard problem into
-small tasks, each small enough for one reviewable pull request. It gives each
-task the model and agent harness that fit its difficulty. It reviews and fixes
-the work, merges it when you let the goal merge by itself, and asks you only
-for the decisions that are yours to make. It follows these rules:
-
-1. **The goal is merged work that makes main better.** A stopped task has an
-   owner and a next step.
-2. **A pull request merges when main is better with it than without it.**
-   Quality comes from small changes merged often.
-3. **Finished work is not redone.** A review that passed a commit stands for that commit,
-   and a retry continues from the task's open pull request.
-4. **It takes the clear next step without asking.** That includes resolving a
-   conflict and rerunning a flaky check.
-5. **It does not repeat a failing step without limit.** It sends a task back
-   at most three times, and changes the step where it can.
-6. **It asks you only for a decision or a permission that is yours to give.**
-7. **It shows every decision,** with what it saw and the reason for it.
-8. **You can always decide differently.** The recommended action is one of
-   several you can take.
-9. **Every goal has a budget and every task a spend limit.** A goal stops at
+1. **Every merge makes main better.** A pull request merges when main is
+   better with it than without it. Quality is accretive: it comes from
+   layering pull requests over time, and no single pull request has to be
+   perfect.
+2. **Muxxy owns a stopped task.** It takes the next step without asking, as
+   far as the goal's autonomy setting allows: it resolves a conflict, reruns a
+   flaky check or tries a stronger model. It never repeats a failing step
+   without limit: it reruns a task at most three times, then asks you.
+3. **Finished work is not redone.** A commit that passed review is not
+   reviewed again, and a retry continues from the task's open pull request.
+4. **The decisions that are yours stay yours.** Muxxy asks you only for a
+   decision or a permission that is yours to give, and shows you only what
+   helps you make it. Each decision Muxxy made is listed with the facts it
+   used and its reason. You can always decide differently: the recommended
+   action is one of several you can take.
+5. **Every goal has a budget and every task a spend limit.** A goal stops at
    its budget plus an overage, 10% unless you change it. The Task Manager may
    raise one task's limit once, to at most twice its size, when the goal's
-   budget has room. Past that it asks you.
-10. **It shows you only what helps you decide.**
-11. **It works with each repo's own checks and deploy.** It reads what they
-    already say before it runs anything itself. A change is done when the
-    repo's own deploy says it is live.
+   budget can cover it. Past that it asks you.
+6. **Muxxy works with each repo's own checks and deploy.** It reads their
+   results before it runs anything itself. A change is done when the repo's
+   own deploy reports it live.
 
-Two parts of Meta-Harness apply these rules. The **Goal Planner** decides what
+Two parts of Muxxy apply these rules. The **Goal Planner** decides what
 work a goal needs. The **Task Manager** gets each task merged, and acts when a
 task stops. When it needs a decision from you, it lists the actions you can
 take, the recommended one first.
@@ -89,58 +93,60 @@ The rules in full are in the design's
 
 ## Key innovations
 
-1. **A second model can review a plan before you approve it.** A wrong plan is
-   expensive, because every task built on it is paid for. A
-   model that checks its own plan tends to miss its own mistakes. So a planning agent
-   drafts the work as sized, dependency-ordered tasks, a second model looks for
-   what the plan gets wrong, and the planner fixes what it finds. Both are paid
-   model runs, inside the planning limits in configuration. You approve one
-   plan, with its open questions and its spend limit beside the button.
+1. **Adversarial plan review: a skeptical second model finds a plan's gaps,
+   and the planner fixes them.** A wrong plan is expensive, because every task
+   built on it is paid for. A model that checks its own plan tends to miss its
+   own mistakes. So a planning agent drafts the work as sized,
+   dependency-ordered tasks, a second model looks for the plan's errors, and
+   the planner fixes what it finds. Both are paid model runs, within the
+   planning spend limits set in configuration. You approve one plan, with its
+   open questions and its spend limit beside the button.
 2. **A review sorts findings by whether they make main worse.** A review that
-   waits for a perfect change can run round after round. So a reviewer on a
+   requires a perfect change can repeat for many rounds. So a reviewer on a
    different model from the author sorts each finding by one test, whether it
-   would make main worse. A finding that would goes to a fix run. Any other becomes a follow-up for a later pull request, and never holds
-   this one.
-3. **A stopped task is a defect with an owner.** A conflict, a flaky check or
-   a spent limit leaves a task sitting until a person notices. So the Task Manager looks at every open task about once a
-   minute and takes the first step that applies, in a fixed order: merge it
-   when the goal allows, clear what blocks the merge, fix the findings, try a
-   stronger model, then ask a person. It tries each step a bounded number of
-   times, and every ask comes with the button that does it.
-4. **Checks and deploys come from the repo itself.** A repo already says
-   whether a change is good, through its CI, its deploy and its security
-   alerts. Running a copy of those pays for them twice. So Meta-Harness reads
-   what a repo's CI says before it runs anything itself. A base branch the
-   repo's checks passed is not checked again, and a failing one gets one task
-   that fixes it. A fix run starts from the failed job's own log. A task ends
-   when the repo's deploy says the change is live, and a repo's security
-   alerts become issues.
-5. **Its measure is dollar-hours per successful task.** A price per token does
-   not say what a finished change cost in money and time. So Meta-Harness multiplies every
-   attempt's dollars by its hours, failures included, and divides by how far
-   the tasks succeeded. A router sends each task to the model and harness that
-   fit its difficulty, by tiers that are configuration you edit. The
-   Performance page ranks the result against measured harness and model pairs
-   on that one figure.
+   would make main worse. A finding that would make main worse goes to a fix
+   run. Any other becomes a follow-up for a later pull request, and never
+   blocks this one.
+3. **Muxxy fixes stopped tasks without you.** Without it, a task stopped by a
+   conflict, a flaky check or a spent limit waits for a person to fix it.
+   Muxxy's Task Manager checks every open task about once a minute and takes
+   the first step that applies, in a fixed order: merge it when the goal
+   allows, remove what blocks the merge, fix the findings, try a stronger
+   model. It tries each step a bounded number of times. It asks a person only
+   after those steps fail, and every ask comes with the button that does it.
+4. **Checks and deploys come from the repo itself.** A repo's CI, deploy and
+   security alerts already report whether a change is good. Running a second
+   copy pays for the same checks twice. So Muxxy reads the repo's CI results before it runs
+   anything itself. A base branch that passed the repo's checks is not checked
+   again, and a failing one gets one task that fixes it. A fix run starts from
+   the failed job's own log. A task ends when the repo's deploy reports the
+   change live, and a repo's security alerts become issues.
+5. **Muxxy measures dollar-hours per successful task.** A price per token does
+   not show what a finished change cost in money and time. So Muxxy multiplies
+   every attempt's dollars by its hours, failures included, and divides by the
+   number of tasks that succeeded. A router sends each task to the model and
+   harness that fit its difficulty, using tiers you edit in configuration. The
+   Performance page ranks that figure against measured harness and model
+   pairs.
 
 ## What makes it different
 
 A coding agent in a terminal still needs a developer at the keyboard: to break
 the work down, choose the model, prompt, watch, review the diff, and fix what it
-missed. Meta-Harness does each of those steps itself.
+missed. Muxxy does each of those steps itself.
 
 ### Agentic planning
 
-- **A goal becomes a plan.** Write the goal in a sentence or point it at a tracker
+- **A goal becomes a plan.** Write the goal in a sentence or name a tracker
   label. A planning agent runs in a sandbox on your repos and drafts the work as
   issues in dependency order. Each issue names the paths it changes.
   It also states the outcome a reviewer checks and the commands that prove it done.
 - **The planner sizes every issue first.** One too large for a single pull request is split
   into parts that run in its place, and the original closes when they finish.
-- **The planner checks its own plan.** It lists the gaps that need your call, and
+- **The planner checks its own plan.** It lists the gaps that need your decision, and
   drafts a revised plan for the gaps it can settle itself, for you to accept in one
   click.
-- **Replan a goal under way.** Plans can change without stopping the tasks
+- **Replan a running goal.** Plans can change without stopping the tasks
   already running.
 
 ### Model routing
@@ -152,11 +158,11 @@ missed. Meta-Harness does each of those steps itself.
 - **Each tier is an ordered list of candidates.** A candidate is a harness profile
   and a model, run at the tier's thinking level. For example, `standard` runs the
   lean pi profile on Claude Sonnet or GPT-5.6, and `complex` runs the careful
-  profile on Claude Opus or GPT-6. A candidate that fails hands the task to the
-  next, and a tier that runs out moves the task up a tier.
+  profile on Claude Opus or GPT-6. A candidate that fails passes the task to the
+  next. When every candidate in a tier fails, the task moves up a tier.
 - **The reviewer is never the author.** Review runs on a different model from the
   one that wrote the change.
-- **Attempts can run side by side.** Run a task on several candidates at once and
+- **Attempts can run in parallel.** Run a task on several candidates at once and
   pick the best result.
 - **Cost per finished task.** Failed runs count toward it. You can compare models
   and profiles on what a merged change costs, and change the tiers to match.
@@ -166,7 +172,7 @@ missed. Meta-Harness does each of those steps itself.
 ### Trust and limits
 
 - **Review until clean.** Findings that would make main worse go to fix runs until
-  the review comes back clean. Other findings go on the pull request as follow-ups. Checks must
+  a review finds none. Other findings go on the pull request as follow-ups. Checks must
   pass again on the merge commit before a task closes.
 - **Hard spend limits.** A goal stops at its budget plus its overage, and a task at its spend limit.
   A kill switch stops everything at once.
@@ -177,19 +183,19 @@ missed. Meta-Harness does each of those steps itself.
 ### What it asks of you
 
 The planner reports in a few plain sentences, in the tone and detail you set. Each
-thing it needs from you comes with the button that does it, such as approving
+request comes with the button that does it, such as approving
 the plan or raising the budget.
 
 ## Features
 
 - **Trackers:** issues come from GitHub Issues or Jira, and the planner writes progress and
   pull request links back to them.
-- **Parallel work:** tasks that touch the same files take turns, and a task waits for the issues it
+- **Parallel work:** tasks that touch the same files run one at a time, and a task waits for the issues it
   depends on.
-- **The Task Manager:** checks every open task each minute and moves the ones
-  no one else is moving.
+- **The Task Manager:** checks every open task about once a minute and acts on the
+  ones that have stopped.
 - **Merging:** goals that allow it merge on a clean review, and the rest wait for your approval.
-- **Costs:** model and cloud costs roll up by goal, task, repo, model and outcome.
+- **Costs:** model and cloud costs are totaled by goal, task, repo, model and outcome.
 - **Operator console:** live goal boards, task timelines, a streaming terminal, diffs with line comments,
   checks, reviews, versioned configuration with rollback, a command palette and keyboard shortcuts.
 
@@ -212,11 +218,11 @@ flowchart LR
 ```
 
 Every step is an event in the event service. The console shows each task's
-path through these steps as it happens, with the time and money each one took.
+steps as they happen, with the time and money each one took.
 
 ## Architecture
 
-The components, and which calls which. An arrow reads "calls" or "writes to".
+The components and the calls between them. An arrow means "calls" or "writes to".
 
 ```mermaid
 flowchart TB
@@ -274,8 +280,8 @@ flowchart TB
 ```
 
 Only the run service writes to a code host, and nothing in a sandbox holds a
-credential for one. A sandbox reaches the HTTP Gateway through the egress
-proxy and nothing else.
+credential for one. A sandbox can connect only to the HTTP Gateway, through
+the egress proxy.
 
 | Component | Role | Code |
 |---|---|---|
@@ -295,7 +301,7 @@ provider keys. It also pins each run's model and enforces each run's spend limit
 
 ## Domain model
 
-The records Meta-Harness keeps:
+The records Muxxy keeps:
 
 ```mermaid
 classDiagram
@@ -382,8 +388,8 @@ classDiagram
     Goal ..> Event
 ```
 
-A goal's plan becomes issues when you approve it. Each issue becomes a task,
-runs try a task, and a run that finishes opens a pull request. Each of its
+A goal's plan becomes issues when you approve it. Each issue becomes a task.
+Runs attempt the task, and a finished run opens a pull request. Each of its
 reviews' findings starts a fix run or goes to a later pull request. The console,
 the costs and the Task Manager read the event each step records.
 
@@ -421,7 +427,7 @@ whole tasks against a fake gateway at no cost (`make e2e` there).
 ## Configuration
 
 Settings that change behavior are versioned configuration. An admin edits them on
-the console's **Configuration** page, which checks them when saved. At startup, a bad setting with a safe default falls back to that default and appears in what needs you. Any other bad setting stops its service, with an error that names it. The shipped defaults are in
+the console's **Configuration** page, which checks them when saved. At startup, a bad setting with a safe default falls back to that default and appears in the console's list of what needs you. Any other bad setting stops its service, with an error that names it. The shipped defaults are in
 `config/`:
 
 | File | What it sets |
@@ -470,7 +476,7 @@ CI runs on every pull request:
 - **zero-cost end-to-end check**: builds the images and runs whole tasks through the RunTask workflow, the
   sandbox and the egress proxy, against a fake gateway.
 - **sandbox runs this repo's checks**: this repo's own checks run inside the sandbox image, as an agent
-  meets them.
+  runs them.
 
 A pull request that touches only the console's source or the docs skips the last two, since a change
 there can't affect them.
@@ -497,7 +503,7 @@ repository. [`deploy/README.md`](deploy/README.md) covers setting up a new proje
   task's repo. Pushing, pull requests, reviews and merges go through the run service, so a prompt
   injection inside a run cannot reach GitHub.
 - **Sandboxes hold no secrets.** Model calls go through the gateway on a per-run grant. Provider keys stay
-  in the gateway, and outbound traffic passes an egress proxy.
+  in the gateway, and outbound traffic passes through an egress proxy.
 - **Every decision is an audit record**, whoever made it.
 - **Sign-in** is Google identity, checked against an operator list, with admin and operator roles.
 - **Every goal has a budget and every task a spend limit.**
@@ -507,15 +513,15 @@ Report a vulnerability privately through
 
 ## Versioning and releases
 
-Pull requests never set a version. The deploy works out each commit's version from `main`'s history:
+Pull requests never set a version. The deploy computes each commit's version from `main`'s history:
 a base in [`VERSION`](VERSION), with a minor bump for each feature and a patch bump for each fix since
-([`versioning.py`](src/meta_harness/versioning.py)). A pull request says its kind in its title
+([`versioning.py`](src/meta_harness/versioning.py)). A pull request's title names its kind
 (`feat/…`, `fix/…`, or `chore`, `docs`, `test`, `ci`). Each successful deploy publishes a
 [release](https://github.com/davecthomas/meta-harness/releases) of the version it put into production.
 
 ## Contributing
 
-Work arrives as goals and issues, and Meta-Harness does much of it itself. People and agents follow
+Work arrives as goals and issues, and Muxxy does much of it itself. People and agents follow
 the same rules, in [`AGENTS.md`](AGENTS.md):
 
 - Branch and open a pull request. Keep to the paths the issue names.
@@ -525,5 +531,5 @@ the same rules, in [`AGENTS.md`](AGENTS.md):
 
 ## License
 
-Meta-Harness is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Dave Thomas; see
+Muxxy is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Dave Thomas; see
 [`NOTICE`](NOTICE).

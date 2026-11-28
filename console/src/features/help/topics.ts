@@ -19,7 +19,7 @@ export const TOPICS: Topic[] = [
     slug: "why",
     title: "Why",
     blocks: [
-      { kind: "text", text: "Most code changes spend much of their time waiting. A pull request conflicts with main and sits. A check fails for a reason unrelated to the change. A review asks for one more fix, then another. Each stop waits until a person notices it." },
+      { kind: "text", text: "Most code changes spend much of their time waiting. A pull request conflicts with main and sits. A check fails for a reason unrelated to the change. A review asks for one more fix, then another. Each stop waits for a person to deal with it." },
       { kind: "text", text: "Muxxy handles many of those stops itself. You say what you want done, and it writes the code, reviews it and fixes what the review finds. It merges the result when you let the goal merge by itself. It comes to you when a decision is yours to make." },
     ],
   },
