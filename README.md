@@ -1,6 +1,6 @@
 # Muxxy
 
-**Agentic engineering that takes a goal to merged code.**
+**You state a goal. Muxxy plans the work, writes the code, and reviews and fixes it until it can merge.**
 
 [![control plane](https://github.com/davecthomas/meta-harness/actions/workflows/control-plane.yml/badge.svg?branch=main)](https://github.com/davecthomas/meta-harness/actions/workflows/control-plane.yml)
 [![end-to-end](https://github.com/davecthomas/meta-harness/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/davecthomas/meta-harness/actions/workflows/e2e.yml)
@@ -17,7 +17,7 @@ the code: how to split a hard problem, which model to give each piece, whether
 a change is good enough to merge, and what to do when a run stalls. With a
 coding agent in a terminal, a person makes every one of those decisions.
 
-Muxxy makes those decisions. Give it a goal, and it:
+Muxxy makes those decisions. For each goal, it:
 
 - **Breaks the problem down.** A planning agent reads your repos and turns the
   goal into small tasks in dependency order, each sized for one pull request.
