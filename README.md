@@ -49,7 +49,12 @@ repository itself.
 Most coding agents can write code in minutes, but then the wait begins:
 someone must decide what to build next, review the change, resolve a conflict
 with main and rerun a failed check. Each wait lasts until a person notices it.
-Meta-Harness exists to remove those waits. It follows these rules:
+
+Meta-Harness takes on that decision friction. It breaks a hard problem into
+small tasks, each small enough for one reviewable pull request. It gives each
+task the model and agent harness that fit its difficulty. It reviews and fixes
+the work, merges it when you let the goal merge by itself, and asks you only
+for the decisions that are yours to make. It follows these rules:
 
 1. **The goal is merged work that makes main better.** A stopped task has an
    owner and a next step.
