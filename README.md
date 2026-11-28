@@ -60,8 +60,9 @@ its own console.
 
 Muxxy follows these rules:
 
-1. **The goal is merged work that makes main better.** A stopped task has an
-   owner and a next step.
+1. **The goal is merged work that makes main better.** When a task stops,
+   Muxxy owns the next step as far as the goal's autonomy setting allows, and
+   asks you only for the rest.
 2. **A pull request merges when main is better with it than without it.**
    Quality comes from small changes merged often.
 3. **Finished work is not redone.** A commit that passed review is not
