@@ -223,7 +223,7 @@ test("a report the goals have moved past is not shown as how things stand, and i
   let stale = true;
   const report = { headline: "Review button goal plan is ready for your approval.", moving: [], not_moving: [], needs_you: [], spend: "", finished: "", written_at: "2026-11-26T12:00:00Z" };
   vi.stubGlobal("fetch", (url: string) => {
-    if (String(url).includes("/v1/overview/report")) return Promise.resolve(new Response(JSON.stringify({ report: stale ? report : { ...report, headline: "Two tasks are running." }, written: !stale, stale, note: stale ? "The next one comes soon." : null }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (String(url).includes("/v1/overview/report")) return Promise.resolve(new Response(JSON.stringify({ report: stale ? report : { ...report, headline: "Two tasks are running." }, written: !stale, stale, coming: stale, note: stale ? "The next one comes soon." : null }), { status: 200, headers: { "Content-Type": "application/json" } }));
     return Promise.resolve(new Response(JSON.stringify({ needs: [] }), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><WorkReport /></MemoryRouter></MantineProvider>);

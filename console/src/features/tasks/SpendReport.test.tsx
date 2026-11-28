@@ -69,7 +69,7 @@ test("the writing pass's cost is named beside the runs', with the total the Cost
 
 test("a task with no finished run says nothing is spent", async () => {
   show({ ...SPEND, runs: [], totals: { ...SPEND.totals, usd: "0", runs: 0 } });
-  expect(await screen.findByText("No run has finished yet, so nothing is spent.")).toBeTruthy();
+  expect(await screen.findByText("No run has finished yet. A run under way shows its cost at the top of the page.")).toBeTruthy();
 });
 
 test("token counts are shortened, and the cached share is a whole percent", () => {

@@ -694,11 +694,23 @@ class Overview:
         return self.spent.get(_today(), Decimal(0))
 
     def view(
-        self, written: bool = False, note: str | None = None, error: str | None = None, stale: bool = False
+        self,
+        written: bool = False,
+        note: str | None = None,
+        error: str | None = None,
+        stale: bool = False,
+        coming: bool = False,
     ) -> dict[str, Any]:
         """stale: the goals have moved since the report was written and no new one could be written yet. Its
         words are then about how things were, and a page must not show them as how things stand."""
-        return {"report": self.latest, "written": written, "note": note, "error": error, "stale": stale}
+        return {
+            "report": self.latest,
+            "written": written,
+            "note": note,
+            "error": error,
+            "stale": stale,
+            "coming": coming,
+        }
 
     def _needs(self, goal_id: str, most: int = actions.MAX_FOR_GOAL) -> tuple[dict, list[dict]]:
         """The goal, and what its records say it needs now: the one list every page reads (needs.py)."""
@@ -797,7 +809,9 @@ class Overview:
         written_at = _when(before.get("written_at")) if before else None
         if written_at and (datetime.now(UTC) - written_at).total_seconds() < float(config["min_seconds"]):
             return self.view(
-                note=f"This report was written at {before['written_at']}. The next one comes soon.", stale=True
+                note=f"This report was written at {before['written_at']}. The next one comes soon.",
+                stale=True,
+                coming=True,
             )
         limit = Decimal(str(config["max_usd"]))
         if self.spent_today() >= limit:

@@ -58,9 +58,9 @@ test("the budget policy is a switch: stop at budgets, or track spend only", asyn
       <Staged />
     </MantineProvider>,
   );
-  expect(screen.getByText("A goal's budget and a task's spend limit stop work, as each says.")).toBeTruthy();
+  expect(screen.getByText("A task stops at its spend limit. A goal stops at its budget plus its overage, 10% unless set.")).toBeTruthy();
   fireEvent.click(screen.getByRole("switch", { name: /Budget policy|Stop at budgets/ }));
-  expect(await screen.findByText(/No goal or task is held, refused or ended/)).toBeTruthy();
+  expect(await screen.findByText(/Each task still stops at the most one task may spend/)).toBeTruthy();
   expect(screen.getByText("Track spend only")).toBeTruthy();
 });
 

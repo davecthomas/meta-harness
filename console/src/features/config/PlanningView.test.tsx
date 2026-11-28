@@ -39,7 +39,7 @@ test("the planning tab says who the planner is, which goals are planned and wher
   expect(screen.getByText("pi-plan")).toBeTruthy();
   expect(screen.getByText("claude:claude-opus-5-5")).toBeTruthy();
   expect(screen.getByText("Every goal")).toBeTruthy();
-  expect(screen.getByText(/Nothing starts until you approve the goal's plan/)).toBeTruthy();
+  expect(screen.getByText(/No task starts until you approve the goal's plan/)).toBeTruthy();
   // Left out of the document, the planner is casual and shares little detail.
   expect(screen.getByText("Casual and friendly")).toBeTruthy();
   expect(screen.getByText("Low detail")).toBeTruthy();

@@ -89,7 +89,7 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
             />
             <Text size="sm" c="dimmed">
               {everyGoal
-                ? "Nothing starts until you approve the goal's plan."
+                ? "No task starts until you approve the goal's plan. Planning itself is a paid run."
                 : "A goal made from existing issues runs them without a plan."}
             </Text>
           </Stack>,
@@ -231,7 +231,7 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
               readOnly={s.readOnly}
               onCommit={(v) => s.stage(["max_unasked_usd"], v === null ? undefined : Number(v).toFixed(2))}
             />
-            <Text size="sm" c="dimmed">Covers continuing a stopped plan, resizing tasks and fixing gaps. Resets each time you ask for a planning run.</Text>
+            <Text size="sm" c="dimmed">Covers the planner's own runs: plan reviews, continuing a stopped plan, resizing tasks and fixing gaps. Resets each time you ask for a planning run.</Text>
           </Stack>,
         ],
         [

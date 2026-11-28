@@ -49,7 +49,7 @@ test("an ended goal shows its next steps by itself, each one click from a new go
   expect(within(second).queryByRole("button", { name: "Start a goal from this" })).toBeNull();
   expect(within(second).getByRole("link", { name: "Open the goal started from this" }).getAttribute("href")).toBe("/goals/g-9");
   // What the one click does is said before it is pressed.
-  expect(screen.getByTestId("next-steps-says").textContent).toContain("with a budget of $40.00. It is planned first: nothing runs until you approve its plan.");
+  expect(screen.getByTestId("next-steps-says").textContent).toContain("with a budget of $40.00. It is planned first, a paid run: no task runs until you approve its plan.");
 
   fireEvent.click(within(first).getByRole("button", { name: "Start a goal from this" }));
 

@@ -49,6 +49,8 @@ export interface WorkReportAnswer {
   // The goals have moved since the report was written, and no new one could be written yet: its words are
   // about how things were.
   stale?: boolean;
+  // Whether a new report will be written soon: false when today's limit is spent or the write failed.
+  coming?: boolean;
   note?: string | null;
   error?: string | null;
   // What each goal named in the report needs now, by goal id, read from its records as the report is read:

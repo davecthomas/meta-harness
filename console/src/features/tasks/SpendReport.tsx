@@ -32,7 +32,7 @@ export function SpendReport({ taskId, status }: { taskId: string; status: string
 
   if (error) return <ErrorAlert error={error} />;
   if (!spend) return <Center h={120}><Loader /></Center>;
-  if (!spend.runs.length) return <Empty>No run has finished yet, so nothing is spent.</Empty>;
+  if (!spend.runs.length) return <Empty>No run has finished yet. A run under way shows its cost at the top of the page.</Empty>;
   const total = Number(spend.totals.usd);
   const limit = spend.max_usd ? Number(spend.max_usd) : null;
   const writing = Number(spend.totals.writing_usd ?? 0);

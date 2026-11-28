@@ -234,7 +234,7 @@ export const LOCKED = "Locked: it ships with Muxxy and changes only by a pull re
 // puts the skill's text in a prompt, which is why such a skill is locked. Said on the skill's row, so a skill no
 // profile lists is not taken for one nothing uses.
 export const USED_BY_MUXXY: Record<string, string> = {
-  "no-ai-slop2": "Muxxy's writing pass, on everything it writes for people",
+  "no-ai-slop2": "Muxxy's writing pass, on model-written text it posts",
   "adversarial-plan-review": "The planner, as the instructions of a plan's adversarial review",
 };
 

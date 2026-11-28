@@ -485,8 +485,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Text size="sm">
               {planningFor(shown.planning_asked_at, now)}
               {plan
-                ? `Version ${plan.version} stays below until the new one is ready, which shows here by itself. Nothing starts until you approve a plan.`
-                : "Nothing starts until you approve its plan."}
+                ? `Version ${plan.version} stays below until the new one is ready, which shows here by itself. No task starts until you approve a plan.`
+                : "No task starts until you approve its plan."}
             </Text>
             <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">Watch its run</Anchor>
           </Group>
@@ -726,7 +726,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
       <Modal opened={asking} onClose={() => setAsking(false)} title="Plan the goal again">
         <Stack gap="md">
           <Text size="sm">
-            Running tasks carry on. Nothing new starts until you approve the new plan.
+            Running tasks carry on. No new task starts until you approve the new plan.
           </Text>
           <Textarea label="Note for the planner" placeholder="What changed, or what to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} />
           {error && <Text size="sm" c="red" role="alert">{error}</Text>}

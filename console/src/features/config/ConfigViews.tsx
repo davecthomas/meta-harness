@@ -91,8 +91,8 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             />
             <Text size="sm" c="dimmed">
               {doc.budget_policy !== "track"
-                ? "A goal's budget and a task's spend limit stop work, as each says."
-                : "No goal or task is held, refused or ended for its budget or spend limit. Spend is still recorded and shown against them. A task takes this when it starts; one already running keeps its limit."}
+                ? "A task stops at its spend limit. A goal stops at its budget plus its overage, 10% unless set."
+                : "A goal's budget and a task's own spend limit stop nothing, and spend is still recorded against them. Each task still stops at the most one task may spend. A task takes this when it starts; one already running keeps its limit."}
             </Text>
           </Stack>,
         ],
@@ -273,7 +273,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             display={
               <Text size="sm">
                 {doc.review?.hold_minutes
-                  ? `${doc.review.hold_minutes} minutes: a review that asks for changes waits for an operator to dismiss findings`
+                  ? `${doc.review.hold_minutes} minutes: a review that asks for changes waits up to this long for an operator to dismiss findings, then the fix run starts`
                   : "None: findings go straight to the fix run"}
               </Text>
             }
