@@ -60,28 +60,26 @@ its own console.
 
 Muxxy follows these rules:
 
-1. **The goal is merged work that makes main better.** When a task stops,
-   Muxxy owns the next step as far as the goal's autonomy setting allows, and
-   asks you only for the rest.
-2. **A pull request merges when main is better with it than without it.**
-   Quality is accretive: it comes from layering pull requests over time, and
-   no single pull request has to be perfect.
+1. **Every merge makes main better.** A pull request merges when main is
+   better with it than without it. Quality is accretive: it comes from
+   layering pull requests over time, and no single pull request has to be
+   perfect.
+2. **Muxxy owns a stopped task.** It takes the next step without asking, as
+   far as the goal's autonomy setting allows: it resolves a conflict, reruns a
+   flaky check or tries a stronger model. It never repeats a failing step
+   without limit: it reruns a task at most three times, then asks you.
 3. **Finished work is not redone.** A commit that passed review is not
    reviewed again, and a retry continues from the task's open pull request.
-4. **It takes the clear next step without asking.** That includes resolving a
-   conflict and rerunning a flaky check.
-5. **It does not repeat a failing step without limit.** It reruns a task
-   at most three times, and changes the step where it can.
-6. **The decisions that are yours stay yours.** Muxxy asks you only for a
-   decision or a permission that is yours to give. It shows every decision it
-   made, with the facts it used and its reason. You can always decide
-   differently: the recommended action is one of several you can take.
-7. **Every goal has a budget and every task a spend limit.** A goal stops at
+4. **The decisions that are yours stay yours.** Muxxy asks you only for a
+   decision or a permission that is yours to give, and shows you only what
+   helps you make it. Each decision Muxxy made is listed with the facts it
+   used and its reason. You can always decide differently: the recommended
+   action is one of several you can take.
+5. **Every goal has a budget and every task a spend limit.** A goal stops at
    its budget plus an overage, 10% unless you change it. The Task Manager may
    raise one task's limit once, to at most twice its size, when the goal's
    budget can cover it. Past that it asks you.
-8. **It shows you only what helps you decide.**
-9. **It works with each repo's own checks and deploy.** It reads their
+6. **Muxxy works with each repo's own checks and deploy.** It reads their
    results before it runs anything itself. A change is done when the repo's
    own deploy reports it live.
 
