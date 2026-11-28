@@ -12,16 +12,28 @@
 ![Temporal](https://img.shields.io/badge/workflows-Temporal-000000?logo=temporal&logoColor=white)
 ![Google Cloud](https://img.shields.io/badge/runs%20on-Google%20Cloud-4285F4?logo=googlecloud&logoColor=white)
 
-Meta-Harness is a control plane for coding agents. You state a goal. A planning
-agent reads your repos and turns the goal into dependency-ordered tasks. A router
-sends each task to the model and agent harness that fit its difficulty. Agents
-work in parallel in isolated sandboxes. A second model reviews every pull
-request, and fix runs address its findings before the pull request merges. You
-step in only where a decision needs a person, such as approving a plan.
+Coding agents write code in minutes. The slow part is now the decisions around
+the code: how to split a hard problem, which model to give each piece, whether
+a change is good enough to merge, and what to do when a run stalls. With a
+coding agent in a terminal, a person makes every one of those decisions.
+
+Meta-Harness makes those decisions. Give it a goal, and it:
+
+- **Breaks the problem down.** A planning agent reads your repos and turns the
+  goal into small tasks in dependency order, each sized for one pull request.
+- **Pairs each task with the right model.** A router picks the model and agent
+  harness that fit the task's difficulty, and moves to a stronger one when a
+  run fails.
+- **Runs the work in parallel.** Each task runs in its own isolated sandbox.
+- **Reviews and fixes its own work.** A second model reviews every pull
+  request, and fix runs handle the findings that would make main worse.
+- **Acts when a task stops.** The Task Manager takes the next step itself: it
+  resolves the conflict, reruns the check or tries a stronger model.
+- **Asks only for your decisions.** Approving a plan or raising a budget comes
+  with a button that does it.
 
 Meta-Harness is self-hosting. Problems found while running it become goals in
-its own console, Muxxy, and it writes and merges many of the changes to this
-repository itself.
+its own console, Muxxy.
 
 ---
 
@@ -46,15 +58,7 @@ repository itself.
 
 ## First principles
 
-Most coding agents can write code in minutes, but then the wait begins:
-someone must decide what to build next, review the change, resolve a conflict
-with main and rerun a failed check. Each wait lasts until a person notices it.
-
-Meta-Harness takes on that decision friction. It breaks a hard problem into
-small tasks, each small enough for one reviewable pull request. It gives each
-task the model and agent harness that fit its difficulty. It reviews and fixes
-the work, merges it when you let the goal merge by itself, and asks you only
-for the decisions that are yours to make. It follows these rules:
+Meta-Harness follows these rules:
 
 1. **The goal is merged work that makes main better.** A stopped task has an
    owner and a next step.
@@ -102,7 +106,7 @@ The rules in full are in the design's
    would make main worse. A finding that would goes to a fix run. Any other becomes a follow-up for a later pull request, and never holds
    this one.
 3. **A stopped task is a defect with an owner.** A conflict, a flaky check or
-   a spent limit leaves a task sitting until a person notices. So the Task Manager looks at every open task about once a
+   a spent limit leaves a task sitting until a person deals with it. So the Task Manager looks at every open task about once a
    minute and takes the first step that applies, in a fixed order: merge it
    when the goal allows, clear what blocks the merge, fix the findings, try a
    stronger model, then ask a person. It tries each step a bounded number of
