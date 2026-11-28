@@ -228,7 +228,9 @@ def plan_decision(
         # when there is one. Having the planner fix them is the recommended step, and approving stays open.
         found = (review.get("counts") or {}).get("found") or len(still)
         n = len(still)
-        says = f"The review found {_count(found, 'problem')}, and {n} {'is' if n == 1 else 'are'} still open."
+        says = (
+            f"The review found {_count(found, 'problem')}. {n} serious {'one is' if n == 1 else 'ones are'} still open."
+        )
         first = str(still[0].get("says") or "").strip()
         if n == 1 and first and len(says) + len(first) < 270:
             says += f" {first}"
@@ -451,7 +453,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "approve_plan":
         count = len((plan or {}).get("drafts") or [])
         tasks_said = f", with {count} new task{'s' if count != 1 else ''}" if count else ""
-        return f"The plan is ready{tasks_said}. Nothing runs until you approve it."
+        return f"The plan is ready{tasks_said}. None of its tasks start until you approve it."
     if action == "fix_plan":
         why = _short(next(iter((plan or {}).get("invalid") or []), ""))
         return f"The plan can't be approved yet{': ' + why if why else ''}."

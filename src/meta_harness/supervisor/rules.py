@@ -253,8 +253,8 @@ def _failed(facts: Facts) -> Decision:
         return Decision(
             "planner",
             "failed_too_large",
-            "its run ran out of turns or time on the strongest model. The Goal Planner splits its issue into "
-            "smaller ones, which run in its place",
+            "its run failed on the strongest model. The Goal Planner splits its issue into smaller ones, which run "
+            "in its place",
         )
     if facts.failure == "permanent" and facts.goal in RUNNABLE and facts.stronger_left and not facts.failed_long_ago:
         return Decision(

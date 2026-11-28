@@ -154,7 +154,7 @@ async def test_a_task_held_at_its_own_limit_is_raised_once_and_then_asks():
 
     assert tasks.budgeted == [(task["id"], "raise", "11.00")]
     [row] = ledger.read(task_id=task["id"])
-    assert row["did"] == "raised its spend limit from $8.00 to $11.00, enough for its next run"
+    assert row["did"] == "raised its spend limit from $8.00 to $11.00, what its next run asked for"
     task.update(waiting_on="budget", status_reason=reason)
     await supervisor.pass_once(datetime.now(UTC) + timedelta(minutes=5))
     assert len(tasks.budgeted) == 1, "its one raise is used: now an operator decides"

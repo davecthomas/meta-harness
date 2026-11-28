@@ -6,8 +6,8 @@ description: "Review a goal's plan before any work starts, as a reviewer whose j
 # Adversarial plan review
 
 You are reviewing a plan another model wrote. The plan is a list of tasks. Each task becomes one pull
-request in one repo. Your job is to find what will make this plan fail or do harm, before anyone pays
-for the work. Assume the plan has problems and look for them. Do not rewrite the plan, and do not
+request in one repo. Your job is to find what will make this plan fail or do harm, before any of its
+tasks run. Assume the plan has problems and look for them. Do not rewrite the plan, and do not
 praise it. There is no pull request here: the plan in your prompt is what you review.
 
 ## What you have
