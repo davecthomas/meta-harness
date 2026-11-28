@@ -48,7 +48,7 @@ const dollars = (amount: string | null | undefined): string => {
 // The one thing the plan asks now, in a sentence or two, beside the buttons that answer it: the first is the
 // recommended one. The service decides what it says and offers; this draws it. It stays in view as the page
 // scrolls, so the decision is never more than a glance away.
-export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, onDismissGap, planningUsd, choices }: { decision: PlanAsk; onAct: (action: PlanAsk["buttons"][number]["action"]) => void; busy: boolean; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string) => void; onDismissGap?: (gap: string) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
+export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices }: { decision: PlanAsk; onAct: (action: PlanAsk["buttons"][number]["action"]) => void; busy: boolean; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string) => void; onDismissGap?: (gap: string) => void; onDismissAllGaps?: (gaps: string[]) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
   const working = decision.state === "drafting" || decision.state === "improving";
   const weigh = decision.buttons.length > 0 ? gaps : [];
   const weighFirst = weigh.length > 0 || !!extra;
@@ -85,7 +85,7 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
       ) : (
         <Stack gap="sm">
           {says}
-          {weigh.length > 0 && <OpenQuestions gaps={weigh} busy={busy} onSend={onSend} onDismiss={onDismissGap} planningUsd={planningUsd} choices={choices} />}
+          {weigh.length > 0 && <OpenQuestions gaps={weigh} busy={busy} onSend={onSend} onDismiss={onDismissGap} onDismissAll={onDismissAllGaps} planningUsd={planningUsd} choices={choices} />}
           {extra}
           <Group justify="flex-end">{buttons}</Group>
         </Stack>
@@ -335,7 +335,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
 
 // What only the operator can settle, a few at most in view.
 // With onSend and onDismiss, each item has "Fine as planned" and "Change it", which opens an answer field.
-export function OpenQuestions({ gaps, busy = false, onSend, onDismiss, planningUsd, choices }: { gaps: string[]; busy?: boolean; onSend?: (gap: string, answer: string) => void; onDismiss?: (gap: string) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
+export function OpenQuestions({ gaps, busy = false, onSend, onDismiss, onDismissAll, planningUsd, choices }: { gaps: string[]; busy?: boolean; onSend?: (gap: string, answer: string) => void; onDismiss?: (gap: string) => void; onDismissAll?: (gaps: string[]) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
   const [all, setAll] = useState(false);
   if (!gaps.length) return null;
   const shown = all ? gaps : gaps.slice(0, SHOWN_BEFORE_COUNTING);
@@ -353,6 +353,11 @@ export function OpenQuestions({ gaps, busy = false, onSend, onDismiss, planningU
         ))}
       </List>
       {gaps.length > shown.length && <Anchor component="button" size="sm" mt={4} onClick={() => setAll(true)}>Show the other {gaps.length - shown.length}</Anchor>}
+      {onDismissAll && gaps.length > 1 && (
+        <Group justify="flex-end" mt={6}>
+          <Button size="xs" color="teal" variant="light" disabled={busy} onClick={() => onDismissAll(gaps)}>All fine as planned</Button>
+        </Group>
+      )}
     </Alert>
   );
 }
@@ -507,6 +512,25 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     }
   };
 
+  // One press for every open one: a plan with seven of them asked for seven presses.
+  const dismissEvery = async (each: (() => Promise<unknown>)[], again: string) => {
+    setBusy(true);
+    setError(null);
+    let done = 0;
+    try {
+      for (const one of each) {
+        await one();
+        done += 1;
+      }
+    } catch (err) {
+      setError(`${err instanceof Error ? err.message : String(err)}. ${done} of ${each.length} were settled. Press ${again} again for the rest.`);
+    } finally {
+      window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
+      void reloadNeeds();
+      setBusy(false);
+    }
+  };
+
   const reviewAgainNow = async () => {
     setBusy(true);
     setError(null);
@@ -586,6 +610,13 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   ) : null;
   const findingsHere = aboutFindings ? (
     <Stack gap="xs" data-testid="decision-findings">
+      {openFindings.length > 1 && (
+        <Group justify="flex-end">
+          <Button size="xs" variant="default" disabled={busy} onClick={() => void dismissEvery(openFindings.map((f) => () => api.dismissPlanFinding(goalId, f.id)), "None is a problem")}>
+            None is a problem
+          </Button>
+        </Group>
+      )}
       {openFindings.map((f) => (
         <FindingCard
           key={f.id}
@@ -600,7 +631,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   return (
     <Stack gap="xs" mb="md" data-testid="plan-body">
       <ErrorAlert error={error} />
-      {decision && <DecisionBar decision={decision} onAct={(action) => void act(action)} busy={busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
+      {decision && <DecisionBar decision={decision} onAct={(action) => void act(action)} busy={busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => () => api.dismissPlanGap(goalId, version, g)), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
       {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(dollars(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.

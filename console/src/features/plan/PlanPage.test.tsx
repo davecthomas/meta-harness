@@ -325,6 +325,13 @@ test("each open question is settled with one press, with no typing, and the othe
   await waitFor(() => expect(screen.getByTestId("needs").textContent).toBe("approve_plan"));
 });
 
+test("All fine as planned settles every open question in one press", async () => {
+  const posts = await openPlan(QUESTIONS);
+  fireEvent.click(screen.getByRole("button", { name: "All fine as planned" }));
+  await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ version: 3, gap: QUESTIONS[0] }, { version: 3, gap: QUESTIONS[1] }]));
+  await waitFor(() => expect(screen.queryByTestId("plan-questions")).toBeNull());
+});
+
 test("the list goes once the last question is settled", async () => {
   await openPlan([QUESTIONS[0]]);
   fireEvent.click(screen.getByRole("button", { name: "Fine as planned" }));
