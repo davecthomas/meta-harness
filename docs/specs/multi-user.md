@@ -196,7 +196,8 @@ whether the group's maximum is too low.
 
 1. The library and the gateway add per-user keys, unused by Muxxy.
 2. Muxxy moves to those versions with no profile in use. The zero-cost end-to-end check and a real task in
-   production must pass before anything else changes.
+   production must pass before anything else changes. Done in PR #754: the deploy's smoke task ran on the new
+   gateway, and the Overview answered a question through it.
 3. Owners: the columns, giving existing work an owner, `may_see` on every route.
 4. Model keys: Settings, Secret Manager, the model list, grants that name a profile.
 5. The sysadmin console.
