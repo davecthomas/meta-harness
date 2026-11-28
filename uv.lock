@@ -4,8 +4,8 @@ requires-python = "==3.12.*"
 
 [[package]]
 name = "ai-api-unified"
-version = "3.31.0"
-source = { git = "https://github.com/davecthomas/ai-api-unified?rev=06bdc45970eb9055a622df1a2c7e48174f267ffa#06bdc45970eb9055a622df1a2c7e48174f267ffa" }
+version = "3.32.0"
+source = { git = "https://github.com/davecthomas/ai-api-unified?rev=a761a7c3e28910cc1c157ec364c83244ff5622f3#a761a7c3e28910cc1c157ec364c83244ff5622f3" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
@@ -396,7 +396,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ai-api-unified", extras = ["openai"], git = "https://github.com/davecthomas/ai-api-unified?rev=06bdc45970eb9055a622df1a2c7e48174f267ffa" },
+    { name = "ai-api-unified", extras = ["openai"], git = "https://github.com/davecthomas/ai-api-unified?rev=a761a7c3e28910cc1c157ec364c83244ff5622f3" },
     { name = "click", specifier = "==8.1.8" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "httpx", specifier = "==0.28.1" },
