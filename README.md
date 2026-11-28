@@ -47,15 +47,15 @@ repository itself.
 ## Five key innovations
 
 1. **A second model reviews each plan before you pay for it.** A planning agent reads your
-   repos and drafts the work as sized, dependency-ordered tasks. A second
-   model looks for what the plan gets wrong, and the planner fixes what
-   it finds. You approve one plan, with its open questions and its spend
+   repos and drafts the work as sized, dependency-ordered tasks; the second
+   model looks for what the plan gets wrong, and the planner fixes what it
+   finds. You approve one plan, with its open questions and its spend
    limit beside the button.
 2. **A pull request merges when main is better with it than without it.** A
    reviewer on a different model from the author sorts each finding: one that
-   fails that test goes to a fix run, and the planner files any other as a
-   follow-up for a later pull request. Work reaches main in small layers, and a
-   finding that is only a preference never holds a pull request.
+   would make main worse goes to a fix run, and the planner files any other as
+   a follow-up for a later pull request. Work reaches main in small pull
+   requests, and a finding that is only a preference never holds one.
 3. **A stopped task is a defect with an owner.** The Task Manager looks at
    every open task each minute and takes the first step that applies, in a
    fixed order: merge it, clear what blocks the merge, fix the findings, try a
@@ -71,7 +71,7 @@ repository itself.
 5. **Its measure is dollar-hours per successful task.** Every attempt's
    dollars times its hours, failures included, over how far the tasks
    succeeded. A router sends each task to the model and harness that fit its
-   difficulty, tiers are configuration you edit, and the Performance page
+   difficulty, by tiers that are configuration you edit. The Performance page
    ranks the result against measured harness and model pairs on that one
    figure.
 
@@ -157,7 +157,7 @@ missed. Meta-Harness does each of those steps itself.
 - **Review until clean.** Findings that would make main worse go to fix runs until
   the review comes back clean. Other findings go on the pull request as follow-ups. Checks must
   pass again on the merge commit before a task closes.
-- **Hard spend limits.** Spend stops at a cap you set, and the work stops with it.
+- **Hard spend limits.** Spend never passes a cap you set: the work stops when it reaches one.
   A kill switch stops everything at once.
 - **Isolation.** Each run is a sandbox with no code-host credentials. Only the
   control plane can push or merge.
@@ -373,8 +373,8 @@ classDiagram
 
 A goal's plan becomes issues when you approve it. Each issue becomes a task,
 runs try a task, and a run that finishes opens a pull request. Each of its
-reviews' findings starts a fix run or goes to a later pull request. Every step is
-an event, which is what the console, the costs and the Task Manager read.
+reviews' findings starts a fix run or goes to a later pull request. The console,
+the costs and the Task Manager read the event each step records.
 
 ## Quick start
 
