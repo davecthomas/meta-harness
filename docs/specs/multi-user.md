@@ -1,0 +1,201 @@
+# Muxxy for many users
+
+## Why
+
+Today Muxxy serves one team that shares everything. Every signed-in user sees every goal, can act on any
+task, and spends from one set of model provider keys. That stops working when people who are not one team
+use the same deployment: each needs their own work kept private, and each should pay for their own AI calls.
+
+## Today
+
+- **Sign-in is per user.** A user signs in with Google and must be on the invited-user list
+  (`planner.console_user`), with the role `admin` or `user`.
+- **Work has a creator and no owner check.** A goal records `created_by`, and no read or action checks it.
+  `GET /v1/goals`, a goal's page, its plan, the task list, the events, what needs the operator, the Overview,
+  narratives and Performance return every user's work. Any user can pause, cancel, retry or merge any other
+  user's goal or task.
+- **GitHub access is per user.** A user connects their own GitHub account, and a goal works in a repo that
+  user can push to.
+- **Costs are recorded per user.** `daily_cost.operator` holds the goal's creator.
+- **Model keys are shared.** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GOOGLE_GEMINI_API_KEY` are in Secret
+  Manager, written into the gateway's environment at boot. Every run uses them.
+- **Capacity is one VM.** One e2-standard-16 (16 vCPU, 64 GB) runs the services, Postgres, Temporal and at
+  most 8 sandboxes (`MH_MAX_SANDBOXES`). There is a limit per goal and none per user, so one user can hold
+  all 8.
+
+## Goals
+
+1. A user sees and acts on only their own work.
+2. Each user's own provider keys pay for every AI call made for their work.
+3. One person, the sysadmin, has a separate console for user statistics and for the settings no other user
+   may change.
+4. No user can take all of the deployment's capacity, and capacity grows when tasks are waiting.
+5. Every record that exists before this change keeps its history and gets an owner.
+
+Sharing work between users is not part of this change. The owner check in the next section lets
+sharing be added later without changing any route.
+
+## Owners
+
+Every goal has one owner: the user who created it. Everything made for a goal has the goal's owner: its
+plans, tasks, runs, events, costs, narratives and reports.
+
+One function answers whether a user may see a goal:
+
+```python
+def may_see(user: str, goal: dict) -> bool:
+    """Whether this user may read or act on this goal. Today: only its owner."""
+    return goal["owner"] == user
+```
+
+Every route that reads or changes a goal, or anything made for one, calls it. A request for a goal the user may
+not see gets 404, the same as a goal that does not exist. Lists return only what `may_see` allows.
+
+- `planner.goal` gets an `owner` column. `tasks.task` and `events.event` get one too, copied from the goal,
+  so a service filters a list with an index and joins nothing across services.
+- The edge already sends the signed-in user to each service as `X-MH-Actor`. Each service filters by it.
+- Each owner has their own list of what needs them, and their own Overview, report, narratives and
+  Performance.
+- Each owner has their own daily spend limits for narratives, Overview answers and reports.
+- A user's Performance and cost pages show the AI costs of their own work: what each goal, task and model
+  cost them.
+- The sysadmin sees statistics about every user's work and none of its content.
+
+Sharing later adds a table of grants and one more clause in `may_see`. No caller changes.
+
+## Existing work
+
+Every record that exists when this change is deployed gets an owner in one migration, so no history is lost.
+
+- Every existing goal goes to the sysadmin's account, whatever address created it. The sysadmin's work
+  from before this change then appears under the account they sign in with.
+- Before the migration runs, the sysadmin may map a creator's address to another account. That keeps a
+  second person's goals with that person.
+- A task, event, cost row, narrative or report takes the owner of its goal. One with no goal goes to the
+  sysadmin's account.
+- The migration only adds columns and fills them. It removes nothing, and running it again changes nothing.
+- A test counts goals, tasks and events before and after, and fails if a count changes or any row has no
+  owner.
+
+## Model keys
+
+A user has up to three keys, one for each provider: Anthropic, OpenAI and Google.
+
+1. The user pastes their keys into Settings.
+2. Muxxy writes each key to Secret Manager and keeps only its ID. Muxxy builds the ID from the user's ID and
+   the provider, for example `u-7f3a91/anthropic`, so no two users share one. The key is never written to
+   Postgres, a log or an event.
+3. Muxxy builds the user's model list: the routing tiers and fallback chains from the deployment's
+   configuration, without any model from a provider the user gave no key for. It names key IDs and holds no
+   key.
+4. Muxxy registers the list with the gateway under the user's ID. The gateway returns the list's hash. Muxxy
+   keeps the list and its hash, and registers again only when the list changes.
+5. For each run, Muxxy asks the gateway for a run grant, as it does today. The grant also records the
+   owner's list ID and hash.
+6. The run sends only its grant key. The gateway takes the model, the list and the key ID from the grant,
+   reads the key from Secret Manager and calls the provider.
+
+The planner's own calls for a goal (titles, sizing, updates, narratives, the Overview's answers) name the
+owner's list in the same way, so the owner's keys pay for them.
+
+A user with no key for any provider cannot start a goal: New goal sends them to Settings. A key the provider
+rejects stops the task with the provider's reason and a button that opens Settings.
+
+## The gateway and the library
+
+The gateway is `ai-api-unified-http`. The library inside it, `ai-api-unified`, makes each model call. Both
+read one key for each provider from the process environment today, and neither accepts a key for one caller.
+Both need a change, each made in its own repository.
+
+The change must not break today's use. Every new argument, field and route is optional. With none of them
+used, the gateway reads its keys from the environment as it does now.
+
+**Library**
+
+- Each engine takes an optional key. Without one it reads the environment setting.
+- The factory takes an optional models document for one call, an optional key for each provider, and a
+  credential ID that is not secret.
+- A provider entry in a models document may name a key ID. The library passes it on and never reads the key.
+- The credential ID is part of the model-check memo, the cooldown record and the response cache key. One
+  user's rate limit, rejected key or cached answer then never reaches another user.
+
+**Gateway**
+
+- `PUT /v1/model-profiles/{profile_id}` registers a user's models document. Only the issuer's API key may
+  call it. The gateway checks that each key ID resolves, stores the document under the issuer's name and
+  returns its hash.
+- `POST /v1/run-grants` takes an optional `profile_id`. The grant records the profile and its hash, so a
+  profile edited later does not change a run that has started.
+- The gateway reads a key from Secret Manager by the issuer's name and the key ID. One issuer cannot name
+  another issuer's keys.
+- When a grant names a profile, a missing key fails the call. The gateway never uses the deployment's key in
+  its place.
+- A grant still pins one model, and the profile supplies the fallback chain.
+- When a user's key is rejected or missing, the gateway answers 4xx with the key ID.
+- Cost events carry the profile ID and the key ID, never the key.
+
+## The sysadmin console
+
+The sysadmin console is at `/sysadmin`, in the same app. It opens only for an account named in the setting
+`MH_SYSADMINS`, checked after Google sign-in at the edge and again at each service. An email address is not
+a secret, so the setting is plain configuration, set in the platform Terraform stack. Google sign-in proves
+who the person is.
+
+It holds:
+
+- **User statistics:** for each user, their last sign-in, goals, tasks, spend, sandbox time and which
+  providers they have a key for.
+- **Users:** invite a user and remove one.
+- **Costs of the deployment:** the cloud costs, and the AI costs of all users together and for each user.
+  No other user sees these.
+- **Settings no other user may change:** models, harness profiles, routing tiers, task policy, the kill
+  switch, logs and deploys.
+
+Today's Admin menu and Configuration page move there. The `MH_SYSADMINS` setting replaces the `admin`
+role. A user who is not a sysadmin changes only their own goals, keys, trackers and GitHub connection.
+
+Each user sets up their own trackers, as they set up their own GitHub connection.
+
+Sign-up stays by invitation.
+
+## Capacity
+
+One VM with 8 sandboxes serves a few users running at once. Many users need more.
+
+**Fair share.** The scheduler admits tasks by user in turn. When more tasks wait than there are free
+sandboxes, each user with waiting tasks gets the next free one in rotation, so a user who starts 20 tasks
+does not delay a user who starts one. A goal's own limit still applies.
+
+**Growth.** Sandboxes move from the control plane's VM to a managed group of worker VMs. The group grows
+while tasks wait for a sandbox and shrinks to none when no task runs. Growth follows waiting tasks. A
+signed-in user who runs nothing uses nothing. Postgres moves to Cloud SQL, and Temporal from its development
+server to a deployment with a database, since both hold every user's state and the VM's disk is a single
+point of failure.
+
+The sysadmin console shows waiting tasks and sandboxes in use. From those two numbers the sysadmin can see
+whether the group's maximum is too low.
+
+## Build order
+
+1. The library and the gateway add per-user keys, unused by Muxxy.
+2. Muxxy moves to those versions with no profile in use. The zero-cost end-to-end check and a real task in
+   production must pass before anything else changes.
+3. Owners: the columns, giving existing work an owner, `may_see` on every route.
+4. Model keys: Settings, Secret Manager, the model list, grants that name a profile.
+5. The sysadmin console.
+6. Fair share in the scheduler.
+7. The worker group, Cloud SQL and Temporal.
+
+The version becomes 1.0.0 when step 5 has merged: by then users are separate, pay for their own calls, and
+the sysadmin has a console.
+
+## Decisions
+
+- Each user's keys pay for every AI call on their work, the planner's included.
+- Sign-up is by invitation.
+- Each user sets up their own trackers.
+- Existing work goes to the sysadmin's account, unless the sysadmin maps a creator to another account.
+- A user's model list is a models document that names key IDs. It holds no key.
+- A run grant pins one model, and the profile supplies the fallback chain.
+- A user sees the AI costs of their own work. Cloud costs and the AI costs of all users are the sysadmin's.
+- Sharing is left for later, behind `may_see`.
