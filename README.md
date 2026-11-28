@@ -105,7 +105,7 @@ The rules in full are in the design's
    different model from the author sorts each finding by one test, whether it
    would make main worse. A finding that would goes to a fix run. Any other becomes a follow-up for a later pull request, and never holds
    this one.
-3. **Muxxy gets a stopped task moving again itself.** Without it, a task that
+3. **Muxxy fixes stopped tasks without you.** Without it, a task that
    hits a conflict, a flaky check or a spent limit sits until a person steps
    in. Muxxy's Task Manager looks at every open task about once a minute and
    takes the first step that applies, in a fixed order: merge it when the goal
