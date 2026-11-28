@@ -135,7 +135,7 @@ test("a row that needs the operator says what each step is and carries the butto
     not_moving: [{ goal_id: "g-2", goal: "Keep tasks through compaction", why: "Its plan waits for you." }, { goal_id: "g-4", goal: "Add search", why: "It waits its turn." }],
   };
   needs.current = [
-    { key: "approve_plan:g-2", asks: "Approve the plan", title: "", since: "", goal: "Keep tasks through compaction", what: "The plan is ready, with 16 new tasks. Nothing runs until you approve it.", ref: "", action: "approve_plan", task_id: "", pr_url: "", goal_id: "g-2", label: "mh:g-2" },
+    { key: "approve_plan:g-2", asks: "Approve the plan", title: "", since: "", goal: "Keep tasks through compaction", what: "The plan is ready, with 16 new tasks. None of its tasks start until you approve it.", ref: "", action: "approve_plan", task_id: "", pr_url: "", goal_id: "g-2", label: "mh:g-2" },
     { key: "merge:t-1", asks: "Merge", title: "Imports", since: "", goal: "Add imports", what: "Imports: its pull request passed checks and review.", ref: "mh:i-1", action: "merge", task_id: "t-1", pr_url: "https://github.com/o/r/pull/9", goal_id: "g-3", label: "mh:g-3" },
   ];
   const calls = renderPanel((url) =>
@@ -223,7 +223,7 @@ test("a report the goals have moved past is not shown as how things stand, and i
   let stale = true;
   const report = { headline: "Review button goal plan is ready for your approval.", moving: [], not_moving: [], needs_you: [], spend: "", finished: "", written_at: "2026-11-26T12:00:00Z" };
   vi.stubGlobal("fetch", (url: string) => {
-    if (String(url).includes("/v1/overview/report")) return Promise.resolve(new Response(JSON.stringify({ report: stale ? report : { ...report, headline: "Two tasks are running." }, written: !stale, stale, note: stale ? "The next one comes soon." : null }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (String(url).includes("/v1/overview/report")) return Promise.resolve(new Response(JSON.stringify({ report: stale ? report : { ...report, headline: "Two tasks are running." }, written: !stale, stale, coming: stale, note: stale ? "The next one comes soon." : null }), { status: 200, headers: { "Content-Type": "application/json" } }));
     return Promise.resolve(new Response(JSON.stringify({ needs: [] }), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><WorkReport /></MemoryRouter></MantineProvider>);

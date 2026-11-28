@@ -156,7 +156,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
             title="Update the plan with the planner's fix?"
             says={
               <Stack gap={4}>
-                <Text size="sm">The fix becomes the plan's next version. You still approve the plan before anything runs.</Text>
+                <Text size="sm">The fix becomes the plan's next version. You still approve the plan before any task runs.</Text>
                 <List size="sm" spacing={2}>{(need.changes ?? []).map((line) => <List.Item key={line}>{line}</List.Item>)}</List>
               </Stack>
             }

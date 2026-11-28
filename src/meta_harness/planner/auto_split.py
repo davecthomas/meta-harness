@@ -92,7 +92,7 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
             "of": most,
             "because": "the issue is too large for one pull request"
             if failed_task is None
-            else "its task ran out of turns or time on the strongest model, so the issue is too large for one run",
+            else "its task failed on the strongest model, so the issue is split into smaller ones",
         }
         try:
             issue = await goal_tracker(tracker, goal).read(link["ref"])

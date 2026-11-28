@@ -174,7 +174,7 @@ def test_what_the_review_leaves_open_is_the_operators_to_fix_approve_or_dismiss(
     assert shown["planning_task_id"] is None, "after the last round the planner is not sent back by itself"
     assert shown["review"]["counts"]["open"] == 2
     decision = shown["decision"]
-    assert decision["says"] == "The review found 2 problems, and 2 are still open."
+    assert decision["says"] == "The review found 2 problems. 2 serious ones are still open."
     assert [b["label"] for b in decision["buttons"]][0] == "Fix all 2 (up to $4)"
     assert decision["buttons"][1]["action"] == "approve_plan" and decision["buttons"][1]["label"].startswith(
         "Approve with 2 open"
@@ -186,7 +186,7 @@ def test_what_the_review_leaves_open_is_the_operators_to_fix_approve_or_dismiss(
     one = dismissed.json()["decision"]
     assert (
         one["says"]
-        == "The review found 2 problems, and 1 is still open. The migration drops a column the old code reads."
+        == "The review found 2 problems. 1 serious one is still open. The migration drops a column the old code reads."
     )
     assert one["buttons"][0]["label"] == "Fix it (up to $4)"
     assert client.post(f"/v1/goals/{goal['id']}/plan/review/findings/nope/dismiss", headers=OPERATOR).status_code == 404
@@ -281,7 +281,9 @@ def test_the_decision_for_an_open_finding_fits_the_bar():
         goal, plan, {"repos": ["o/r"], "may_spend_usd": "9.00", "budget_usd": None}, review=review
     )
 
-    assert found["says"] == "The review found 3 problems, and 1 is still open.", "a long finding stays on its card"
+    assert found["says"] == "The review found 3 problems. 1 serious one is still open.", (
+        "a long finding stays on its card"
+    )
     assert found["buttons"][1]["label"] == "Approve with 1 open"
 
 

@@ -58,8 +58,8 @@ const SHOWN = 8;
 export type Source = "issues" | "spec" | "describe";
 const SOURCES: { value: Source; label: string; says: string; icon: typeof IconListCheck }[] = [
   { value: "issues", label: "Issues that already exist", says: "Run open issues as they are: by label, picked by hand, or assigned to Muxxy.", icon: IconListCheck },
-  { value: "spec", label: "A spec or an epic", says: "A planner splits a document or an epic into tasks. You approve the plan before anything runs.", icon: IconFileDescription },
-  { value: "describe", label: "I'll describe it", says: "A planner splits your description into tasks. You approve the plan before anything runs.", icon: IconWriting },
+  { value: "spec", label: "A spec or an epic", says: "A planner splits a document or an epic into tasks. Planning is a paid run. You approve the plan before any task runs.", icon: IconFileDescription },
+  { value: "describe", label: "I'll describe it", says: "A planner splits your description into tasks. Planning is a paid run. You approve the plan before any task runs.", icon: IconWriting },
 ];
 
 // What the goal's label brings in: its open issues in the goal's repos, by title. Issues another goal holds
@@ -551,7 +551,7 @@ export function NewGoal() {
                   </Group>
                   {/* What the tracker asks besides where the issues are: who gets them, and which come in by themselves. */}
                   <GoalTrackerFields trackers={trackers} tracker={tracker} onTracker={chooseTracker} settings={trackerSettings} onSettings={chooseSettings} repos={chosen} settingsOnly shows={(s) => !s.required && s.name !== "parent"} />
-                  {plansEvery && <Text size="sm" c="dimmed">A planner reads the issues together first and proposes the order, any splits and anything missing. You approve its plan before anything runs.</Text>}
+                  {plansEvery && <Text size="sm" c="dimmed">A planner reads the issues together first and proposes the order, any splits and anything missing. Planning is a paid run. You approve its plan before any task runs.</Text>}
                 </Stack>
               )}
               {source === "spec" && (
@@ -633,7 +633,7 @@ export function NewGoal() {
               {planned && (
                 <Switch
                   label="Adversarial plan review"
-                  description="A second model looks for problems before you approve. Adds a few minutes and one or two planning runs."
+                  description="A second model looks for problems before you approve, and the planner fixes what blocks. Up to three more paid planning runs."
                   checked={reviews}
                   onChange={(event) => setReviewed(event.currentTarget.checked)}
                   data-testid="new-goal-plan-review"
@@ -706,7 +706,7 @@ export function NewGoal() {
             <Stack gap="xs" maw={960}>
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
                 {planned
-                  ? `Save and plan starts the planner. Its split into tasks opens on the goal's page for you to edit and approve before anything runs${untracked ? "" : `, and nothing is created in ${trackerTitle} before then`}.`
+                  ? `Save and plan starts the planner. Its split into tasks opens on the goal's page for you to edit and approve before any task runs${untracked ? "" : `, and nothing is created in ${trackerTitle} before then`}.`
                   : "Save and start runs the goal's issues now. Save keeps it paused until you start it."}
               </Text>
               {error && (

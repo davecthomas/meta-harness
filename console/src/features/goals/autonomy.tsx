@@ -9,8 +9,8 @@ export type Autonomy = "ask" | "standard" | "full";
 export const AUTONOMY: Record<Autonomy, { label: string; says: string; help: string }> = {
   ask: {
     label: "Chill",
-    says: "It asks before it acts, and every pull request waits for you.",
-    help: "Chill: the Task Manager asks you before it retries a task, sends one back or merges. You merge every pull request yourself. Slowest, and nothing happens that you did not agree to.",
+    says: "It asks before it retries or sends a task back, and every pull request waits for you.",
+    help: "Chill: the Task Manager asks you before it retries a task, sends one back or merges. You merge every pull request yourself. Planning and review fixes still run by themselves, inside the goal's budget. Slowest.",
   },
   standard: {
     label: "Standard",
@@ -20,7 +20,7 @@ export const AUTONOMY: Record<Autonomy, { label: string; says: string; help: str
   full: {
     label: "Assertive",
     says: "It also merges each pull request once its checks and review pass.",
-    help: "Assertive: everything Standard does, and it merges each pull request itself once its checks and review pass. Fastest: work reaches main with no one in the loop, inside the goal's budget.",
+    help: "Assertive: everything Standard does, and it merges each pull request itself once its checks and review pass. Fastest: no person merges, and work stays inside the goal's budget.",
   },
 };
 

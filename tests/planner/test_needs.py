@@ -45,7 +45,7 @@ def test_a_plan_waiting_for_approval_needs_the_operator_everywhere_at_once(world
 
     [need] = _mine(client, goal["id"])
     assert (need["action"], need["asks"], need["goal"]) == ("approve_plan", "Approve the plan", "Add exports")
-    assert need["what"] == "The plan is ready, with 2 new tasks. Nothing runs until you approve it."
+    assert need["what"] == "The plan is ready, with 2 new tasks. None of its tasks start until you approve it."
     assert need["key"] == f"approve_plan:{goal['id']}"
     # The goal's own badge, its panel and the Overview's report rows say the same, from the same list.
     standing = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["standing"]

@@ -13,7 +13,7 @@ function need(more: Partial<ServerNeed>): ServerNeed {
 
 test("a row is what the planner's list says: what it asks, what it is about, why, and where to go", () => {
   const rows = needsYouItems([
-    need({ key: "approve_plan:g-1", action: "approve_plan", asks: "Approve the plan", goal_id: "g-1", goal: "Add exports", what: "The plan is ready, with 3 new tasks. Nothing runs until you approve it." }),
+    need({ key: "approve_plan:g-1", action: "approve_plan", asks: "Approve the plan", goal_id: "g-1", goal: "Add exports", what: "The plan is ready, with 3 new tasks. None of its tasks start until you approve it." }),
     need({ key: "merge:t-1", action: "merge", asks: "Merge", task_id: "t-1", title: "CSV export", goal_id: "g-1", goal: "Add exports", pr_url: "https://github.com/o/r/pull/9", what: "CSV export: its pull request passed checks and review.", since: "2026-11-23T10:00:00Z" }),
     need({ key: "raise_budget:g-2", action: "raise_budget", asks: "Raise the budget", goal_id: "g-2", goal: "Add imports" }),
   ]);
@@ -23,7 +23,7 @@ test("a row is what the planner's list says: what it asks, what it is about, why
     ["task-t-1", "Merge", "CSV export", "/tasks/t-1"],
     ["goal-g-2", "Raise the budget", "Add imports", "/goals/g-2"],
   ]);
-  expect(rows[0].detail).toBe("The plan is ready, with 3 new tasks. Nothing runs until you approve it.");
+  expect(rows[0].detail).toBe("The plan is ready, with 3 new tasks. None of its tasks start until you approve it.");
   expect([rows[1].href, rows[1].hrefLabel, rows[1].since]).toEqual(["https://github.com/o/r/pull/9", "Open the pull request", "2026-11-23T10:00:00Z"]);
   expect(rows[0].href).toBeUndefined();
 });

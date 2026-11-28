@@ -75,6 +75,6 @@ class RaiseLimit(Remedy):
         await asyncio.to_thread(ctx.supervisor.tasks.budget, ctx.task["id"], "raise", str(to), "supervisor")
         return Outcome(
             "started",
-            f"raised its spend limit from {usd(was)} to {usd(to)}, enough for its next run",
+            f"raised its spend limit from {usd(was)} to {usd(to)}, what its next run asked for",
             "it keeps going; if it reaches this limit too, I will ask you",
         )

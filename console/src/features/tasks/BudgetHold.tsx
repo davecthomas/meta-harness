@@ -113,7 +113,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
                 disabled={busy}
                 label="End the task"
                 title="End this task?"
-                says="It ends at its next step and its run stops. A pull request it opened stays open. Retry on the task's page starts it again."
+                says="The task ends without starting another run. A pull request it opened stays open. Retry on the task's page starts it again."
                 confirm="End the task"
                 cancel="Keep it waiting"
                 onConfirm={() => answer("end")}
@@ -125,7 +125,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
           <Stack gap="sm" data-testid="over-ceiling">
             <Text size="sm">
               Its limit would have to be ${Number(asked.to_usd).toFixed(2)}, more than the ${Number(asked.ceiling_usd).toFixed(2)} one task may spend, so it cannot be raised.
-              Ended, it stops with its pull request open, to retry or start over.
+              Ended, a pull request it opened stays open, and you can retry it.
             </Text>
             <Group gap="sm" align="center">
               <ConfirmButton
@@ -134,7 +134,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
                 disabled={busy}
                 label="End the task"
                 title="End this task?"
-                says="It ends at its next step and its run stops. A pull request it opened stays open. Retry on the task's page starts it again."
+                says="The task ends without starting another run. A pull request it opened stays open. Retry on the task's page starts it again."
                 confirm="End the task"
                 cancel="Keep it waiting"
                 onConfirm={() => answer("end")}
@@ -169,7 +169,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
                 disabled={busy}
                 label="End the task"
                 title="End this task?"
-                says="It ends at its next step and its run stops. A pull request it opened stays open. Retry on the task's page starts it again."
+                says="The task ends without starting another run. A pull request it opened stays open. Retry on the task's page starts it again."
                 confirm="End the task"
                 cancel="Keep it waiting"
                 onConfirm={() => answer("end")}

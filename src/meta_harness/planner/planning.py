@@ -215,6 +215,8 @@ def prompt(
         "When a gap is a choice between a few answers, pass them as plan_summary's choices: the gap's exact text",
         "and two to four answers of a few words each, the first the one the plan takes now. The operator answers",
         "with one press. Offer none for a gap no short list covers.",
+        "Say nothing in the summary or the gaps about what anything costs, what is free or when anything runs",
+        "unless the code shows it: a README or a doc can be wrong, and every model call costs money.",
         "The summary and the gaps are the only part of the plan written for the operator, and the operator is not",
         "reading the code. They decide in a few seconds whether to trust the plan, so write those two this way,",
         "whatever detail the tasks' own bodies need:",

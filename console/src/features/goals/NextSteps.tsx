@@ -186,7 +186,7 @@ export function NextSteps({ goalId, ended, planning = false, watch = "" }: { goa
         {steps.map((step) => <Step key={step.id} step={step} goalId={goalId} onStarted={(id) => navigate(`/goals/${id}`)} />)}
         {steps.length > 0 && (
           <Text size="sm" c="dimmed" data-testid="next-steps-says">
-            A goal started here takes this goal's repos and settings, with a budget of ${Number(read?.budget_usd ?? 0).toFixed(2)}. It is planned first: nothing runs until you approve its plan.
+            A goal started here takes this goal's repos and settings, with a budget of ${Number(read?.budget_usd ?? 0).toFixed(2)}. It is planned first, a paid run: no task runs until you approve its plan.
           </Text>
         )}
         {!steps.length && !writing && written && !error && (

@@ -97,7 +97,7 @@ def test_each_action_says_what_its_button_is_for_from_the_records():
         == "The planner drafted a fix for gaps in this goal's plan. Accepting it makes a new plan version."
     )
     assert accept["changes"] == ["Adds: track compaction after release"]
-    assert approve["what"] == "The plan is ready, with 3 new tasks. Nothing runs until you approve it."
+    assert approve["what"] == "The plan is ready, with 3 new tasks. None of its tasks start until you approve it."
     [stuck] = actions.for_goal(
         planning, [], [], {**plan, "invalid": ["the task api is too large for one pull request."]}
     )
