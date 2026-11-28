@@ -27,8 +27,8 @@ repository itself.
 
 ## Contents
 
-- [Five key innovations](#five-key-innovations)
 - [First principles](#first-principles)
+- [Key innovations](#key-innovations)
 - [What makes it different](#what-makes-it-different)
 - [Features](#features)
 - [How a goal becomes merged code](#how-a-goal-becomes-merged-code)
@@ -44,49 +44,20 @@ repository itself.
 - [Contributing](#contributing)
 - [License](#license)
 
-## Five key innovations
-
-1. **A second model reviews each plan before you approve it.** A planning agent reads your
-   repos and drafts the work as sized, dependency-ordered tasks; the second
-   model looks for what the plan gets wrong, and the planner fixes what it
-   finds. You approve one plan, with its open questions and its spend
-   limit beside the button.
-2. **A pull request merges when main is better with it than without it.** A
-   reviewer on a different model from the author sorts each finding: one that
-   would make main worse goes to a fix run, and the planner files any other as
-   a follow-up for a later pull request. Work reaches main in small pull
-   requests, and a finding that is only a preference never holds one.
-3. **A stopped task is a defect with an owner.** The Task Manager looks at
-   every open task each minute and takes the first step that applies, in a
-   fixed order: merge it, clear what blocks the merge, fix the findings, try a
-   stronger model, then ask a person. It tries a step a bounded number of
-   times, never passes a spend limit, and every ask comes with the button
-   that does it.
-4. **It works with each repo's own checks and deploy.** Meta-Harness reads what a
-   repo's CI already says before it runs anything itself. A base branch the
-   repo's checks passed is not checked again, and a failing one gets one task
-   that fixes it. A fix run starts from the failed job's own log. A task ends
-   when the repo's deploy says the change is live, and a repo's security
-   alerts become issues. Each repo's health has a page.
-5. **Its measure is dollar-hours per successful task.** Every attempt's
-   dollars times its hours, failures included, over how far the tasks
-   succeeded. A router sends each task to the model and harness that fit its
-   difficulty, by tiers that are configuration you edit. The Performance page
-   ranks the result against measured harness and model pairs on that one
-   figure.
-
 ## First principles
 
-Most code changes spend much of their time waiting. A pull request conflicts
-with main and sits. A review asks for one more fix, then another. Meta-Harness
-resolves those waits itself where it can.
+A coding agent writes a change in minutes. The change then waits: for someone
+to decide what to build next, for a review, for a conflict with main, for a
+failed check to run again. Most of the time between a goal and merged code is
+waiting, and each wait lasts until a person notices it.
+Meta-Harness exists to remove those waits. It follows these rules:
 
 1. **The goal is merged work that makes main better.** A task that has stopped
    is a fault in the system, and each stop has an owner and a next step.
 2. **A pull request merges when main is better with it than without it.**
-   Quality comes from many pull requests built on each other.
+   Quality comes from many small merged changes, each built on the last.
 3. **Progress stays done.** A review that passed a commit stands for that commit,
-   and a retry starts where the last try stopped.
+   and a retry continues from the task's open pull request.
 4. **It takes the clear next step without asking.** That includes resolving a
    conflict and rerunning a flaky check.
 5. **It does not repeat a failing step without limit.** It sends a task back
@@ -95,22 +66,60 @@ resolves those waits itself where it can.
 7. **It shows every decision,** with what it saw and the reason for it.
 8. **You can always decide differently.** The recommended action is one of
    several you can take.
-9. **A spend limit is never passed, and nothing spends without one.** Reaching
-   one stops the work and asks you. A goal given no budget gets the task
-   policy's cap.
-10. **What it shows you helps you decide,** and costs as little reading as the
-    decision allows.
+9. **Every goal has a budget and every task a spend limit.** A goal stops at
+   its budget plus an overage, 10% unless you change it. The Task Manager may
+   raise one task's limit once, to at most twice its size, when the goal's
+   budget has room. Past that it asks you.
+10. **What it shows you helps you decide,** and is as short as the decision
+    allows.
 11. **It works with each repo's own checks and deploy.** It reads what they
-    already say before it runs anything itself, and repeats nothing they will
-    run. A change is done when the repo's own process says it is live.
+    already say before it runs anything itself. A change is done when the
+    repo's own deploy says it is live.
 
-The **Goal Planner** and the **Task Manager** talk to you. The Goal Planner
-decides what work a goal needs. The Task Manager gets each task merged, and acts
-when a task stops. When it must ask you, it lists the actions you can take, best
-first.
+Two parts of Meta-Harness apply these rules. The **Goal Planner** decides what
+work a goal needs. The **Task Manager** gets each task merged, and acts when a
+task stops. When it needs a decision from you, it lists the actions you can
+take, best first.
 
 The rules in full are in the design's
 [Goal seeking](docs/technical-design.md#goal-seeking) section.
+
+## Key innovations
+
+1. **A second model can review a plan before you approve it.** A wrong plan is
+   expensive, because every task built on it is paid for. A
+   model that checks its own plan repeats its own mistakes. So a planning agent
+   drafts the work as sized, dependency-ordered tasks, a second model looks for
+   what the plan gets wrong, and the planner fixes what it finds. Both are paid
+   model runs, inside the planning limits in configuration. You approve one
+   plan, with its open questions and its spend limit beside the button.
+2. **A pull request merges when main is better with it than without it.** A
+   review that waits for a perfect change does not end, since each round finds
+   something new. So a reviewer on a different model from the author sorts each
+   finding by that one test. A finding that would make main worse goes to a fix
+   run. Any other becomes a follow-up for a later pull request, and never holds
+   this one.
+3. **A stopped task is a defect with an owner.** A conflict, a flaky check or
+   a spent limit leaves a task sitting until a person notices. So the Task Manager looks at every open task about once a
+   minute and takes the first step that applies, in a fixed order: merge it
+   when the goal allows, clear what blocks the merge, fix the findings, try a
+   stronger model, then ask a person. It tries each step a bounded number of
+   times, and every ask comes with the button that does it.
+4. **It works with each repo's own checks and deploy.** A repo already says
+   whether a change is good, through its CI, its deploy and its security
+   alerts. Running a copy of those pays for them twice. So Meta-Harness reads
+   what a repo's CI says before it runs anything itself. A base branch the
+   repo's checks passed is not checked again, and a failing one gets one task
+   that fixes it. A fix run starts from the failed job's own log. A task ends
+   when the repo's deploy says the change is live, and a repo's security
+   alerts become issues.
+5. **Its measure is dollar-hours per successful task.** A price per token does
+   not say what a finished change cost in money and time. So Meta-Harness multiplies every
+   attempt's dollars by its hours, failures included, and divides by how far
+   the tasks succeeded. A router sends each task to the model and harness that
+   fit its difficulty, by tiers that are configuration you edit. The
+   Performance page ranks the result against measured harness and model pairs
+   on that one figure.
 
 ## What makes it different
 
@@ -157,7 +166,7 @@ missed. Meta-Harness does each of those steps itself.
 - **Review until clean.** Findings that would make main worse go to fix runs until
   the review comes back clean. Other findings go on the pull request as follow-ups. Checks must
   pass again on the merge commit before a task closes.
-- **Hard spend limits.** Spend never passes a cap you set: the work stops when it reaches one.
+- **Hard spend limits.** A goal stops at its budget plus its overage, and a task at its spend limit.
   A kill switch stops everything at once.
 - **Isolation.** Each run is a sandbox with no code-host credentials. Only the
   control plane can push or merge.
@@ -410,7 +419,7 @@ whole tasks against a fake gateway at no cost (`make e2e` there).
 ## Configuration
 
 Settings that change behavior are versioned configuration. An admin edits them on
-the console's **Configuration** page, which checks them when saved. A bad setting stops its service at startup, with an error that names it. The shipped defaults are in
+the console's **Configuration** page, which checks them when saved. At startup, a bad setting with a safe default falls back to that default and is listed in what needs you. Any other bad setting stops its service, with an error that names it. The shipped defaults are in
 `config/`:
 
 | File | What it sets |
@@ -489,7 +498,7 @@ repository. [`deploy/README.md`](deploy/README.md) covers setting up a new proje
   in the gateway, and outbound traffic passes an egress proxy.
 - **Every decision is an audit record**, whoever made it.
 - **Sign-in** is Google identity, checked against an operator list, with admin and operator roles.
-- **A spend limit, once set, is a hard cap.**
+- **Every goal has a budget and every task a spend limit.**
 
 Report a vulnerability privately through
 [GitHub security advisories](https://github.com/davecthomas/meta-harness/security/advisories/new).
