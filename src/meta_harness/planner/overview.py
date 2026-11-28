@@ -46,7 +46,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from meta_harness import db, outbound, retrying
+from meta_harness import db, outbound, owners, retrying
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import actions, drafting, planning, store, updates, voice
 from meta_harness.run_service import writing
@@ -655,8 +655,18 @@ class Overview:
     event log, whose `overview_report_written` and `overview_question_answered` events carry both. One report or
     answer is written at a time, so two cannot both pass the day's limit."""
 
-    def __init__(self, events: Any, tasks: Any, writer: Writer | None = None, asker: Asker | None = None) -> None:
+    def __init__(
+        self,
+        events: Any,
+        tasks: Any,
+        writer: Writer | None = None,
+        asker: Asker | None = None,
+        owner: str | None = None,
+    ) -> None:
         self.events, self.tasks = events, tasks
+        # Whose report this is: a console user's, over their own goals, or with no owner the one an operator's
+        # key reads, over every goal. Each owner has their own report and their own day's spend (Overviews).
+        self.owner = owner
         self.writer = writer or write_report
         self.asker = asker or answer_question
         self.latest: dict[str, Any] | None = None
@@ -679,12 +689,13 @@ class Overview:
             answers = self.events.read(before_position=LAST, limit=LOAD_LIMIT, event_type=ASKED)["events"]
         except Exception as err:  # noqa: BLE001 - said to the caller; the next request reads again
             raise OverviewError(f"the event service could not be read: {type(err).__name__}: {err}") from err
-        for event in sorted(found, key=lambda e: int(e["position"])):
+        mine = lambda event: ((event.get("payload") or {}).get("owner") or None) == self.owner  # noqa: E731
+        for event in sorted(filter(mine, found), key=lambda e: int(e["position"])):
             report = dict(event.get("payload") or {})
             day = str(report.get("written_at") or event.get("time_utc") or "")[:10]
             self.spent[day] = self.spent.get(day, Decimal(0)) + _cost(report)
             self.latest = report
-        for event in answers:
+        for event in filter(mine, answers):
             answer = dict(event.get("payload") or {})
             day = str(answer.get("answered_at") or event.get("time_utc") or "")[:10]
             self.spent[day] = self.spent.get(day, Decimal(0)) + _cost(answer)
@@ -854,6 +865,8 @@ class Overview:
         # Only a pass that found something is recorded, as on an update's event.
         if passed and (passed["findings"] or passed["reasons"]):
             report["writing"] = passed
+        if self.owner:
+            report["owner"] = self.owner
         self.events.emit(EVENT, report, actor="planner")
         self.latest = report
         self.spent[_today()] = self.spent_today() + _cost(report)
@@ -914,6 +927,8 @@ class Overview:
             }
             if passed and (passed["findings"] or passed["reasons"]):
                 answer["writing"] = passed
+            if self.owner:
+                answer["owner"] = self.owner
             self.events.emit(ASKED, answer, actor=who)
             self.spent[_today()] = self.spent_today() + _cost(answer)
             if checked is None:
@@ -932,7 +947,45 @@ class Question(BaseModel):
     since: str | None = Field(default=None, max_length=64)
 
 
-def register(app: FastAPI, operator: Callable[..., str], overview: Overview) -> None:
+class Overviews:
+    """Each owner's Overview: a console user's report covers their own goals, is kept apart from every other
+    user's, and has its own day's spend. An operator's key, which names no user, reads the one over every goal.
+
+    A user's Overview is made the first time they open it. The sweep then keeps the open ones current
+    (refresh). After a restart a user's report is read from the event log when they next open the Overview."""
+
+    def __init__(self, events: Any, tasks: Any, writer: Writer | None = None, asker: Asker | None = None) -> None:
+        self.events, self.tasks, self.writer, self.asker = events, tasks, writer, asker
+        self.each: dict[str | None, Overview] = {}
+
+    def mine(self) -> Overview:
+        """The Overview of whoever is asking (owners.asking)."""
+        owner = owners.asking()
+        if owner not in self.each:
+            self.each[owner] = Overview(self.events, self.tasks, self.writer, self.asker, owner=owner)
+        return self.each[owner]
+
+    async def report(self, since: datetime | None = None) -> dict[str, Any]:
+        return await self.mine().report(since)
+
+    async def ask(self, question: str, who: str, since: datetime | None = None) -> dict[str, Any]:
+        return await self.mine().ask(question, who, since)
+
+    def actions(self, report: dict[str, Any] | None) -> dict[str, list[dict]]:
+        return self.mine().actions(report)
+
+    async def refresh(self) -> None:
+        """The sweep's turn, for each owner whose Overview is open: a new report when their goals changed.
+        One owner's failure is logged and does not stop the next owner's."""
+        for owner, overview in list(self.each.items()):
+            with owners.acting_as(owner):
+                try:
+                    await overview.refresh()
+                except OverviewError as err:
+                    overview._failed(f"the Overview report could not be refreshed: {err}")
+
+
+def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | Overviews") -> None:
     """The Overview's routes, registered by the planner service's create_app.
 
     GET  /v1/overview/report[?since=<when the operator last looked>]

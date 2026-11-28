@@ -2832,7 +2832,13 @@ with Google and admits the identities on the access list
 the session in a signed cookie. It forwards each `/v1` request to the service
 that owns the path's prefix, from its `ROUTES` table, so a new path prefix
 needs a `ROUTES` entry. The request goes with the service key and the
-operator's identity in `X-MH-Actor`. Every operator may read every path. Only
+operator's identity in `X-MH-Actor`. The planner holds a console user to their
+own goals: a goal has one owner, its creator (`planner.goal.owner`), and a goal
+another user owns answers 404 on every planner route, as a goal that does not
+exist (`owners.py`, `docs/specs/multi-user.md`). A user's Overview report and
+the narrative across their goals are theirs alone. An operator's key and a
+service's own work name no user and read every goal. The task and event
+services do not yet filter by owner. Only
 the admins, `MH_CONSOLE_ADMINS` (the platform stack's `admins`, a subset of
 the operators), may write configuration, use the kill switch and open the
 `/v1/admin` paths. The edge serves those paths itself. While the list is
@@ -4495,7 +4501,7 @@ through the same approval.
 | Task service | task | id, caller, external_ref, repo, task_type, parent_task_id, goal_id, depends_on, pr_url, head_sha, priority, spec, acceptance_checks, created_at, status (including `blocked`, `taken_over`, `ready` and `review_unresolved`), owner (the operator, while taken over), status_changed_at (when it last changed status), recoveries and spent_carried_usd (the supervisor's: how often it was sent back for want of a workflow, and what it had spent then), drives (how often the supervisor sent it back for its merge or review since an operator's last retry) |
 | Meta-harness scheduler | task_hold | task_id, kind, reason, detail (what the reason names), since, last_checked. One row per queued task the scheduler holds |
 | Supervisor | standing | task_id, owner (workflow, scheduler, planner, supervisor, operator), situation, reason, ask, since, checked_at, attempts, acted_at, last_error. One row per task that has not ended closed |
-| Planner | goal | id, created_by, title, modality, modality_source (classifier, operator), modality_confidence, repos, label, statement, success_criteria, latitude, auto_merge, max_usd, max_parallel (null: the system's), strict_issues, budget_mode, budget_overage_percent, spent_usd (at the last sweep), priority, status (planning, active, paused, met, stalled, budget_exhausted, canceled), phase, created_at, started_at (null until the goal first becomes active), closed_at |
+| Planner | goal | id, created_by, owner (the user who may see it: its creator), title, modality, modality_source (classifier, operator), modality_confidence, repos, label, statement, success_criteria, latitude, auto_merge, max_usd, max_parallel (null: the system's), strict_issues, budget_mode, budget_overage_percent, spent_usd (at the last sweep), priority, status (planning, active, paused, met, stalled, budget_exhausted, canceled), phase, created_at, started_at (null until the goal first becomes active), closed_at |
 | Cost service | daily_cost, harvest | One row per day, source (`model`, `cloud`), item (the kind of run, or the billed service) and the dimensions the source has (goal, task, repo, model, engine, operator), with its dollars; and how far each source has been read |
 | Planner | console_user | email, role (admin, user), status (invited, active, deprovisioned), invited_by, invited_at, last_sign_in_at. Who may use the console, and as what |
 | Planner | user_settings | identity, settings (jsonb), updated_at |

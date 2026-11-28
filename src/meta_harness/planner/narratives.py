@@ -32,7 +32,7 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query
 
-from meta_harness import db, outbound
+from meta_harness import db, outbound, owners
 from meta_harness.events.client import stable_event_id
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import assignees, drafting, overview, planning, plans, store, updates
@@ -256,7 +256,7 @@ class Narratives:
                 "narrative_written",
                 {"scope": scope, "persona": name, "digest": digest, "model": model, "usd_cost": cost},
                 actor="planner",
-                tags={"goal_id": scope} if scope != OVERVIEW else {},
+                tags={} if scope.startswith(OVERVIEW) else {"goal_id": scope},
                 event_id=stable_event_id("narrative_written", scope, name, digest),
             )
             log.info("the narrative of %s for %s was written in %.0f s", scope, name, time.monotonic() - started)
@@ -306,10 +306,13 @@ class Narratives:
 
     async def for_overview(self, name: str) -> dict[str, Any]:
         persona = _persona(name)
+        # One summary for each owner, over their own running goals: a console user never reads another's.
+        mine = owners.asking()
+        scope = f"{OVERVIEW}:{mine}" if mine else OVERVIEW
         goals = await asyncio.to_thread(overview.running_goals)
         if not goals:
             return {
-                "scope": OVERVIEW, "persona": name, "label": persona["label"], "text": "", "written_at": None,
+                "scope": scope, "persona": name, "label": persona["label"], "text": "", "written_at": None,
                 "stale": False, "why": "", "goals": 0, "writing": False,
             }  # fmt: skip
         each = []
@@ -323,10 +326,10 @@ class Narratives:
         if any(n["writing"] for _, n in each):
             # A goal's own narrative is being written: the summary over them waits for it, and is not written
             # from one that is about to change.
-            kept = await asyncio.to_thread(stored, OVERVIEW, name)
+            kept = await asyncio.to_thread(stored, scope, name)
             none_yet = {"digest": "", "text": "", "model": "", "written_at": None}
             return (
-                {"scope": OVERVIEW, "persona": name, "label": persona["label"], "goals": len(each)}
+                {"scope": scope, "persona": name, "label": persona["label"], "goals": len(each)}
                 | (kept or none_yet)
                 | {"stale": bool(kept), "why": "", "writing": True}
             )
@@ -334,7 +337,7 @@ class Narratives:
         told = [{"goal": g.get("title") or g["statement"][:80], "narrative": n["text"]} for g, n in each]
         system = _for_reader(OVERVIEW_PROMPT, persona["reader"])
         prompt = f"--- narratives ---\n{json.dumps(told, indent=1)}\n--- end of narratives ---"
-        return await self._fresh(OVERVIEW, name, digest, system, prompt, persona["label"]) | {"goals": len(each)}
+        return await self._fresh(scope, name, digest, system, prompt, persona["label"]) | {"goals": len(each)}
 
 
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], narratives: Narratives) -> None:

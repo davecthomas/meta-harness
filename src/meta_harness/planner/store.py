@@ -9,6 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from meta_harness import owners
 from meta_harness.config import store as config_store
 from meta_harness.planner import budget
 
@@ -36,7 +37,7 @@ GOAL_COLUMNS = (
     "id, created_by, statement, repos, label, modality, modality_source, latitude, auto_merge, max_usd, priority, "
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
-    "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as"
+    "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner"
 )
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
@@ -135,9 +136,9 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
         cur.execute(
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
-            f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance) "
+            f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner) "
             f"VALUES (%s, %s, %s, %s, %s, %s, 'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, "
-            f"%s, %s, %s, %s, %s, %s, %s) "
+            f"%s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {GOAL_COLUMNS}",
             (
                 new_goal_id(),
@@ -160,6 +161,8 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 Jsonb(goal.tracker_settings) if goal.tracker_settings else None,
                 planned,
                 goal.provenance,
+                # The goal's owner is who created it: only they see it (owners.py).
+                created_by.strip().lower(),
             ),
         )
         return _goal(cur.fetchone())
@@ -169,9 +172,20 @@ def get(conn: psycopg.Connection, goal_id: str) -> dict:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {GOAL_COLUMNS} FROM planner.goal WHERE id = %s", (goal_id,))
         row = cur.fetchone()
-    if row is None:
+    # A goal a console user does not own is, to them, no goal at all.
+    if row is None or not owners.allowed(row):
         raise NotFound(goal_id)
     return _goal(row)
+
+
+def _seen(where: str, params: list) -> tuple[str, list]:
+    """A goal query's condition and its values, held to the goals whoever is asking may see: all of them for
+    a service's own work, and a console user's own for that user (owners.py)."""
+    user = owners.asking()
+    if user is None:
+        return where, params
+    mine = "lower(COALESCE(owner, created_by)) = %s"
+    return (f"{where} AND {mine}" if where else f"WHERE {mine}"), [*params, user]
 
 
 def list_goals(conn: psycopg.Connection, statuses: list[str] | None = None) -> list[dict]:
@@ -180,7 +194,7 @@ def list_goals(conn: psycopg.Connection, statuses: list[str] | None = None) -> l
 
 def page_goals(conn: psycopg.Connection, statuses: list[str] | None, limit: int, offset: int) -> tuple[list[dict], int]:
     """One page of goals, newest first, and how many match in all."""
-    where, params = ("WHERE status = ANY(%s)", [statuses]) if statuses else ("", [])
+    where, params = _seen(*(("WHERE status = ANY(%s)", [statuses]) if statuses else ("", [])))
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {GOAL_COLUMNS} FROM planner.goal {where} ORDER BY created_at DESC, id LIMIT %s OFFSET %s",
@@ -194,11 +208,13 @@ def page_goals(conn: psycopg.Connection, statuses: list[str] | None, limit: int,
 def search_goals(conn: psycopg.Connection, q: str, limit: int = 10) -> list[dict]:
     """Goals whose title, statement, label or id holds the text, newest first."""
     like = f"%{q}%"
+    where, params = _seen(
+        "WHERE (title ILIKE %s OR statement ILIKE %s OR label ILIKE %s OR id ILIKE %s)", [like, like, like, like]
+    )
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"SELECT {GOAL_COLUMNS} FROM planner.goal WHERE title ILIKE %s OR statement ILIKE %s OR label ILIKE %s "
-            "OR id ILIKE %s ORDER BY created_at DESC LIMIT %s",
-            (like, like, like, like, limit),
+            f"SELECT {GOAL_COLUMNS} FROM planner.goal {where} ORDER BY created_at DESC LIMIT %s",
+            [*params, limit],
         )
         return [_goal(row) for row in cur.fetchall()]
 
@@ -234,7 +250,7 @@ def update(
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {GOAL_COLUMNS} FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         row = cur.fetchone()
-        if row is None:
+        if row is None or not owners.allowed(row):
             raise NotFound(goal_id)
         if only_if is not None and row["status"] != only_if:
             return _goal(row), {}

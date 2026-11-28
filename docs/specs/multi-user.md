@@ -67,10 +67,9 @@ Sharing later adds a table of grants and one more clause in `may_see`. No caller
 
 Every record that exists when this change is deployed gets an owner in one migration, so no history is lost.
 
-- Every existing goal goes to the sysadmin's account, whatever address created it. The sysadmin's work
-  from before this change then appears under the account they sign in with.
-- Before the migration runs, the sysadmin may map a creator's address to another account. That keeps a
-  second person's goals with that person.
+- A goal whose creator is a console user keeps that user as its owner. In production the sysadmin's
+  account created every goal that existed before this change, so all of it stays with that account.
+- Any other goal, such as one a service made, goes to the first admin.
 - A task, event, cost row, narrative or report takes the owner of its goal. One with no goal goes to the
   sysadmin's account.
 - The migration only adds columns and fills them. It removes nothing, and running it again changes nothing.
@@ -198,7 +197,9 @@ whether the group's maximum is too low.
 2. Muxxy moves to those versions with no profile in use. The zero-cost end-to-end check and a real task in
    production must pass before anything else changes. Done in PR #754: the deploy's smoke task ran on the new
    gateway, and the Overview answered a question through it.
-3. Owners: the columns, giving existing work an owner, `may_see` on every route.
+3. Owners: the columns, giving existing work an owner, `may_see` on every route. The planner's part is
+   built: goals, plans, what needs the user, the Overview and narratives. The task and event services are
+   next.
 4. Model keys: Settings, Secret Manager, the model list, grants that name a profile.
 5. The sysadmin console.
 6. Fair share in the scheduler.
@@ -212,7 +213,7 @@ the sysadmin has a console.
 - Each user's keys pay for every AI call on their work, the planner's included.
 - Sign-up is by invitation.
 - Each user sets up their own trackers.
-- Existing work goes to the sysadmin's account, unless the sysadmin maps a creator to another account.
+- Existing work stays with its creator, and work with no user as its creator goes to the first admin.
 - A user's model list is a models document that names key IDs. It holds no key.
 - A run grant pins one model, and the profile supplies the fallback chain.
 - A user sees the AI costs of their own work. Cloud costs and the AI costs of all users are the sysadmin's.
