@@ -64,7 +64,8 @@ Muxxy follows these rules:
    Muxxy owns the next step as far as the goal's autonomy setting allows, and
    asks you only for the rest.
 2. **A pull request merges when main is better with it than without it.**
-   Quality comes from small changes merged often.
+   Quality is accretive: it comes from layering pull requests over time, and
+   no single pull request has to be perfect.
 3. **Finished work is not redone.** A commit that passed review is not
    reviewed again, and a retry continues from the task's open pull request.
 4. **It takes the clear next step without asking.** That includes resolving a
