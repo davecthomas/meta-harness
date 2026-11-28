@@ -44,11 +44,12 @@ async def _no_issues(goal):
     return []
 
 
-def _end(events, tasks, task: dict, drafts: list[dict], gaps: list[str]) -> None:
-    """The planning task ends having drafted these, with this summary's gaps."""
+def _end(events, tasks, task: dict, drafts: list[dict], gaps: list[str], choices: list[dict] | None = None) -> None:
+    """The planning task ends having drafted these, with this summary's gaps and the answers it offers for them."""
     for d in drafts:
         events.emit("issue_drafted", d, task_id=task["id"])
-    events.emit("plan_summarized", {"summary": "Store, then api.", "gaps": gaps}, task_id=task["id"])
+    summary = {"summary": "Store, then api.", "gaps": gaps, **({"choices": choices} if choices else {})}
+    events.emit("plan_summarized", summary, task_id=task["id"])
     task["status"] = "closed"
 
 
@@ -109,6 +110,20 @@ def test_a_plan_with_a_gap_the_planner_can_fix_gets_a_drafted_fix_to_accept(worl
     # A version that was itself a fix gets none of its own.
     assert _start(goal, plan2, tasks, events, Assessor()) is None
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR, json={"track": True}).status_code == 200
+
+
+def test_a_fix_keeps_the_answers_it_offers_for_a_gap_and_the_plan_made_from_it_has_them(world, waiting):
+    client, events, tasks = world
+    goal, plan = _planned(client, events, tasks)
+    task = _start(goal, plan, tasks, events, Assessor())
+    offered = [{"gap": OPEN, "options": ["Plan for 100 a day", "Plan for 10,000 a day"]}]
+    _end(events, tasks, task, [draft("api", ("store",))], [OPEN], offered)
+
+    assert asyncio.run(suggestions.collect(goal, tasks, events))["status"] == "open"
+    accepted = client.post(f"/v1/goals/{goal['id']}/suggestion/accept", headers=OPERATOR)
+
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["plan"]["gap_choices"] == {OPEN: ["Plan for 100 a day", "Plan for 10,000 a day"]}
 
 
 def test_a_fix_can_be_dismissed_and_one_for_an_older_plan_is_not_offered(world, waiting):

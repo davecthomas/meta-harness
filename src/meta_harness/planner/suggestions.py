@@ -37,7 +37,7 @@ log = logging.getLogger("meta_harness.planner")
 
 COLUMNS = (
     "goal_id, for_version, status, task_id, fixes, note, drafts, items, summary, gaps, issues, invalid, "
-    "accepted_version, created_at, updated_at"
+    "accepted_version, created_at, updated_at, gap_choices"
 )
 ASSESS_SCHEMA = {
     "type": "object",
@@ -376,6 +376,7 @@ def undo(goal: dict, who: str) -> dict:
             items=before["items"],
             summary=before["summary"],
             gaps=before["gaps"],
+            gap_choices=before.get("gap_choices"),
             issues=before["issues"],
         )
 
@@ -443,6 +444,7 @@ def accept(goal: dict, who: str, events: Any) -> dict:
             items=row["items"],
             summary=row["summary"],
             gaps=_still_open(latest, row["gaps"]),
+            gap_choices=row.get("gap_choices"),
             issues=row["issues"],
         )
         conn.execute(
