@@ -72,18 +72,18 @@ Muxxy follows these rules:
    conflict and rerunning a flaky check.
 5. **It does not repeat a failing step without limit.** It reruns a task
    at most three times, and changes the step where it can.
-6. **It asks you only for a decision or a permission that is yours to give.**
-7. **It shows every decision,** with the facts it used and its reason.
-8. **You can always decide differently.** The recommended action is one of
-   several you can take.
-9. **Every goal has a budget and every task a spend limit.** A goal stops at
+6. **The decisions that are yours stay yours.** Muxxy asks you only for a
+   decision or a permission that is yours to give. It shows every decision it
+   made, with the facts it used and its reason. You can always decide
+   differently: the recommended action is one of several you can take.
+7. **Every goal has a budget and every task a spend limit.** A goal stops at
    its budget plus an overage, 10% unless you change it. The Task Manager may
    raise one task's limit once, to at most twice its size, when the goal's
    budget can cover it. Past that it asks you.
-10. **It shows you only what helps you decide.**
-11. **It works with each repo's own checks and deploy.** It reads their
-    results before it runs anything itself. A change is done when the repo's
-    own deploy reports it live.
+8. **It shows you only what helps you decide.**
+9. **It works with each repo's own checks and deploy.** It reads their
+   results before it runs anything itself. A change is done when the repo's
+   own deploy reports it live.
 
 Two parts of Muxxy apply these rules. The **Goal Planner** decides what
 work a goal needs. The **Task Manager** gets each task merged, and acts when a
