@@ -83,13 +83,13 @@ A user has up to three keys, one for each provider: Anthropic, OpenAI and Google
 
 1. The user pastes their keys into Settings.
 2. Muxxy writes each key to Secret Manager and keeps only its ID. Muxxy builds the ID from the user's ID and
-   the provider, for example `u-7f3a91/anthropic`, so no two users share one. The key is never written to
+   the provider, for example `u-7f3a91-anthropic`, so no two users share one. The key is never written to
    Postgres, a log or an event.
 3. Muxxy builds the user's model list: the routing tiers and fallback chains from the deployment's
    configuration, without any model from a provider the user gave no key for. It names key IDs and holds no
    key.
-4. Muxxy registers the list with the gateway under the user's ID. The gateway returns the list's hash. Muxxy
-   keeps the list and its hash, and registers again only when the list changes.
+4. Muxxy registers the list with the gateway under the user's ID before each grant. The gateway returns the
+   list's hash, which changes only when the list does.
 5. For each run, Muxxy asks the gateway for a run grant, as it does today. The grant also records the
    owner's list ID and hash.
 6. The run sends only its grant key. The gateway takes the model, the list and the key ID from the grant,
@@ -110,29 +110,46 @@ Both need a change, each made in its own repository.
 The change must not break today's use. Every new argument, field and route is optional. With none of them
 used, the gateway reads its keys from the environment as it does now.
 
+Both are released: `ai-api-unified` 3.32.0 and `ai-api-unified-http` 1.21.0. With no profile named and
+`HTTP_SECRET_BACKEND` unset, the gateway behaves as 1.20.0.
+
 **Library**
 
-- Each engine takes an optional key. Without one it reads the environment setting.
-- The factory takes an optional models document for one call, an optional key for each provider, and a
-  credential ID that is not secret.
-- A provider entry in a models document may name a key ID. The library passes it on and never reads the key.
+- Each engine takes an optional `api_key`. Without one it reads the environment setting.
+- `AIFactory.get_ai_completions_client` takes an optional `config` (a models document for one call),
+  `api_keys` for each provider, and a `credential_id` that is not secret.
+- A provider entry in a models document may name a `credential_ref`. The library passes it on and never
+  reads the key.
 - The credential ID is part of the model-check memo, the cooldown record and the response cache key. One
   user's rate limit, rejected key or cached answer then never reaches another user.
 
 **Gateway**
 
 - `PUT /v1/model-profiles/{profile_id}` registers a user's models document. Only the issuer's API key may
-  call it. The gateway checks that each key ID resolves, stores the document under the issuer's name and
-  returns its hash.
+  call it. The gateway reads each `credential_ref` from the secret store, stores the document under the
+  issuer's label and returns its `content_hash`. `GET` and `DELETE` exist too.
 - `POST /v1/run-grants` takes an optional `profile_id`. The grant records the profile and its hash, so a
-  profile edited later does not change a run that has started.
-- The gateway reads a key from Secret Manager by the issuer's name and the key ID. One issuer cannot name
-  another issuer's keys.
-- When a grant names a profile, a missing key fails the call. The gateway never uses the deployment's key in
-  its place.
-- A grant still pins one model, and the profile supplies the fallback chain.
-- When a user's key is rejected or missing, the gateway answers 4xx with the key ID.
-- Cost events carry the profile ID and the key ID, never the key.
+  profile edited later does not change a run that has started. The old version stays readable for 25 hours.
+- The planner's own calls name a profile with the header `X-Model-Profile`, sent with the issuer's API key
+  on `/v1/completions`, `/v1/structured` and `/v1/conversations/turn`. A grant key that sends it gets 403.
+- A key is the Secret Manager secret `aiapi-<label>--<credential_ref>`, where the label is the one on
+  Muxxy's own gateway API key. One issuer cannot name another issuer's keys. The VM's service account needs
+  `roles/secretmanager.secretAccessor`.
+- A `credential_ref` holds letters, digits, `_` and `-`, so a user's Anthropic key is `u-7f3a91-anthropic`.
+- When a call names a profile, any key in it that cannot be read fails the call. The gateway never uses the
+  deployment's key in its place.
+- A grant still pins one model. The profile supplies the fallback chain and the allow and deny lists. The
+  gateway stores a profile's router tiers and does not apply them: Muxxy picks the tier and the model before
+  it asks for a grant.
+- A key failure answers 424 with the profile ID and the `credential_ref`: `credential_unavailable`,
+  `credential_rejected` or `credential_quota_exhausted`.
+- The first time the gateway sees a key with a model, issuing the grant makes one free call to the provider,
+  so a rejected key fails before the run starts.
+- The gateway stores profiles in Redis with no expiry, and a flushed Redis loses them. Muxxy sends the `PUT`
+  before each grant, which changes nothing when the document is the same.
+- Cost events carry `tag_profile_id` and `tag_credential_ref`, never the key.
+- The gateway turns this on with `HTTP_SECRET_BACKEND=gcp` and `HTTP_SECRET_GCP_PROJECT`. A file backend
+  is for development.
 
 ## The sysadmin console
 
@@ -179,7 +196,8 @@ whether the group's maximum is too low.
 
 1. The library and the gateway add per-user keys, unused by Muxxy.
 2. Muxxy moves to those versions with no profile in use. The zero-cost end-to-end check and a real task in
-   production must pass before anything else changes.
+   production must pass before anything else changes. Done in PR #754: the deploy's smoke task ran on the new
+   gateway, and the Overview answered a question through it.
 3. Owners: the columns, giving existing work an owner, `may_see` on every route.
 4. Model keys: Settings, Secret Manager, the model list, grants that name a profile.
 5. The sysadmin console.
