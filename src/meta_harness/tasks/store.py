@@ -9,6 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from meta_harness import owners
 from meta_harness.money import usd
 
 TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs", "plan", "review", "fix", "smoke"}
@@ -266,7 +267,8 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {COLUMNS} FROM tasks.task WHERE id = %s", (task_id,))
         row = cur.fetchone()
-    if row is None:
+    # A task of a goal a console user does not own is, to them, no task at all (owners.py).
+    if row is None or not owners.sees_goal(conn, row["goal_id"]):
         raise NotFound(task_id)
     return _jsonable(row)
 
@@ -280,7 +282,7 @@ def find(conn: psycopg.Connection, caller: str | None, external_ref: str) -> dic
                 f"SELECT {COLUMNS} FROM tasks.task WHERE caller = %s AND external_ref = %s", (caller, external_ref)
             )
         row = cur.fetchone()
-    if row is None:
+    if row is None or not owners.sees_goal(conn, row["goal_id"]):
         raise NotFound(external_ref)
     return _jsonable(row)
 
@@ -308,6 +310,9 @@ def list_tasks(
     planner), longest in their situation first.
     """
     clauses, params = [], []
+    if mine := owners.goal_clause():
+        clauses.append(mine[0])
+        params += mine[1]
     if not smoke:
         clauses.append("task_type <> 'smoke'")
     if waiting is not None:
@@ -344,6 +349,17 @@ def list_tasks(
         rows = [_jsonable(row) for row in cur.fetchall()]
         cur.execute(f"SELECT count(*) AS n FROM tasks.task {where}", params)
         return rows, cur.fetchone()["n"]
+
+
+def seen(conn: psycopg.Connection, task_ids: list[str]) -> set[str]:
+    """Which of these tasks whoever is asking may see: all of them for a service's own work, and for a console
+    user those of their own goals (owners.py). For figures added up from events, which carry a task's id."""
+    mine = owners.goal_clause()
+    if mine is None:
+        return set(task_ids)
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT id FROM tasks.task WHERE id = ANY(%s) AND {mine[0]}", [task_ids, *mine[1]])
+        return {row[0] for row in cur.fetchall()}
 
 
 def goals_of(conn: psycopg.Connection, task_ids: list[str]) -> tuple[dict[str, str | None], dict[str, str]]:

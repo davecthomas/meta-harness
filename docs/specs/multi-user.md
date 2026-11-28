@@ -51,8 +51,8 @@ def may_see(user: str, goal: dict) -> bool:
 Every route that reads or changes a goal, or anything made for one, calls it. A request for a goal the user may
 not see gets 404, the same as a goal that does not exist. Lists return only what `may_see` allows.
 
-- `planner.goal` gets an `owner` column. `tasks.task` and `events.event` get one too, copied from the goal,
-  so a service filters a list with an index and joins nothing across services.
+- `planner.goal` has an `owner` column. The task service reads a task's owner from its goal, so a task
+  cannot disagree with its goal about who owns it.
 - The edge already sends the signed-in user to each service as `X-MH-Actor`. Each service filters by it.
 - Each owner has their own list of what needs them, and their own Overview, report, narratives and
   Performance.
@@ -198,8 +198,8 @@ whether the group's maximum is too low.
    production must pass before anything else changes. Done in PR #754: the deploy's smoke task ran on the new
    gateway, and the Overview answered a question through it.
 3. Owners: the columns, giving existing work an owner, `may_see` on every route. The planner's part is
-   built: goals, plans, what needs the user, the Overview and narratives. The task and event services are
-   next.
+   built: goals, plans, what needs the user, the Overview and narratives. So is the task service's: tasks,
+   Performance and the reviewers table. The event service is next.
 4. Model keys: Settings, Secret Manager, the model list, grants that name a profile.
 5. The sysadmin console.
 6. Fair share in the scheduler.
