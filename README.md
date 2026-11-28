@@ -46,16 +46,16 @@ repository itself.
 
 ## Five key innovations
 
-1. **A second model attacks each plan before you pay for it.** A planning agent reads your
+1. **A second model reviews each plan before you pay for it.** A planning agent reads your
    repos and drafts the work as sized, dependency-ordered tasks. A second
    model looks for what the plan gets wrong, and the planner fixes what
    it finds. You approve one plan, with its open questions and its spend
    limit beside the button.
-2. **A merge test in place of a perfect review.** A pull request merges when
-   main is better with it than without it. A reviewer on a different model
-   from the author sorts each finding: one that fails that test goes to a fix
-   run, and the planner files any other as a follow-up for a later pull request. Work
-   reaches main in small layers, and no pull request waits on taste.
+2. **A pull request merges when main is better with it than without it.** A
+   reviewer on a different model from the author sorts each finding: one that
+   fails that test goes to a fix run, and the planner files any other as a
+   follow-up for a later pull request. Work reaches main in small layers, and a
+   finding that is only a preference never holds a pull request.
 3. **A stopped task is a defect with an owner.** The Task Manager looks at
    every open task each minute and takes the first step that applies, in a
    fixed order: merge it, clear what blocks the merge, fix the findings, try a
@@ -157,7 +157,7 @@ missed. Meta-Harness does each of those steps itself.
 - **Review until clean.** Findings that would make main worse go to fix runs until
   the review comes back clean. Other findings go on the pull request as follow-ups. Checks must
   pass again on the merge commit before a task closes.
-- **Hard spend limits.** Spend caps that you set stop work when spending reaches them.
+- **Hard spend limits.** Spend stops at a cap you set, and the work stops with it.
   A kill switch stops everything at once.
 - **Isolation.** Each run is a sandbox with no code-host credentials. Only the
   control plane can push or merge.
@@ -354,7 +354,7 @@ classDiagram
     }
 
     Goal "1" *-- "many" Plan : versions
-    Plan "1" o-- "0..1" PlanReview : attacked by
+    Plan "1" o-- "0..1" PlanReview : reviewed by
     Goal "1" o-- "many" Issue : holds
     Issue "1" --> "0..1" Task : becomes
     Task "1" *-- "many" Run : task, review and fix runs
