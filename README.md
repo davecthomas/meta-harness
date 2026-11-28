@@ -20,7 +20,7 @@ request, and fix runs address its findings before the pull request merges. You
 step in only where a decision needs a person, such as approving a plan.
 
 Meta-Harness is self-hosting. Problems found while running it become goals in
-its own console, Muxxy, and it writes and merges most of the changes to this
+its own console, Muxxy, and it writes and merges many of the changes to this
 repository itself.
 
 ---
@@ -46,17 +46,16 @@ repository itself.
 
 ## First principles
 
-A coding agent writes a change in minutes. The change then waits: for someone
-to decide what to build next, for a review, for a conflict with main, for a
-failed check to run again. Most of the time between a goal and merged code is
-waiting, and each wait lasts until a person notices it.
+Most coding agents can write code in minutes, but then the wait begins:
+someone must decide what to build next, review the change, resolve a conflict
+with main and rerun a failed check. Each wait lasts until a person notices it.
 Meta-Harness exists to remove those waits. It follows these rules:
 
-1. **The goal is merged work that makes main better.** A task that has stopped
-   is a fault in the system, and each stop has an owner and a next step.
+1. **The goal is merged work that makes main better.** A stopped task has an
+   owner and a next step.
 2. **A pull request merges when main is better with it than without it.**
-   Quality comes from many small merged changes, each built on the last.
-3. **Progress stays done.** A review that passed a commit stands for that commit,
+   Quality comes from small changes merged often.
+3. **Finished work is not redone.** A review that passed a commit stands for that commit,
    and a retry continues from the task's open pull request.
 4. **It takes the clear next step without asking.** That includes resolving a
    conflict and rerunning a flaky check.
@@ -70,8 +69,7 @@ Meta-Harness exists to remove those waits. It follows these rules:
    its budget plus an overage, 10% unless you change it. The Task Manager may
    raise one task's limit once, to at most twice its size, when the goal's
    budget has room. Past that it asks you.
-10. **What it shows you helps you decide,** and is as short as the decision
-    allows.
+10. **It shows you only what helps you decide.**
 11. **It works with each repo's own checks and deploy.** It reads what they
     already say before it runs anything itself. A change is done when the
     repo's own deploy says it is live.
@@ -79,7 +77,7 @@ Meta-Harness exists to remove those waits. It follows these rules:
 Two parts of Meta-Harness apply these rules. The **Goal Planner** decides what
 work a goal needs. The **Task Manager** gets each task merged, and acts when a
 task stops. When it needs a decision from you, it lists the actions you can
-take, best first.
+take, the recommended one first.
 
 The rules in full are in the design's
 [Goal seeking](docs/technical-design.md#goal-seeking) section.
@@ -88,16 +86,15 @@ The rules in full are in the design's
 
 1. **A second model can review a plan before you approve it.** A wrong plan is
    expensive, because every task built on it is paid for. A
-   model that checks its own plan repeats its own mistakes. So a planning agent
+   model that checks its own plan tends to miss its own mistakes. So a planning agent
    drafts the work as sized, dependency-ordered tasks, a second model looks for
    what the plan gets wrong, and the planner fixes what it finds. Both are paid
    model runs, inside the planning limits in configuration. You approve one
    plan, with its open questions and its spend limit beside the button.
-2. **A pull request merges when main is better with it than without it.** A
-   review that waits for a perfect change does not end, since each round finds
-   something new. So a reviewer on a different model from the author sorts each
-   finding by that one test. A finding that would make main worse goes to a fix
-   run. Any other becomes a follow-up for a later pull request, and never holds
+2. **A review sorts findings by whether they make main worse.** A review that
+   waits for a perfect change can run round after round. So a reviewer on a
+   different model from the author sorts each finding by one test, whether it
+   would make main worse. A finding that would goes to a fix run. Any other becomes a follow-up for a later pull request, and never holds
    this one.
 3. **A stopped task is a defect with an owner.** A conflict, a flaky check or
    a spent limit leaves a task sitting until a person notices. So the Task Manager looks at every open task about once a
@@ -105,7 +102,7 @@ The rules in full are in the design's
    when the goal allows, clear what blocks the merge, fix the findings, try a
    stronger model, then ask a person. It tries each step a bounded number of
    times, and every ask comes with the button that does it.
-4. **It works with each repo's own checks and deploy.** A repo already says
+4. **Checks and deploys come from the repo itself.** A repo already says
    whether a change is good, through its CI, its deploy and its security
    alerts. Running a copy of those pays for them twice. So Meta-Harness reads
    what a repo's CI says before it runs anything itself. A base branch the
@@ -419,7 +416,7 @@ whole tasks against a fake gateway at no cost (`make e2e` there).
 ## Configuration
 
 Settings that change behavior are versioned configuration. An admin edits them on
-the console's **Configuration** page, which checks them when saved. At startup, a bad setting with a safe default falls back to that default and is listed in what needs you. Any other bad setting stops its service, with an error that names it. The shipped defaults are in
+the console's **Configuration** page, which checks them when saved. At startup, a bad setting with a safe default falls back to that default and appears in what needs you. Any other bad setting stops its service, with an error that names it. The shipped defaults are in
 `config/`:
 
 | File | What it sets |
@@ -513,7 +510,7 @@ a base in [`VERSION`](VERSION), with a minor bump for each feature and a patch b
 
 ## Contributing
 
-Work arrives as goals and issues, and Meta-Harness does most of it itself. People and agents follow
+Work arrives as goals and issues, and Meta-Harness does much of it itself. People and agents follow
 the same rules, in [`AGENTS.md`](AGENTS.md):
 
 - Branch and open a pull request. Keep to the paths the issue names.
