@@ -46,7 +46,7 @@ repository itself.
 
 ## Five key innovations
 
-1. **A second model reviews each plan before you pay for it.** A planning agent reads your
+1. **A second model reviews each plan before you approve it.** A planning agent reads your
    repos and drafts the work as sized, dependency-ordered tasks; the second
    model looks for what the plan gets wrong, and the planner fixes what it
    finds. You approve one plan, with its open questions and its spend
