@@ -234,11 +234,11 @@ test("when the plan's changes are the review's own fixes, the review says them a
   expect(changedByReview({ review, changes, applied_fix: { from_version: 1, fixes: [], changes: [] } } as never)).toBe("");
 });
 
-test("a running review offers Approve now as a link, and a ready or link-less decision does not", () => {
+test("a running review offers Approve now as a button like the others, and a ready or link-less decision does not", () => {
   const acted: string[] = [];
   const improving: PlanAsk = { state: "improving", says: "gpt-6-sol is checking the plan for problems.", buttons: [], link: { action: "approve_plan", label: "Approve now" } };
   const first = shown(<DecisionBar decision={improving} busy={false} onAct={(action) => acted.push(action)} />);
-  fireEvent.click(screen.getByText("Approve now"));
+  fireEvent.click(screen.getByRole("button", { name: "Approve now" }));
   expect(acted).toEqual(["approve_plan"]);
   first.unmount();
   const second = shown(<DecisionBar decision={READY} busy={false} onAct={() => undefined} />);

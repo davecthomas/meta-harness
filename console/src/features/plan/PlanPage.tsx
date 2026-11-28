@@ -59,6 +59,8 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
           {button.label}
         </Button>
       ))}
+      {/* A way through that is not the recommended course: a button like the others, never the filled one. */}
+      {decision.link && <Button variant="default" disabled={busy} onClick={() => onAct(decision.link!.action)}>{decision.link.label}</Button>}
     </Group>
   );
   // In a row, the sentence takes the room the buttons leave. In a column, a flex basis would be a height: the
@@ -68,7 +70,6 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
       {working && <Loader size="sm" />}
       <Stack gap={2}>
         <Text size="lg" fw={600} lh={1.35} data-testid="plan-decision-says">{decision.says}</Text>
-        {decision.link && <Anchor component="button" type="button" size="sm" ta="left" onClick={() => onAct(decision.link!.action)}>{decision.link.label}</Anchor>}
         {/* While the planner or its reviewer works, nothing is asked: the page follows it as it goes. */}
         {working && <Text size="sm" c="dimmed">Nothing needs you until this finishes.</Text>}
       </Stack>
