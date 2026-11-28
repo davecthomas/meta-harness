@@ -1,4 +1,4 @@
-# Meta-Harness
+# Muxxy
 
 **Agentic engineering that takes a goal to merged code.**
 
@@ -17,7 +17,7 @@ the code: how to split a hard problem, which model to give each piece, whether
 a change is good enough to merge, and what to do when a run stalls. With a
 coding agent in a terminal, a person makes every one of those decisions.
 
-Meta-Harness makes those decisions. Give it a goal, and it:
+Muxxy makes those decisions. Give it a goal, and it:
 
 - **Breaks the problem down.** A planning agent reads your repos and turns the
   goal into small tasks in dependency order, each sized for one pull request.
@@ -32,8 +32,8 @@ Meta-Harness makes those decisions. Give it a goal, and it:
 - **Asks only for your decisions.** Approving a plan or raising a budget comes
   with a button that does it.
 
-Meta-Harness is self-hosting. Problems found while running it become goals in
-its own console, Muxxy.
+Muxxy is self-hosting. Problems found while running it become goals in
+its own console.
 
 ---
 
@@ -58,7 +58,7 @@ its own console, Muxxy.
 
 ## First principles
 
-Meta-Harness follows these rules:
+Muxxy follows these rules:
 
 1. **The goal is merged work that makes main better.** A stopped task has an
    owner and a next step.
@@ -83,7 +83,7 @@ Meta-Harness follows these rules:
     already say before it runs anything itself. A change is done when the
     repo's own deploy says it is live.
 
-Two parts of Meta-Harness apply these rules. The **Goal Planner** decides what
+Two parts of Muxxy apply these rules. The **Goal Planner** decides what
 work a goal needs. The **Task Manager** gets each task merged, and acts when a
 task stops. When it needs a decision from you, it lists the actions you can
 take, the recommended one first.
@@ -113,14 +113,14 @@ The rules in full are in the design's
    times, and every ask comes with the button that does it.
 4. **Checks and deploys come from the repo itself.** A repo already says
    whether a change is good, through its CI, its deploy and its security
-   alerts. Running a copy of those pays for them twice. So Meta-Harness reads
+   alerts. Running a copy of those pays for them twice. So Muxxy reads
    what a repo's CI says before it runs anything itself. A base branch the
    repo's checks passed is not checked again, and a failing one gets one task
    that fixes it. A fix run starts from the failed job's own log. A task ends
    when the repo's deploy says the change is live, and a repo's security
    alerts become issues.
 5. **Its measure is dollar-hours per successful task.** A price per token does
-   not say what a finished change cost in money and time. So Meta-Harness multiplies every
+   not say what a finished change cost in money and time. So Muxxy multiplies every
    attempt's dollars by its hours, failures included, and divides by how far
    the tasks succeeded. A router sends each task to the model and harness that
    fit its difficulty, by tiers that are configuration you edit. The
@@ -131,7 +131,7 @@ The rules in full are in the design's
 
 A coding agent in a terminal still needs a developer at the keyboard: to break
 the work down, choose the model, prompt, watch, review the diff, and fix what it
-missed. Meta-Harness does each of those steps itself.
+missed. Muxxy does each of those steps itself.
 
 ### Agentic planning
 
@@ -299,7 +299,7 @@ provider keys. It also pins each run's model and enforces each run's spend limit
 
 ## Domain model
 
-The records Meta-Harness keeps:
+The records Muxxy keeps:
 
 ```mermaid
 classDiagram
@@ -519,7 +519,7 @@ a base in [`VERSION`](VERSION), with a minor bump for each feature and a patch b
 
 ## Contributing
 
-Work arrives as goals and issues, and Meta-Harness does much of it itself. People and agents follow
+Work arrives as goals and issues, and Muxxy does much of it itself. People and agents follow
 the same rules, in [`AGENTS.md`](AGENTS.md):
 
 - Branch and open a pull request. Keep to the paths the issue names.
@@ -529,5 +529,5 @@ the same rules, in [`AGENTS.md`](AGENTS.md):
 
 ## License
 
-Meta-Harness is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Dave Thomas; see
+Muxxy is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Dave Thomas; see
 [`NOTICE`](NOTICE).
