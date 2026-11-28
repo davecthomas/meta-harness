@@ -58,4 +58,4 @@ line-length = 120
 extend-exclude = ["samples", "images", "config/skills"]
 
 [tool.uv.sources]
-ai-api-unified = { git = "https://github.com/davecthomas/ai-api-unified", rev = "06bdc45970eb9055a622df1a2c7e48174f267ffa" }
+ai-api-unified = { git = "https://github.com/davecthomas/ai-api-unified", rev = "a761a7c3e28910cc1c157ec364c83244ff5622f3" }
