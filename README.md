@@ -105,12 +105,14 @@ The rules in full are in the design's
    different model from the author sorts each finding by one test, whether it
    would make main worse. A finding that would goes to a fix run. Any other becomes a follow-up for a later pull request, and never holds
    this one.
-3. **A stopped task is a defect with an owner.** A conflict, a flaky check or
-   a spent limit leaves a task sitting until a person deals with it. So the Task Manager looks at every open task about once a
-   minute and takes the first step that applies, in a fixed order: merge it
-   when the goal allows, clear what blocks the merge, fix the findings, try a
-   stronger model, then ask a person. It tries each step a bounded number of
-   times, and every ask comes with the button that does it.
+3. **Muxxy gets a stopped task moving again itself.** Without it, a task that
+   hits a conflict, a flaky check or a spent limit sits until a person steps
+   in. Muxxy's Task Manager looks at every open task about once a minute and
+   takes the first step that applies, in a fixed order: merge it when the goal
+   allows, clear what blocks the merge, fix the findings, try a stronger
+   model. It tries each step a bounded number of times. It asks a person only
+   when those steps are used up, and every ask comes with the button that
+   does it.
 4. **Checks and deploys come from the repo itself.** A repo already says
    whether a change is good, through its CI, its deploy and its security
    alerts. Running a copy of those pays for them twice. So Muxxy reads
