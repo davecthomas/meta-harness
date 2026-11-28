@@ -93,7 +93,7 @@ The rules in full are in the design's
 
 ## Key innovations
 
-1. **A second model can review a plan before you approve it.** A wrong plan is
+1. **Adversarial plan review: a skeptical second model finds a plan's gaps, and the planner fixes them.** A wrong plan is
    expensive, because every task built on it is paid for. A
    model that checks its own plan tends to miss its own mistakes. So a planning agent
    drafts the work as sized, dependency-ordered tasks, a second model looks for
