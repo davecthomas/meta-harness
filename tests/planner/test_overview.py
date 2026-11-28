@@ -133,7 +133,7 @@ def test_two_goals_facts_give_one_report_and_an_unchanged_digest_writes_none(wor
     assert held["written"] is False and report["written_at"] in held["note"], "the last is too recent"
     assert held["stale"] is True, "the goals moved and no new report could be written: the page holds its words back"
     _settings(monkeypatch, min_seconds=1)
-    client.app.state.overview.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    client.app.state.overview.mine().latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
     moved = client.get("/v1/overview/report", params=SINCE, headers=OPERATOR).json()
     assert moved["written"] is True and len(gateway.calls) == 2
     assert moved["report"]["digest"] != report["digest"]
@@ -312,7 +312,7 @@ def test_a_question_is_answered_from_the_facts_and_the_named_goals_events(world,
     payload = event["payload"]
     assert payload["model"] == overview.settings()["model"] and payload["usd_cost"] == "0.0030"
     assert payload["question"] == question and event["actor"] == "dave"
-    assert client.app.state.overview.spent_today() == Decimal("0.0030")
+    assert client.app.state.overview.mine().spent_today() == Decimal("0.0030")
 
     class Log:
         def read(self, from_position=0, limit=500, **filters):
@@ -350,7 +350,7 @@ def test_an_answer_the_record_does_not_hold_says_so(world, monkeypatch):
         data = {"answer": "", "in_record": True}
         return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": "0.0010"})
 
-    client.app.state.overview.asker = functools.partial(
+    client.app.state.overview.mine().asker = functools.partial(
         overview.answer_question, transport=httpx.MockTransport(unknown)
     )
     body = client.post("/v1/overview/ask", json={"question": "Who wrote the spec?"}, headers=OPERATOR).json()
@@ -377,13 +377,15 @@ def test_a_model_failure_answers_an_error_and_records_no_answer(world, monkeypat
         calls.append(request)
         return failing
 
-    client.app.state.overview.asker = functools.partial(overview.answer_question, transport=httpx.MockTransport(fail))
+    client.app.state.overview.mine().asker = functools.partial(
+        overview.answer_question, transport=httpx.MockTransport(fail)
+    )
     failed = client.post("/v1/overview/ask", json={"question": "What is moving?"}, headers=OPERATOR)
 
     assert failed.status_code == 502 and failed.json()["detail"].startswith("the question could not be answered")
     assert len(calls) == tries, "a transient failure is retried before it is reported"
     assert not [e for e in events.stored.values() if e["event_type"] == overview.ASKED], "no answer is recorded"
-    assert client.app.state.overview.spent_today() == Decimal(0)
+    assert client.app.state.overview.mine().spent_today() == Decimal(0)
 
 
 def test_nothing_in_the_record_is_said_without_a_model_call(world, monkeypatch):

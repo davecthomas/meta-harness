@@ -1,0 +1,191 @@
+"""A console user sees and acts on their own goals only (docs/specs/multi-user.md, src/meta_harness/owners.py)."""
+
+import re
+import uuid
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from meta_harness import db, owners
+from meta_harness.planner import service as planner_service
+from meta_harness.planner.service import create_app
+from .test_planner import REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
+
+pytestmark = pytest.mark.db
+OPERATOR = {"Authorization": "Bearer op-key"}
+
+
+def _as(user: str) -> dict:
+    """The headers the edge sends for a signed-in console user."""
+    return {"Authorization": "Bearer svc", "X-MH-Actor": user}
+
+
+def _user(name: str) -> str:
+    return f"{name}-{uuid.uuid4().hex[:6]}@example.com"
+
+
+@pytest.fixture
+def console():
+    """The planner as the edge reaches it (a service key that names the user) and as an operator's key does."""
+    app = create_app(
+        Events(),
+        FakeTracker(),
+        FakeTasks(),
+        operator_keys={"op-key": "dave"},
+        service_keys={"svc": "console"},
+        sweep_seconds=0,
+        titler=_no_title,
+    )
+    with TestClient(app) as client:
+        yield client
+    owners.ask_as(None)
+
+
+def _goal(client, headers: dict, statement: str = "Add exports.") -> dict:
+    made = client.post(
+        "/v1/goals", json={"statement": statement, "repos": [REPO], "label": _label(), "start": False}, headers=headers
+    )
+    assert made.status_code == 201, made.text
+    return made.json()
+
+
+def test_the_owner_of_a_goal_is_its_creator_and_only_they_may_see_it():
+    goal = {"owner": "Ana@Example.com", "created_by": "someone-else"}
+    assert owners.owner_of(goal) == "ana@example.com"
+    assert owners.may_see("ana@example.com", goal) and not owners.may_see("bo@example.com", goal)
+    # A goal from before owners were recorded is its creator's.
+    assert owners.may_see("ana@example.com", {"owner": None, "created_by": "ana@example.com"})
+
+
+def test_a_user_sees_their_own_goal_and_another_user_sees_no_such_goal(console):
+    ana, bo = _user("ana"), _user("bo")
+    goal = _goal(console, _as(ana))
+
+    assert goal["owner"] == ana
+    assert console.get(f"/v1/goals/{goal['id']}", headers=_as(ana)).status_code == 200
+    assert goal["id"] in [g["id"] for g in console.get("/v1/goals?limit=1000", headers=_as(ana)).json()["goals"]]
+
+    other = console.get(f"/v1/goals/{goal['id']}", headers=_as(bo))
+    assert other.status_code == 404 and other.json()["detail"] == "no such goal", "the same as a goal that never was"
+    listed = console.get("/v1/goals?limit=1000", headers=_as(bo)).json()
+    assert listed["goals"] == [] and listed["total"] == 0
+
+
+def test_a_user_cannot_change_cancel_or_plan_another_users_goal(console):
+    ana, bo = _user("ana"), _user("bo")
+    goal = _goal(console, _as(ana))
+    path = f"/v1/goals/{goal['id']}"
+
+    assert console.patch(path, json={"statement": "Mine now."}, headers=_as(bo)).status_code == 404
+    for action in ("pause", "resume", "cancel", "approve", "replan"):
+        assert console.post(f"{path}/{action}", json={}, headers=_as(bo)).status_code == 404, action
+    assert console.get(path, headers=_as(ana)).json()["statement"] == "Add exports."
+
+
+def test_search_finds_only_the_users_own_goals(console):
+    ana, bo = _user("ana"), _user("bo")
+    word = f"zebra{uuid.uuid4().hex[:8]}"
+    goal = _goal(console, _as(ana), f"Add the {word} report.")
+
+    assert goal["id"] in console.get(f"/v1/search?q={word}", headers=_as(ana)).text
+    assert goal["id"] not in console.get(f"/v1/search?q={word}", headers=_as(bo)).text
+
+
+def test_an_operators_key_and_a_services_own_work_read_every_goal(console):
+    ana = _user("ana")
+    goal = _goal(console, _as(ana))
+
+    assert console.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).status_code == 200
+    # A service's own call names no user.
+    assert console.get(f"/v1/goals/{goal['id']}", headers={"Authorization": "Bearer svc"}).status_code == 200
+
+
+def test_no_route_of_the_planner_shows_or_changes_another_users_goal(console):
+    """Every route, asked by another user: one that names the goal answers as if it did not exist, and none
+    answers with the goal's id or its words. A new route that reads a goal some other way fails here."""
+    ana, bo = _user("ana"), _user("bo")
+    word = f"walrus{uuid.uuid4().hex[:8]}"
+    goal = _goal(console, _as(ana), f"Count every {word}.")
+    leaked: list[str] = []
+    for route in console.app.routes:
+        path = getattr(route, "path", "")
+        if not path.startswith("/v1/"):
+            continue
+        names_goal = "{goal_id}" in path or "{id}" in path and path.startswith("/v1/goals/")
+        url = re.sub(r"\{(goal_id|id)\}", goal["id"], path)
+        url = re.sub(r"\{[^}]+\}", "x", url)
+        for method in sorted(getattr(route, "methods", set()) - {"HEAD", "OPTIONS"}):
+            body = None if method in ("GET", "DELETE") else {}
+            answer = console.request(method, url, json=body, headers=_as(bo))
+            if goal["id"] in answer.text or word in answer.text:
+                leaked.append(f"{method} {path} answered with the goal")
+            elif names_goal and answer.status_code < 400:
+                leaked.append(f"{method} {path} answered {answer.status_code} for a goal that is not the user's")
+    assert leaked == [], "\n".join(leaked)
+
+
+def test_the_migration_gives_every_earlier_goal_an_owner_and_changes_nothing_when_run_again():
+    creator, admin, service_made = (
+        _user("creator"),
+        f"aaa-{uuid.uuid4().hex[:6]}@example.com",
+        "g-" + uuid.uuid4().hex[:8],
+    )
+    by_user = "g-" + uuid.uuid4().hex[:8]
+    migration = (Path(planner_service.__file__).parent / "migrations" / "0050_goal_owner.sql").read_text()
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.console_user (email, role, status, invited_by, invited_at) VALUES "
+            "(%s, 'user', 'active', 'test', now()), (%s, 'admin', 'active', 'test', now() - interval '100 years')",
+            (creator, admin),
+        )
+        for goal_id, made_by in ((by_user, creator.upper()), (service_made, "planner")):
+            conn.execute(
+                "INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
+                "status) VALUES (%s, %s, 'Old work.', %s, %s, 'fix', 'operator', 'paused')",
+                (goal_id, made_by, [REPO], _label()),
+            )
+        before = conn.execute("SELECT count(*) FROM planner.goal").fetchone()[0]
+
+        conn.execute(migration)
+        conn.execute(migration)
+
+        found = dict(
+            conn.execute("SELECT id, owner FROM planner.goal WHERE id = ANY(%s)", ([by_user, service_made],)).fetchall()
+        )
+        assert found == {by_user: creator, service_made: admin}, "a user's goal stays theirs; any other is the admin's"
+        assert conn.execute("SELECT count(*) FROM planner.goal").fetchone()[0] == before, "no goal is lost"
+        assert conn.execute("SELECT count(*) FROM planner.goal WHERE owner IS NULL").fetchone()[0] == 0
+        conn.execute("DELETE FROM planner.goal WHERE id = ANY(%s)", ([by_user, service_made],))
+        conn.execute("DELETE FROM planner.console_user WHERE email = ANY(%s)", ([creator, admin],))
+
+
+def test_each_user_has_their_own_overview_report_and_an_operators_key_has_its_own():
+    """A report is model-written text about goals, kept between visits: one kept for everyone would show a
+    user another user's work."""
+    from meta_harness.planner import overview
+
+    every = overview.Overviews(Events(), FakeTasks())
+    with owners.acting_as("ana@example.com"):
+        anas = every.mine()
+        assert every.mine() is anas and anas.owner == "ana@example.com"
+    with owners.acting_as("bo@example.com"):
+        assert every.mine() is not anas and every.mine().owner == "bo@example.com"
+    assert every.mine().owner is None, "an operator's key names no user"
+
+
+def test_a_report_in_the_event_log_is_read_only_by_its_owner():
+    from meta_harness.planner import overview
+
+    events = Events()
+    events.emit(overview.EVENT, {"headline": "Ana's goals are moving.", "owner": "ana@example.com", "usd_cost": "0.01"})
+    events.emit(overview.EVENT, {"headline": "From before owners.", "usd_cost": "0.02"})
+
+    def loaded(owner):
+        one = overview.Overview(events, FakeTasks(), owner=owner)
+        one.load()
+        return (one.latest or {}).get("headline")
+
+    assert loaded("ana@example.com") == "Ana's goals are moving."
+    assert loaded("bo@example.com") is None
+    assert loaded(None) == "From before owners."

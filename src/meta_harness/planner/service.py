@@ -53,7 +53,7 @@ from pydantic import BaseModel, Field, ValidationError
 from meta_harness import fallback, outbound
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
-from meta_harness import acting, auth, db, github_user, retrying
+from meta_harness import acting, auth, db, github_user, owners, retrying
 from meta_harness.costs import api as costs_api
 from meta_harness.config import api as config_api
 from meta_harness.config import store as config_store
@@ -663,11 +663,18 @@ def create_app(
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 
-    def operator(key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")) -> str:
-        """Who is acting: the operator key's label, or for a service key (the console) the operator it names."""
+    async def operator(
+        key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")
+    ) -> str:
+        """Who is acting: the operator key's label, or for a service key (the console) the operator it names.
+
+        A console user the edge names is held to their own goals from here on (owners.py). It is a coroutine so
+        that naming them holds for the handler: a plain function would run in a thread of its own."""
         if label := auth.label_for(key, operators):
+            owners.ask_as(None)
             return label
         if label := auth.label_for(key, services):
+            owners.ask_as(actor)
             return actor or label
         raise HTTPException(status_code=401, detail="unknown API key")
 
@@ -1955,7 +1962,7 @@ def create_app(
 
     spec_draft.register(app, operator, spec_issue, spec_drafter)
     users.register(app, operator, events)
-    app.state.overview = overview.Overview(events, tasks, overview_writer, overview_asker)
+    app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)
     overview.register(app, operator, app.state.overview)
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))
     needs.register(app, operator, tasks, events)
