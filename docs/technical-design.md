@@ -487,16 +487,15 @@ candidates, in order.
 ```json
 "router": {
   "tiers": [
-    {"name": "standard", "description": "A feature or fix inside one module, with clear acceptance checks, or anything smaller: config, copy, a one-file edit.",
+    {"name": "standard", "description": "Most work: a feature or fix in one service or one part of the console, with clear acceptance checks, even when it touches several files, their tests and the docs. Also anything smaller: config, copy, a one-file edit.",
      "models": ["harness:pi-lean/claude:claude-sonnet-5-5", "harness:pi-lean/openai-responses:gpt-5.6-luna"],
      "thinking": "medium"},
-    {"name": "complex", "description": "Cross-module changes, migrations, concurrency, security-sensitive code, or vague requirements.",
+    {"name": "complex", "description": "Work that spans services or changes how they talk to each other, a database migration, a workflow change, concurrency, security-sensitive code, or requirements that leave the design open.",
      "models": ["harness:pi-careful/claude:claude-opus-5-5", "harness:pi-careful/openai-responses:gpt-6-sol"],
      "thinking": "high"}
   ],
   "classifier": {
     "engine": "openai-decisions",
-    "min_confidence": 0.7,
     "fallbacks": [
       {"engine": "jev", "model": "jev-latest", "timeout_seconds": 3},
       {"engine": "claude", "model": "claude-haiku-5-5"}
@@ -550,8 +549,15 @@ process and shares it across tasks; the library keeps per-call state in
 context variables.
 
 - The ai-api-unified router classifies the task with its classifier model,
-  or a fallback when it cannot answer, and below `min_confidence` it picks
-  `default_tier`. The classifier that picked the tier, as `engine:model`, is
+  or a fallback when it cannot answer. The shipped router sets no
+  `min_confidence`: with one, a pick the classifier was unsure of went one
+  tier up, and with two tiers that sent 29 of 97 tasks to the top one
+  (measured 2026-11-29). An issue sized small or medium is also held to
+  `default_tier` (`task_activities._ceiling`), whatever the classifier says
+  of its words: the size is a second reading of the same issue. A task that
+  fails there is run again on the stronger tier by the Task Manager, which
+  lifts the ceiling. An operator's own `max_tier` on a task comes first. The
+  classifier that picked the tier, as `engine:model`, is
   kept in `run_service.routing_decision.classifier` and on the `task_routed`
   event, and Decisions by AI names it.
 - The RunTask workflow tries the tier's candidates in order. A run that ends

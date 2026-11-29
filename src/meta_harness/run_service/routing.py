@@ -142,6 +142,20 @@ def router(models: dict[str, list[str]] | None = None) -> AiRouteClassifier:
     return _file_router()
 
 
+def default_tier() -> str:
+    """The router's default tier: the one for ordinary work, and for a task no classifier can place. "" when
+    the router names none."""
+    if _from_database():
+        from meta_harness.config import store
+
+        document = store.active_document("ai_models")[1].get("router") or {}
+    else:
+        from meta_harness.config.kinds import seed_tiers
+
+        document = seed_tiers()
+    return str(document.get("default_tier") or "")
+
+
 # The provider whose key a candidate's engine needs, by how the engine's name starts.
 ENGINE_PROVIDERS = (
     ("claude", "anthropic"),
