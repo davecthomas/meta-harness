@@ -29,7 +29,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from meta_harness import auth
-from meta_harness.config import images, programs, skills, store
+from meta_harness.config import ai_models, images, programs, skills, store
 from meta_harness.config.classifiers import classifier_engines
 from meta_harness.config.kinds import KINDS, ConfigError, sandbox_ceiling
 from meta_harness.config.models import catalog, embedding_catalog
@@ -140,6 +140,11 @@ def router(
             return programs.listed(image)
         except programs.ProgramsUnreadable as err:
             raise HTTPException(status_code=422, detail=str(err)) from err
+
+    @api.get("/v1/config/ai-models", dependencies=[Depends(auth.admin_only)])
+    def every_model(who: str = Depends(operator)) -> dict:
+        """Every model Muxxy uses, by job, as the services read them now (ai_models.py)."""
+        return ai_models.page()
 
     @api.get("/v1/config/classifiers")
     def classifiers(who: str = Depends(operator)) -> dict:

@@ -14,6 +14,7 @@ import { ProfilesView } from "./ProfilesView";
 import { SkillsView } from "./SkillsView";
 import { JsonDialog, ReviewDialog, StagedBar } from "./StagedChanges";
 import { TiersView } from "./TiersView";
+import { AiModelsView } from "./AiModelsView";
 import { useClassifierEngines } from "./ClassifierFields";
 import { TrackersView } from "../trackers/TrackersView";
 import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
@@ -30,7 +31,8 @@ export function ConfigPage() {
   const [source, setSource] = useState<"db" | "file">("db");
   const [maxSandboxes, setMaxSandboxes] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const kind = (params.get("kind") as ConfigKind) || "tiers";
+  // "models": the AI models tab, every model Muxxy uses by job; the rest are the configuration kinds.
+  const kind = (params.get("kind") as ConfigKind | "models") || "models";
 
   const reload = useCallback(() => {
     api.configKinds().then(
@@ -61,11 +63,15 @@ export function ConfigPage() {
       )}
       <Tabs value={kind} onChange={(value) => value && setParams({ kind: value })} keepMounted={false}>
         <Tabs.List mb="lg">
+          <Tabs.Tab value="models">AI models</Tabs.Tab>
           {kinds.filter((k) => k.kind !== "repos").map((k) => (
             // The tab names the kind alone, so the row fits one line; its version is in the panel under it.
             <Tabs.Tab key={k.kind} value={k.kind}>{k.title}</Tabs.Tab>
           ))}
         </Tabs.List>
+        <Tabs.Panel value="models">
+          <AiModelsView open={(where) => setParams({ kind: where })} />
+        </Tabs.Panel>
         {kinds.filter((k) => k.kind !== "repos").map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
             <KindPanel summary={k} onSaved={reload} maxSandboxes={maxSandboxes} />

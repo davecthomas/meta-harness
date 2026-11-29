@@ -45,7 +45,7 @@ function stub(onPut: (body: any, url: string) => Promise<Response>) {
 function renderPage() {
   return render(
     <MantineProvider theme={theme}>
-      <MemoryRouter initialEntries={["/config"]}>
+      <MemoryRouter initialEntries={["/config?kind=tiers"]}>
         <ConfigPage />
       </MemoryRouter>
     </MantineProvider>,
