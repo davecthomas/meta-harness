@@ -321,3 +321,16 @@ test("Advanced: JSON refuses a document whose shape the view can't show, and sta
   expect(screen.queryByText(/changes? to version 1/)).toBeNull();
   expect(screen.getByText("Tier 1")).toBeTruthy();
 });
+
+
+test("a tab that is not there opens the first one, never an empty page", async () => {
+  stub(() => respond({}));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/config?kind=no_such_tab"]}>
+        <ConfigPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect((await screen.findByRole("tab", { name: "AI models" })).getAttribute("aria-selected")).toBe("true");
+});

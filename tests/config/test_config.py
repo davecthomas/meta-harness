@@ -590,7 +590,9 @@ def test_the_models_document_starts_as_what_each_service_read_and_changes_nothin
     assert store.current_document("tiers") == before["tiers"]
     assert store.current_document("task_policy") == before["task_policy"]
     now = store.current_document("planning")
-    assert now["candidate"] == before["planning"]["candidate"] and now["candidates"] == [now["candidate"]]
+    # The first model of each job is what the service used; the shipped second model follows it.
+    assert now["candidate"] == before["planning"]["candidate"] and now["candidates"][0] == now["candidate"]
+    assert now["candidates"][1:] == ["harness:pi-plan/openai-responses:gpt-6-sol"]
     for section in ("updates", "overview", "narratives", "similar_goals"):
         assert now[section]["model"] == before["planning"][section]["model"]
     # Every model named is allowed, so the first save is not refused for what was already running.
@@ -607,7 +609,7 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
     document["jobs"]["report"]["models"] = ["claude:claude-haiku-5-5"]
     document["jobs"]["clean_up"]["models"] = ["claude:claude-haiku-5-5"]
     document["jobs"]["size"]["models"] = []
-    document["jobs"]["plan"]["models"] = ["openai-responses:gpt-6-sol"]
+    document["jobs"]["plan"]["models"] = ["openai-responses:gpt-6-sol", "claude:claude-opus-5-5"]
     document["jobs"]["pr_review"]["models"] = ["openai-responses:gpt-6-sol"]
     saved = client.put("/v1/config/ai_models", json={"document": document})
     assert saved.status_code == 200, saved.text
@@ -615,6 +617,11 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
     planning = store.current_document("planning")
     assert planning["updates"]["model"] == planning["overview"]["model"] == "claude:claude-haiku-5-5"
     assert planning["candidate"] == "harness:pi-plan/openai-responses:gpt-6-sol"
+    # Every planning model, in order: a planning task is pinned to them all and tries the next when it must.
+    assert planning["candidates"] == [
+        "harness:pi-plan/openai-responses:gpt-6-sol",
+        "harness:pi-plan/claude:claude-opus-5-5",
+    ]
     assert store.current_document("task_policy")["review"]["reviewers"] == [
         "harness:pi-review/openai-responses:gpt-6-sol"
     ]
@@ -642,7 +649,6 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
             lambda d: d["allowed"].remove("claude:claude-opus-5-5"),
             "claude:claude-opus-5-5 is used and is not in the allowed models",
         ),
-        (lambda d: d["jobs"]["plan"]["models"].append("openai-responses:gpt-6-sol"), "Plan a goal takes one model"),
         (lambda d: d["jobs"].update(dance={"models": ["claude:claude-opus-5-5"]}), "jobs.dance is not a job"),
     ],
 )

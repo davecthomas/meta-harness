@@ -5110,8 +5110,7 @@ cannot change stay read-only.
   the tool the job needs. Every model field offers the allowed models only.
   A save is refused when a job names a model outside the allowed list, when
   the library does not know an allowed model, or when a job that needs a
-  model has none. Plan a goal takes one model: its run has no second to try.
-  Find similar goals takes one for good, since two embedding models' numbers
+  model has none. Find similar goals takes one for good, since two embedding models' numbers
   cannot be compared. Size an issue may have none, which turns sizing off.
 
   A job of single calls (size, write, report, clean up) tries its next model
@@ -5128,6 +5127,16 @@ cannot change stay read-only.
   (`ai_models.usable_models`). The run service's writing pass gets its
   profile from `GET /v1/payer` (`job_profiles`). A call the deployment's keys
   pay for names no profile and runs on the job's first model.
+
+  Plan a goal tries its next model in the run service. A planning task's
+  `pin` names every planning model in order, separated by commas
+  (`routing.pinned_all`). The prepare activity runs the first and keeps the
+  rest as `PreparedRun.pinned_more`, and the workflow tries them in order
+  when a run cannot go on, as it does a tier's candidates. A run that ended
+  on its own limits does not move on. A workflow started before this has an
+  empty `pinned_more`, so its replay is unchanged. A shipped deployment's
+  first models document takes each job's second model from
+  `config/planner.json`'s `job_fallbacks`.
 
   Where services read configuration from the database, they read every model
   from this document. `store.current_document` puts its models into the

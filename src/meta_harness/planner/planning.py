@@ -325,7 +325,9 @@ async def start(
             description=prompt(goal, note, before, issues, await asyncio.to_thread(specs.of, goal["id"])),
             acceptance_checks=[],
             goal_id=goal["id"],
-            pin=config["candidate"],
+            # Every planning model in order (AI models, Plan a goal): the next is tried when a run on the
+            # one before cannot go on.
+            pin=",".join(config.get("candidates") or [config["candidate"]]),
             max_usd=str(config["max_usd"]),
         )
     except TaskApiError as err:

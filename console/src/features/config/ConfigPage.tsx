@@ -63,7 +63,7 @@ export function ConfigPage() {
           Versions saved here are stored, but the services use them only once MH_CONFIG_SOURCE is db.
         </Alert>
       )}
-      <Tabs value={kind} onChange={(value) => value && setParams({ kind: value })} keepMounted={false}>
+      <Tabs value={kinds.some((k) => tabbed(k) && k.kind === kind) ? kind : kinds.find(tabbed)?.kind ?? null} onChange={(value) => value && setParams({ kind: value })} keepMounted={false}>
         <Tabs.List mb="lg">
           {kinds.filter(tabbed).map((k) => (
             // The tab names the kind alone, so the row fits one line; its version is in the panel under it.

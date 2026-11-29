@@ -1,5 +1,7 @@
 """A goal's planning task: its run proposes issues and changes no file, so it ends with no publish and no review."""
 
+from dataclasses import replace
+
 from temporalio import activity
 from temporalio.activity import _Definition
 from temporalio.testing import ActivityEnvironment
@@ -88,6 +90,34 @@ async def test_a_plans_review_is_told_to_review_and_not_to_draft_issues(monkeypa
     planner = Candidate("harness:pi-plan/claude:m", "pi-plan", "claude", "m", {"tools": ["read", "create_issue"]})
     monkeypatch.setattr(routing, "pinned", lambda pin: planner)
     assert (await ActivityEnvironment().run(activities.prepare, request)).template == "plan-v1"
+
+
+async def test_a_pin_of_several_pairs_runs_the_first_and_keeps_the_rest_in_order(monkeypatch):
+    from meta_harness.run_service import routing
+    from meta_harness.run_service.shared import Candidate
+
+    monkeypatch.setattr(code_host, "check_repo", lambda repo: None)
+    made = {
+        label: Candidate(label, "pi-plan", label.split("/")[1].split(":")[0], "m", {"tools": ["read", "create_issue"]})
+        for label in ("harness:pi-plan/claude:m", "harness:pi-plan/openai-responses:m")
+    }
+    monkeypatch.setattr(routing, "pinned", lambda pin: made[pin.strip()])
+    request = RunTaskInput(
+        task="Plan it.",
+        title="Plan: Add exports",
+        repo="owner/repo",
+        task_id="t-3",
+        task_type="plan",
+        pin="harness:pi-plan/claude:m, harness:pi-plan/openai-responses:m",
+    )
+
+    prepared = await ActivityEnvironment().run(activities.prepare, request)
+
+    assert prepared.pinned.engine == "claude" and prepared.template == "plan-v1"
+    assert [c.engine for c in prepared.pinned_more] == ["openai-responses"]
+    # One pair, as every pin was before: nothing to try next.
+    single = await ActivityEnvironment().run(activities.prepare, replace(request, pin="harness:pi-plan/claude:m"))
+    assert single.pinned.engine == "claude" and single.pinned_more == []
 
 
 async def test_a_deploys_smoke_task_closes_after_its_run_with_no_publish_no_review_and_no_hold(env):  # noqa: F811

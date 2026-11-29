@@ -1,8 +1,8 @@
 # AI models: one page for every model Muxxy uses
 
-Status: steps 1 to 4 exist. The AI models tab holds the allowed models and every job's list, the services
-read their models from it, and a job of single calls tries its next model through the gateway. Plan a goal
-takes one model until step 5. Step 6 is not started.
+Status: steps 1 to 5 exist. The AI models tab holds the allowed models and every job's list, the services
+read their models from it, and every job but Find similar goals tries its next model. Step 6 is not
+started.
 
 ## Why
 

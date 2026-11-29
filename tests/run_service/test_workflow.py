@@ -51,13 +51,16 @@ class Script:
     """How each run ends, by candidate label, and what the stand-in activities saw."""
 
     ends: dict[str, tuple[str, str]]
+    # The pairs a pinned task tries, in order; none for a task the router places.
+    pinned: list[Candidate] = field(default_factory=list)
     routes: list[RouteRequest] = field(default_factory=list)
     runs: list[tuple[HarnessRequest, float]] = field(default_factory=list)
 
     def activities(self):
         @activity.defn(name="prepare")
         async def prepare(request: RunTaskInput) -> PreparedRun:
-            return PreparedRun(template="inline", prompt=request.task)
+            first, *more = self.pinned or [None]
+            return PreparedRun(template="inline", prompt=request.task, pinned=first, pinned_more=more)
 
         @activity.defn(name="route")
         async def route(request: RouteRequest) -> RouteResult:
@@ -147,6 +150,31 @@ async def test_an_infrastructure_failure_moves_to_the_next_candidate_with_what_i
     assert [a.decision for a in result.attempts] == ["next_candidate", "finished"]
     assert [r.spend_limit_usd for r, _ in script.runs] == ["5.00", "4.00"]
     assert result.spent_usd == "2.00"
+
+
+async def test_a_pinned_task_tries_its_next_model_when_the_first_cannot_go_on(env):
+    first, second = _candidate("plan", 0, 30), _candidate("plan", 1, 30)
+    script = Script(
+        ends={first.label: ("ERROR", "model_error"), second.label: ("FINISHED", "completed")},
+        pinned=[first, second],
+    )
+
+    result = await _run(env, script)
+
+    assert [a.decision for a in result.attempts] == ["next_candidate", "finished"]
+    assert [r.candidate.label for r, _ in script.runs] == [first.label, second.label]
+    assert script.routes == [], "a pinned task is never routed"
+
+
+async def test_a_pinned_task_with_one_model_fails_when_it_cannot_go_on(env):
+    only = _candidate("plan", 0, 30)
+    script = Script(ends={only.label: ("ERROR", "model_error")}, pinned=[only])
+
+    with pytest.raises(WorkflowFailureError) as failure:
+        await _run(env, script)
+
+    assert "every candidate failed" in str(failure.value.cause)
+    assert len(script.runs) == 1
 
 
 async def test_a_run_that_ends_on_a_limit_ends_the_task(env):

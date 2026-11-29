@@ -118,23 +118,24 @@ async def prepare(request: RunTaskInput) -> PreparedRun:
     A pinned task's pair is checked here, so a bad pin fails before any per-run sandbox starts.
     """
     info = activity.info()
-    pinned = None
+    pinned, more = None, []
     if request.pin:
         try:
-            pinned = routing.pinned(request.pin)
-        except routing.CandidateError as err:
+            # A pin may name several pairs: the first runs, and the next is tried when it cannot go on.
+            pinned, *more = routing.pinned_all(request.pin)
+        except (routing.CandidateError, ValueError) as err:
             raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
     if request.repo or request.ticket:
-        return await _prepare_repo_task(request, pinned)
+        return replace(await _prepare_repo_task(request, pinned), pinned_more=more)
     if request.task:
         activity.logger.info("prepare attempt %d: using the task text from the caller", info.attempt)
-        return PreparedRun(template=INLINE_TEMPLATE, prompt=request.task.strip(), pinned=pinned)
+        return PreparedRun(template=INLINE_TEMPLATE, prompt=request.task.strip(), pinned=pinned, pinned_more=more)
     path = PROMPTS_DIR / f"{request.template}.txt"
     if not path.is_file():
         raise ApplicationError(f"no prompt template {path.name}", type="UnknownTemplate", non_retryable=True)
     prompt = path.read_text(encoding="utf-8").strip()
     activity.logger.info("prepare attempt %d: read the prompt from prompts/%s", info.attempt, path.name)
-    return PreparedRun(template=request.template, prompt=prompt, pinned=pinned)
+    return PreparedRun(template=request.template, prompt=prompt, pinned=pinned, pinned_more=more)
 
 
 async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:

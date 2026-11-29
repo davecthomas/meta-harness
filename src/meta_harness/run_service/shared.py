@@ -104,6 +104,9 @@ class PreparedRun:
     template: str
     prompt: str
     pinned: Candidate | None = None
+    # The pairs a pinned task tries after `pinned`, in order, when a run on the one before cannot go on. A
+    # workflow started before this field has none, and runs as it did.
+    pinned_more: list[Candidate] = field(default_factory=list)
     # Set for a repo task: where pi works, the ticket it closes, and the pull request's title.
     repo: str = ""
     ticket: str = ""

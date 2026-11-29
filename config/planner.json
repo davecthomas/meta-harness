@@ -87,6 +87,9 @@
     }
   },
   "job_fallbacks": {
+    "plan": [
+      "openai-responses:gpt-6-sol"
+    ],
     "size": [
       "claude:claude-haiku-5-5"
     ],

@@ -132,8 +132,8 @@ def test_the_embedding_model_comes_from_the_file_when_the_saved_planning_names_n
 
 
 def test_the_files_second_models_follow_each_single_call_jobs_first():
-    planner = {**PLANNER, "job_fallbacks": {"report": ["openai-responses:gpt-6-luna"], "plan": ["claude:never"]}}
+    planner = {**PLANNER, "job_fallbacks": {"report": ["openai-responses:gpt-6-luna"], "similar_goals": ["openai:x"]}}
     document = ai_models.derive(TIERS, PLANNING, POLICY, planner)
     assert document["jobs"]["report"]["models"] == ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
     assert "openai-responses:gpt-6-luna" in document["allowed"]
-    assert document["jobs"]["plan"]["models"] == ["claude:claude-opus-5-5"], "a job with no second try takes none"
+    assert document["jobs"]["similar_goals"]["models"] == ["openai:text-embedding-3-small"], "never a second embedding"
