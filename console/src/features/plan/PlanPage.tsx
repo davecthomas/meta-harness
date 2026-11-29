@@ -102,9 +102,9 @@ export function Glance({ glance }: { glance: PlanGlance }) {
   const over = known && !!glance.budget_usd && Number(glance.may_spend_usd) > Number(glance.budget_usd);
   const budget = !glance.budget_usd ? "" : over ? `, more than your ${dollars(glance.budget_usd)} budget` : ` of your ${dollars(glance.budget_usd)} budget`;
   const parts = [
-    `${glance.tasks} task${glance.tasks === 1 ? "" : "s"}${glance.unsized ? ` (${glance.unsized} not sized yet)` : ""} in ${repos}`,
-    known ? `may spend up to ${dollars(glance.may_spend_usd)}${budget}` : `spend known once the tasks are sized${glance.budget_usd ? `; budget ${dollars(glance.budget_usd)}` : ""}`,
-    `${glance.can_start} can start at once`,
+    `${glance.tasks} task${glance.tasks === 1 ? "" : "s"}${glance.unsized ? ` (${glance.unsized} with no size yet)` : ""} in ${repos}`,
+    known ? `may spend up to ${dollars(glance.may_spend_usd)}${budget}` : `the spend limit shows once every task has a size${glance.budget_usd ? `; your budget is ${dollars(glance.budget_usd)}` : ""}`,
+    `${glance.can_start} can start right away`,
   ];
   return (
     <Text size="sm" c={over ? "red" : "dimmed"} data-testid="plan-glance">{parts.join(" · ")}</Text>
@@ -150,7 +150,7 @@ export function WhatChanged({ plan }: { plan: Plan }) {
         <Stack gap="sm">
           {fix && fix.fixes.length > 0 && (
             <div>
-              <Text size="sm" c="dimmed" mb={4}>{plan.applied_fix ? "The planner fixed" : "The planner's fix would settle"}</Text>
+              <Text size="sm" c="dimmed" mb={4}>{plan.applied_fix ? "The planner fixed" : "The planner's fix would solve"}</Text>
               <FixFacts need={{ fixes: fix.fixes, changes: [] }} />
             </div>
           )}
@@ -220,7 +220,7 @@ function FindingCard({ finding, busy, onDismiss }: { finding: PlanFinding; busy:
             {finding.tasks.map((task) => <Badge key={task} variant="outline" tt="none" radius="sm">{task}</Badge>)}
           </Group>
           <Text size="sm">{finding.says}</Text>
-          {finding.change && <Text size="sm">To settle it: {finding.change}</Text>}
+          {finding.change && <Text size="sm">To fix it: {finding.change}</Text>}
         </Stack>
         <Button size="xs" variant="default" disabled={busy} onClick={onDismiss}>Not a problem</Button>
       </Group>
@@ -259,11 +259,11 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
   const said = !review
     ? "This plan has not been reviewed by a second model."
     : review.state === "running"
-      ? `${review.model} is reading the plan now.`
+      ? `${review.model} is reviewing the plan now.`
       : review.state === "canceled" && findings.length > 0
         ? `The review by ${review.model} was canceled. It recorded ${findings.length} problem${findings.length === 1 ? "" : "s"}${review.version !== plan.plan?.version ? ` in version ${review.version} of the plan` : ""}.`
         : review.state === "failed" || review.state === "canceled"
-        ? `The review by ${review.model} did not finish, so it says nothing about the plan.`
+        ? `The review by ${review.model} did not finish, so this plan has not been reviewed.`
         : review.counts.found === 0
           ? `${review.model} looked for problems and found none.`
           : `${review.model} found ${review.counts.found} problem${review.counts.found === 1 ? "" : "s"}: ${review.counts.fixed} fixed, ${review.counts.open} open${review.state === "partial" ? ". It stopped before it finished" : ""}.${changedByReview(plan)}`;
@@ -342,7 +342,7 @@ export function OpenQuestions({ gaps, busy = false, onSend, onDismiss, onDismiss
   // What the planner says could change the decision, as a short list under one line, inside the decision's own
   // box and over its buttons (DecisionBar). Not every one is a question, so it is not called that.
   return (
-    <Alert color="yellow" variant="light" p="sm" title="Weigh this first" data-testid="plan-questions">
+    <Alert color="yellow" variant="light" p="sm" title="Read these before you decide" data-testid="plan-questions">
       <List size="sm" spacing={4}>
         {/* Keyed by the question, so an answer typed on one stays when another is dismissed. */}
         {shown.map((gap) => (
@@ -390,13 +390,13 @@ function QuestionActions({ gap, busy, onSend, onDismiss, planningUsd, options }:
           )}
           <Button size="xs" variant="default" disabled={busy} onClick={() => setChanging(true)}>{offered ? "Something else" : "Change it"}</Button>
         </Group>
-        {offered && <Text size="xs" c="dimmed">Any answer but the first plans again{again}.</Text>}
+        {offered && <Text size="xs" c="dimmed">If you pick any answer but the first, the planner writes the plan again{again}.</Text>}
       </Stack>
     );
   }
   return (
     <Group gap="xs" mt={4} wrap="wrap" align="flex-end">
-      <TextInput size="xs" style={{ flex: "1 1 220px" }} aria-label={`What to change: ${gap}`} placeholder="What you want in its place" autoFocus value={answer} onChange={(event) => setAnswer(event.currentTarget.value)} />
+      <TextInput size="xs" style={{ flex: "1 1 220px" }} aria-label={`What to change: ${gap}`} placeholder="What you want instead" autoFocus value={answer} onChange={(event) => setAnswer(event.currentTarget.value)} />
       <Button size="xs" variant="default" disabled={busy || !text} onClick={() => onSend(gap, text)}>
         {`Send to the planner${again}`}
       </Button>
@@ -405,7 +405,7 @@ function QuestionActions({ gap, busy, onSend, onDismiss, planningUsd, options }:
   );
 }
 
-const MADE_BY: Record<string, string> = { planned: "The planner wrote it", suggested: "The planner fixed its gaps", edited: "Edited" };
+const MADE_BY: Record<string, string> = { planned: "The planner wrote it", suggested: "The planner fixed it", edited: "Edited" };
 
 // The plan's versions, newest first: who or what made each, and how many tasks it had.
 export function History({ versions }: { versions: PlanVersion[] }) {
@@ -523,7 +523,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
         done += 1;
       }
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. ${done} of ${each.length} were settled. Press ${again} again for the rest.`);
+      setError(`${err instanceof Error ? err.message : String(err)}. ${done} of ${each.length} went through. Press ${again} again for the rest.`);
     } finally {
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
@@ -601,7 +601,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   const reviewAgain = reviewFailed ? (
     <Alert color="yellow" variant="light" p="sm" data-testid="plan-review-failed">
       <Group justify="space-between" wrap="wrap" gap="sm">
-        <Text size="sm">The review by {latestReview?.model} did not finish, so it says nothing about this plan.</Text>
+        <Text size="sm">The review by {latestReview?.model} did not finish, so this plan has not been reviewed.</Text>
         <Button size="xs" variant="default" disabled={busy} onClick={() => void reviewAgainNow()}>
           {`Review again${plan?.review_usd ? ` (up to $${plan.review_usd})` : ""}`}
         </Button>
@@ -612,8 +612,8 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     <Stack gap="xs" data-testid="decision-findings">
       {openFindings.length > 1 && (
         <Group justify="flex-end">
-          <Button size="xs" variant="default" disabled={busy} onClick={() => void dismissEvery(openFindings.map((f) => () => api.dismissPlanFinding(goalId, f.id)), "None is a problem")}>
-            None is a problem
+          <Button size="xs" variant="default" disabled={busy} onClick={() => void dismissEvery(openFindings.map((f) => () => api.dismissPlanFinding(goalId, f.id)), "None of these is a problem")}>
+            None of these is a problem
           </Button>
         </Group>
       )}

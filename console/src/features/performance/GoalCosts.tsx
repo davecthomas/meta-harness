@@ -68,8 +68,8 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
       <SectionTitle>Goal Cost Composition</SectionTitle>
       <Text size="sm" c="dimmed" mb="md" data-testid="composition-over">
         {done.length
-          ? `The average over ${done.length} completed ${done.length === 1 ? "goal" : "goals"} in this time.`
-          : `No goal was completed in this time, so this is the average over all ${over.length} with a cost.`}
+          ? `The average over ${done.length} completed ${done.length === 1 ? "goal" : "goals"} in this range.`
+          : `No goal was completed in this range, so this is the average over all ${over.length} goals that cost something.`}
       </Text>
       <Group gap="xl" align="center" wrap="wrap">
         <RingProgress
@@ -80,7 +80,7 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
           label={
             <Stack gap={0} align="center">
               <Text fz={22} fw={700} lh={1.1}>{usd(average)}</Text>
-              <Text size="xs" c="dimmed">a goal</Text>
+              <Text size="xs" c="dimmed">per goal</Text>
             </Stack>
           }
         />
@@ -99,7 +99,7 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
         <Group gap={6}>
           {listed ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
           <Text size="sm" fw={500}>Each goal</Text>
-          <Text size="sm" c="dimmed">{found.goals.length} with a cost in this time</Text>
+          <Text size="sm" c="dimmed">{found.goals.length} cost something in this range</Text>
         </Group>
       </UnstyledButton>
       <Collapse expanded={listed}>

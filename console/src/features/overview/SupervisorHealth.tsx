@@ -15,11 +15,11 @@ export function supervisorTrouble(state: SupervisorState, now = Date.now()): str
   const trouble: string[] = [];
   const pass = state.last_pass;
   if (state.every_seconds === 0) return ["The Task Manager is turned off (MH_SUPERVISOR_SECONDS is 0): nothing checks that tasks are still moving."];
-  if (pass?.error) trouble.push(`The Task Manager's last pass failed: ${pass.error}`);
+  if (pass?.error) trouble.push(`The Task Manager's last check of the tasks failed: ${pass.error}`);
   const at = pass?.at ? Date.parse(pass.at) : NaN;
   const late = Math.max(300, state.every_seconds * 5) * 1000;
-  if (!pass || Number.isNaN(at)) trouble.push("The Task Manager has not finished a pass yet.");
-  else if (now - at > late) trouble.push(`The Task Manager last finished a pass ${Math.round((now - at) / 60000)} minutes ago. It should run every ${state.every_seconds} seconds.`);
+  if (!pass || Number.isNaN(at)) trouble.push("The Task Manager has not finished checking the tasks yet.");
+  else if (now - at > late) trouble.push(`The Task Manager last finished checking the tasks ${Math.round((now - at) / 60000)} minutes ago. It should check every ${state.every_seconds} seconds.`);
   for (const error of pass?.errors ?? []) trouble.push(`It could not look at a task: ${error}`);
   return trouble;
 }
@@ -52,11 +52,11 @@ export function SupervisorHealth() {
         {trouble.map((line) => <List.Item key={line}>{line}</List.Item>)}
         {sweeps.map(([goalId, sweep]) => (
           <List.Item key={goalId}>
-            The sweep of goal <Anchor component={Link} to={`/goals/${goalId}`} ff="monospace" size="sm">{goalId}</Anchor> could not finish: {sweep.errors.join("; ")}
+            The planner's regular check of goal <Anchor component={Link} to={`/goals/${goalId}`} ff="monospace" size="sm">{goalId}</Anchor> could not finish: {sweep.errors.join("; ")}
           </List.Item>
         ))}
       </List>
-      <Text size="sm" c="dimmed" mt={4}>An admin can find the cause in the planner's log on the Logs page. Until the sweep works again, goals take in no new issues and end no tasks.</Text>
+      <Text size="sm" c="dimmed" mt={4}>An admin can find the cause in the planner's log on the Logs page. Until the planner's check works again, a goal it could not check takes in no new issues and ends no tasks.</Text>
     </Alert>
   );
 }

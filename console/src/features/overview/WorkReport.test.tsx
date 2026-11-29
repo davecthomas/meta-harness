@@ -112,7 +112,7 @@ test("a question shows its answer, and a 429 shows its message", async () => {
       : json({ detail: "No more questions until the limit resets at 2026-11-10T00:00:00+00:00 (midnight UTC)." }, 429);
   });
   await screen.findByText("Two goals are moving.");
-  const box = screen.getByLabelText("Ask about the work");
+  const box = screen.getByLabelText("Ask a question about the goals and tasks");
   fireEvent.change(box, { target: { value: "What merged today?" } });
   fireEvent.click(screen.getByRole("button", { name: "Ask" }));
   expect(await screen.findByText("Exports merged today.")).toBeTruthy();
@@ -198,7 +198,7 @@ test("an answer carries the buttons for what it suggests, each beside the goal i
   renderPanel((_url, init) =>
     init?.method === "POST" ? json({ answer: "Check the context limits in the plan, then approve it.", in_record: true, actions }) : json({ report, written: true }));
   await screen.findByText("Two goals are moving.");
-  fireEvent.change(screen.getByLabelText("Ask about the work"), { target: { value: "What should I follow up on?" } });
+  fireEvent.change(screen.getByLabelText("Ask a question about the goals and tasks"), { target: { value: "What should I follow up on?" } });
   fireEvent.click(screen.getByRole("button", { name: "Ask" }));
 
   const [open, approve] = await screen.findAllByTestId("answer-action");
@@ -211,7 +211,7 @@ test("an answer carries the buttons for what it suggests, each beside the goal i
 test("an answer that suggests no step has no button", async () => {
   renderPanel((_url, init) => (init?.method === "POST" ? json({ answer: "Nothing is waiting.", in_record: true, actions: [] }) : json({ report, written: true })));
   await screen.findByText("Two goals are moving.");
-  fireEvent.change(screen.getByLabelText("Ask about the work"), { target: { value: "Anything waiting?" } });
+  fireEvent.change(screen.getByLabelText("Ask a question about the goals and tasks"), { target: { value: "Anything waiting?" } });
   fireEvent.click(screen.getByRole("button", { name: "Ask" }));
 
   await screen.findByText("Nothing is waiting.");
@@ -227,7 +227,7 @@ test("a report the goals have moved past is not shown as how things stand, and i
     return Promise.resolve(new Response(JSON.stringify({ needs: [] }), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><WorkReport /></MemoryRouter></MantineProvider>);
-  expect((await screen.findByTestId("work-report-stale")).textContent).toBe("The work changed since this report. A new one is on its way.");
+  expect((await screen.findByTestId("work-report-stale")).textContent).toBe("The goals have changed since this report was written. A new report is being written.");
   expect(screen.queryByText("Review button goal plan is ready for your approval.")).toBeNull();
   stale = false;
   workChanged();

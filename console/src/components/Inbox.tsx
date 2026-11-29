@@ -60,7 +60,7 @@ export function Inbox() {
   return (
     <Popover position="bottom-end" width={440} shadow="md">
       <Popover.Target>
-        <Tooltip label={count ? `${count} need you` : "Nothing needs you"}>
+        <Tooltip label={count ? `${count} ${count === 1 ? "thing needs" : "things need"} you` : "Nothing needs you"}>
           <Indicator label={count} size={16} disabled={!count} color="red" offset={4}>
             <ActionIcon variant="default" size="lg" aria-label={`Needs you, ${count} items`}>
               <IconInbox size={18} />
@@ -85,7 +85,7 @@ export function Inbox() {
           )}
           {reviews.length > 0 && (
             <>
-              <Divider label="Running, nothing needed from you" labelPosition="left" />
+              <Divider label="Reviews running now, nothing needed from you" labelPosition="left" />
               {reviews.map((r) => (
                 <Anchor key={r.key} component={Link} to={r.to} size="sm" c="dimmed" data-testid={`inbox-${r.key}`}>{r.text}</Anchor>
               ))}

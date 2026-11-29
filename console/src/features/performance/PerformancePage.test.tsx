@@ -133,7 +133,7 @@ test("the cost category sets the source, and each category has its own breakdown
   expect(asked[0]).toContain("goal=g-a");
   expect(asked[0]).toContain("source=model");
   const breakdowns = [...(screen.getByLabelText("Break down by") as HTMLSelectElement).options].map((o) => o.textContent);
-  expect(breakdowns).toEqual(["Model", "Run type", "Goal", "Repository", "Operator", "Label", "Pull request outcome"]);
+  expect(breakdowns).toEqual(["Model", "Run type", "Goal", "Repository", "User", "Label", "Pull request outcome"]);
   expect(screen.queryByText("Kind of work")).toBeNull();
   // A filter with a value stays, so it can be cleared, though it has one choice.
   expect(screen.getAllByText("Goal").some((e) => e.tagName === "LABEL")).toBe(true);
@@ -146,7 +146,7 @@ test("the cost category sets the source, and each category has its own breakdown
   expect(last).not.toContain("goal=");
   expect(screen.getAllByText("Cloud service").length).toBeGreaterThan(0);
   expect(screen.queryByLabelText("Break down by")).toBeNull();
-  expect(screen.queryByText("Costliest tasks")).toBeNull();
+  expect(screen.queryByText("Most expensive tasks")).toBeNull();
 
   fireEvent.click(screen.getByRole("radio", { name: "All costs" }));
   await waitFor(() => expect(asked[asked.length - 1]).not.toContain("source="));
@@ -165,7 +165,7 @@ test("the breakdown, bucket and filters are asked for from the URL", async () =>
 
 test("a regular user is told they see their own model costs, with no sources and no source breakdown", async () => {
   show({ ...COSTS, scope: "own", group_by: "kind", series: [{ key: "task", usd: [0, 1, 0.25], total: 1.25 }], sources: { model: COSTS.sources.model } }, "/costs?by=run");
-  expect((await screen.findByTestId("own-scope")).textContent).toContain("the model cost of your own work");
+  expect((await screen.findByTestId("own-scope")).textContent).toContain("what the model calls cost for the goals you created");
   expect(screen.queryByTestId("cost-sources")).toBeNull();
   await waitFor(() => expect(screen.queryByRole("radio", { name: "Cloud" })).toBeNull());
   const options = [...(screen.getByLabelText("Break down by") as HTMLSelectElement).options].map((o) => o.value);
@@ -212,7 +212,7 @@ test("the cloud category breaks the bill down by the service billed", async () =
 test("too little spent before shows no percentage, and says why", async () => {
   show({ ...COSTS, previous_total: 0.004, change_percent: null });
   const stats = await screen.findByTestId("cost-stats");
-  expect(stats.textContent).toContain("Change from the 3 days before–$0.00 then: too little to compare");
+  expect(stats.textContent).toContain("Change from the 3 days before–$0.00 in the 3 days before: too little to compare");
 });
 
 test("the key numbers are large, each a median and an average, for the days in view", async () => {
@@ -227,7 +227,7 @@ test("the key numbers are large, each a median and an average, for the days in v
   expect(screen.getByTestId("cost-per-task").textContent).toContain("$4.50median");
   expect(screen.getByTestId("cost-per-pr").textContent).toContain("$6.25average");
   expect(screen.getByTestId("cost-per-goal").textContent).toContain("2 goals");
-  expect(screen.getByTestId("key-numbers-note").textContent).toContain("12 tasks finished in this time, 9 merged");
+  expect(screen.getByTestId("key-numbers-note").textContent).toContain("12 tasks finished in this range, 9 merged");
   // The numbers follow the page's own time filter, and sit under it.
   expect(all.some((url) => /^\/v1\/performance\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d$/.test(url))).toBe(true);
   const range = screen.getByRole("radiogroup", { name: "Range" });
@@ -245,7 +245,7 @@ test("a time with nothing finished says so in each number", async () => {
 
   const key = await screen.findByTestId("dollar-hours");
   expect(key.textContent).toContain("none");
-  expect(key.textContent).toContain("No merged tasks in this time");
+  expect(key.textContent).toContain("No merged tasks in this range");
 });
 
 test("Goal Cost Composition shows each stage's average share over the completed goals, with the goals folded under it", async () => {
@@ -255,7 +255,7 @@ test("Goal Cost Composition shows each stage's average share over the completed 
   // The ring and its legend were grey on production: the series colors exist only inside what is marked cost-viz.
   expect(section.classList.contains("cost-viz")).toBe(true);
   expect(section.querySelector("style")?.textContent).toContain("--series-1");
-  expect(screen.getByTestId("composition-over").textContent).toBe("The average over 1 completed goal in this time.");
+  expect(screen.getByTestId("composition-over").textContent).toBe("The average over 1 completed goal in this range.");
   // The stages in the order the work goes through them, each with its share and its average dollars.
   const stages = [...screen.getByTestId("composition").children].map((row) => row.textContent);
   expect(stages).toEqual(["Planning10%$1.00", "Task runs60%$6.00", "Reviews20%$2.00", "Fixes10%$1.00", "Writing pass0%$0.00", "Narratives0%$0.00"]);

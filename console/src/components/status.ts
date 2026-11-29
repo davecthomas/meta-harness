@@ -10,25 +10,25 @@ export interface StatusWords {
 
 export const STATUSES: Record<string, StatusWords> = {
   // A task.
-  queued: { label: "Queued", color: "gray", meaning: "It has not started: it waits for a free place to run." },
-  blocked: { label: "Blocked", color: "yellow", meaning: "It has not started: it waits for another issue to be done first." },
+  queued: { label: "Queued", color: "gray", meaning: "It has not started. It starts when there is room to run it." },
+  blocked: { label: "Blocked", color: "yellow", meaning: "It has not started. Another issue must be done first." },
   running: { label: "Working", color: "blue", meaning: "An agent is working on it now." },
   in_review: { label: "In review", color: "violet", meaning: "Its pull request is open, and its checks, review and fixes are under way." },
   taken_over: { label: "Taken over", color: "grape", meaning: "A person took the work over from the agent." },
-  ready: { label: "Ready to merge", color: "teal", meaning: "Its review came back clean, and its pull request waits to be merged." },
-  review_unresolved: { label: "Review unresolved", color: "orange", meaning: "Its review ended with findings no fix settled. A person decides what happens next." },
+  ready: { label: "Ready to merge", color: "teal", meaning: "Its review found nothing to fix, and its pull request is ready to merge." },
+  review_unresolved: { label: "Review unresolved", color: "orange", meaning: "Its review found problems that the fix runs did not solve. A person decides what happens next." },
   closed: { label: "Done", color: "green", meaning: "Its work is finished: its pull request merged, or someone marked it done." },
   failed: { label: "Failed", color: "red", meaning: "Its runs ended without finishing the work. Its page says why and what to do." },
   canceled: { label: "Canceled", color: "dark", meaning: "It was stopped, by a person or because its goal or issue ended." },
-  refused: { label: "Not started", color: "orange", meaning: "The planner made no task for the issue. Its row says what the issue lacks." },
+  refused: { label: "Not started", color: "orange", meaning: "The planner made no task for the issue. Its row says what the issue is missing." },
   // A goal.
   planning: { label: "Planning", color: "indigo", meaning: "A planning task is drafting its issues, for you to review and approve." },
-  active: { label: "Active", color: "teal", meaning: "It takes in issues and runs their tasks." },
-  paused: { label: "Paused", color: "yellow", meaning: "It takes in no issue and starts no task until it is resumed." },
+  active: { label: "Active", color: "teal", meaning: "It is running: it picks up its issues and runs a task for each." },
+  paused: { label: "Paused", color: "yellow", meaning: "It picks up no issues and starts no tasks until someone resumes it." },
   not_started: { label: "Not started", color: "cyan", meaning: "It was saved and never started. Press Start to begin it." },
-  stalled: { label: "Stalled", color: "orange", meaning: "It has work left and none of it is moving." },
-  budget_exhausted: { label: "Out of budget", color: "orange", meaning: "It spent its budget and its overage, and starts no task until the budget is raised." },
-  met: { label: "Met", color: "green", meaning: "Every issue it held is done." },
+  stalled: { label: "Stalled", color: "orange", meaning: "It has tasks left and none of them is making progress." },
+  budget_exhausted: { label: "Out of budget", color: "orange", meaning: "It spent its budget and its overage, and starts no task until someone raises the budget." },
+  met: { label: "Met", color: "green", meaning: "All of its issues are done." },
 };
 
 // The words for a status. One the table does not hold reads as its own name, spaced, with no meaning to give.

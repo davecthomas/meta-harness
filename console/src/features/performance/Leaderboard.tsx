@@ -97,7 +97,7 @@ export function RankCard({ board }: { board: Board }) {
           ? board.rank === 1
             ? `The cheapest, at ${figure(mine.value)}`
             : `${figure(mine.value)}, ${board.multiple_of_best >= 10 ? Math.round(board.multiple_of_best) : board.multiple_of_best.toFixed(1)} times the cheapest`
-          : "No finished task in this time to rank"}
+          : "No task finished in this range, so there is nothing to rank"}
         {" · "}
         <Anchor component="button" type="button" size="xs" onClick={() => setOpen(true)}>Show the leaderboard</Anchor>
       </Text>

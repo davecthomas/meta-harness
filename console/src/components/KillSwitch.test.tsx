@@ -103,10 +103,10 @@ test("a drain shows its own banner, and ending it by hand says to check for a ru
   const posted = fakeSwitch({ draining: true, changed_by: "deploy", reason: "replacing the VM" });
   show(true);
 
-  expect((await screen.findByTestId("kill-switch-banner")).textContent).toContain("Draining for a deploy");
-  fireEvent.click(screen.getByRole("button", { name: "End the drain" }));
+  expect((await screen.findByTestId("kill-switch-banner")).textContent).toContain("A deploy is in progress");
+  fireEvent.click(screen.getByRole("button", { name: "Let tasks start again" }));
   expect(await screen.findByText(/only if no deploy is running/)).toBeTruthy();
-  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "End the drain" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Let tasks start again" }));
   await screen.findByRole("button", { name: "Stop everything" });
   expect(posted).toEqual([{ mode: "off", reason: "drain ended from the console" }]);
 });

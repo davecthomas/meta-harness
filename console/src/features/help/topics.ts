@@ -51,7 +51,7 @@ export const TOPICS: Topic[] = [
     blocks: [
       { kind: "text", text: "A goal is what you want done, in your words, with the repos it touches and, if you want one, a budget. \"Add CSV export to the reports page\" is a goal." },
       { kind: "text", text: "The Goal Planner turns a goal into tasks. Each task is one change, small enough to review, and each ends as a merged pull request. The goal is met when all its issues are closed." },
-      { kind: "text", text: "When a task stops, Muxxy asks what would get the task merged." },
+      { kind: "text", text: "When a task stops, Muxxy works out what would get it merged." },
     ],
   },
   {

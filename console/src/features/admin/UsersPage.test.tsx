@@ -32,9 +32,9 @@ test("the users list shows each user, and the only admin cannot be changed", asy
   expect(dave.textContent).toContain("(you)");
   expect(dave.textContent).toContain("The only admin");
   expect((within(dave).getByLabelText("Role of dave@example.com") as HTMLSelectElement).disabled).toBe(true);
-  expect((within(dave).getByRole("button", { name: "Deprovision" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(dave).getByRole("button", { name: "End access" }) as HTMLButtonElement).disabled).toBe(true);
   const pat = screen.getByTestId("user-pat@example.com");
-  expect(pat.textContent).toContain("invited");
+  expect(pat.textContent).toContain("Invited");
   expect(pat.textContent).toContain("Never");
 });
 
@@ -72,7 +72,7 @@ test("each change to a user reads plainly in the audit", () => {
 
 test("an admin sets the domains an invite may go to, and Save waits for a change", async () => {
   const asked = show();
-  const field = (await screen.findByLabelText("Invite only from these domains")) as HTMLInputElement;
+  const field = (await screen.findByLabelText("Only allow invites to these email domains")) as HTMLInputElement;
   await waitFor(() => expect(field.value).toBe("example.com"));
   const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
   expect(save.disabled).toBe(true);

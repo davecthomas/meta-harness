@@ -15,11 +15,11 @@ const SOFT = "#5c636a";
 export const INVITE_SUBJECT = "You are invited to Muxxy";
 
 const STEPS: [string, string][] = [
-  ["Connect GitHub", "Your goals then work in the repos you can push to, as you."],
+  ["Connect GitHub", "Your goals can then work in the repos you can push to. Muxxy works there as you."],
   ["Add a model key", "Your keys pay for the model calls made for your work."],
   ["Press New goal", "Say what you want built or fixed."],
 ];
-const WHAT = "You state a goal. Muxxy plans the work, writes the code, and reviews and fixes it until it can merge.";
+const WHAT = "You say what you want done. Muxxy plans the work, writes the code, then reviews and fixes it until it can merge.";
 
 const safe = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -66,7 +66,7 @@ export const inviteDraft = (email: string): string => `mailto:${encodeURICompone
 // Puts the email on the clipboard as formatted text, with the plain text beside it for a program that takes
 // only that.
 export async function copyInvite(html: string, text: string): Promise<void> {
-  if (!navigator.clipboard) throw new Error("this browser gives pages no clipboard");
+  if (!navigator.clipboard) throw new Error("this browser does not let pages copy to the clipboard");
   if (typeof ClipboardItem === "undefined" || !navigator.clipboard.write) {
     await navigator.clipboard.writeText(text);
     return;

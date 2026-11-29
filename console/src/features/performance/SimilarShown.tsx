@@ -28,7 +28,7 @@ const ANSWERS: Record<string, { label: string; color: string }> = {
   opened: { label: "Opened it", color: "blue" },
   different: { label: "Different", color: "orange" },
   not_duplicate: { label: "Not a duplicate", color: "orange" },
-  shown: { label: "Shown, no answer", color: "gray" },
+  shown: { label: "No answer", color: "gray" },
 };
 
 // The rows shown before the table says how many more there are.
@@ -51,15 +51,16 @@ export function SimilarShown() {
     <div data-testid="similar-shown">
       <SectionTitle>Similar goals shown</SectionTitle>
       <Text size="sm" c="dimmed" mb="sm">
-        Goals at {Math.round(found.cutoff * 100)}% similar or more show on New goal. Set the number in{" "}
-        <Anchor component={Link} to="/config?kind=planning" size="sm">Configuration, Planning</Anchor>, where "Same work" and "Different" part.
+        When someone writes a new goal, Muxxy shows them existing goals that are at least {Math.round(found.cutoff * 100)}% similar. This table lists each goal
+        shown and what the person answered. You can change the percentage in{" "}
+        <Anchor component={Link} to="/config?kind=planning" size="sm">Configuration, Planning</Anchor>.
       </Text>
       <Table>
         <Table.Thead>
           <Table.Tr>
             <Table.Th>Goal shown</Table.Th>
-            <Table.Th>Similar</Table.Th>
-            <Table.Th>What was said</Table.Th>
+            <Table.Th>Similarity</Table.Th>
+            <Table.Th>Answer</Table.Th>
             <Table.Th>When</Table.Th>
           </Table.Tr>
         </Table.Thead>
@@ -77,7 +78,7 @@ export function SimilarShown() {
           })}
         </Table.Tbody>
       </Table>
-      {found.shown.length > rows.length && <Text size="sm" c="dimmed" mt="xs">And {found.shown.length - rows.length} earlier.</Text>}
+      {found.shown.length > rows.length && <Text size="sm" c="dimmed" mt="xs">{found.shown.length - rows.length} earlier ones are not shown.</Text>}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import { errorText } from "../../components/ReadFailed";
 
 const ROLES = [{ value: "user", label: "Regular user" }, { value: "admin", label: "Admin" }];
 const STATUS_COLOR: Record<string, string> = { active: "teal", invited: "blue", deprovisioned: "gray" };
+const STATUS_NAME: Record<string, string> = { active: "Active", invited: "Invited", deprovisioned: "Access ended" };
 
 export function UsersPage() {
   const [users, setUsers] = useState<ConsoleUser[] | null>(null);
@@ -65,7 +66,7 @@ export function UsersPage() {
   const copy = async (u: ConsoleUser) => {
     const text = inviteText(u.email, u.invited_by, window.location.origin);
     try {
-      if (!navigator.clipboard) throw new Error("this browser gives pages no clipboard");
+      if (!navigator.clipboard) throw new Error("this browser does not let pages copy to the clipboard");
       await navigator.clipboard.writeText(text);
       setCopied(u.email);
     } catch (err) {
@@ -75,7 +76,7 @@ export function UsersPage() {
 
   return (
     <>
-      <PageHeader title="Users" description="An admin changes configuration, uses the kill switch and opens the admin pages." />
+      <PageHeader title="Users" description="An admin can change the configuration, use the kill switch and open the sysadmin pages." />
       <ErrorAlert error={error} />
       {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} onClose={() => setInviting(null)} />}
       <Paper p="md" mb="lg" withBorder maw={720}>
@@ -90,7 +91,7 @@ export function UsersPage() {
             <NativeSelect label="Role" data={ROLES} value={role} onChange={(e) => setRole(e.currentTarget.value)} />
             <Button type="submit" loading={busy} disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())} leftSection={<IconUserPlus size={16} />}>Invite</Button>
           </Group>
-          <Text size="sm" c="dimmed" mt="xs">The console sends no email. After inviting, press Email invite on their row: it shows the email, copies it and opens a draft to them in your mail program.</Text>
+          <Text size="sm" c="dimmed" mt="xs">Muxxy does not send the invite itself. After you invite someone, press Email invite on their row. It shows the email, copies it and opens a draft in your mail program.</Text>
         </form>
         <form
           onSubmit={(e) => {
@@ -99,7 +100,7 @@ export function UsersPage() {
           }}
         >
           <Group gap="sm" align="flex-end" mt="md">
-            <TextInput label="Invite only from these domains" placeholder="example.com, partner.org" value={domains} onChange={(e) => setDomains(e.currentTarget.value)} style={{ flex: 1 }} />
+            <TextInput label="Only allow invites to these email domains" placeholder="example.com, partner.org" value={domains} onChange={(e) => setDomains(e.currentTarget.value)} style={{ flex: 1 }} />
             <Button type="submit" variant="default" loading={busy} disabled={typedDomains.length === 0 || typedDomains.join(",") === savedDomains.join(",")}>Save</Button>
           </Group>
         </form>
@@ -133,7 +134,7 @@ export function UsersPage() {
                     </Stack>
                   )}
                 </Table.Td>
-                <Table.Td><Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{u.status}</Badge></Table.Td>
+                <Table.Td><Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{STATUS_NAME[u.status] ?? u.status}</Badge></Table.Td>
                 <Table.Td><Text size="sm" c="dimmed">{u.invited_by}, {when(u.invited_at)}</Text></Table.Td>
                 <Table.Td><Text size="sm" c="dimmed">{u.last_sign_in_at ? when(u.last_sign_in_at) : "Never"}</Text></Table.Td>
                 <Table.Td>
@@ -150,7 +151,7 @@ export function UsersPage() {
                       <Button size="compact-xs" color="red" loading={busy} onClick={() => void act(() => api.deprovisionUser(u.email))}>Confirm: end their access</Button>
                     ) : (
                       <Button size="compact-xs" variant="light" color="red" disabled={lastAdmin} onClick={() => setConfirming(u.email)}>
-                        {u.status === "invited" ? "Remove" : "Deprovision"}
+                        {u.status === "invited" ? "Remove" : "End access"}
                       </Button>
                     )}
                   </Group>
