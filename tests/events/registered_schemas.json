@@ -2390,5 +2390,49 @@
       "version"
     ],
     "type": "object"
+  },
+  "service_problem v1": {
+    "additionalProperties": true,
+    "properties": {
+      "count": {
+        "type": "integer"
+      },
+      "level": {
+        "type": "string"
+      },
+      "message": {
+        "type": "string"
+      },
+      "service": {
+        "type": "string"
+      },
+      "signature": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "service",
+      "level",
+      "signature",
+      "message",
+      "count"
+    ],
+    "type": "object"
+  },
+  "invite_email_changed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "shipped": {
+        "type": "boolean"
+      },
+      "subject": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "subject",
+      "shipped"
+    ],
+    "type": "object"
   }
 }

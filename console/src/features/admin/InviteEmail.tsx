@@ -1,72 +1,167 @@
-import { useState } from "react";
-import { Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { useEffect, useState } from "react";
+import { Button, Group, Modal, Paper, SimpleGrid, Stack, Text, TextInput, Textarea } from "@mantine/core";
+import { call } from "../../client";
+import { ErrorAlert } from "../../components/ui";
 
 // The invite an admin sends a new user. This deployment sends no email itself, so the invite goes out from
 // the admin's own mailbox, from a person the invited user knows: the dialog shows the email as it will look,
 // and one button copies it, formatted, and opens a draft addressed to the user. The admin pastes and sends.
 //
-// The email says what nothing else told a new user: what Muxxy is, where to sign in, and the two things to do
-// before a first goal.
+// The sysadmin writes the email's subject and body on the Users page (InviteEmailEditor), the body in
+// Markdown, with a preview beside it. The logo, the Muxxy name and the sign-in button are drawn around the
+// text here and are not part of it. Three names in braces are filled in for each invite: {inviter}, {email}
+// and {link}.
 
 const PURPLE = "#670fdc";
 const INK = "#0a0a14";
 const SOFT = "#5c636a";
+const FONT = "font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif";
 
-export const INVITE_SUBJECT = "You are invited to Muxxy";
+// The invite's words as the planner keeps them: the sysadmin's, or the ones Muxxy ships with.
+export interface InviteWords {
+  subject: string;
+  body: string;
+  shipped?: boolean;
+  saved_by?: string | null;
+  saved_at?: string | null;
+  placeholders?: string[];
+}
 
-const STEPS: [string, string][] = [
-  ["Connect GitHub", "Your goals can then work in the repos you can push to. Muxxy works there as you."],
-  ["Add a model key", "Your keys pay for the model calls made for your work."],
-  ["Press New goal", "Say what you want built or fixed."],
-];
-const WHAT = "You say what you want done. Muxxy plans the work, writes the code, then reviews and fixes it until it can merge.";
+export const inviteApi = {
+  read: () => call<InviteWords>("/v1/admin/invite-email"),
+  save: (subject: string, body: string) => call<InviteWords>("/v1/admin/invite-email", { method: "PUT", body: JSON.stringify({ subject, body }) }),
+  reset: () => call<InviteWords>("/v1/admin/invite-email", { method: "DELETE" }),
+};
 
 const safe = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-// The invite as plain text: what a mail program with no formatting shows, and what Copy invite copies.
-export function inviteText(email: string, by: string, origin: string): string {
-  return [
-    `${by} invited you to Muxxy.`,
-    WHAT,
-    `Sign in at ${origin} with your Google account, ${email}.`,
-    `After you sign in, open Settings:\n${STEPS.map(([title, says], i) => `${i + 1}. ${title}. ${says}`).join("\n")}`,
-  ].join("\n\n");
+// Who an invite is from and to, and where they sign in: what the names in braces become.
+export interface Invite {
+  inviter: string;
+  email: string;
+  link: string;
 }
 
-// The invite as an email: tables and inline styles only, which is what mail programs keep. The mark is the
-// console's own icon, read from the console's address. Every value from outside is escaped.
-export function inviteHtml(email: string, by: string, origin: string): string {
-  const font = "font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif";
-  const steps = STEPS.map(
-    ([title, says], i) =>
-      `<tr><td valign="top" style="padding:0 12px 14px 0"><div style="width:26px;height:26px;line-height:26px;border-radius:13px;background:${PURPLE};color:#ffffff;text-align:center;${font};font-size:13px;font-weight:700">${i + 1}</div></td>` +
-      `<td valign="top" style="padding:0 0 14px 0;${font};font-size:15px;line-height:22px;color:${INK}"><strong>${safe(title)}</strong><br><span style="color:${SOFT}">${safe(says)}</span></td></tr>`,
-  ).join("");
+export function fill(text: string, invite: Invite): string {
+  return text.replace(/\{(inviter|email|link)\}/g, (_, name: keyof Invite) => invite[name]);
+}
+
+// Code between two grave accents. Written by its character code: a grave accent in this file would open a
+// template string for the test that reads the console's strings (tests/outbound/test_fixed_strings.py).
+const CODE = new RegExp("\\u0060([^\\u0060]+)\\u0060", "g");
+
+// A link's address as an email may carry it: http, https or mailto, and nothing that runs.
+const linkable = (href: string): boolean => /^(https?:\/\/|mailto:)/i.test(href.trim());
+
+// Bold, italics, code and links inside one line. The text is escaped first, so nothing typed is read as markup.
+function inline(text: string): string {
+  return safe(text)
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (whole, label: string, href: string) => (linkable(href.replace(/&amp;/g, "&")) ? `<a href="${href}" style="color:${PURPLE}">${label}</a>` : whole))
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+    .replace(CODE, '<code style="font-family:Menlo,Consolas,monospace;font-size:13px">$1</code>');
+}
+
+// The body's Markdown as an email's HTML: headings, paragraphs, numbered and bulleted lists, bold, italics and
+// links, each with its style written on it, which is what mail programs keep. Anything else stays as text.
+export function markdownToEmail(markdown: string): string {
+  const out: string[] = [];
+  const text = `font-size:15px;line-height:23px;color:${INK};${FONT}`;
+  let list: { numbered: boolean; items: string[] } | null = null;
+  let para: string[] = [];
+  const endPara = () => {
+    if (para.length) out.push(`<p style="margin:0 0 14px 0;${text}">${para.map(inline).join("<br>")}</p>`);
+    para = [];
+  };
+  const endList = () => {
+    if (!list) return;
+    const numbered = list.numbered;
+    const rows = list.items
+      .map((item, i) => {
+        const mark = numbered
+          ? `<div style="width:26px;height:26px;line-height:26px;border-radius:13px;background:${PURPLE};color:#ffffff;text-align:center;${FONT};font-size:13px;font-weight:700">${i + 1}</div>`
+          : `<div style="width:8px;height:8px;margin:8px 9px 0 9px;border-radius:4px;background:${PURPLE}"></div>`;
+        return `<tr><td valign="top" style="padding:0 12px 12px 0">${mark}</td><td valign="top" style="padding:0 0 12px 0;${text}">${inline(item)}</td></tr>`;
+      })
+      .join("");
+    out.push(`<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 6px 0">${rows}</table>`);
+    list = null;
+  };
+  for (const raw of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+    const line = raw.trimEnd();
+    const heading = /^(#{1,3})\s+(.*)$/.exec(line);
+    const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (!line.trim()) {
+      endPara();
+      endList();
+    } else if (heading) {
+      endPara();
+      endList();
+      const size = heading[1].length === 1 ? "22px;line-height:30px" : heading[1].length === 2 ? "20px;line-height:28px" : "16px;line-height:24px";
+      out.push(`<p style="margin:0 0 10px 0;font-size:${size};font-weight:700;color:${INK};${FONT}">${inline(heading[2])}</p>`);
+    } else if (numbered || bullet) {
+      endPara();
+      const isNumbered = !!numbered;
+      if (list && list.numbered !== isNumbered) endList();
+      const open: { numbered: boolean; items: string[] } = list ?? { numbered: isNumbered, items: [] };
+      open.items.push((numbered ?? bullet)![1]);
+      list = open;
+    } else if (list && /^\s+\S/.test(raw)) {
+      // An indented line under a list item is more of that item.
+      list.items[list.items.length - 1] += ` ${line.trim()}`;
+    } else {
+      endList();
+      para.push(line.trim());
+    }
+  }
+  endPara();
+  endList();
+  return out.join("");
+}
+
+// The body as plain text: its Markdown marks taken out, for a mail program that shows no formatting.
+export function markdownToText(markdown: string): string {
+  return markdown
+    .replace(/\r\n?/g, "\n")
+    .replace(/^#{1,3}\s+/gm, "")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1 ($2)")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1$2")
+    .replace(CODE, "$1")
+    .trim();
+}
+
+// The invite as plain text: what Copy invite copies, and what goes beside the formatted email on the clipboard.
+export function inviteText(words: InviteWords, invite: Invite): string {
+  return `${markdownToText(fill(words.body, invite))}\n\nSign in at ${invite.link} with your Google account, ${invite.email}.`;
+}
+
+// The invite as an email. The header and the sign-in button are fixed; the words between them are the
+// sysadmin's. Tables and inline styles only. The mark is the console's own icon, read from the console's address.
+export function inviteHtml(words: InviteWords, invite: Invite): string {
   return (
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1fb;padding:24px 0"><tr><td align="center">` +
     `<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:12px;border:1px solid #e3dcf5">` +
     `<tr><td style="padding:28px 32px 8px 32px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>` +
-    `<td valign="middle"><img src="${safe(origin)}/icon-192.png" width="44" height="44" alt="" style="display:block;border-radius:10px"></td>` +
-    `<td valign="middle" style="padding-left:12px;${font};font-size:28px;font-weight:800;letter-spacing:-0.5px;color:${PURPLE}">Muxxy</td>` +
+    `<td valign="middle"><img src="${safe(invite.link)}/icon-192.png" width="44" height="44" alt="" style="display:block;border-radius:10px"></td>` +
+    `<td valign="middle" style="padding-left:12px;${FONT};font-size:28px;font-weight:800;letter-spacing:-0.5px;color:${PURPLE}">Muxxy</td>` +
     `</tr></table></td></tr>` +
-    `<tr><td style="padding:16px 32px 0 32px;${font};font-size:20px;line-height:28px;font-weight:700;color:${INK}">${safe(by)} invited you to Muxxy</td></tr>` +
-    `<tr><td style="padding:10px 32px 0 32px;${font};font-size:15px;line-height:23px;color:${INK}">${safe(WHAT)}</td></tr>` +
-    `<tr><td style="padding:22px 32px 0 32px"><a href="${safe(origin)}" style="display:inline-block;background:${PURPLE};color:#ffffff;text-decoration:none;${font};font-size:15px;font-weight:700;padding:12px 22px;border-radius:8px">Sign in to Muxxy</a></td></tr>` +
-    `<tr><td style="padding:10px 32px 0 32px;${font};font-size:13px;line-height:20px;color:${SOFT}">Use your Google account, ${safe(email)}.</td></tr>` +
-    `<tr><td style="padding:24px 32px 6px 32px;${font};font-size:13px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;color:${SOFT}">After you sign in, open Settings</td></tr>` +
-    `<tr><td style="padding:8px 32px 14px 32px"><table role="presentation" cellpadding="0" cellspacing="0">${steps}</table></td></tr>` +
+    `<tr><td style="padding:16px 32px 0 32px">${markdownToEmail(fill(words.body, invite))}</td></tr>` +
+    `<tr><td style="padding:8px 32px 0 32px"><a href="${safe(invite.link)}" style="display:inline-block;background:${PURPLE};color:#ffffff;text-decoration:none;${FONT};font-size:15px;font-weight:700;padding:12px 22px;border-radius:8px">Sign in to Muxxy</a></td></tr>` +
+    `<tr><td style="padding:10px 32px 28px 32px;${FONT};font-size:13px;line-height:20px;color:${SOFT}">Use your Google account, ${safe(invite.email)}.</td></tr>` +
     `</table></td></tr></table>`
   );
 }
 
 // A draft in the admin's own mail program, addressed and titled. A mailto link carries no formatting, so the
 // body is pasted from the clipboard.
-export const inviteDraft = (email: string): string => `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(INVITE_SUBJECT)}`;
+export const inviteDraft = (email: string, subject: string): string => `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}`;
 
 // Puts the email on the clipboard as formatted text, with the plain text beside it for a program that takes
 // only that.
 export async function copyInvite(html: string, text: string): Promise<void> {
-  if (!navigator.clipboard) throw new Error("this browser does not let pages copy to the clipboard");
+  if (!navigator.clipboard) throw new Error("this browser gives pages no clipboard");
   if (typeof ClipboardItem === "undefined" || !navigator.clipboard.write) {
     await navigator.clipboard.writeText(text);
     return;
@@ -74,33 +169,120 @@ export async function copyInvite(html: string, text: string): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }) })]);
 }
 
+const say = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+// The email as it will arrive, in a frame of its own: its styles stay its own, in light and dark alike.
+function Preview({ html, height = 470 }: { html: string; height?: number }) {
+  return <iframe title="The invite email" srcDoc={html} sandbox="" style={{ width: "100%", height, border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "#f4f1fb" }} />;
+}
+
 export function InviteDialog({ email, by, onClose }: { email: string; by: string; onClose: () => void }) {
-  const origin = window.location.origin;
-  const html = inviteHtml(email, by, origin);
+  const invite: Invite = { inviter: by, email, link: window.location.origin };
+  const [words, setWords] = useState<InviteWords | null>(null);
   const [state, setState] = useState<"ready" | "copied">("ready");
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    inviteApi.read().then(setWords, (err) => setError(`The invite email could not be read: ${say(err)}. Close this and press Email invite again.`));
+  }, []);
+  const html = words ? inviteHtml(words, invite) : "";
   const send = async () => {
+    if (!words) return;
     setError(null);
     try {
-      await copyInvite(html, inviteText(email, by, origin));
+      await copyInvite(html, inviteText(words, invite));
       setState("copied");
-      window.location.href = inviteDraft(email);
+      window.location.href = inviteDraft(email, fill(words.subject, invite));
     } catch (err) {
-      setError(`The email could not be copied (${err instanceof Error ? err.message : String(err)}). Select the email below, copy it, and paste it into a new message to ${email}.`);
+      setError(`The email could not be copied (${say(err)}). Select the email below, copy it, and paste it into a new message to ${email}.`);
     }
   };
   return (
     <Modal opened onClose={onClose} title={`Invite ${email}`} size={640} data-testid="invite-dialog">
       <Stack gap="sm">
-        {/* A frame of its own: the email's styles stay the email's, in light and dark alike. */}
-        <iframe title="The invite email" srcDoc={html} sandbox="" style={{ width: "100%", height: 470, border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "#f4f1fb" }} />
+        {words && <Preview html={html} />}
         {error && <Text size="sm" c="red" data-testid="invite-error">{error}</Text>}
-        {state === "copied" && <Text size="sm" data-testid="invite-copied">Copied. A draft to {email} is opening: paste the email into it and send.</Text>}
+        {state === "copied" && <Text size="sm" data-testid="invite-copied">Copied. A draft to {email} is opening. Paste the email into it and send.</Text>}
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={onClose}>Close</Button>
-          <Button onClick={() => void send()}>{state === "copied" ? "Copy and open the draft again" : "Copy the email and open a draft"}</Button>
+          <Button disabled={!words} onClick={() => void send()}>{state === "copied" ? "Copy and open the draft again" : "Copy the email and open a draft"}</Button>
         </Group>
       </Stack>
     </Modal>
+  );
+}
+
+// Who the preview is written to: an example, since the email is the same for everyone but for these names.
+const EXAMPLE: Omit<Invite, "link"> = { inviter: "you@example.com", email: "new.person@example.com" };
+
+// Where the sysadmin writes the invite email: its subject and its body, with the email as it will look beside
+// them, changing as they type. The body is plain text, and Markdown in it is drawn: a heading, bold, a
+// numbered list, a link.
+export function InviteEmailEditor() {
+  const [saved, setSaved] = useState<InviteWords | null>(null);
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const took = (words: InviteWords) => {
+    setSaved(words);
+    setSubject(words.subject);
+    setBody(words.body);
+  };
+  useEffect(() => {
+    inviteApi.read().then(took, (err) => setError(`The invite email could not be read: ${say(err)}. Reload the page to try again.`));
+  }, []);
+  if (!saved) return <ErrorAlert error={error} />;
+  const invite: Invite = { ...EXAMPLE, link: window.location.origin };
+  const changed = subject !== saved.subject || body !== saved.body;
+  const act = async (action: () => Promise<InviteWords>, said: string, again: string) => {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      took(await action());
+      setDone(said);
+    } catch (err) {
+      setError(`${say(err)}. Fix it and press ${again} again.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Paper p="md" withBorder data-testid="invite-email-editor">
+      <ErrorAlert error={error} />
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
+        <Stack gap="sm">
+          <TextInput label="Subject" value={subject} onChange={(e) => setSubject(e.currentTarget.value)} maxLength={150} />
+          <Textarea
+            label="Text of the email"
+            description="Plain text. Markdown works: ## for a heading, **bold**, 1. for a numbered list, [words](https://address) for a link."
+            value={body}
+            onChange={(e) => setBody(e.currentTarget.value)}
+            autosize
+            minRows={14}
+            maxRows={26}
+            styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)", fontSize: 13 } }}
+          />
+          <Text size="xs" c="dimmed">
+            Muxxy fills these in for each invite: {"{inviter}"} is who sent it, {"{email}"} is the invited person&apos;s address, {"{link}"} is where they sign in. The logo and the Sign in button are added for you.
+          </Text>
+          <Group gap="xs">
+            <Button loading={busy} disabled={!changed || !subject.trim() || !body.trim()} onClick={() => void act(() => inviteApi.save(subject, body), "Saved. The next invite uses this text.", "Save")}>Save</Button>
+            {changed && <Button variant="default" disabled={busy} onClick={() => took(saved)}>Undo my changes</Button>}
+            {!saved.shipped && <Button variant="default" disabled={busy} onClick={() => void act(inviteApi.reset, "The email is back to the text Muxxy came with.", "Use Muxxy's own text")}>Use Muxxy&apos;s own text</Button>}
+          </Group>
+          {done && <Text size="sm" data-testid="invite-email-saved">{done}</Text>}
+          <Text size="xs" c="dimmed" data-testid="invite-email-source">
+            {saved.shipped ? "This is the text Muxxy came with." : `Last saved by ${saved.saved_by}${saved.saved_at ? ` on ${new Date(saved.saved_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}.`}
+          </Text>
+        </Stack>
+        <Stack gap={4}>
+          <Text size="sm" fw={600}>Preview</Text>
+          <Text size="xs" c="dimmed">Subject: {fill(subject, invite)}</Text>
+          <Preview html={inviteHtml({ subject, body }, invite)} height={560} />
+        </Stack>
+      </SimpleGrid>
+    </Paper>
   );
 }

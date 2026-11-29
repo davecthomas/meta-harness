@@ -96,6 +96,8 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/sysadmin", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # The email domains an admin may invite a user from.
     ("/v1/admin/invite-domains", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
+    # The words of the invite email, which the sysadmin writes on the Users page (planner/invite_email.py).
+    ("/v1/admin/invite-email", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/tasks", "MH_TASKS_URL", "http://127.0.0.1:8302"),
     # What the work costs, per task, pull request and goal, for the Performance page.
     ("/v1/performance", "MH_TASKS_URL", "http://127.0.0.1:8302"),

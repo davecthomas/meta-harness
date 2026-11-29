@@ -223,6 +223,28 @@ REGISTRY: list[EventType] = [
         ),
     ),
     EventType("review_proceeded", 1, _object({"round": {"type": "integer"}}, ["round"])),
+    # A sysadmin saved the invite email's words, or went back to the ones Muxxy ships with (shipped true)
+    EventType(
+        "invite_email_changed",
+        1,
+        _object({"subject": {"type": "string"}, "shipped": {"type": "boolean"}}, ["subject", "shipped"]),
+    ),
+    # A service logged an error, or a warning that is not a retry (problems.py): what it said, and how many
+    # times since it was last sent. The planner lists the day's as what needs the sysadmin.
+    EventType(
+        "service_problem",
+        1,
+        _object(
+            {
+                "service": {"type": "string"},
+                "level": {"type": "string"},
+                "signature": {"type": "string"},
+                "message": {"type": "string"},
+                "count": {"type": "integer"},
+            },
+            ["service", "level", "signature", "message", "count"],
+        ),
+    ),
     # A service's startup: the settings with a safe default that were set badly, so it runs on the default
     # (fallback.py). The newest for a service is what needs the operator; an empty list clears it.
     EventType(

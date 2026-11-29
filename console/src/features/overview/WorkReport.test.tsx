@@ -180,7 +180,7 @@ test("a base branch that fails its checks is offered as Fix it, which starts its
   const needing = { ...report, needs_you: [{ goal_id: "g-2", goal: "Keep tasks through compaction", what: "The base fails.", why: "" }] };
   const said = "meta-harness's base branch fails 3 checks in the sandbox, before any task's change. Each task is told so, and one task can fix it.";
   needs.current = [
-    { key: "fix_base:g-2", asks: "Fix the base branch", title: "", since: "", goal: "Keep tasks through compaction", what: said, ref: "", action: "fix_base", task_id: "", pr_url: "", goal_id: "g-2", label: "mh:g-2" },
+    { key: "fix_base:g-2", asks: "Fix the default branch", title: "", since: "", goal: "Keep tasks through compaction", what: said, ref: "", action: "fix_base", task_id: "", pr_url: "", goal_id: "g-2", label: "mh:g-2" },
   ];
   const calls = renderPanel((url) => (url.endsWith("/base-fix") ? json({ goal_id: "g-2", started: ["mh:1"] }) : json({ report: needing, written: true })));
 

@@ -102,6 +102,7 @@ from meta_harness.planner import (
     store,
     unstick_api,
     sysadmin,
+    invite_email,
     user_keys_api,
     yolo,
     planning_spend,
@@ -2152,6 +2153,7 @@ def create_app(
 
     spec_draft.register(app, operator, spec_issue, spec_drafter)
     users.register(app, operator, events)
+    invite_email.register(app, operator, events)
     sysadmin.register(app, operator)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.

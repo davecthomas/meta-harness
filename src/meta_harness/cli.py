@@ -23,6 +23,13 @@ def _serve_logs(tag: str) -> None:
 
     logs.configure(f"[{tag}] %(message)s")
     logging.getLogger("uvicorn").setLevel(logging.WARNING)
+    # Its errors, and its warnings that are not retries, reach the sysadmin as something that needs them
+    # (problems.py). Not the event service's own: it would report through itself.
+    if tag != "events":
+        from meta_harness import problems
+        from meta_harness.events.client import EventClient
+
+        problems.install(tag, EventClient(source=tag).emit)
 
 
 @click.group()

@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 function need(more: Partial<ServerNeed>): ServerNeed {
-  return { key: "k", what: "Why it waits.", ref: "", action: "open_task", task_id: "", pr_url: "", asks: "Look at", title: "", since: "", goal_id: "", goal: "", label: "", ...more };
+  return { key: "k", what: "Why it waits.", ref: "", action: "open_task", task_id: "", pr_url: "", asks: "Open the task", title: "", since: "", goal_id: "", goal: "", label: "", ...more };
 }
 
 test("a row is what the planner's list says: what it asks, what it is about, why, and where to go", () => {

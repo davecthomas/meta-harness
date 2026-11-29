@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { InviteDialog, inviteText } from "./InviteEmail";
-import { Badge, Button, Group, NativeSelect, Paper, Stack, Table, Text, TextInput } from "@mantine/core";
+import { InviteDialog, InviteEmailEditor } from "./InviteEmail";
+import { Badge, Button, Group, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader, when } from "../../components/ui";
-import { errorText } from "../../components/ReadFailed";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too.
@@ -22,7 +22,8 @@ export function UsersPage() {
   const [busy, setBusy] = useState(false);
   // The user whose Deprovision was clicked once: a second click does it.
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "email" ? "email" : "users";
 
   const load = useCallback(() => api.users().then(setUsers, (err) => setError(err instanceof Error ? err.message : String(err))), []);
   // The domains an invite may go to, as the admin types them and as they were last saved.
@@ -61,24 +62,21 @@ export function UsersPage() {
       setEmail("");
       setRole("user");
     });
-  // "Copied" only once the invite is on the clipboard: a browser may refuse, and then the text is shown to
-  // copy by hand.
-  const copy = async (u: ConsoleUser) => {
-    const text = inviteText(u.email, u.invited_by, window.location.origin);
-    try {
-      if (!navigator.clipboard) throw new Error("this browser does not let pages copy to the clipboard");
-      await navigator.clipboard.writeText(text);
-      setCopied(u.email);
-    } catch (err) {
-      window.prompt(`The invite could not be copied (${errorText(err)}). Copy it from here:`, text);
-    }
-  };
-
   return (
     <>
       <PageHeader title="Users" description="An admin can change the configuration, use the kill switch and open the sysadmin pages." />
-      <ErrorAlert error={error} />
+      {/* The people, and the email an invite sends them: its words are the sysadmin's to write, here. */}
+      <Tabs value={tab} onChange={(value) => setParams(value === "email" ? { tab: "email" } : {})} keepMounted={false} mb="md">
+        <Tabs.List>
+          <Tabs.Tab value="users">Users</Tabs.Tab>
+          <Tabs.Tab value="email">Invite email</Tabs.Tab>
+        </Tabs.List>
+      </Tabs>
+      {tab === "email" && <InviteEmailEditor />}
+      {tab === "users" && <ErrorAlert error={error} />}
       {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} onClose={() => setInviting(null)} />}
+      {tab === "users" && (
+      <>
       <Paper p="md" mb="lg" withBorder maw={720}>
         <form
           onSubmit={(e) => {
@@ -142,7 +140,6 @@ export function UsersPage() {
                     {u.status === "invited" && (
                       <>
                         <Button size="compact-xs" onClick={() => setInviting(u)}>Email invite</Button>
-                        <Button size="compact-xs" variant="light" onClick={() => copy(u)}>{copied === u.email ? "Copied" : "Copy invite"}</Button>
                       </>
                     )}
                     {gone ? (
@@ -160,6 +157,8 @@ export function UsersPage() {
             );
           })}
         </DataTable>
+      )}
+      </>
       )}
     </>
   );
