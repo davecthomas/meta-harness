@@ -15,6 +15,7 @@ afterEach(() => {
 
 const ANSWER: UserStatsAnswer = {
   totals: { users: 2, signed_in: 1, open_goals: 3, running_tasks: 1, spent_usd: "12.40" },
+  capacity: { sandboxes_in_use: 6, sandboxes: 8, waiting_for_sandbox: 4 },
   users: [
     { email: "dave@example.com", role: "admin", status: "active", invited_at: "2026-11-01T10:00:00Z", last_sign_in_at: "2026-11-28T09:00:00Z", goals: 21, open_goals: 3, tasks: 40, running_tasks: 1, spent_usd: "12.40", key_providers: ["anthropic", "openai"], github_login: "dave" },
     { email: "pat@example.com", role: "user", status: "invited", invited_at: "2026-11-20T10:00:00Z", last_sign_in_at: null, goals: 0, open_goals: 0, tasks: 0, running_tasks: 0, spent_usd: "0.00", key_providers: [], github_login: null },
@@ -38,6 +39,8 @@ test("the sysadmin sees each user's use as counts, and no deprovisioned user", a
   expect(pat.textContent).toContain("Not connected");
   expect(screen.queryByTestId("stats-gone@example.com")).toBeNull();
   const totals = within(screen.getByTestId("user-totals"));
+  expect(totals.getByText("6 of 8")).toBeTruthy();
+  expect(totals.getByText("Waiting for a sandbox").parentElement?.textContent).toContain("4");
   expect(totals.getByText("$12.40")).toBeTruthy();
 });
 

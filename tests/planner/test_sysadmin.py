@@ -60,3 +60,32 @@ def test_the_sysadmin_sees_each_users_counts_and_a_regular_user_is_refused():
         assert hers["spent_usd"] == "2.50" and hers["key_providers"] == ["openai"] and hers["last_sign_in_at"]
         assert seen.json()["totals"]["running_tasks"] >= 1
         assert word not in seen.text and goal["id"] not in seen.text, "counts only: nothing of her work"
+
+
+def test_the_sysadmin_sees_sandboxes_in_use_and_tasks_waiting_only_for_one(monkeypatch):
+    from meta_harness.planner import sysadmin
+
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "8")
+    running, waiting, other = (f"t-{uuid.uuid4().hex[:12]}" for _ in range(3))
+    with db.connect(autocommit=True) as conn:
+        before = sysadmin.capacity(conn)
+        conn.execute(
+            "INSERT INTO scheduler.repo_area_lock (repo, area, task_id, expires_at) VALUES "
+            "(%s, 'a', %s, now() + interval '1 hour'), (%s, 'b', %s, now() + interval '1 hour')",
+            (f"test/cap-{running}", running, f"test/cap-{running}", running),
+        )
+        conn.execute(
+            "INSERT INTO scheduler.task_hold (task_id, kind, reason) VALUES (%s, 'system_parallel', 'full'), "
+            "(%s, 'goal_status', 'paused')",
+            (waiting, other),
+        )
+        after = sysadmin.capacity(conn)
+        conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id = %s", (running,))
+        conn.execute("DELETE FROM scheduler.task_hold WHERE task_id IN (%s, %s)", (waiting, other))
+
+    assert after["sandboxes"] == 8
+    assert after["sandboxes_in_use"] - before["sandboxes_in_use"] == 1, "one task, though it holds two areas"
+    assert after["waiting_for_sandbox"] - before["waiting_for_sandbox"] == 1, "a paused goal's task is not waiting"
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "many")
+    with db.connect(autocommit=True) as conn:
+        assert sysadmin.capacity(conn)["sandboxes"] is None
