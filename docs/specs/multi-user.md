@@ -237,7 +237,7 @@ signed-in user who runs nothing uses nothing. Postgres moves to Cloud SQL, and T
 server to a deployment with a database, since both hold every user's state and the VM's disk is a single
 point of failure.
 
-The sysadmin console shows waiting tasks and sandboxes in use. From those two numbers the sysadmin can see
+The sysadmin console shows sandboxes in use and tasks waiting for one (User statistics). From those two numbers the sysadmin can see
 whether the group's maximum is too low.
 
 ## Build order

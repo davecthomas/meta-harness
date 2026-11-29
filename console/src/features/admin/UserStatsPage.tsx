@@ -22,6 +22,8 @@ export interface UserStats {
 export interface UserStatsAnswer {
   users: UserStats[];
   totals: { users: number; signed_in: number; open_goals: number; running_tasks: number; spent_usd: string };
+  // How full the deployment is. sandboxes: the most it runs at once, null when it sets no limit.
+  capacity?: { sandboxes_in_use: number; sandboxes: number | null; waiting_for_sandbox: number };
 }
 
 export const userStats = () => call<UserStatsAnswer>("/v1/sysadmin/users");
@@ -52,12 +54,14 @@ export function UserStatsPage() {
       <PageHeader title="User statistics" />
       <ErrorAlert error={error} />
       {found && (
-        <SimpleGrid cols={{ base: 2, sm: 5 }} spacing="md" mb="lg" data-testid="user-totals">
+        <SimpleGrid cols={{ base: 2, sm: 4, lg: found.capacity ? 7 : 5 }} spacing="md" mb="lg" data-testid="user-totals">
           <Figure label="Users" value={found.totals.users} />
           <Figure label="Have signed in" value={found.totals.signed_in} />
           <Figure label="Open goals" value={found.totals.open_goals} />
           <Figure label="Running tasks" value={found.totals.running_tasks} />
           <Figure label="Spent" value={`$${found.totals.spent_usd}`} />
+          {found.capacity && <Figure label="Sandboxes in use" value={found.capacity.sandboxes === null ? found.capacity.sandboxes_in_use : `${found.capacity.sandboxes_in_use} of ${found.capacity.sandboxes}`} />}
+          {found.capacity && <Figure label="Waiting for a sandbox" value={found.capacity.waiting_for_sandbox} />}
         </SimpleGrid>
       )}
       {found && users.length === 0 && <Empty>No user yet. Invite one on the Users page.</Empty>}

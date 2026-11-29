@@ -1,6 +1,7 @@
 """What the sysadmin sees of every user: who they are and how much they use, and none of their work's content.
 
-    GET /v1/sysadmin/users    each user with their sign-in, goals, tasks, spend, keys and GitHub connection
+    GET /v1/sysadmin/users    each user with their sign-in, goals, tasks, spend, keys and GitHub connection,
+                              and how full the deployment's sandboxes are
 
 The sysadmin console is for the person who runs the deployment (docs/specs/multi-user.md). The edge lets only
 a sysadmin reach these paths, and this service holds the same rule. A user's goals and tasks are counted here
@@ -14,6 +15,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
 from meta_harness import auth
+from meta_harness.config import kinds
 
 STATS = """
 SELECT u.email,
@@ -76,6 +78,22 @@ def users(conn: Any) -> list[dict[str, Any]]:
     ]
 
 
+def capacity(conn: Any) -> dict[str, Any]:
+    """How full the deployment is: the sandboxes in use, the most it runs at once, and the tasks waiting only
+    for a free one. A sysadmin reads from these whether the limit is too low (docs/specs/multi-user.md).
+
+    sandboxes is None when the deployment sets no ceiling, as on a laptop, or sets one that cannot be read: the
+    scheduler reports that setting itself.
+    """
+    in_use = conn.execute("SELECT count(DISTINCT task_id) FROM scheduler.repo_area_lock").fetchone()[0]
+    waiting = conn.execute("SELECT count(*) FROM scheduler.task_hold WHERE kind = 'system_parallel'").fetchone()[0]
+    try:
+        ceiling = kinds.sandbox_ceiling()
+    except Exception:  # noqa: BLE001 - the scheduler stops on a bad value and names it
+        ceiling = None
+    return {"sandboxes_in_use": int(in_use), "sandboxes": ceiling, "waiting_for_sandbox": int(waiting)}
+
+
 def register(app: FastAPI, operator: Callable[..., str]) -> None:
     """Adds the sysadmin routes. The edge lets only a sysadmin reach them; admin_only holds the rule here too."""
 
@@ -85,6 +103,7 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
         which providers they have a key for and their GitHub login. Counts only: nothing of a user's work."""
         with app.state.pool.connection() as conn:
             found = users(conn)
+            full = capacity(conn)
         active = [u for u in found if u["status"] != "deprovisioned"]
         return {
             "users": found,
@@ -95,4 +114,5 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
                 "running_tasks": sum(u["running_tasks"] for u in found),
                 "spent_usd": f"{sum(float(u['spent_usd']) for u in found):.2f}",
             },
+            "capacity": full,
         }

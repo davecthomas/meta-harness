@@ -151,7 +151,7 @@ def plan_decision(
     review, named on the button that runs another after a canceled one.
 
     While a review runs the decision has a link (Approve now): a way through that is not the recommended
-    course, so it is no button."""
+    course. The console draws it as a plain button beside the others, never the filled one."""
     again = f" (up to {_usd(planning_usd)})" if planning_usd is not None else ""
     replan = {"action": "replan", "label": f"Plan again{again}"}
     drafting = bool(goal.get("plan_task_id"))

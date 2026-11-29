@@ -212,6 +212,10 @@ nothing. They are kept as rules so the same stop does not come back.
   back (`stale`), and the planner writes the new one at once. Pages that show many goals (the Overview, the
   menu, a task's page) read again on one stream of the events that change the work (`useWorkStream`), and the
   Overview's report is held back the same way when the goals have moved past it.
+- **A check fails when its command fails.** The control plane's test step piped pytest into `tee`, and the
+  step ended with `tee`'s status. A pull request with a failed test passed "control plane tests", and only
+  the sandbox check stopped it. A workflow step that pipes a command into `tee` sets `pipefail` first
+  (`tests/test_workflow_pipes.py`).
 
 ### Who speaks
 

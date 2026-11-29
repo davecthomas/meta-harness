@@ -234,11 +234,11 @@ test("when the plan's changes are the review's own fixes, the review says them a
   expect(changedByReview({ review, changes, applied_fix: { from_version: 1, fixes: [], changes: [] } } as never)).toBe("");
 });
 
-test("a running review offers Approve now as a link, and a ready or link-less decision does not", () => {
+test("a running review offers Approve now as a button like the others, and a ready or link-less decision does not", () => {
   const acted: string[] = [];
   const improving: PlanAsk = { state: "improving", says: "gpt-6-sol is checking the plan for problems.", buttons: [], link: { action: "approve_plan", label: "Approve now" } };
   const first = shown(<DecisionBar decision={improving} busy={false} onAct={(action) => acted.push(action)} />);
-  fireEvent.click(screen.getByText("Approve now"));
+  fireEvent.click(screen.getByRole("button", { name: "Approve now" }));
   expect(acted).toEqual(["approve_plan"]);
   first.unmount();
   const second = shown(<DecisionBar decision={READY} busy={false} onAct={() => undefined} />);
@@ -323,6 +323,13 @@ test("each open question is settled with one press, with no typing, and the othe
   expect(posts[0]).toEqual({ url: "/v1/goals/g-1/plan/gaps/dismiss", body: { version: 3, gap: QUESTIONS[0] } });
   expect(screen.getByTestId("plan-questions").textContent).not.toContain(QUESTIONS[0]);
   await waitFor(() => expect(screen.getByTestId("needs").textContent).toBe("approve_plan"));
+});
+
+test("All fine as planned settles every open question in one press", async () => {
+  const posts = await openPlan(QUESTIONS);
+  fireEvent.click(screen.getByRole("button", { name: "All fine as planned" }));
+  await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ version: 3, gap: QUESTIONS[0] }, { version: 3, gap: QUESTIONS[1] }]));
+  await waitFor(() => expect(screen.queryByTestId("plan-questions")).toBeNull());
 });
 
 test("the list goes once the last question is settled", async () => {
