@@ -69,7 +69,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
       <Facts
         items={[
           [
-            "Classifier",
+            "Classifier model",
             <Stack gap={4}>
               <Group gap="lg" wrap="wrap" align="flex-start">
                 <ClassifierFields
@@ -89,6 +89,8 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
               </Group>
               <Reasons reasons={s.reasons("classifier")} />
             </Stack>,
+            // What the row is for: the setting decides which models run every task, and nothing on the page said so.
+            "Before a task runs, this model reads it and picks the tier that fits, which decides the models that do the work. When it is less sure than the confidence set here, the task goes one tier up. When it cannot be reached, the task runs on the default tier."
           ],
           [
             "Default tier",
