@@ -78,10 +78,11 @@ export function Decisions() {
             const decided = decisionOf(e);
             return (
               <Table.Tr key={e.event_id} data-testid="decision">
-                <Table.Td><Text size="sm" c="dimmed">{when(e.time_utc)}</Text></Table.Td>
-                <Table.Td>{e.task_id ? <Anchor component={Link} to={`/tasks/${e.task_id}`} size="sm" ff="monospace">{e.task_id}</Anchor> : <Text size="sm" c="dimmed">No task</Text>}</Table.Td>
-                <Table.Td><Text size="sm">{decided.kind}</Text></Table.Td>
-                <Table.Td><Text size="sm" fw={500}>{decided.by}</Text></Table.Td>
+                {/* The short columns stay on one line, so the decision itself has the width. */}
+                <Table.Td style={{ whiteSpace: "nowrap" }}><Text size="sm" c="dimmed">{when(e.time_utc)}</Text></Table.Td>
+                <Table.Td style={{ whiteSpace: "nowrap" }}>{e.task_id ? <Anchor component={Link} to={`/tasks/${e.task_id}`} size="sm" ff="monospace">{e.task_id}</Anchor> : <Text size="sm" c="dimmed">No task</Text>}</Table.Td>
+                <Table.Td style={{ whiteSpace: "nowrap" }}><Text size="sm">{decided.kind}</Text></Table.Td>
+                <Table.Td style={{ whiteSpace: "nowrap" }}><Text size="sm" fw={500}>{decided.by}</Text></Table.Td>
                 <Table.Td><Text size="sm">{decided.what}</Text></Table.Td>
               </Table.Tr>
             );
