@@ -20,7 +20,7 @@ export interface RepoHealth {
   fix: { asked: boolean; goal_id: string; ref: string; task_id: string; open: boolean } | null;
   usual_seconds: number | null;
   reruns: { check: string; times: number }[];
-  goals: { id: string; title: string }[];
+  goals: { id: string; title: string; status?: string }[];
   tasks: number;
   pulls: number;
   live: { task_id: string; title: string; at: string; deploy_check: string } | null;

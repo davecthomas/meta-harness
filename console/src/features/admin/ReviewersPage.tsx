@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { SegmentedControl, Table, Text, Tooltip } from "@mantine/core";
+import { Button, SegmentedControl, Table, Text, Tooltip } from "@mantine/core";
+import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader } from "../../components/ui";
 import { usd } from "../../money";
 import { candidateName } from "../tasks/path";
 import type { ReviewerRow } from "./api";
 
-// How each reviewer's findings turned out: fixed or not as the next round's reviewer judged them, dismissed by an
-// operator, or never judged. A reviewer whose findings are often dismissed or never fixed costs fix rounds for
-// nothing, and this is where that shows (GET /v1/reviewers).
+// The reviewers set up for pull requests, and what became of the problems each one found (GET /v1/reviewers).
+// A reviewer whose problems are often dismissed or never fixed costs fix runs for nothing, and this is where
+// that shows. The page had no way to act on what it showed: the button opens where the reviewers are changed.
 
 const RANGES = [
   { value: "7", label: "7 days" },
@@ -19,7 +20,7 @@ const RANGES = [
 // The share of a reviewer's judged findings that were fixed: what its findings were worth.
 function fixedShare(row: ReviewerRow): string {
   const judged = row.fixed + row.not_fixed + row.dismissed;
-  return judged ? `${Math.round((100 * row.fixed) / judged)}%` : "none judged";
+  return judged ? `${Math.round((100 * row.fixed) / judged)}%` : "Not known yet";
 }
 
 export function ReviewersPage() {
@@ -35,13 +36,14 @@ export function ReviewersPage() {
     <>
       <PageHeader
         title="Reviewers"
-        description="The next review round judges whether each finding was fixed. A finding with no later round stays unjudged."
+        description="These are the reviewers set up for pull requests, and what happened to the problems each one found."
+        actions={<Button component={Link} to="/config?kind=task_policy" size="xs">Change reviewers</Button>}
       />
       <SegmentedControl mb="md" size="xs" value={days} onChange={setDays} data={RANGES} />
       <ErrorAlert error={error} />
-      {rows && rows.length === 0 && <Empty>No review rounds in this period.</Empty>}
+      {rows && rows.length === 0 && <Empty>No pull request was reviewed in these days. Pick a longer time above.</Empty>}
       {rows && rows.length > 0 && (
-        <DataTable head={["Reviewer", "Rounds", "Findings", "Fixed", "Not fixed", "Dismissed", "Never judged", "Fixed of judged", "Cost"]}>
+        <DataTable head={["Reviewer", "Reviews done", "Problems found", "Fixed", "Not fixed", "Dismissed by a person", "Not checked again", "Share fixed", "Cost"]}>
           {rows.map((row) => (
             <Table.Tr key={row.reviewer} data-testid="reviewer">
               <Table.Td>

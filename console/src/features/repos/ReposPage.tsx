@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Tabs, Text } from "@mantine/core";
+import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ConfigSummary, type RepoHealth } from "../../api";
-import { ErrorAlert, PageHeader, when } from "../../components/ui";
+import { ErrorAlert, PageHeader, StatusBadge, when } from "../../components/ui";
 import { KindPanel } from "../config/ConfigPage";
 import { span } from "../tasks/path";
 import { BaseBadge } from "./RepoMarker";
@@ -20,11 +20,11 @@ const Label = ({ children }: { children: string }) => (
 // What a repo with no result says. A result is kept for the base branch's newest commit, so a repo has none
 // each time its base moves, until a task starts there. Nothing is asked of the user, except to name the
 // checks of a repo that names none.
-const SAYS_HEALTH = "Whether each repo's checks pass on its base branch, before any task changes it. A task learns which ones already fail.";
+const SAYS_HEALTH = "This shows whether the checks pass on each repo's default branch, and the open goals in each repo.";
 const unchecked = (repo: RepoHealth): string =>
   repo.default_checks.length === 0
-    ? "This repo names no checks to run on its base branch. Add them in its settings."
-    : "Its checks have not run on the base branch's newest commit. The next task to start here runs them.";
+    ? "This repo has no checks set. Add them under Edit settings."
+    : "The checks have not run on the newest commit yet. Muxxy runs them when the next task starts in this repo.";
 
 const settingsOf = (repo: string) => `/repos?tab=settings&repo=${encodeURIComponent(repo)}`;
 
@@ -38,20 +38,20 @@ function FixAction({ repo }: { repo: RepoHealth }) {
 
 function Base({ repo }: { repo: RepoHealth }) {
   const base = repo.base;
-  if (!base) return <Text size="sm" c="dimmed">{unchecked(repo)}</Text>;
+  if (!base) return <Text size="sm" c="dimmed" data-testid={`repo-unchecked-${repo.repo}`}>{unchecked(repo)}</Text>;
   const onHost = base.checks.length > 0 && base.checks.every((c) => c.on === "code_host");
   return (
     <>
       {base.state === "failing" ? (
         <>
-          <Text size="sm" c="orange">Fails in the sandbox</Text>
+          <Text size="sm" c="orange">These checks fail on the default branch:</Text>
           {base.failing.map((command) => <Text key={command} size="xs" ff="monospace">{command}</Text>)}
         </>
       ) : (
-        <Text size="sm">{onHost ? "Passes on the code host, so not run in the sandbox" : "Passes in the sandbox"}</Text>
+        <Text size="sm">{onHost ? "The checks passed on GitHub" : "The checks passed when Muxxy ran them"}</Text>
       )}
       <Text size="xs" c="dimmed">
-        at {base.commit.slice(0, 7)}{base.state === "failing" && base.found_by ? `, found by "${base.found_by}"` : ""}
+        on commit {base.commit.slice(0, 7)}{base.state === "failing" && base.found_by ? `, found while working on "${base.found_by}"` : ""}
       </Text>
     </>
   );
@@ -74,50 +74,58 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
             <FixAction repo={repo} />
           </Group>
         </Group>
-        {idle && !repo.base ? (
-          <Text size="sm" c="dimmed" data-testid={`repo-unchecked-${repo.repo}`}>{unchecked(repo)}</Text>
-        ) : (
-          <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="md">
-            <Stack gap={2}>
-              <Label>Base</Label>
-              <Base repo={repo} />
-            </Stack>
-            <Stack gap={2}>
-              <Label>Checks</Label>
-              <Text size="sm">{repo.usual_seconds ? `Usually ${span(repo.usual_seconds * 1000)}` : "No usual time yet"}</Text>
-              {repo.reruns.length === 0 ? (
-                <Text size="xs" c="dimmed">No check rerun this week</Text>
-              ) : (
-                repo.reruns.map((r) => <Text key={r.check} size="xs" c="dimmed">{r.check}: rerun {count(r.times, "time", "times")} this week</Text>)
-              )}
-            </Stack>
-            <Stack gap={2}>
-              <Label>Work here</Label>
-              {idle && <Text size="sm" c="dimmed">No goal is working here</Text>}
-              {repo.goals.map((g) => <Anchor key={g.id} component={Link} to={`/goals/${g.id}`} size="sm" lineClamp={1}>{g.title || g.id}</Anchor>)}
-              {!idle && <Text size="xs" c="dimmed">{count(repo.tasks, "task", "tasks")} running, {count(repo.pulls, "open pull request", "open pull requests")}</Text>}
-            </Stack>
-            <Stack gap={2}>
-              <Label>Live</Label>
-              {repo.live ? (
-                <>
-                  <Text size="sm">{repo.live.at ? when(repo.live.at) : "Live"}</Text>
-                  <Anchor component={Link} to={`/tasks/${repo.live.task_id}`} size="xs" lineClamp={2}>{repo.live.title || repo.live.task_id}</Anchor>
-                </>
-              ) : repo.deploy_check ? (
-                <Text size="sm" c="dimmed">Nothing has gone live through Muxxy yet</Text>
-              ) : (
-                <>
-                  <Text size="sm" c="dimmed">No deploy check named</Text>
-                  <Anchor component={Link} to={settingsOf(repo.repo)} size="xs">Name one</Anchor>
-                </>
-              )}
-            </Stack>
-          </SimpleGrid>
-        )}
+        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
+          <Stack gap={2}>
+            <Label>Checks on the default branch</Label>
+            <Base repo={repo} />
+          </Stack>
+          <Stack gap={2}>
+            <Label>How long the checks take</Label>
+            <Text size="sm">{repo.usual_seconds ? `Usually ${span(repo.usual_seconds * 1000)}` : "Not known yet"}</Text>
+            {repo.reruns.map((r) => <Text key={r.check} size="xs" c="dimmed">{r.check} was run again {count(r.times, "time", "times")} this week</Text>)}
+          </Stack>
+          <Stack gap={2}>
+            <Label>Last change that went live</Label>
+            {repo.live ? (
+              <>
+                <Anchor component={Link} to={`/tasks/${repo.live.task_id}`} size="sm" lineClamp={2}>{repo.live.title || repo.live.task_id}</Anchor>
+                {repo.live.at && <Text size="xs" c="dimmed">{when(repo.live.at)}</Text>}
+              </>
+            ) : repo.deploy_check ? (
+              <Text size="sm" c="dimmed">Nothing from Muxxy has gone live here yet</Text>
+            ) : (
+              <>
+                <Text size="sm" c="dimmed">Muxxy does not know which check deploys this repo.</Text>
+                <div><Button component={Link} to={settingsOf(repo.repo)} size="compact-xs" variant="light">Pick the deploy check</Button></div>
+              </>
+            )}
+          </Stack>
+        </SimpleGrid>
+        {/* The open goals in the repo, as a list of goals: each with its status, and a whole row to press. A
+            clamp of links under "Work here" said neither what they were nor how each stood. */}
+        <Stack gap={4} data-testid={`repo-goals-${repo.repo}`}>
+          <Group justify="space-between" gap="xs">
+            <Label>Open goals in this repo</Label>
+            {!idle && <Text size="xs" c="dimmed">{count(repo.tasks, "task", "tasks")} running, {count(repo.pulls, "open pull request", "open pull requests")}</Text>}
+          </Group>
+          {idle ? (
+            <Text size="sm" c="dimmed">No open goal uses this repo.</Text>
+          ) : (
+            <Table withTableBorder={false} verticalSpacing={6} highlightOnHover>
+              <Table.Tbody>
+                {repo.goals.map((g) => (
+                  <Table.Tr key={g.id}>
+                    <Table.Td><Anchor component={Link} to={`/goals/${g.id}`} size="sm">{g.title || g.id}</Anchor></Table.Td>
+                    <Table.Td w={140} ta="right">{g.status && <StatusBadge status={g.status} />}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          )}
+        </Stack>
         {repo.registered && (
           <Group gap="lg" wrap="wrap" pt="xs" style={{ borderTop: "1px solid var(--mantine-color-default-border)" }}>
-            <Text size="xs" c="dimmed">Standing checks: <Text span ff="monospace" inherit>{repo.default_checks.join(", ") || "none"}</Text></Text>
+            <Text size="xs" c="dimmed">Checks Muxxy runs: <Text span ff="monospace" inherit>{repo.default_checks.join(", ") || "none"}</Text></Text>
             <Text size="xs" c="dimmed">Deploy check: {repo.deploy_check || "none"}</Text>
             {!!repo.alerts && (
               <Anchor href={`https://github.com/${repo.repo}/security`} target="_blank" rel="noreferrer" size="xs">

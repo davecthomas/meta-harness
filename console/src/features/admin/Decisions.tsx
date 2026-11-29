@@ -3,45 +3,52 @@ import { Anchor, SegmentedControl, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type MhEvent } from "../../api";
 import { DataTable, Empty, ErrorAlert, when } from "../../components/ui";
-import { usd } from "../../money";
 import { candidateName } from "../tasks/path";
 
-// Every decision Muxxy made about its work, newest first: which tier and model each task was routed
-// to, how each run ended, each review's verdict, each merge, and what the Task Manager or the Goal Planner did
-// to unstick a task. The Audit page's other list holds the changes people made.
+// The decisions a model or Muxxy's own rules made about the work, newest first: which model a task was sent
+// to, what a reviewer said of a pull request, and what was done to get a stuck task moving. Each row says who
+// decided and what they decided, in columns of their own.
+//
+// It once listed every run and merge as a "decision" in one sentence, and every row read "A task run on…":
+// a run ending is a result, and nothing was decided. Those are on each task's page.
 
 export const DECISIONS: Record<string, string> = {
-  task_routed: "Routing",
-  attempt_finished: "Runs",
-  pull_request_reviewed: "Reviews",
-  pull_request_merged: "Merges",
-  remedy_applied: "Unsticking",
+  task_routed: "Choosing a model",
+  pull_request_reviewed: "Reviewing a pull request",
+  remedy_applied: "Fixing a stuck task",
 };
 
-export function describeDecision(e: MhEvent): string {
+export interface Decision {
+  kind: string;
+  // Who decided: a model, the classifier, the Task Manager or the Goal Planner.
+  by: string;
+  // What they decided.
+  what: string;
+}
+
+export function decisionOf(e: MhEvent): Decision {
   const p = e.payload ?? {};
-  const first = Array.isArray(p.candidates) && p.candidates.length ? candidateName(String(p.candidates[0])) : "";
+  const kind = DECISIONS[e.event_type] ?? e.event_type;
   switch (e.event_type) {
     case "task_routed": {
-      const how = p.method === "classifier" && typeof p.confidence === "number" ? `by the classifier, ${Math.round(p.confidence * 100)}% sure` : `by ${p.method}`;
-      return `Routed to the ${p.tier} tier ${how}${first ? `. First choice: ${first}` : ""}`;
-    }
-    case "attempt_finished": {
-      const ended = p.decision === "finished" ? "finished" : p.decision === "next_candidate" ? "failed, and the next model took it" : "failed";
-      const spent = p.spent_usd ? `, ${usd(Number(p.spent_usd))}` : "";
-      return `A ${p.tier === "review" ? "review" : p.tier === "fix" ? "fix" : "task"} run on ${candidateName(String(p.candidate ?? ""))} ${ended}${spent}`;
+      const first = Array.isArray(p.candidates) && p.candidates.length ? candidateName(String(p.candidates[0])) : "";
+      const sure = p.method === "classifier" && typeof p.confidence === "number" ? `, ${Math.round(p.confidence * 100)}% sure` : "";
+      const by = p.method === "classifier" ? "The classifier model" : `Muxxy's routing rules (${p.method})`;
+      return { kind, by, what: `Sent the task to the ${p.tier} tier${sure}${first ? `. It runs first on ${first}` : ""}` };
     }
     case "pull_request_reviewed": {
       const found = Number(p.findings) || 0;
-      const verdict = p.verdict === "clean" ? "passed" : `asked for changes (${found} finding${found === 1 ? "" : "s"})`;
-      return `Review round ${p.round} by ${candidateName(String(p.reviewer ?? ""))} ${verdict}`;
+      const what = p.verdict === "clean" ? `Approved it, in review ${p.round}` : `Asked for changes in review ${p.round}: ${found} problem${found === 1 ? "" : "s"} found`;
+      return { kind, by: candidateName(String(p.reviewer ?? "")), what };
     }
-    case "pull_request_merged":
-      return `Merged ${String(p.pr_url ?? "").replace(/^https:\/\/github\.com\//, "")}`;
     case "remedy_applied":
-      return `${e.actor === "planner" ? "The Goal Planner" : "The Task Manager"}: ${p.did}${p.because ? `, because ${String(p.because).replace(/\.$/, "")}` : ""}`;
+      return {
+        kind,
+        by: e.actor === "planner" ? "The Goal Planner" : "The Task Manager",
+        what: `${String(p.did ?? "")}${p.because ? `, because ${String(p.because).replace(/\.$/, "")}` : ""}`,
+      };
     default:
-      return e.event_type;
+      return { kind, by: e.actor ?? "", what: e.event_type };
   }
 }
 
@@ -52,7 +59,7 @@ export function Decisions() {
   useEffect(() => {
     setEvents(null);
     const types = kind === "all" ? Object.keys(DECISIONS) : [kind];
-    api.recentEvents(types, 200).then((found) => setEvents([...found].reverse()), (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.recentEvents(types, 200).then((found) => setEvents([...found].reverse()), (err) => setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to try again.`));
   }, [kind]);
   return (
     <>
@@ -64,16 +71,21 @@ export function Decisions() {
         data={[{ value: "all", label: "All" }, ...Object.entries(DECISIONS).map(([value, label]) => ({ value, label }))]}
       />
       <ErrorAlert error={error} />
-      {events && events.length === 0 && <Empty>No decisions of this kind yet.</Empty>}
+      {events && events.length === 0 && <Empty>Nothing of this kind has been decided yet. Decisions show here once a task runs.</Empty>}
       {events && events.length > 0 && (
-        <DataTable head={["When", "Task", "Decision"]}>
-          {events.map((e) => (
-            <Table.Tr key={e.event_id} data-testid="decision">
-              <Table.Td><Text size="sm" c="dimmed">{when(e.time_utc)}</Text></Table.Td>
-              <Table.Td>{e.task_id ? <Anchor component={Link} to={`/tasks/${e.task_id}`} size="sm" ff="monospace">{e.task_id}</Anchor> : <Text size="sm" c="dimmed">none</Text>}</Table.Td>
-              <Table.Td><Text size="sm">{describeDecision(e)}</Text></Table.Td>
-            </Table.Tr>
-          ))}
+        <DataTable head={["When", "Task", "About", "Decided by", "What was decided"]} minWidth={900}>
+          {events.map((e) => {
+            const decided = decisionOf(e);
+            return (
+              <Table.Tr key={e.event_id} data-testid="decision">
+                <Table.Td><Text size="sm" c="dimmed">{when(e.time_utc)}</Text></Table.Td>
+                <Table.Td>{e.task_id ? <Anchor component={Link} to={`/tasks/${e.task_id}`} size="sm" ff="monospace">{e.task_id}</Anchor> : <Text size="sm" c="dimmed">No task</Text>}</Table.Td>
+                <Table.Td><Text size="sm">{decided.kind}</Text></Table.Td>
+                <Table.Td><Text size="sm" fw={500}>{decided.by}</Text></Table.Td>
+                <Table.Td><Text size="sm">{decided.what}</Text></Table.Td>
+              </Table.Tr>
+            );
+          })}
         </DataTable>
       )}
     </>

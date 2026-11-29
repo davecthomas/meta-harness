@@ -54,23 +54,28 @@ function show(at = "/repos") {
 beforeEach(forgetRepoHealth);
 afterEach(() => vi.unstubAllGlobals());
 
-test("each repo says how its base stands, its checks, the work there and what went live", async () => {
+test("each repo shows its checks on the main branch, what last went live and its open goals as a list", async () => {
   serve([RED, GREEN, IDLE]);
   show();
 
   const red = within(await screen.findByTestId("repo-health-acme/api"));
-  expect(red.getByTestId("repo-base").textContent).toBe("Base fails 1 check, a fix is running");
+  expect(red.getByTestId("repo-base").textContent).toBe("1 check fails on the default branch, a fix is running");
   expect(red.getByText("npm test")).toBeTruthy();
-  expect(red.getByText('at 4c1e9d0, found by "Add CSV export"')).toBeTruthy();
+  expect(red.getByText('on commit 4c1e9d0, found while working on "Add CSV export"')).toBeTruthy();
   expect(red.getByText("Usually 8m 20s")).toBeTruthy();
-  expect(red.getByText("integration tests: rerun 4 times this week")).toBeTruthy();
+  expect(red.getByText("integration tests was run again 4 times this week")).toBeTruthy();
+  // The goals are a list of goals, each a link with its status, under a title that says what they are.
+  const goals = within(red.getByTestId("repo-goals-acme/api"));
+  expect(goals.getByText("Open goals in this repo")).toBeTruthy();
+  expect(red.queryByText("Work here")).toBeNull();
+  expect(goals.getAllByRole("row").length).toBeGreaterThan(0);
   expect(red.getByText("2 tasks running, 1 open pull request")).toBeTruthy();
   expect(red.getByRole("link", { name: "Open the fix task" }).getAttribute("href")).toBe("/tasks/t-fix");
-  expect(red.getByRole("link", { name: "Name one" }).getAttribute("href")).toBe("/repos?tab=settings&repo=acme%2Fapi");
+  expect(red.getByRole("link", { name: "Pick the deploy check" }).getAttribute("href")).toBe("/repos?tab=settings&repo=acme%2Fapi");
 
   const green = within(screen.getByTestId("repo-health-acme/web"));
-  expect(green.getByTestId("repo-base").textContent).toBe("Base passes");
-  expect(green.getByText("Passes on the code host, so not run in the sandbox")).toBeTruthy();
+  expect(green.getByTestId("repo-base").textContent).toBe("Checks pass on the default branch");
+  expect(green.getByText("The checks passed on GitHub")).toBeTruthy();
   expect(green.getByRole("link", { name: "Plan page: an answer field" }).getAttribute("href")).toBe("/tasks/t-9");
   expect(green.getByText("uv run ruff check .")).toBeTruthy();
   expect(green.getByRole("link", { name: "Edit settings" })).toBeTruthy();
@@ -78,7 +83,8 @@ test("each repo says how its base stands, its checks, the work there and what we
   const idle = within(screen.getByTestId("repo-health-acme/idle"));
   // No pill that reads as a fault or a button: a line that says why there is no result and what makes one.
   expect(idle.queryByText("Not checked yet")).toBeNull();
-  expect(idle.getByTestId("repo-unchecked-acme/idle").textContent).toBe("Its checks have not run on the base branch's newest commit. The next task to start here runs them.");
+  expect(idle.getByTestId("repo-unchecked-acme/idle").textContent).toBe("The checks have not run on the newest commit yet. Muxxy runs them when the next task starts in this repo.");
+  expect(idle.getByText("No open goal uses this repo.")).toBeTruthy();
 });
 
 test("the sidebar counts the failing repos, and the marker beside a repo reads the same health", async () => {
@@ -88,7 +94,7 @@ test("the sidebar counts the failing repos, and the marker beside a repo reads t
   expect((await screen.findByTestId("repos-failing")).textContent).toBe("1 failing");
   // The marker finds the repo whatever the case of its name, and leads to the Repos page.
   const markers = await screen.findAllByTestId("repo-base");
-  expect(markers.at(-1)?.textContent).toBe("Base fails 1 check, a fix is running");
+  expect(markers.at(-1)?.textContent).toBe("1 check fails on the default branch, a fix is running");
   expect(markers.at(-1)?.closest("a")?.getAttribute("href")).toBe("/repos");
 });
 

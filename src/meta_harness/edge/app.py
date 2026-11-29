@@ -581,8 +581,16 @@ def create_app(
             if response.is_stream_consumed:
                 yield response.content
                 return
-            async for chunk in response.aiter_raw():
-                yield chunk
+            try:
+                async for chunk in response.aiter_raw():
+                    yield chunk
+            except httpx.HTTPError as err:
+                # The service behind an open event stream restarted, as each does in a deploy. The stream ends
+                # here and the console opens it again by itself (it asks from the last event it had). Left
+                # unhandled, every open stream wrote a traceback as an ERROR on each deploy, with nothing wrong.
+                if request.url.path != STREAM_PATH:
+                    raise
+                log.info("the event stream to a console ended as its service restarted (%s)", type(err).__name__)
 
         return StreamingResponse(
             body(),

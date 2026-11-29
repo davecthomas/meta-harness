@@ -45,7 +45,7 @@ export function AuditPage() {
       <Tabs value={view} onChange={(v) => setView(v ?? "changes")} mb="md">
         <Tabs.List>
           <Tabs.Tab value="changes">Changes by people</Tabs.Tab>
-          <Tabs.Tab value="decisions">Decisions</Tabs.Tab>
+          <Tabs.Tab value="decisions">Decisions by AI</Tabs.Tab>
         </Tabs.List>
       </Tabs>
       {view === "decisions" ? <Decisions /> : (

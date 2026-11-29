@@ -151,7 +151,13 @@ def gather(tasks: Any, events: Any, usual: dict[str, dict[str, int]]) -> list[di
             by_task[task["id"]] = task
         for name in goal.get("repos") or []:
             entry = work.setdefault(name.lower(), {"name": name, "goals": [], "tasks": 0, "pulls": 0})
-            entry["goals"].append({"id": goal["id"], "title": goal.get("title") or (goal.get("statement") or "")[:80]})
+            entry["goals"].append(
+                {
+                    "id": goal["id"],
+                    "title": goal.get("title") or (goal.get("statement") or "")[:80],
+                    "status": goal.get("status") or "",
+                }
+            )
             running = [t for t in its_tasks if str(t.get("repo") or "").lower() == name.lower()]
             running = [t for t in running if t.get("status") not in ENDED and t.get("task_type") != "plan"]
             entry["tasks"] += len(running)
