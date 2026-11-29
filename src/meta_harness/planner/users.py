@@ -15,6 +15,7 @@ an admin reach these paths, and keeps the last two for itself.
 There is always an admin: the last one can be neither deprovisioned nor made a regular user.
 """
 
+import re
 from typing import Any, Callable, Literal
 
 import psycopg
@@ -40,6 +41,10 @@ class NotFound(LookupError):
 class InviteIn(BaseModel):
     email: str = Field(pattern=EMAIL, max_length=320)
     role: Literal["admin", "user"] = "user"
+
+
+class DomainsIn(BaseModel):
+    domains: list[str] = Field(min_length=1, max_length=50)
 
 
 class RoleIn(BaseModel):
@@ -71,10 +76,40 @@ def _other_admins(cur: psycopg.Cursor, email: str) -> int:
     return cur.fetchone()["n"]
 
 
+DOMAIN = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+
+
+def domains(conn: psycopg.Connection) -> list[str]:
+    """The email domains a user may be invited from, in order."""
+    return [row[0] for row in conn.execute("SELECT domain FROM planner.invite_domain ORDER BY domain").fetchall()]
+
+
+def set_domains(conn: psycopg.Connection, wanted: list[str]) -> list[str]:
+    """Replace the domains a user may be invited from. At least one, each a domain name such as example.com:
+    an empty list would let an invite go anywhere."""
+    cleaned = sorted({d.strip().lower().lstrip("@") for d in wanted if d.strip()})
+    if not cleaned:
+        raise UserError("name at least one domain, such as example.com: invites are limited to the domains listed")
+    for domain in cleaned:
+        if not DOMAIN.match(domain):
+            raise UserError(f"{domain!r} is not a domain name. Write it as example.com, with no @ and no spaces")
+    with conn.transaction():
+        conn.execute("DELETE FROM planner.invite_domain")
+        for domain in cleaned:
+            conn.execute("INSERT INTO planner.invite_domain (domain) VALUES (%s)", (domain,))
+    return cleaned
+
+
 def invite(conn: psycopg.Connection, email: str, role: str, by: str) -> dict:
     """Let an email sign in, with a role. One who was deprovisioned is invited again; one who may already
-    sign in is refused."""
+    sign in is refused, and so is an address at a domain invites are not allowed from."""
     email = email.strip().lower()
+    allowed = domains(conn)
+    if email.rpartition("@")[2] not in allowed:
+        raise UserError(
+            f"{email} is not at a domain invites are allowed from ({', '.join(allowed) or 'none'}). "
+            "Change the allowed domains on the Users page, then invite again"
+        )
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT status FROM planner.console_user WHERE email = %s FOR UPDATE", (email,))
         row = cur.fetchone()
@@ -133,9 +168,10 @@ def seed(conn: psycopg.Connection, users: list[tuple[str, str]], by: str) -> int
         if cur.fetchone()["n"]:
             return 0
         for email, role in users:
-            # They were on the list before: they are users already, not invitations waiting.
+            # An invitation waiting, like any other: a user is active once they have signed in. Marking the
+            # whole first list active made 49 people who had never signed in read as users.
             cur.execute(
-                "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, %s, 'active', %s) "
+                "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, %s, 'invited', %s) "
                 "ON CONFLICT (email) DO NOTHING",
                 (email.strip().lower(), role, by),
             )
@@ -174,6 +210,25 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
             raise refused(err) from err
         events.emit("user_invited", {"email": user["email"], "role": user["role"]}, actor=who)
         return user
+
+    @app.get("/v1/admin/invite-domains", dependencies=[Depends(auth.admin_only)])
+    def invite_domains(who: str = Depends(operator)) -> dict:
+        """The email domains a user may be invited from."""
+        with app.state.pool.connection() as conn:
+            return {"domains": domains(conn)}
+
+    @app.put("/v1/admin/invite-domains", dependencies=[Depends(auth.admin_only)])
+    def set_invite_domains(body: DomainsIn, who: str = Depends(operator)) -> dict:
+        """Replace the domains a user may be invited from. Users already invited keep their access."""
+        try:
+            with app.state.pool.connection() as conn:
+                before = domains(conn)
+                now = set_domains(conn, body.domains)
+        except UserError as err:
+            raise HTTPException(status_code=422, detail=str(err)) from err
+        if now != before:
+            events.emit("invite_domains_changed", {"from": before, "to": now}, actor=who)
+        return {"domains": now}
 
     @app.post("/v1/admin/users/seed")
     def seed_users(body: SeedIn, who: str = Depends(operator)) -> dict:

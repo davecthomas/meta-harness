@@ -36,13 +36,34 @@ def _directory(planner: Planner, operators=("dave@example.com",), admins=(), ref
     )
 
 
-def test_the_first_access_list_seeds_the_planners_users_and_every_operator_is_an_admin_without_an_admin_list():
+def test_only_the_admins_of_the_first_access_list_become_users_and_nobody_else_is_let_in():
+    """Muxxy is invitation only. The access list once became the user list whole, and 49 people who had never
+    signed in read as users."""
     planner = Planner()
-    directory = _directory(planner, operators=("dave@example.com", "pat@example.com"))
+    directory = _directory(planner, operators=("dave@example.com", "pat@example.com"), admins=("dave@example.com",))
 
-    assert directory.allowed("dave@example.com") and directory.is_admin("pat@example.com")
+    assert directory.allowed("dave@example.com") and directory.is_admin("dave@example.com")
+    assert not directory.allowed("pat@example.com"), "an admin invites her"
     assert ("POST", "/v1/admin/users/seed") in planner.calls
-    assert {u["email"]: u["role"] for u in planner.users} == {"dave@example.com": "admin", "pat@example.com": "admin"}
+    assert {u["email"]: u["role"] for u in planner.users} == {"dave@example.com": "admin"}
+
+
+def test_a_deployment_with_one_operator_and_no_admin_list_has_that_operator_as_its_admin():
+    planner = Planner()
+    directory = _directory(planner, operators=("dave@example.com",))
+
+    assert directory.allowed("dave@example.com") and directory.is_admin("dave@example.com")
+    assert {u["email"]: u["role"] for u in planner.users} == {"dave@example.com": "admin"}
+
+
+def test_several_operators_and_no_admin_list_lets_nobody_in_and_says_which_setting_to_set(caplog):
+    planner = Planner()
+    with caplog.at_level("ERROR"):
+        directory = _directory(planner, operators=("dave@example.com", "pat@example.com"))
+
+    assert not directory.allowed("dave@example.com") and not directory.allowed("pat@example.com")
+    assert ("POST", "/v1/admin/users/seed") not in planner.calls and planner.users == []
+    assert "Set MH_CONSOLE_ADMINS" in caplog.text
 
 
 def test_the_planners_users_decide_once_there_are_some():

@@ -180,7 +180,10 @@ role. A user who is not a sysadmin changes only their own goals, keys, trackers 
 
 Each user sets up their own trackers, as they set up their own GitHub connection.
 
-Sign-up stays by invitation.
+Sign-up is by invitation only. An admin invites each user by address, and an invite goes only to an
+address at an allowed domain. The admin sets the allowed domains on the Users page, and the list starts
+with `codeandtheory.com`. The deployment's access list makes nobody a user: when the user list is first
+filled, Muxxy adds only the admins, each as an invitation.
 
 ## Capacity
 

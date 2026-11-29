@@ -2827,8 +2827,7 @@ Every REST API path starts with `/v1` and enters through the external HTTPS
 load balancer, which routes it to the service that owns it.
 
 In the deployment that exists, the edge does this work. It signs operators in
-with Google and admits the identities on the access list
-(`MH_CONSOLE_OPERATORS`, the platform stack's `operators` variable). It holds
+with Google and admits the console's users, whom an admin invites one at a time. It holds
 the session in a signed cookie. It forwards each `/v1` request to the service
 that owns the path's prefix, from its `ROUTES` table, so a new path prefix
 needs a `ROUTES` entry. The request goes with the service key and the
@@ -2857,10 +2856,17 @@ planner keeps (`planner.console_user`, `planner/users.py`). An admin changes
 them on the console's Users page: invite an email as an admin or a regular
 user, set a role, deprovision. The edge reads the users every ten seconds and
 decides each request by them (`edge/directory.py`). So a deprovisioned user's
-session ends at their next request and a new role applies at once. The first
-time the edge finds no users, it hands the planner its first access list
-(every operator an admin when `MH_CONSOLE_ADMINS` is empty). From then on the
-users decide. A planner the edge cannot reach changes nothing: the users last
+session ends at their next request and a new role applies at once. Muxxy is
+invitation only. The first time the edge finds no users, it hands the planner
+only its admins (`MH_CONSOLE_ADMINS`), each as an invitation that becomes
+active at their first sign-in. The other addresses in `MH_CONSOLE_OPERATORS`
+are not let in and are not made users: an admin invites them. A deployment
+with no admin list and one operator has that operator as its admin. One with
+no admin list and several operators lets nobody in, and logs that
+`MH_CONSOLE_ADMINS` must name an admin. An invite goes only to an address at an
+allowed domain (`planner.invite_domain`, `codeandtheory.com` to start with),
+which an admin changes on the Users page, and there is always at least one.
+From then on the users decide. A planner the edge cannot reach changes nothing: the users last
 read go on deciding. An edge that has never read the users, such as a fresh
 instance while the planner restarts, knows neither who was deprovisioned nor
 who is an admin. It lets nobody in by the first access list: it answers 503
@@ -2981,6 +2987,7 @@ credential.
 | GET | `/v1/me` | Edge | The signed-in operator's identity and roles (`operator`, and `admin` for an admin) | built |
 | GET | `/v1/admin/logs` | Edge | The VM's services' and the edge's log entries from Cloud Logging, newest first, at most 500, by unit, lowest severity, time and text. Every entry has a message. A service's line is its text. A request Cloud Run served, which has none, reads as its method, path, status and time, and counts as an error at 500 or above. An audit entry reads as its method and status, and any other structured entry as its fields. An empty line a service printed is left out. The VM's Ops Agent ships the journal as `mh_journald`; the edge reads with its own service account's `roles/logging.viewer`. Admins only | built |
 | GET | `/v1/admin/deploys` | Edge | What is deployed: the version, the commit the VM and the edge run, and the edge's revision. Admins only | built |
+| GET, PUT | `/v1/admin/invite-domains` | Planner, through the edge | The email domains a user may be invited from, as `{domains}`. PUT replaces them: at least one, each a domain name, or 422 with what to write. The planner refuses an invite to an address at any other domain (409). Users already invited keep their access. Records `invite_domains_changed` | built |
 | GET, POST | `/v1/admin/users` | Planner, through the edge | The console's users: list them, or invite an email with a role (`admin` or `user`). `PATCH /v1/admin/users/{email}` sets the role and `DELETE` deprovisions. The last admin can be neither deprovisioned nor made a regular user (409). Each change is recorded (`user_invited`, `user_role_changed`, `user_deprovisioned`) with the admin as actor and shows on the Audit page. Admins only | built |
 | GET | `/v1/costs` | Cost service, in the planner's process | Costs over time: `from`, `to`, `bucket` (`day`, `week`, `month`), `group_by` (`source`, `kind`, `goal`, `task`, `repo`, `model`, `engine`, `operator`, `label`, `outcome`) and a comma-separated filter on each. `label` is the labels of the issue a task worked on. `outcome` is what became of its pull request: `merged`, `closed` without merging, still `open`, or `none` opened. Its `pull_request_merged` and `pull_request_closed` events record the outcome, whatever the task's status. So a canceled task's pull request left open is `open` until it merges or closes. The planner's sweep, or the hourly follow-up of a goal no sweep covers, records the merge or close then. Both are a task's facts, not a cost row's. The planner gives them when costs are asked for, so a relabel or a merge shows at once. A task whose issue has several labels puts an even share of its cost under each in a breakdown by label. The series then add up to the total. `choices` offers the labels and outcomes of the tasks that spent. Answers the buckets, one series per value most expensive first (the eighth and later folded into `other`), each bucket's total and the total. It also gives the daily average, the change against the same span before, and the least-squares `trend` through the totals. Then a month projected at the trend, the ten costliest tasks, and what each source is. An admin sees every source and goal; anyone else, only the model cost of their own work (`scope: own`). `POST /v1/costs/harvest` reads every source now (admins) | built |
 | GET | `/health` | Every service | Liveness and configuration identity | built |
