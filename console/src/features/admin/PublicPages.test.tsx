@@ -1,0 +1,74 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, expect, test, vi } from "vitest";
+import { retries } from "../../client";
+import { theme } from "../../theme";
+import { PublicPagesPage, type PublicPage } from "./PublicPages";
+
+retries.baseMs = 0;
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const PRIVACY: PublicPage = { name: "privacy", title: "Privacy policy", path: "/privacy", body: "# Privacy policy\n\nMuxxy keeps your email.\n", shipped: true, saved_by: null, saved_at: null };
+const TERMS: PublicPage = { name: "terms", title: "Terms of service", path: "/terms", body: "# Terms of service\n", shipped: true, saved_by: null, saved_at: null };
+
+function show(at = "/sysadmin/pages") {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[at]}>
+        <PublicPagesPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("the sysadmin edits the privacy policy, sees it drawn, and saves it", async () => {
+  const sent: { url: string; method: string; body: string }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    sent.push({ url, method: init?.method ?? "GET", body: String(init?.body ?? "") });
+    if (url.endsWith("/preview")) return json({ html: `<h1>drawn ${JSON.parse(String(init?.body)).body.length}</h1>` });
+    if (init?.method === "PUT") return json({ ...PRIVACY, body: JSON.parse(String(init.body)).body, shipped: false, saved_by: "dave@example.com", saved_at: "2026-11-29T10:00:00+00:00" });
+    return json({ pages: [PRIVACY, TERMS], max_chars: 20000 });
+  }));
+  show();
+
+  const text = (await screen.findByLabelText("Text of the privacy policy")) as HTMLTextAreaElement;
+  expect(text.value).toBe(PRIVACY.body);
+  expect(screen.getByTestId("public-page-source").textContent).toBe("This is the text Muxxy came with.");
+  expect(screen.getByTestId("public-page-address").getAttribute("href")).toBe("/privacy");
+  // The planner draws the preview, a moment after the text is there.
+  const frame = screen.getByTitle("The privacy policy page") as HTMLIFrameElement;
+  await waitFor(() => expect(frame.getAttribute("srcdoc")).toBe(`<h1>drawn ${PRIVACY.body.length}</h1>`));
+  expect(frame.getAttribute("sandbox")).toBe("");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+
+  fireEvent.change(text, { target: { value: "# Ours\n" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect((await screen.findByTestId("public-page-saved")).textContent).toBe("Saved. Visitors see this text now.");
+  const put = sent.find((s) => s.method === "PUT");
+  expect(put?.url).toContain("/v1/admin/pages/privacy");
+  expect(JSON.parse(put?.body ?? "{}")).toEqual({ body: "# Ours\n" });
+  expect(screen.getByTestId("public-page-source").textContent).toContain("Last saved by dave@example.com");
+  expect(screen.getByRole("button", { name: "Use Muxxy's own text" })).toBeTruthy();
+});
+
+test("the terms have their own tab, and a failed save says what to do", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/preview")) return json({ html: "<h1>Terms</h1>" });
+    if (init?.method === "PUT") return json({ detail: "the page is empty: write its text" }, 422);
+    return json({ pages: [PRIVACY, TERMS], max_chars: 20000 });
+  }));
+  show("/sysadmin/pages?page=terms");
+
+  const text = await screen.findByLabelText("Text of the terms of service");
+  expect(screen.getByRole("tab", { name: "Terms of service" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.change(text, { target: { value: "x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByText("the page is empty: write its text. Fix it and press Save again.")).toBeTruthy();
+});

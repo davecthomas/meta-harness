@@ -605,3 +605,40 @@ def test_the_invite_email_goes_to_the_planner_and_only_a_sysadmin_reaches_it(tmp
     assert user.put("/v1/admin/invite-email", json={"subject": "x", "body": "y"}).status_code == 403
     assert user.get("/v1/admin/invite-email").status_code == 403
     assert theirs == [], "a user who is not a sysadmin is refused at the edge: nothing reaches the planner"
+
+
+def test_anyone_can_read_the_privacy_policy_and_the_terms_without_signing_in(tmp_path):
+    asked: list[httpx.Request] = []
+
+    def planner(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        if request.url.path == "/v1/pages/terms":
+            return httpx.Response(503)
+        return httpx.Response(200, json={"html": "<!doctype html><h1>Privacy policy</h1>"})
+
+    pages = tmp_path / "pages"
+    pages.mkdir()
+    (pages / "index.html").write_text("<div id=root></div>")
+    app = create_app(
+        dist=pages,
+        operators={"dave@example.com"},
+        service_key="svc-key",
+        transport=httpx.MockTransport(planner),
+        verify_google=lambda token: "dave@example.com",
+        google_client_id="client-1",
+        session_key="k" * 32,
+        console_origin="https://console.example.com",
+    )
+    client = TestClient(app)
+
+    shown = client.get("/privacy")
+
+    assert shown.status_code == 200 and "<h1>Privacy policy</h1>" in shown.text
+    assert shown.headers["content-type"].startswith("text/html")
+    assert asked[0].url.path == "/v1/pages/privacy" and asked[0].headers["authorization"] == "Bearer svc-key"
+    # Nothing else opens without a session.
+    assert client.get("/v1/admin/pages").status_code == 401
+    # A planner that cannot answer gives a page that says to reload, after the read was tried again.
+    down = client.get("/terms")
+    assert down.status_code == 503 and "Reload it in a minute" in down.text
+    assert len([r for r in asked if r.url.path == "/v1/pages/terms"]) > 1

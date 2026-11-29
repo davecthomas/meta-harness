@@ -1,8 +1,9 @@
 import { Navigate, useLocation, useParams } from "react-router-dom";
-import { IconChartBar, IconCloud, IconFileText, IconHistory, IconRocket, IconScale, IconUsers } from "@tabler/icons-react";
+import { IconChartBar, IconCloud, IconFileText, IconHistory, IconRocket, IconScale, IconShieldLock, IconUsers } from "@tabler/icons-react";
 import { UsersPage } from "./UsersPage";
 import { AuditPage, CloudPage, DeploysPage } from "./AdminPages";
 import { LogsPage } from "./LogsPage";
+import { PublicPagesPage } from "./PublicPages";
 import { ReviewersPage } from "./ReviewersPage";
 import { UserStatsPage } from "./UserStatsPage";
 import type { Feature } from "../types";
@@ -20,6 +21,7 @@ export const feature: Feature = {
   routes: [
     { path: "/sysadmin", element: <UserStatsPage /> },
     { path: "/sysadmin/users", element: <UsersPage /> },
+    { path: "/sysadmin/pages", element: <PublicPagesPage /> },
     // Each thing has one place. Repositories are under Configuration, and the kill switch is in the header of
     // every page: the addresses these once had lead there.
     { path: "/admin/repos", element: <Navigate to="/config?kind=repos" replace /> },
@@ -35,6 +37,7 @@ export const feature: Feature = {
   nav: [
     { section: "Admin", label: "User statistics", to: "/sysadmin", icon: IconChartBar, admin: true },
     { section: "Admin", label: "Users", to: "/sysadmin/users", icon: IconUsers, admin: true },
+    { section: "Admin", label: "Privacy and terms", to: "/sysadmin/pages", icon: IconShieldLock, admin: true },
     { section: "Admin", label: "Deploys", to: "/sysadmin/deploys", icon: IconRocket, admin: true },
     { section: "Admin", label: "Logs", to: "/sysadmin/logs", icon: IconFileText, admin: true },
     { section: "Admin", label: "Audit", to: "/sysadmin/audit", icon: IconHistory, admin: true },

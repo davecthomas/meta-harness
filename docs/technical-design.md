@@ -4807,7 +4807,15 @@ only the REST API, as the signed-in operator. A session lasts 36 hours, and ever
 an operator taken off it is refused at once. When
 one ends while a page is open, the first request the edge answers
 `not signed in` takes the operator to the sign-in screen. The screen says the
-session ended, and signing in returns them to the page they were on. The
+session ended, and signing in returns them to the page they were on. Two
+pages open without a session: the privacy policy at `/privacy` and the terms
+of service at `/terms`. Google publishes a sign-in screen to accounts outside
+the organization only when the app links to a privacy policy, and once it is
+published, the access list alone decides who may sign in. The sysadmin writes
+both pages in Markdown under Admin, Privacy and terms, with a preview beside
+the text. The planner keeps the text and draws the page
+(`planner/public_pages.py`), for the preview and for visitors alike, and the
+edge serves it. A page nobody has saved shows the text Muxxy ships with. The
 sign-in screen and the Help page open on the splash (`console/src/brand/`,
 specified in `docs/specs/octofusion-splash.md`): the octopus's arms flail and
 settle into a slow sway that never stops, and bubbles rise behind it. It

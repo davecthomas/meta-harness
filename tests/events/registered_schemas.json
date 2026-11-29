@@ -2434,5 +2434,21 @@
       "shipped"
     ],
     "type": "object"
+  },
+  "public_page_changed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "shipped": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "name",
+      "shipped"
+    ],
+    "type": "object"
   }
 }
