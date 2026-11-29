@@ -14,7 +14,11 @@ import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, total
 const WIDE = 184;
 const GAP = 16;
 const BACK = 34;
-const LINE = "var(--mantine-color-default-border)";
+// The lines between steps, and a step's edge. The theme's own border color and a 2-pixel line were too faint to
+// follow in the dark theme; these read in both.
+const LINE_WIDTH = 3;
+const LINE = "var(--mantine-color-gray-5)";
+const EDGE = "2px";
 const middle = (column: number) => column * (WIDE + GAP) + WIDE / 2;
 
 const ICONS: Record<StepKind, typeof IconClock> = {
@@ -70,7 +74,8 @@ function StepCard({ step, now, picked, onPick, checks }: { step: Step; now: numb
           withBorder
           style={{
             borderStyle: waiting ? "dashed" : "solid",
-            borderColor: picked || step.now ? `var(--mantine-color-${step.now ? "blue" : "gray"}-6)` : undefined,
+            borderWidth: EDGE,
+            borderColor: picked || step.now ? `var(--mantine-color-${step.now ? "blue" : "gray"}-6)` : LINE,
             boxShadow: step.now ? "0 0 0 2px var(--mantine-color-blue-light)" : undefined,
           }}
         >
@@ -200,9 +205,9 @@ export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null;
                 {r > 0 && <Back from={all[r - 1].steps.at(-1)!.column} to={first} label={row.back} />}
                 <div style={{ position: "relative" }}>
                   {/* The line the row's steps sit on, from its first stage to its last. */}
-                  <div style={{ position: "absolute", top: 18, left: middle(first), width: middle(last) - middle(first), borderTop: `2px solid ${LINE}` }} />
+                  <div style={{ position: "absolute", top: 18, left: middle(first), width: middle(last) - middle(first), borderTop: `${LINE_WIDTH}px solid ${LINE}` }} />
                   {/* And down from its last step to the return below it, when the task came back again. */}
-                  {r < all.length - 1 && <div style={{ position: "absolute", top: 18, bottom: 0, left: middle(last) - 2, borderLeft: `2px solid ${LINE}` }} />}
+                  {r < all.length - 1 && <div style={{ position: "absolute", top: 18, bottom: 0, left: middle(last) - LINE_WIDTH / 2, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />}
                   <div style={{ display: "grid", gridTemplateColumns: `repeat(${COLUMNS.length}, ${WIDE}px)`, columnGap: GAP, position: "relative", alignItems: "start" }}>
                     {COLUMNS.map((_, column) => (
                       <Stack key={column} gap={6}>
@@ -245,8 +250,8 @@ function Back({ from, to, label }: { from: number; to: number; label: string }) 
   const half = BACK / 2;
   return (
     <Box style={{ position: "relative", height: BACK }} data-testid="path-back">
-      <div style={{ position: "absolute", top: 0, left: middle(to), width: middle(from) - middle(to), height: half, borderRight: `2px solid ${LINE}`, borderBottom: `2px solid ${LINE}` }} />
-      <div style={{ position: "absolute", top: half, left: middle(to), height: half, borderLeft: `2px solid ${LINE}` }} />
+      <div style={{ position: "absolute", top: 0, left: middle(to), width: middle(from) - middle(to), height: half, borderRight: `${LINE_WIDTH}px solid ${LINE}`, borderBottom: `${LINE_WIDTH}px solid ${LINE}` }} />
+      <div style={{ position: "absolute", top: half, left: middle(to), height: half, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />
       <Group gap={4} wrap="nowrap" style={{ position: "absolute", top: half - 11, left: middle(to) + 14, background: "var(--mantine-color-body)", padding: "0 6px" }}>
         <IconArrowBackUp size={13} color="var(--mantine-color-dimmed)" />
         <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>{label}</Text>
