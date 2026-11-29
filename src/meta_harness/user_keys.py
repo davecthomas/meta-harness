@@ -25,12 +25,15 @@ import base64
 import hashlib
 import os
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import owners
 
 PROVIDERS = ("anthropic", "openai", "google")
 # What the console calls each provider.
@@ -47,6 +50,65 @@ KEY = re.compile(r"^[\x21-\x7e]{16,400}$")
 
 class KeyError_(RuntimeError):
     """A user's key could not be stored, read or removed. The message says what to do."""
+
+
+class NoKeys(RuntimeError):
+    """The user a model call is for has set no model key, and is not an admin whose work the deployment's keys
+    pay for. The message says what to do."""
+
+
+# Whose keys pay for the model calls made now: the owner of the goal being worked on. A service names them
+# around its own work for a goal (paying_for). A console user's own request needs no naming: they pay.
+_payer: ContextVar[str | None] = ContextVar("mh_payer", default=None)
+# Set by a service that can read the database: a user's profile id, None when the deployment's keys pay for
+# their work, or NoKeys. Unset, as in a process that never names a payer, every call uses the deployment's keys.
+_resolve: Callable[[str], str | None] | None = None
+# The gateway's model calls that take a profile. Its other calls (embeddings) use the deployment's keys.
+PROFILE_PATHS = ("/v1/completions", "/v1/structured", "/v1/conversations/turn")
+PROFILE_HEADER = "X-Model-Profile"
+
+
+@contextmanager
+def paying_for(email: str | None) -> Iterator[None]:
+    """A service's own work for one goal: inside it, model calls are paid for with that goal's owner's keys."""
+    token = _payer.set(email.strip().lower() if email and email.strip() else None)
+    try:
+        yield
+    finally:
+        _payer.reset(token)
+
+
+def payer() -> str | None:
+    """Whose keys pay for a model call made now: the named payer, else the console user asking, else nobody."""
+    return _payer.get() or owners.asking()
+
+
+def install(resolve: Callable[[str], str | None] | None) -> None:
+    """Sets how a payer's profile is found. A service that can read the database installs it at startup."""
+    global _resolve
+    _resolve = resolve
+
+
+def stamp(request: httpx.Request) -> None:
+    """Names the payer's model profile on a model call to the HTTP Gateway, so the gateway makes the call with
+    that user's keys. Every HTTP client passes here (retrying.py), so no caller names the profile itself.
+
+    Left alone: a call to anywhere else, a run's own call under its grant (the grant names the profile), a
+    call with nobody to pay for it, and a call for someone the deployment's keys pay for.
+
+    Raises:
+        NoKeys: The payer has set no key, and their work is not the deployment's to pay for.
+    """
+    if _resolve is None or PROFILE_HEADER in request.headers:
+        return
+    gateway, key = os.environ.get("GATEWAY_URL", "").rstrip("/"), os.environ.get("GATEWAY_API_KEY", "")
+    if not gateway or not key or not str(request.url).startswith(gateway):
+        return
+    if request.url.path not in PROFILE_PATHS or request.headers.get("Authorization") != f"Bearer {key}":
+        return
+    who = payer()
+    if who and (found := _resolve(who)):
+        request.headers[PROFILE_HEADER] = found
 
 
 def backend() -> tuple[str, str]:
@@ -119,6 +181,8 @@ def _token(client: httpx.Client) -> str:
 
 
 def _client(transport: httpx.BaseTransport | None) -> httpx.Client:
+    from meta_harness import retrying
+
     return httpx.Client(timeout=20.0, transport=retrying.transport(transport))
 
 

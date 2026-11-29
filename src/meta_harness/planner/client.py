@@ -48,6 +48,10 @@ class GoalsClient:
     def get(self, goal_id: str) -> dict:
         return self._call("GET", f"/v1/goals/{goal_id}")
 
+    def payer(self, task_id: str) -> dict:
+        """Whose keys pay for a task's runs: `{owner, profile_id}`. 409 when the goal's owner has set no key."""
+        return self._call("GET", "/v1/payer", params={"task_id": task_id})
+
     def issues(self, goal_id: str) -> list[dict]:
         """Each of the goal's issues with its task status, pull request URL, pull request state and checks."""
         return self._call("GET", f"/v1/goals/{goal_id}/issues")["issues"]

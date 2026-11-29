@@ -9,8 +9,10 @@ event. After a change the caller's model profile is registered with the HTTP Gat
 made for their work uses the keys they have now.
 """
 
+import asyncio
 import logging
 import os
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -19,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-from meta_harness import db, retrying, user_keys
+from meta_harness import db, owners, retrying, user_keys
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -47,6 +49,54 @@ def held(email: str) -> dict[str, dict[str, Any]]:
             }
             for row in cur.fetchall()
         }
+
+
+# How a user's model calls are paid for.
+PROFILE, DEPLOYMENT, NONE = "profile", "deployment", "none"
+ADD_A_KEY = "Add a model key in Settings, under Model keys, then try again"
+# How long a user's standing is remembered, so a burst of model calls does not ask the database for each.
+HELD_SECONDS = 30.0
+_standing: dict[str, tuple[float, str]] = {}
+
+
+def _is_admin(email: str) -> bool:
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM planner.console_user WHERE email = %s AND role = 'admin' AND status <> 'deprovisioned'",
+            (email.strip().lower(),),
+        ).fetchone()
+    return row is not None
+
+
+def standing(email: str | None) -> str:
+    """How model calls for this user's work are paid for:
+
+    - `profile`: with their own keys, through their model profile.
+    - `deployment`: with the deployment's keys. That is every call while users' keys are off, the deployment's
+      own work (no user), and an admin who has set no key: the deployment's keys are the admin's to use.
+    - `none`: they have set no key, and nothing may be called for them until they do.
+    """
+    if not user_keys.enabled() or not email or not email.strip():
+        return DEPLOYMENT
+    who = email.strip().lower()
+    kept = _standing.get(who)
+    if kept and time.monotonic() - kept[0] < HELD_SECONDS:
+        return kept[1]
+    found = PROFILE if held(who) else DEPLOYMENT if _is_admin(who) else NONE
+    _standing[who] = (time.monotonic(), found)
+    return found
+
+
+def resolve(email: str) -> str | None:
+    """A payer's profile id for a model call (user_keys.stamp), or None when the deployment's keys pay.
+
+    Raises:
+        user_keys.NoKeys: They have set no key.
+    """
+    found = standing(email)
+    if found == NONE:
+        raise user_keys.NoKeys(f"{email} has set no model key, so no model can be called for their work. {ADD_A_KEY}")
+    return user_keys.user_id(email) if found == PROFILE else None
 
 
 def _record(email: str, provider: str, ref: str, hint: str) -> None:
@@ -107,13 +157,54 @@ def register_routes(
     events: Any,
     transport: httpx.AsyncBaseTransport | None = None,
     store_transport: httpx.BaseTransport | None = None,
+    tasks: Any = None,
+    load: Callable[[str], dict] | None = None,
 ) -> None:
-    """Adds the routes. transport: the gateway's, for tests. store_transport: the secret store's, for tests."""
+    """Adds the routes. transport: the gateway's, for tests. store_transport: the secret store's, for tests.
+    tasks and load: the task client and the goal reader, for the run service's question of who pays."""
+
+    @app.get("/v1/payer")
+    async def payer(task_id: str, who: str = Depends(operator)) -> dict:
+        """Whose keys pay for a task's runs, for the run service as it asks the gateway for a run's grant:
+        `{owner, profile_id}`. profile_id is the owner's model profile, registered with the gateway just now,
+        or null when the deployment's keys pay (a task of no goal, an admin with no key of their own, or
+        users' keys turned off). 409 when the goal's owner has set no key, with what to do."""
+        if owners.asking() is not None:
+            raise HTTPException(status_code=403, detail="only a control-plane service may ask this")
+        if tasks is None or load is None:
+            return {"owner": None, "profile_id": None}
+        try:
+            task = await asyncio.to_thread(tasks.get, task_id)
+        except Exception as err:  # noqa: BLE001 - the task service is the caller's 502
+            raise HTTPException(
+                status_code=502, detail=f"the task could not be read: {type(err).__name__}: {err}. Try again"
+            ) from err
+        if not task.get("goal_id"):
+            return {"owner": None, "profile_id": None}
+        owner = owners.owner_of(await asyncio.to_thread(load, task["goal_id"]))
+        found = await asyncio.to_thread(standing, owner)
+        if found == NONE:
+            raise HTTPException(
+                status_code=409,
+                detail=f"the goal's owner, {owner}, has set no model key, so the run cannot call a model. {ADD_A_KEY}",
+            )
+        if found == DEPLOYMENT:
+            return {"owner": owner, "profile_id": None}
+        try:
+            await register(owner, transport)
+        except ProfileError as err:
+            raise HTTPException(
+                status_code=502, detail=f"{owner}'s keys could not be given to the gateway: {err}"
+            ) from err
+        return {"owner": owner, "profile_id": user_keys.user_id(owner)}
 
     def shown(email: str) -> dict:
         mine = held(email)
+        _standing.pop(email.strip().lower(), None)
         return {
             "enabled": user_keys.enabled(),
+            # An admin with no key of their own: the deployment's keys pay for their work.
+            "deployment_keys": standing(email) == DEPLOYMENT and user_keys.enabled(),
             "keys": [
                 {
                     "provider": provider,

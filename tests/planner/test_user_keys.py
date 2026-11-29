@@ -46,11 +46,11 @@ def keys(tmp_path, monkeypatch):
     monkeypatch.setenv(user_keys.SETTING, f"file:{tmp_path}")
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gateway-key")
-    gateway, events = Gateway(), Events()
+    gateway, events, tasks = Gateway(), Events(), FakeTasks()
     app = create_app(
         events,
         FakeTracker(),
-        FakeTasks(),
+        tasks,
         operator_keys={},
         service_keys={"svc": "console"},
         sweep_seconds=0,
@@ -58,7 +58,10 @@ def keys(tmp_path, monkeypatch):
         gateway_transport=httpx.MockTransport(gateway),
     )
     with TestClient(app) as client:
+        client.fake_tasks = tasks
         yield client, gateway, events, tmp_path
+    user_keys.install(None)
+    user_keys_api._standing.clear()
 
 
 def test_a_key_id_is_the_users_own_and_holds_none_of_their_address():
@@ -181,3 +184,97 @@ def test_profile_registration_is_skipped_for_a_user_with_no_key(keys):
     _, gateway, _, _ = keys
     assert asyncio.run(user_keys_api.register(_user("nobody"), httpx.MockTransport(gateway))) is None
     assert gateway.profiles == {}
+
+
+# --- Whose keys pay ------------------------------------------------------------------------------------
+
+
+def _admin(email: str) -> None:
+    from meta_harness import db
+
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, 'admin', 'active', 'test') "
+            "ON CONFLICT (email) DO UPDATE SET role = 'admin', status = 'active'",
+            (email,),
+        )
+
+
+def test_a_users_own_keys_pay_an_admin_with_none_uses_the_deployments_and_anyone_else_is_refused(keys):
+    client, _, _, _ = keys
+    ana, admin, bo = _user("ana"), _user("admin"), _user("bo")
+    _admin(admin)
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+
+    assert user_keys_api.standing(ana) == "profile" and user_keys_api.resolve(ana) == user_keys.user_id(ana)
+    assert user_keys_api.standing(admin) == "deployment" and user_keys_api.resolve(admin) is None
+    assert user_keys_api.standing(None) == "deployment", "the deployment's own work"
+    with pytest.raises(user_keys.NoKeys, match="Add a model key in Settings"):
+        user_keys_api.resolve(bo)
+    shown = client.get("/v1/me/keys", headers=_as(admin)).json()
+    assert shown["deployment_keys"] is True
+    assert client.get("/v1/me/keys", headers=_as(ana)).json()["deployment_keys"] is False
+
+
+def test_a_model_call_to_the_gateway_names_the_payers_profile_and_no_other_call_does(keys):
+    """Every HTTP client passes one place, so no caller names a profile itself."""
+    from meta_harness import owners
+
+    client, _, _, _ = keys
+    ana = _user("ana")
+    client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(ana))
+
+    def stamped(url: str, token: str = "gateway-key") -> str | None:
+        request = httpx.Request("POST", url, headers={"Authorization": f"Bearer {token}"})
+        user_keys.stamp(request)
+        return request.headers.get(user_keys.PROFILE_HEADER)
+
+    with user_keys.paying_for(ana):
+        assert stamped("http://gateway.test/v1/structured") == user_keys.user_id(ana)
+        assert stamped("http://gateway.test/v1/conversations/turn") == user_keys.user_id(ana)
+        assert stamped("http://gateway.test/v1/embeddings") is None, "a call the gateway takes no profile on"
+        assert stamped("http://elsewhere.test/v1/structured") is None, "not the gateway"
+        assert stamped("http://gateway.test/v1/structured", token="a-runs-grant-key") is None, "the grant names it"
+    assert stamped("http://gateway.test/v1/structured") is None, "nobody to pay: the deployment's own work"
+    with owners.acting_as(ana):
+        assert stamped("http://gateway.test/v1/structured") == user_keys.user_id(ana), "a console user pays"
+    with user_keys.paying_for(_user("bo")), pytest.raises(user_keys.NoKeys):
+        stamped("http://gateway.test/v1/structured")
+
+
+def test_a_user_with_no_key_cannot_start_a_goal_and_is_told_where_to_add_one(keys):
+    from .test_planner import REPO, _label
+
+    client, _, _, _ = keys
+    bo, ana = _user("bo"), _user("ana")
+    body = {"statement": "Add exports.", "repos": [REPO], "label": _label(), "start": False}
+
+    refused = client.post("/v1/goals", json=body, headers=_as(bo))
+    assert refused.status_code == 409
+    assert (
+        "add a model key first" in refused.json()["detail"] and "Settings, under Model keys" in refused.json()["detail"]
+    )
+
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+    assert client.post("/v1/goals", json={**body, "label": _label()}, headers=_as(ana)).status_code == 201
+
+
+def test_the_run_service_is_told_whose_profile_pays_for_a_task(keys):
+    from .test_planner import REPO, _label
+
+    client, gateway, _, _ = keys
+    ana = _user("ana")
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+    body = {"statement": "Add exports.", "repos": [REPO], "label": _label(), "start": False}
+    goal = client.post("/v1/goals", json=body, headers=_as(ana)).json()
+    service = {"Authorization": "Bearer svc"}
+
+    # A task of her goal: her profile, registered with the gateway as the run service asks.
+    gateway.profiles.clear()
+    fake = client.fake_tasks
+    fake.tasks["t-1"] = {"id": "t-1", "goal_id": goal["id"]}
+    fake.tasks["t-2"] = {"id": "t-2", "goal_id": None}
+    told = client.get("/v1/payer?task_id=t-1", headers=service).json()
+    assert told == {"owner": ana, "profile_id": user_keys.user_id(ana)} and user_keys.user_id(ana) in gateway.profiles
+    assert client.get("/v1/payer?task_id=t-2", headers=service).json() == {"owner": None, "profile_id": None}
+    assert client.get("/v1/payer?task_id=t-1", headers=_as(ana)).status_code == 403, "not a console user's to ask"

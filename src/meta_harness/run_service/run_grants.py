@@ -59,8 +59,10 @@ async def issue(
     ttl_seconds: int,
     workflow_id: str,
     tags: dict[str, str],
+    profile_id: str | None = None,
 ) -> dict[str, Any]:
-    """POST /v1/run-grants. Asking again for a live run returns a new key for the same grant."""
+    """POST /v1/run-grants. Asking again for a live run returns a new key for the same grant. profile_id: the
+    model profile of the user whose keys pay for the run; None for the deployment's own keys."""
     body = {
         "run_id": run_id,
         "engine": engine,
@@ -71,6 +73,8 @@ async def issue(
         "session_id": workflow_id,
         "tags": tags,
     }
+    if profile_id:
+        body["profile_id"] = profile_id
     try:
         async with _client() as client:
             response = await client.post("/v1/run-grants", json=body)

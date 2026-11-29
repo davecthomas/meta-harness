@@ -15,6 +15,8 @@ export interface ModelKey {
 export interface ModelKeys {
   // False when the deployment has not turned users' own keys on: every run then uses the deployment's keys.
   enabled: boolean;
+  // An admin with no key of their own: the deployment's keys pay for their work.
+  deployment_keys?: boolean;
   keys: ModelKey[];
 }
 
@@ -75,7 +77,7 @@ export function ModelKeysSection() {
                   label={
                     <Group gap={6} component="span">
                       {key.name}
-                      {key.set ? <Badge size="xs" color="teal" variant="light" tt="none">{`Set, ends in ${key.hint}`}</Badge> : <Badge size="xs" color="gray" variant="light" tt="none">Not set</Badge>}
+                      {key.set ? <Badge size="xs" color="teal" variant="light" tt="none">{`Set, ends in ${key.hint}`}</Badge> : <Badge size="xs" color="gray" variant="light" tt="none">{found?.deployment_keys ? "Using the deployment's key" : "Not set"}</Badge>}
                     </Group>
                   }
                   aria-label={`${key.name} API key`}

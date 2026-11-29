@@ -499,7 +499,8 @@ def create_app(
         sweep, and the goal's page keeps the one before it."""
         for goal in only if only is not None else await listed(updates.goals, "updates"):
             try:
-                await updates.write(goal, tasks, events, update_writer)
+                with user_keys.paying_for(owners.owner_of(goal)):
+                    await updates.write(goal, tasks, events, update_writer)
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - logged; the next pass tries again
@@ -544,7 +545,9 @@ def create_app(
         it unswept, with nothing to say so."""
         for goal in goals:
             try:
-                result = await one(goal)
+                # The goal's owner's keys pay for the model calls its work makes (user_keys.py).
+                with user_keys.paying_for(owners.owner_of(goal)):
+                    result = await one(goal)
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - recorded on the goal; the next goal still gets its turn
@@ -1420,6 +1423,12 @@ def create_app(
     @app.post("/v1/goals", status_code=201)
     async def create(body: GoalIn, who: str = Depends(operator)) -> dict:
         names = await goal_repos(body.repos, who)
+        # A console user's own keys pay for their goal's model calls: with none set, the goal could not run.
+        if owners.asking() is not None and await asyncio.to_thread(user_keys_api.standing, who) == user_keys_api.NONE:
+            raise HTTPException(
+                status_code=409,
+                detail=f"add a model key first: your keys pay for the goal's model calls. {user_keys_api.ADD_A_KEY}",
+            )
         # A goal with a specification is planned from it, whatever else it takes in.
         planned = body.modality in store.PLANNED_MODALITIES or body.spec is not None
         # A goal that plans its own issues needs neither: its plan's issues get a label of the goal's own. Nor
@@ -1988,7 +1997,8 @@ def create_app(
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()
-    user_keys_api.register_routes(app, operator, events, gateway_transport)
+    user_keys.install(user_keys_api.resolve)
+    user_keys_api.register_routes(app, operator, events, gateway_transport, tasks=tasks, load=load)
     app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)
     overview.register(app, operator, app.state.overview)
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))

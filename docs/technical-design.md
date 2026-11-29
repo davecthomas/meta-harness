@@ -2844,7 +2844,37 @@ a user to the events of their own goals, on a read and on the live stream. An
 admin also reads the deployment's own tasks and events, which belong to no
 goal. A console user's goal acts on GitHub as them: creating one needs their
 own GitHub connection, and each repo it names must be one their account can
-push to. The repo registry alone opens no repo to a console user. Only
+push to. The repo registry alone opens no repo to a console user.
+
+Each user's own model provider keys pay for the model calls made for their work
+(`user_keys.py`, `planner/user_keys_api.py`, `docs/specs/multi-user.md`). A user
+sets up to three keys in Settings, one for each of Anthropic, OpenAI and Google.
+A key goes to Secret Manager, as the secret `aiapi-<label>--<key id>`, and to
+nowhere else: Postgres holds its id and its last four characters
+(`planner.user_key`), and no log or event holds it. The key id is made from a
+hash of the user's address and the provider. The setting `MH_USER_KEYS` turns
+this on: `off`, `gcp:<project>` or `file:<directory>`. Any other value stops
+the service.
+
+A user's model profile is a models document that names their key ids. The
+planner registers it with the HTTP Gateway when a key changes and again each
+time a run asks who pays. Who pays for a model call is the owner of the goal it
+is for:
+
+- A user with a key pays through their profile.
+- An admin with no key of their own uses the deployment's keys.
+- Any other user with no key pays for nothing: they cannot create a goal, and a
+  run of a goal they own ends with what to do.
+- The deployment's own work, such as a deploy's smoke task, uses the
+  deployment's keys.
+
+A run's grant names the owner's profile (`GET /v1/payer`, which the run service
+asks before `POST /v1/run-grants`). The planner's own model calls for a goal
+name it in the header `X-Model-Profile`, which one place adds to every such
+call (`user_keys.stamp`, called by `retrying.py`). That covers a console user's
+own requests and the planner's work on each goal in a sweep. The run service's
+own calls outside a run's grant, such as the writing pass, and the gateway's
+embeddings still use the deployment's keys. Only
 the admins, `MH_CONSOLE_ADMINS` (the platform stack's `admins`, a subset of
 the operators), may write configuration, use the kill switch and open the
 `/v1/admin` paths. The edge serves those paths itself. While the list is
@@ -2987,6 +3017,8 @@ credential.
 | GET | `/v1/me` | Edge | The signed-in operator's identity and roles (`operator`, and `admin` for an admin) | built |
 | GET | `/v1/admin/logs` | Edge | The VM's services' and the edge's log entries from Cloud Logging, newest first, at most 500, by unit, lowest severity, time and text. Every entry has a message. A service's line is its text. A request Cloud Run served, which has none, reads as its method, path, status and time, and counts as an error at 500 or above. An audit entry reads as its method and status, and any other structured entry as its fields. An empty line a service printed is left out. The VM's Ops Agent ships the journal as `mh_journald`; the edge reads with its own service account's `roles/logging.viewer`. Admins only | built |
 | GET | `/v1/admin/deploys` | Edge | What is deployed: the version, the commit the VM and the edge run, and the edge's revision. Admins only | built |
+| GET | `/v1/me/keys` | Planner | Whether users' own model keys are on (`enabled`), whether the deployment's keys pay for the caller (`deployment_keys`, an admin with no key), and for each provider whether the caller's key is set, with its last four characters. Never a key. `PUT /v1/me/keys/{provider}` with `{key}` stores one, replacing any before it, and registers the caller's profile with the gateway: 422 for text that is not a key, 409 while users' keys are off, 502 when the gateway could not check a saved key. `DELETE` removes one. Records `user_key_set` and `user_key_removed` | built |
+| GET | `/v1/payer?task_id=` | Planner, a service's call only | Whose keys pay for a task's runs: `{owner, profile_id}`. `profile_id` is null when the deployment's keys pay. 409 when the goal's owner has set no key, with what to do | built |
 | GET, PUT | `/v1/admin/invite-domains` | Planner, through the edge | The email domains a user may be invited from, as `{domains}`. PUT replaces them: at least one, each a domain name, or 422 with what to write. The planner refuses an invite to an address at any other domain (409). Users already invited keep their access. Records `invite_domains_changed` | built |
 | GET, POST | `/v1/admin/users` | Planner, through the edge | The console's users: list them, or invite an email with a role (`admin` or `user`). `PATCH /v1/admin/users/{email}` sets the role and `DELETE` deprovisions. The last admin can be neither deprovisioned nor made a regular user (409). Each change is recorded (`user_invited`, `user_role_changed`, `user_deprovisioned`) with the admin as actor and shows on the Audit page. Admins only | built |
 | GET | `/v1/costs` | Cost service, in the planner's process | Costs over time: `from`, `to`, `bucket` (`day`, `week`, `month`), `group_by` (`source`, `kind`, `goal`, `task`, `repo`, `model`, `engine`, `operator`, `label`, `outcome`) and a comma-separated filter on each. `label` is the labels of the issue a task worked on. `outcome` is what became of its pull request: `merged`, `closed` without merging, still `open`, or `none` opened. Its `pull_request_merged` and `pull_request_closed` events record the outcome, whatever the task's status. So a canceled task's pull request left open is `open` until it merges or closes. The planner's sweep, or the hourly follow-up of a goal no sweep covers, records the merge or close then. Both are a task's facts, not a cost row's. The planner gives them when costs are asked for, so a relabel or a merge shows at once. A task whose issue has several labels puts an even share of its cost under each in a breakdown by label. The series then add up to the total. `choices` offers the labels and outcomes of the tasks that spent. Answers the buckets, one series per value most expensive first (the eighth and later folded into `other`), each bucket's total and the total. It also gives the daily average, the change against the same span before, and the least-squares `trend` through the totals. Then a month projected at the trend, the ten costliest tasks, and what each source is. An admin sees every source and goal; anyone else, only the model cost of their own work (`scope: own`). `POST /v1/costs/harvest` reads every source now (admins) | built |

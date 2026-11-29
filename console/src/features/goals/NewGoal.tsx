@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ActionIcon,
   Alert,
@@ -715,6 +715,7 @@ export function NewGoal() {
                   <Text size="sm">{error}</Text>
                   {/* A goal works on GitHub as its creator: the ask comes with the button that connects. */}
                   {error.includes("connect your GitHub account") && <ConnectButton />}
+                  {error.includes("add a model key first") && <Button component={Link} to="/settings" size="xs" mt={6}>Open Settings</Button>}
                   <Text size="sm" mt={4}>Nothing was created. Fix what it names, then save again.</Text>
                 </Alert>
               )}

@@ -63,7 +63,8 @@ def test_every_model_call_made_here_ends_its_system_prompt_with_the_rules():
     callers = [
         path
         for path in sorted(SRC.rglob("*.py"))
-        if "/v1/structured" in path.read_text(encoding="utf-8") and path.name != "fake_gateway.py"
+        # user_keys.py names the path, to add the payer's profile to a call another module makes.
+        if "/v1/structured" in path.read_text(encoding="utf-8") and path.name not in ("fake_gateway.py", "user_keys.py")
     ]
     assert len(callers) >= 8
     for path in callers:
