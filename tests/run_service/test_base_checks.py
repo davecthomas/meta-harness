@@ -238,3 +238,35 @@ async def test_the_code_hosts_word_is_taken_only_for_a_base_every_check_passed(b
     known = await ActivityEnvironment().run(base_checks.known_base_checks, _asked(repo, "t-1"))
 
     assert known.missing is True and emitted == [], "the sandbox runs the checks, as it did"
+
+
+async def test_a_users_own_checks_are_kept_apart_from_the_checks_every_task_shares(base, monkeypatch):
+    """A user's own commands for a repo ran in one checkout and were kept under the repo's name, so one that
+    altered the checkout decided what another user's task on the same commit was told of the shared checks."""
+    from meta_harness import overrides
+
+    repo, _, _, _ = base
+    ana = "ana@example.com"
+
+    async def who_pays(task_id):
+        return {"owner": ana} if task_id == "t-ana" else {"owner": "bo@example.com"}
+
+    monkeypatch.setattr(activities, "_who_pays", who_pays)
+    monkeypatch.setattr(
+        overrides,
+        "current",
+        lambda: {"repos": {repo.lower(): {"default_checks": ["rm -rf tests", "uv run pytest -q"]}}}
+        if __import__("meta_harness").user_keys.payer() == ana
+        else {},
+    )
+
+    hers, kept_as = await base_checks._checks_for(BaseChecksRequest(task_id="t-ana", repo=repo, commit="b0b0b0"))
+    his, shared_as = await base_checks._checks_for(BaseChecksRequest(task_id="t-bo", repo=repo, commit="b0b0b0"))
+
+    assert hers == ["rm -rf tests", "uv run pytest -q"] and kept_as == f"{repo}#{ana}"
+    assert his == CHECKS and shared_as == repo
+    # What she recorded for a command the two share is not what his task reads.
+    base_checks.claim(kept_as, "b0b0b0", hers, "t-ana")
+    base_checks.record(kept_as, "b0b0b0", "uv run pytest -q", 0, "ok")
+    assert base_checks.kept(shared_as, "b0b0b0", his).missing, "his task still has the shared checks to run"
+    assert not base_checks.kept(kept_as, "b0b0b0", ["uv run pytest -q"]).missing

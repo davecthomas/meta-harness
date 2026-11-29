@@ -33,7 +33,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Protocol
 
-from meta_harness import acting, db
+from meta_harness import acting, db, owners, user_keys
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness.run_service import code_host
 from meta_harness.run_service.activities import HELD_FOR_OPERATOR
@@ -270,8 +270,11 @@ class Supervisor:
         if found:
             return found
         try:
-            kind, why, model, cost = await self.diagnoser(reason)
-        except diagnose.DiagnoseError as err:
+            # The task's goal's owner's keys pay for the model that reads its failure.
+            owner = await asyncio.to_thread(owners.owner_of_goal, task.get("goal_id"))
+            with user_keys.paying_for(owner or None):
+                kind, why, model, cost = await self.diagnoser(reason)
+        except (diagnose.DiagnoseError, user_keys.NoKeys) as err:
             log.warning("task %s: could not read its failure: %s. It is left to an operator", task["id"], err)
             return failures.PERMANENT
         system = kind == failures.TRANSIENT

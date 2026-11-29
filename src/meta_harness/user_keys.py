@@ -83,6 +83,20 @@ def payer() -> str | None:
     return _payer.get() or owners.asking()
 
 
+# A payer's profile as another service told this one, for a service that cannot work it out itself: the run
+# service asks the planner who pays for a task (GET /v1/payer) and keeps the answer here for its own calls.
+_told: dict[str, str | None] = {}
+
+
+def told(email: str, profile_id: str | None) -> None:
+    """Keeps a payer's profile as the planner answered it, and makes it how this service finds one when it
+    has no other way. None: the deployment's keys pay for them (an admin with no key of their own)."""
+    global _resolve
+    _told[email.strip().lower()] = profile_id or None
+    if _resolve is None:
+        _resolve = _told.get
+
+
 def install(resolve: Callable[[str], str | None] | None) -> None:
     """Sets how a payer's profile is found. A service that can read the database installs it at startup."""
     global _resolve

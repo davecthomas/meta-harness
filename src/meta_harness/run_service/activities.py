@@ -577,7 +577,16 @@ async def _written(kind: str, texts: list[str], task_id: str, **extra: Any) -> l
     where = outbound.Context(
         outbound.GITHUB, outbound.COMMENT if kind == "comment" else outbound.BODY, outbound.GENERATED
     )
-    checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))
+    # The writing pass may call a model to rewrite a text: the keys of the task's goal's owner pay for it. With
+    # nobody named it was paid for with the deployment's keys, whoever the work was for.
+    from meta_harness import user_keys
+
+    pays = await _who_pays(task_id)
+    owner = str((pays or {}).get("owner") or "")
+    if owner:
+        user_keys.told(owner, (pays or {}).get("profile_id"))
+    with user_keys.paying_for(owner or None):
+        checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))
     payload = writing.record(kind, outbound.writing_outcomes(checked), **extra)
     if payload and task_id:
         if redacted := outbound.redactions(checked):

@@ -165,3 +165,62 @@ def test_the_deployment_starts_with_its_default_domain():
 
     sql = (Path(service.__file__).parent / "migrations" / "0051_invite_domain.sql").read_text()
     assert "VALUES ('codeandtheory.com')" in sql
+
+
+def test_ending_a_users_access_pauses_their_goals_and_removes_their_keys_and_github_connection(
+    world, tmp_path, monkeypatch
+):
+    """Deprovisioning ended sign-in only: the user's goals kept running and merging as them, and their keys and
+    GitHub token stayed stored."""
+    import uuid
+
+    from meta_harness import db, user_keys
+
+    client, _ = world
+    monkeypatch.setenv(user_keys.SETTING, f"file:{tmp_path}")
+    pat, sam = "pat@example.com", "sam@example.com"
+    for email in (pat, sam):
+        assert (
+            client.post("/v1/admin/users", json={"email": email, "role": "user"}, headers=OPERATOR).status_code == 201
+        )
+    goals = {}
+    with db.connect(autocommit=True) as conn:
+        for owner, status in ((pat, "active"), (pat, "planning"), (pat, "met"), (sam, "active")):
+            goal_id = "g-" + uuid.uuid4().hex[:12]
+            goals[(owner, status)] = goal_id
+            conn.execute(
+                "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, "
+                "modality_source, status) VALUES (%s, %s, %s, 'Work.', %s, %s, 'fix', 'operator', %s)",
+                (goal_id, owner, owner, ["o/r"], f"mh:t-{uuid.uuid4().hex[:6]}", status),
+            )
+        for email in (pat, sam):
+            ref = user_keys.store(email, "openai", "sk-" + "a1" * 20)
+            conn.execute(
+                "INSERT INTO planner.user_key (email, provider, credential_ref, hint) VALUES (%s, 'openai', %s, 'a1a1')",
+                (email, ref),
+            )
+            conn.execute(
+                "INSERT INTO planner.github_connection (identity, login, token, state) VALUES (%s, 'x', 't', 'connected')",
+                (email,),
+            )
+
+    assert client.delete(f"/v1/admin/users/{pat}", headers=OPERATOR).status_code == 200
+
+    with db.connect(autocommit=True) as conn:
+        status = dict(conn.execute("SELECT id, status FROM planner.goal WHERE id = ANY(%s)", (list(goals.values()),)))
+        keys = [r[0] for r in conn.execute("SELECT email FROM planner.user_key WHERE email = ANY(%s)", ([pat, sam],))]
+        connected = [
+            r[0]
+            for r in conn.execute(
+                "SELECT identity FROM planner.github_connection WHERE identity = ANY(%s)", ([pat, sam],)
+            )
+        ]
+        conn.execute("DELETE FROM planner.goal WHERE id = ANY(%s)", (list(goals.values()),))
+        conn.execute("DELETE FROM planner.user_key WHERE email = %s", (sam,))
+        conn.execute("DELETE FROM planner.github_connection WHERE identity = %s", (sam,))
+    assert status[goals[(pat, "active")]] == "paused" and status[goals[(pat, "planning")]] == "paused"
+    assert status[goals[(pat, "met")]] == "met", "a goal that is over is left as it ended"
+    assert status[goals[(sam, "active")]] == "active", "another user's goal is untouched"
+    assert keys == [sam] and connected == [sam]
+    assert not (tmp_path / "meta-harness" / user_keys.credential_ref(pat, "openai")).exists()
+    assert (tmp_path / "meta-harness" / user_keys.credential_ref(sam, "openai")).exists()
