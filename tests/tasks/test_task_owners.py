@@ -111,3 +111,63 @@ def test_performance_adds_up_only_the_runs_of_the_users_own_tasks(api, events): 
 
     assert hers["tasks"] == 1 and his["tasks"] == 0
     assert api.get("/v1/performance?days=1", headers=_as(SERVICE_KEY)).json()["tasks"] >= 1
+
+
+def test_a_service_calling_for_a_user_gets_that_users_tasks_only(api):  # noqa: F811
+    """The planner calls the task service inside a user's request: search, activity, a pull request's routes.
+    It names the user it calls for, and the answer is theirs alone. With no name it read every user's."""
+    ana, bo = _user("ana"), _user("bo")
+    task = _made(api, ana, title=f"Zebra {uuid.uuid4().hex[:8]}")
+    for_bo = {**_as(SERVICE_KEY), owners.FOR_USER: bo}
+    for_ana = {**_as(SERVICE_KEY), owners.FOR_USER: ana}
+
+    assert api.get(f"/v1/tasks/{task['id']}", headers=for_bo).status_code == 404
+    assert api.get(f"/v1/tasks/{task['id']}", headers=for_ana).status_code == 200
+    assert api.get("/v1/tasks?limit=200", headers=for_bo).json()["tasks"] == []
+    # A service's own work names nobody, and still reads every task.
+    assert api.get(f"/v1/tasks/{task['id']}", headers=_as(SERVICE_KEY)).status_code == 200
+    # Calling for a user is not being the edge: a call only a service makes is still the service's.
+    assert api.get("/v1/tasks/unnamed", headers=for_ana).status_code != 403
+
+
+def test_the_clients_carry_the_asking_user_and_nothing_for_a_services_own_work(monkeypatch):
+    import httpx
+
+    from meta_harness.events.client import EventClient
+    from meta_harness.tasks.client import TaskClient
+
+    seen: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append({k: v for k, v in request.headers.items() if k.startswith("x-mh-")})
+        return httpx.Response(200, json={"events": [], "id": "t-1"})
+
+    tasks = TaskClient(base_url="http://tasks.test", api_key="k")
+    tasks.http = httpx.Client(base_url="http://tasks.test", transport=httpx.MockTransport(answer))
+    reader = EventClient(base_url="http://events.test")
+    reader.http = httpx.Client(base_url="http://events.test", transport=httpx.MockTransport(answer))
+
+    tasks.get("t-1")
+    reader.read(0, 1)
+    with owners.acting_as("Bo@Example.com"):
+        tasks.get("t-1")
+        reader.read(0, 1)
+    with owners.acting_as("root@example.com", admin=True):
+        tasks.get("t-1")
+
+    assert seen == [
+        {},
+        {},
+        {"x-mh-for": "bo@example.com"},
+        {"x-mh-for": "bo@example.com"},
+        {"x-mh-for": "root@example.com", "x-mh-for-admin": "1"},
+    ]
+
+
+def test_the_edges_word_comes_before_a_services_and_an_admin_is_one_only_when_said():
+    owners.ask_for("ana@example.com", "user", "bo@example.com", "1")
+    assert (owners.asking(), owners.asking_admin()) == ("ana@example.com", False)
+    owners.ask_for(None, None, "bo@example.com", "1")
+    assert (owners.asking(), owners.asking_admin()) == ("bo@example.com", True)
+    owners.ask_for(None, None, None, "1")
+    assert (owners.asking(), owners.asking_admin()) == (None, False), "nobody named: no admin either"

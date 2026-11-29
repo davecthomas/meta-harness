@@ -260,7 +260,7 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
             <Stack key={i} gap={2}>
               <Group gap="xs" wrap="nowrap" align="center">
                 <Text size="sm" c="dimmed" w={18}>{i + 1}.</Text>
-                <div style={{ flex: "0 0 150px", minWidth: 0 }}>
+                <div style={{ flex: "0 0 auto", minWidth: 0 }}>
                 <InlineField
                   kind="select"
                   label={`Profile of ${where}`}
@@ -274,14 +274,16 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
                   onCommit={(v) => replace(joinCandidate(v ?? "", model))}
                 />
                 </div>
-                <div style={{ flex: "1 1 0", minWidth: 0 }}>
+                <div style={{ flex: "1 1 0", minWidth: 0, overflow: "hidden" }}>
                 <InlineField
                   kind="select"
                   searchable
                   label={`Model of ${where}`}
                   value={model || null}
                   data={withValue(models, model)}
-                  display={model ? <Code style={{ whiteSpace: "nowrap" }}>{model}</Code> : undefined}
+                  // One line, cut with "…" where the card is narrow, and whole on hover: a long name ran under
+                  // the row's buttons.
+                  display={model ? <Tooltip label={model}><Code style={{ display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "100%" }}>{model}</Code></Tooltip> : undefined}
                   empty="pick a model"
                   changed={was?.model !== model}
                   reasons={s.reasons(`${at}:candidate:${i}:model`)}

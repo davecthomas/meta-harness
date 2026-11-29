@@ -22,6 +22,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from meta_harness import db
+from meta_harness.config import kinds
+from meta_harness.config import store as config_store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -84,6 +86,9 @@ async def step(
     version already had, or where `stopped` says why not.
     """
     if goal.get("autonomy") != YOLO or goal.get("status") != "planning" or plan is None:
+        return ""
+    # A goal made yolo while the sysadmin offered it stops taking steps once they no longer do.
+    if YOLO not in kinds.autonomy_modes(config_store.current_document("task_policy")):
         return ""
     buttons = decision.get("buttons") or []
     if not buttons or stopped(goal, decision):

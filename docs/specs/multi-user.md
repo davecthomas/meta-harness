@@ -54,6 +54,11 @@ not see gets 404, the same as a goal that does not exist. Lists return only what
 - `planner.goal` has an `owner` column. The task service reads a task's owner from its goal, so a task
   cannot disagree with its goal about who owns it.
 - The edge already sends the signed-in user to each service as `X-MH-Actor`. Each service filters by it.
+- A service that calls another inside a user's request names that user too (`X-MH-For`,
+  `owners.for_headers`). Without it the second service answered as for its own work, with every user's rows:
+  the planner's search, activity and pull request routes read the task service that way.
+- A query that does not go through a store adds the owner's clause itself (`owners.goal_clause`): New goal's
+  similar goals and the Task Manager's record do.
 - Each owner has their own list of what needs them, and their own Overview, report, narratives and
   Performance.
 - Each owner has their own daily spend limits for narratives, Overview answers and reports.

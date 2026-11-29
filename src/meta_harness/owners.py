@@ -33,6 +33,31 @@ def ask_as(user: str | None, role: str | None = None) -> None:
     _admin.set(role == "admin")
 
 
+# What a service sends another when it calls for a console user: the user, and whether they are an admin. The
+# edge names the user with X-MH-Actor and X-MH-Role. A service calling a second service inside that user's
+# request sent neither, so the second answered as for a service's own work, with every user's rows: the
+# planner's search, activity and pull request routes read the task service that way and showed any user's
+# tasks. So every service-to-service client adds these (for_headers) and every service reads them (ask_for).
+FOR_USER, FOR_ADMIN = "X-MH-For", "X-MH-For-Admin"
+
+
+def for_headers() -> dict[str, str]:
+    """The headers that carry the asking user to the next service. Empty for a service's own work."""
+    who = asking()
+    if who is None:
+        return {}
+    return {FOR_USER: who, **({FOR_ADMIN: "1"} if asking_admin() else {})}
+
+
+def ask_for(actor: str | None, role: str | None, for_user: str | None, for_admin: str | None) -> None:
+    """Names who a request is for, as ask_as does, from what the edge sent (actor, role) or, when a service
+    called for a user, from what that service sent (for_user, for_admin). The edge's word comes first."""
+    if actor and actor.strip():
+        ask_as(actor, role)
+    else:
+        ask_as(for_user, "admin" if for_user and for_admin == "1" else None)
+
+
 @contextmanager
 def acting_as(user: str | None, admin: bool = False) -> Iterator[None]:
     """For a service's own work done for one owner, such as their Overview report written between visits:

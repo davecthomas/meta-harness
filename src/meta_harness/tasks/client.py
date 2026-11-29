@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import owners, retrying
 
 DEFAULT_URL = "http://127.0.0.1:8302"
 
@@ -32,8 +32,10 @@ class TaskClient:
         )
 
     def _call(self, method: str, path: str, actor: str | None = None, **kwargs: Any) -> Any:
-        headers = {"X-MH-Actor": actor} if actor else None
-        response = self.http.request(method, path, headers=headers, **kwargs)
+        # The console user this call is made for goes with it, so the task service answers with their tasks
+        # only (owners.for_headers). A service's own work names nobody and reads every task.
+        headers = {**owners.for_headers(), **({"X-MH-Actor": actor} if actor else {})}
+        response = self.http.request(method, path, headers=headers or None, **kwargs)
         if response.status_code >= 400:
             try:
                 detail = response.json().get("detail", response.text)

@@ -15,6 +15,19 @@ from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label
 db_test = pytest.mark.db
 
 
+@pytest.fixture(autouse=True)
+def yolo_offered(monkeypatch):
+    """The sysadmin offers YOLO, which a deployment does not until they allow it."""
+    current = config_store.current_document
+    monkeypatch.setattr(
+        config_store,
+        "current_document",
+        lambda kind: {**current(kind), "autonomy_modes": list(kinds.AUTONOMY_MODES)}
+        if kind == "task_policy"
+        else current(kind),
+    )
+
+
 def _goal(**fields) -> dict:
     return {
         "id": f"g-{uuid.uuid4().hex[:10]}",
@@ -151,3 +164,18 @@ def test_a_goal_takes_yolo_only_where_the_sysadmin_offers_it_and_then_merges_its
         assert down.status_code == 200 and down.json()["auto_merge"] is False
         offered.remove("yolo")
         assert client.patch(f"/v1/goals/{goal['id']}", json={"autonomy": "yolo"}, headers=OPERATOR).status_code == 422
+
+
+@db_test
+async def test_a_yolo_goal_stops_taking_steps_once_the_sysadmin_no_longer_offers_yolo(monkeypatch):
+    current = config_store.current_document
+    monkeypatch.setattr(
+        config_store,
+        "current_document",
+        lambda kind: {**current(kind), "autonomy_modes": ["ask", "standard", "full"]}
+        if kind == "task_policy"
+        else current(kind),
+    )
+    press = Pressed()
+    assert await yolo.step(_goal(), {"version": 1}, _decision("approve_plan"), press, Events()) == ""
+    assert press.calls == []

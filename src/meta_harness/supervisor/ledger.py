@@ -8,7 +8,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from meta_harness import db
+from meta_harness import db, owners
 
 COLUMNS = "task_id, ref, goal_id, situation, remedy, try, of, outcome, because, did, next, error, finding, created_at"
 
@@ -26,8 +26,12 @@ def write(record: dict[str, Any]) -> None:
 def read(
     task_id: str | None = None, goal_id: str | None = None, limit: int = 100, ref: str | None = None
 ) -> list[dict[str, Any]]:
-    """The newest first, for a task, an issue (`ref`), a goal, or every one."""
+    """The newest first, for a task, an issue (`ref`), a goal, or every one, of those whoever is asking may
+    see: a console user reads the record of their own goals' tasks only."""
     clauses, params = [], []
+    if mine := owners.goal_clause("goal_id"):
+        clauses.append(mine[0])
+        params += mine[1]
     if ref:
         clauses.append("ref = %s")
         params.append(ref)
