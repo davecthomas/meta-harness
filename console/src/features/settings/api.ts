@@ -8,6 +8,8 @@ export interface UserSettings {
     voice: { tone: "casual" | "balanced" | "formal" | null; detail: "low" | "medium" | "high" | null };
     budgets: { small: string | null; medium: string | null; large: string | null };
     planning: { max_usd: string | null; max_unasked_usd: string | null };
+    // The models that run each kind of task, by routing tier, in the order they are tried. None: the default.
+    models?: Record<string, string[]>;
   };
   appearance: "light" | "dark" | "system";
   notifications: boolean;
@@ -19,6 +21,9 @@ export interface SettingDefaults {
   budgets: Record<string, string>;
   planning: { max_usd?: string; max_unasked_usd?: string };
   max_task_usd: string;
+  // Each kind of task with the models that run it by default, and every model a user may pick for one.
+  tiers?: { name: string; models: string[] }[];
+  models?: string[];
 }
 
 // The settings feature's calls; src/api.ts spreads them into `api`.

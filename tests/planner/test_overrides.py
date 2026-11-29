@@ -44,6 +44,47 @@ def test_a_limit_above_the_sysadmins_is_refused_when_saved_with_what_to_set():
     assert overrides.check({"budgets": {"small": "2"}, "planning": {}}, SYSADMINS, "100.00") == []
 
 
+TIERS = {
+    "tiers": [
+        {"name": "standard", "models": ["harness:lean/claude:sonnet", "harness:lean/openai-responses:luna"]},
+        {"name": "complex", "models": ["harness:careful/claude:opus"]},
+    ],
+    "default_tier": "standard",
+}
+
+
+def test_a_user_picks_their_own_models_for_a_kind_of_task_from_those_the_sysadmin_offers():
+    assert overrides.allowed_models(TIERS) == [
+        "harness:lean/claude:sonnet",
+        "harness:lean/openai-responses:luna",
+        "harness:careful/claude:opus",
+    ]
+    mine = {"models": {"standard": ["harness:careful/claude:opus", "harness:gone/claude:retired"]}}
+
+    found = overrides.tiers(TIERS, mine)
+
+    assert overrides.tier_models(found) == {
+        "standard": ["harness:careful/claude:opus"],
+        "complex": ["harness:careful/claude:opus"],
+    }, "her pick for standard, less a model no longer offered; complex keeps the sysadmin's"
+    assert found["default_tier"] == "standard" and overrides.tiers(TIERS, {}) is TIERS
+    only_gone = overrides.tiers(TIERS, {"models": {"complex": ["harness:gone/claude:retired"]}})
+    assert overrides.tier_models(only_gone)["complex"] == ["harness:careful/claude:opus"], "none left: the sysadmin's"
+
+
+def test_a_model_or_a_kind_of_task_the_deployment_does_not_have_is_refused_when_saved():
+    reasons = overrides.check(
+        {"models": {"standard": ["harness:lean/claude:mystery"], "huge": ["harness:lean/claude:sonnet"]}},
+        SYSADMINS,
+        "100.00",
+        TIERS,
+    )
+    assert reasons == [
+        "harness:lean/claude:mystery is not a model this deployment offers for a standard task. Pick from the list",
+        "huge is not a kind of task here. Pick one of standard, complex",
+    ]
+
+
 pytestmark_db = pytest.mark.db
 
 

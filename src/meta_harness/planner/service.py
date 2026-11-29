@@ -1158,7 +1158,7 @@ def create_app(
         goal of theirs could name: in the registry, or one they can push to with their own connection."""
         body.planner.repos = await goal_repos(body.planner.repos, who)
         mine = body.overrides.model_dump(mode="json")
-        reasons = overrides.check(mine, *sysadmin_defaults())
+        reasons = overrides.check(mine, *sysadmin_defaults(), config_store.current_document("tiers"))
         if reasons:
             raise HTTPException(status_code=422, detail=". ".join(reasons))
 
@@ -1191,6 +1191,12 @@ def create_app(
                 k: str(planning_document[k]) for k in ("max_usd", "max_unasked_usd") if k in planning_document
             },
             "max_task_usd": f"{ceiling:.2f}",
+            # Each kind of task with the models that run it, and every model a user may pick for one.
+            "tiers": [
+                {"name": name, "models": models}
+                for name, models in overrides.tier_models(config_store.current_document("tiers")).items()
+            ],
+            "models": overrides.allowed_models(config_store.current_document("tiers")),
         }
 
     @app.get("/v1/repos/{owner}/{name}/checks")

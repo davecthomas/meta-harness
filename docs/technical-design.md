@@ -2863,6 +2863,12 @@ Settings page under "Planner and spend limits":
 - The planner's tone and detail when it writes to them.
 - The spend limit of a small, a medium and a large task.
 - The spend limit of one planning run, and of the planning the planner starts by itself.
+- The models that run each kind of task: a routing tier's candidates, picked from those the sysadmin's tiers
+  name.
+
+The run service's router reads the owner's models when it routes a task (`GET /v1/payer` answers them with
+the providers the owner has a key for). A candidate of a provider the owner has no key for is left out, and a
+task with none left ends with what to do.
 
 A setting is read for whoever the work is for: the owner of the goal being worked on, or the console user
 asking (`user_keys.payer`). `planning.settings()` and `config.store.max_usd_for_size` return that user's

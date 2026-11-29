@@ -111,7 +111,7 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
     }
     if (url === "/v1/me/settings") return respond({ ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null } } });
     if (url === "/v1/repos") return respond({ repos: [] });
-    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00", max_unasked_usd: "12.00" }, max_task_usd: "100.00" });
+    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00", max_unasked_usd: "12.00" }, max_task_usd: "100.00", tiers: [{ name: "standard", models: ["harness:pi-lean/claude:sonnet"] }], models: ["harness:pi-lean/claude:sonnet", "harness:pi-careful/claude:opus"] });
     return respond({});
   });
   render(
@@ -137,4 +137,10 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
   await waitFor(() => expect(put).toHaveLength(2));
   expect(put[1].overrides.budgets.small).toBe("1.5");
   expect(put[1].overrides.voice.tone).toBe("formal");
+
+  // Their own model for a kind of task, picked from what the deployment offers, each named as a person reads it.
+  expect(section.textContent).toContain("sonnet on pi-lean, the default");
+  fireEvent.click(screen.getByRole("checkbox", { name: "opus on pi-careful" }));
+  await waitFor(() => expect(put).toHaveLength(3));
+  expect(put[2].overrides.models).toEqual({ standard: ["harness:pi-careful/claude:opus"] });
 });

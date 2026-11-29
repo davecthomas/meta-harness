@@ -3,7 +3,9 @@
 The sysadmin sets a default, and each user may override it for their own work:
 
 - how the planner writes to them: its tone and how much technical detail it shares;
-- the spend limit of a task of each size, and of planning, never above the sysadmin's own value.
+- the spend limit of a task of each size, and of planning, never above the sysadmin's own value;
+- which models run each kind of task (a routing tier's candidates, in the order they are tried), picked from
+  the candidates the sysadmin's tiers already name.
 
 A user's overrides are part of their settings (`planner.user_settings`, under `overrides`). The work a setting
 is read for belongs to someone: the owner of the goal being worked on, or the console user asking
@@ -104,9 +106,57 @@ def size_limit(size: str, default: Any, ceiling: Any, mine: dict[str, Any] | Non
     return f"{held:.2f}" if held is not None else default
 
 
-def check(mine: dict[str, Any], planning_document: dict[str, Any], task_ceiling: Any) -> list[str]:
+def tier_models(tiers_document: dict[str, Any]) -> dict[str, list[str]]:
+    """Each routing tier's candidates, in order, by the tier's name."""
+    return {
+        str(tier.get("name")): [str(m) for m in tier.get("models") or []]
+        for tier in tiers_document.get("tiers") or []
+        if isinstance(tier, dict) and tier.get("name")
+    }
+
+
+def allowed_models(tiers_document: dict[str, Any]) -> list[str]:
+    """The candidates a user may pick from: every one the sysadmin's tiers name, each once, in their order."""
+    return list(dict.fromkeys(m for models in tier_models(tiers_document).values() for m in models))
+
+
+def tiers(tiers_document: dict[str, Any], mine: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The routing tiers as they apply to this user's work: the sysadmin's, with the user's own candidates for
+    a tier where they picked any. A candidate the sysadmin's tiers no longer name is left out, and a tier left
+    with none keeps the sysadmin's."""
+    found = current() if mine is None else mine
+    picked = (found or {}).get("models") or {}
+    if not picked:
+        return tiers_document
+    allowed = set(allowed_models(tiers_document))
+    changed = dict(tiers_document)
+    changed["tiers"] = [
+        {**tier, "models": kept}
+        if isinstance(tier, dict) and (kept := [m for m in picked.get(str(tier.get("name"))) or [] if m in allowed])
+        else tier
+        for tier in tiers_document.get("tiers") or []
+    ]
+    return changed
+
+
+def check(
+    mine: dict[str, Any],
+    planning_document: dict[str, Any],
+    task_ceiling: Any,
+    tiers_document: dict[str, Any] | None = None,
+) -> list[str]:
     """Why a user's overrides cannot be saved, each with what to do; empty when they can."""
     reasons: list[str] = []
+    names, allowed = tier_models(tiers_document or {}), set(allowed_models(tiers_document or {}))
+    for tier, models in (mine.get("models") or {}).items():
+        if tier not in names:
+            reasons.append(f"{tier} is not a kind of task here. Pick one of {', '.join(names) or 'none'}")
+            continue
+        unknown = [m for m in models if m not in allowed]
+        if unknown:
+            reasons.append(
+                f"{', '.join(unknown)} is not a model this deployment offers for a {tier} task. Pick from the list"
+            )
     most_task = _usd(task_ceiling)
     for size in SIZES:
         value = (mine.get("budgets") or {}).get(size)

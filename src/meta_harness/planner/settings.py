@@ -58,6 +58,9 @@ class Overrides(BaseModel):
     voice: VoiceOverride = Field(default_factory=VoiceOverride)
     budgets: BudgetOverride = Field(default_factory=BudgetOverride)
     planning: PlanningOverride = Field(default_factory=PlanningOverride)
+    # The models that run each kind of task, in the order they are tried, by routing tier. A tier left out, or
+    # with none, uses the sysadmin's.
+    models: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class UserSettings(BaseModel):

@@ -813,7 +813,7 @@ class RunTask:
         info = workflow.info()
         result = await workflow.execute_activity(
             route,
-            RouteRequest(prompt=prompt, floor=floor, ceiling=ceiling),
+            RouteRequest(prompt=prompt, floor=floor, ceiling=ceiling, task_id=self._task_id),
             start_to_close_timeout=ROUTE_TIMEOUT,
             retry_policy=ROUTE_RETRY,
         )

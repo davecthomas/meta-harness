@@ -1,6 +1,6 @@
 import { GitHubSection } from "../github/GitHubConnect";
 import { ModelKeysSection } from "../keys/ModelKeys";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Paper, Title, useMantineColorScheme } from "@mantine/core";
 import { api, type SettingDefaults, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
@@ -17,7 +17,15 @@ const NO_OVERRIDES: UserSettings["overrides"] = {
   voice: { tone: null, detail: null },
   budgets: { small: null, medium: null, large: null },
   planning: { max_usd: null, max_unasked_usd: null },
+  models: {},
 };
+
+// A candidate as a person reads it: harness:pi-lean/claude:claude-sonnet-5-5 is "claude-sonnet-5-5 on pi-lean".
+export function modelName(candidate: string): string {
+  const [profile, rest] = candidate.replace(/^harness:/, "").split("/", 2);
+  const model = (rest ?? "").split(":").slice(1).join(":");
+  return model && profile ? `${model} on ${profile}` : candidate;
+}
 
 // The signed-in user's own settings: what New goal starts from, their own values for the sysadmin's defaults,
 // appearance and notifications.
@@ -113,7 +121,7 @@ export function SettingsPage() {
         />
       </Paper>
       <Paper p="md" withBorder maw={720} mb="lg" data-testid="my-overrides">
-        <Title order={4} mb="sm">Planner and spend limits</Title>
+        <Title order={4} mb="sm">Planner, spend limits and models</Title>
         <Facts
           items={[
             ["Planner's tone", <InlineField kind="select" label="Planner's tone" value={mine.voice.tone ?? ""} data={choice(["casual", "balanced", "formal"], defaults?.voice?.tone)} showSaved onCommit={(v) => saveOverride("voice", { tone: (v || null) as UserSettings["overrides"]["voice"]["tone"] })} />],
@@ -121,6 +129,18 @@ export function SettingsPage() {
             ["A small task", limit("Spend limit of a small task", mine.budgets.small, defaults?.budgets?.small, (v) => saveOverride("budgets", { small: v }))],
             ["A medium task", limit("Spend limit of a medium task", mine.budgets.medium, defaults?.budgets?.medium, (v) => saveOverride("budgets", { medium: v }))],
             ["A large task", limit("Spend limit of a large task", mine.budgets.large, defaults?.budgets?.large, (v) => saveOverride("budgets", { large: v }))],
+            ...(defaults?.tiers ?? []).map((tier): [string, ReactNode] => [
+              `Models for a ${tier.name} task`,
+              <InlineField
+                kind="checkboxes"
+                label={`Models for a ${tier.name} task`}
+                value={mine.models?.[tier.name] ?? []}
+                // With none picked the sysadmin's models run, so each of those is marked as the default.
+                data={(defaults?.models ?? []).map((m) => ({ value: m, label: tier.models.includes(m) ? `${modelName(m)}, the default` : modelName(m) }))}
+                showSaved
+                onCommit={(v) => save((s) => ({ ...s, overrides: { ...(s.overrides ?? NO_OVERRIDES), models: { ...(s.overrides?.models ?? {}), [tier.name]: v } } }))}
+              />,
+            ]),
             ["One planning run", limit("Spend limit of one planning run", mine.planning.max_usd, defaults?.planning?.max_usd, (v) => saveOverride("planning", { max_usd: v }))],
             ["Planning without asking", limit("Spend limit of planning the planner starts by itself", mine.planning.max_unasked_usd, defaults?.planning?.max_unasked_usd, (v) => saveOverride("planning", { max_unasked_usd: v }))],
           ]}

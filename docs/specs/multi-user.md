@@ -252,8 +252,8 @@ whether the group's maximum is too low.
 4. Model keys: Settings, Secret Manager, the model list, grants that name a profile. Built. An admin with
    no key of their own uses the deployment's keys, so the deployment keeps running as users add theirs.
 5. The sysadmin console. Built: user statistics at /sysadmin, with the pages only a sysadmin may open.
-   A user's own planner voice and spend limits are built. Their own model for each kind of task, their own
-   repo settings and their own trackers come next.
+   A user's own planner voice, spend limits and models for each kind of task are built. Their own repo
+   settings and their own trackers come next.
 6. Fair share in the scheduler.
 7. The worker group, Cloud SQL and Temporal.
 
