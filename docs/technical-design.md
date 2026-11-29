@@ -2837,8 +2837,11 @@ own goals: a goal has one owner, its creator (`planner.goal.owner`), and a goal
 another user owns answers 404 on every planner route, as a goal that does not
 exist (`owners.py`, `docs/specs/multi-user.md`). A user's Overview report and
 the narrative across their goals are theirs alone. An operator's key and a
-service's own work name no user and read every goal. The task and event
-services do not yet filter by owner. Only
+service's own work name no user and read every goal. The task service holds a
+user to the tasks of their own goals in the same way, and Performance and the
+reviewers table add up only those tasks' runs. A task with no goal, such as a
+deploy's smoke task, is no console user's. The event service does not yet
+filter by owner. Only
 the admins, `MH_CONSOLE_ADMINS` (the platform stack's `admins`, a subset of
 the operators), may write configuration, use the kill switch and open the
 `/v1/admin` paths. The edge serves those paths itself. While the list is

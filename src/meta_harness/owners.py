@@ -54,6 +54,32 @@ def may_see(user: str, goal: dict[str, Any]) -> bool:
     return owner_of(goal) == user.strip().lower()
 
 
+# The goals a user may see, as SQL: the one place a query outside the planner's goal store asks it. Sharing
+# later widens this as it widens may_see.
+_MY_GOALS = "SELECT id FROM planner.goal WHERE lower(COALESCE(owner, created_by)) = %s"
+
+
+def goal_clause(column: str = "goal_id") -> tuple[str, list[str]] | None:
+    """A SQL condition and its values that hold rows to the goals whoever is asking may see, by the column that
+    names a row's goal. None for a service's own work, which reads every row. A row with no goal is no console
+    user's: it is a service's or an operator's own (a deploy's smoke task)."""
+    user = asking()
+    if user is None:
+        return None
+    return f"{column} IN ({_MY_GOALS})", [user]
+
+
+def sees_goal(conn: Any, goal_id: str | None) -> bool:
+    """Whether whoever is asking may see the goal with this id: any goal for a service's own work, and for a
+    console user only their own. A row with no goal is not a console user's."""
+    user = asking()
+    if user is None:
+        return True
+    if not goal_id:
+        return False
+    return conn.execute(f"SELECT 1 FROM ({_MY_GOALS}) mine WHERE id = %s", (user, goal_id)).fetchone() is not None
+
+
 def allowed(goal: dict[str, Any]) -> bool:
     """Whether whoever is asking may see this goal: its owner, or a service's own work."""
     user = asking()

@@ -746,8 +746,11 @@ def test_an_operator_takes_a_review_over_and_gives_a_verdict_once_the_round_wait
 
     claimed = api.post(f"/v1/tasks/{tid}/review/claim", headers=_as(CALLER_KEY))
     assert claimed.status_code == 202 and claimed.json()["review_claimed_by"] == "ops"
-    other = {**_as(SERVICE_KEY), "X-MH-Actor": "someone-else"}
-    taken = api.post(f"/v1/tasks/{tid}/review/claim", headers=other)
+    # A console user who does not own the task's goal sees no such task (owners.py). Anyone else who may see
+    # it is told who holds the review.
+    stranger = {**_as(SERVICE_KEY), "X-MH-Actor": "someone-else"}
+    assert api.post(f"/v1/tasks/{tid}/review/claim", headers=stranger).status_code == 404
+    taken = api.post(f"/v1/tasks/{tid}/review/claim", headers=_as(SERVICE_KEY))
     assert taken.status_code == 409 and "ops already holds this review" in taken.json()["detail"]
 
     verdict = {"verdict": "changes", "keep": [2], "findings": [{"path": "app.py", "line": 3, "body": "Also this."}]}

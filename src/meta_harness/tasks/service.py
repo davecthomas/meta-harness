@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from meta_harness import auth, budget_request, db, local_repos
+from meta_harness import auth, budget_request, db, local_repos, owners
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store
@@ -214,10 +214,16 @@ def create_app(
                 ),
             )
 
-    def caller(key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")) -> Caller:
+    async def caller(
+        key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")
+    ) -> Caller:
+        """Who is calling. A console user the edge names is held to the tasks of their own goals from here on
+        (owners.py). It is a coroutine so that naming them holds for the handler."""
         if label := auth.label_for(key, services):
+            owners.ask_as(actor)
             return Caller(label, service=True, actor=actor or label)
         if label := auth.label_for(key, callers):
+            owners.ask_as(None)
             return Caller(label, service=False, actor=label)
         raise HTTPException(status_code=401, detail="unknown API key")
 
@@ -647,7 +653,10 @@ def create_app(
             ) from err
         ids = sorted({e["task_id"] for e in recorded if e.get("task_id")})
         with app.state.pool.connection() as conn:
-            goals, types = store.goals_of(conn, ids)
+            # A console user's figures are of their own goals' tasks only.
+            mine = store.seen(conn, ids)
+            recorded = [e for e in recorded if e.get("task_id") in mine]
+            goals, types = store.goals_of(conn, sorted(mine))
         numbers = performance.summary(recorded, goals, since, until, types)
         mine = numbers["dollar_hours_per_completed_task"]
         return {
@@ -671,10 +680,12 @@ def create_app(
             raise HTTPException(
                 status_code=502, detail=f"could not read the review events: {err}. Reload to try again"
             ) from err
+        with app.state.pool.connection() as conn:
+            mine = store.seen(conn, sorted({e["task_id"] for e in recorded if e.get("task_id")}))
         return {
             "since": since.isoformat(),
             "until": until.isoformat(),
-            "reviewers": reviewers.table(recorded, since, until),
+            "reviewers": reviewers.table([e for e in recorded if e.get("task_id") in mine], since, until),
         }
 
     @app.get("/v1/tasks/{task_id}/spend")
