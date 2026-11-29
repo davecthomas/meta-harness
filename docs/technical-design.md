@@ -701,6 +701,15 @@ tools under another uid, which this makes unnecessary. The egress check of
 the zero-cost end-to-end check reads `/proc/1/mem`, `/proc/1/maps` and
 `/proc/1/environ` from inside a sandbox and fails if one opens.
 
+A sandbox has no route off its run's internal network, but that network's
+gateway address is the VM itself, where the HTTP Gateway and the control-plane
+services listen on every interface. `deploy/vm/host-firewall.sh`, run at every
+boot and deploy before any service starts, drops a new connection to those ports
+that arrives on a Docker bridge addressed to that bridge's own address. The
+egress proxy still reaches the gateway, at the main bridge's address from its
+own network. The egress check tries each port from inside a sandbox, and fails
+if one connects.
+
 The RunTask workflow's Temporal history records every attempt, tier candidate
 and decision. The operator console and the harness analyzer read each run's
 `attempt_finished` from the event service. A goal's spend is summed from

@@ -93,11 +93,19 @@ jobs:
           tar -xzf /tmp/temporal.tar.gz -C "$HOME/.temporalio/bin" temporal
           echo "$HOME/.temporalio/bin" >> "$GITHUB_PATH"
 
+      # The rule the VM applies at boot, so the egress check proves a sandbox cannot reach this machine's own
+      # services. The fake gateway listens on every interface here, on 8099, as the real one does on the VM.
+      - name: keep run networks off this machine's services
+        env:
+          MH_GUARDED_PORTS: "8099,8301:8304"
+        run: sudo --preserve-env=MH_GUARDED_PORTS deploy/vm/host-firewall.sh
+
       - name: make e2e
         working-directory: samples/temporal-run-task
         env:
           # On Linux the egress proxy container reaches the fake through the Docker bridge, not 127.0.0.1.
           FAKE_GATEWAY_HOST: 0.0.0.0
+          MH_GUARDED_PORTS: "8099,8301:8304"
         run: make e2e
 
       - name: Keep the logs of a failed check

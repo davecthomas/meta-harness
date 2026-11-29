@@ -244,6 +244,10 @@ umask 022
 log "dependencies"
 install_dependencies
 
+# Before any service starts: a run's sandbox must not reach them on this machine (deploy/vm/host-firewall.sh).
+log "host firewall"
+"$MH/deploy/vm/host-firewall.sh"
+
 log "systemd units"
 install_units
 systemctl enable mh-postgres mh-temporal mh-gateway mh-images mh-egress mh-migrate \

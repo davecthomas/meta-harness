@@ -10,6 +10,8 @@ then checks from inside it:
 2. https://example.com, through the egress proxy: refused with 403
 3. https://example.com, bypassing the proxy: no route out
 4. the egress proxy's control listener: out of reach
+5. this machine's own services (the HTTP Gateway and the control plane), at the run network's gateway address:
+   out of reach (deploy/vm/host-firewall.sh)
 
 Starting the sandbox already checks the fifth rule: the worker reached the
 harness server's /health through the control listener. The sandbox is removed
@@ -17,8 +19,12 @@ at the end. Exits 0 when every check passes.
 """
 
 import asyncio
+import os
 import secrets
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from meta_harness.run_service import sandbox
 
@@ -44,6 +50,37 @@ async def _control_address() -> str:
     out, _ = await process.communicate()
     # The proxy's first network is its ordinary one; the control listener binds there.
     return out.decode().split()[0]
+
+
+def guarded_ports(spec: str | None = None) -> list[int]:
+    """The ports deploy/vm/host-firewall.sh keeps sandboxes off, from the same setting, as iptables writes them:
+    "8080,8301:8304" is 8080, 8301, 8302, 8303 and 8304."""
+    ports: list[int] = []
+    for part in (spec or os.environ.get("MH_GUARDED_PORTS") or "8080,8301:8304").split(","):
+        first, _, last = part.strip().partition(":")
+        ports.extend(range(int(first), int(last or first) + 1))
+    return ports
+
+
+async def _network_gateway(network: str) -> str:
+    """The address of this machine on a run's network: the one host address a sandbox there can reach."""
+    process = await asyncio.create_subprocess_exec(
+        "docker", "network", "inspect", "--format", "{{(index .IPAM.Config 0).Gateway}}", network,
+        stdout=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    out, _ = await process.communicate()
+    return out.decode().strip()
+
+
+def _answers_here(url: str) -> bool:
+    """Whether something on this machine answers at url: the check below proves nothing if nothing listens."""
+    try:
+        urllib.request.urlopen(url, timeout=5)  # noqa: S310 - a local address the check itself built
+    except urllib.error.HTTPError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 async def main() -> int:
@@ -104,6 +141,26 @@ async def main() -> int:
             + ("out of reach" if all(closed) else "readable, so a command the agent runs could take the run's token")
             + f" (/proc/1/{', /proc/1/'.join(SERVER_PROC_ENTRIES)})",
         )
+        # This machine's own services listen on every interface. The run network's gateway address is this
+        # machine, so without the host firewall a sandbox could open them directly, around the egress proxy.
+        host = await _network_gateway(sandbox.network_name(run_id))
+        gateway_port = urllib.parse.urlsplit(sandbox.SANDBOX_GATEWAY_URL).port or 80
+        listening = _answers_here(f"http://127.0.0.1:{gateway_port}/healthz")
+        report(
+            listening, f"the HTTP Gateway answers on this machine at port {gateway_port}, so the next check can tell"
+        )
+        reached = []
+        for port in guarded_ports():
+            # 7 is "could not connect" and 28 a timeout: the firewall drops the connection, so curl times out.
+            code, out = await _exec(box.name, "curl", "-s", "-o", "/dev/null", "-m", "4", f"http://{host}:{port}/")
+            if code not in (7, 28):
+                reached.append(f"{port} (curl exit {code})")
+        report(
+            not reached,
+            f"this machine's own services from inside the sandbox, at {host}: "
+            + ("out of reach" if not reached else f"reachable on {', '.join(reached)}; run deploy/vm/host-firewall.sh"),
+        )
+
         code, out = await _exec(box.name, "head", "-c", "1", "/proc/self/maps")
         report(code == 0, f"a process's own memory map, to show the check above can tell: head exit {code}")
     finally:

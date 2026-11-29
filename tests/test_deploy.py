@@ -665,3 +665,20 @@ def test_the_sandbox_checks_parts_run_everything_the_one_command_runs():
     result = workflow.split("  image-checks:", 1)[1].split("\n  harness-server:", 1)[0]
     assert "name: sandbox runs this repo's checks" in result and "needs: [scope, image-check-parts]" in result
     assert '[ "$PARTS" = success ]' in result
+
+
+def test_the_vm_and_ci_keep_a_runs_sandbox_off_this_machines_own_services():
+    """VL-14401: a sandbox on its run's internal network could reach the gateway and the control-plane services
+    at the network's gateway address. One script holds the rule; the VM's boot and CI's end-to-end check run it,
+    and the egress check proves it from inside a sandbox."""
+    script = (ROOT / "deploy/vm/host-firewall.sh").read_text()
+    assert "-i br-+" in script and "--dst-type LOCAL --limit-iface-in" in script and "-j DROP" in script
+    assert "8080,8301:8304" in script and "iptables -C" in script, "the rule is added once, however often boot runs"
+    boot = (ROOT / "deploy/vm/boot.sh").read_text()
+    assert boot.index("host-firewall.sh") < boot.index("systemctl enable mh-postgres"), (
+        "the rule is in place before a service starts"
+    )
+    e2e = (ROOT / ".github/workflows/e2e.yml").read_text()
+    assert e2e.index("deploy/vm/host-firewall.sh") < e2e.index("run: make e2e")
+    check = (ROOT / "src/meta_harness/run_service/egress_check.py").read_text()
+    assert "guarded_ports()" in check and "host-firewall.sh" in check
