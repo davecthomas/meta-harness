@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 import pytest
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 from temporalio.client import WorkflowFailureError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -53,6 +54,8 @@ class Script:
     ends: dict[str, tuple[str, str]]
     # The pairs a pinned task tries, in order; none for a task the router places.
     pinned: list[Candidate] = field(default_factory=list)
+    # Candidates whose run is stopped because a service it was given died, by label.
+    service_lost: set[str] = field(default_factory=set)
     routes: list[RouteRequest] = field(default_factory=list)
     runs: list[tuple[HarnessRequest, float]] = field(default_factory=list)
 
@@ -81,6 +84,12 @@ class Script:
         @activity.defn(name="run_harness")
         async def run_harness(request: HarnessRequest) -> HarnessResult:
             self.runs.append((request, activity.info().start_to_close_timeout.total_seconds()))
+            if request.candidate.label in self.service_lost:
+                raise ApplicationError(
+                    "the run was stopped because its database was stopped for using more memory than it is allowed",
+                    type="ServiceLost",
+                    non_retryable=True,
+                )
             status, end_reason = self.ends[request.candidate.label]
             return HarnessResult(
                 attempt=1,
@@ -175,6 +184,18 @@ async def test_a_pinned_task_with_one_model_fails_when_it_cannot_go_on(env):
 
     assert "every candidate failed" in str(failure.value.cause)
     assert len(script.runs) == 1
+
+
+async def test_a_run_that_lost_a_service_is_not_run_again_as_it_is_and_the_next_model_starts_fresh(env):
+    first, second = TIERS["standard"]
+    script = Script(ends={second.label: ("FINISHED", "completed")}, service_lost={first.label})
+
+    result = await _run(env, script)
+
+    assert [a.decision for a in result.attempts] == ["next_candidate", "finished"]
+    assert "its database was stopped" in result.attempts[0].detail
+    # One run each: the lost one is not retried on the same sandbox.
+    assert [r.candidate.label for r, _ in script.runs] == [first.label, second.label]
 
 
 async def test_a_run_that_ends_on_a_limit_ends_the_task(env):

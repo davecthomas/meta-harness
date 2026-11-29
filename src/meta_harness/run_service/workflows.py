@@ -188,7 +188,11 @@ WORKER_RESTART_WAIT = timedelta(seconds=20)
 # run_finished end reasons the next candidate may get past: the infrastructure failed, not the task.
 NEXT_CANDIDATE_END_REASONS = frozenset({"model_error", "harness_error", "server_shutdown"})
 # run_harness failures the next candidate may get past. A failed clone (CodeHostError) is the repo's, not the candidate's.
-NEXT_CANDIDATE_ERROR_TYPES = frozenset({"SandboxUnavailable", "HarnessUnavailable", "GatewayUnavailable"})
+# ServiceLost: a service the run was given stopped under it (its database, the egress proxy), and the run was
+# stopped at once (activities._watch_services). The next candidate gets a sandbox and services of its own.
+NEXT_CANDIDATE_ERROR_TYPES = frozenset(
+    {"SandboxUnavailable", "HarnessUnavailable", "GatewayUnavailable", "ServiceLost"}
+)
 # The review loop's steps. A repo's checks may take a while; wait_checks heartbeats while it polls.
 CHECKS_TIMEOUT = timedelta(minutes=75)
 CHECKS_HEARTBEAT_TIMEOUT = timedelta(minutes=2)

@@ -2478,5 +2478,17 @@
       "reason"
     ],
     "additionalProperties": true
+  },
+  "run_service_lost v1": {
+    "type": "object",
+    "properties": {
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "reason"
+    ],
+    "additionalProperties": true
   }
 }

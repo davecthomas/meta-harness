@@ -331,6 +331,9 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             activity.heartbeat(progress)
             finished: dict[str, Any] | None = None
             heartbeats = 1
+            # Watches the services the run was given. When one stops, the run is stopped: its agent is not
+            # told its database is gone, and went on paying for turns against nothing (2026-11-29).
+            watching = asyncio.create_task(_watch_services(client, tag, run_id, sandbox.services_for(profile)))
             try:
                 async for event in harness_client.events_after(client, progress["last_event_id"]):
                     progress["last_event_id"] = event["id"]
@@ -355,6 +358,18 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 raise ApplicationError(
                     f"lost the harness server's event stream: {err}", type="HarnessUnavailable"
                 ) from err
+            finally:
+                watching.cancel()
+            lost = watching.result() if watching.done() and not watching.cancelled() else ""
+            if lost:
+                _service_lost(request.task_id, run_id, lost)
+                # Not tried again as it is: the next candidate gets a sandbox and services of its own.
+                raise ApplicationError(
+                    f"the run was stopped because {lost}. Its sandbox is removed, and the task's next model "
+                    "starts in a new one",
+                    type=SERVICE_LOST,
+                    non_retryable=True,
+                )
             if finished is None:
                 raise ApplicationError("the event stream ended before run_finished", type="HarnessUnavailable")
             usage = (await client.get("/usage", params={"run_id": run_id})).json()
@@ -956,6 +971,43 @@ def _progress_from(heartbeat_details: object) -> dict[str, Any]:
     if isinstance(heartbeat_details, (list, tuple)) and heartbeat_details and isinstance(heartbeat_details[-1], dict):
         progress.update(heartbeat_details[-1])
     return progress
+
+
+# The failure a run ends with when a service it was given stopped under it (sandbox.lost_service).
+SERVICE_LOST = "ServiceLost"
+
+
+async def _watch_services(client: httpx.AsyncClient, tag: str, run_id: str, services: tuple[str, ...]) -> str:
+    """Looks at the run's services until one has stopped, then stops the run and returns why. The harness
+    server ends the run when asked, which ends the event stream the activity follows."""
+    while True:
+        await asyncio.sleep(sandbox.SERVICE_WATCH_SECONDS)
+        try:
+            lost = await sandbox.lost_service(run_id, services)
+        except Exception as err:  # noqa: BLE001 - a look that fails is tried again; it never ends a run
+            activity.logger.warning("could not look at the services of run %s: %s", run_id, err)
+            continue
+        if not lost:
+            continue
+        print(f"{tag} stopping the run: {lost}", flush=True)
+        try:
+            await client.post("/cancel")
+        except httpx.HTTPError as err:
+            activity.logger.error("could not stop run %s after it lost a service: %s", run_id, err)
+        return lost
+
+
+def _service_lost(task_id: str, run_id: str, reason: str) -> None:
+    """Records that a run was stopped for a lost service, so the task's page and the planner have it at once."""
+    if not task_id:
+        return
+    events.emit(
+        "run_service_lost",
+        {"reason": reason},
+        task_id=task_id,
+        run_id=run_id,
+        event_id=events.stable_id(run_id, "service-lost", 1),
+    )
 
 
 def _forward(task_id: str, event: dict[str, Any]) -> None:

@@ -397,6 +397,40 @@ async def destroy(run_id: str, ref: str) -> bool:
     return existed
 
 
+# How often a run's services are looked at while it runs (lost_service).
+SERVICE_WATCH_SECONDS = fallback.seconds("SERVICE_WATCH_SECONDS", 15.0)
+
+
+async def lost_service(run_id: str, services: tuple[str, ...] | list[str]) -> str:
+    """Why a run cannot go on, when a service it was given has stopped; "" while all are up.
+
+    A run was promised its database and a way out through the egress proxy. When either is gone the run's
+    agent is not told: its tests skip and its installs fail, one slow timeout at a time, and it goes on paying
+    for model turns. This says so, so the run can be ended at once."""
+    if "postgres" in services:
+        name = database_name(run_id)
+        code, out, _ = await _docker(
+            "inspect", "--format", "{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}", name
+        )
+        if code != 0:
+            return f"its database ({name}) is gone"
+        running, killed, restarts = (out.split() + ["", "", "0"])[:3]
+        if killed == "true" or (restarts.isdigit() and int(restarts) > 0):
+            return (
+                f"its database ({name}) was stopped for using more memory than it is allowed ({DATABASE_MEMORY}), "
+                "and what the run had stored in it is gone"
+            )
+        if running != "true":
+            return f"its database ({name}) stopped"
+    code, out, _ = await _docker("inspect", "--format", "{{.State.Running}}", EGRESS_PROXY)
+    if code != 0 or out.strip() != "true":
+        return (
+            f"the egress proxy ({EGRESS_PROXY}) is not running, so the run can reach neither the model nor a "
+            "package registry"
+        )
+    return ""
+
+
 async def _ensure_database(run_id: str, ref: str, network: str) -> None:
     """Starts the run's database container, unless an earlier attempt did, and waits until it takes connections.
 
