@@ -664,3 +664,33 @@ def test_a_profile_a_job_runs_on_cannot_be_removed(client):
 
     assert refused.status_code == 422
     assert any("plan still runs on the profile pi-plan" in r for r in refused.json()["detail"]["reasons"])
+
+
+def test_the_planner_starts_when_the_saved_planning_names_no_embedding_model(client, monkeypatch):
+    """Production's case: a planning configuration saved before the embedding setting uses the file's model.
+    The models document made from it has none for that job, and must not blank the file's: the planner
+    refused to start."""
+    from meta_harness.planner import drafting, fix_issue, planning, similar_goals, sizing
+
+    monkeypatch.setenv(store.SOURCE_ENV, "db")
+    saved = client.get("/v1/config/planning").json()["document"]
+    saved.pop("similar_goals", None)
+    for section in ("overview", "narratives"):
+        saved.pop(section, None)
+    assert client.put("/v1/config/planning", json={"document": saved}).status_code == 200
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM config.active WHERE kind = 'ai_models'")
+        conn.execute("DELETE FROM config.config_version WHERE kind = 'ai_models'")
+    store._cache.clear()
+    # The document as the first deploy made it, before the file's embedding model was read into it.
+    made = client.get("/v1/config/ai_models").json()["document"]
+    made["jobs"]["similar_goals"]["models"] = []
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE config.config_version SET document = %s WHERE kind = 'ai_models'", (json.dumps(made),))
+    store._cache.clear()
+
+    for module in (drafting, sizing, fix_issue, planning, similar_goals):
+        module.check_settings()
+    assert similar_goals.settings()["model"] == "openai:text-embedding-3-small"
+    # And the document can be saved as it is.
+    assert client.put("/v1/config/ai_models", json={"document": made}).status_code == 200
