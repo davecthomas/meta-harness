@@ -15,6 +15,7 @@ an admin reach these paths, and keeps the last two for itself.
 There is always an admin: the last one can be neither deprovisioned nor made a regular user.
 """
 
+import logging
 import re
 from typing import Any, Callable, Literal
 
@@ -26,6 +27,8 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 ROLES = ("admin", "user")
+log = logging.getLogger("meta_harness.planner")
+
 COLUMNS = "email, role, status, invited_by, invited_at, last_sign_in_at, updated_at"
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
@@ -140,6 +143,36 @@ def set_role(conn: psycopg.Connection, email: str, role: str) -> tuple[dict, str
             (role, email),
         )
         return _user(cur.fetchone()), row["role"]
+
+
+def end_work(email: str) -> dict:
+    """Stops what a deprovisioned user's account was still doing: pauses their goals that plan or run, and
+    removes their model keys and their GitHub connection. Tasks already running finish their run; no new one
+    starts for a paused goal. Returns what was ended: {paused, keys, github}."""
+    from meta_harness import db, owners, user_keys
+    from meta_harness.planner import store
+
+    email = email.strip().lower()
+    paused: list[str] = []
+    # The sysadmin asked for this, and the goals are another user's: it is the deployment's own work.
+    with owners.acting_as(None), db.connect(autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT id FROM planner.goal WHERE lower(COALESCE(owner, created_by)) = %s AND status IN ('planning', 'active')",
+            (email,),
+        ).fetchall()
+        for (goal_id,) in rows:
+            try:
+                store.update(conn, goal_id, status="paused")
+                paused.append(goal_id)
+            except (store.GoalError, store.NotFound) as err:
+                log.error("goal %s of %s could not be paused: %s. Pause it on its page", goal_id, email, err)
+        providers = [row[0] for row in conn.execute("SELECT provider FROM planner.user_key WHERE email = %s", (email,))]
+    for provider in providers:
+        user_keys.remove(email, provider)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.user_key WHERE email = %s", (email,))
+        gone = conn.execute("DELETE FROM planner.github_connection WHERE lower(identity) = %s", (email,))
+    return {"paused": paused, "keys": providers, "github": gone.rowcount > 0}
 
 
 def deprovision(conn: psycopg.Connection, email: str) -> dict:
@@ -262,4 +295,18 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
         except (UserError, NotFound) as err:
             raise refused(err) from err
         events.emit("user_deprovisioned", {"email": user["email"]}, actor=who)
+        # Ending sign-in alone left their goals running and merging as them, with their keys and GitHub token
+        # still stored. A failure here is logged with what to do and does not undo the deprovision.
+        try:
+            ended = end_work(user["email"])
+            log.info(
+                "%s was deprovisioned: %d of their goals paused, %d model keys removed, GitHub connection %s",
+                user["email"], len(ended["paused"]), len(ended["keys"]), "removed" if ended["github"] else "not set",
+            )  # fmt: skip
+        except Exception as err:  # noqa: BLE001 - said in the log; the user still cannot sign in
+            log.error(
+                "%s was deprovisioned, and their goals, keys or GitHub connection could not all be ended: %s: %s. "
+                "Pause their goals on the Goals page and remove their secrets (aiapi-*) in Secret Manager",
+                user["email"], type(err).__name__, err,
+            )  # fmt: skip
         return user

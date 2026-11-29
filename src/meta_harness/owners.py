@@ -86,6 +86,21 @@ def owner_of(goal: dict[str, Any]) -> str:
     return str(goal.get("owner") or goal.get("created_by") or "").strip().lower()
 
 
+def owner_of_goal(goal_id: str | None) -> str:
+    """The owner of the goal with this id, read from the planner's goals; "" when there is no such goal or no
+    goal named. For work done for a task by code that holds the goal's id and not its row: naming its tasks,
+    reading its failure. The owner's keys then pay for the model call."""
+    if not goal_id:
+        return ""
+    from meta_harness import db
+
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT lower(COALESCE(owner, created_by)) FROM planner.goal WHERE id = %s", (goal_id,)
+        ).fetchone()
+    return str(row[0] or "") if row else ""
+
+
 def may_see(user: str, goal: dict[str, Any]) -> bool:
     """Whether this user may read or act on this goal. Today: only its owner."""
     return owner_of(goal) == user.strip().lower()

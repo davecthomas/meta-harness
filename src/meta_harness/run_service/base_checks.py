@@ -80,14 +80,24 @@ def standing_checks(repo: str) -> list[str]:
         return []
 
 
-async def _checks_for(request: BaseChecksRequest) -> list[str]:
-    """The repo's standing checks as the task's goal's owner set them for this repo, else the registry's."""
+async def _checks_for(request: BaseChecksRequest) -> tuple[list[str], str]:
+    """The repo's standing checks as the task's goal's owner set them for this repo, else the registry's, and
+    the name their results are kept under.
+
+    The registry's checks are kept under the repo's name and shared: every task on that commit reads one
+    result. A user's own checks are kept under a name of their own (`owner/repo#user`). Kept under the repo's
+    name, a command of theirs that altered the checkout decided the result of the checks after it, and another
+    user's task on the same commit was told a check failed, or passed, on that say-so."""
     from meta_harness import user_keys
     from meta_harness.run_service import activities
 
     owner = ((await activities._who_pays(request.task_id)) or {}).get("owner")
     with user_keys.paying_for(owner):
-        return await asyncio.to_thread(standing_checks, request.repo)
+        theirs = await asyncio.to_thread(standing_checks, request.repo)
+    with user_keys.paying_for(None):
+        shared = await asyncio.to_thread(standing_checks, request.repo)
+    own = bool(owner) and theirs != shared
+    return theirs, f"{request.repo}#{str(owner).lower()}" if own else request.repo
 
 
 def kept(repo: str, commit: str, commands: list[str]) -> BaseChecksResult:
@@ -192,7 +202,7 @@ def _run_id(workflow_id: str) -> str:
 async def known_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
     """What is kept for the repo's standing checks at its base's newest commit. Nothing to check, and nothing
     missing, for a repo with no standing checks."""
-    commands = await _checks_for(request)
+    commands, held_as = await _checks_for(request)
     if not commands:
         return BaseChecksResult()
     try:
@@ -201,11 +211,11 @@ async def known_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if not commit:
         return BaseChecksResult()
-    known = await asyncio.to_thread(kept, request.repo, commit, commands)
+    known = await asyncio.to_thread(kept, held_as, commit, commands)
     if known.missing and await host_passed(request.repo, commit):
         # The repo's own checks passed this commit: its word is taken, and the sandbox runs nothing.
-        await asyncio.to_thread(_keep_as_passed, request, commit, commands)
-        known = await asyncio.to_thread(kept, request.repo, commit, commands)
+        await asyncio.to_thread(_keep_as_passed, request, commit, commands, held_as)
+        known = await asyncio.to_thread(kept, held_as, commit, commands)
     return known
 
 
@@ -229,10 +239,10 @@ async def host_passed(repo: str, commit: str) -> bool:
     return all(run.status == "completed" and run.conclusion in HOST_PASSING for run in runs)
 
 
-def _keep_as_passed(request: BaseChecksRequest, commit: str, commands: list[str]) -> None:
+def _keep_as_passed(request: BaseChecksRequest, commit: str, commands: list[str], held_as: str) -> None:
     """Keeps each standing check with no result as passing, on the code host's word, and says so."""
-    for command in claim(request.repo, commit, commands, request.task_id):
-        record(request.repo, commit, command, 0, HOST_SAID)
+    for command in claim(held_as, commit, commands, request.task_id):
+        record(held_as, commit, command, 0, HOST_SAID)
         events.emit(
             "base_check_ran",
             {
@@ -259,10 +269,10 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
     from meta_harness.run_service import activities
 
     info = activity.info()
-    commands = await _checks_for(request)
-    mine = await asyncio.to_thread(claim, request.repo, request.commit, commands, request.task_id)
+    commands, held_as = await _checks_for(request)
+    mine = await asyncio.to_thread(claim, held_as, request.commit, commands, request.task_id)
     if not mine:
-        return await asyncio.to_thread(kept, request.repo, request.commit, commands)
+        return await asyncio.to_thread(kept, held_as, request.commit, commands)
     run_id = _run_id(info.workflow_id)
     ref = ref_for(info.workflow_id)
     tag = f"[{run_id}]"
@@ -286,7 +296,7 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
         for command in mine:
             code, output = await activities._beating(progress, sandbox.run_in(run_id, command, CHECK_SECONDS))
             shown = tail(output)
-            await asyncio.to_thread(record, request.repo, request.commit, command, code, shown)
+            await asyncio.to_thread(record, held_as, request.commit, command, code, shown)
             progress["base_checks"] += 1
             print(f"{tag} base check `{command}` at {request.commit[:12]}: exit {code}", flush=True)
             events.emit(
@@ -306,9 +316,9 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
             )
     finally:
         # Whatever stopped it, the checks not finished are another task's to run, and the sandbox goes.
-        await asyncio.shield(asyncio.to_thread(let_go, request.repo, request.commit, mine))
+        await asyncio.shield(asyncio.to_thread(let_go, held_as, request.commit, mine))
         await asyncio.shield(activities._release(tag, run_id, ref))
-    return await asyncio.to_thread(kept, request.repo, request.commit, commands)
+    return await asyncio.to_thread(kept, held_as, request.commit, commands)
 
 
 async def _clone_at(tag: str, repo: str, commit: str, ref: str, run_id: str) -> None:

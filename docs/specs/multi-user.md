@@ -59,6 +59,12 @@ not see gets 404, the same as a goal that does not exist. Lists return only what
   the planner's search, activity and pull request routes read the task service that way.
 - A query that does not go through a store adds the owner's clause itself (`owners.goal_clause`): New goal's
   similar goals and the Task Manager's record do.
+- A user reads a repo with their own GitHub access. The registry alone opens no repo to them.
+- Reading configuration is a sysadmin's, as changing it is.
+- Ending a user's access pauses their goals that plan or run, and removes their model keys and their GitHub
+  connection.
+- A user's own checks for a repo keep their results under a name of the user's own, apart from the results
+  every task on that commit shares.
 - Each owner has their own list of what needs them, and their own Overview, report, narratives and
   Performance.
 - Each owner has their own daily spend limits for narratives, Overview answers and reports.

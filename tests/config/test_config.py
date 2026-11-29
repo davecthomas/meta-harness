@@ -548,3 +548,15 @@ def test_the_task_policys_remedy_tries_are_0_to_3_and_name_a_remedy(monkeypatch)
     assert "remedies.pray is no remedy" in unknown
     [many] = kinds.check_task_policy({**policy, "remedies": {"fix_again": 9}})
     assert "from 0 to 3" in many
+
+
+def test_only_a_sysadmin_reads_configuration_or_its_history(client):
+    """Configuration names every repo, the trackers' site and who saved each version: a user reads none of it."""
+    user, admin = {"X-MH-Role": "user"}, {"X-MH-Role": "admin"}
+    for path in ("/v1/config", "/v1/config/repos", "/v1/config/task_policy/versions"):
+        refused = client.get(path, headers=user)
+        assert refused.status_code == 403, path
+        assert "only an admin may do this" in refused.json()["detail"]
+        assert client.get(path, headers=admin).status_code == 200, path
+        # A service or an operator key acting for itself names no role, and reads as before.
+        assert client.get(path).status_code == 200, path

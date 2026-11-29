@@ -224,3 +224,32 @@ def test_a_users_goal_needs_their_own_github_connection_and_a_repo_their_account
     # An operator's key works from the registry, as before.
     body = {"statement": "Add exports.", "repos": [REPO], "label": _label(), "start": False}
     assert console.post("/v1/goals", json=body, headers=OPERATOR).status_code == 201
+
+
+def test_a_user_reads_a_repo_with_their_own_github_access_and_the_registry_alone_opens_none(console, monkeypatch):
+    """A registered repo's issues and labels were read for any user through the GitHub App, connected or not."""
+    from meta_harness import acting, github_user
+    from meta_harness.planner import reach
+
+    ana = _user("ana")
+    connected: set[str] = set()
+    monkeypatch.setattr(github_user, "settings", lambda: object())
+    monkeypatch.setattr(acting, "connected", lambda who: who in connected)
+
+    async def offered(who, transport=None):
+        return {"repos": [{"name": "ana/read-only", "access": "read"}]}
+
+    monkeypatch.setattr(reach, "offered", offered)
+
+    # In the registry, and not one her account reaches: with no connection, and with one.
+    assert console.get(f"/v1/labels?repo={REPO}", headers=_as(ana)).status_code == 404
+    connected.add(ana)
+    assert console.get(f"/v1/labels?repo={REPO}", headers=_as(ana)).status_code == 404
+    assert console.get(f"/v1/repos/{REPO}/checks", headers=_as(ana)).status_code == 404
+    # One she can read is hers to read.
+    assert console.get("/v1/labels?repo=ana/read-only", headers=_as(ana)).status_code != 404
+    # The repos the GitHub App is installed on are a sysadmin's to list.
+    listed = console.get("/v1/repos/available", headers={**_as(ana), "X-MH-Role": "user"})
+    assert listed.status_code == 403
+    # An operator's key reads the registry, as before.
+    assert console.get(f"/v1/labels?repo={REPO}", headers=OPERATOR).status_code != 404

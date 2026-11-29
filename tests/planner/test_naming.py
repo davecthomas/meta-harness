@@ -6,7 +6,14 @@ import json
 import httpx
 import pytest
 
+from meta_harness import owners
 from meta_harness.planner import naming
+
+
+@pytest.fixture(autouse=True)
+def no_owners(monkeypatch):
+    """These tests' goals are in no database: naming their tasks is the deployment's own work."""
+    monkeypatch.setattr(owners, "owner_of_goal", lambda goal_id: "")
 
 
 class Tasks:
@@ -111,3 +118,21 @@ def test_without_a_gateway_the_error_says_which_settings_to_set(monkeypatch):
     monkeypatch.setattr(naming.updates, "settings", lambda: {"model": "claude:test-model"})
     with pytest.raises(naming.NamingError, match="set GATEWAY_URL and GATEWAY_API_KEY"):
         asyncio.run(naming.write([_task("t-1")], []))
+
+
+def test_a_goals_owners_keys_pay_for_naming_its_tasks(monkeypatch):
+    from meta_harness import user_keys
+
+    monkeypatch.setattr(owners, "owner_of_goal", lambda goal_id: "ana@example.com" if goal_id == "g-1" else "")
+    paid: list[str | None] = []
+
+    async def namer(batch, taken):
+        paid.append(user_keys.payer())
+        return {t["id"]: f"name-{t['id']}" for t in batch}, "m", "0.01"
+
+    tasks = Tasks([{"id": "t-1", "goal_id": "g-1", "title": "A"}, {"id": "t-2", "goal_id": None, "title": "B"}])
+    asyncio.run(naming.name_unnamed(tasks, Events(), namer))
+
+    assert sorted(paid, key=str) == sorted([None, "ana@example.com"], key=str), (
+        "the owner for their goal, nobody for a task of no goal"
+    )

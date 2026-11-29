@@ -90,7 +90,10 @@ def router(
             actor=who,
         )
 
-    @api.get("/v1/config")
+    # Reading configuration is a sysadmin's, as changing it is: it names every repo, the trackers' site and
+    # projects, and who saved each version. A user reads what they need from /v1/me/defaults, /v1/trackers
+    # and /v1/limits.
+    @api.get("/v1/config", dependencies=[Depends(auth.admin_only)])
     def kinds(who: str = Depends(operator)) -> dict:
         with pool().connection() as conn:
             items = []
@@ -177,12 +180,12 @@ def router(
         except skills.SkillError as err:
             raise HTTPException(status_code=422, detail=str(err)) from err
 
-    @api.get("/v1/config/{kind}")
+    @api.get("/v1/config/{kind}", dependencies=[Depends(auth.admin_only)])
     def read(kind: str, who: str = Depends(operator)) -> dict:
         with pool().connection() as conn:
             return store.active(conn, kind_or_404(kind))
 
-    @api.get("/v1/config/{kind}/versions")
+    @api.get("/v1/config/{kind}/versions", dependencies=[Depends(auth.admin_only)])
     def history(kind: str, who: str = Depends(operator)) -> dict:
         with pool().connection() as conn:
             store.active(conn, kind_or_404(kind))

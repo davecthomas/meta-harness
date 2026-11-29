@@ -20,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import owners, retrying, user_keys
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import updates
 from meta_harness.tasks import store as task_store
@@ -133,8 +133,11 @@ async def name_unnamed(tasks: Any, events: Any, namer: Namer | None = None) -> i
     for goal_id, group in groups.items():
         batch = group[:BATCH]
         try:
-            names, model, cost = await (namer or write)(batch, found["taken"].get(goal_id, []))
-        except NamingError as err:
+            # The goal's owner's keys pay for naming its tasks. A task of no goal is the deployment's own.
+            owner = await asyncio.to_thread(owners.owner_of_goal, goal_id)
+            with user_keys.paying_for(owner or None):
+                names, model, cost = await (namer or write)(batch, found["taken"].get(goal_id, []))
+        except (NamingError, user_keys.NoKeys) as err:
             for task in batch:
                 _failed_at[task["id"]] = now
             log.error(

@@ -549,8 +549,11 @@ def create_app(
         it unswept, with nothing to say so."""
         for goal in goals:
             try:
-                # The goal's owner's keys pay for the model calls its work makes (user_keys.py).
-                with user_keys.paying_for(owners.owner_of(goal)):
+                # The goal's owner's keys pay for the model calls its work makes (user_keys.py), and its work on
+                # GitHub is done as the operator it acts as, for this goal's turn only. The identity a sweep set
+                # used to stay for whatever came next in the loop: the next goal's planning, or the daily read
+                # of security alerts, then read and wrote GitHub with another user's token.
+                with user_keys.paying_for(owners.owner_of(goal)), acting.as_operator(goal.get("acts_as")):
                     result = await one(goal)
             except asyncio.CancelledError:
                 raise
@@ -587,7 +590,9 @@ def create_app(
             if alerts_read_at is None or now - alerts_read_at >= security_alerts.EVERY_SECONDS:
                 alerts_read_at = now
                 try:
-                    await security_alerts.file_all(tracker, events)
+                    # The deployment's own work: the GitHub App, never a user's token.
+                    with acting.as_operator(""):
+                        await security_alerts.file_all(tracker, events)
                 except Exception as err:  # noqa: BLE001 - logged; the next day's read tries again
                     log.error("planner: the read of security alerts failed: %s: %s", type(err).__name__, err)
 
@@ -813,6 +818,24 @@ def create_app(
         404 otherwise. The rest of the request then reads GitHub as the caller when they have connected it."""
         connected = await asyncio.to_thread(acting.connected, who)
         acting.use(who if connected else "")
+        # A console user reads a repo with their own GitHub access, as their goals work with it. The registry
+        # alone opens none to them: it once did, and a user with no connection read every registered repo's
+        # issues and files through the GitHub App. An operator's key, and a deployment with no GitHub sign-in
+        # set up, read the registry as before.
+        own_access = owners.asking() is not None and github_user.settings() is not None
+        if own_access:
+            theirs = await pushable(who, write=False)
+            if not names:
+                return [r.name for r in repos.registry().values() if r.name.lower() in theirs]
+
+            def spelled(name: str) -> str:
+                listed = repos.get(name)
+                return (listed.name if listed else name).lower()
+
+            unknown = [n for n in names if spelled(n) not in theirs]
+            if unknown:
+                raise HTTPException(status_code=404, detail=unreached(unknown, who).replace("push to", "read", 1))
+            return [theirs[spelled(n)] for n in names]
         if not names:
             return [r.name for r in repos.registry().values()]
         theirs = await pushable(who, write=False) if any(repos.get(n) is None for n in names) else {}
@@ -1222,7 +1245,8 @@ def create_app(
     async def repo_checks(owner: str, name: str, who: str = Depends(operator)) -> dict:
         """The names of the checks on the newest commit of the repo's default branch: what a setting that names
         one of them (a repo's deploy check) is picked from. 502, saying why, when the code host cannot be read."""
-        repo = f"{owner}/{name}"
+        # Only a repo the caller may read: this once answered for any repo the GitHub App is installed on.
+        repo = (await readable([f"{owner}/{name}"], who))[0]
         try:
             found = await code_host.check_details(repo, "HEAD")
         except code_host.CodeHostError as err:
@@ -1231,7 +1255,7 @@ def create_app(
             ) from err
         return {"repo": repo, "checks": sorted({check["name"] for check in found}, key=str.lower)}
 
-    @app.get("/v1/repos/available")
+    @app.get("/v1/repos/available", dependencies=[Depends(auth.admin_only)])
     async def available_repos(who: str = Depends(operator)) -> dict:
         """The repos the deployment's GitHub Apps are installed on and the registry does not list yet, and where
         to install an app on more."""
