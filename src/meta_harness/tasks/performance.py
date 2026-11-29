@@ -25,7 +25,7 @@ events each time (tasks/reviewers.py reads them the same way).
 """
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from statistics import median
 from typing import Any
@@ -121,13 +121,15 @@ def summary(
     since: datetime,
     until: datetime,
     types: dict[str, str] | None = None,
+    tasks_found: dict[str, dict] | None = None,
 ) -> dict:
     """The Performance page's numbers for the tasks whose last run finished in [since, until). goals: each
-    task's goal, by task id (None for a task of no goal). types: each task's type, by task id."""
+    task's goal, by task id (None for a task of no goal). types: each task's type, by task id. tasks_found:
+    per_task(events) when the caller worked it out already, as `series` does once for every bucket."""
     types = types or {}
     ran = {
         task_id: task
-        for task_id, task in per_task(events).items()
+        for task_id, task in (tasks_found if tasks_found is not None else per_task(events)).items()
         if task["last"] is not None and since <= task["last"] < until and task["runs"] and types.get(task_id) != SMOKE
     }
     planning = sum((t["usd"] for task_id, t in ran.items() if types.get(task_id) == PLAN), Decimal(0))
@@ -168,3 +170,75 @@ def summary(
         "planning_usd": str(planning.quantize(CENT)),
         "hours": round(sum(t["hours"] for t in tasks.values()), 2),
     }
+
+
+# The numbers a big figure on the Performance page shows over time, and which part of each is its value on a
+# chart: the average for most, the rate for the share merged on the first try.
+CHARTED = (
+    "cost_per_task",
+    "cost_per_pull_request",
+    "cost_per_goal",
+    "dollar_hours_per_completed_task",
+    "tries_to_green",
+    "first_try_green",
+)
+BUCKETS = {"day": 1, "week": 7}
+
+
+def trend(values: list[float | None]) -> dict[str, float] | None:
+    """The straight line that fits the values best (least squares), by their place: its slope per bucket and
+    its value at the first bucket. None with fewer than two values to fit."""
+    points = [(i, v) for i, v in enumerate(values) if v is not None]
+    if len(points) < 2:
+        return None
+    n = len(points)
+    mean_x = sum(x for x, _ in points) / n
+    mean_y = sum(y for _, y in points) / n
+    spread = sum((x - mean_x) ** 2 for x, _ in points)
+    if spread == 0:
+        return None
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in points) / spread
+    return {"slope": round(slope, 6), "intercept": round(mean_y - slope * mean_x, 6)}
+
+
+def series(
+    events: list[dict],
+    goals: dict[str, str | None],
+    since: datetime,
+    until: datetime,
+    types: dict[str, str] | None = None,
+    bucket: str = "day",
+) -> dict:
+    """Each big Performance figure over [since, until), a day or a week at a time: for each bucket its average,
+    median and count (the share and its count for the first-try figure), with the figure over the whole range
+    and a trend line through the buckets' values. A bucket with no task has no value: it is a gap, not a zero.
+
+    Raises:
+        ValueError: bucket is not day or week.
+    """
+    if bucket not in BUCKETS:
+        raise ValueError(f"bucket {bucket!r} is not one of {', '.join(BUCKETS)}")
+    step = timedelta(days=BUCKETS[bucket])
+    found = per_task(events)
+    starts: list[datetime] = []
+    at = since
+    while at < until:
+        starts.append(at)
+        at += step
+    per_bucket = [summary(events, goals, start, min(start + step, until), types, found) for start in starts]
+    whole = summary(events, goals, since, until, types, found)
+    metrics: dict[str, dict] = {}
+    for name in CHARTED:
+        if name == "first_try_green":
+            values = [b[name]["rate"] for b in per_bucket]
+            metrics[name] = {"rate": values, "count": [b[name]["of"] for b in per_bucket], "overall": whole[name]}
+        else:
+            values = [b[name]["average"] for b in per_bucket]
+            metrics[name] = {
+                "average": values,
+                "median": [b[name]["median"] for b in per_bucket],
+                "count": [b[name]["count"] for b in per_bucket],
+                "overall": whole[name],
+            }
+        metrics[name]["trend"] = trend(values)
+    return {"bucket": bucket, "buckets": [start.date().isoformat() for start in starts], "metrics": metrics}
