@@ -33,7 +33,7 @@ Muxxy is invite-only: you can sign in only after an administrator invites you.
 
 ## What Muxxy keeps
 
-- **Your Google account's email address**, which Google sends when you sign in, and when you last signed in.
+- **Your Google account's email address and first name**, which Google sends when you sign in. Muxxy also keeps when you last signed in.
 - **What you write in Muxxy**: goals, plans, answers and settings. Muxxy also keeps the work it does for them, such as tasks, pull requests and their costs.
 - **Model provider keys you add.** Muxxy puts each key in a secret store. Its database keeps only the last four characters, so you can tell your keys apart.
 - **Your GitHub sign-in**, if you connect GitHub. Muxxy encrypts the token before storing it, and decrypts it only to make a call for you.
