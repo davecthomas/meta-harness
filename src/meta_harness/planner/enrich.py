@@ -221,7 +221,9 @@ async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tupl
     client = httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport, safe=retrying.always))
     async with client as http:
         try:
-            response = await http.post(f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}"})
+            response = await http.post(
+                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "write"}
+            )
         except httpx.HTTPError as err:
             raise EnrichError(f"the HTTP Gateway is unreachable: {err}. Try again") from err
     if response.status_code != 200:

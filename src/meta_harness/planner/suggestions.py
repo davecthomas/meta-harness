@@ -97,7 +97,7 @@ async def assess(
 
     # Writing an issue's parts is the "Write goals and issues" job; files name no model for it, so a
     # deployment that reads files uses the status update model.
-    model = next(iter(ai_models.call_models("write") or []), "") or updates.settings()["model"]
+    model = ai_models.first_model("write") or updates.settings()["model"]
     engine, _, name = model.partition(":")
     url = os.environ.get("GATEWAY_URL", "").rstrip("/")
     key = os.environ.get("GATEWAY_API_KEY", "")
@@ -125,7 +125,9 @@ async def assess(
     }
     async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
         try:
-            response = await http.post(f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}"})
+            response = await http.post(
+                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "write"}
+            )
         except httpx.HTTPError as err:
             raise SuggestionError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:

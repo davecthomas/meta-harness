@@ -46,6 +46,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from meta_harness.config import ai_models
 from meta_harness import db, outbound, owners, retrying
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import actions, drafting, planning, store, updates, voice
@@ -248,6 +249,8 @@ def settings() -> dict[str, Any]:
     if not config.get("model"):
         drafter = drafting.settings()
         config["model"] = f"{drafter['engine']}:{drafter['model']}"
+    # The first of the job's models the payer has a key for (config/ai_models.py).
+    config["model"] = ai_models.first_model("report", config["model"])
     return config
 
 
@@ -519,7 +522,9 @@ async def _structured(body: dict[str, Any], transport: httpx.AsyncBaseTransport 
         raise OverviewError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
         try:
-            response = await http.post(f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}"})
+            response = await http.post(
+                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "report"}
+            )
         except httpx.HTTPError as err:
             raise OverviewError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:

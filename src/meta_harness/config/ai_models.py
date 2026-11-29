@@ -38,8 +38,9 @@ class Job:
     fallback: bool = True
     # True when the job may have no model, which turns it off.
     optional: bool = False
-    # True when the job's service tries the next model after the first. A job whose service calls one model
-    # takes one, so the page never shows a model that would not be tried.
+    # True when the next model is tried after the first: by the run service for a review, and by the gateway
+    # for a job of single calls, from the payer's profile for the job (planner/user_keys_api.job_profile). A
+    # job with no second try takes one model, so the page never shows a model that would not be tried.
     many: bool = False
 
 
@@ -66,20 +67,30 @@ JOBS: tuple[Job, ...] = (
         "Size an issue",
         "Says whether an issue is small, medium or large. With none, issues are not sized",
         optional=True,
+        many=True,
     ),
     Job(
         "write",
         "Write goals and issues",
         "Drafts and titles a goal, improves its text, fills an issue's missing sections, splits an issue, and "
         "suggests fixes for a plan's gaps",
+        many=True,
     ),
     Job(
         "report",
         "Report on work",
         "Status updates, the Overview report, narratives, next steps, task names and a failure's cause",
+        many=True,
     ),
-    Job("clean_up", "Clean up text", "Rewrites model-written text before Muxxy posts it"),
-    Job("similar_goals", "Find similar goals", "Turns a goal's text into numbers to compare", fallback=False),
+    Job("clean_up", "Clean up text", "Rewrites model-written text before Muxxy posts it", many=True),
+    # optional: a document made before the file's model was read has none, and the service uses the file's.
+    Job(
+        "similar_goals",
+        "Find similar goals",
+        "Turns a goal's text into numbers to compare",
+        fallback=False,
+        optional=True,
+    ),
 )
 BY_KEY = {job.key: job for job in JOBS}
 JOB_KEYS = tuple(BY_KEY)
@@ -161,9 +172,17 @@ def derive(
             "write": _calls(filed("goal_drafting"), filed("goal_enrich"), filed("issue_fixing"), updates),
             "report": _calls(updates, planned("overview"), planned("narratives")),
             "clean_up": _calls(filed("writing_pass")),
-            "similar_goals": _calls(planned("similar_goals")),
+            # A planning configuration saved before this setting names none, and uses the deployment's file's.
+            "similar_goals": _calls(
+                planned("similar_goals"), ((planner.get("planning") or {}).get("similar_goals") or {}).get("model")
+            ),
         },
     }
+    # The file's second models for the jobs of single calls (`job_fallbacks`), after each job's first.
+    for key, more in (planner.get("job_fallbacks") or {}).items():
+        job = document["jobs"].get(key)
+        if job and job["models"] and BY_KEY[key].many:
+            job["models"] += [str(m) for m in more if str(m) not in job["models"]]
     return {"allowed": named(document), **document}
 
 
@@ -250,33 +269,31 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
 
 
 def overlay(kind: str, document: dict[str, Any], models: dict[str, Any]) -> dict[str, Any]:
-    """A kind's document with every model taken from the models document: what a service reads."""
+    """A kind's document with every model taken from the models document: what a service reads. A job with
+    no model leaves the kind's own setting as it is, so a service's default still applies."""
     jobs = models.get("jobs") or {}
+
+    def first(job: str) -> str:
+        return next(iter((jobs.get(job) or {}).get("models") or []), "")
+
     if kind == "tiers":
         return models.get("router") or document
     if kind == "task_policy":
-        return {
-            **document,
-            "review": {**(document.get("review") or {}), "reviewers": pairs(jobs.get("pr_review") or {})},
-        }
+        reviewers = pairs(jobs.get("pr_review") or {})
+        if not reviewers:
+            return document
+        return {**document, "review": {**(document.get("review") or {}), "reviewers": reviewers}}
     if kind == "planning":
-        planners = pairs(jobs.get("plan") or {})
-        report = next(iter((jobs.get("report") or {}).get("models") or []), "")
-        changed = {
-            **document,
-            "candidate": planners[0] if planners else document.get("candidate"),
-            "candidates": planners,
-            "adversarial_review": {
-                **(document.get("adversarial_review") or {}),
-                "reviewers": pairs(jobs.get("plan_review") or {}),
-            },
-            "similar_goals": {
-                **(document.get("similar_goals") or {}),
-                "model": next(iter((jobs.get("similar_goals") or {}).get("models") or []), ""),
-            },
-        }
-        for section in ("updates", "overview", "narratives"):
-            changed[section] = {**(document.get(section) or {}), "model": report}
+        changed = dict(document)
+        if planners := pairs(jobs.get("plan") or {}):
+            changed["candidate"], changed["candidates"] = planners[0], planners
+        if reviewers := pairs(jobs.get("plan_review") or {}):
+            changed["adversarial_review"] = {**(document.get("adversarial_review") or {}), "reviewers": reviewers}
+        if first("similar_goals"):
+            changed["similar_goals"] = {**(document.get("similar_goals") or {}), "model": first("similar_goals")}
+        if first("report"):
+            for section in ("updates", "overview", "narratives"):
+                changed[section] = {**(document.get(section) or {}), "model": first("report")}
         return changed
     return document
 
@@ -293,10 +310,30 @@ def call_models(job: str) -> list[str] | None:
     ]
 
 
-def with_model(job: str, settings: dict[str, Any]) -> dict[str, Any]:
-    """A single-call job's file settings with the job's first model as `engine` and `model`. A job with no
-    model gets the engine `none`, which is how its file turns it off."""
+def usable_models(job: str) -> list[str] | None:
+    """A job's models that the payer of a call made now can use, in order: those of a provider they have a
+    key for. Every model when the deployment's keys pay, and when they have a key for none of them: the
+    gateway then refuses the call and says which key is missing. None where services read files."""
+    from meta_harness import user_keys
+    from meta_harness.run_service import routing
+
     models = call_models(job)
+    mine = user_keys.payer_providers()
+    if models is None or mine is None:
+        return models
+    return [m for m in models if routing.provider_of(m.partition(":")[0]) in (None, *mine)] or models
+
+
+def first_model(job: str, otherwise: str = "") -> str:
+    """The model a call for a job asks for, <engine>:<model>: the first the payer can use. `otherwise` where
+    services read files, or the job has none."""
+    return next(iter(usable_models(job) or []), "") or otherwise
+
+
+def with_model(job: str, settings: dict[str, Any]) -> dict[str, Any]:
+    """A single-call job's file settings with the job's model as `engine` and `model`: the first the payer
+    can use. A job with no model gets the engine `none`, which is how its file turns it off."""
+    models = usable_models(job)
     if models is None:
         return settings
     engine, _, model = (models[0] if models else "none").partition(":")
@@ -321,4 +358,6 @@ def page() -> dict[str, Any]:
             for j in JOBS
         ],
         "known": sorted(known()),
+        # The embedding model in use when the document names none: the deployment's file's.
+        "embedding": str(((planner_file().get("planning") or {}).get("similar_goals") or {}).get("model") or ""),
     }

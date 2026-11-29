@@ -220,7 +220,9 @@ async def draft_fix(
     }
     async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
         try:
-            response = await http.post(f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}"})
+            response = await http.post(
+                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "write"}
+            )
         except httpx.HTTPError as err:
             raise FixError(f"the HTTP Gateway is unreachable: {err}. Try Fix with AI again") from err
     if response.status_code != 200:

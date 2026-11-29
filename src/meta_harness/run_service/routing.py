@@ -138,7 +138,14 @@ def router(models: dict[str, list[str]] | None = None) -> AiRouteClassifier:
 
 
 # The provider whose key a candidate's engine needs, by how the engine's name starts.
-ENGINE_PROVIDERS = (("claude", "anthropic"), ("anthropic", "anthropic"), ("openai", "openai"), ("gemini", "google"))
+ENGINE_PROVIDERS = (
+    ("claude", "anthropic"),
+    ("anthropic", "anthropic"),
+    ("openai", "openai"),
+    # The engine is named google-gemini: tested as "gemini" alone, a Google model passed as needing no key.
+    ("google", "google"),
+    ("gemini", "google"),
+)
 
 
 def provider_of(engine: str) -> str | None:

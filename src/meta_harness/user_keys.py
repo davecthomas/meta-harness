@@ -66,6 +66,15 @@ _resolve: Callable[[str], str | None] | None = None
 # The gateway's model calls that take a profile. Its other calls (embeddings) use the deployment's keys.
 PROFILE_PATHS = ("/v1/completions", "/v1/structured", "/v1/conversations/turn")
 PROFILE_HEADER = "X-Model-Profile"
+# A model call names its job here (config/ai_models.py's JOBS), so the payer's profile for that job is used:
+# the one holding the job's other models, which the gateway tries when the first cannot be used. The header
+# never leaves this process.
+JOB_HEADER = "X-MH-Job"
+# Set with _resolve by a service that can read the database: a payer's profile for one job, registered with
+# the gateway, or None when the job has no second model for them.
+_job_profile: Callable[[str, str], str | None] | None = None
+# Set the same way: the providers a payer has a key for, or None when the deployment's keys pay for them.
+_providers: Callable[[str], list[str] | None] | None = None
 
 
 @contextmanager
@@ -86,21 +95,46 @@ def payer() -> str | None:
 # A payer's profile as another service told this one, for a service that cannot work it out itself: the run
 # service asks the planner who pays for a task (GET /v1/payer) and keeps the answer here for its own calls.
 _told: dict[str, str | None] = {}
+_told_jobs: dict[tuple[str, str], str] = {}
 
 
-def told(email: str, profile_id: str | None) -> None:
+def told(email: str, profile_id: str | None, jobs: dict[str, str] | None = None) -> None:
     """Keeps a payer's profile as the planner answered it, and makes it how this service finds one when it
-    has no other way. None: the deployment's keys pay for them (an admin with no key of their own)."""
+    has no other way. None: the deployment's keys pay for them (an admin with no key of their own).
+    jobs: their profile for each job that has a second model, by job."""
     global _resolve
-    _told[email.strip().lower()] = profile_id or None
+    who = email.strip().lower()
+    _told[who] = profile_id or None
+    for job in [j for (w, j) in _told_jobs if w == who]:
+        del _told_jobs[(who, job)]
+    for job, found in (jobs or {}).items():
+        if found:
+            _told_jobs[(who, job)] = found
     if _resolve is None:
         _resolve = _told.get
 
 
-def install(resolve: Callable[[str], str | None] | None) -> None:
-    """Sets how a payer's profile is found. A service that can read the database installs it at startup."""
-    global _resolve
-    _resolve = resolve
+def install(
+    resolve: Callable[[str], str | None] | None,
+    job_profile: Callable[[str, str], str | None] | None = None,
+    providers: Callable[[str], list[str] | None] | None = None,
+) -> None:
+    """Sets how a payer's profile is found, their profile for one job, and the providers they have a key
+    for. A service that can read the database installs them at startup."""
+    global _resolve, _job_profile, _providers
+    _resolve, _job_profile, _providers = resolve, job_profile, providers
+
+
+def payer_providers() -> list[str] | None:
+    """The providers the payer of a call made now has a key for. None when the deployment's keys pay, when
+    nobody pays, and in a service that cannot tell: then no model is ruled out."""
+    who = payer()
+    if not who or _providers is None:
+        return None
+    try:
+        return _providers(who)
+    except NoKeys:
+        return None
 
 
 def stamp(request: httpx.Request) -> None:
@@ -113,6 +147,9 @@ def stamp(request: httpx.Request) -> None:
     Raises:
         NoKeys: The payer has set no key, and their work is not the deployment's to pay for.
     """
+    job = request.headers.get(JOB_HEADER)
+    if job is not None:
+        del request.headers[JOB_HEADER]
     if _resolve is None or PROFILE_HEADER in request.headers:
         return
     gateway, key = os.environ.get("GATEWAY_URL", "").rstrip("/"), os.environ.get("GATEWAY_API_KEY", "")
@@ -122,6 +159,8 @@ def stamp(request: httpx.Request) -> None:
         return
     who = payer()
     if who and (found := _resolve(who)):
+        if job:
+            found = (_job_profile(who, job) if _job_profile else _told_jobs.get((who, job))) or found
         request.headers[PROFILE_HEADER] = found
 
 
@@ -254,7 +293,19 @@ def remove(email: str, provider: str, transport: httpx.BaseTransport | None = No
             raise _refused("remove the key", gone)
 
 
-def profile(email: str, providers: list[str]) -> dict[str, Any]:
+def job_id(email: str, job: str) -> str:
+    """The id of a user's profile for one job."""
+    return f"{user_id(email)}.{job}"
+
+
+def profile(email: str, providers: list[str], fallbacks: list[str] | None = None) -> dict[str, Any]:
     """A user's model profile: a models document that names the id of each key they have set, and no key.
-    The gateway applies it to every call that names the profile."""
-    return {"providers": {p: {"credential_ref": credential_ref(email, p)} for p in sorted(providers)}}
+    The gateway applies it to every call that names the profile. fallbacks: a job's models in order, each
+    <engine>:<model>, which the gateway tries after the one a call asks for (ai-api-unified's
+    completions.fallbacks)."""
+    document: dict[str, Any] = {
+        "providers": {p: {"credential_ref": credential_ref(email, p)} for p in sorted(providers)}
+    }
+    if fallbacks:
+        document["completions"] = {"fallbacks": list(fallbacks)}
+    return document

@@ -12,10 +12,11 @@ from meta_harness import user_keys
 
 @pytest.fixture(autouse=True)
 def clean():
-    before = user_keys._resolve
+    before = user_keys._resolve, user_keys._job_profile, user_keys._providers
     yield
-    user_keys._resolve = before
+    user_keys._resolve, user_keys._job_profile, user_keys._providers = before
     user_keys._told.clear()
+    user_keys._told_jobs.clear()
 
 
 def _stamped(monkeypatch, payer: str | None) -> str | None:
@@ -44,3 +45,66 @@ def test_being_told_does_not_replace_a_services_own_way_of_finding_a_profile():
     user_keys.install(lambda email: "from-the-database")
     user_keys.told("ana@example.com", "u-ana")
     assert user_keys._resolve("ana@example.com") == "from-the-database"
+
+
+def _job_stamped(monkeypatch, payer: str | None, job: str) -> httpx.Request:
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gw")
+    request = httpx.Request(
+        "POST",
+        "http://gateway.test/v1/structured",
+        headers={"Authorization": "Bearer gw", user_keys.JOB_HEADER: job},
+    )
+    with user_keys.paying_for(payer):
+        user_keys.stamp(request)
+    return request
+
+
+def test_a_call_that_names_its_job_uses_the_payers_profile_for_that_job(monkeypatch):
+    user_keys.install(None)
+    user_keys.told("ana@example.com", "u-ana", {"clean_up": "u-ana.clean_up"})
+
+    cleaned = _job_stamped(monkeypatch, "ana@example.com", "clean_up")
+    assert cleaned.headers[user_keys.PROFILE_HEADER] == "u-ana.clean_up"
+    assert user_keys.JOB_HEADER not in cleaned.headers, "the job's name never leaves this process"
+    # A job with no second model for them runs on their own profile, with their keys.
+    assert _job_stamped(monkeypatch, "ana@example.com", "report").headers[user_keys.PROFILE_HEADER] == "u-ana"
+    # Told again with no job profiles, the old one is forgotten.
+    user_keys.told("ana@example.com", "u-ana")
+    assert _job_stamped(monkeypatch, "ana@example.com", "clean_up").headers[user_keys.PROFILE_HEADER] == "u-ana"
+
+
+def test_the_job_is_taken_off_a_call_nobody_pays_for(monkeypatch):
+    user_keys.install(None)
+    request = _job_stamped(monkeypatch, None, "report")
+    assert user_keys.JOB_HEADER not in request.headers and user_keys.PROFILE_HEADER not in request.headers
+
+
+def test_a_service_that_reads_the_database_asks_it_for_the_job_profile(monkeypatch):
+    asked = []
+    user_keys.install(lambda email: "u-ana", lambda email, job: asked.append((email, job)) or "u-ana.report")
+    assert _job_stamped(monkeypatch, "ana@example.com", "report").headers[user_keys.PROFILE_HEADER] == "u-ana.report"
+    assert asked == [("ana@example.com", "report")]
+    # The deployment's keys pay for someone with no profile: no job profile is asked for.
+    user_keys.install(lambda email: None, lambda email, job: asked.append("never") or "x")
+    assert user_keys.PROFILE_HEADER not in _job_stamped(monkeypatch, "root@example.com", "report").headers
+    assert "never" not in asked
+
+
+def test_every_single_model_call_names_its_job():
+    """A call to the gateway's /v1/structured without its job would run with no second model."""
+    import re
+    from pathlib import Path
+
+    from meta_harness.config import ai_models
+
+    source = Path(user_keys.__file__).parent
+    missing = []
+    for path in source.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        for found in re.finditer(r"\.post\(\s*f\"\{url\}/v1/structured\"", text):
+            call = text[found.start() : found.start() + 400]
+            named = re.search(r'"X-MH-Job": "([a-z_]+)"', call)
+            if not named or named.group(1) not in ai_models.JOB_KEYS:
+                missing.append(str(path.relative_to(source)))
+    assert missing == []

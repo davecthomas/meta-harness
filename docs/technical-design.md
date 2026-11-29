@@ -5110,10 +5110,24 @@ cannot change stay read-only.
   the tool the job needs. Every model field offers the allowed models only.
   A save is refused when a job names a model outside the allowed list, when
   the library does not know an allowed model, or when a job that needs a
-  model has none. The reviews take several models. Each other job takes one:
-  its service calls the first and has no second to try. Find similar goals
-  takes one for good, since two embedding models' numbers cannot be compared.
-  Size an issue may have none, which turns sizing off.
+  model has none. Plan a goal takes one model: its run has no second to try.
+  Find similar goals takes one for good, since two embedding models' numbers
+  cannot be compared. Size an issue may have none, which turns sizing off.
+
+  A job of single calls (size, write, report, clean up) tries its next model
+  through the gateway. Each call names its job in an `X-MH-Job` header, which
+  `user_keys.stamp` reads and removes. For a payer with their own keys, the
+  planner registers a profile for that user and job at the gateway
+  (`user_keys_api.job_profile`), named `<user id>.<job>`. It holds the user's
+  key references and the job's models as ai-api-unified's
+  `completions.fallbacks`, and the call names that profile. The gateway moves
+  to the next model on an outage, a rate limit, used-up quota or a rejected
+  key. A profile is sent again only when the job's models or the user's keys
+  change. A model on a provider the user gave no key for is left out of the
+  list, and the call asks for the first model they can use
+  (`ai_models.usable_models`). The run service's writing pass gets its
+  profile from `GET /v1/payer` (`job_profiles`). A call the deployment's keys
+  pay for names no profile and runs on the job's first model.
 
   Where services read configuration from the database, they read every model
   from this document. `store.current_document` puts its models into the

@@ -107,3 +107,33 @@ def test_the_page_lists_each_job_once_and_every_model_the_library_knows():
     assert {"claude:claude-opus-5-5", "openai-decisions", "jev:jev-latest", "openai:text-embedding-3-small"} <= set(
         body["known"]
     )
+
+
+def test_a_job_with_no_model_leaves_the_services_own_setting_alone():
+    planning = {
+        "candidate": "harness:pi-plan/claude:x",
+        "similar_goals": {"cutoff": 0.5},
+        "updates": {"model": "claude:y"},
+    }
+    models = {"jobs": {"similar_goals": {"models": []}, "report": {"models": []}, "plan": {"models": []}}}
+
+    now = ai_models.overlay("planning", planning, models)
+
+    assert now == planning, "an empty job never blanks a model a service would otherwise use"
+    assert ai_models.overlay("task_policy", POLICY, {"jobs": {}}) == POLICY
+
+
+def test_the_embedding_model_comes_from_the_file_when_the_saved_planning_names_none():
+    planning = {**PLANNING, "similar_goals": {"enabled": True}}
+    planner = {**PLANNER, "planning": {"similar_goals": {"model": "openai:text-embedding-3-small"}}}
+    assert ai_models.derive(TIERS, planning, POLICY, planner)["jobs"]["similar_goals"] == {
+        "models": ["openai:text-embedding-3-small"]
+    }
+
+
+def test_the_files_second_models_follow_each_single_call_jobs_first():
+    planner = {**PLANNER, "job_fallbacks": {"report": ["openai-responses:gpt-6-luna"], "plan": ["claude:never"]}}
+    document = ai_models.derive(TIERS, PLANNING, POLICY, planner)
+    assert document["jobs"]["report"]["models"] == ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
+    assert "openai-responses:gpt-6-luna" in document["allowed"]
+    assert document["jobs"]["plan"]["models"] == ["claude:claude-opus-5-5"], "a job with no second try takes none"

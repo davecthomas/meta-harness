@@ -30,6 +30,7 @@ import httpx
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from meta_harness.config import ai_models
 from meta_harness import db, outbound, retrying
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import assignees, drafting, planning, plans, splits, store, voice
@@ -170,6 +171,8 @@ def settings() -> dict[str, Any]:
     if not config.get("model"):
         drafter = drafting.settings()
         config["model"] = f"{drafter['engine']}:{drafter['model']}"
+    # The first of the job's models the payer has a key for (config/ai_models.py).
+    config["model"] = ai_models.first_model("report", config["model"])
     return config
 
 
@@ -385,7 +388,9 @@ async def write_update(
     }
     async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
         try:
-            response = await http.post(f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}"})
+            response = await http.post(
+                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "report"}
+            )
         except httpx.HTTPError as err:
             raise UpdateError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:

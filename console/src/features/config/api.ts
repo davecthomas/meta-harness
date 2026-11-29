@@ -63,6 +63,8 @@ export interface AiModelJob {
 export interface AiModelsPage {
   jobs: AiModelJob[];
   known: string[];
+  // The embedding model in use when the document names none.
+  embedding: string;
 }
 
 // The config feature's calls; src/api.ts spreads them into `api`.
@@ -80,8 +82,6 @@ export const configApi = {
   configImagePrograms: (image?: string) =>
     call<{ image: string; programs: string[] }>(`/v1/config/images/programs${query({ image })}`),
   aiModels: () => call<AiModelsPage>("/v1/config/ai-models"),
-  embeddingModelNames: () =>
-    call<{ models: { name: string }[] }>("/v1/config/embedding-models").then((r) => r.models.map((m) => m.name)),
   configClassifiers: () => call<{ engines?: ClassifierEngine[] }>("/v1/config/classifiers").then((r) => r?.engines ?? []),
   // Read a skill from a git repository or from its files, to look at before it is staged. Saves nothing.
   readSkill: (from: { url?: string; ref?: string; path?: string; files?: Record<string, string> }) =>
