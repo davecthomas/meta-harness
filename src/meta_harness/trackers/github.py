@@ -364,7 +364,7 @@ class GitHubTracker:
 SPEC = Supported(
     SCHEME,
     "GitHub Issues",
-    "Each repo's issues are its own GitHub issues, read and written through the repo owner's GitHub App.",
+    "Issues are each repo's GitHub issues. Muxxy reads and writes them through the repo owner's GitHub App.",
     build=GitHubTracker,
     goal_settings=[assignee_setting("the people who can be assigned issues in all the goal's repos, by login")],
     check_goal=check_goal,

@@ -261,7 +261,8 @@ def register_routes(
             # The key is stored. The gateway reads it at the next call, which registers the profile again.
             log.error("planner: %s's model profile could not be registered after a key change: %s", who, err)
             raise HTTPException(
-                status_code=502, detail=f"the key is saved, and the HTTP Gateway could not check it yet: {err}"
+                status_code=502,
+                detail=f"the key is saved, and Muxxy could not check it yet: {err}. Muxxy checks it again at the next model call",
             ) from err
         return shown(who)
 

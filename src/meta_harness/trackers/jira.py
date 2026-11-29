@@ -862,7 +862,7 @@ def check_goal(settings: dict[str, Any], site: dict[str, Any] | None = None) -> 
 SPEC = Supported(
     SCHEME,
     "Jira",
-    "Issues live in the projects of one Jira Cloud site. Each goal says which of the listed projects its issues are in.",
+    "Issues are kept in the projects of one Jira Cloud site. For each goal, you pick the project that holds its issues.",
     settings=[
         Setting("site", "Site", required=True, help="The Jira site's address, such as https://example.atlassian.net"),
         Setting(
@@ -871,20 +871,20 @@ SPEC = Supported(
             kind="entries",
             entry="project",
             required=True,
-            help="The Jira projects Muxxy works in. A goal names one of them. A workflow belongs to a "
-            "project, so each has its own issue type and status names.",
+            help="The Jira projects Muxxy works in. You pick one for each goal. Each project has its own issue type "
+            "and status names, because a Jira workflow belongs to a project.",
             settings=[
                 Setting(
                     "issue_type",
                     "Issue type",
                     kind="choice",
-                    help="The type of an issue the planner creates in the project. Task when empty.",
+                    help="The issue type Muxxy gives the issues it creates in this project. Leave it empty to use Task.",
                 ),
                 Setting(
                     "statuses",
                     "Status names",
                     kind="statuses",
-                    help="The project's own name for a status, where its workflow does not use the usual ones.",
+                    help="This project's name for each status, where its workflow uses different names.",
                 ),
             ],
         ),
@@ -894,7 +894,7 @@ SPEC = Supported(
             kind="entry_of",
             of="projects",
             required=True,
-            help="The project a new goal starts with. A goal may name another of the projects listed.",
+            help="The project a new goal starts with. You can pick another listed project for a goal.",
         ),
     ],
     credentials=["MH_JIRA_EMAIL", "MH_JIRA_TOKEN"],
@@ -907,7 +907,7 @@ SPEC = Supported(
             "Jira project",
             kind="choice",
             required=True,
-            help="The project the goal's issues are in. One site has many projects; each goal names one.",
+            help="The Jira project that holds this goal's issues.",
         ),
         Setting(
             "assigned",
@@ -923,8 +923,8 @@ SPEC = Supported(
             PARENT,
             "Parent",
             kind="choice",
-            help="The epic, or other issue that holds others, that the goal's plan's issues are created under. "
-            "One of the project's open epics. Empty: they are created with no parent.",
+            help="The epic that Muxxy creates this goal's new issues under. Pick one of the project's open epics, or "
+            "leave it empty to create them with no parent.",
         ),
     ],
     check_goal=check_goal,

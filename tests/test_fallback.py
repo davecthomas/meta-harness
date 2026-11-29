@@ -50,4 +50,7 @@ def test_each_services_newest_report_decides_what_needs_the_operator():
     assert [(n["action"], n["asks"], n["title"]) for n in found] == [
         ("fix_setting", "Fix a setting", "MH_ADMISSION_SECONDS")
     ]
-    assert found[0]["what"] == "The scheduler runs on 3.0 for MH_ADMISSION_SECONDS, since it is set to 'x'. Set it."
+    assert (
+        found[0]["what"]
+        == "MH_ADMISSION_SECONDS is set to 'x', which the scheduler cannot use, so it uses the default, 3.0. Set it."
+    )

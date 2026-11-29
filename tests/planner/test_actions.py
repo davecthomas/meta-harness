@@ -116,7 +116,7 @@ def test_each_action_says_what_its_button_is_for_from_the_records():
     assert said == [
         "CSV export: its pull request passed checks and review.",
         "Import failed: ran out of turns.",
-        "Search is held as too large for one pull request.",
+        "Search has not started: Muxxy judged it too large for one pull request.",
     ]
     spent = actions.for_goal({"id": "g-1", "status": "budget_exhausted", "max_usd": "40.00"}, [], [])
     assert spent[0]["what"] == "The goal has spent its budget of $40.00, so its work has stopped."

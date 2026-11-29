@@ -519,7 +519,7 @@ def test_a_goal_with_no_tracker_plans_from_its_description_and_takes_no_outside_
         "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "tracker": "mh", "label": "bug"}, headers=OPERATOR
     )
     assert refused.status_code == 422
-    assert "a goal that uses no issue tracker has no issues to take in" in refused.json()["detail"]
+    assert "a goal with no issue tracker has no issues to start from" in refused.json()["detail"]
     assert "plan it from the description" in refused.json()["detail"]
 
     theirs = github.add(REPO, 1_000_000 + uuid.uuid4().int % 10**12)
@@ -1212,7 +1212,7 @@ def test_a_yolo_goals_plan_is_approved_by_the_planner_as_its_owner_with_nobody_a
     app = client.app
     seen = app.state.plan_shown(fresh)
     assert seen["decision"]["buttons"][0]["action"] == "approve_plan"
-    assert seen["decision"]["says"].endswith("YOLO takes the first step here itself, in a moment.")
+    assert seen["decision"]["says"].endswith("YOLO will press the first button itself in a moment.")
 
     taken = client.portal.call(yolo.step, fresh, seen["plan"], seen["decision"], app.state.press_plan, events)
 

@@ -280,9 +280,15 @@ def register(
         with db.connect(autocommit=True) as conn:
             link = store.link(conn, ref)
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
-            raise HTTPException(status_code=404, detail=f"the goal does not hold {ref}")
+            raise HTTPException(
+                status_code=404,
+                detail=f"{ref} is not one of this goal's issues. Reload the page to see the issues it has",
+            )
         if link["state"] != "open":
-            raise HTTPException(status_code=409, detail=f"{ref} is {link['state']}: only an open issue is changed")
+            raise HTTPException(
+                status_code=409,
+                detail=f"{ref} is {link['state']}, and only an open issue can be changed. Reopen it in its tracker first",
+            )
         return goal, link
 
     async def running(link: dict) -> str | None:
@@ -296,7 +302,7 @@ def register(
         except TaskApiError as err:
             if err.status == 404:
                 return None
-            raise HTTPException(status_code=502, detail=f"could not read task {task_id}: {err}") from err
+            raise HTTPException(status_code=502, detail=f"could not read task {task_id}: {err}. Try again") from err
         if task.get("status") in TASK_ENDED:
             return None
         return (
@@ -311,7 +317,10 @@ def register(
         except (TrackerError, ValueError) as err:
             raise HTTPException(status_code=502, detail=f"could not read {ref}: {err}. Try again") from err
         if issue.state != "open":
-            raise HTTPException(status_code=409, detail=f"{ref} is closed: only an open issue is changed")
+            raise HTTPException(
+                status_code=409,
+                detail=f"{ref} is closed, and only an open issue can be changed. Reopen it in its tracker first",
+            )
         return issue
 
     @app.post("/v1/goals/{goal_id}/issues/fix-draft")
@@ -321,7 +330,10 @@ def register(
         goal, link = await asyncio.to_thread(held_link, goal_id, body.ref)
         parts = marked_parts(link.get("sizing"))
         if not parts:
-            raise HTTPException(status_code=409, detail=f"{body.ref}'s sizing marks nothing missing or doubted")
+            raise HTTPException(
+                status_code=409,
+                detail=f"Muxxy found nothing missing or unclear in {body.ref}, so there is nothing to fix. Reload the page",
+            )
         kept = await asyncio.to_thread(issue_fix.kept, goal_id, body.ref)
         if why := await running(link):
             later = "Its kept draft is offered once the task ends" if kept else "Fix with AI once the task ends"
@@ -387,8 +399,7 @@ def register(
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    f"{why}. The draft is kept: Fix with AI offers it again once the task ends, and it can be "
-                    "accepted once the task ends"
+                    f"{why}. The draft is kept: once the task ends, Fix with AI offers it again and you can accept it"
                 ),
             )
         issue = await open_issue(goal, body.ref)

@@ -34,8 +34,8 @@ TAKEN = ("approve_plan", "accept_fix", "fix_findings", "replan", "review_plan")
 MAX_TRIES = 2
 BOUNDED = ("fix_findings", "replan", "review_plan")
 STOPS = {
-    "raise_budget": "YOLO stopped at the budget: a spend limit is yours to raise.",
-    "fix_findings": f"YOLO stopped: the planner tried {MAX_TRIES} times and serious problems are still open.",
+    "raise_budget": "YOLO stopped at the budget: only you can raise it.",
+    "fix_findings": f"YOLO stopped: the planner tried {MAX_TRIES} times to fix the plan, and serious problems are still open.",
     "replan": f"YOLO stopped: after {MAX_TRIES} planning runs this plan still cannot be approved.",
     "review_plan": "YOLO stopped: the plan's review did not finish.",
 }
@@ -66,7 +66,7 @@ def stopped(goal: dict, decision: dict) -> str:
         return ""
     first = decision["buttons"][0]["action"]
     if first not in TAKEN:
-        return STOPS.get(first, "YOLO stopped: this step is yours.")
+        return STOPS.get(first, "YOLO stopped: this step needs you.")
     if first in BOUNDED and tries(goal["id"], first) >= MAX_TRIES:
         return STOPS[first]
     return ""

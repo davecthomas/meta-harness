@@ -86,7 +86,7 @@ async def test_it_stops_at_a_budget_and_says_so():
 
     assert await yolo.step(goal, {"version": 1}, decision, press, Events()) == ""
     assert press.calls == [], "a spend limit is a hard cap: raising one is the owner's"
-    assert yolo.stopped(goal, decision) == "YOLO stopped at the budget: a spend limit is yours to raise."
+    assert yolo.stopped(goal, decision) == "YOLO stopped at the budget: only you can raise it."
 
 
 @db_test

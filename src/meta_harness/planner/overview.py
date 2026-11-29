@@ -1005,7 +1005,9 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
         try:
             shown = await overview.report(looked)
         except OverviewError as err:
-            raise HTTPException(status_code=502, detail=f"the Overview report could not be read: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"the Overview report could not be read: {err}. Reload the page to try again"
+            ) from err
         # What each goal in the report needs now, for the buttons on its rows.
         return {**shown, "actions": await asyncio.to_thread(overview.actions, shown.get("report"))}
 
@@ -1016,7 +1018,7 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
         when the limit resets, and calls no model."""
         question = body.question.strip()
         if not question:
-            raise HTTPException(status_code=422, detail="question must say something")
+            raise HTTPException(status_code=422, detail="the question is empty. Type a question, then ask")
         try:
             looked = _when(body.since) if body.since else None
         except ValueError as err:
@@ -1028,4 +1030,6 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
                 status_code=429, detail=str(err), headers={"Retry-After": str(err.retry_after())}
             ) from err
         except OverviewError as err:
-            raise HTTPException(status_code=502, detail=f"the question could not be answered: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"the question could not be answered: {err}. Ask it again"
+            ) from err

@@ -81,7 +81,7 @@ ASKED_FIRST = {
     "retry": ("retry it", "retry"),
     "retry_stronger": ("retry it with a stronger model", "retry_stronger"),
     "fix_again": ("give its review one more set of fix rounds on a stronger model", "retry_stronger"),
-    "start_over": ("close its pull request and start it over on the current base", "start_over"),
+    "start_over": ("close its pull request and start it over from the current main branch", "start_over"),
 }
 
 
@@ -216,7 +216,7 @@ def _decide(facts: Facts) -> Decision:
                 "operator",
                 "canceled_with_pull_request",
                 "the task was canceled and its pull request is still open",
-                ask="Merge or close the pull request on the code host: no task will.",
+                ask="Merge or close the pull request on the code host. Muxxy does neither for a canceled task.",
             )
         return Decision("planner", "canceled", "the task was canceled: nothing is left to do for it")
     raise ValueError(f"no rule for a {status} task")
@@ -231,24 +231,24 @@ def _failed(facts: Facts) -> Decision:
             return Decision(
                 "operator",
                 "failed_long_ago",
-                "the task failed on the system's side, not its own, too long ago for the Task Manager to retry it by itself",
-                ask="Retry it if the work is still wanted: it should run now. Otherwise close its issue.",
+                "the task failed because of a problem outside it, too long ago for the Task Manager to retry it without asking",
+                ask="Retry it if you still want the work: it should run now. Otherwise close its issue.",
             )
         if not facts.drives_left:
             return Decision(
                 "operator",
                 "failed_retries_used",
-                "the task failed on the system's side again after the Task Manager retried it as often as it may",
-                ask="Something keeps failing under it: read its last runs and the logs it links, then retry it.",
+                "the task failed again because of a problem outside it, after the Task Manager retried it as often as it may",
+                ask="Something outside the task keeps failing. Read its last runs and the logs they link, then retry it.",
             )
         if not facts.retry_due:
             return Decision(
                 "supervisor",
                 "retry_waiting",
-                "the task failed on the system's side, not its own; the Task Manager retries it after a wait",
+                "the task failed because of a problem outside it, and the Task Manager retries it after a wait",
                 action="wait",
             )
-        return Decision("supervisor", "retry_due", "the task failed on the system's side, not its own", action="retry")
+        return Decision("supervisor", "retry_due", "the task failed because of a problem outside it", action="retry")
     if facts.failure == "permanent" and facts.goal in SWEPT and facts.split_left and not facts.stronger_left:
         return Decision(
             "planner",
@@ -260,7 +260,7 @@ def _failed(facts: Facts) -> Decision:
         return Decision(
             "supervisor",
             "failed_try_stronger",
-            "the task failed on its own account, and a stronger model has not tried it yet",
+            "the task failed on its own work, and a stronger model has not tried it yet",
             action="retry_stronger",
         )
     return Decision(
@@ -268,8 +268,8 @@ def _failed(facts: Facts) -> Decision:
         "failed",
         "the task failed, and another try would fail the same way"
         if facts.failure == "permanent"
-        else f"the task failed on the system's side, and its goal is {facts.goal}, so a retry would not start",
-        ask="Retry it, or cancel it if the work is no longer wanted."
+        else f"the task failed because of a problem outside it, and its goal is {facts.goal}, so a retry would not start",
+        ask="Retry it, or cancel it if you no longer want the work."
         if facts.failure == "permanent"
         else "Resume the goal, then retry the task.",
     )
@@ -279,15 +279,15 @@ def _running(facts: Facts) -> Decision:
     gone = facts.workflow in ("ended", "none")
     if gone:
         why = (
-            "its RunTask workflow ended without ending the task"
+            "its run ended without recording how the task ended"
             if facts.workflow == "ended"
-            else "it has no RunTask workflow"
+            else "the task is marked running and nothing is running it"
         )
         return Decision("supervisor", "no_workflow", why, action="recover")
     if facts.workflow == "unknown":
-        return Decision("workflow", "workflow_unknown", "Temporal could not be asked whether its workflow is running")
+        return Decision("workflow", "workflow_unknown", "Muxxy could not check whether the task is still running")
     if facts.cancel_requested:
-        return Decision("workflow", "stopping", "it was asked to cancel, and its workflow is stopping its run")
+        return Decision("workflow", "stopping", "it was asked to cancel, and its run is stopping")
     if facts.goal == "canceled":
         # A canceled goal's work stops, whatever its task was doing: mid-run, or waiting on a budget nobody
         # will raise now. Its pull request, if it has one, stays open on the code host.
@@ -298,7 +298,8 @@ def _running(facts: Facts) -> Decision:
         return Decision(
             "supervisor",
             "budget_hold_raise",
-            "the task reached its own spend limit, and a raise within twice that limit and its goal's budget covers its next run",
+            "the task reached its spend limit. The Task Manager can raise it enough for the next run, to at most twice "
+            "the limit and within its goal's budget",
             action="raise_limit",
         )
     if facts.waiting_on == "budget" and facts.over_ceiling and facts.goal in SWEPT and facts.autonomy != "ask":
@@ -307,39 +308,40 @@ def _running(facts: Facts) -> Decision:
         return Decision(
             "supervisor",
             "budget_hold_ceiling",
-            "its next run needs more than one task may spend, so no raise can lift its hold",
+            "its next run needs more than any one task may spend, so raising its limit cannot help",
             action="end_hold",
         )
     if facts.waiting_on == "budget" and facts.over_ceiling:
         return Decision(
             "operator",
             "budget_hold_ceiling",
-            "its workflow is held: its next run needs more than one task may spend, so its limit cannot be raised",
-            ask="End the task: it ends with its pull request open, to retry or start over. Or raise the task "
-            "policy's most for one task first.",
+            "the task is paused at its spend limit. Its next run needs more than any one task may spend, so its limit "
+            "cannot be raised",
+            ask="End the task: its pull request stays open, and you can retry the task or start it over. Or first "
+            "raise the most one task may spend, in the task policy.",
         )
     if facts.waiting_on == "budget":
         return Decision(
             "operator",
             "budget_hold",
-            "its workflow is held: the task reached its spend limit, or its goal's budget",
+            "the task is paused: it reached its spend limit, or its goal reached its budget",
             ask="Raise its spend limit or its goal's budget to carry on, or end the task.",
         )
     if facts.waiting_on == "review":
         return Decision(
             "operator",
             "review_hold",
-            "its review asks for changes, and the fix run waits for the review hold to pass",
+            "its review asks for changes, and the fix run waits so you can read the findings first",
             ask="Dismiss findings that are wrong, or let the fix run start now.",
         )
     if facts.waiting_on == "operator_review":
         return Decision(
             "operator",
             "operator_review",
-            "an operator took over this round's review, and its workflow waits for their verdict",
-            ask="Submit the review's verdict, or release the review back to the agent.",
+            "a person took over this review round, and the task waits for their verdict",
+            ask="Submit the review's verdict, or give the review back to the agent.",
         )
-    return Decision("workflow", "working", "its RunTask workflow is running")
+    return Decision("workflow", "working", "the task is running")
 
 
 def _queued(facts: Facts) -> Decision:
@@ -350,25 +352,23 @@ def _queued(facts: Facts) -> Decision:
         )
     if facts.admitted and facts.workflow in ("ended", "none"):
         why = (
-            "the scheduler started it, and its RunTask workflow ended before the task was marked running"
+            "the scheduler started it, and its run ended before the task was marked running"
             if facts.workflow == "ended"
-            else "the scheduler started it, and it has no RunTask workflow"
+            else "the scheduler started it, and nothing is running it"
         )
         return Decision("supervisor", "no_workflow", why, action="recover")
     if facts.admitted:
-        return Decision(
-            "workflow", "starting", "the scheduler started it, and its workflow is about to mark it running"
-        )
+        return Decision("workflow", "starting", "the scheduler started it, and it is about to run")
     if facts.goal in ("paused", "stalled", "planning"):
         return Decision(
             "operator",
             "goal_not_active",
-            f"its goal is {facts.goal}, so the scheduler holds it",
+            f"its goal is {facts.goal}, so it does not start",
             ask="Resume the goal to let it start, or cancel the goal to end its tasks."
             if facts.goal != "planning"
             else "Approve the goal's plan to let it start.",
         )
-    return Decision("scheduler", "queued", "it waits for the scheduler, which starts it or records why it holds it")
+    return Decision("scheduler", "queued", "it is queued: the scheduler starts it, or says why it waits")
 
 
 def _blocked(facts: Facts) -> Decision:
@@ -381,31 +381,31 @@ def _blocked(facts: Facts) -> Decision:
         return Decision(
             "operator",
             "blocked_on_stuck",
-            f"it waits on {facts.blocker or 'an issue'}, whose task is not moving and waits on an operator",
+            f"it waits on {facts.blocker or 'an issue'}, whose task has stopped and needs a person",
             ask="Open that issue's task and retry or fix it: this one is queued once that issue closes.",
         )
     if facts.goal in SWEPT and facts.dependency == "unheld":
         return Decision(
             "operator",
             "blocked_on_unheld",
-            f"it waits on {facts.blocker or 'an issue'}, which no goal holds, so nothing is working on it",
+            f"it waits on {facts.blocker or 'an issue'}, which is in no goal, so nothing is working on it",
             ask="Add that issue to a goal, or close it if it is done: this one is queued once it closes.",
         )
     if facts.goal in SWEPT:
         return Decision(
-            "planner", "blocked", "it waits on other issues, and its goal's sweep queues it once they close"
+            "planner", "blocked", "it waits on other issues, and the Goal Planner queues it once they close"
         )
     if facts.goal == "none":
         return Decision(
             "operator",
             "blocked_no_goal",
-            "it waits on other issues and has no goal, so no sweep will queue it",
+            "it waits on other issues and has no goal, so nothing will queue it when they close",
             ask="Cancel it, or make it again without the dependency once the other issues are done.",
         )
     return Decision(
         "operator",
         "goal_not_active",
-        f"it waits on other issues, and its goal is {facts.goal}, so no sweep will queue it",
+        f"it waits on other issues, and its goal is {facts.goal}, so nothing will queue it when they close",
         ask="Resume the goal, or cancel it to end its tasks."
         if facts.goal != "planning"
         else "Approve the goal's plan.",
@@ -424,19 +424,21 @@ def _parked(facts: Facts) -> Decision:
         # A swept goal's sweep records the end; for any other task nothing would, so the supervisor does.
         if facts.goal in SWEPT:
             return Decision(
-                "planner", "pull_request_ended", f"its pull request was {facts.pull}, and its goal's sweep ends it"
+                "planner",
+                "pull_request_ended",
+                f"its pull request was {facts.pull}, and the Goal Planner ends the task",
             )
         return Decision(
             "supervisor",
             "pull_request_ended",
-            f"its pull request was {facts.pull}, and no goal's sweep covers it",
+            f"its pull request was {facts.pull}, so the Task Manager ends the task",
             action="end_at_pull_request",
         )
     if facts.pull == "none":
         return Decision(
             "operator",
             "parked_no_pull_request",
-            "its workflow ended with work to merge, and it has no pull request on a code host",
+            "its run ended with changes to merge, and it has no pull request",
             ask="Mark it done or cancel it on its page.",
         )
     stopped = facts.status == "review_unresolved" and facts.failure == "transient" and not facts.failed_long_ago
@@ -446,21 +448,21 @@ def _parked(facts: Facts) -> Decision:
             return Decision(
                 "supervisor",
                 "review_stopped",
-                "its review loop was stopped by a failure on the system's side, not by its review",
+                "its review was stopped by a problem outside the task, not by its findings",
                 action="review",
             )
         if facts.drives_left:
             return Decision(
                 "supervisor",
                 "retry_waiting",
-                "its review loop was stopped by a failure on the system's side; the Task Manager sends it back after a wait",
+                "its review was stopped by a problem outside the task, and the Task Manager sends it back to review after a wait",
                 action="wait",
             )
     if facts.status == "review_unresolved" and facts.clean_review:
         # The review passed: what is left is the conflict, which a fresh set of fix rounds resolves first. A
         # goal that merges by itself has it merged once a review is clean again; any other gets it back ready.
         passed = (
-            "its review came back clean, and only a conflict with its base kept it from merging"
+            "its review passed, and only a conflict with the main branch kept it from merging"
             if facts.mergeable in ("conflict", "unknown")
             else "its last review passed the commit its pull request is at, and it has not merged"
         )
@@ -475,15 +477,15 @@ def _parked(facts: Facts) -> Decision:
             "operator",
             "review_clean_conflict",
             passed,
-            ask="Resolve the conflict and merge: a fix run resolves it, and it merges once a review is clean."
+            ask="Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes."
             if facts.mergeable in ("conflict", "unknown")
-            else "Merge it: its review is clean.",
+            else "Merge it: its review passed.",
         )
     if facts.status == "review_unresolved" and facts.goal in SWEPT and facts.fix_again_left and facts.drives_left:
         return Decision(
             "supervisor",
             "review_unresolved_fix_again",
-            "its review loop ended with findings its fixes did not settle, and a stronger model has not tried them",
+            "its review still has findings that the fixes did not resolve, and a stronger model has not tried them",
             action="fix_again",
         )
     if facts.status == "review_unresolved" and facts.mergeable == "conflict":
@@ -493,37 +495,35 @@ def _parked(facts: Facts) -> Decision:
             return Decision(
                 "supervisor",
                 "review_unresolved_conflict",
-                "its review loop ended without a clean review, and its pull request conflicts with its base",
+                "its review ended without passing, and its pull request conflicts with the main branch",
                 action="review",
             )
         if facts.goal in SWEPT and facts.start_over_left:
             return _start_over(
                 "review_unresolved_conflict",
-                "its pull request conflicts with its base, and the fix runs sent to resolve that did not",
+                "its pull request conflicts with the main branch, and the fix runs did not resolve the conflict",
             )
         return Decision(
             "operator",
             "review_unresolved_conflict",
-            "its review loop ended without a clean review, and its pull request conflicts with its base",
-            ask="Resolve the conflict and merge: a fix run resolves it, and it merges once a review is clean.",
+            "its review ended without passing, and its pull request conflicts with the main branch",
+            ask="Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes.",
         )
     if facts.status == "review_unresolved" and facts.goal in SWEPT and facts.start_over_left:
-        return _start_over(
-            "review_unresolved", "its review loop ended without a clean review, and its fix rounds are used up"
-        )
+        return _start_over("review_unresolved", "its review ended without passing, and its fix rounds are used up")
     if facts.status == "review_unresolved":
         return Decision(
             "operator",
             "review_unresolved",
-            "its review loop ended without a clean review, and its pull request is open",
+            "its review ended without passing, and its pull request is open",
             ask="Retry it, with a stronger model when one has not tried, or merge it as it is.",
         )
     if facts.held_for_operator:
         return Decision(
             "operator",
             "merge_held",
-            "its review is clean, and its pull request changes files that run with the control plane's own "
-            "authority once merged, which only a person merges",
+            "its review passed, and its pull request changes files that run with Muxxy's own access once merged. "
+            "Only a person merges a change like that",
             ask="Read the change on the pull request, then press Merge on the task's page.",
         )
     if facts.auto_merge and facts.goal in SWEPT:
@@ -531,9 +531,9 @@ def _parked(facts: Facts) -> Decision:
     return Decision(
         "operator",
         "ready",
-        "its review is clean and its pull request is open, and its goal does not merge by itself"
+        "its review passed and its pull request is open, and its goal does not merge pull requests itself"
         if facts.goal != "none"
-        else "its review is clean and its pull request is open, and it has no goal to merge it",
+        else "its review passed and its pull request is open, and it has no goal to merge it",
         ask="Merge the pull request, on the code host or with Merge on the task's page.",
     )
 
@@ -541,7 +541,9 @@ def _parked(facts: Facts) -> Decision:
 def _start_over(situation: str, why: str) -> Decision:
     """The last step the supervisor takes by itself for a task parked at a pull request that is going nowhere:
     start it over on the base as it is now, once (remedies/start_over.py)."""
-    return Decision("supervisor", situation, f"{why}, so it is started over on the current base", action="start_over")
+    return Decision(
+        "supervisor", situation, f"{why}, so it is started over from the current main branch", action="start_over"
+    )
 
 
 def _to_merge(facts: Facts) -> Decision:
@@ -560,7 +562,7 @@ def _to_merge(facts: Facts) -> Decision:
         )
     if how in ("checks_pending", "unknown"):
         waiting = (
-            "its pull request's checks have not all reported"
+            "some of its pull request's checks have not finished"
             if how == "checks_pending"
             else "the code host has not said whether its pull request can merge"
         )
@@ -569,11 +571,9 @@ def _to_merge(facts: Facts) -> Decision:
                 "operator",
                 "merge_wait_stale",
                 f"{waiting}, and that has not changed in a day",
-                ask="Open the pull request and see what holds its checks: rerun them, or merge it yourself.",
+                ask="Open the pull request and see what its checks are waiting for. Rerun them, or merge it yourself.",
             )
-        return Decision(
-            "supervisor", "merge_waiting", f"{waiting}; the Task Manager looks again each pass", action="wait"
-        )
+        return Decision("supervisor", "merge_waiting", f"{waiting}, so the merge waits", action="wait")
     if how == "clean":
         # Asking for a merge the code host would take spends nothing and is none of the task's tries: its tries
         # are for work that failed, and on a busy base they are soon used up by the base moving under it. So it
@@ -584,16 +584,16 @@ def _to_merge(facts: Facts) -> Decision:
             return Decision(
                 "operator",
                 "merge_refused",
-                f"the code host says it would take its merge{at}, and refused it when the Task Manager asked",
+                f"the code host says its pull request can merge{at}, and refused the merge when the Task Manager asked",
                 ask="Open the pull request to see what it still wants, then press Merge on the task's page.",
             )
-        return Decision("supervisor", "merge_due", f"the code host would take its merge now{at}", action="merge")
+        return Decision("supervisor", "merge_due", f"its pull request can merge now{at}", action="merge")
     what = {
-        "conflict": ("merge_conflict", "its pull request conflicts with its base", "merge"),
+        "conflict": ("merge_conflict", "its pull request conflicts with the main branch", "merge"),
         "checks_failed": ("merge_checks_failed", "its pull request's checks failed after its review", "review"),
     }[how]
     if not facts.drives_left and how == "conflict" and facts.start_over_left:
-        return _start_over("merge_conflict", f"{what[1]}, and the fix runs sent to resolve that did not")
+        return _start_over("merge_conflict", f"{what[1]}, and the fix runs did not resolve the conflict")
     if not facts.drives_left:
         return Decision(
             "operator",

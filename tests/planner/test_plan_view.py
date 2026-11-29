@@ -65,7 +65,7 @@ def test_a_plan_ready_to_approve_asks_one_thing_and_says_what_it_may_spend():
     ]
     # A budget is a hard cap, and the plan says when it asks for more.
     tight = actions.plan_decision({**GOAL, "max_usd": "30.00"}, _plan(), {**glance, "budget_usd": "30.00"})
-    assert tight["says"].endswith("All of them may need up to $40, and your $30 budget stops work before that.")
+    assert tight["says"].endswith("Running all of them may spend up to $40, more than your $30 budget.")
     assert [b["label"] for b in tight["buttons"]] == [
         "Approve and start",
         "Raise the budget",

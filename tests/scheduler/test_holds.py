@@ -45,7 +45,11 @@ async def test_each_held_task_has_a_kind_and_what_it_names(repo):  # noqa: F811
     assert found[second]["detail"] == {"goal_id": "g-one", "holders": [first]}
     assert found[area]["detail"] == {"holders": [first], "paths": ["src/api/tasks.py"], "held_paths": ["src/api"]}
     assert found[paused]["detail"] == {"goal_id": "g-paused", "status": "paused"}
-    assert found[stopped]["reason"] == "goal g-stopped is stopped by its budget" == result.held[stopped]
+    assert (
+        found[stopped]["reason"]
+        == "goal g-stopped has spent its budget. Raise the budget to carry on"
+        == result.held[stopped]
+    )
     assert _hold(first) is None, "a started task waits no longer"
 
 
@@ -58,7 +62,7 @@ async def test_a_task_past_the_systems_limit_names_the_tasks_holding_the_places(
 
     hold = _hold(second)
     assert hold["kind"] == "system_parallel" and hold["detail"] == {"holders": [first]}
-    assert hold["reason"] == "the system already runs 1 tasks, its limit"
+    assert hold["reason"] == "1 task is running, the most Muxxy runs at once. This one starts when one ends"
 
 
 async def test_a_hold_is_recorded_once_and_survives_a_restart(repo):  # noqa: F811

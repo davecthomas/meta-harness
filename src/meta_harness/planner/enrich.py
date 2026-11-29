@@ -376,7 +376,10 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         try:
             proposal = await propose(known_of(body, goal))
         except EnrichError as err:
-            raise HTTPException(status_code=502, detail=f"could not propose a statement: {err}") from err
+            raise HTTPException(
+                status_code=502,
+                detail=f"could not propose a statement: {err}. Try again, or write the statement yourself",
+            ) from err
         await asyncio.to_thread(record_costs, costs_of(proposal, goal, body.repos, who))
         return {
             "goal_id": body.goal_id,
@@ -396,7 +399,9 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
             raise HTTPException(status_code=409, detail=f"the goal is {goal['status']}: reopen it to change it")
         statement = body.statement.strip()
         if not statement:
-            raise HTTPException(status_code=422, detail="the statement is empty")
+            raise HTTPException(
+                status_code=422, detail="the statement is empty. Write the goal's statement, then accept"
+            )
         try:
             with db.connect(autocommit=True) as conn:
                 saved, changed = store.update(conn, goal_id, only_if=goal["status"], statement=statement)

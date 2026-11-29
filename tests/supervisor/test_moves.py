@@ -26,7 +26,9 @@ def test_a_conflicting_pull_request_is_offered_resolve_and_merge_first_and_never
 
     assert (decision.owner, decision.situation) == ("operator", "review_unresolved_conflict")
     assert decision.moves == ("resolve_and_merge", "start_over", "cancel")
-    assert "conflicts with its base" in decision.reason and decision.ask.startswith("Resolve the conflict and merge")
+    assert "conflicts with the main branch" in decision.reason and decision.ask.startswith(
+        "Resolve the conflict and merge"
+    )
     assert decision.saw == "4 of its 12 reviews passed, and the last left 2 findings open"
 
 
@@ -50,7 +52,7 @@ def test_a_review_that_passed_the_commit_the_pull_request_is_at_is_offered_its_m
 
     decision = decide(passed)
 
-    assert decision.moves == ("merge", "cancel") and decision.ask == "Merge it: its review is clean."
+    assert decision.moves == ("merge", "cancel") and decision.ask == "Merge it: its review passed."
     conflicting = decide(dataclasses.replace(passed, mergeable="conflict"))
     assert conflicting.moves == ("resolve_and_merge", "cancel")
 
@@ -110,7 +112,7 @@ def test_a_task_out_of_turns_on_the_strongest_model_is_the_planners_to_split_whi
     assert "Goal Planner splits its issue" in decision.reason and decision.moves == ()
     spent = decide(dataclasses.replace(too_large, split_left=False))
     assert (spent.owner, spent.moves) == ("operator", ("retry", "cancel"))
-    assert spent.ask == "Retry it, or cancel it if the work is no longer wanted."
+    assert spent.ask == "Retry it, or cancel it if you no longer want the work."
     # A stronger model not yet tried comes first: the split is for when the strongest has run out.
     assert decide(dataclasses.replace(too_large, stronger_left=True)).action == "retry_stronger"
 

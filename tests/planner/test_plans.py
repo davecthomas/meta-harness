@@ -196,7 +196,7 @@ def test_the_planning_candidates_profile_must_exist_and_be_able_to_record_a_plan
 
     assert kinds.check_planning(shipped, profiles) == []
     [gone] = kinds.check_planning({**shipped, "candidate": "harness:pi-gone/claude:m"}, profiles)
-    assert gone == "candidate names the harness profile pi-gone, which the profiles lack: pick one of pi-lean, pi-plan"
+    assert gone == "candidate names the profile pi-gone, which does not exist: pick one of pi-lean, pi-plan"
     [toolless] = kinds.check_planning({**shipped, "candidate": "harness:pi-lean/claude:m"}, profiles)
     assert "has no create_issue tool" in toolless and "Pick a planning profile" in toolless
 

@@ -202,13 +202,14 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
         if not rows:
             raise HTTPException(
                 status_code=409,
-                detail="this goal has no failing base waiting for a fix: it was started already, or the base "
-                "passes again. Reload the page",
+                detail="no fix is waiting to start for this goal: the fix task was started already, or the main branch "
+                "passes its checks again. Reload the page",
             )
         try:
             refs = [await start(goal, row, tracker, events, who) for row in rows]
         except (TrackerError, ValueError) as err:
             raise HTTPException(
-                status_code=502, detail=f"the task to fix the base could not be started: {err}. Press Fix it again"
+                status_code=502,
+                detail=f"the task to fix the main branch could not be started: {err}. Press Fix it again",
             ) from err
         return {"goal_id": goal_id, "started": refs}

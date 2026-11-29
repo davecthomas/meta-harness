@@ -125,7 +125,7 @@ def _for_yolo(goal: dict, decision: dict) -> dict:
     why = yolo.stopped(goal, decision)
     if why:
         return {**decision, "says": f"{why} {decision['says']}"}
-    return {**decision, "says": f"{decision['says']} YOLO takes the first step here itself, in a moment."}
+    return {**decision, "says": f"{decision['says']} YOLO will press the first button itself in a moment."}
 
 
 def register(
@@ -159,7 +159,11 @@ def register(
     def planning_goal(goal_id: str) -> dict:
         goal = load(goal_id)
         if goal["status"] != "planning":
-            raise HTTPException(status_code=409, detail=f"a {goal['status']} goal has no plan to change")
+            raise HTTPException(
+                status_code=409,
+                detail=f"the goal is {goal['status']}, and its plan can be changed only while the goal is planning. "
+                "Reload the page",
+            )
         return goal
 
     def stop_review(goal_id: str, who: str, reason: str) -> None:
@@ -272,9 +276,15 @@ def register(
             goal = await plan_again(goal_id, who)
         elif goal["status"] != "planning":
             why = "it was never planned" if goal["status"] in ("active", "stalled") else f"it is {goal['status']}"
-            raise HTTPException(status_code=409, detail=f"this goal cannot be planned again: {why}")
+            raise HTTPException(
+                status_code=409,
+                detail=f"this goal cannot be planned again: {why}. Reload the page to see what it can do now",
+            )
         if goal.get("plan_task_id"):
-            raise HTTPException(status_code=409, detail="a planning task is already drafting this goal's plan")
+            raise HTTPException(
+                status_code=409,
+                detail="a planning task is already drafting this goal's plan: wait for it, then look again",
+            )
         try:
             note = (body.note.strip() if body else "") or None
             await planning.start(goal, tasks, events, who, note=note, issues=await issues_of(goal))
