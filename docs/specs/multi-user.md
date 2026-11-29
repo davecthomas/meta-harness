@@ -63,6 +63,14 @@ not see gets 404, the same as a goal that does not exist. Lists return only what
 
 Sharing later adds a table of grants and one more clause in `may_see`. No caller changes.
 
+## GitHub access
+
+A user's goal acts on GitHub as that user. A user connects their own GitHub account once, by signing in to
+GitHub from the console, and Muxxy stores their token encrypted. Creating a goal needs that connection, and
+each repo the goal names must be one the user's account can push to. The repo registry alone opens no repo
+to a user. Muxxy uses the shared GitHub App only for the deployment's own work, such as a deploy's smoke task,
+and for goals created before their owner connected.
+
 ## Existing work
 
 Every record that exists when this change is deployed gets an owner in one migration, so no history is lost.
@@ -198,8 +206,8 @@ whether the group's maximum is too low.
    production must pass before anything else changes. Done in PR #754: the deploy's smoke task ran on the new
    gateway, and the Overview answered a question through it.
 3. Owners: the columns, giving existing work an owner, `may_see` on every route. The planner's part is
-   built: goals, plans, what needs the user, the Overview and narratives. So is the task service's: tasks,
-   Performance and the reviewers table. The event service is next.
+   built: goals, plans, what needs the user, the Overview and narratives. So is the task service's (tasks,
+   Performance and the reviewers table) and the event service's (reads and the live stream).
 4. Model keys: Settings, Secret Manager, the model list, grants that name a profile.
 5. The sysadmin console.
 6. Fair share in the scheduler.

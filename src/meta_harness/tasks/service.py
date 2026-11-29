@@ -215,12 +215,14 @@ def create_app(
             )
 
     async def caller(
-        key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")
+        key: str = Depends(auth.bearer),
+        actor: str | None = Header(default=None, alias="X-MH-Actor"),
+        role: str | None = Header(default=None, alias="X-MH-Role"),
     ) -> Caller:
         """Who is calling. A console user the edge names is held to the tasks of their own goals from here on
         (owners.py). It is a coroutine so that naming them holds for the handler."""
         if label := auth.label_for(key, services):
-            owners.ask_as(actor)
+            owners.ask_as(actor, role)
             return Caller(label, service=True, actor=actor or label)
         if label := auth.label_for(key, callers):
             owners.ask_as(None)

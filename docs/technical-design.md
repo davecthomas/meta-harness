@@ -2840,8 +2840,12 @@ the narrative across their goals are theirs alone. An operator's key and a
 service's own work name no user and read every goal. The task service holds a
 user to the tasks of their own goals in the same way, and Performance and the
 reviewers table add up only those tasks' runs. A task with no goal, such as a
-deploy's smoke task, is no console user's. The event service does not yet
-filter by owner. Only
+deploy's smoke task, is no console user's. The event service holds
+a user to the events of their own goals, on a read and on the live stream. An
+admin also reads the deployment's own tasks and events, which belong to no
+goal. A console user's goal acts on GitHub as them: creating one needs their
+own GitHub connection, and each repo it names must be one their account can
+push to. The repo registry alone opens no repo to a console user. Only
 the admins, `MH_CONSOLE_ADMINS` (the platform stack's `admins`, a subset of
 the operators), may write configuration, use the kill switch and open the
 `/v1/admin` paths. The edge serves those paths itself. While the list is

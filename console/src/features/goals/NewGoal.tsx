@@ -44,6 +44,7 @@ import { ImproveGoal } from "./ImproveGoal";
 import { SpecField, type GoalSpec } from "./SpecField";
 import { specName, useSpecDraft } from "./SpecDraft";
 import { PARALLEL_HELP } from "./parallel";
+import { ConnectButton } from "../github/GitHubConnect";
 import { AUTONOMY, AutonomyPicker, type Autonomy } from "./autonomy";
 
 // A new goal, one decision at a time (docs/specs/new-goal-progressive.md): where the work comes from, where it
@@ -712,6 +713,8 @@ export function NewGoal() {
               {error && (
                 <Alert color="red" title="The goal was not saved" data-testid="goal-not-saved">
                   <Text size="sm">{error}</Text>
+                  {/* A goal works on GitHub as its creator: the ask comes with the button that connects. */}
+                  {error.includes("connect your GitHub account") && <ConnectButton />}
                   <Text size="sm" mt={4}>Nothing was created. Fix what it names, then save again.</Text>
                 </Alert>
               )}
