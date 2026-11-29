@@ -252,7 +252,7 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
     <Stack gap="md">
       <Alert variant="light" color="blue" title="How a skill is used" data-testid="skills-how">
         <Text size="sm">
-          A skill does nothing until you add it to a profile. Every run on that profile is then told the skill's name and what it is for, and reads the rest when it needs it. You don't type a command for a skill in a goal or a task, and Muxxy loads no skills from a task's repo. A skill with a lock ships with Muxxy. Muxxy uses it too, and it changes only through a pull request.
+          A skill works through a profile: every run on that profile is told the skill's name and what it is for, and reads the rest when it needs it. Muxxy loads skills from this page only. A skill with a lock ships with Muxxy. Muxxy uses it too, and it changes only through a pull request.
         </Text>
         <Anchor href="/config?kind=profiles" size="sm">Choose which profiles load which skills</Anchor>
       </Alert>
