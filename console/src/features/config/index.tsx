@@ -3,6 +3,6 @@ import { ConfigPage } from "./ConfigPage";
 import type { Feature } from "../types";
 
 export const feature: Feature = {
-  routes: [{ path: "/config", element: <ConfigPage /> }],
+  routes: [{ path: "/config", element: <ConfigPage />, admin: true }],
   nav: [{ section: "Admin", label: "Configuration", to: "/config", icon: IconAdjustments, admin: true }],
 };
