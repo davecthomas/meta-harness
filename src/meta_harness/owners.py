@@ -98,11 +98,10 @@ def event_clause() -> tuple[str, list[str]] | None:
         f"OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IN ({_MY_GOALS})) OR payload->>'owner' = %s"
     )
     if _admin.get():
-        # The deployment's own: about no goal and nobody's, or about a task of no goal.
-        mine += (
-            " OR (tags->>'goal_id' IS NULL AND payload->>'goal_id' IS NULL AND payload->>'owner' IS NULL "
-            "AND (task_id IS NULL OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IS NULL)))"
-        )
+        # The deployment's own: about no goal and nobody's, and about no task or a task of no goal.
+        nobodys = "tags->>'goal_id' IS NULL AND payload->>'goal_id' IS NULL AND payload->>'owner' IS NULL"
+        loose = "task_id IS NULL OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IS NULL)"
+        mine += f" OR ({nobodys} AND ({loose}))"
     return f"({mine})", [user, user, user, user]
 
 
