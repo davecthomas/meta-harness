@@ -53,7 +53,7 @@ from pydantic import BaseModel, Field, ValidationError
 from meta_harness import fallback, outbound
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
-from meta_harness import acting, auth, db, github_user, owners, retrying
+from meta_harness import acting, auth, db, github_user, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
 from meta_harness.config import api as config_api
 from meta_harness.config import store as config_store
@@ -100,6 +100,7 @@ from meta_harness.planner import (
     specs,
     store,
     unstick_api,
+    user_keys_api,
     users,
     splits,
 )
@@ -1984,6 +1985,10 @@ def create_app(
 
     spec_draft.register(app, operator, spec_issue, spec_drafter)
     users.register(app, operator, events)
+    # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
+    # service, since misreading it would send a user's calls out on the deployment's keys.
+    user_keys.backend()
+    user_keys_api.register_routes(app, operator, events, gateway_transport)
     app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)
     overview.register(app, operator, app.state.overview)
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))

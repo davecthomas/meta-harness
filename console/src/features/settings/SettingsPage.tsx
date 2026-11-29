@@ -1,4 +1,5 @@
 import { GitHubSection } from "../github/GitHubConnect";
+import { ModelKeysSection } from "../keys/ModelKeys";
 import { useEffect, useRef, useState } from "react";
 import { Paper, Title, useMantineColorScheme } from "@mantine/core";
 import { api, type UserSettings } from "../../api";
@@ -63,6 +64,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" />
       <ErrorAlert error={error} />
       <GitHubSection />
+      <ModelKeysSection />
       <Paper p="md" withBorder maw={720} mb="lg">
         <Title order={4} mb="sm">New goal defaults</Title>
         <Facts

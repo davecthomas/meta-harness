@@ -544,6 +544,9 @@ REGISTRY: list[EventType] = [
         _object({"email": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}}, ["email", "to"]),
     ),
     EventType("user_deprovisioned", 1, _object({"email": {"type": "string"}}, ["email"])),
+    # A user set or removed their own model provider key. The key itself is never in an event
+    EventType("user_key_set", 1, _object({"provider": {"type": "string"}}, ["provider"])),
+    EventType("user_key_removed", 1, _object({"provider": {"type": "string"}}, ["provider"])),
     # An admin changed the email domains a user may be invited from
     EventType(
         "invite_domains_changed",
