@@ -222,6 +222,6 @@ def test_what_a_goal_left_for_later_is_where_next_steps_come_from_and_a_new_prom
     client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
     _read(client, goal["id"])
 
-    # A slow runner can let the page's own read start a second write of the same new prompt: what matters is
-    # that the changed prompt was written, and that it is what wrote last.
-    assert len(writer.calls) >= 2 and writer.calls[-1][0].endswith("A change.")
+    # Once for each prompt, however the reads fall: a read that gathered its facts while the writing ended
+    # used to start the same writing again, and pay for it.
+    assert len(writer.calls) == 2 and writer.calls[1][0].endswith("A change.")

@@ -229,6 +229,12 @@ REGISTRY: list[EventType] = [
         1,
         _object({"subject": {"type": "string"}, "shipped": {"type": "boolean"}}, ["subject", "shipped"]),
     ),
+    # A sysadmin saved the privacy policy or the terms of service, or went back to Muxxy's own (shipped true)
+    EventType(
+        "public_page_changed",
+        1,
+        _object({"name": {"type": "string"}, "shipped": {"type": "boolean"}}, ["name", "shipped"]),
+    ),
     # A service logged an error, or a warning that is not a retry (problems.py): what it said, and how many
     # times since it was last sent. The planner lists the day's as what needs the sysadmin.
     EventType(

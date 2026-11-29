@@ -58,7 +58,7 @@ from pathlib import Path
 import httpx
 import jwt
 from fastapi import Body, FastAPI, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from meta_harness import __version__, retrying
@@ -98,6 +98,8 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/admin/invite-domains", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # The words of the invite email, which the sysadmin writes on the Users page (planner/invite_email.py).
     ("/v1/admin/invite-email", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
+    # The privacy policy and the terms of service, which the sysadmin writes (planner/public_pages.py).
+    ("/v1/admin/pages", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/tasks", "MH_TASKS_URL", "http://127.0.0.1:8302"),
     # What the work costs, per task, pull request and goal, for the Performance page.
     ("/v1/performance", "MH_TASKS_URL", "http://127.0.0.1:8302"),
@@ -312,6 +314,8 @@ def create_app(
         )
     verify = verify_google or (google_verifier(client_id) if client_id else None)
     client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None), transport=transport)
+    # For the edge's own reads of the planner (the privacy and terms pages): a GET, retried before it fails.
+    reader = httpx.AsyncClient(timeout=10.0, transport=retrying.async_transport(transport, retrying.QUICK))
     # The planner's users decide who may sign in and who is an admin. With a stand-in transport (a test) and no
     # directory given, there is no planner to ask and the first access list decides.
     users = directory or Directory(
@@ -626,6 +630,29 @@ def create_app(
             headers=passed,
             background=BackgroundTask(response.aclose),
         )
+
+    @app.get("/privacy")
+    @app.get("/terms")
+    async def public_page(request: Request) -> Response:
+        """The privacy policy or the terms of service, for anyone: Google's sign-in screen links to them, and a
+        person reads them before they have an account. The planner holds the text and draws the page."""
+        name = request.url.path.strip("/")
+        base = target_for("/v1/admin/pages")
+        try:
+            found = await reader.get(
+                f"{base}/v1/pages/{name}", headers={"Authorization": f"Bearer {key}", "X-MH-Actor": "edge"}
+            )
+            found.raise_for_status()
+            page = str(found.json()["html"])
+        except (httpx.HTTPError, ValueError, KeyError) as err:
+            log.error("the %s page could not be read from the planner: %s", name, err)
+            return HTMLResponse(
+                "<!doctype html><title>Muxxy</title><p>Muxxy is updating and this page is not back yet. "
+                "Reload it in a minute.</p>",
+                status_code=503,
+                headers={"Retry-After": "30", "Cache-Control": "no-store"},
+            )
+        return HTMLResponse(page, headers={"Cache-Control": "public, max-age=300"})
 
     @app.get("/{path:path}")
     def console(path: str) -> Response:

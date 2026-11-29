@@ -33,6 +33,9 @@ export function Footer({ version = true }: { version?: boolean }) {
       <Text size="xs" c="dimmed" ta="center">{TAGLINE}</Text>
       {version && <VersionTag />}
       <Anchor href={REPOSITORY} target="_blank" rel="noreferrer" size="xs" c="dimmed">GitHub</Anchor>
+      {/* Plain links, not routes: the edge serves these two pages itself, to anyone. */}
+      <Anchor href="/privacy" target="_blank" rel="noreferrer" size="xs" c="dimmed">Privacy</Anchor>
+      <Anchor href="/terms" target="_blank" rel="noreferrer" size="xs" c="dimmed">Terms</Anchor>
     </Flex>
   );
 }

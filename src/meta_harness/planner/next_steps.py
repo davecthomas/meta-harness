@@ -241,6 +241,8 @@ class NextSteps:
     def __init__(self, tasks: Any, events: Any, writer: Writer | None = None) -> None:
         self.tasks, self.events, self.writer = tasks, events, writer or write
         self._writing: dict[str, asyncio.Task] = {}
+        # The facts the last writing started for each goal was for.
+        self._asked: dict[str, str] = {}
         # Why the last writing for a goal failed, with the facts it was for: told to the next read, once.
         self._failed: dict[str, tuple[str, str]] = {}
 
@@ -319,8 +321,15 @@ class NextSteps:
             why = self._failed.pop(goal_id)[1]
         else:
             under_way = self._writing.get(goal_id)
+            if under_way is not None and under_way.done() and self._asked.get(goal_id) == digest:
+                # These facts were written while this read gathered them: it looked for stored steps before
+                # the writing ended. Show what was written. Starting again here paid for the same steps twice.
+                kept = await asyncio.to_thread(stored, goal_id)
+                if kept and kept["digest"] == digest:
+                    return await asyncio.to_thread(self._shown, kept, begun, goal)
             if under_way is None or under_way.done():
                 prompt = f"--- facts ---\n{json.dumps(found, indent=1, default=str)}\n--- end of facts ---"
+                self._asked[goal_id] = digest
                 self._writing[goal_id] = asyncio.create_task(self._write(goal_id, digest, prompt))
             return shown | {"stale": bool(kept), "writing": True}
         if kept:
