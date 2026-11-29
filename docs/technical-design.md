@@ -2964,6 +2964,13 @@ finished email shown beside it as they type (`planner/invite_email.py`, `GET`, `
 not part of it. Muxxy fills in `{inviter}`, `{email}` and `{link}` for each invite, and refuses any other
 name in braces at save.
 
+A sysadmin can view the console as a regular user does, from their account menu (`POST /auth/view`). The
+edge replaces their session with one that says so, ending when the first would have. Until they switch back,
+the edge answers `/v1/me` with a regular user's roles, refuses every admin path, and names the role `user` to
+the services, so the view is held where each rule is and not only on the page. They are still themselves:
+the goals, keys and settings are their own. A strip across the top of every page says which view it is and
+holds the button that ends it.
+
 From then on the users decide. A planner the edge cannot reach changes nothing: the users last
 read go on deciding. An edge that has never read the users, such as a fresh
 instance while the planner restarts, knows neither who was deprovisioned nor
