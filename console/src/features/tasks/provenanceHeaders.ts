@@ -9,5 +9,5 @@ export function provenanceLine(payload: Record<string, unknown>): string {
   const run = payload.run_id ? ` by run ${payload.run_id}` : "";
   const named = files.slice(0, NAMED);
   const more = count > named.length ? `, and ${count - named.length} more` : "";
-  return `Provenance header added to ${count} ${count === 1 ? "file" : "files"} created${run}${named.length ? `: ${named.join(", ")}${more}` : ""}`;
+  return `Added a header naming the run to ${count} ${count === 1 ? "file" : "files"} created${run}${named.length ? `: ${named.join(", ")}${more}` : ""}`;
 }

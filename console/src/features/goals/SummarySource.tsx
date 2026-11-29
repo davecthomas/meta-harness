@@ -20,7 +20,7 @@ export function SummarySource({ issue }: { issue: IssueProgress }) {
       )}
       {fixes > 0 && (
         <Tooltip
-          label={`Muxxy wrote the summary of ${rounds}, as ${fixes === 1 ? "its run" : "their runs"} left none usable.`}
+          label={`Muxxy wrote the summary of ${rounds} because ${fixes === 1 ? "its run" : "their runs"} did not leave a usable one.`}
           multiline
           maw={360}
         >

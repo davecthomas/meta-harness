@@ -50,10 +50,10 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
       onAnswered(answered);
       send(
         action === "end"
-          ? "Sent: end the task. It ends at its next step."
+          ? "You ended the task. It stops at its next step."
           : max_usd
             ? `Limit raised to ${usd(max_usd)}. The task continues at its next step.`
-            : "Sent: look again at the goal's budget. The task continues at its next step if the budget allows it.",
+            : "The task is checking the goal's budget again. It continues at its next step if the budget allows it.",
         answered.updated_at,
       );
     } catch (err) {
@@ -67,7 +67,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
   // (not in tasks_told) would wait for its own recheck, with no answer to write the hold again: this task is
   // then asked to look again itself, and the alert stays if that fails.
   async function goalRaised(resumed: BudgetResume) {
-    const says = `The goal's budget raised to ${usd(resumed.to)}. The task continues at its next step.`;
+    const says = `The goal's budget was raised to ${usd(resumed.to)}. The task continues at its next step.`;
     if (resumed.tasks_told.includes(task.id)) {
       send(says, task.updated_at);
       reread();
@@ -80,7 +80,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
       onAnswered(answered);
       send(says, answered.updated_at);
     } catch (err) {
-      setError(`The goal's budget was raised to ${usd(resumed.to)}, but the task could not be told to look again: ${err instanceof Error ? err.message : String(err)}`);
+      setError(`The goal's budget was raised to ${usd(resumed.to)}, but the task could not be told to check it again: ${err instanceof Error ? err.message : String(err)}. Press Check the budget again.`);
     } finally {
       setBusy(false);
     }
@@ -89,7 +89,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
   return (
     <Alert
       color="orange"
-      title={asked ? `Waiting on you: this task asks for $${Number(asked.add_usd).toFixed(2)} more` : "Waiting on you: this task is out of budget"}
+      title={asked ? `Waiting on you: this task needs $${Number(asked.add_usd).toFixed(2)} more` : "Waiting on you: this task is out of budget"}
       icon={<IconCoin size={18} />}
       mb="md"
       role="alert"
@@ -104,8 +104,8 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
               onResumed={(resumed) => void goalRaised(resumed)}
             />
             <Group gap="sm" align="center">
-              <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm">The goal's page</Anchor>
-              <Button size="xs" variant="light" loading={busy} onClick={() => void answer("raise")}>Look again now</Button>
+              <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm">Open the goal</Anchor>
+              <Button size="xs" variant="light" loading={busy} onClick={() => void answer("raise")}>Check the budget again</Button>
               <ConfirmButton
                 size="xs"
                 variant="light"
@@ -113,7 +113,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
                 disabled={busy}
                 label="End the task"
                 title="End this task?"
-                says="The task ends without starting another run. A pull request it opened stays open. Retry on the task's page starts it again."
+                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
                 confirm="End the task"
                 cancel="Keep it waiting"
                 onConfirm={() => answer("end")}
@@ -124,8 +124,8 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
           // The run needs more than one task may spend, so a raise would be refused: say so, with what can be done.
           <Stack gap="sm" data-testid="over-ceiling">
             <Text size="sm">
-              Its limit would have to be ${Number(asked.to_usd).toFixed(2)}, more than the ${Number(asked.ceiling_usd).toFixed(2)} one task may spend, so it cannot be raised.
-              Ended, a pull request it opened stays open, and you can retry it.
+              The task needs a limit of ${Number(asked.to_usd).toFixed(2)}, which is more than the ${Number(asked.ceiling_usd).toFixed(2)} a single task may spend, so you cannot raise it here.
+              If you end the task, a pull request it opened stays open, and you can retry it later.
             </Text>
             <Group gap="sm" align="center">
               <ConfirmButton
@@ -134,7 +134,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
                 disabled={busy}
                 label="End the task"
                 title="End this task?"
-                says="The task ends without starting another run. A pull request it opened stays open. Retry on the task's page starts it again."
+                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
                 confirm="End the task"
                 cancel="Keep it waiting"
                 onConfirm={() => answer("end")}
@@ -147,12 +147,12 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
             {asked && (
               // The request itself, granted in one click: enough for the run that cannot start, in whole dollars.
               <Button loading={busy} data-testid="grant-request" onClick={() => void answer("raise", Number(asked.to_usd))}>
-                Grant ${Number(asked.add_usd).toFixed(2)}: its limit becomes ${Number(asked.to_usd).toFixed(2)}
+                Add ${Number(asked.add_usd).toFixed(2)} (new limit ${Number(asked.to_usd).toFixed(2)})
               </Button>
             )}
             <NumberInput
               label={asked ? "Or set another limit" : "New spend limit"}
-              description={`Now $${current.toFixed(2)}, for all the task's runs`}
+              description={`The limit is $${current.toFixed(2)} now. It covers all of the task's runs.`}
               prefix="$"
               min={0}
               decimalScale={2}
@@ -169,7 +169,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
                 disabled={busy}
                 label="End the task"
                 title="End this task?"
-                says="The task ends without starting another run. A pull request it opened stays open. Retry on the task's page starts it again."
+                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
                 confirm="End the task"
                 cancel="Keep it waiting"
                 onConfirm={() => answer("end")}
@@ -177,7 +177,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
           </Group>
         )}
         {error && <Text size="sm" c="red">{error}</Text>}
-        <Text size="sm" c="dimmed">With no answer it waits up to a day, holding its place among running tasks, then ends.</Text>
+        <Text size="sm" c="dimmed">If you do not answer, the task waits up to a day and then ends. While it waits, it still counts as a running task.</Text>
       </Stack>
     </Alert>
   );

@@ -38,7 +38,7 @@ export function GoalTrackerFields(props: {
       {props.settingsOnly ? null : props.trackers.length > 1 ? (
         <NativeSelect
           label="Issue tracker"
-          description="A goal keeps the tracker it starts with."
+          description="You can't change a goal's tracker after you create it."
           value={props.tracker}
           onChange={(e) => props.onTracker(e.currentTarget.value)}
           data={props.trackers.map((t) => ({ value: t.scheme, label: t.signed_in ? t.title : `${t.title} (not signed in)` }))}
@@ -55,7 +55,7 @@ export function GoalTrackerFields(props: {
       )}
       {!props.settingsOnly && chosen && !chosen.signed_in && (
         <Text size="sm" c="orange" data-testid="tracker-signed-out">
-          {chosen.title} has no sign-in yet, so a goal that uses it reads no issues until an admin adds one (Configuration, Issue trackers says which is missing).
+          {chosen.title} has no sign-in yet, so a goal that uses it can't read issues until an admin adds one. Configuration, Issue trackers shows what is missing.
         </Text>
       )}
       {shown.map((setting) =>

@@ -116,5 +116,8 @@ def test_an_older_version_or_a_goal_not_in_planning_is_a_409(world):
     approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR, json={"track": True})
     assert approved.status_code == 200, approved.text
     active = _dismiss(client, goal["id"], 2, CLASH)
-    assert active.status_code == 409 and "no plan to change" in active.json()["detail"]
+    assert (
+        active.status_code == 409
+        and "its plan can be changed only while the goal is planning" in active.json()["detail"]
+    )
     assert "plan_gap_dismissed" not in events.types()

@@ -166,7 +166,7 @@ export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; sk
             <Table.Td>
               <PickedName
                 label={`Image of ${name}`}
-                what="harness image"
+                what="image"
                 where="The deployment"
                 value={p.image ?? ""}
                 empty={images.fallback ? `default (${images.fallback})` : "default"}
@@ -200,7 +200,7 @@ export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; sk
 function AddProfileRow({ names, onAdd }: { names: string[]; onAdd: (name: string) => void }) {
   const [name, setName] = useState("");
   const trimmed = name.trim();
-  const why = !trimmed ? null : names.includes(trimmed) ? "A profile has that name" : /\s|\//.test(trimmed) ? "A name has no spaces or slashes" : null;
+  const why = !trimmed ? null : names.includes(trimmed) ? "Another profile already has that name" : /\s|\//.test(trimmed) ? "A name can't contain spaces or slashes" : null;
   const add = () => {
     if (!trimmed || why) return;
     onAdd(trimmed);

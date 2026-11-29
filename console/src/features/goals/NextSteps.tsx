@@ -59,7 +59,7 @@ function Step({ step, goalId, onStarted }: { step: NextStep; goalId: string; onS
           <Text fw={650}>{step.title}</Text>
           <Text size="sm">{step.why}</Text>
           <Anchor component="button" type="button" size="sm" style={{ alignSelf: "flex-start" }} aria-expanded={shown} onClick={() => setShown((now) => !now)}>
-            {shown ? "Hide the goal it starts" : "Show the goal it starts"}
+            {shown ? "Hide the goal this would start" : "Show the goal this would start"}
           </Anchor>
           <Collapse expanded={shown}>
             <Text size="sm" c="dimmed" style={{ whiteSpace: "pre-wrap" }} data-testid="next-step-statement">{step.statement}</Text>
@@ -186,7 +186,7 @@ export function NextSteps({ goalId, ended, planning = false, watch = "" }: { goa
         {steps.map((step) => <Step key={step.id} step={step} goalId={goalId} onStarted={(id) => navigate(`/goals/${id}`)} />)}
         {steps.length > 0 && (
           <Text size="sm" c="dimmed" data-testid="next-steps-says">
-            A goal started here takes this goal's repos and settings, with a budget of ${Number(read?.budget_usd ?? 0).toFixed(2)}. It is planned first, a paid run: no task runs until you approve its plan.
+            A goal you start here uses this goal's repos and settings, with a budget of ${Number(read?.budget_usd ?? 0).toFixed(2)}. Muxxy plans it first, which costs money. No task runs until you approve the plan.
           </Text>
         )}
         {!steps.length && !writing && written && !error && (

@@ -53,7 +53,7 @@ export function ReviewersField({ staging: s, profiles, models }: { staging: Stag
               <Group gap={0} wrap="nowrap" ml="auto">
                 <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} up`} disabled={i === 0} onClick={() => set(move(reviewers, i, i - 1))}><IconArrowUp size={16} /></ActionIcon>
                 <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} down`} disabled={i === reviewers.length - 1} onClick={() => set(move(reviewers, i, i + 1))}><IconArrowDown size={16} /></ActionIcon>
-                <Tooltip label={reviewers.length === 1 ? "A review needs a reviewer: add another before removing this one" : `Remove ${where}`} multiline maw={260}>
+                <Tooltip label={reviewers.length === 1 ? "A review needs at least one reviewer. Add another before you remove this one." : `Remove ${where}`} multiline maw={260}>
                   <ActionIcon variant="subtle" color="red" aria-label={`Remove ${where}`} disabled={reviewers.length === 1} onClick={() => set(reviewers.filter((_, j) => j !== i))}><IconTrash size={16} /></ActionIcon>
                 </Tooltip>
               </Group>
@@ -61,8 +61,8 @@ export function ReviewersField({ staging: s, profiles, models }: { staging: Stag
           </Group>
         );
       })}
-      {reviewers.length === 0 && <Text size="sm" c="dimmed">No reviewer: add one to save.</Text>}
-      <Text size="sm" c="dimmed">Tried in order, skipping any that uses the model that wrote the pull request.</Text>
+      {reviewers.length === 0 && <Text size="sm" c="dimmed">No reviewers yet. Add one before you save.</Text>}
+      <Text size="sm" c="dimmed">Muxxy tries them in this order and skips any whose model wrote the pull request.</Text>
       <Reasons reasons={s.reasons("reviewers")} />
       {original.length > reviewers.length && <Badge size="xs" color="yellow" variant="light" tt="none">not saved: {original.length - reviewers.length} removed</Badge>}
       {!s.readOnly && (

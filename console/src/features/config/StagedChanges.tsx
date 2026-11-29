@@ -14,7 +14,7 @@ export function StagedBar(props: { count: number; version: number; onDiscard: ()
           <Text size="sm" fw={600}>
             {props.count} {props.count === 1 ? "change" : "changes"} not saved yet
           </Text>
-          <Text size="sm" c="dimmed">Nothing applies until you review and save. They are changes to version {props.version}.</Text>
+          <Text size="sm" c="dimmed">Nothing changes until you press Review and save. These are changes to version {props.version}.</Text>
         </Stack>
         <Group gap="xs">
           <Button size="xs" variant="default" leftSection={<IconTrash size={14} />} onClick={props.onDiscard}>Discard</Button>
@@ -45,12 +45,12 @@ export function ReviewDialog(props: {
     <Modal opened onClose={props.onClose} title={`Save version ${props.version + 1}`} size="xl">
       <Stack gap="md">
         {(props.reasons ?? []).length > 0 && (
-          <Alert color="red" title="Not saved: this version would be refused" data-testid="review-refused">
+          <Alert color="red" title="Not saved: Muxxy refused this version" data-testid="review-refused">
             <List size="sm" spacing={4}>{props.reasons!.map((r) => <List.Item key={r}>{r}</List.Item>)}</List>
             <Text size="sm" mt="xs">Go back to editing, fix each problem listed above, and save again. Your changes are still here.</Text>
           </Alert>
         )}
-        <Text size="sm">What changes against version {props.version}, the active one:</Text>
+        <Text size="sm">Your changes to version {props.version}, the active version:</Text>
         <ScrollArea.Autosize mah="35vh">
           <List size="sm" spacing={4} data-testid="review-changes">
             {changes.map((c) => <List.Item key={c}>{c}</List.Item>)}
@@ -108,16 +108,16 @@ export function JsonDialog(props: {
     try {
       parsed = JSON.parse(text);
     } catch (err) {
-      setError(`Not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+      setError(`Not valid JSON: ${err instanceof Error ? err.message : String(err)}. Fix it and press Apply again.`);
       return;
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      setError("The document is a JSON object");
+      setError("The JSON must be one object, in curly braces. Fix it and press Apply again.");
       return;
     }
     const problems = props.check(parsed as Record<string, any>);
     if (problems.length) {
-      setError(`Not applied: ${problems.join("; ")}`);
+      setError(`Not applied: ${problems.join("; ")}. Fix the JSON and press Apply again.`);
       return;
     }
     props.onApply(parsed as Record<string, any>);
@@ -128,7 +128,7 @@ export function JsonDialog(props: {
       <Stack gap="md">
         <JsonInput
           label="JSON"
-          description="Applying adds these to your other changes; Review and save checks them all, then saves one version."
+          description="Apply adds this JSON to your unsaved changes. Nothing is saved until you press Review and save."
           value={text}
           onChange={(v) => {
             setText(v);

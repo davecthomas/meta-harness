@@ -22,7 +22,7 @@ const TaskLinks = ({ ids }: { ids: string[] }) => (
 export function waitReason(task: Pick<Task, "status" | "held" | "depends_on">): string | null {
   if (task.status === "blocked") {
     const n = task.depends_on?.length ?? 0;
-    return n ? `waits on ${n} ${n === 1 ? "issue" : "issues"}` : "waits on other issues";
+    return n ? `waiting for ${n} ${n === 1 ? "issue" : "issues"} to close` : "waiting for other issues to close";
   }
   if (task.status !== "queued") return null;
   return task.held ? holdWords(task.held).short : "starts in a moment";

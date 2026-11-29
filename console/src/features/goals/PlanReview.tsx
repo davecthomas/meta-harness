@@ -56,7 +56,7 @@ export function OrderOfWork({ tasks }: { tasks: PlanTask[] }) {
   return (
     <Stack gap={4} data-testid="plan-order">
       <Text size="sm" c="dimmed">
-        {tasks.length} {tasks.length === 1 ? "task" : "tasks"}. {first === tasks.length ? "None waits on another." : `${first} can start at once; the rest wait on the tasks before their arrows.`}
+        {tasks.length} {tasks.length === 1 ? "task" : "tasks"}. {first === tasks.length ? "None waits on another." : `${first} can start at once. Each of the rest waits on the tasks shown before its arrow.`}
       </Text>
       {tasks.map((task, i) => {
         const after = task.depends_on.filter((dep) => keys.has(dep));
@@ -173,7 +173,7 @@ const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : m
 export function planSentence(drafts: PlanDraft[], items: PlanItem[]): string {
   const { kept, split, out, fresh } = planCounts(drafts, items);
   const parts = [];
-  if (kept) parts.push(`runs ${many(kept, "issue", "issues")} of the goal's as ${kept === 1 ? "it is" : "they are"}`);
+  if (kept) parts.push(`runs ${kept} of the goal's issues as ${kept === 1 ? "it is" : "they are"}`);
   if (split) parts.push(`replaces ${many(split, "issue", "issues")} with new tasks`);
   if (out) parts.push(`leaves ${many(out, "issue", "issues")} out`);
   if (fresh) parts.push(`adds ${many(fresh, "new task", "new tasks")}`);

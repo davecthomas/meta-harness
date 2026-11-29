@@ -21,7 +21,7 @@ export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attem
           onClick={async () => {
             try {
               await api.setAttempts(taskId, Number(count));
-              notifications.show({ color: "teal", title: `${count} attempts`, message: "The task runs them at once, on its tier's candidates, and waits for your pick." });
+              notifications.show({ color: "teal", title: `${count} attempts`, message: "The task runs them at the same time on its tier's models, then waits for you to pick one." });
               onSet();
             } catch (err) {
               setError(err instanceof Error ? err.message : String(err));
@@ -85,7 +85,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
   if (!compare.attempts.length) return <Text size="sm" c="dimmed">No attempt has finished yet.</Text>;
   return (
     <Stack gap="sm">
-      {compare.waiting && <Text size="sm">The task waits for you: pick the attempt whose changes become the pull request.</Text>}
+      {compare.waiting && <Text size="sm">The task is waiting for you. Pick the attempt whose changes should become the pull request.</Text>}
       <SimpleGrid cols={{ base: 1, md: Math.min(compare.attempts.length, 4) }}>
         {compare.attempts.map((a) => {
           const added = a.files.reduce((s, f) => s + f.additions, 0);

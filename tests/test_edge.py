@@ -563,3 +563,28 @@ def test_with_no_sysadmin_list_the_users_roles_decide_as_before(tmp_path):
     client, _ = _edge(tmp_path, admins=("dave@example.com",))
     assert client.get("/v1/me").json()["roles"] == ["operator", "admin", "sysadmin"]
     assert client.get("/v1/sysadmin/users").status_code == 200
+
+
+def test_an_event_stream_cut_by_its_services_restart_ends_cleanly_and_logs_no_error(tmp_path, caplog):
+    """Every deploy restarts the event service under each open stream. The edge ended each with a traceback
+    logged as an ERROR; the stream now ends where it was cut and the console opens it again."""
+
+    class Cut(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"id: 1\ndata: {}\n\n"
+            raise httpx.ReadError("the service went away")
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Cut())
+
+    (tmp_path / "index.html").write_text("<div id=root></div>")
+    app = create_app(
+        dist=tmp_path, operators={"dave@example.com"}, identity="dave@example.com", service_key="svc-key",
+        transport=httpx.MockTransport(upstream),
+    )  # fmt: skip
+    with caplog.at_level("INFO"):
+        stream = TestClient(app).get("/v1/events/tail?task_id=t-1")
+
+    assert stream.status_code == 200 and stream.text == "id: 1\ndata: {}\n\n", "what arrived before the cut is kept"
+    assert not [r for r in caplog.records if r.levelname in ("ERROR", "CRITICAL")]
+    assert "the event stream to a console ended as its service restarted" in caplog.text

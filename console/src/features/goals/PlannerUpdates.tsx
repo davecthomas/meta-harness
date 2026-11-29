@@ -242,7 +242,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
             <>
               {!replaced && notes.length > 0 && (
                 <Stack gap={2} data-testid="planner-notes">
-                  <SubTitle>Worth weighing</SubTitle>
+                  <SubTitle>Notes from the planner</SubTitle>
                   {notes.map((note) => <Text key={note} size="sm">{note}</Text>)}
                 </Stack>
               )}

@@ -50,7 +50,7 @@ test("the images the deployment builds are offered, and an empty image is the de
   const staged = show(() => respond(IMAGES));
   expect(await screen.findByText("default (harness-pi:dev)")).toBeTruthy();
   const input = open();
-  expect(input.getAttribute("placeholder")).toBe("Pick a harness image");
+  expect(input.getAttribute("placeholder")).toBe("Pick an image");
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "harness" } });
   expect(await screen.findByRole("option", { name: "harness-pi:dev" })).toBeTruthy();
@@ -61,11 +61,11 @@ test("the images the deployment builds are offered, and an empty image is the de
 
 test("an image the deployment does not build is refused, and a saved one is marked", async () => {
   const staged = show(() => respond(IMAGES), { tools: ["read"], max_turns: 80, max_minutes: 45, image: "harness-gone:dev" });
-  expect((await screen.findByTestId("image-unknown-pi-lean")).textContent).toBe("The deployment has no harness image named harness-gone:dev");
+  expect((await screen.findByTestId("image-unknown-pi-lean")).textContent).toBe("The deployment has no image named harness-gone:dev");
   const input = open();
   fireEvent.change(input, { target: { value: "harness-typo:dev" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(await screen.findByText(/The deployment has no harness image named harness-typo:dev: pick one from the list/)).toBeTruthy();
+  expect(await screen.findByText(/The deployment has no image named harness-typo:dev: pick one from the list/)).toBeTruthy();
   expect(staged).toEqual([]);
 });
 

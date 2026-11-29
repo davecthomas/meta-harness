@@ -180,10 +180,10 @@ test("how much is done without asking is one choice of three, saved when picked,
   const patched = renderGoal(goal());
 
   const choice = await screen.findByTestId("autonomy");
-  expect(choice.textContent).toContain("It takes the clear steps itself, and a reviewed pull request waits for you to merge.");
+  expect(choice.textContent).toContain("Muxxy takes the clear steps without asking. You merge each pull request after it passes its checks and review.");
   // Each level is named as a driving profile is, and hovering one says what it does.
   fireEvent.mouseEnter(screen.getByTestId("autonomy-full"));
-  expect(await screen.findByText(/^Assertive: everything Standard does, and it merges each pull request itself/)).toBeTruthy();
+  expect(await screen.findByText(/^Assertive: everything Standard does, and Muxxy merges each pull request/)).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Chill" }));
   await waitFor(() => expect(patched).toEqual([{ autonomy: "ask" }]));
   fireEvent.click(screen.getByRole("radio", { name: "Assertive" }));
@@ -214,7 +214,7 @@ test("an assignee the tracker no longer lists is marked, and one it cannot list 
 
   // None named: no list is asked for.
   renderGoal(goal());
-  expect(await screen.findByText(/^None: issues go to the goal's owner/)).toBeTruthy();
+  expect(await screen.findByText(/^None\. Issues are assigned to the goal's owner/)).toBeTruthy();
 });
 
 test("a Jira goal's parent is named as the project's epics list it", async () => {
@@ -250,7 +250,7 @@ test("a parent that is no longer an open epic is marked, one that cannot be read
 test("a GitHub goal shows no parent setting", async () => {
   renderGoal(goal("active", { tracker: "github" }));
 
-  expect(await screen.findByText(/^None: issues go to the goal's owner/)).toBeTruthy();
+  expect(await screen.findByText(/^None\. Issues are assigned to the goal's owner/)).toBeTruthy();
   expect(screen.queryByText("Parent")).toBeNull();
   expect(screen.queryByTestId("goal-parent")).toBeNull();
   expect(trackerAsks.filter((url) => url.includes("/choices/parent"))).toEqual([]);
@@ -263,5 +263,5 @@ test.each(["met", "canceled"])("a %s goal shows its fields read-only", async (st
   expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
   expect(screen.queryByRole("switch")).toBeNull();
   expect(screen.queryByRole("radio")).toBeNull();
-  expect(screen.getByText(/^Standard: It takes the clear steps itself/)).toBeTruthy();
+  expect(screen.getByText(/^Standard: Muxxy takes the clear steps without asking/)).toBeTruthy();
 });

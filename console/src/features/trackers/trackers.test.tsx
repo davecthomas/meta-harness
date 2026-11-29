@@ -117,7 +117,7 @@ test("a tracker that is set up shows its settings, its missing sign-in by name, 
   expect(jira.getByText("https://example.atlassian.net")).toBeTruthy();
   expect(jira.getByText("Shipped")).toBeTruthy();
   expect(jira.getByText(/site is the Jira site's address/)).toBeTruthy();
-  expect(jira.getByText(/Each goal that uses Jira sets its own when it is created: Jira project/)).toBeTruthy();
+  expect(jira.getByText(/You choose these for each goal when you create it: Jira project/)).toBeTruthy();
   // The projects the meta-harness works in are the site's setup; which of them a goal uses is the goal's.
   expect(jira.getByText("Projects")).toBeTruthy();
   expect(within(jira.getByTestId("entry-VL")).getByText("Default")).toBeTruthy();
@@ -384,7 +384,7 @@ test("with one tracker set up the form still says which, and one with no sign-in
   expect(screen.queryByTestId("tracker-signed-out")).toBeNull();
 
   rerender(fields([{ ...GITHUB, signed_in: false }], "github"));
-  expect(screen.getByTestId("tracker-signed-out").textContent).toContain("reads no issues until an admin adds one");
+  expect(screen.getByTestId("tracker-signed-out").textContent).toContain("can't read issues until an admin adds one");
 
   rerender(fields([], ""));
   expect(screen.getByTestId("one-tracker").textContent).toContain("None is set up");
@@ -455,7 +455,7 @@ test("the choice of no tracker can be the default, and has nothing to set up or 
 });
 
 test("a task kept in the meta-harness reads as that, with no link to anywhere else", () => {
-  expect(refLabel("mh:i-0123456789ab")).toBe("Kept here · 6789ab");
+  expect(refLabel("mh:i-0123456789ab")).toBe("Muxxy task · 6789ab");
   expect(issueUrl("mh:i-0123456789ab")).toBeNull();
   expect(refLabel("jira:VL-12")).toBe("VL-12");
 });

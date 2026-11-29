@@ -18,7 +18,7 @@ function show(offered: Autonomy[] | null, value: Autonomy = "standard") {
         : new Response(JSON.stringify({ autonomy_modes: offered }), { status: 200, headers: { "Content-Type": "application/json" } }),
     ),
   );
-  render(<MantineProvider theme={theme}><AutonomyPicker label="How much it does without asking" value={value} onChange={() => undefined} /></MantineProvider>);
+  render(<MantineProvider theme={theme}><AutonomyPicker label="How much Muxxy does without asking" value={value} onChange={() => undefined} /></MantineProvider>);
 }
 
 test("YOLO is offered only where the sysadmin allows it", async () => {

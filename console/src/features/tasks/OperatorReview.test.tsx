@@ -46,7 +46,7 @@ test("a running task with a pull request offers the review to take over, and a c
 test("while the agent's review still runs, a claimed review says it will wait, and can be given back", async () => {
   const asked = served({});
   inPage(<OperatorReview task={{ ...TASK, review_claimed_by: "dave" }} rounds={[]} onChanged={() => undefined} />);
-  expect(screen.getByTestId("operator-review").textContent).toContain("dave took this review over");
+  expect(screen.getByTestId("operator-review").textContent).toContain("dave took over this review");
   expect(screen.queryByRole("button", { name: /Submit/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Give the review back to the agent" }));
   await waitFor(() => expect(asked).toEqual([{ url: "/v1/tasks/t-1/review/release", body: null }]));
@@ -56,7 +56,7 @@ test("the operator keeps the agent's right findings, adds their own, and submits
   const asked = served({});
   const waits = { ...TASK, review_claimed_by: "dave", waiting_on: "operator_review" } as Task;
   inPage(<OperatorReview task={waits} rounds={[ROUND]} onChanged={() => undefined} />);
-  expect(screen.getByTestId("operator-review").textContent).toContain("This review waits for dave's verdict");
+  expect(screen.getByTestId("operator-review").textContent).toContain("This review is waiting for dave's verdict");
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Keep the agent's finding 1" }));
   fireEvent.click(screen.getByRole("button", { name: "Add a finding" }));

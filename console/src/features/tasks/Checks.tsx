@@ -99,12 +99,12 @@ export function Checks({ checks, error }: { checks: PullChecks | null; error: st
       </Text>
       <Text size="xs" c="dimmed">
         {checks.of === "merge"
-          ? "These run at the same time on the merge; a deploy waits for the rest to pass. The task closes when they all pass. A run a newer merge replaced counts by the newer run."
-          : "These run at the same time on every new commit. The task's review starts when they have all passed; a failed one sends the task to a fix run."}
+          ? "The task closes when all of these checks pass. If a newer merge replaced one of these runs, the newer run's result counts."
+          : "The review starts when all of these checks pass. If one fails, the task goes to a fix run."}
       </Text>
       {error && <Text size="xs" c="orange">The last read failed, so this may be out of date: {error}</Text>}
       {checks.total > 0 && (
-        <DataTable head={["Check", "State", "Time", "Usually", ""]} minWidth={560}>
+        <DataTable head={["Check", "State", "Time", "Usual time", ""]} minWidth={560}>
           {checks.checks.map((check) => {
             const took = ran(check, now);
             return (
@@ -113,7 +113,7 @@ export function Checks({ checks, error }: { checks: PullChecks | null; error: st
                   <Text size="sm">{check.name}</Text>
                   {check.replaced && (
                     <Text size="sm" c="dimmed" data-testid="check-replaced">
-                      {check.replaced.conclusion === "cancelled" ? "Canceled by a newer merge" : "Failed here"}; the newer commit's run counts
+                      {check.replaced.conclusion === "cancelled" ? "Canceled by a newer merge" : "Failed here"}. The newer commit's run counts instead.
                     </Text>
                   )}
                 </Table.Td>

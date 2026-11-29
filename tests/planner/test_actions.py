@@ -116,7 +116,7 @@ def test_each_action_says_what_its_button_is_for_from_the_records():
     assert said == [
         "CSV export: its pull request passed checks and review.",
         "Import failed: ran out of turns.",
-        "Search is held as too large for one pull request.",
+        "Search has not started: Muxxy judged it too large for one pull request.",
     ]
     spent = actions.for_goal({"id": "g-1", "status": "budget_exhausted", "max_usd": "40.00"}, [], [])
     assert spent[0]["what"] == "The goal has spent its budget of $40.00, so its work has stopped."
@@ -149,3 +149,25 @@ def test_a_canceled_review_of_an_older_version_offers_another():
     assert found["buttons"][1]["label"] == "Review again (up to $4)"
     assert bare["buttons"][1]["label"] == "Review again"
     assert all(b["action"] != "review_plan" for b in same["buttons"])
+
+
+def test_a_plan_reads_as_approved_only_when_it_was():
+    plan = {"version": 1, "drafts": [{"draft_id": "a"}]}
+
+    approved = actions.plan_decision({"status": "active", "plan_approved_at": "2026-11-29T10:00:00Z"}, plan)
+    assert approved["says"] == "This plan is approved. Its 1 task is now part of the goal."
+    # A goal from before approvals were dated, still running: its plan was approved.
+    assert actions.plan_decision({"status": "active"}, plan)["says"].startswith("This plan is approved.")
+
+    # Canceled or set aside while it was still planning: nobody approved this plan, and the page said they had.
+    canceled = actions.plan_decision({"status": "canceled", "plan_approved_at": None}, plan)
+    assert canceled["says"] == "This plan was not approved: the goal was canceled."
+    assert canceled["buttons"] == []
+    assert (
+        actions.plan_decision({"status": "paused"}, plan)["says"]
+        == "This plan was not approved: the goal has not started."
+    )
+    # Paused after its plan was approved: still approved.
+    assert actions.plan_decision({"status": "paused", "plan_approved_at": "x"}, plan)["says"].startswith(
+        "This plan is approved."
+    )

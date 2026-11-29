@@ -51,7 +51,7 @@ export function CancelGoal({ tasks, createdIssues = false, tracker = "its tracke
       <Modal opened={asking} onClose={() => setAsking(false)} title="Cancel the goal">
         <Stack gap="md" data-testid="cancel-goal">
           <Text size="sm">
-            The goal takes in no more issues.
+            The goal stops picking up new issues.
             {effect.canceled.length > 0 && ` ${count(effect.canceled.length, "task that has not started is", "tasks that have not started are")} canceled.`}
             {effect.stopped.length > 0 && ` ${count(effect.stopped.length, "running task is", "running tasks are")} stopped.`}
             {(effect.canceled.length > 0 || effect.stopped.length > 0) && " Reopening the goal later does not bring them back: it makes new tasks for its open issues."}
@@ -59,7 +59,7 @@ export function CancelGoal({ tasks, createdIssues = false, tracker = "its tracke
           {effect.left.length > 0 && (
             <Stack gap={4}>
               <Text size="sm">
-                {count(effect.left.length, "task has a pull request open and is", "tasks have a pull request open and are")} left as {effect.left.length === 1 ? "it is" : "they are"}. Nothing more is asked of you for {effect.left.length === 1 ? "it" : "them"}; merge or close {effect.left.length === 1 ? "it" : "them"} on the code host if you want to:
+                {count(effect.left.length, "task has a pull request open and is", "tasks have a pull request open and are")} left as {effect.left.length === 1 ? "it is" : "they are"}. You do not have to do anything with {effect.left.length === 1 ? "it" : "them"}. Merge or close {effect.left.length === 1 ? "it" : "them"} on GitHub if you want to:
               </Text>
               <Group gap="xs">
                 {effect.left.map((id) => (

@@ -33,7 +33,7 @@ const names = (value: any) => (value as { name: string }[]).map((t) => t.name);
 
 test("a tier is added last with a name no other has, and is marked not saved", () => {
   const staged = show({ ...ROUTER, tiers: [...ROUTER.tiers, { name: "tier-4", models: [] }] });
-  expect(screen.getByText(/tried on its tier's candidates in order/)).toBeTruthy();
+  expect(screen.getByText(/tries a task on its tier's models in the order listed/)).toBeTruthy();
   expect(screen.getByTestId("tier-marks-tier-4").textContent).toContain("not saved");
   expect(screen.getByTestId("tier-marks-simple").textContent).not.toContain("not saved");
 
@@ -72,5 +72,5 @@ test("someone who only reads the configuration sees no way to change the tiers",
 
 test("with no tier it says no task can be routed and what to do", () => {
   show({ tiers: [] });
-  expect(screen.getByTestId("no-tiers").textContent).toContain("Add one, give it a candidate, and make it the default tier");
+  expect(screen.getByTestId("no-tiers").textContent).toContain("Add a tier, give it a model, and make it the default tier");
 });

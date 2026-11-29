@@ -742,7 +742,10 @@ def create_app(
         """move, returning the fields that changed with their old values, as change_with does."""
         current = load(goal_id)["status"]
         if current not in origins:
-            raise HTTPException(status_code=409, detail=f"a {current} goal cannot become {status} this way")
+            raise HTTPException(
+                status_code=409,
+                detail=f"the goal is {current}, so it cannot become {status}. Reload the page to see what it can do now",
+            )
         return change_with(goal_id, who, status=status)
 
     drafting.check_settings()
@@ -1039,7 +1042,9 @@ def create_app(
         try:
             page = await asyncio.to_thread(events.read, 0, 500, task_id=task_id, event_type="attempt_finished")
         except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
-            raise HTTPException(status_code=502, detail=f"could not read the task's attempts: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"could not read the task's attempts: {err}. Reload the page to try again"
+            ) from err
         shown = []
         for event in page["events"]:
             p = event["payload"]
@@ -1262,7 +1267,9 @@ def create_app(
         try:
             installed = await apps.installed()
         except Exception as err:  # noqa: BLE001 - say why; the page still lists the registry
-            raise HTTPException(status_code=502, detail=f"could not list the GitHub Apps' repos: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"could not list the GitHub Apps' repos: {err}. Reload the page to try again"
+            ) from err
         registered = {name.lower() for name in repos.registry()}
         return {
             "repos": sorted(
@@ -1556,14 +1563,14 @@ def create_app(
         if chosen_tracker == tracker_registry.OWN.scheme and not planned:
             raise HTTPException(
                 status_code=422,
-                detail="a goal that uses no issue tracker has no issues to take in: its work is planned from its "
+                detail="a goal with no issue tracker has no issues to start from, so it has to be planned from its "
                 "description. Choose to plan it from the description, or choose a tracker for the goal",
             )
         if not body.label and not body.refs and not planned and not assigned:
             raise HTTPException(
                 status_code=422,
-                detail="a goal needs issues to take in: give it a label, or pick issues by ref. Where its "
-                "tracker supports it, you can also have the goal take the issues assigned to Muxxy",
+                detail="a goal needs issues to work on: give it a label, or pick the issues yourself. Where its "
+                "tracker supports it, the goal can also take the issues assigned to Muxxy",
             )
         if why := parallel_reason(body.max_parallel):
             raise HTTPException(status_code=422, detail=why)
@@ -1809,11 +1816,15 @@ def create_app(
                 if task_id not in known:
                     found.append(tasks.get(task_id))
         except TaskApiError as err:
-            raise HTTPException(status_code=502, detail=f"could not read the goal's tasks: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"could not read the goal's tasks: {err}. Reload the page to try again"
+            ) from err
         try:
             recorded = progress.pull_request_events(events, task_ids) if task_ids else []
         except Exception as err:  # noqa: BLE001 - an unreachable event service is the caller's 502
-            raise HTTPException(status_code=502, detail=f"could not read the tasks' events: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"could not read the tasks' events: {err}. Reload the page to try again"
+            ) from err
         return progress.issues_progress(links, found, recorded)
 
     @app.get("/v1/goals/{goal_id}/spend")
@@ -1826,13 +1837,17 @@ def create_app(
         try:
             found = tasks.list(None, goal_id, TASKS_PAGE)
         except TaskApiError as err:
-            raise HTTPException(status_code=502, detail=f"could not read the goal's tasks: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"could not read the goal's tasks: {err}. Reload the page to try again"
+            ) from err
         rows = []
         for task in found:
             try:
                 page = events.read(0, 5000, task_id=task["id"], event_type=",".join(spend.SPEND_EVENT_TYPES))
             except Exception as err:  # noqa: BLE001 - an unreachable event service is the caller's 502
-                raise HTTPException(status_code=502, detail=f"could not read the tasks' events: {err}") from err
+                raise HTTPException(
+                    status_code=502, detail=f"could not read the tasks' events: {err}. Reload the page to try again"
+                ) from err
             runs = spend.runs(page["events"])
             rows.append(
                 {
@@ -1874,33 +1889,44 @@ def create_app(
         with app.state.pool.connection() as conn:
             link = store.link(conn, ref)
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
-            raise HTTPException(status_code=404, detail=f"the goal does not hold {ref}")
+            raise HTTPException(
+                status_code=404,
+                detail=f"{ref} is not one of this goal's issues. Reload the page to see the issues it has",
+            )
         ended = None
         if link["task_id"]:
             try:
                 task = tasks.get(link["task_id"])
             except TaskApiError as err:
-                raise HTTPException(status_code=502, detail=f"could not read the issue's task: {err}") from err
+                raise HTTPException(
+                    status_code=502, detail=f"could not read the issue's task: {err}. Try again"
+                ) from err
             live = task["status"] in ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
             if live and task.get("pr_url") and not force:
                 raise HTTPException(
                     status_code=409,
                     detail=(
-                        f"its task {task['id']} has pull request {task['pr_url']} open: its work is done and "
-                        "waiting. Removing the issue cancels the task and leaves the pull request open"
+                        f"its task {task['id']} has pull request {task['pr_url']} open and waiting to merge. Removing the "
+                        "issue cancels the task and leaves the pull request open. Reload the page, then remove "
+                        "it again"
                     ),
                 )
             if live:
                 try:
                     tasks.cancel(task["id"], f"its issue was removed from goal {goal_id}", who)
                 except TaskApiError as err:
-                    raise HTTPException(status_code=502, detail=f"could not cancel the issue's task: {err}") from err
+                    raise HTTPException(
+                        status_code=502, detail=f"could not cancel the issue's task: {err}. Try again"
+                    ) from err
                 ended = task["id"]
         try:
             with app.state.pool.connection() as conn:
                 store.drop_ref(conn, goal_id, ref)
         except store.NotFound as err:
-            raise HTTPException(status_code=404, detail=f"the goal does not hold {ref}") from err
+            raise HTTPException(
+                status_code=404,
+                detail=f"{ref} is not one of this goal's issues. Reload the page to see the issues it has",
+            ) from err
         events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return {"goal_id": goal_id, "dropped": ref, "task_canceled": ended}
 
@@ -1910,7 +1936,9 @@ def create_app(
         try:
             return activity.activity(cost_facts.every_task(tasks), events, days)
         except TaskApiError as err:
-            raise HTTPException(status_code=502, detail=f"could not read the tasks: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"could not read the tasks: {err}. Reload the page to try again"
+            ) from err
 
     @app.patch("/v1/goals/{goal_id}")
     async def patch(goal_id: str, body: GoalPatch, who: str = Depends(operator)) -> dict:
@@ -2140,7 +2168,9 @@ def create_app(
         try:
             return await create(GoalIn(**fields), who)
         except ValidationError as err:
-            raise HTTPException(status_code=422, detail=f"the new goal could not be made: {err}") from err
+            raise HTTPException(
+                status_code=422, detail=f"the new goal could not be made: {err}. Create it from New goal instead"
+            ) from err
 
     next_steps.register(app, operator, load, next_steps.NextSteps(tasks, events, next_steps_writer), start_goal)
 

@@ -28,7 +28,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
     api.trackers().then((found) => setSupported(found.trackers), (err) => setError(err instanceof Error ? err.message : String(err)));
   }, []);
 
-  if (error) return <ErrorAlert error={`The supported trackers could not be read: ${error}`} />;
+  if (error) return <ErrorAlert error={`The issue trackers could not be loaded: ${error}. Reload the page to try again.`} />;
   if (!supported) return null;
   const setUp: Record<string, any> = s.document.trackers ?? {};
   // With no tracker set up, new goals use none.
@@ -52,7 +52,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
             onCommit={(v) => stageOptional(s, ["label"], v.trim())}
           />
           <Text size="sm" c="dimmed">
-            Put on every issue Muxxy creates or changes. No spaces. Empty: ai:muxxy.
+            Muxxy puts this label on every issue it creates or changes. No spaces. If you leave it empty, the label is ai:muxxy.
           </Text>
         </Stack>
       </Paper>
@@ -101,14 +101,14 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
                 <Text size="sm">
                   Missing: <Text span ff="monospace">{tracker.missing_credentials.join(", ")}</Text>. A sign-in is a secret, so it
                   is not set here: add each as a secret of the deployment (Secret Manager), then deploy. Until then a goal that
-                  uses {tracker.title} reads no issues, and says so.
+                  uses {tracker.title} can't read its issues.
                 </Text>
               </Alert>
             )}
             <Reasons reasons={s.reasons(`tracker:${tracker.scheme}`)} />
             {isSetUp && tracker.goal_settings.length > 0 && (
               <Text size="sm" c="dimmed" mt="sm">
-                Each goal that uses {tracker.title} sets its own when it is created: {tracker.goal_settings.map((g) => g.label).join("; ")}.
+                You choose these for each goal when you create it: {tracker.goal_settings.map((g) => g.label).join("; ")}.
               </Text>
             )}
             {isSetUp && tracker.settings.length > 0 && (
@@ -154,7 +154,7 @@ function SettingField(props: { staging: Staging; tracker: Tracker; setting: Trac
       kind="text"
       label={`${tracker.title}: ${setting.label}`}
       value={typeof value === "string" ? value : ""}
-      empty={<Text size="sm" c="dimmed">{setting.required ? "Not set yet" : "The usual"}</Text>}
+      empty={<Text size="sm" c="dimmed">{setting.required ? "Not set yet" : "The default"}</Text>}
       changed={changed(s, path)}
       readOnly={s.readOnly}
       onCommit={(v) => (setting.required ? s.stage(path, v.trim()) : stageOptional(s, path, v.trim()))}
@@ -212,7 +212,7 @@ function ChoiceSetting(props: { staging: Staging; tracker: Tracker; setting: Tra
         what={what}
         where={where}
         value={typeof props.value === "string" ? props.value : ""}
-        empty={setting.required ? "Not set yet" : "The usual"}
+        empty={setting.required ? "Not set yet" : "The default"}
         changed={changed(s, props.path)}
         readOnly={s.readOnly}
         known={known}
@@ -242,7 +242,7 @@ function StatusNames(props: { staging: Staging; tracker: Tracker; path: string[]
               what="status"
               where={where}
               value={names[status] ?? ""}
-              empty="The usual"
+              empty="The default"
               changed={changed(s, [...path, status])}
               readOnly={s.readOnly}
               known={known}
@@ -298,7 +298,7 @@ function EntriesSetting(props: { staging: Staging; tracker: Tracker; setting: Tr
     <Stack gap="sm">
       {Object.keys(before).length > 0 && (
         <Text size="xs" c="orange" data-testid={`entries-before-${setting.name}`}>
-          This setup is from before {setting.label.toLowerCase()} were listed: its {(setting.settings ?? []).filter((sub) => before[sub.name] !== undefined).map((sub) => sub.label.toLowerCase()).join(" and ")} apply to every {one}. The first {one} you add takes them over.
+          This setup is from before {setting.label.toLowerCase()} were listed: its {(setting.settings ?? []).filter((sub) => before[sub.name] !== undefined).map((sub) => sub.label.toLowerCase()).join(" and ")} apply to every {one}. The first {one} you add gets these settings.
         </Text>
       )}
       {Object.keys(entries).length === 0 && <Text size="sm" c="dimmed">None yet. Add the first below.</Text>}
@@ -311,7 +311,7 @@ function EntriesSetting(props: { staging: Staging; tracker: Tracker; setting: Tr
               {known?.length && !known.includes(key) ? <Text size="xs" c="orange">{tracker.title} has no {one} {key} that its sign-in can see</Text> : null}
             </Group>
             {!s.readOnly && (
-              <Tooltip label={chosen === key ? `The default ${one} stays: make another the default first` : `Stop working in ${key}. A goal that uses it must be closed first.`}>
+              <Tooltip label={chosen === key ? `You can't remove the default ${one}. Make another the default first.` : `Stop working in ${key}. A goal that uses it must be closed first.`}>
                 <Button size="xs" variant="subtle" color="red" disabled={chosen === key} onClick={() => s.stage([...path, key], undefined)} aria-label={`Remove ${key}`}>
                   Remove
                 </Button>

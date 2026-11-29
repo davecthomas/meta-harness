@@ -10,8 +10,8 @@ import { getIn, joinCandidate, move, setIn, splitCandidate } from "./staging";
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "max"];
 const ON_EXHAUSTED = [
-  { value: "escalate", label: "Escalate one tier up" },
-  { value: "fail", label: "Fail" },
+  { value: "escalate", label: "Try the next tier up" },
+  { value: "fail", label: "Fail the task" },
 ];
 
 // With the value itself first when the list does not name it, so a select can show what the document holds.
@@ -64,7 +64,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
   return (
     <>
       <Text size="sm" c="dimmed" mb="md" maw={860}>
-        Tiers go from the easiest work to the hardest. A task is tried on its tier's candidates in order.
+        Tiers go from the easiest work to the hardest. Muxxy tries a task on its tier's models in the order listed.
       </Text>
       <Facts
         items={[
@@ -105,10 +105,10 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
             />,
           ],
           [
-            "When a tier is used up",
+            "When every model in a tier has failed",
             <InlineField
               kind="select"
-              label="When a tier is used up"
+              label="When every model in a tier has failed"
               value={exhausted}
               data={ON_EXHAUSTED.some((o) => o.value === exhausted) ? ON_EXHAUSTED : [{ value: exhausted, label: exhausted }, ...ON_EXHAUSTED]}
               changed={changed(s, ["on_exhausted"])}
@@ -127,7 +127,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
       {!s.readOnly && removedTiers.length > 0 && <div style={{ marginTop: 16 }}><RemovedRows what="tier" rows={removedTiers} /></div>}
       {tiers.length === 0 && (
         <Text size="sm" c="dimmed" mt="md" data-testid="no-tiers">
-          No tier yet, so no task can be routed. Add one, give it a candidate, and make it the default tier.
+          No tiers yet, so no task can run. Add a tier, give it a model, and make it the default tier.
         </Text>
       )}
       {!s.readOnly && (
@@ -249,13 +249,13 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         readOnly={s.readOnly}
         onCommit={(v) => stageOptional(s, [...path, "description"], v.trim())}
       />
-      <SubTitle mt="md">Candidates, in order</SubTitle>
+      <SubTitle mt="md">Models, in the order tried</SubTitle>
       <Stack gap={6}>
         {candidates.map((candidate, i) => {
           const { profile, model } = splitCandidate(String(candidate));
           const was = original[i] === undefined ? null : splitCandidate(String(original[i]));
           const replace = (next: string) => setCandidates(candidates.map((m, j) => (j === i ? next : m)));
-          const where = `candidate ${i + 1} in ${tier.name}`;
+          const where = `model ${i + 1} in ${tier.name}`;
           return (
             <Stack key={i} gap={2}>
               <Group gap="xs" wrap="nowrap" align="center">
@@ -263,7 +263,7 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
                 <div style={{ flex: "0 0 auto", minWidth: 0 }}>
                 <InlineField
                   kind="select"
-                  label={`Profile of ${where}`}
+                  label={`Profile for ${where}`}
                   value={profile || null}
                   data={withValue(profiles, profile)}
                   display={profile ? <Badge variant="dot" tt="none">{profile}</Badge> : undefined}
@@ -278,7 +278,7 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
                 <InlineField
                   kind="select"
                   searchable
-                  label={`Model of ${where}`}
+                  label={`Model ${i + 1} in ${tier.name}`}
                   value={model || null}
                   data={withValue(models, model)}
                   // One line, cut with "…" where the card is narrow, and whole on hover: a long name ran under
@@ -305,12 +305,12 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         })}
         <Reasons reasons={s.reasons(`${at}:candidates`)} />
         {original.length > candidates.length && <Badge size="xs" color="yellow" variant="light" tt="none">not saved: {original.length - candidates.length} removed</Badge>}
-        {!s.readOnly && <RemovedRows compact what={`candidate of ${tier.name}`} rows={removedCandidates} />}
+        {!s.readOnly && <RemovedRows compact what={`model of ${tier.name}`} testId={`candidate of ${tier.name}`} rows={removedCandidates} />}
       </Stack>
       {!s.readOnly && (
         <Group mt="sm">
           <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={() => setCandidates([...candidates, joinCandidate(profiles[0] ?? "", "")])}>
-            Add candidate to {tier.name}
+            Add a model to {tier.name}
           </Button>
         </Group>
       )}

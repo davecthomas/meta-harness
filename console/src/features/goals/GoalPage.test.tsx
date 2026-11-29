@@ -163,7 +163,7 @@ test("Complete goal sets the goal met, and Reopen goal makes it active again", a
 
   // Completing asks first, saying what happens to the goal's tasks.
   fireEvent.click(await screen.findByRole("button", { name: "Complete goal" }));
-  expect(await screen.findByText(/Tasks already running go on to their pull requests/)).toBeTruthy();
+  expect(await screen.findByText(/Running tasks continue to their pull requests/)).toBeTruthy();
   expect(posted).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Mark it met" }));
   fireEvent.click(await screen.findByRole("button", { name: "Reopen goal" }));
@@ -500,7 +500,7 @@ test("a review's open problems are in the decision's box, over Fix and Approve, 
   expect(problems.compareDocumentPosition(fix) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // Said once: the review's own section has its summary, not the problem again.
   expect(screen.getAllByText("The new event is not in the schema snapshot.")).toHaveLength(1);
-  expect(screen.getByTestId("plan-glance").textContent).toBe("1 task in r · may spend up to $3 of your $100 budget · 1 can start at once");
+  expect(screen.getByTestId("plan-glance").textContent).toBe("1 task in r · may spend up to $3 of your $100 budget · 1 can start right away");
 });
 
 test("the figures are not said again under a decision that already says what the plan may spend", async () => {

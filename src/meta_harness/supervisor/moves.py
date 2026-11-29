@@ -18,19 +18,19 @@ if TYPE_CHECKING:
 
 # Every move, with what its button does. The console holds each one's label and confirmation.
 MOVES = {
-    "merge": "Merge the pull request: its review is clean.",
+    "merge": "Merge the pull request: its review passed.",
     "resolve_and_merge": (
-        "Resolve the conflict with the base in a fix run, then run its checks and a review, and merge once the "
-        "review is clean."
+        "Resolve the conflict with the default branch in a fix run, then run its checks and a review, and merge once "
+        "the review passes."
     ),
-    "retry_stronger": "Run the review loop again with a stronger model writing the fixes.",
-    "retry": "Send the task back through its review loop, or run it again when it has no pull request.",
+    "retry_stronger": "Run the review and its fixes again, with a stronger model writing the fixes.",
+    "retry": "Send the task back to review, or run it again when it has no pull request.",
     "merge_as_is": "Merge the pull request with the last review's findings unfixed.",
-    "open_pull_request": "Open the pull request on the code host, for an approval or a rule only a person lifts.",
+    "open_pull_request": "Open the pull request on the code host, to approve it or lift a rule only a person can.",
     "open_goal": "Open the task's goal, to resume it or approve its plan.",
     "start_over": (
-        "Close the pull request, delete its branch, and run the task fresh from the current base, with a new "
-        "pull request."
+        "Close the pull request, delete its branch, and run the task again from the current default branch, with a "
+        "new pull request."
     ),
     "cancel": "Cancel the task. Its pull request stays open on the code host.",
 }

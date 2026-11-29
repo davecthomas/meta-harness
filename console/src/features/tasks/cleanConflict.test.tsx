@@ -37,7 +37,7 @@ test("the workflow's reason for a clean review a conflict kept from merging reco
 test("an older task whose last review was clean says so, and its first button is the recommended Merge", () => {
   show("the review loop used its 3 fix rounds", [reviewed("changes", 1), reviewed("clean", 2)]);
 
-  expect(screen.getByText("The review is clean, and the merge waits on a conflict")).toBeTruthy();
+  expect(screen.getByText("The review passed, but a conflict blocks the merge")).toBeTruthy();
   const buttons = screen.getAllByRole("button");
   expect(buttons[0].textContent).toBe("Merge (recommended)");
   expect(screen.queryByRole("button", { name: /stronger model/ })).toBeNull();

@@ -344,7 +344,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     """Adds the routes. load(goal_id) reads the goal or answers 404."""
 
     def refused(err: NarrativeError) -> HTTPException:
-        return HTTPException(status_code=503, detail=f"there is no narrative to show yet: {err}")
+        return HTTPException(status_code=503, detail=f"there is no narrative to show yet: {err}. Try again in a minute")
 
     @app.get("/v1/overview/personas")
     def readers(who: str = Depends(operator)) -> dict:

@@ -67,7 +67,7 @@ test("Pull request open lists the tasks waiting on someone, and clears the ones 
   fireEvent.click(screen.getByRole("checkbox", { name: "Clear Fix the crash" }));
   // Clearing asks first, saying what happens to each task, and clears only from its dialog.
   fireEvent.click(screen.getByRole("button", { name: "Clear selected (1)" }));
-  expect(await screen.findByText(/one whose pull request merged is marked done, and any other is canceled/)).toBeTruthy();
+  expect(await screen.findByText(/A task whose pull request merged is marked done, and any other task is canceled/)).toBeTruthy();
   expect(posted).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Clear 1" }));
 

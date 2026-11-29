@@ -344,7 +344,9 @@ def register(
         try:
             return await next_steps.for_goal(goal, write)
         except NextStepsError as err:
-            raise HTTPException(status_code=503, detail=f"there are no next steps to show yet: {err}") from err
+            raise HTTPException(
+                status_code=503, detail=f"there are no next steps to show yet: {err}. Try again in a minute"
+            ) from err
 
     @app.post("/v1/goals/{goal_id}/next-steps/{step}/goal", status_code=201)
     async def start_goal(goal_id: str, step: str, who: str = Depends(operator)) -> dict:

@@ -132,7 +132,7 @@ export function over(step: Step, now = Date.now()): number {
 // Who an actor was, as a reader names them: the service's own work is the planner's.
 export function actorName(actor: string | null | undefined, fallback = "An operator"): string {
   if (!actor) return fallback;
-  return actor === "service" ? "the planner" : actor;
+  return actor === "service" ? "the Goal Planner" : actor;
 }
 
 const same = (a: Step, b: Step) => a.kind === b.kind && a.column === b.column && a.title === b.title && a.detail === b.detail && a.tone === b.tone && !a.runId && !b.runId;
@@ -218,7 +218,7 @@ export function steps(events: MhEvent[]): Step[] {
     switch (e.event_type) {
       case "task_created":
         // A task made blocked waits on other issues first: that time is its own wait, not "Queued".
-        if (p.status === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Blocked", detail: "Waits for the issues it depends on to be done", tone: "plain", start: time });
+        if (p.status === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Blocked", detail: "Waiting for the issues it depends on to close", tone: "plain", start: time });
         else waitFor({ key: `p${e.position}`, column: 0, title: "Queued", detail: "", tone: "plain", start: time });
         break;
       case "task_held": {
@@ -237,7 +237,7 @@ export function steps(events: MhEvent[]): Step[] {
         const to = String(p.to);
         const reason = moneyText(String(p.reason ?? ""));
         if (to === "running") endWait(time);
-        else if (to === "queued" && p.from === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Queued", detail: "What it waited on is done", tone: "plain", start: time });
+        else if (to === "queued" && p.from === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Queued", detail: "The issues it waited for are closed", tone: "plain", start: time });
         else if (to === "queued") queuedAgain(time, `p${e.position}`, "Queued again", reason);
         else if (to === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Blocked", detail: reason, tone: "plain", start: time });
         else if (ENDS[to]) add({ key: `p${e.position}`, kind: "end", column: 4, title: ENDS[to][0], detail: reason, tone: ENDS[to][1], start: time, end: time });
@@ -245,7 +245,7 @@ export function steps(events: MhEvent[]): Step[] {
         break;
       }
       case "task_retried":
-        queuedAgain(time, `p${e.position}`, `${p.action === "merge" ? "Merge asked" : "Retried"} by ${who}`, p.max_usd ? `with a spend limit of ${usd(p.max_usd)}` : "");
+        queuedAgain(time, `p${e.position}`, `${p.action === "merge" ? "Merge requested" : "Retried"} by ${who}`, p.max_usd ? `with a spend limit of ${usd(p.max_usd)}` : "");
         break;
       case "task_driven":
         queuedAgain(time, `p${e.position}`, `Sent back for its ${p.action} by the Task Manager`, moneyText(String(p.why ?? "")));
@@ -283,7 +283,7 @@ export function steps(events: MhEvent[]): Step[] {
         if (p.owner === "operator" && p.ask && out.at(-1)?.column === 4) note(`Needs you: ${p.ask}`);
         break;
       case "task_cancel_requested":
-        note(`Cancel asked${e.actor ? ` by ${actorName(e.actor)}` : ""}${p.reason ? `: ${p.reason}` : ""}`);
+        note(`Cancel requested${e.actor ? ` by ${actorName(e.actor)}` : ""}${p.reason ? `: ${p.reason}` : ""}`);
         break;
       case "run_prompt":
         if (runId) {
@@ -311,7 +311,7 @@ export function steps(events: MhEvent[]): Step[] {
         step.end = time;
         const finished = p.decision === "finished";
         if (step.tone === "plain") step.tone = finished ? "ok" : "bad";
-        if (!finished) step.detail = moneyText(String(p.detail ?? "")) + (p.decision === "next_candidate" ? ". The next candidate takes it" : "");
+        if (!finished) step.detail = moneyText(String(p.detail ?? "")) + (p.decision === "next_candidate" ? ". The next model takes over" : "");
         break;
       }
       case "attempt_chosen": {
@@ -337,17 +337,17 @@ export function steps(events: MhEvent[]): Step[] {
           ?? add({ key: `p${e.position}`, kind: "review", column: 3, title: RUN_TITLES.review, detail: "", tone: "plain", start: lastEnd(time), end: time, candidate: String(p.reviewer ?? "") });
         Object.assign(review, { round: Number(p.round), verdict: String(p.verdict), findings: Number(p.findings) || 0, tone: p.verdict === "clean" ? "ok" : "warn" });
         review.title = `Review round ${p.round}`;
-        review.detail = p.verdict === "clean" ? "Clean" : `${review.findings} finding${review.findings === 1 ? "" : "s"}: changes asked`;
+        review.detail = p.verdict === "clean" ? "Clean" : `${review.findings} finding${review.findings === 1 ? "" : "s"}: changes requested`;
         break;
       }
       case "review_hold":
-        waitFor({ key: `p${e.position}`, column: 3, title: "Held for an operator", detail: moneyText(String(p.reason ?? "")), tone: "warn", start: time });
+        waitFor({ key: `p${e.position}`, column: 3, title: "Waiting for a person", detail: moneyText(String(p.reason ?? "")), tone: "warn", start: time });
         break;
       case "operator_review_claimed":
         waitFor({ key: `p${e.position}`, column: 3, title: `Review taken by ${who}`, detail: "", tone: "warn", start: time });
         break;
       case "operator_review_released":
-        note(`${who} gave the review back`);
+        note(`${who} gave the review back to the agent`);
         endWait(time);
         break;
       case "operator_review_submitted":
@@ -362,7 +362,7 @@ export function steps(events: MhEvent[]): Step[] {
         note(`${who} dismissed finding ${p.finding} of round ${p.round}: ${p.reason}`);
         break;
       case "budget_hold":
-        waitFor({ key: `p${e.position}`, column: 0, title: "Held for budget", detail: moneyText(String(p.reason ?? "")), tone: "warn", start: time });
+        waitFor({ key: `p${e.position}`, column: 0, title: "Waiting for more budget", detail: moneyText(String(p.reason ?? "")), tone: "warn", start: time });
         break;
       case "budget_decision":
         note(p.action === "raise" ? `${who} raised the spend limit to ${usd(p.max_usd)}` : `${who} ended the task`);
@@ -407,9 +407,9 @@ export function steps(events: MhEvent[]): Step[] {
   if (newest?.end) {
     const pushed = newest.kind === "pull_request" || (newest.kind === "run" && newest.tone === "ok" && pull !== "");
     const waiting = pushed
-      ? { title: "Waiting for the pull request's checks", detail: "The code host is running the repo's checks on the new commit. Its review starts when they pass.", column: 2, kind: "checks" as StepKind }
+      ? { title: "Waiting for the pull request's checks", detail: "GitHub is running the repo's checks on the new commit. The review starts when they pass.", column: 2, kind: "checks" as StepKind }
       : newest.kind === "merged"
-        ? { title: "Waiting for the merge commit's checks", detail: "The code host is running the repo's checks on the merge. The task closes when they pass.", column: 4, kind: "merge_checks" as StepKind }
+        ? { title: "Waiting for the merge commit's checks", detail: "GitHub is running the repo's checks on the merge commit. The task closes when they pass.", column: 4, kind: "merge_checks" as StepKind }
         : null;
     if (waiting) out.push({ ...waiting, key: `after-${newest.key}`, tone: "plain", start: newest.end, end: null, url: pull ? `${pull}/checks` : undefined, notes: [], now: false });
   }

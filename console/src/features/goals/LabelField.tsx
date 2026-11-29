@@ -41,7 +41,7 @@ export function LabelOption({ row }: { row: LabelSuggestion }) {
     <Group justify="space-between" wrap="nowrap" gap="md" w="100%">
       <Text size="sm" ff="monospace">{row.label}</Text>
       <Text size="xs" c={row.allHeld ? "orange" : "dimmed"} ta="right">
-        {row.count} open{row.allHeld ? ` · all held by goal ${row.heldBy.join(", ")}` : ""} · {row.repos.join(", ")}
+        {row.count} open{row.allHeld ? ` · all already in goal ${row.heldBy.join(", ")}` : ""} · {row.repos.join(", ")}
       </Text>
     </Group>
   );
@@ -61,7 +61,7 @@ export function LabelField({ value, onChange, repos, required = true, fieldProps
         label="Label"
         description="An open issue with this label, in any of the goal's repos, becomes one of its tasks."
         required={required}
-        placeholder="meta-harness:bootstrap"
+        placeholder="muxxy:bootstrap"
         value={value}
         onChange={onChange}
         data={options.map((o) => o.label)}

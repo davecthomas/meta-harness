@@ -148,9 +148,9 @@ class Admission:
         found: dict[str, Hold] = {}
         if engaged or draining:
             stopped = (
-                Hold("kill_switch", "the kill switch is on: no task may start")
+                Hold("kill_switch", "the kill switch is on, so no task starts until an admin turns it off")
                 if engaged
-                else Hold("draining", "the scheduler is draining for a deploy: no new task starts until it ends")
+                else Hold("draining", "a deploy is under way: no new task starts until it ends")
             )
             # A task being canceled is not waiting to start.
             found = {task["id"]: stopped for task in queued if not task.get("cancel_requested")}
@@ -172,7 +172,8 @@ class Admission:
             if len(in_flight) >= limit and task.get("task_type") != "smoke":
                 found[task["id"]] = Hold(
                     "system_parallel",
-                    f"the system already runs {len(in_flight)} tasks, its limit",
+                    f"{_tasks(len(in_flight))} {'is' if len(in_flight) == 1 else 'are'} running, the most Muxxy runs "
+                    "at once. This one starts when one ends",
                     {"holders": sorted(in_flight)},
                 )
                 continue
@@ -188,7 +189,9 @@ class Admission:
                 await self.start(task["id"])
             except Exception as err:  # noqa: BLE001 - any failure to start: free the area and say why
                 await asyncio.to_thread(_unlock, task["id"])
-                found[task["id"]] = Hold("start_failed", f"the RunTask workflow did not start: {err}")
+                found[task["id"]] = Hold(
+                    "start_failed", f"the task's run did not start: {err}. The scheduler tries again by itself"
+                )
                 continue
             in_flight.add(task["id"])
             self._running_goal[task["id"]] = task.get("goal_id")
@@ -309,7 +312,8 @@ class Admission:
             holders = sorted(t for t, g in self._running_goal.items() if g == goal_id)
             return Hold(
                 "goal_parallel",
-                f"goal {goal_id} already runs {per_goal[goal_id]} tasks, its limit",
+                f"goal {goal_id} has {_tasks(per_goal[goal_id])} running, the most it runs at once. This one starts "
+                "when one ends",
                 {"goal_id": goal_id, "holders": holders},
             )
         return None
@@ -327,7 +331,11 @@ class Admission:
         if goal["status"] == "budget_exhausted" and goal.get("budget_policy") == "track":
             return Hold("goal_status", f"goal {goal_id} is starting again", {"goal_id": goal_id, "status": "active"})
         if goal["status"] == "budget_exhausted":
-            return Hold("goal_budget", f"goal {goal_id} is stopped by its budget", {"goal_id": goal_id})
+            return Hold(
+                "goal_budget",
+                f"goal {goal_id} has spent its budget. Raise the budget to carry on",
+                {"goal_id": goal_id},
+            )
         if goal["status"] != "active" and not planning:
             return Hold(
                 "goal_status", f"goal {goal_id} is {goal['status']}", {"goal_id": goal_id, "status": goal["status"]}
@@ -352,9 +360,9 @@ class Admission:
         if spent + granted >= line:
             return Hold(
                 "goal_budget",
-                f"goal {goal_id} spent {usd(spent)} of its {usd(goal['max_usd'])} budget and holds {usd(granted)} "
-                f"for runs under way, which reaches the {usd(line)} it stops at. It starts when one of them ends "
-                "with money to spare, or when the goal's budget is raised",
+                f"goal {goal_id} spent {usd(spent)} of its {usd(goal['max_usd'])} budget and has set aside "
+                f"{usd(granted)} for the runs under way. Together that reaches {usd(line)}, where the goal stops. This "
+                "task starts when one of those runs ends having spent less, or when you raise the goal's budget",
                 detail | {"granted_usd": str(granted)},
             )
         return None
@@ -373,6 +381,11 @@ class Admission:
         with db.connect(autocommit=True) as conn:
             granted = goal_grants.outstanding(conn, goal_id, running)
         return total, granted
+
+
+def _tasks(count: int) -> str:
+    """A count of tasks as a person says it: 1 task, 2 tasks."""
+    return f"{count} task{'' if count == 1 else 's'}"
 
 
 def kill_switch_engaged() -> bool:
@@ -455,7 +468,9 @@ def _lock(task_id: str, repo: str, areas: list[str], published: set[str] | froze
         if blocking:
             return Hold(
                 "repo_area",
-                f"repo area {', '.join(areas)} of {repo} is held by {', '.join(blocking)}",
+                f"{', '.join(blocking)} {'is' if len(blocking) == 1 else 'are'} changing the same files in {repo}"
+                f"{' (' + ', '.join(areas) + ')' if areas else ''}. This task starts when "
+                f"{'it finishes' if len(blocking) == 1 else 'they finish'}",
                 {
                     "holders": blocking,
                     "paths": areas,

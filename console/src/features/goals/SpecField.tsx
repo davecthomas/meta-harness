@@ -169,7 +169,7 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
     if (!text.trim()) return setError(`${file.name} is empty. Choose the file that holds the specification.`);
     if (text.includes("\u0000")) return setError(`${file.name} is not a text file. Save the specification as Markdown or plain text, then choose that file.`);
     if (text.length > SPEC_MAX_CHARS) {
-      return setError(`${file.name} is ${text.length.toLocaleString()} characters, and a specification holds ${SPEC_MAX_CHARS.toLocaleString()} at most. Split it into one file per goal.`);
+      return setError(`${file.name} is ${text.length.toLocaleString()} characters, and the limit for a specification is ${SPEC_MAX_CHARS.toLocaleString()}. Split it into one file per goal.`);
     }
     onChange({ name: file.name, text });
   }
@@ -237,7 +237,7 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
                     {parentAsked && parent && (
                       <Checkbox
                         label="Plan the goal from its description"
-                        description="Off: tasks go under it, planned from the goal's own description."
+                        description="Off: the tasks still go under it, and the planner plans them from the goal's own description."
                         checked={fromIssue}
                         onChange={(e) => onChange(e.currentTarget.checked ? { ref: parent } : null)}
                       />

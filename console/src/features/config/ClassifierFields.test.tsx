@@ -74,7 +74,7 @@ test("the engines are offered, the models follow the chosen engine, and a new en
 
 test("an empty engine and model keep meaning the defaults", () => {
   show({}, { engines: ENGINES, error: null });
-  expect(screen.getByText("the library's default")).toBeTruthy();
+  expect(screen.getByText("the default engine")).toBeTruthy();
   expect(screen.getByText("the engine's default")).toBeTruthy();
 });
 
@@ -86,7 +86,7 @@ test("a name the list lacks is refused, and a saved one it lacks is marked", asy
   const engine = open("Classifier engine");
   fireEvent.change(engine, { target: { value: "opnai-decisions" } });
   fireEvent.keyDown(engine, { key: "Enter" });
-  expect(await screen.findByText(/The router library has no classifier engine named opnai-decisions/)).toBeTruthy();
+  expect(await screen.findByText(/The router has no classifier engine named opnai-decisions/)).toBeTruthy();
 
   const model = open("Classifier model");
   fireEvent.change(model, { target: { value: "claude-haiku-9" } });

@@ -62,11 +62,11 @@ export function Overview() {
           onClick={count ? () => needsYou.current?.scrollIntoView({ behavior: "smooth", block: "start" }) : undefined}
           note={needsYouNote(items)} />
         <Stat label="Running" value={running.total} to={running.total ? "/tasks?view=tiles" : undefined} link={running.total ? "Watch them" : undefined}
-          note={running.total === null ? "" : running.total ? "Tasks an agent is working on now." : "No agent is working. A task starts when a goal has an open issue and a slot is free."} />
-        <Stat label="Queued or blocked" value={queued.total} to="/tasks?show=waiting" link="See why each waits"
-          note={queued.total === null ? "" : queued.total ? "Tasks that have not started: each says what holds it." : "Nothing waits to start."} />
+          note={running.total === null ? "" : running.total ? "Tasks an agent is working on now." : "No agent is working. A task starts when a goal has an open issue and a sandbox is free."} />
+        <Stat label="Queued or blocked" value={queued.total} to="/tasks?show=waiting" link="See what each is waiting for"
+          note={queued.total === null ? "" : queued.total ? "Tasks that have not started. Each one says what it is waiting for." : "No task is waiting to start."} />
         <Stat label="Open goals" value={goals.total} to="/goals?show=open" link="All goals"
-          note={goals.total === null ? "" : goals.total ? "Goals taking in issues or waiting on you." : "No goal is open: create one to start work."} />
+          note={goals.total === null ? "" : goals.total ? "Goals that are not finished yet." : "No goal is open. Create one to start."} />
       </SimpleGrid>
 
       <div ref={needsYou} />
@@ -90,7 +90,7 @@ export function Overview() {
         </Stack>
       )}
       {items !== null && items.length === 0 && !error && (
-        <Empty>Nothing needs you. A task shows here when it is ready to merge, fails, or waits for a decision. A goal shows when it passes its budget or stops moving.</Empty>
+        <Empty>Nothing needs you. A task shows here when it is ready to merge, fails, or waits for a decision. A goal shows when it goes over its budget or stops making progress.</Empty>
       )}
       {items === null && !error && <Text size="sm" c="dimmed" mb="lg">Loading…</Text>}
 
@@ -182,7 +182,7 @@ export function TodaySpend() {
         </div>
         {top.length > 0 && (
           <Stack gap={2}>
-            <Text size="xs" c="dimmed">Most expensive today</Text>
+            <Text size="xs" c="dimmed">Most expensive tasks today</Text>
             {top.map(([id, usd]) => (
               <Group key={id} gap="xs">
                 <TaskName id={id} size="xs" />
@@ -190,7 +190,7 @@ export function TodaySpend() {
               </Group>
             ))}
             <Text size="xs" fw={650} pt={2} style={{ borderTop: "1px solid var(--mantine-color-default-border)" }} data-testid="today-top-total">
-              These {top.length}: ${top.reduce((all, [, usd]) => all + usd, 0).toFixed(2)}
+              Total of these {top.length}: ${top.reduce((all, [, usd]) => all + usd, 0).toFixed(2)}
             </Text>
           </Stack>
         )}

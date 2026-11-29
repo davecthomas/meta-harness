@@ -31,7 +31,7 @@ export function TaskFailure({ task, status, events, onChanged }: { task: Task; s
   // a conflict with the base, kept the pull request from merging.
   const lastReview = [...events].reverse().find((e) => e.event_type === "pull_request_reviewed");
   const diagnosis = found && status === "review_unresolved" && found.kind === "fix_rounds" && lastReview?.payload.verdict === "clean" ? cleanButConflicting(found) : found;
-  const heading = diagnosis?.kind === "clean_conflict" ? "The review is clean, and the merge waits on a conflict" : title;
+  const heading = diagnosis?.kind === "clean_conflict" ? "The review passed, but a conflict blocks the merge" : title;
   return (
     <Alert color={status === "failed" ? "red" : "orange"} title={heading} icon={<IconAlertTriangle size={18} />} role="alert">
       <Stack gap="xs">

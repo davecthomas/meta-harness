@@ -55,7 +55,7 @@ export function UnstickGoal({ goalId, watch, onChanged }: {
             confirm={label}
             says={
               <Stack gap="xs">
-                <Text size="sm">Each takes the step recommended for it:</Text>
+                <Text size="sm">Each task takes the step recommended for it:</Text>
                 <List size="sm" data-testid="unstick-steps">
                   {moves.map((m) => <List.Item key={m.task_id}>{m.name}: {m.does}</List.Item>)}
                 </List>

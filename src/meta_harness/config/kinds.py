@@ -123,12 +123,12 @@ def check_planning(document: dict[str, Any], others: dict[str, dict[str, Any]] |
     if profile and isinstance(known, dict):
         if profile not in known:
             reasons.append(
-                f"candidate names the harness profile {profile}, which the profiles lack: pick one of {', '.join(sorted(known))}"
+                f"candidate names the profile {profile}, which does not exist: pick one of {', '.join(sorted(known))}"
             )
         elif "create_issue" not in (known[profile].get("tools") or []):
             reasons.append(
-                f"candidate names the harness profile {profile}, which has no create_issue tool: a planning run "
-                "records its plan with it. Pick a planning profile, or add the tool to this one"
+                f"candidate names the profile {profile}, which has no create_issue tool, and a planning run needs "
+                "that tool to record its plan. Pick a planning profile, or add the tool to this one"
             )
     try:
         if Decimal(str(document.get("max_usd"))) <= 0:
@@ -267,7 +267,7 @@ def check_size_limits(limits: Any, ceiling: Decimal | None = None) -> list[str]:
         elif value > ceiling:
             reasons.append(
                 f"max_usd_by_size.{size} {amount} is above {ceiling:.2f}, the most one task may spend "
-                "(max_task_usd): no task of that size could be created"
+                "(max_task_usd), so no task of that size could be created. Lower it, or raise max_task_usd"
             )
     return reasons
 
@@ -303,7 +303,10 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
             ceiling = None
             reasons += err.reasons
         if ceiling is not None and parallel > ceiling:
-            reasons.append(f"max_parallel {parallel} is more than the {ceiling} sandboxes this deployment's VM holds")
+            reasons.append(
+                f"max_parallel {parallel} is more than the {ceiling} sandboxes this deployment's VM holds. Set it to "
+                f"{ceiling} or fewer"
+            )
     review = document.get("review")
     if not isinstance(review, dict):
         return reasons + ["review must be an object with reviewers and max_rounds"]
@@ -395,7 +398,9 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
             if not pair.startswith("harness:") or not slash or ":" not in inner:
                 reasons.append(f"reviewer {pair} is not harness:<profile>/<engine>:<model>")
             elif profile not in profiles:
-                reasons.append(f"reviewer {pair} names harness profile {profile}, which the profiles lack")
+                reasons.append(
+                    f"reviewer {pair} names the profile {profile}, which does not exist. Pick a saved profile"
+                )
     return reasons
 
 
@@ -403,7 +408,7 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
     try:
         config = load_router_config(json.dumps(document))
     except ValueError as err:
-        return [f"the router does not parse: {err}"]
+        return [f"the router configuration could not be read: {err}. Fix that and save again"]
     reasons = []
     if config.default_tier is None:
         reasons.append("default_tier is required: the router needs a tier for a task the classifier cannot place")
@@ -411,9 +416,11 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
     for tier in config.tiers:
         thinking = getattr(tier.thinking, "value", tier.thinking)
         if thinking is not None and thinking not in THINKING_LEVELS:
-            reasons.append(f"tier {tier.name}: thinking {thinking} is not one the HTTP Gateway accepts")
+            reasons.append(
+                f"tier {tier.name}: thinking {thinking} is not allowed. Use one of {', '.join(sorted(THINKING_LEVELS))}"
+            )
         if not tier.candidates:
-            reasons.append(f"tier {tier.name} has no candidates")
+            reasons.append(f"tier {tier.name} has no models: add at least one")
         for candidate in tier.candidates:
             label = f"{candidate.engine}:{candidate.model}"
             profile, slash, inner = candidate.model.partition("/")
@@ -421,7 +428,9 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
             if candidate.engine != "harness" or not (slash and colon and profile and engine and model):
                 reasons.append(f"tier {tier.name}: {label} is not harness:<profile>/<engine>:<model>")
             elif profile not in profiles:
-                reasons.append(f"tier {tier.name}: {label} names harness profile {profile}, which the profiles lack")
+                reasons.append(
+                    f"tier {tier.name}: {label} names the profile {profile}, which does not exist. Pick a saved profile"
+                )
             elif why := replaced_engine_reason(label, engine):
                 reasons.append(f"tier {tier.name}: {why}")
     return reasons
@@ -458,7 +467,9 @@ def check_profiles(document: dict[str, Any], others: dict[str, dict[str, Any]]) 
         for model in tier.get("models", []):
             name = str(model).removeprefix("harness:").split("/", 1)[0]
             if name not in profiles:
-                reasons.append(f"tier {tier.get('name')} still names harness profile {name}")
+                reasons.append(
+                    f"tier {tier.get('name')} still uses the profile {name}. Change the tier first, then remove the profile"
+                )
     return reasons
 
 

@@ -163,14 +163,14 @@ export function WorkReport() {
           <Title order={4}>Report on all goals</Title>
           {report && <Text size="xs" c="dimmed" data-testid="work-report-written">Written {when(report.written_at)}</Text>}
         </Group>
-        {failed && <Text size="sm" c="red" role="alert">Could not refresh the report: {failed}.{report ? " The last report stays." : ""}</Text>}
+        {failed && <Text size="sm" c="red" role="alert">Could not refresh the report: {failed}.{report ? " The last report is still shown below." : ""}</Text>}
         {found && !report && !failed && <Text size="sm" c="dimmed">No report yet.</Text>}
         {!found && !failed && <Text size="sm" c="dimmed">Loading…</Text>}
         {report && found?.stale && (
           // The goals have moved since this was written: its words are held back, and what needs the operator
           // is in the list under this, which is read from the records.
           <Stack gap={4}>
-            <Text fw={600} role="status" data-testid="work-report-stale">{found.coming ? "The work changed since this report. A new one is on its way." : "The work changed since this report."}</Text>
+            <Text fw={600} role="status" data-testid="work-report-stale">{found.coming ? "The goals have changed since this report was written. A new report is being written." : "The goals have changed since this report was written."}</Text>
             {found.coming && <AiTyping />}
           </Stack>
         )}
@@ -178,7 +178,7 @@ export function WorkReport() {
           <>
             <Text fw={600}>{report.headline}</Text>
             <Items title="Needs you" items={report.needs_you} actions={actions} shown={withButtons} onDone={reread} />
-            <Items title="Moving" items={report.moving} />
+            <Items title="In progress" items={report.moving} />
             {/* A goal already under Needs you is not said again here: the report's model writes both lists. */}
             <Items title="Waiting" items={report.not_moving.filter((row) => !row.goal_id || !report.needs_you.some((n) => n.goal_id === row.goal_id))} actions={actions} shown={withButtons} onDone={reread} />
             {report.spend && <Text size="sm">{report.spend}</Text>}
@@ -189,7 +189,7 @@ export function WorkReport() {
         {found?.note && <Text size="xs" c="dimmed">{found.note}</Text>}
         <form onSubmit={(e) => { e.preventDefault(); void ask(); }}>
           <Group gap="xs" align="flex-end" wrap="nowrap">
-            <TextInput style={{ flex: 1 }} aria-label="Ask about the work" placeholder="Ask about the work" value={question}
+            <TextInput style={{ flex: 1 }} aria-label="Ask a question about the goals and tasks" placeholder="Ask a question about the goals and tasks" value={question}
               onChange={(e) => setQuestion(e.currentTarget.value)} maxLength={2000} />
             <Button type="submit" loading={asking} disabled={!question.trim()}>Ask</Button>
           </Group>
@@ -197,7 +197,7 @@ export function WorkReport() {
         {answer && (
           <div data-testid="work-answer">
             <Text size="sm">{answer.answer}</Text>
-            {!answer.in_record && <Text size="xs" c="dimmed">The record does not hold the answer.</Text>}
+            {!answer.in_record && <Text size="xs" c="dimmed">Muxxy's records do not have the answer.</Text>}
             <Suggested actions={answer.actions ?? []} onDone={reread} />
           </div>
         )}

@@ -28,7 +28,7 @@ function Cell({ pr, open }: { pr: PullRequestCell; open: (pr: PullRequestCell) =
       <Text size="xs" fw={600}>{pr.title}</Text>
       <Text size="xs">{pr.repo} #{pr.pr_url.split("/").pop()} · {state}</Text>
       <Text size="xs">Opened {when(pr.opened_at)}, {state} since {when(pr.state_at)}</Text>
-      <Text size="xs">{pr.fix_rounds} fix rounds</Text>
+      <Text size="xs">{pr.fix_rounds} fix round{pr.fix_rounds === 1 ? "" : "s"}</Text>
     </Stack>
   );
   return (
@@ -67,7 +67,7 @@ export function PullRequestsRow() {
       <Text size="sm" c="dimmed" mb="xs">
         {count("blocked")} blocked · {count("waiting")} waiting for you
         {count("left_open") > 0 && ` · ${count("left_open")} left open after its task ended`}
-        {found.left_out > 0 && ` · ${found.left_out} older left out`}
+        {found.left_out > 0 && ` · ${found.left_out} older ones not shown`}
       </Text>
       <Paper p="sm" mb="lg" withBorder>
         <Group gap={3} data-testid="pull-requests-row">

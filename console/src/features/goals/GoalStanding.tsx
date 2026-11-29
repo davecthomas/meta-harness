@@ -12,7 +12,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 // The goal's standing in a line, for a list: empty unless it waits on an operator.
 export function standingNote(standing: Standing | null | undefined): string {
-  return standing?.state === "needs_you" ? `Waits on you: ${standing.reason}` : "";
+  return standing?.state === "needs_you" ? `Needs you: ${standing.reason}` : "";
 }
 
 // One alert per cause: a task the failures alert above the board already explains (explained) is not listed here
@@ -27,7 +27,7 @@ export function GoalStanding({ standing, explained, budgetShown, planning }: { s
   if (standing.yours.length > 0 && yours.length === 0) return null;
   if (standing.yours.length === 0 && budgetShown) return null;
   return (
-    <Alert color="orange" title="This goal waits on you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing">
+    <Alert color="orange" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing">
       <Text size="sm">{sentence(standing.reason)}. {standing.ask}</Text>
       {yours.length > 0 && (
         <List size="sm" spacing={4} mt="xs">

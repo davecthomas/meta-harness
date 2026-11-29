@@ -46,7 +46,7 @@ export function GettingStarted() {
                 key: "github",
                 done: !!github.connected,
                 title: "Connect GitHub",
-                says: "Your goals then work in every repo you can push to, as you.",
+                says: "Your goals can then work in every repo you can push to. Muxxy works there as you.",
                 to: "/settings",
                 button: "Open Settings",
               }]
@@ -69,7 +69,7 @@ export function GettingStarted() {
             key: "repo",
             done: repos.length > 0,
             title: "Add a repository",
-            says: "A goal changes code in a repository the console knows. Choose from the repositories the GitHub App is installed on.",
+            says: "Add each repository your goals will change. You choose from the repositories the GitHub App is installed on.",
             to: "/config?kind=repos",
             button: "Add a repository",
             admin: true,
@@ -80,7 +80,7 @@ export function GettingStarted() {
             title: `Check the issue tracker${tracker ? `: ${tracker.title}` : ""}`,
             says: tracker && !signedIn
               ? `${tracker.title} is the default for new goals and its sign-in is missing. Set it up, or make another tracker the default.`
-              : "Goals read their issues from an issue tracker. GitHub Issues works as it is; Jira needs its site and a sign-in.",
+              : "Muxxy reads a goal's issues from an issue tracker. GitHub Issues works with no setup. Jira needs its site address and a sign-in.",
             to: "/config?kind=trackers",
             button: "Open issue trackers",
             admin: true,
@@ -90,7 +90,7 @@ export function GettingStarted() {
             key: "goal",
             done: (goals.total ?? 0) > 0,
             title: "Create a goal",
-            says: "Start from issues that exist, picked or by label, or from a spec or an epic that the planner breaks into tasks.",
+            says: "Start from existing issues, which you pick one by one or by label. Or start from a spec or an epic, which the planner breaks into tasks.",
             to: "/goals/new",
             button: "New goal",
           },
@@ -117,7 +117,7 @@ export function GettingStarted() {
     <Paper p="lg" mb="lg" data-testid="getting-started" style={{ borderColor: "var(--mantine-primary-color-filled)" }}>
       <SubTitle>Getting started</SubTitle>
       <Text size="sm" c="dimmed" mb="md">
-        {steps.filter((s) => s.done).length} of {steps.length} done. Nothing runs until these are, in this order.
+        {steps.filter((s) => s.done).length} of {steps.length} done. Do these in order. Nothing runs until they are all done.
       </Text>
       <Stack gap="md">
         {steps.map((step, i) => (

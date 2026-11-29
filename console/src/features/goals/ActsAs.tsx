@@ -58,7 +58,7 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
       </Text>
       {stopped && (
         <Stack gap={4}>
-          <Text size="sm" c="red">The goal stops where it next needs GitHub.{found.mine ? " Reconnect to carry on." : " Its operator reconnects in Settings, or you take it over."}</Text>
+          <Text size="sm" c="red">The goal will stop the next time it needs GitHub.{found.mine ? " Reconnect to carry on." : " Its owner can reconnect in Settings, or you can take it over."}</Text>
           {found.mine && <ConnectButton label="Reconnect GitHub" size="xs" />}
         </Stack>
       )}

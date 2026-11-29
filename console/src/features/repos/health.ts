@@ -54,9 +54,10 @@ export function useReposHealth(): { health: ReposHealth | null; error: string | 
 export const healthOf = (health: ReposHealth | null, repo: string): RepoHealth | undefined =>
   health?.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase());
 
-// A base in a few words: "Base passes", or "Base fails 3 checks". Empty for a base not checked yet.
+// A repo's checks on its default branch in a few words: "Checks pass on the default branch", or "3 checks fail on main". Empty
+// when they have not run on its newest commit.
 export function baseWords(repo: RepoHealth | undefined): string {
   if (!repo?.base) return "";
   const n = repo.base.failing.length;
-  return n ? `Base fails ${n} check${n === 1 ? "" : "s"}` : "Base passes";
+  return n ? `${n} check${n === 1 ? " fails" : "s fail"} on the default branch` : "Checks pass on the default branch";
 }

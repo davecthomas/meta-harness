@@ -77,7 +77,7 @@ test("the Goals page shows each goal's cost and budget used, an unknown cost wit
   expect(within(screen.getByTestId("budget-g-2")).getByText("no budget")).toBeTruthy();
   expect(within(screen.getByTestId("cost-g-3")).getByText("unknown")).toBeTruthy();
   expect(screen.getByTestId("goal-totals").textContent).toBe(
-    "3 goals listed: $34.52 spent, and 1 whose cost could not be read.",
+    "3 goals listed: $34.52 spent. The cost of 1 could not be read. Reload to try again.",
   );
   // The full label shows: a badge grows with its text instead of cutting it off.
   expect(screen.getAllByText("meta-harness:console-ux-and-a-long-label").length).toBe(3);

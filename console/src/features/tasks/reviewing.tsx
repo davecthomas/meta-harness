@@ -85,8 +85,8 @@ export function ReviewsInProgress() {
         <Text fw={650}>{reviews.length === 1 ? "An agent is reviewing a pull request now" : `Agents are reviewing ${reviews.length} pull requests now`}</Text>
       </Group>
       <Text size="sm" c="dimmed" mb="sm">
-        You can take any of these reviews over: the agent's review still finishes, then the round waits for your verdict, and the fix run is asked for
-        exactly what you submit. Or open the diff and comment on its lines; your comments post to the pull request with your name in their text.
+        You can take over any of these reviews. The agent's review still finishes, then you give the verdict, and the fix run works on exactly
+        what you submit. You can also open the diff and comment on its lines. Your comments post to the pull request with your name in their text.
       </Text>
       <Stack gap="xs">
         {reviews.map(({ review, task }) => (
@@ -120,8 +120,8 @@ export function ReviewBanner({ task, events, onChanged }: { task: Task; events: 
     <Alert color="violet" title="An agent is reviewing this pull request now" icon={<IconEye size={18} />} mb="md" data-testid="review-banner">
       <Stack gap="sm" align="flex-start">
         <Text size="sm">
-          Its review started {ago(review.since)}. Take it over and the round waits for your verdict once the agent's review finishes. Or comment on
-          the diff's lines; your comments post to the pull request with your name in their text.
+          The review started {ago(review.since)}. If you take it over, you give the verdict once the agent's review finishes. You can also comment
+          on the diff's lines. Your comments post to the pull request with your name in their text.
         </Text>
         <Group gap="sm">
           {onChanged && <TakeOverReview task={task} onChanged={onChanged} />}

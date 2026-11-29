@@ -35,7 +35,7 @@ const BREAKDOWNS: Record<Category, { value: string; label: string; group_by: str
     { value: "run", label: "Run type", group_by: "kind" },
     { value: "goal", label: "Goal", group_by: "goal" },
     { value: "repo", label: "Repository", group_by: "repo" },
-    { value: "operator", label: "Operator", group_by: "operator" },
+    { value: "operator", label: "User", group_by: "operator" },
     // A task whose issue carries several labels counts an even share under each, so the bars still add up.
     { value: "label", label: "Label", group_by: "label" },
     { value: "outcome", label: "Pull request outcome", group_by: "outcome" },
@@ -173,7 +173,7 @@ export function PerformancePage() {
       <ErrorAlert error={error} />
       {own && (
         <Alert color="blue" mb="md" data-testid="own-scope">
-          You see the model cost of your own work: the tasks of the goals you created. An admin sees every goal and the deployment's other costs.
+          This page shows what the model calls cost for the goals you created. An admin sees every goal's cost and the cloud costs.
         </Alert>
       )}
       <Paper p="md" mb="lg" withBorder>
@@ -186,7 +186,7 @@ export function PerformancePage() {
                 <TextInput type="date" label="To" value={span.to} min={span.from} onChange={(e) => set({ to: e.currentTarget.value })} />
               </>
             )}
-            <SegmentedControl aria-label="Bucket" value={bucket} onChange={(v) => set({ bucket: v })} data={BUCKETS} />
+            <SegmentedControl aria-label="Show costs per day, week or month" value={bucket} onChange={(v) => set({ bucket: v })} data={BUCKETS} />
           </Group>
           <Group gap="md" align="flex-end" wrap="wrap">
             {!own && (
@@ -251,7 +251,7 @@ export function PerformancePage() {
               explains={costs.change_percent === null}
               note={
                 costs.change_percent === null
-                  ? `${usd(costs.previous_total)} then: too little to compare`
+                  ? `${usd(costs.previous_total)} in the ${spanDays(costs)} days before: too little to compare`
                   : `${usd(costs.previous_total)} in the ${spanDays(costs)} days before`
               }
             />
@@ -265,7 +265,7 @@ export function PerformancePage() {
                     {trend.slope >= 0 ? <IconTrendingUp size={14} /> : <IconTrendingDown size={14} />}
                     {trend.slope >= 0 ? "Rising" : "Falling"} {usd(Math.abs(trend.slope))} a {per}
                   </Group>
-                ) : "Needs two or more buckets"
+                ) : `Needs at least two ${per}s to show a trend`
               }
             />
           </SimpleGrid>
@@ -296,7 +296,7 @@ export function PerformancePage() {
 
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg" mb="lg">
             <div>
-              <SectionTitle>Where it went</SectionTitle>
+              <SectionTitle>Where the money went</SectionTitle>
               <Stack gap="xs" className="cost-viz" data-testid="cost-breakdown">
                 {costs.series.map((s) => (
                   <div key={s.key}>
@@ -315,7 +315,7 @@ export function PerformancePage() {
                     </div>
                   </div>
                 ))}
-                {costs.series.length === 0 && <Text size="sm" c="dimmed">Nothing to break down.</Text>}
+                {costs.series.length === 0 && <Text size="sm" c="dimmed">Nothing was spent in this range.</Text>}
                 {costs.series.length > 0 && (
                   <Group justify="space-between" pt={6} style={{ borderTop: "1px solid var(--mantine-color-default-border)" }} data-testid="cost-breakdown-total">
                     <Text size="sm" fw={650}>Total</Text>
@@ -326,7 +326,7 @@ export function PerformancePage() {
             </div>
             {/* The cloud bill is the deployment's, not any task's. */}
             {category !== "cloud" && <div>
-              <SectionTitle>Costliest tasks</SectionTitle>
+              <SectionTitle>Most expensive tasks</SectionTitle>
               {costs.top_tasks.length ? (
                 <DataTable head={["Task", "Cost"]} minWidth={0}>
                   {costs.top_tasks.map((t) => (

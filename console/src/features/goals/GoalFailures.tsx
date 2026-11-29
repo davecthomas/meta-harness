@@ -38,7 +38,7 @@ export function GoalFailures({ issues, tasks, onChanged, ended = false }: { issu
   if (ended) {
     return (
       <Alert color="gray" variant="light" title={`${total} ${total === 1 ? "issue was" : "issues were"} left unfinished when the goal ended`} mb="md" data-testid="goal-left-unfinished">
-        Nothing here needs you. To take {total === 1 ? "it" : "them"} up again, reopen the goal, and each can be retried from here.
+        Nothing here needs you. To work on {total === 1 ? "it" : "them"} again, reopen the goal. Then you can retry each one from here.
       </Alert>
     );
   }

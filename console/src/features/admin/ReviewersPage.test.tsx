@@ -36,6 +36,10 @@ test("each reviewer shows its rounds, what became of its findings, and what its 
   // Fixed of judged: 3 fixed of 4 judged (fixed, not fixed and dismissed); never judged is left out.
   expect(row.textContent).toContain("75%");
   expect(row.textContent).toContain("$1.60");
+  // The page says what it lists in plain words, and carries the way to change it.
+  expect(screen.getByText("These are the reviewers set up for pull requests, and what happened to the problems each one found.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Change reviewers" }).getAttribute("href")).toBe("/config?kind=task_policy");
+  expect(screen.getByText("Not checked again")).toBeTruthy();
   expect(asked[0]).toBe("/v1/reviewers?days=30");
 
   fireEvent.click(screen.getByText("7 days"));
@@ -51,5 +55,5 @@ test("a time with no review round says so", async () => {
       </MemoryRouter>
     </MantineProvider>,
   );
-  expect(await screen.findByText(/No review rounds in this period/)).toBeTruthy();
+  expect(await screen.findByText(/No pull request was reviewed in these days/)).toBeTruthy();
 });

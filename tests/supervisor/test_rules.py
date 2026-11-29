@@ -139,7 +139,7 @@ def test_a_parked_task_whose_pull_request_ended_is_ended_by_the_sweep_or_by_the_
                 assert (decision.owner, decision.action) == ("supervisor", "end_at_pull_request"), goal
     ready = decide(Facts("ready", pull="open", goal="active"))
     assert ready.owner == "operator" and "Merge the pull request" in ready.ask
-    assert "does not merge by itself" in ready.reason
+    assert "does not merge pull requests itself" in ready.reason
     assert decide(Facts("ready", pull="unknown", goal="none")).owner == "operator", "no one is moved on an unknown"
 
 
@@ -193,7 +193,9 @@ def test_a_pull_request_going_nowhere_is_started_over_on_the_current_base_once_b
     )
     over = decide(conflicted)
     assert (over.owner, over.action, over.situation) == ("supervisor", "start_over", "review_unresolved_conflict")
-    assert "started over on the current base" in over.reason
+    # The reason says why. What the Task Manager then does is added once, where the task's status is written:
+    # the two together once read "so it is started over…, so the Task Manager started it over…".
+    assert "conflicts with the default branch" in over.reason and "started over" not in over.reason
     # A review that never came clean, with its fix rounds and its stronger model used: the same last step.
     spent = Facts("review_unresolved", pull="open", goal="active", mergeable="clean", start_over_left=True)
     assert decide(spent).action == "start_over"
@@ -352,9 +354,9 @@ def test_only_the_named_failures_of_the_system_are_transient():
 
 def test_a_blocked_task_behind_a_stuck_or_unheld_issue_is_an_operators_and_names_the_issue():
     stuck = decide(Facts("blocked", goal="active", dependency="stuck", blocker="o/r#7"))
-    assert stuck.owner == "operator" and "it waits on o/r#7, whose task is not moving" in stuck.reason
+    assert stuck.owner == "operator" and "it waits on o/r#7, whose task has stopped" in stuck.reason
     unheld = decide(Facts("blocked", goal="active", dependency="unheld", blocker="o/r#9"))
-    assert unheld.owner == "operator" and "o/r#9, which no goal holds" in unheld.reason
+    assert unheld.owner == "operator" and "o/r#9, which is in no goal" in unheld.reason
     assert decide(Facts("blocked", goal="active")).owner == "planner"
 
 

@@ -64,7 +64,7 @@ export function OverageEdit({ goal, readOnly, save }: FieldProps) {
         </Text>
       }
       same={(a, b) => String(a) === String(b)}
-      check={(v) => (v !== "" && Number.isInteger(Number(v)) && Number(v) >= 0 ? null : "The overage is a whole percent, 0 or more.")}
+      check={(v) => (v !== "" && Number.isInteger(Number(v)) && Number(v) >= 0 ? null : "Enter a whole percent, 0 or more.")}
       save={(v) => save({ budget_overage_percent: Number(v) })}
       input={({ value, onChange, invalid }) => (
         <NumberInput
@@ -99,11 +99,11 @@ export function BudgetRow(props: FieldProps) {
       <Text size="sm" c="dimmed">·</Text>
       {part("Overage", <OverageEdit {...props} />)}
       {goal.budget_ceiling && (
-        <Text size="xs" c="dimmed">Stops by ${goal.budget_ceiling} at most</Text>
+        <Text size="xs" c="dimmed">The most one goal may spend is ${goal.budget_ceiling}</Text>
       )}
       {goal.budget_policy === "track" && (
         <Text size="sm" c="dimmed" w="100%">
-          The budget policy only tracks spend, so this budget stops nothing for now. <Anchor component={Link} to="/config?kind=task_policy" size="sm">Task policy</Anchor>
+          The budget policy only tracks spend, so this budget does not stop the goal for now. <Anchor component={Link} to="/config?kind=task_policy" size="sm">Task policy</Anchor>
         </Text>
       )}
     </Group>
@@ -167,11 +167,11 @@ export function ResumeBudget(props: {
           {goal && (
             <>
               <Text size="sm">
-                The goal has spent {usd(spentOf(goal))} of its {usd(from)} budget. Raising the budget lets its tasks start and go on.
+                The goal has spent {usd(spentOf(goal))} of its {usd(from)} budget. Raising the budget lets its tasks start and continue.
               </Text>
               <NumberInput
                 label={`Raise the budget from ${usd(from)} to`}
-                description="What it has spent plus the likely cost of its unfinished issues. You can change it."
+                description="This is what the goal has spent plus the likely cost of its unfinished issues. You can change it."
                 prefix="$"
                 min={0}
                 decimalScale={2}
@@ -267,12 +267,12 @@ export function BudgetAlert({ goal, spent, onResumed }: { goal: Goal; spent?: nu
         <Text size="sm">
           {shown} spent of {usd(goal.max_usd)}: {budgetWords(goal, spent)}.{" "}
           {standing === "blocked"
-            ? "None of its tasks starts, and its running tasks wait before their next run."
+            ? "No new task starts, and running tasks pause before their next run."
             : goal.budget_policy === "track"
-              ? "The budget policy only tracks spend, so nothing is held."
+              ? "The budget policy only tracks spend, so nothing is stopped."
               : warns
-              ? "Its budget only warns, so nothing is held."
-              : "It runs on until it reaches that."}
+              ? "Its budget only warns, so nothing is stopped."
+              : "The goal keeps running until it reaches that amount."}
         </Text>
         {!warns && <ResumeBudget goalId={goal.id} goal={goal} onResumed={onResumed} size="xs" />}
       </Stack>

@@ -161,11 +161,12 @@ def plan_decision(
         return {"state": "none", "says": "This goal has no plan.", "buttons": []}
     tasks = len(plan.get("drafts") or [])
     if goal["status"] != "planning":
-        return {
-            "state": "approved",
-            "says": f"This plan is approved. Its {_count(tasks, 'task')} are the goal's work now.",
-            "buttons": [],
-        }
+        # A goal canceled or paused while it was planning never had its plan approved, and the page said it had.
+        if goal["status"] in ("canceled", "paused") and not goal.get("plan_approved_at"):
+            ended = "was canceled" if goal["status"] == "canceled" else "has not started"
+            return {"state": "approved", "says": f"This plan was not approved: the goal {ended}.", "buttons": []}
+        added = f" Its {_count(tasks, 'task')} {'is' if tasks == 1 else 'are'} now part of the goal." if tasks else ""
+        return {"state": "approved", "says": f"This plan is approved.{added}", "buttons": []}
     if drafting:
         return {
             "state": "improving",
@@ -252,7 +253,7 @@ def plan_decision(
         if budget is not None and float(spend) > float(budget):
             # A budget is a hard cap: the plan may need more than the goal can spend. The operator should know
             # before approving that work stops there, and the button names what approving can spend, the budget.
-            says += f" All of them may need up to {_usd(spend)}, and your {_usd(budget)} budget stops work before that."
+            says += f" Running all of them may spend up to {_usd(spend)}, more than your {_usd(budget)} budget."
             buttons = [{"action": "raise_budget", "label": "Raise the budget"}, replan]
         else:
             of_budget = f" of your {_usd(budget)} budget" if budget is not None else ""
@@ -333,8 +334,8 @@ def base_said(base: dict) -> str:
     count = len(base.get("checks") or [])
     name = str(base.get("repo") or "The repo").rsplit("/", 1)[-1]
     return (
-        f"{name}'s base branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "
-        "task's change. Each task is told so, and one task can fix it."
+        f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "
+        "task changes it. Muxxy tells each task which checks fail, and you can start one task to fix them."
     )
 
 
@@ -373,8 +374,8 @@ def for_settings(reports: list[dict]) -> list[dict]:
             found.append(
                 {
                     "what": (
-                        f"The {service} runs on {item.get('default')} for {setting}, since it is set to "
-                        f"{item.get('value')!r}. {item.get('fix')}."
+                        f"{setting} is set to {item.get('value')!r}, which the {service} cannot use, so it "
+                        f"uses the default, {item.get('default')}. {item.get('fix')}."
                     ),
                     "ref": "",
                     "action": "fix_setting",
@@ -447,7 +448,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     name = (task or {}).get("name") or (task or {}).get("title") or (link or {}).get("title") or "A task"
     action = need["action"]
     if action == "fix_base":
-        return need.get("what") or "The base branch fails its checks in the sandbox."
+        return need.get("what") or "The repo's default branch fails its checks in the sandbox."
     if action == "accept_fix":
         return "The planner drafted a fix for gaps in this goal's plan. Accepting it makes a new plan version."
     if action == "approve_plan":
@@ -464,12 +465,15 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "merge":
         return f"{name}: its pull request passed checks and review."
     if action == "settle_review":
-        return f"{name}: the review found things no fix settled."
+        return f"{name}: the review found problems that the fixes did not resolve."
     if action == "retry":
         why = _short((task or {}).get("status_reason"))
         return f"{name} failed{': ' + why if why else ''}."
     if action == "split_or_run":
-        return f"{name} is held as too large for one pull request."
+        why = _short((link or {}).get("held_reason"))
+        if why.startswith("sized large"):
+            return f"{name} has not started: Muxxy judged it too large for one pull request."
+        return f"{name} has not started{': ' + why if why else ''}."
     waiting = (task or {}).get("waiting_on")
     if action == "open_task" and waiting == "budget":
         return f"{name} reached its spend limit{': ' + _short(task.get('status_reason')) if task.get('status_reason') else ''}."

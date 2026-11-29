@@ -20,10 +20,10 @@ export function removedEntries(s: Staging, key: string): Removed[] {
 
 // Under a table or list: each row removed and not saved yet, with Undo. A removed row leaves the view at
 // once, so without this the only ways back were to discard every staged change or to add the row again by hand.
-export function RemovedRows({ what, rows, compact }: { what: string; rows: Removed[]; compact?: boolean }) {
+export function RemovedRows({ what, rows, compact, testId }: { what: string; rows: Removed[]; compact?: boolean; testId?: string }) {
   if (!rows.length) return null;
   return (
-    <Paper withBorder={!compact} p={compact ? 0 : "sm"} data-testid={`removed-${what}`} style={compact ? undefined : { borderColor: "var(--mantine-color-yellow-5)" }}>
+    <Paper withBorder={!compact} p={compact ? 0 : "sm"} data-testid={`removed-${testId ?? what}`} style={compact ? undefined : { borderColor: "var(--mantine-color-yellow-5)" }}>
       <Stack gap={4}>
         {rows.map((row, i) => (
           <Group key={`${row.name}-${i}`} gap="xs" wrap="nowrap" justify="space-between">

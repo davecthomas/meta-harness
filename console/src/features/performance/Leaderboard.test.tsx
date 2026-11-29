@@ -61,5 +61,5 @@ test("the chart is logarithmic, so a figure a thousand times another still fits 
 
 test("with no figure to place, the rank says so and the board is still the measured pairs", () => {
   show(<RankCard board={{ ...BOARD, rank: null, of: 3, multiple_of_best: null, tasks: 0, rows: BOARD.rows.filter((r) => !r.muxxy) }} />);
-  expect(screen.getByTestId("board-rank").textContent).toContain("No finished task in this time to rank");
+  expect(screen.getByTestId("board-rank").textContent).toContain("No task finished in this range, so there is nothing to rank");
 });

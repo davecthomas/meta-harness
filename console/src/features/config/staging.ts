@@ -223,34 +223,34 @@ export function shapeProblems(kind: ConfigKind, document: Record<string, any>): 
   };
   const objectsOf = (value: unknown, field: string, each: (name: string, item: Record<string, any>) => void) => {
     if (value === undefined) return;
-    if (!isObject(value)) return problems.push(`${field} is an object of named entries`);
+    if (!isObject(value)) return problems.push(`${field} must be an object of named entries`);
     for (const [name, item] of Object.entries(value)) {
-      if (!isObject(item)) problems.push(`${field}.${name} is an object`);
+      if (!isObject(item)) problems.push(`${field}.${name} must be an object`);
       else each(name, item);
     }
   };
   if (kind === "tiers") {
-    optional(document.classifier, isObject, "classifier is an object");
-    if (document.tiers !== undefined && !Array.isArray(document.tiers)) problems.push("tiers is a list");
+    optional(document.classifier, isObject, "classifier must be an object");
+    if (document.tiers !== undefined && !Array.isArray(document.tiers)) problems.push("tiers must be a list");
     (Array.isArray(document.tiers) ? document.tiers : []).forEach((tier: unknown, i: number) => {
-      if (!isObject(tier)) return problems.push(`tiers[${i}] is an object`);
-      if (typeof tier.name !== "string" || !tier.name.trim()) problems.push(`tiers[${i}] has a name`);
-      optional(tier.models, isStrings, `tiers[${i}].models is a list of candidates`);
+      if (!isObject(tier)) return problems.push(`tiers[${i}] must be an object`);
+      if (typeof tier.name !== "string" || !tier.name.trim()) problems.push(`tiers[${i}] needs a name`);
+      optional(tier.models, isStrings, `tiers[${i}].models must be a list of models`);
     });
   } else if (kind === "profiles") {
     objectsOf(document.profiles, "profiles", (name, p) => {
-      optional(p.tools, isStrings, `profiles.${name}.tools is a list of tool names`);
-      optional(p.bash_allow, isStrings, `profiles.${name}.bash_allow is a list of programs`);
-      optional(p.resources, isObject, `profiles.${name}.resources is an object`);
+      optional(p.tools, isStrings, `profiles.${name}.tools must be a list of tool names`);
+      optional(p.bash_allow, isStrings, `profiles.${name}.bash_allow must be a list of programs`);
+      optional(p.resources, isObject, `profiles.${name}.resources must be an object`);
     });
   } else if (kind === "repos") {
     objectsOf(document.repos, "repos", (name, r) => {
-      optional(r.default_checks, isStrings, `repos.${name}.default_checks is a list of commands`);
-      optional(r.deploy_check, (v) => typeof v === "string", `repos.${name}.deploy_check is the name of one check`);
+      optional(r.default_checks, isStrings, `repos.${name}.default_checks must be a list of commands`);
+      optional(r.deploy_check, (v) => typeof v === "string", `repos.${name}.deploy_check must be the name of one check`);
     });
   } else if (kind === "task_policy") {
-    optional(document.review, isObject, "review is an object");
-    if (isObject(document.review)) optional(document.review.reviewers, isStrings, "review.reviewers is a list of candidates");
+    optional(document.review, isObject, "review must be an object");
+    if (isObject(document.review)) optional(document.review.reviewers, isStrings, "review.reviewers must be a list of reviewers");
   }
   return problems;
 }

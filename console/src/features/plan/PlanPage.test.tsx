@@ -73,7 +73,7 @@ test("a plan that is being written asks nothing", () => {
 
 test("the plan's figures are one line, with what it may spend said as an upper bound", () => {
   shown(<Glance glance={{ tasks: 44, repos: ["davecthomas/meta-harness"], may_spend_usd: "62.00", budget_usd: "100.00", can_start: 3, open_questions: 2, unsized: 1 }} />);
-  expect(screen.getByTestId("plan-glance").textContent).toBe("44 tasks (1 not sized yet) in meta-harness · may spend up to $62 of your $100 budget · 3 can start at once");
+  expect(screen.getByTestId("plan-glance").textContent).toBe("44 tasks (1 with no size yet) in meta-harness · may spend up to $62 of your $100 budget · 3 can start right away");
 });
 
 const PLAN = {
@@ -103,7 +103,7 @@ test("what changed leads with why, then counts each kind, and lists a kind's tas
 
 test("a plan with tasks not sized yet names no figure it would have to guess", () => {
   shown(<Glance glance={{ tasks: 60, repos: ["davecthomas/meta-harness"], may_spend_usd: null, budget_usd: "100.00", can_start: 8, open_questions: 3, unsized: 60 }} />);
-  expect(screen.getByTestId("plan-glance").textContent).toBe("60 tasks (60 not sized yet) in meta-harness · spend known once the tasks are sized; budget $100 · 8 can start at once");
+  expect(screen.getByTestId("plan-glance").textContent).toBe("60 tasks (60 with no size yet) in meta-harness · the spend limit shows once every task has a size; your budget is $100 · 8 can start right away");
 });
 
 test("a fix that waits is shown by what accepting it would change, apart from older changes", () => {
@@ -111,7 +111,7 @@ test("a fix that waits is shown by what accepting it would change, apart from ol
   shown(<WhatChanged plan={waiting} />);
   const part = screen.getByTestId("plan-what-changed");
   expect(part.textContent).toContain("What the fix would change");
-  expect(part.textContent).toContain("The planner's fix would settle");
+  expect(part.textContent).toContain("The planner's fix would solve");
   expect(within(part).getByTestId("plan-change-counts").textContent).toBe("2 added");
   expect(within(part).queryByRole("button", { name: "Undo the fix" })).toBeNull();
 });
@@ -125,7 +125,7 @@ test("open questions show a few and count the rest", () => {
   const gaps = Array.from({ length: 8 }, (_, i) => `Question ${i + 1}?`);
   shown(<OpenQuestions gaps={gaps} />);
   const part = screen.getByTestId("plan-questions");
-  expect(part.textContent).toContain("Weigh this first");
+  expect(part.textContent).toContain("Read these before you decide");
   expect(within(part).queryByText(`Question ${SHOWN_BEFORE_COUNTING + 1}?`)).toBeNull();
   fireEvent.click(within(part).getByRole("button", { name: "Show the other 3" }));
   expect(within(part).getByText("Question 8?")).toBeTruthy();
@@ -169,7 +169,7 @@ test("a review says what it found in one line, shows only what is open in full, 
   const cards = within(part).getAllByTestId("plan-finding");
   expect(cards).toHaveLength(1);
   expect(cards[0].textContent).toContain("Problem r2-1.");
-  expect(cards[0].textContent).toContain("To settle it: Change r2-1.");
+  expect(cards[0].textContent).toContain("To fix it: Change r2-1.");
   // What the planner fixed is a count until it is opened.
   expect(within(part).queryByText("Problem r1-1.")).toBeNull();
   fireEvent.click(within(part).getByTestId("plan-review-fixed"));
@@ -198,8 +198,8 @@ test("a review that is running, failed or found nothing says so, and one that fa
     unmount();
     return text;
   };
-  expect(said({ state: "running" })).toBe("gpt-6-sol is reading the plan now.");
-  expect(said({ state: "failed" })).toBe("The review by gpt-6-sol did not finish, so it says nothing about the plan.");
+  expect(said({ state: "running" })).toBe("gpt-6-sol is reviewing the plan now.");
+  expect(said({ state: "failed" })).toBe("The review by gpt-6-sol did not finish, so this plan has not been reviewed.");
   expect(said({})).toBe("gpt-6-sol looked for problems and found none.");
   expect(said({ state: "partial" }, [finding("r1-1")])).toBe("gpt-6-sol found 1 problem: 0 fixed, 1 open. It stopped before it finished.");
 });
@@ -379,7 +379,7 @@ test("a question the planner offered answers for is answered with one press: the
   const [offered, plain] = screen.getAllByTestId("question-answers");
   // Each answer is a button, the first marked as what the plan does now; and one more for what no button says.
   expect(within(offered).getAllByRole("button").map((b) => b.textContent)).toEqual(["$1 a day, as planned", "$5 a day", "No cap", "Something else"]);
-  expect(screen.getByText("Any answer but the first plans again (up to $4).")).toBeTruthy();
+  expect(screen.getByText("If you pick any answer but the first, the planner writes the plan again (up to $4).")).toBeTruthy();
   // A question with no answers offered keeps its two buttons.
   expect(within(plain).getAllByRole("button").map((b) => b.textContent)).toEqual(["Fine as planned", "Change it"]);
 

@@ -93,7 +93,7 @@ def test_the_planning_configuration_is_seeded_edited_and_checked_against_the_pro
     # A planning run records its plan with create_issue: a profile without it, or one that does not exist, is refused.
     for candidate, said in (
         ("harness:pi-lean/claude:claude-opus-5-5", "has no create_issue tool"),
-        ("harness:pi-none/claude:x", "which the profiles lack"),
+        ("harness:pi-none/claude:x", "which does not exist"),
     ):
         refused = client.put("/v1/config/planning", json={"document": {**edited, "candidate": candidate}})
         assert refused.status_code == 422 and said in refused.json()["detail"]["reasons"][0]
@@ -125,7 +125,7 @@ def test_a_saved_edit_becomes_the_next_active_version_with_an_audit_event(client
         ("tiers", lambda d: d["tiers"][0]["models"].append("claude:claude-sonnet-5"), "is not harness:<profile>"),
         ("tiers", lambda d: d["tiers"][0]["models"].append("harness:pi-ghost/claude:x"), "pi-ghost"),
         ("tiers", lambda d: d["tiers"][0].update(thinking="extreme"), "thinking"),
-        ("profiles", lambda d: d["profiles"].pop("pi-lean"), "still names harness profile pi-lean"),
+        ("profiles", lambda d: d["profiles"].pop("pi-lean"), "still uses the profile pi-lean"),
         ("profiles", lambda d: d["profiles"]["pi-lean"].update(tools=["read", "teleport"]), "unknown tools teleport"),
         ("profiles", lambda d: d["profiles"]["pi-lean"].update(max_minutes=0), "max_minutes"),
         ("repos", lambda d: d["repos"].update({"not-a-repo": {}}), "owner/name"),
@@ -398,13 +398,13 @@ def test_the_task_policy_is_a_kind_whose_parallel_limit_the_vm_caps(client, monk
     refused = client.put("/v1/config/task_policy", json={"document": too_many})
     assert refused.status_code == 422
     assert refused.json()["detail"]["reasons"] == [
-        "max_parallel 9 is more than the 8 sandboxes this deployment's VM holds"
+        "max_parallel 9 is more than the 8 sandboxes this deployment's VM holds. Set it to 8 or fewer"
     ]
 
     gone = {**policy, "review": {**policy["review"], "reviewers": ["harness:pi-gone/claude:claude-opus-5-5"]}}
     reasons = client.put("/v1/config/task_policy", json={"document": gone}).json()["detail"]["reasons"]
     assert reasons == [
-        "reviewer harness:pi-gone/claude:claude-opus-5-5 names harness profile pi-gone, which the profiles lack"
+        "reviewer harness:pi-gone/claude:claude-opus-5-5 names the profile pi-gone, which does not exist. Pick a saved profile"
     ]
 
     assert client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 3}}).status_code == 200

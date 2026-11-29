@@ -101,15 +101,15 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
   const edit = (i: number, change: Partial<Own>) => setOwn((now) => now.map((f, n) => (n === i ? { ...f, ...change } : f)));
 
   return (
-    <Alert color="violet" title={waiting ? `This review waits for ${who}'s verdict` : `${who} took this review over`} icon={<IconUserCheck size={18} />} mb="md" role="alert" data-testid="operator-review">
+    <Alert color="violet" title={waiting ? `This review is waiting for ${who}'s verdict` : `${who} took over this review`} icon={<IconUserCheck size={18} />} mb="md" role="alert" data-testid="operator-review">
       <Stack gap="sm">
         {!waiting ? (
-          <Text size="sm">The agent's review is still running. When it finishes, the round waits for {who}'s verdict, starting from the agent's findings.</Text>
+          <Text size="sm">The agent's review is still running. When it finishes, {who} gives the verdict, starting from the agent's findings.</Text>
         ) : (
           <>
             <Text size="sm">
               The agent's review {agent ? `came back ${agent.verdict === "clean" ? "clean" : `with ${findings.length} ${findings.length === 1 ? "finding" : "findings"}`}` : "has finished"}.
-              Keep the findings that are right, add your own, and submit. The fix run is asked for exactly what you submit; with nothing, the round is clean.
+              Keep the findings that are right, add your own, and submit. The fix run works on exactly what you submit. If you submit no findings, the round counts as clean.
             </Text>
             {findings.map((f, i) => (
               <Checkbox

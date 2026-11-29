@@ -10,11 +10,11 @@ export function holdWords(held: Pick<TaskHold, "kind" | "reason" | "detail">): H
   const detail = held.detail ?? {};
   switch (held.kind) {
     case "repo_area":
-      return { line: "Another task is changing the same files. This one starts when that task finishes.", short: "waits for a task on the same files", yours: false };
+      return { line: "Another task is changing the same files. This one starts when that task finishes.", short: "waiting for a task that changes the same files", yours: false };
     case "goal_parallel":
-      return { line: "Its goal already has as many tasks running as it allows. This one starts when one finishes.", short: "waits for a free slot", yours: false };
+      return { line: "Its goal already has as many tasks running as it allows. This one starts when one finishes.", short: "waiting for a running task to finish", yours: false };
     case "system_parallel":
-      return { line: "The system is running as many tasks as it allows. This one starts when one finishes.", short: "waits for a free slot", yours: false };
+      return { line: "Muxxy is running as many tasks as it allows. This one starts when one finishes.", short: "waiting for a running task to finish", yours: false };
     case "goal_budget":
       return { line: "Its goal is out of budget. Raise the budget to carry on.", short: "goal is out of budget", yours: true };
     case "goal_status":
@@ -24,9 +24,9 @@ export function holdWords(held: Pick<TaskHold, "kind" | "reason" | "detail">): H
     case "kill_switch":
       return { line: "All work is stopped. The banner at the top says why.", short: "all work is stopped", yours: true };
     case "draining":
-      return { line: "A deploy is in progress. This one starts when it ends.", short: "waits for a deploy", yours: false };
+      return { line: "A deploy is in progress. This one starts when it ends.", short: "waiting for a deploy to finish", yours: false };
     case "start_failed":
-      return { line: "It failed to start. The scheduler tries again on its own.", short: "retrying its start", yours: false };
+      return { line: "It failed to start. Muxxy tries again on its own.", short: "failed to start, trying again", yours: false };
     default:
       return { line: `${moneyText(held.reason)}.`, short: moneyText(held.reason), yours: false };
   }

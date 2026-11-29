@@ -114,8 +114,8 @@ function GitSource({ url, gitRef: ref, path, repos, refs, paths, onUrl, onRef, o
   const at = ref || refs.fallback || "the default branch";
   return (
     <Stack gap="sm">
-      <Labeled label="Repository" description="Later changes there don't reach this copy.">
-        <PickedName label="Repository" what="repository" where="The registry" value={url} empty={loading(repos) ? "Loading…" : "Pick a repository"} known={repos.known} unreadable={repos.error} testId="skill-repo-unknown" strict readOnly={loading(repos)} onCommit={onUrl} />
+      <Labeled label="Repository" description="Muxxy copies the skill. Later changes in the repository don't update the copy.">
+        <PickedName label="Repository" what="repository" where="The list of repositories" value={url} empty={loading(repos) ? "Loading…" : "Pick a repository"} known={repos.known} unreadable={repos.error} testId="skill-repo-unknown" strict readOnly={loading(repos)} onCommit={onUrl} />
         <Unreadable what="registered repositories" error={repos.error} />
       </Labeled>
       <Group grow align="flex-start">
@@ -123,8 +123,8 @@ function GitSource({ url, gitRef: ref, path, repos, refs, paths, onUrl, onRef, o
           <PickedName label="Branch or tag" what="branch or tag" where={url || "The repository"} value={ref} empty={url && loading(refs) ? "Loading…" : refs.fallback ? `the default branch (${refs.fallback})` : "the default branch"} known={url ? refs.known : []} unreadable={refs.error} testId="skill-ref-unknown" strict readOnly={!url || loading(refs)} onCommit={onRef} />
           <Unreadable what="branches and tags" error={url ? refs.error : null} />
         </Labeled>
-        <Labeled label="Path to the skill" description="The directory that holds its SKILL.md. Empty is the repository's top.">
-          <PickedName label="Path to the skill" what="skill directory" where={`${url || "The repository"} at ${at}`} value={path} empty={url && loading(paths) ? "Loading…" : "the repository's top"} known={url ? paths.known : []} unreadable={paths.error} testId="skill-path-unknown" strict readOnly={!url || loading(paths)} onCommit={onPath} />
+        <Labeled label="Path to the skill" description="The directory that holds its SKILL.md. Empty is the repository's root.">
+          <PickedName label="Path to the skill" what="skill directory" where={`${url || "The repository"} at ${at}`} value={path} empty={url && loading(paths) ? "Loading…" : "the repository's root"} known={url ? paths.known : []} unreadable={paths.error} testId="skill-path-unknown" strict readOnly={!url || loading(paths)} onCommit={onPath} />
           <Unreadable what="skill directories" error={url ? paths.error : null} />
         </Labeled>
       </Group>
@@ -208,7 +208,7 @@ function ImportDialog({ names, onClose, onAdd }: { names: string[]; onClose: () 
             <Group gap="sm">
               <Text fw={650}>{read.name}</Text>
               <Badge variant="light" tt="none">{Object.keys(read.skill.files).length} files, {kb(read.skill.files)} KB</Badge>
-              {replaces && <Badge color="orange" variant="light" tt="none">replaces the skill of that name</Badge>}
+              {replaces && <Badge color="orange" variant="light" tt="none">replaces the skill with this name</Badge>}
             </Group>
             <Text size="sm">{read.skill.description}</Text>
             <Text size="xs" c="dimmed">{sourceLine(read.skill.source)}</Text>
@@ -228,14 +228,14 @@ function ImportDialog({ names, onClose, onAdd }: { names: string[]; onClose: () 
 }
 
 // What a locked skill's lock says, on its row and where its files are read.
-export const LOCKED = "Locked: it ships with Muxxy and changes only by a pull request.";
+export const LOCKED = "Locked: this skill ships with Muxxy and changes only through a pull request.";
 
 // What Muxxy itself does with a skill it ships, besides any profile that loads it: it runs the skill's script or
 // puts the skill's text in a prompt, which is why such a skill is locked. Said on the skill's row, so a skill no
 // profile lists is not taken for one nothing uses.
 export const USED_BY_MUXXY: Record<string, string> = {
-  "no-ai-slop2": "Muxxy's writing pass, on model-written text it posts",
-  "adversarial-plan-review": "The planner, as the instructions of a plan's adversarial review",
+  "no-ai-slop2": "Muxxy checks model-written text with it before posting",
+  "adversarial-plan-review": "The planner follows it when it reviews a plan",
 };
 
 // Which profiles name each skill, so a skill in use says so, and cannot be removed until they stop.
@@ -252,12 +252,12 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
     <Stack gap="md">
       <Alert variant="light" color="blue" title="How a skill is used" data-testid="skills-how">
         <Text size="sm">
-          A skill you import does nothing until a harness profile lists it. Every run on that profile is then told the skill's name and what it is for, and reads the rest when its work calls for it. Nobody types a command for it in a goal or a task. Nothing loads from a task's repo. A skill with a lock ships with Muxxy, which also uses it itself, and changes only by a pull request.
+          A skill does nothing until you add it to a profile. Every run on that profile is then told the skill's name and what it is for, and reads the rest when it needs it. You don't type a command for a skill in a goal or a task, and Muxxy loads no skills from a task's repo. A skill with a lock ships with Muxxy. Muxxy uses it too, and it changes only through a pull request.
         </Text>
         <Anchor href="/config?kind=profiles" size="sm">Choose which profiles load which skills</Anchor>
       </Alert>
       {names.length ? (
-        <DataTable head={["Skill", "What it is for", "Source", "Where used", ""]} minWidth={860}>
+        <DataTable head={["Skill", "What it is for", "Source", "Used by", ""]} minWidth={860}>
           {names.map((name) => {
             const skill = skills[name];
             const users = usedBy(profiles, name);
@@ -280,7 +280,7 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
                 <Table.Td>
                   <Stack gap={2}>
                     {USED_BY_MUXXY[name] && <Text size="sm">{USED_BY_MUXXY[name]}</Text>}
-                    {users.length > 0 && <Text size="sm">{USED_BY_MUXXY[name] ? "Runs on " : ""}{users.join(", ")}</Text>}
+                    {users.length > 0 && <Text size="sm">{USED_BY_MUXXY[name] ? "Profiles: " : ""}{users.join(", ")}</Text>}
                     {users.length === 0 && !USED_BY_MUXXY[name] && (
                       <>
                         <Text size="sm" c="orange">No profile loads it, so no run uses it.</Text>
@@ -291,7 +291,7 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
                 </Table.Td>
                 <Table.Td>
                   {!s.readOnly && !skill.source?.locked && (
-                    <Tooltip label={users.length ? `Named by ${users.join(", ")}: remove it from those profiles first` : `Remove ${name}`}>
+                    <Tooltip label={users.length ? `Used by ${users.join(", ")}: remove it from those profiles first` : `Remove ${name}`}>
                       <ActionIcon variant="subtle" color="red" aria-label={`Remove skill ${name}`} disabled={users.length > 0} onClick={() => s.stage(["skills", name], undefined)}>
                         <IconTrash size={16} />
                       </ActionIcon>
@@ -303,7 +303,7 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
           })}
         </DataTable>
       ) : (
-        <Empty>No skills yet. A skill is a set of instructions an agent loads for one kind of work. Import one above, then add it to a harness profile.</Empty>
+        <Empty>No skills yet. A skill is a set of instructions an agent loads for one kind of work. Import one below, then add it to a profile.</Empty>
       )}
       {!s.readOnly && <RemovedRows what="skill" rows={removedEntries(s, "skills")} />}
       {!s.readOnly && (
@@ -323,7 +323,7 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
             {skills[reading].source?.locked && (
               <Group gap={6} wrap="nowrap">
                 <IconLock size={14} aria-hidden />
-                <Text size="xs">{LOCKED} Muxxy runs its script and adds its writing rules to prompts.</Text>
+                <Text size="xs">{LOCKED}{USED_BY_MUXXY[reading] ? ` ${USED_BY_MUXXY[reading]}.` : ""}</Text>
               </Group>
             )}
             <SkillFiles skill={skills[reading]} />

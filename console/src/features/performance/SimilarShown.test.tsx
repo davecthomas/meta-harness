@@ -25,7 +25,7 @@ test("each goal shown is listed with its score and what was said, under the cut-
     }));
   show();
   const table = await screen.findByTestId("similar-shown");
-  expect(table.textContent).toContain("Goals at 70% similar or more show on New goal.");
+  expect(table.textContent).toContain("existing goals that are at least 70% similar.");
   const rows = screen.getAllByRole("row").slice(1).map((row) => row.textContent);
   expect(rows[0]).toContain("Keep task through context compaction");
   expect(rows[0]).toContain("91%");

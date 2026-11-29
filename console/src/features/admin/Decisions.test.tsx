@@ -4,35 +4,47 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MhEvent } from "../../api";
 import { theme } from "../../theme";
-import { Decisions, describeDecision } from "./Decisions";
+import { Decisions, decisionOf } from "./Decisions";
 
 afterEach(() => vi.unstubAllGlobals());
 
 const ev = (event_type: string, payload: Record<string, unknown>, actor: string | null = null): MhEvent =>
   ({ position: 1, event_id: event_type, event_type, time_utc: "2026-11-21T20:00:00Z", source: "", actor, run_id: null, task_id: "t-1", payload }) as MhEvent;
 
-test("each decision reads as a sentence: the model picked, how a run ended, a verdict, a merge, an unsticking", () => {
-  expect(describeDecision(ev("task_routed", { tier: "complex", method: "classifier", confidence: 0.82, candidates: ["harness:pi-careful/claude:claude-opus-5-5"] })))
-    .toBe("Routed to the complex tier by the classifier, 82% sure. First choice: pi-careful · claude-opus-5-5");
-  expect(describeDecision(ev("attempt_finished", { tier: "fix", candidate: "harness:pi-careful/claude:claude-opus-5-5", decision: "finished", spent_usd: "0.42" })))
-    .toBe("A fix run on pi-careful · claude-opus-5-5 finished, $0.42");
-  expect(describeDecision(ev("pull_request_reviewed", { round: 3, verdict: "changes", findings: 1, reviewer: "harness:pi-review/openai-responses:gpt-6-sol" })))
-    .toBe("Review round 3 by pi-review · gpt-6-sol asked for changes (1 finding)");
-  expect(describeDecision(ev("pull_request_merged", { pr_url: "https://github.com/o/r/pull/9" }))).toBe("Merged o/r/pull/9");
-  expect(describeDecision(ev("remedy_applied", { did: "split it into 2 smaller issues", because: "the issue is too large for one pull request" }, "planner")))
-    .toBe("The Goal Planner: split it into 2 smaller issues, because the issue is too large for one pull request");
+test("each decision says what it was about, who decided and what they decided", () => {
+  expect(decisionOf(ev("task_routed", { tier: "complex", method: "classifier", confidence: 0.82, candidates: ["harness:pi-careful/claude:claude-opus-5-5"] }))).toEqual({
+    kind: "Choosing a model",
+    by: "The classifier model",
+    what: "Sent the task to the complex tier, 82% sure. It runs first on pi-careful · claude-opus-5-5",
+  });
+  expect(decisionOf(ev("pull_request_reviewed", { round: 3, verdict: "changes", findings: 1, reviewer: "harness:pi-review/openai-responses:gpt-6-sol" }))).toEqual({
+    kind: "Reviewing a pull request",
+    by: "pi-review · gpt-6-sol",
+    what: "Asked for changes in review 3: 1 problem found",
+  });
+  expect(decisionOf(ev("pull_request_reviewed", { round: 1, verdict: "clean", findings: 0, reviewer: "harness:pi-review/claude:claude-opus-5-5" })).what).toBe("Approved it, in review 1");
+  expect(decisionOf(ev("remedy_applied", { did: "split it into 2 smaller issues", because: "the issue is too large for one pull request." }, "planner"))).toEqual({
+    kind: "Fixing a stuck task",
+    by: "The Goal Planner",
+    what: "split it into 2 smaller issues, because the issue is too large for one pull request",
+  });
 });
 
-test("the list reads every kind of decision at once, and a kind picked reads only that kind", async () => {
+test("the list holds decisions only, each in columns, and a kind picked reads only that kind", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(decodeURIComponent(url));
-    return Promise.resolve(new Response(JSON.stringify({ events: [ev("pull_request_merged", { pr_url: "https://github.com/o/r/pull/9" })] }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const reviewed = ev("pull_request_reviewed", { round: 2, verdict: "clean", findings: 0, reviewer: "harness:pi-review/claude:claude-opus-5-5" });
+    return Promise.resolve(new Response(JSON.stringify({ events: [reviewed] }), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><Decisions /></MemoryRouter></MantineProvider>);
 
-  expect(await screen.findByText("Merged o/r/pull/9")).toBeTruthy();
-  expect(asked[0]).toContain("event_type=task_routed,attempt_finished,pull_request_reviewed,pull_request_merged,remedy_applied");
-  fireEvent.click(screen.getByText("Routing"));
+  const row = await screen.findByTestId("decision");
+  expect([...row.querySelectorAll("td")].slice(2).map((td) => td.textContent)).toEqual(["Reviewing a pull request", "pi-review · claude-opus-5-5", "Approved it, in review 2"]);
+  expect(screen.getByText("Decided by")).toBeTruthy();
+  // A run ending and a merge are results, not decisions: they are not read here.
+  expect(asked[0]).toContain("event_type=task_routed,pull_request_reviewed,remedy_applied");
+  expect(asked[0]).not.toContain("attempt_finished");
+  fireEvent.click(screen.getByText("Choosing a model"));
   await waitFor(() => expect(asked.at(-1)).toContain("event_type=task_routed&"));
 });

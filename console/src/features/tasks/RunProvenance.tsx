@@ -53,13 +53,13 @@ export function originText(origin: RunOrigin): string {
   const parts = [`Run ${origin.attempt}`, KINDS[origin.kind] ?? `a ${origin.kind} run`];
   const after = runNumber(origin.follows);
   parts.push(after ? `after run ${after}` : "following no earlier run");
-  if (origin.workflow > 1) parts.push(`in workflow ${origin.workflow}, after ${origin.workflow - 1 === 1 ? "one retry" : `${origin.workflow - 1} retries`}`);
+  if (origin.workflow > 1) parts.push(`after ${origin.workflow - 1 === 1 ? "one retry" : `${origin.workflow - 1} retries`} of the task`);
   return parts.join(", ");
 }
 
 export function RunProvenance({ events }: { events: MhEvent[] }) {
   const origins = provenanceOf(events);
-  if (!origins.length) return <Text size="sm" c="dimmed">None yet. It's recorded when a run starts.</Text>;
+  if (!origins.length) return <Text size="sm" c="dimmed">No run has started yet.</Text>;
   const parent = origins.find((o) => o.parentTaskId)?.parentTaskId;
   return (
     <Stack gap={4} data-testid="run-provenance">

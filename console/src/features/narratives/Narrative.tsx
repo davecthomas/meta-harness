@@ -144,7 +144,7 @@ export function Narrative({ title, path, watch }: {
             <Group gap="xs" data-testid="narrative-writing" role="status">
               <Loader size="xs" />
               <Text size="sm" c="dimmed">
-                {read.text ? "The goal has changed, and a new narrative is on its way. This is the previous one." : <AiTyping>AI is writing it</AiTyping>}
+                {read.text ? "Something changed, so a new one is being written. This is the previous one." : <AiTyping>AI is writing it</AiTyping>}
               </Text>
             </Group>
           )}

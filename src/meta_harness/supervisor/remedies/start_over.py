@@ -18,7 +18,7 @@ from meta_harness.supervisor.remedies.drive import Drive
 class StartOver(Drive):
     id = "start_over"
     action = "restart"
-    did = "closed its pull request and started it over on the current base"
+    did = "closed its pull request and started it over from the current default branch"
     next = "it runs fresh, with a new pull request; if that does not come clean either, I will ask you"
 
     def of(self, task: dict) -> int | None:

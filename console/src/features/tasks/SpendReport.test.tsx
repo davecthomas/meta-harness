@@ -63,13 +63,13 @@ test("the writing pass's cost is named beside the runs', with the total the Cost
   show({ ...SPEND, totals: { ...SPEND.totals, writing_usd: "0.015051", all_usd: "5.111951" } });
 
   const writing = (await screen.findByTestId("spend-writing")).textContent ?? "";
-  expect(writing).toContain("writing pass: $0.02, outside the spend limit, so $5.11 in all");
+  expect(writing).toContain("Writing checks cost $0.02. They do not count toward the spend limit, so the total is $5.11");
   expect(screen.getByTestId("spend-totals").textContent).toContain("$5.10 spent of $10.00");
 });
 
 test("a task with no finished run says nothing is spent", async () => {
   show({ ...SPEND, runs: [], totals: { ...SPEND.totals, usd: "0", runs: 0 } });
-  expect(await screen.findByText("No run has finished yet. A run under way shows its cost at the top of the page.")).toBeTruthy();
+  expect(await screen.findByText("No run has finished yet. To see what a run in progress has cost so far, press Show details above.")).toBeTruthy();
 });
 
 test("token counts are shortened, and the cached share is a whole percent", () => {

@@ -40,7 +40,7 @@ function show(task: Task) {
 
 test("a held review says it waits, and a finding is dismissed with a reason", async () => {
   const { asked, answered } = show(TASK);
-  expect(screen.getByText("Round 1 waits on you before its fix run")).toBeTruthy();
+  expect(screen.getByText("Round 1 is waiting for you before its fix run starts")).toBeTruthy();
   // A finding already dismissed says who and why, and offers no Dismiss.
   const second = screen.getByTestId("finding-1-2");
   expect(second.textContent).toContain("dismissed by dave: Fixed already.");

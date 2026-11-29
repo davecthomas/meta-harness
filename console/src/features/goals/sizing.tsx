@@ -128,8 +128,8 @@ export function SplitModal(props: {
       <Stack gap="md">
         <Text size="sm" c="dimmed">
           Each issue is created in {props.issue.repo}
-          {props.label ? <> with the label <Badge variant="outline" tt="none" radius="sm">{props.label}</Badge>, so the goal takes it in</> : ", and the goal takes it in"}.
-          The issue you split runs as these parts, and closes itself once they are all done. {SIGNED_ISSUES}
+          {props.label ? <> with the label <Badge variant="outline" tt="none" radius="sm">{props.label}</Badge>, so the goal picks it up</> : ", and the goal picks it up"}.
+          Muxxy works on these parts in place of the issue you split, and closes that issue once they are all done. {SIGNED_ISSUES}
         </Text>
         {drafting && <AiTyping>AI is drafting each part</AiTyping>}
         {draftError && <Alert color="orange" variant="light">The planner could not draft the parts: {draftError}. Fill each one in below.</Alert>}
@@ -219,10 +219,10 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
 export function StrictIssuesEdit(props: { goal: Goal & { strict_issues?: boolean }; readOnly: boolean; save: (fields: { strict_issues: boolean }) => Promise<unknown> }) {
   return (
     <InlineSwitch
-      label="Hold incomplete issues"
+      label="Don't start incomplete issues"
       checked={Boolean(props.goal.strict_issues)}
-      onText="On: an issue without acceptance checks, file paths or a testable result waits for you to fix it"
-      offText="Off: an issue missing any of these still runs, and its card says what is missing"
+      onText="On: Muxxy does not start an issue that lacks acceptance checks, file paths or a testable result until you fix it"
+      offText="Off: Muxxy still works on an issue that lacks acceptance checks, file paths or a testable result, and its card says what is missing"
       readOnly={props.readOnly}
       save={(on) => props.save({ strict_issues: on })}
     />

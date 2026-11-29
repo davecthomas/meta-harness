@@ -106,11 +106,11 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
     </Text>
   ) : kept ? (
     <Text size="sm" c="dimmed" data-testid="spec-draft-kept">
-      You wrote the description, so it is kept.{" "}
+      You wrote the description, so Muxxy kept it.{" "}
       <Anchor component="button" type="button" size="sm" onClick={useSpecs}>Use the one written from {name}</Anchor>
     </Text>
   ) : made ? (
-    <Text size="sm" c="dimmed" data-testid="spec-draft-filled">Written from {name}. Edit them as you like: the planner reads the spec itself.</Text>
+    <Text size="sm" c="dimmed" data-testid="spec-draft-filled">Muxxy wrote the title and description from {name}. You can edit them. The planner still reads the full spec.</Text>
   ) : null;
   return { writing, element };
 }

@@ -32,7 +32,7 @@ export function SpendReport({ taskId, status }: { taskId: string; status: string
 
   if (error) return <ErrorAlert error={error} />;
   if (!spend) return <Center h={120}><Loader /></Center>;
-  if (!spend.runs.length) return <Empty>No run has finished yet. A run under way shows its cost at the top of the page.</Empty>;
+  if (!spend.runs.length) return <Empty>No run has finished yet. To see what a run in progress has cost so far, press Show details above.</Empty>;
   const total = Number(spend.totals.usd);
   const limit = spend.max_usd ? Number(spend.max_usd) : null;
   const writing = Number(spend.totals.writing_usd ?? 0);
@@ -53,7 +53,7 @@ export function SpendReport({ taskId, status }: { taskId: string; status: string
         ))}
         {writing > 0 && (
           <Text size="sm" c="dimmed" data-testid="spend-writing">
-            writing pass: {money(writing)}, outside the spend limit, so {money(Number(spend.totals.all_usd ?? total + writing))} in all, as the Costs page counts it
+            Writing checks cost {money(writing)}. They do not count toward the spend limit, so the total is {money(Number(spend.totals.all_usd ?? total + writing))}, as on the Costs page.
           </Text>
         )}
         <Text size="sm" c="dimmed">

@@ -102,7 +102,7 @@ async def test_two_tasks_on_one_repo_area_run_in_turn(repo):
     admission, started = _admission(tasks)
     result = await admission.pass_once()
     assert result.started == [first]
-    assert "held by" in result.held[second]
+    assert "is changing the same files" in result.held[second]
     tasks.tasks[first]["status"] = "ready"
     result = await admission.pass_once()
     assert result.released == [first]
@@ -117,7 +117,7 @@ async def test_a_task_behind_several_holders_names_them_all_in_one_order_every_p
 
     reasons = [(await admission.pass_once()).held[waiting] for _ in range(3)]
 
-    assert all(r.endswith(f"held by {', '.join(sorted([one, two]))}") for r in reasons)
+    assert all(r.startswith(f"{', '.join(sorted([one, two]))} are changing the same files") for r in reasons)
     assert len(set(reasons)) == 1, "the same holders give the same reason, so no new hold is recorded"
 
 
@@ -127,7 +127,7 @@ async def test_a_task_with_its_pull_request_open_blocks_no_one_with_its_areas(re
     waiting = tasks.add(repo, paths=["tests/run_service"])
     admission, started = _admission(tasks)
     result = await admission.pass_once()
-    assert result.started == [writing] and "held by " + writing in result.held[waiting]
+    assert result.started == [writing] and result.held[waiting].startswith(writing + " is changing the same files")
 
     # Its change is written and its pull request is open: the review loop needs no lock on the files.
     tasks.tasks[writing]["pr_url"] = "https://github.com/o/r/pull/1"
@@ -146,7 +146,9 @@ async def test_a_task_back_only_to_merge_waits_on_no_area_and_holds_none(repo):
     result = await admission.pass_once()
 
     assert result.started == [running, merging], "the merge does not wait for the task running in its area"
-    assert "held by " + running in result.held[later], "and the area stays held by the task that writes code"
+    assert result.held[later].startswith(running + " is changing the same files"), (
+        "the task that writes code keeps its files"
+    )
     assert areas_for({"paths": ["src"], "resume": "merge"}) == [] and areas_for(
         {"paths": ["src"], "resume": "review"}
     ) == ["src"]
@@ -164,7 +166,7 @@ async def test_tasks_with_no_paths_run_side_by_side_and_still_count_toward_the_l
     ids = [tasks.add(repo) for _ in range(3)]
     admission, started = _admission(tasks, max_running=2)
     assert (await admission.pass_once()).started == ids[:2]
-    assert "held by" not in str((await admission.pass_once()).held)
+    assert "changing the same files" not in str((await admission.pass_once()).held)
     assert started == ids[:2]
 
 
@@ -178,7 +180,10 @@ async def test_a_goal_runs_no_more_of_its_tasks_than_its_own_limit(repo):
 
     result = await admission.pass_once()
     assert sorted(result.started) == sorted([*mine[:2], other])
-    assert result.held[mine[2]] == "goal g-two already runs 2 tasks, its limit"
+    assert (
+        result.held[mine[2]]
+        == "goal g-two has 2 tasks running, the most it runs at once. This one starts when one ends"
+    )
 
     tasks.tasks[mine[0]]["status"] = "ready"
     assert (await admission.pass_once()).started == [mine[2]]
@@ -234,8 +239,8 @@ async def test_a_goal_whose_budget_is_all_granted_to_runs_under_way_admits_no_mo
     try:
         held = await admission.pass_once()
         assert held.started == []
-        assert "spent $4.00 of its $10.00 budget and holds $6.00 for runs under way" in held.held[waiting]
-        assert "starts when one of them ends" in held.held[waiting], "the reason says what ends the wait"
+        assert "spent $4.00 of its $10.00 budget and has set aside $6.00 for the runs under way" in held.held[waiting]
+        assert "starts when one of those runs ends" in held.held[waiting], "the reason says what ends the wait"
 
         # The run is recorded having spent less than its grant: the rest is there for the next task.
         goal_grants.release(busy)
@@ -520,4 +525,4 @@ async def test_with_one_slot_left_it_goes_to_the_user_with_nothing_running(repo)
     first = await admission.pass_once()
 
     assert first.started == [anas[0], bos], "one each, though Ana queued three first"
-    assert first.held[anas[1]].startswith("the system already runs 2 tasks")
+    assert first.held[anas[1]].startswith("2 tasks are running, the most Muxxy runs at once")

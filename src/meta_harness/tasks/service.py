@@ -210,7 +210,7 @@ def create_app(
                 status_code=422,
                 detail=(
                     f"max_usd {max_usd} is above ${ceiling:.2f}, the most one task may spend "
-                    "(the task policy's max_task_usd)"
+                    "(the task policy's max_task_usd). Set a lower limit, or have a sysadmin raise max_task_usd"
                 ),
             )
 
@@ -563,9 +563,14 @@ def create_app(
         agent's findings they keep (numbered from 1) and their own. With none of either the round is clean;
         otherwise the fix run is asked for them. Posted on the pull request under the operator's name."""
         if body.verdict == "clean" and (body.keep or body.findings):
-            raise HTTPException(status_code=422, detail="a clean verdict keeps no finding and adds none")
+            raise HTTPException(
+                status_code=422,
+                detail="a clean verdict cannot keep or add a finding. Remove the findings, or choose changes",
+            )
         if body.verdict == "changes" and not (body.keep or body.findings):
-            raise HTTPException(status_code=422, detail="a changes verdict keeps or adds at least one finding")
+            raise HTTPException(
+                status_code=422, detail="a changes verdict needs at least one finding. Keep or add one, or choose clean"
+            )
         word = "verdict:" + json.dumps(
             {"keep": sorted(set(body.keep)), "findings": [f.model_dump(exclude_none=True) for f in body.findings]}
         )
@@ -626,7 +631,9 @@ def create_app(
         try:
             recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(reviews.REVIEW_EVENT_TYPES))["events"]
         except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
-            raise HTTPException(status_code=502, detail=f"could not read the task's events: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"could not read the task's events: {err}. Reload to try again"
+            ) from err
         return {"task_id": task_id, "rounds": reviews.rounds(task, recorded)}
 
     @app.get("/v1/performance")
@@ -704,7 +711,9 @@ def create_app(
         try:
             recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(spend.SPEND_EVENT_TYPES))["events"]
         except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
-            raise HTTPException(status_code=502, detail=f"could not read the task's events: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"could not read the task's events: {err}. Reload to try again"
+            ) from err
         rows = spend.runs(recorded)
         return {
             "task_id": task_id,
@@ -723,7 +732,10 @@ def create_app(
         except store.NotFound as err:
             raise HTTPException(status_code=404, detail="no such task") from err
         if task["status"] not in CLEARABLE:
-            raise HTTPException(status_code=409, detail=f"a {task['status']} task is not waiting to be cleared")
+            raise HTTPException(
+                status_code=409,
+                detail=f"the task is {task['status']}, and only a task waiting at its pull request can be cleared. Reload the page",
+            )
         number = (task.get("pr_url") or "").rstrip("/").rsplit("/", 1)[-1] or "?"
         try:
             merged = bool(events.read(0, 1, task_id=task_id, event_type="pull_request_merged")["events"])

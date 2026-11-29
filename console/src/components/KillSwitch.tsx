@@ -54,15 +54,15 @@ const ASK: Record<Change, { title: string; says: string; button: string; color: 
   },
   lift: {
     title: "Lift the kill switch?",
-    says: "Queued tasks start again, as the scheduler admits them. Tasks it stopped stay stopped; retry them from their pages.",
+    says: "Queued tasks start again as there is room for them. Tasks the kill switch stopped stay stopped. Retry them from their pages.",
     button: "Lift the kill switch",
     color: "teal",
     fallback: "lifted",
   },
   "end-drain": {
-    title: "End the drain?",
-    says: "A deploy drains while it replaces the VM and ends the drain itself. End it by hand only if no deploy is running: the deploy runs are linked from Admin, Deploys.",
-    button: "End the drain",
+    title: "Let tasks start again?",
+    says: "While a deploy replaces the VM, no new task starts. The deploy lets tasks start again when it is done. Do this by hand only if no deploy is running. The deploy runs are linked from Sysadmin, Deploys.",
+    button: "Let tasks start again",
     color: "teal",
     fallback: "drain ended from the console",
   },
@@ -91,7 +91,7 @@ function Confirm(props: { change: Change | null; onClose: () => void }) {
       publish({ state, error: null, readAt: Date.now() });
       props.onClose();
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Try again; if it keeps failing, Admin, Logs has the warning that says why.`);
+      setError(`${err instanceof Error ? err.message : String(err)}. Try again; if it keeps failing, Sysadmin, Logs has the warning that says why.`);
     } finally {
       setBusy(false);
     }
@@ -121,7 +121,7 @@ export function KillSwitchButton() {
     if (!error) return null;
     return (
       <>
-        <Tooltip label="Could not read the kill switch. Stop every running task and start none">
+        <Tooltip label="Muxxy could not read the kill switch. This still stops every running task and starts no new ones">
           <Button size="xs" color="red" variant="light" leftSection={<IconPlayerStop size={14} />} onClick={() => setChange("stop")}>
             Stop everything
           </Button>
@@ -140,7 +140,7 @@ export function KillSwitchButton() {
           Lift kill switch
         </Button>
       ) : (
-        <Tooltip label="Kill switch: stop every running task and start none">
+        <Tooltip label="Kill switch: stops every running task and starts no new ones">
           <Button size="xs" color="red" variant="light" leftSection={<IconPlayerStop size={14} />} onClick={() => setChange("stop")}>
             Stop everything
           </Button>
@@ -170,7 +170,7 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
         mb="md"
         color={state.engaged ? "red" : "yellow"}
         icon={state.engaged ? <IconAlertTriangle /> : <IconHourglass />}
-        title={state.engaged ? "Kill switch is on: nothing runs" : "Draining for a deploy: no new task starts, and running ones finish"}
+        title={state.engaged ? "Kill switch is on: nothing runs" : "A deploy is in progress: no new task starts, and running ones finish"}
         data-testid="kill-switch-banner"
       >
         <Group justify="space-between" wrap="wrap" gap="sm">
@@ -184,11 +184,11 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
           </Stack>
           {admin ? (
             <Button size="xs" color="teal" onClick={() => setChange(state.engaged ? "lift" : "end-drain")}>
-              {state.engaged ? "Lift the kill switch" : "End the drain"}
+              {state.engaged ? "Lift the kill switch" : "Let tasks start again"}
             </Button>
           ) : (
             <Text size="sm">
-              An admin can lift it.
+              {state.engaged ? "An admin can lift it." : "It ends when the deploy finishes."}
             </Text>
           )}
         </Group>

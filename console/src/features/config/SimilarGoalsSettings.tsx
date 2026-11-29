@@ -41,7 +41,7 @@ export function SimilarGoalsSettings({ staging: s }: { staging: Staging }) {
         label="New goal shows similar open goals"
         nameByLabel
         value={on}
-        switchLabel={on ? "Shown as a description is written" : "Off"}
+        switchLabel={on ? "Shown while you write a goal's description" : "Off"}
         changed={changed(s, ["similar_goals", "enabled"])}
         reasons={s.reasons("similar_goals.enabled")}
         readOnly={s.readOnly}
@@ -55,7 +55,7 @@ export function SimilarGoalsSettings({ staging: s }: { staging: Staging }) {
             value={model || null}
             data={offered}
             searchable
-            empty="The deployment's own"
+            empty="The deployment's default model"
             changed={changed(s, ["similar_goals", "model"])}
             reasons={s.reasons("similar_goals.model")}
             readOnly={s.readOnly}
@@ -92,7 +92,7 @@ export function SimilarGoalsSettings({ staging: s }: { staging: Staging }) {
       {gone && <Text size="sm" c="orange">{model} is no longer in the list of embedding models. Pick another.</Text>}
       {failed && <Text size="sm" c="dimmed">The embedding models could not be listed ({failed}). Reload the page to try again; the saved model stays.</Text>}
       <Text size="sm" c="dimmed">
-        Start low and raise it once the answers on the Performance page show where duplicates begin.
+        Start with a low similarity percentage. Raise it once the answers on the Performance page show where duplicates begin.
       </Text>
     </Stack>
   );

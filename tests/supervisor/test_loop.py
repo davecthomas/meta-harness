@@ -186,7 +186,7 @@ async def test_a_running_task_with_no_workflow_is_recovered_once_it_has_stood_so
     later = await supervisor.pass_once(start + GRACE + timedelta(seconds=30))
 
     assert later.recovered == [orphan["id"]]
-    assert tasks.recovered == [(orphan["id"], "its RunTask workflow ended without ending the task", "3.25")]
+    assert tasks.recovered == [(orphan["id"], "its run ended without recording how the task ended", "3.25")]
     assert spent_so_far(events, orphan["id"]) == Decimal("3.25"), "what it spent since its last retry is carried"
 
 
@@ -376,7 +376,7 @@ async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit
     assert len(tasks.driven) == 2
     refused = _standing(task["id"])
     assert (refused["owner"], refused["situation"]) == ("operator", "merge_refused")
-    assert "refused it when the Task Manager asked" in refused["reason"]
+    assert "refused the merge when the Task Manager asked" in refused["reason"]
 
 
 async def test_an_unresolved_task_behind_a_conflict_is_started_over_once_then_is_an_operators(world):
@@ -398,7 +398,11 @@ async def test_an_unresolved_task_behind_a_conflict_is_started_over_once_then_is
         row = conn.execute(
             "SELECT remedy, did, next FROM supervisor.remedy WHERE task_id = %s", (task["id"],)
         ).fetchone()
-    assert row[0] == "start_over" and "started it over on the current base" in row[1] and "I will ask you" in row[2]
+    assert (
+        row[0] == "start_over"
+        and "started it over from the current default branch" in row[1]
+        and "I will ask you" in row[2]
+    )
 
     # The fresh run did not come clean either, and conflicts again: that was the one start-over.
     task.update(status="review_unresolved", drives=3)
@@ -449,7 +453,7 @@ async def test_a_task_that_failed_in_an_outage_is_retried_after_a_wait_and_one_t
     result = await supervisor.pass_once(now)
 
     assert result.driven == [due["id"]]
-    assert tasks.driven == [(due["id"], "retry", "the task failed on the system's side, not its own", "1.50")]
+    assert tasks.driven == [(due["id"], "retry", "the task failed because of a problem outside it", "1.50")]
     assert _standing(fresh["id"])["situation"] == "retry_waiting"
     assert _standing(second["id"])["situation"] == "retry_waiting", "its second wait is longer"
     assert _standing(old["id"])["situation"] == "failed_long_ago"

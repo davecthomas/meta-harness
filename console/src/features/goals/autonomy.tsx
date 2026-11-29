@@ -16,23 +16,23 @@ export const mergesItself = (level: Autonomy): boolean => level === "full" || le
 export const AUTONOMY: Record<Autonomy, { label: string; says: string; help: string }> = {
   ask: {
     label: "Chill",
-    says: "It asks before it retries or sends a task back, and every pull request waits for you.",
-    help: "Chill: the Task Manager asks you before it retries a task, sends one back or merges. You merge every pull request yourself. Planning and review fixes still run by themselves, inside the goal's budget. Slowest.",
+    says: "Muxxy asks you before it retries a task or sends one back. You merge every pull request yourself.",
+    help: "Chill: the Task Manager asks you before it retries a task or sends one back, and it never merges. You merge every pull request yourself. Planning and review fixes still run without asking, within the goal's budget. This is the slowest level.",
   },
   standard: {
     label: "Standard",
-    says: "It takes the clear steps itself, and a reviewed pull request waits for you to merge.",
-    help: "Standard: it resolves conflicts, retries and fixes review findings by itself. Once a pull request passes its checks and review, it waits for you to merge it.",
+    says: "Muxxy takes the clear steps without asking. You merge each pull request after it passes its checks and review.",
+    help: "Standard: Muxxy resolves merge conflicts, retries tasks and fixes review findings without asking. Once a pull request passes its checks and review, you merge it.",
   },
   full: {
     label: "Assertive",
-    says: "It also merges each pull request once its checks and review pass.",
-    help: "Assertive: everything Standard does, and it merges each pull request itself once its checks and review pass. No person merges, and work stays inside the goal's budget.",
+    says: "Muxxy does everything in Standard, and it merges each pull request once its checks and review pass.",
+    help: "Assertive: everything Standard does, and Muxxy merges each pull request once its checks and review pass. You do not merge anything, and spending stays within the goal's budget.",
   },
   yolo: {
     label: "YOLO",
-    says: "It also approves its own plan. It stops only at a budget, or on a problem it could not fix.",
-    help: "YOLO: everything Assertive does, and it takes the plan's recommended step itself. It approves the plan, accepts its own fixes to it and plans again when it must. It stops at a budget, and when a review's serious problems are still open after two tries at fixing them.",
+    says: "Muxxy does everything in Assertive, and it approves its own plan. It stops only when it reaches a budget, or when it hits a problem it could not fix.",
+    help: "YOLO: everything Assertive does, and Muxxy also acts on the plan without asking. It approves the plan, accepts its own fixes to the plan and plans again when it has to. It stops when it reaches a budget, and when serious problems from a review are still open after two attempts to fix them.",
   },
 };
 

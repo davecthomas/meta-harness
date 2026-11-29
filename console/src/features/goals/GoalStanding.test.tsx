@@ -42,11 +42,11 @@ test("one alert per cause: a task the failures alert explains is not listed agai
 test("a goal with nothing moving says it waits on you, and what each task needs", () => {
   show(waiting);
   const shown = screen.getByTestId("goal-standing").textContent ?? "";
-  expect(shown).toContain("This goal waits on you");
+  expect(shown).toContain("This goal needs you");
   expect(shown).toContain("Nothing in it is moving: 2 tasks wait on you.");
   expect(shown).toContain("Record prompts: Read why it failed, then retry it.");
   expect(screen.getByRole("link", { name: "Size issues" }).getAttribute("href")).toBe("/tasks/t-2");
-  expect(standingNote(waiting)).toBe("Waits on you: nothing in it is moving: 2 tasks wait on you");
+  expect(standingNote(waiting)).toBe("Needs you: nothing in it is moving: 2 tasks wait on you");
 });
 
 test("a goal that is moving, held or done shows nothing", () => {

@@ -77,7 +77,7 @@ test("Resolve the conflict and merge asks first, says what will run and what it 
   const sent = show({});
 
   fireEvent.click(screen.getByRole("button", { name: "Resolve the conflict and merge (recommended)" }));
-  expect(await screen.findByText(/A fix run resolves the conflict with the base first.*can spend up to \$20\.00/)).toBeTruthy();
+  expect(await screen.findByText(/Muxxy first runs a fix to resolve the conflict.*can spend up to \$20\.00/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Resolve the conflict and merge" }));
 
   await waitFor(() => expect(sent.some((s) => s.startsWith("POST /api/v1/tasks/t-1/merge") || s.includes("/v1/tasks/t-1/merge"))).toBe(true));
@@ -105,7 +105,7 @@ test("a task the Task Manager is moving says what it is doing, in the first pers
 
   const panel = screen.getByTestId("shepherd-panel");
   expect(panel.textContent).toContain("I have this one.");
-  expect(panel.textContent).toContain("The code host would take its merge now. I have acted on it 2 times. I look again within a minute.");
+  expect(panel.textContent).toContain("The code host would take its merge now. I have acted on it 2 times. I will check again within a minute.");
   expect(screen.queryByTestId("shepherd-moves")).toBeNull();
 });
 

@@ -58,7 +58,7 @@ test("the tiers tab lays out each tier with its thinking level and its candidate
 
   expect(await screen.findByText("thinking medium")).toBeTruthy();
   expect(screen.getByText("Tier 1")).toBeTruthy();
-  expect(screen.getByText("Escalate one tier up")).toBeTruthy();
+  expect(screen.getByText("Try the next tier up")).toBeTruthy();
   expect(screen.getByText("pi-lean")).toBeTruthy();
   expect(screen.getByText("claude:claude-sonnet-5")).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Harness profiles/ })).toBeTruthy();
@@ -82,7 +82,7 @@ test("an edit in place is staged and marked, and Review and save saves every cha
   expect(screen.getByText("not saved")).toBeTruthy();
   expect(saved).toHaveLength(0);
 
-  fireEvent.click(screen.getByRole("button", { name: "Edit Model of candidate 1 in standard" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));
   fireEvent.click(await screen.findByText("openai-responses:gpt-6-sol"));
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
 
@@ -107,7 +107,7 @@ test("a refused save shows each reason beside the value it is about, the rest on
   stub(() => respond({ detail: { reasons: ["tier standard has no candidates", "default_tier is required: the router needs a tier", "the router does not parse: x"] } }, 422));
   renderPage();
 
-  fireEvent.click(await screen.findByRole("button", { name: "Remove candidate 1 in standard" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove model 1 in standard" }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
   fireEvent.click(await screen.findByRole("button", { name: "Save as version 2" }));
@@ -117,7 +117,7 @@ test("a refused save shows each reason beside the value it is about, the rest on
   expect(refused.textContent).toContain("the router does not parse: x");
   expect(refused.textContent).toContain("Your changes are still here");
   fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
-  expect(await screen.findByText("Not saved: the service would refuse this version")).toBeTruthy();
+  expect(await screen.findByText("Not saved. Fix these problems, then save again.")).toBeTruthy();
   expect(screen.getByText("the router does not parse: x")).toBeTruthy();
   expect(within(screen.getByTestId("tier-standard")).getByText("tier standard has no candidates")).toBeTruthy();
   expect(screen.getByText("default_tier is required: the router needs a tier")).toBeTruthy();
@@ -128,8 +128,8 @@ test("Discard drops the staged changes, and Advanced: JSON opens the document wi
   stub(() => respond({}));
   renderPage();
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit When a tier is used up" }));
-  fireEvent.click(await screen.findByRole("option", { name: "Fail", hidden: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit When every model in a tier has failed" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Fail the task", hidden: true }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Advanced: JSON" }));
@@ -139,7 +139,7 @@ test("Discard drops the staged changes, and Advanced: JSON opens the document wi
 
   fireEvent.click(screen.getByRole("button", { name: "Discard" }));
   await waitFor(() => expect(screen.queryByText("1 change not saved yet")).toBeNull());
-  expect(screen.getByText("Escalate one tier up")).toBeTruthy();
+  expect(screen.getByText("Try the next tier up")).toBeTruthy();
 });
 
 test("making another version active with changes staged asks first, and Discard drops them before the rollback", async () => {
@@ -166,8 +166,8 @@ test("making another version active with changes staged asks first, and Discard 
   });
   renderPage();
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit When a tier is used up" }));
-  fireEvent.click(await screen.findByRole("option", { name: "Fail", hidden: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit When every model in a tier has failed" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Fail the task", hidden: true }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Make active" }));
@@ -179,7 +179,7 @@ test("making another version active with changes staged asks first, and Discard 
 
   await waitFor(() => expect(rolledBack).toEqual([{ version: 1 }]));
   await waitFor(() => expect(screen.queryByText(/changes? to version/)).toBeNull());
-  expect(screen.getByText("Escalate one tier up")).toBeTruthy();
+  expect(screen.getByText("Try the next tier up")).toBeTruthy();
 });
 
 test("Save in the prompt before a rollback opens the review, and the rollback goes ahead only after the reviewed save", async () => {
@@ -212,8 +212,8 @@ test("Save in the prompt before a rollback opens the review, and the rollback go
   });
   renderPage();
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit When a tier is used up" }));
-  fireEvent.click(await screen.findByRole("option", { name: "Fail", hidden: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit When every model in a tier has failed" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Fail the task", hidden: true }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Make active" }));
@@ -301,7 +301,7 @@ test("Advanced: JSON refuses a document whose shape the view can't show, and sta
   fireEvent.change(json, { target: { value: '{"tiers": "standard", "default_tier": "standard"}' } });
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
-  expect(await screen.findByText(/Not applied: tiers is a list/)).toBeTruthy();
+  expect(await screen.findByText(/Not applied: tiers must be a list/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByText(/changes? to version 1/)).toBeNull();
   expect(screen.getByText("Tier 1")).toBeTruthy();

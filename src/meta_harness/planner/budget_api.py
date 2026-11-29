@@ -153,11 +153,16 @@ def register(
                 status_code=409, detail="the budget policy only tracks spend, so no goal is stopped: nothing to resume"
             )
         if goal["status"] not in ("active", "budget_exhausted"):
-            raise HTTPException(status_code=409, detail=f"the goal is {goal['status']}, not stopped by its budget")
+            raise HTTPException(
+                status_code=409,
+                detail=f"the goal is {goal['status']}, not stopped by its budget, so there is nothing to resume",
+            )
         try:
             found = await asyncio.to_thread(figures, goal, tasks, events)
         except Exception as err:  # noqa: BLE001 - an unreachable task or event service is the caller's 502
-            raise HTTPException(status_code=502, detail=f"could not read what the goal has spent: {err}") from err
+            raise HTTPException(
+                status_code=502, detail=f"could not read what the goal has spent: {err}. Try again"
+            ) from err
         spent, old = found["spent"], Decimal(goal["max_usd"])
         mode, percent = goal["budget_mode"], goal["budget_overage_percent"]
         if budget.state(old, mode, percent, spent, goal["status"]) == "ok":
@@ -185,7 +190,8 @@ def register(
         if spent >= line:
             raise HTTPException(
                 status_code=409,
-                detail=f"a budget of {usd(new)} stops the goal at {usd(line)}, and it has spent {usd(spent)}",
+                detail=f"a budget of {usd(new)} stops the goal at {usd(line)}, and it has already spent {usd(spent)}. "
+                "Set a higher budget",
             )
         fields: dict[str, Any] = {"max_usd": new}
         if goal["status"] == "budget_exhausted":

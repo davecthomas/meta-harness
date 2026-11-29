@@ -22,7 +22,7 @@ export const SHORTCUTS: [string, string][] = [
   ["g t", "Go to Tasks"],
   ["n", "New goal"],
   ["j / k", "Move down or up a list"],
-  ["Enter", "Open the row picked in a list"],
+  ["Enter", "Open the selected row in a list"],
   ["?", "Show these shortcuts"],
 ];
 

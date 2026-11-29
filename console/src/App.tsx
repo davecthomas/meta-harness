@@ -324,7 +324,7 @@ function UserMenu({ who }: { who: string }) {
   return (
     <Menu position="bottom-end" width={280}>
       <Menu.Target>
-        <UnstyledButton aria-label="Signed-in operator">
+        <UnstyledButton aria-label="Your account">
           <Avatar name={who} color="initials" radius="xl" size={34} />
         </UnstyledButton>
       </Menu.Target>

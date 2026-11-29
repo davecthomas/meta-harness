@@ -11,20 +11,20 @@ interface Words {
 
 const VERDICTS: Record<string, Words> = {
   clean: { label: "Clean", color: "teal", meaning: "The reviewer found nothing to change at this commit." },
-  changes: { label: "Changes asked for", color: "orange", meaning: "The reviewer left findings, listed below, for a fix run or a person to settle." },
+  changes: { label: "Changes requested", color: "orange", meaning: "The reviewer left findings for a fix run or a person to handle." },
 };
 
 // What became of a review finding: the next round's reviewer's judgment, or an operator's dismissal.
 const OUTCOMES: Record<string, Words> = {
-  fixed: { label: "Fixed", color: "teal", meaning: "The next round's reviewer judged that the fix run fixed it." },
-  not_fixed: { label: "Not fixed", color: "orange", meaning: "The next round's reviewer judged that it was still there after the fix run." },
+  fixed: { label: "Fixed", color: "teal", meaning: "The next review round found that the fix run fixed it." },
+  not_fixed: { label: "Not fixed", color: "orange", meaning: "The next review round found it was still there after the fix run." },
 };
 
 // How one attempt of a task ended (the attempt_finished event's decision).
 const DECISIONS: Record<string, Words> = {
-  finished: { label: "Finished", color: "teal", meaning: "Its run finished the work." },
-  next_candidate: { label: "Did not finish", color: "orange", meaning: "Its run did not finish the work, so the tier's next candidate was tried." },
-  final: { label: "Did not finish, the last try", color: "red", meaning: "Its run did not finish the work, and no candidate was left to try." },
+  finished: { label: "Finished", color: "teal", meaning: "The run finished the work." },
+  next_candidate: { label: "Did not finish", color: "orange", meaning: "The run did not finish the work, so the tier's next model was tried." },
+  final: { label: "Did not finish (last try)", color: "red", meaning: "The run did not finish the work, and there were no more models to try." },
 };
 
 // A value the table does not hold reads as its own name, spaced, so a new one is never hidden.

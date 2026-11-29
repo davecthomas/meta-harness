@@ -344,7 +344,9 @@ def create_app(
         if not users.ready():
             return who, not_ready()
         if not users.allowed(who):
-            return who, private(JSONResponse({"detail": f"{who} is not on the console's access list"}, 403))
+            return who, private(
+                JSONResponse({"detail": f"{who} is not on the console's access list. Ask an admin to add you"}, 403)
+            )
         return who, None
 
     def not_ready() -> Response:
@@ -393,11 +395,17 @@ def create_app(
         try:
             who = verify(credential)
         except SignInError as err:
-            return private(JSONResponse({"detail": f"Google sign-in failed: {err}"}, status_code=401))
+            return private(
+                JSONResponse({"detail": f"Google sign-in failed: {err}. Try signing in again"}, status_code=401)
+            )
         if not users.ready():
             return not_ready()
         if not users.allowed(who):
-            return private(JSONResponse({"detail": f"{who} is not on the console's access list"}, status_code=403))
+            return private(
+                JSONResponse(
+                    {"detail": f"{who} is not on the console's access list. Ask an admin to add you"}, status_code=403
+                )
+            )
         users.signed_in(who)
         response = private(JSONResponse({"identity": who}))
         response.set_cookie(
@@ -463,7 +471,12 @@ def create_app(
         if denied:
             return denied
         if not is_admin(who):
-            return private(JSONResponse({"detail": f"{who} is not an admin"}, status_code=403))
+            return private(
+                JSONResponse(
+                    {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
+                    status_code=403,
+                )
+            )
         try:
             rows = await read_logs(unit, severity, minutes, q, transport=logs_transport)
         except LogsError as err:
@@ -477,7 +490,12 @@ def create_app(
         if denied:
             return denied
         if not is_admin(who):
-            return private(JSONResponse({"detail": f"{who} is not an admin"}, status_code=403))
+            return private(
+                JSONResponse(
+                    {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
+                    status_code=403,
+                )
+            )
         return private(
             JSONResponse(
                 {
@@ -517,7 +535,12 @@ def create_app(
                 )
             )
         if admin_only(request.method, request.url.path) and not is_admin(who):
-            return private(JSONResponse({"detail": f"{who} is not an admin"}, status_code=403))
+            return private(
+                JSONResponse(
+                    {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
+                    status_code=403,
+                )
+            )
         if request.url.path.startswith(USERS_PATH):
             # The seed and the sign-in report are the edge's own calls, never a browser's.
             if request.url.path.endswith(("/seed", "/signed-in")):
@@ -550,14 +573,17 @@ def create_app(
                 if not never_arrived and request.method not in retrying.SAFE_METHODS:
                     log.error("%s %s failed and is not safe to repeat: %s", request.method, request.url.path, why)
                     return JSONResponse(
-                        {"detail": f"{base} did not finish answering ({why}): check whether it took effect"},
+                        {
+                            "detail": f"Muxxy did not finish answering ({why}), so the change may or may not "
+                            "have been saved. Reload the page and check before you try again"
+                        },
                         status_code=502,
                     )
                 if waited >= restart_wait_seconds:
                     log.error("%s %s gave up after %.1fs: %s", request.method, request.url.path, waited, why)
                     return private(
                         JSONResponse(
-                            {"detail": f"Muxxy is updating and {base} is not back yet: {why}"},
+                            {"detail": f"Muxxy is updating and is not back yet ({why}). Try again in a minute"},
                             status_code=503,
                             headers={"Retry-After": "5"},
                         )
@@ -581,8 +607,16 @@ def create_app(
             if response.is_stream_consumed:
                 yield response.content
                 return
-            async for chunk in response.aiter_raw():
-                yield chunk
+            try:
+                async for chunk in response.aiter_raw():
+                    yield chunk
+            except httpx.HTTPError as err:
+                # The service behind an open event stream restarted, as each does in a deploy. The stream ends
+                # here and the console opens it again by itself (it asks from the last event it had). Left
+                # unhandled, every open stream wrote a traceback as an ERROR on each deploy, with nothing wrong.
+                if request.url.path != STREAM_PATH:
+                    raise
+                log.info("the event stream to a console ended as its service restarted (%s)", type(err).__name__)
 
         return StreamingResponse(
             body(),

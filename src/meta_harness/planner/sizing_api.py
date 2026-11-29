@@ -76,11 +76,20 @@ def register(
             link = store.link(conn, ref)
         # A removed issue is the goal's no longer, whatever its row still says.
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
-            raise HTTPException(status_code=404, detail=f"the goal does not hold {ref}")
+            raise HTTPException(
+                status_code=404,
+                detail=f"{ref} is not one of this goal's issues. Reload the page to see the issues it has",
+            )
         if link["state"] != "open":
-            raise HTTPException(status_code=409, detail=f"{ref} is {link['state']}: only an open issue becomes a task")
+            raise HTTPException(
+                status_code=409,
+                detail=f"{ref} is {link['state']}, and only an open issue becomes a task. Reopen it in its tracker first",
+            )
         if not link["held_reason"] or link["task_id"]:
-            raise HTTPException(status_code=409, detail=f"{ref} is not held")
+            raise HTTPException(
+                status_code=409,
+                detail=f"{ref} is not waiting for your decision: it has a task already, or nothing keeps it from starting. Reload the page",
+            )
         return goal, link
 
     async def still_open(ref: str) -> None:
@@ -89,7 +98,7 @@ def register(
         try:
             issue = await tracker.read(ref)
         except TrackerError as err:
-            raise HTTPException(status_code=502, detail=f"could not read {ref}: {err}") from err
+            raise HTTPException(status_code=502, detail=f"could not read {ref}: {err}. Try again") from err
         if issue.state != "open":
 
             def closed() -> None:
@@ -97,7 +106,10 @@ def register(
                     store.set_link_state(conn, ref, "closed")
 
             await asyncio.to_thread(closed)
-            raise HTTPException(status_code=409, detail=f"{ref} is closed: only an open issue becomes a task")
+            raise HTTPException(
+                status_code=409,
+                detail=f"{ref} is closed, and only an open issue becomes a task. Reopen it in its tracker first",
+            )
 
     async def held_open(goal_id: str, ref: str) -> tuple[dict, dict]:
         """held(), then still_open(): the goal holds ref, held, and the tracker still has it open."""
@@ -121,7 +133,10 @@ def register(
         try:
             was = await asyncio.to_thread(release)
         except store.NotFound as err:
-            raise HTTPException(status_code=404, detail=f"the goal does not hold {body.ref}") from err
+            raise HTTPException(
+                status_code=404,
+                detail=f"{body.ref} is not one of this goal's issues. Reload the page to see the issues it has",
+            ) from err
         except store.GoalError as err:
             raise HTTPException(status_code=409, detail=str(err)) from err
         events.emit(

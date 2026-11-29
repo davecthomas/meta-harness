@@ -31,7 +31,7 @@ test("the recorded error is kept without the wrappers each layer added", () => {
 test("a failure no rule knows still says what was recorded and what to do next", () => {
   const found = failed("deploy failed on the merge commit");
   expect(found.summary).toBe("The task failed");
-  expect(found.cause).toBe("The control plane recorded: deploy failed on the merge commit");
+  expect(found.cause).toBe("Muxxy recorded: deploy failed on the merge commit");
   expect(oneLine(found)).toBe("The task failed. Open the task for its runs and their logs. Retry it once the cause is fixed.");
   // Two unknown failures with different reasons are different kinds, so a list does not group them.
   expect(failed("something else").kind).not.toBe(found.kind);
@@ -39,7 +39,7 @@ test("a failure no rule knows still says what was recorded and what to do next",
 
 test("a task held for budget, a refused issue and a working task", () => {
   expect(diagnose({ status: "running", reason: "reached its $10.00 limit", waitingOn: "budget" })!.kind).toBe("budget_hold");
-  expect(diagnose({ status: null, reason: null, refused: "it depends on itself" })!.cause).toBe("The planner did not make a task for it: it depends on itself.");
+  expect(diagnose({ status: null, reason: null, refused: "it depends on itself" })!.cause).toBe("The Goal Planner did not make a task for it: it depends on itself.");
   expect(diagnose({ status: "running", reason: null })).toBeNull();
   expect(diagnose({ status: "review_unresolved", reason: "review round 2 got no verdict: the run ended" })!.kind).toBe("no_verdict");
 });

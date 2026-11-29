@@ -45,7 +45,7 @@ test("Cancel goal asks first, says what happens to the tasks, and links those it
   const dialog = await screen.findByTestId("cancel-goal");
   expect(onCancel).not.toHaveBeenCalled();
   expect(dialog.textContent).toContain("2 tasks that have not started are canceled. 2 running tasks are stopped.");
-  expect(dialog.textContent).toContain("1 task has a pull request open and is left as it is. Nothing more is asked of you for it");
+  expect(dialog.textContent).toContain("1 task has a pull request open and is left as it is. You do not have to do anything with it");
   expect((await screen.findByRole("link", { name: "Hint text contrast" })).getAttribute("href")).toBe("/tasks/t-ready");
 
   fireEvent.click(screen.getAllByRole("button", { name: "Cancel goal" }).at(-1)!);
@@ -66,7 +66,7 @@ test("a goal with no tasks to cancel or stop says only that it takes in no more 
   fireEvent.click(screen.getByRole("button", { name: "Cancel goal" }));
 
   const dialog = await screen.findByTestId("cancel-goal");
-  expect(dialog.textContent).toContain("The goal takes in no more issues.");
+  expect(dialog.textContent).toContain("The goal stops picking up new issues.");
   expect(dialog.textContent).not.toMatch(/\b0 tasks?\b/);
   expect(dialog.textContent).not.toContain("Reopening the goal");
 });

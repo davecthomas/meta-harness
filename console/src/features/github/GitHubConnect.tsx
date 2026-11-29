@@ -84,7 +84,7 @@ export function GitHubSection() {
       {found?.enabled && found.state === "none" && <ConnectButton />}
       {found?.enabled && found.state === "broken" && (
         <Stack gap="xs">
-          <Text size="sm">GitHub no longer accepts the connection as <b>{found.login}</b>. Your goals stop where they next need GitHub until you reconnect.</Text>
+          <Text size="sm">GitHub no longer accepts the connection as <b>{found.login}</b>. Your goals will stop the next time they need GitHub, until you reconnect.</Text>
           <ConnectButton label="Reconnect GitHub" />
         </Stack>
       )}
@@ -143,15 +143,15 @@ function Owners({ chosen, onSaved }: { chosen: string[]; onSaved: (found: GitHub
     <Stack gap={6} data-testid="github-owners">
       <MultiSelect
         label="Accounts and organizations Muxxy uses"
-        description={reach ? `Muxxy offers ${used} ${used === 1 ? "repo" : "repos"}. Pick none to use every account you can reach.` : "Reading what your connection reaches."}
+        description={reach ? `You can use ${used} ${used === 1 ? "repo" : "repos"} in Muxxy. Leave this empty to use every account you can reach.` : "Loading your accounts and organizations."}
         placeholder={chosen.length === 0 ? "All you can reach" : undefined}
-        data={[...all.map((o) => ({ value: o.name, label: `${o.name} (${o.repos})` })), ...gone.map((name) => ({ value: name, label: `${name} (no longer reached)` }))]}
+        data={[...all.map((o) => ({ value: o.name, label: `${o.name} (${o.repos})` })), ...gone.map((name) => ({ value: name, label: `${name} (no longer available)` }))]}
         value={chosen}
         onChange={(owners) => void save(owners)}
         disabled={saving || (reach === null && !error)}
         searchable
         clearable
-        nothingFoundMessage="Your connection reaches no account by that name."
+        nothingFoundMessage="No account or organization by that name."
         maw={520}
       />
       <Text size="xs" c={saved ? "teal" : "dimmed"} fw={saved ? 500 : 400} data-testid="github-owners-saved" aria-live="polite">
@@ -182,7 +182,7 @@ export function GitHubConnected() {
     }
     api.githubFinish(code, state).then(() => navigate(back, { replace: true }), (err) => setError(say(err)));
   }, [code, state, navigate]);
-  const why = refused ? `GitHub did not connect: ${refused}.` : !code || !state ? "This page finishes a GitHub sign-in, and this address has none to finish." : error;
+  const why = refused ? `GitHub did not connect: ${refused}.` : !code || !state ? "This page finishes a GitHub connection, and this link has none to finish. Press Connect GitHub to start again." : error;
   return (
     <>
       <PageHeader title="Connecting GitHub" />
