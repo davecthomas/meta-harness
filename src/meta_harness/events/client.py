@@ -24,7 +24,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import owners, retrying
 
 log = logging.getLogger("meta_harness.events.client")
 
@@ -216,7 +216,8 @@ class EventClient:
         params: dict[str, Any] = {**filters, "from_position": from_position, "limit": limit}
         if before_position is not None:
             params["before_position"] = before_position
-        response = self.http.get("/v1/events", params=params)
+        # The console user this read is made for goes with it (owners.for_headers).
+        response = self.http.get("/v1/events", params=params, headers=owners.for_headers() or None)
         response.raise_for_status()
         return response.json()
 
@@ -229,7 +230,11 @@ class EventClient:
         backoff = 0.5
         while True:
             try:
-                headers = {**self.auth, **({"Last-Event-ID": str(position)} if position else {})}
+                headers = {
+                    **self.auth,
+                    **owners.for_headers(),
+                    **({"Last-Event-ID": str(position)} if position else {}),
+                }
                 params = {**filters, "from_position": position}
                 with httpx.stream(
                     "GET", f"{self.base_url}/v1/events/tail", params=params, headers=headers, timeout=None

@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-from meta_harness import db
+from meta_harness import db, owners
 from meta_harness.config import kinds
 from meta_harness.planner import embeddings, planning
 
@@ -100,13 +100,16 @@ def _text(goal: dict) -> str:
 
 
 def open_goals() -> list[dict]:
-    """Every open goal, with its stored embedding when it has one."""
+    """Each open goal whoever is asking may see, with its stored embedding when it has one: a user's own. It
+    once read every user's, and New goal showed one user the titles of another's goals."""
+    mine = owners.goal_clause("g.id")
+    where, values = (f" AND {mine[0]}", mine[1]) if mine else ("", [])
     with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT g.id, g.title, g.statement, g.status, g.created_at, g.updated_at, e.model, e.vector, e.text_hash "
             "FROM planner.goal g LEFT JOIN planner.goal_embedding e ON e.goal_id = g.id "
-            "WHERE g.status = ANY(%s) ORDER BY g.created_at",
-            (list(OPEN),),
+            f"WHERE g.status = ANY(%s){where} ORDER BY g.created_at",
+            (list(OPEN), *values),
         )
         return cur.fetchall()
 
@@ -201,6 +204,10 @@ def register(
         if body.answer not in ANSWERS or body.answer == "shown":
             allowed = ", ".join(a for a in ANSWERS if a != "shown")
             raise HTTPException(status_code=422, detail=f"answer must be one of {allowed}")
+        # An answer is about a goal the user was shown, which is one of their own: one about any other goal
+        # would put an event in that goal's history.
+        if not _sees(body.goal_id):
+            raise HTTPException(status_code=404, detail="no such goal. Reload New goal and answer again")
         config = settings()
         now = {"cutoff": float(config["cutoff"]), "model": str(config.get("model") or "")}
         _record(events, who, body.goal_id, body.score, body.answer, now, body.new_goal_id)
@@ -212,6 +219,8 @@ def register(
         what the cut-off is set from."""
         page = events.read(0, SHOWN_LIMIT, before_position=2**62, event_type=EVENT)["events"]
         titles = {g["id"]: g["title"] or (g["statement"] or "")[:80] for g in _titles()}
+        # Only what was shown of the asker's own goals, whatever the event read answered.
+        page = [e for e in page if (e.get("payload") or {}).get("goal_id", "") in titles or owners.asking() is None]
         rows = [
             {
                 "goal_id": (e.get("payload") or {}).get("goal_id", ""),
@@ -229,9 +238,17 @@ def register(
 
 
 def _titles() -> list[dict]:
+    """The title of each goal whoever is asking may see."""
+    mine = owners.goal_clause("id")
+    where, values = (f" WHERE {mine[0]}", mine[1]) if mine else ("", [])
     with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT id, title, statement FROM planner.goal")
+        cur.execute(f"SELECT id, title, statement FROM planner.goal{where}", values)
         return cur.fetchall()
+
+
+def _sees(goal_id: str) -> bool:
+    """Whether whoever is asking may see the goal."""
+    return any(goal["id"] == goal_id for goal in _titles())
 
 
 def _record(events: Any, who: str, goal_id: str, score: float, answer: str, now: dict, new_goal_id: str = "") -> None:

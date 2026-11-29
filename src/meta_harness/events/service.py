@@ -111,12 +111,14 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         key: str = Depends(auth.bearer),
         actor: str | None = Header(default=None, alias="X-MH-Actor"),
         role: str | None = Header(default=None, alias="X-MH-Role"),
+        for_user: str | None = Header(default=None, alias=owners.FOR_USER),
+        for_admin: str | None = Header(default=None, alias=owners.FOR_ADMIN),
     ) -> str:
         """A control-plane service. The edge is one, and names the console user it reads for: that user is
         held to the events of their own goals from here on (owners.py). It is a coroutine so that naming them
         holds for the handler."""
         if label := auth.label_for(key, keys):
-            owners.ask_as(actor, role)
+            owners.ask_for(actor, role, for_user, for_admin)
             return label
         raise HTTPException(status_code=401, detail="unknown API key: send a control-plane service key")
 

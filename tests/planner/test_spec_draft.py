@@ -27,11 +27,23 @@ class Tracker:
 
     def __init__(self):
         self.issues = {
-            "github:o/r#7": Issue(
-                ref="github:o/r#7", repo="o/r", number=7, title="Exports", body=SPEC, labels=[], state="open"
+            "github:davecthomas/meta-harness#7": Issue(
+                ref="github:davecthomas/meta-harness#7",
+                repo=REPO,
+                number=7,
+                title="Exports",
+                body=SPEC,
+                labels=[],
+                state="open",
             ),
-            "github:o/r#8": Issue(
-                ref="github:o/r#8", repo="o/r", number=8, title="Empty", body="", labels=[], state="open"
+            "github:davecthomas/meta-harness#8": Issue(
+                ref="github:davecthomas/meta-harness#8",
+                repo=REPO,
+                number=8,
+                title="Empty",
+                body="",
+                labels=[],
+                state="open",
             ),
         }
 
@@ -94,17 +106,17 @@ def test_a_loaded_specification_is_drafted_into_a_title_and_a_statement_and_noth
 def test_a_specification_that_is_an_issue_is_read_from_the_tracker(world):
     client, asked, _, _ = world
 
-    answered = ask(client, spec={"ref": "github:o/r#7"})
+    answered = ask(client, spec={"ref": "github:davecthomas/meta-harness#7"})
 
     assert answered.status_code == 200, answered.text
-    assert asked == [("github:o/r#7: Exports", SPEC)]
+    assert asked == [("github:davecthomas/meta-harness#7: Exports", SPEC)]
 
 
 def test_an_issue_that_cannot_be_read_or_is_empty_is_422_and_says_what_to_do(world):
     client, asked, _, _ = world
 
-    missing = ask(client, spec={"ref": "github:o/r#99"})
-    empty = ask(client, spec={"ref": "github:o/r#8"})
+    missing = ask(client, spec={"ref": "github:davecthomas/meta-harness#99"})
+    empty = ask(client, spec={"ref": "github:davecthomas/meta-harness#8"})
 
     assert missing.status_code == 422 and "write the title and description yourself" in missing.json()["detail"]
     assert empty.status_code == 422 and "has nothing to draft from" in empty.json()["detail"]
@@ -114,7 +126,9 @@ def test_an_issue_that_cannot_be_read_or_is_empty_is_422_and_says_what_to_do(wor
 def test_a_specification_is_its_text_or_a_ref_and_not_both(world):
     client, _, _, _ = world
 
-    assert ask(client, spec={"name": "a.md", "text": SPEC, "ref": "github:o/r#7"}).status_code == 422
+    assert (
+        ask(client, spec={"name": "a.md", "text": SPEC, "ref": "github:davecthomas/meta-harness#7"}).status_code == 422
+    )
     assert ask(client, spec={"name": "a.md"}).status_code == 422
 
 
@@ -172,3 +186,12 @@ async def test_an_empty_title_or_statement_is_an_error(monkeypatch):
     with _gateway(monkeypatch, {"title": "", "statement": "Users export CSV."}) as (_, transport):
         with pytest.raises(drafting.DraftError, match="left the title or the description empty"):
             await spec_draft.draft("exports-prd.md", SPEC, transport)
+
+
+def test_an_issue_of_a_repo_the_asker_could_not_name_on_a_goal_is_not_read(world):
+    client, asked, _, _ = world
+
+    refused = ask(client, spec={"ref": "github:someone/private#7"})
+
+    assert refused.status_code == 422 and "someone/private" in refused.json()["detail"]
+    assert asked == [], "nothing was read or sent to a model"

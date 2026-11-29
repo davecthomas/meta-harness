@@ -1466,6 +1466,9 @@ def create_app(
                     status_code=422, detail="a specification sent as text needs a name: its file name will do"
                 )
             return spec.name.strip(), spec.text
+        # The issue is one of the goal's own: of its Jira project, or of a repo it names. Any other was read
+        # with the deployment's account and saved as the goal's specification, whoever could see it.
+        checked_refs([spec.ref], names, scheme, body.tracker_settings)
         reader = bound_tracker(scheme, names, body.tracker_settings) if hasattr(tracker, "named") else tracker
         try:
             issue = await reader.read(spec.ref)
@@ -1503,7 +1506,8 @@ def create_app(
 
     @app.post("/v1/goals", status_code=201)
     async def create(body: GoalIn, who: str = Depends(operator)) -> dict:
-        mode_allowed(body.autonomy)
+        # The level the goal ends at, however it was named: auto_merge alone means full.
+        mode_allowed(body.autonomy or ("full" if body.auto_merge else None))
         names = await goal_repos(body.repos, who)
         # A console user's own keys pay for their goal's model calls: with none set, the goal could not run.
         if owners.asking() is not None and await asyncio.to_thread(user_keys_api.standing, who) == user_keys_api.NONE:
@@ -1895,7 +1899,8 @@ def create_app(
                 fields[clearable] = getattr(body, clearable)
         if "max_parallel" in fields and (why := parallel_reason(body.max_parallel)):
             raise HTTPException(status_code=422, detail=why)
-        mode_allowed(fields.get("autonomy"))
+        # Turning merging on without naming a level moves the goal to full, so that is checked too.
+        mode_allowed(fields.get("autonomy") or ("full" if fields.get("auto_merge") else None))
         try:
             # A bad budget is the request's fault (422), not a clash with the goal's state.
             store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
@@ -1918,6 +1923,11 @@ def create_app(
         recovered, ended and canceled, and what it could not do. `every_seconds` is how often it runs (0: it
         is off), so a page can tell a late pass from a quiet one."""
         failing = {goal_id: found for goal_id, found in app.state.sweeps.items() if found["errors"]}
+        if owners.asking() is not None:
+            # A console user reads what failed for their own goals only.
+            with app.state.pool.connection() as conn:
+                mine = {goal["id"] for goal in store.list_goals(conn, None)}
+            failing = {goal_id: found for goal_id, found in failing.items() if goal_id in mine}
         return {"every_seconds": supervise_seconds, "last_pass": app.state.supervised, "sweeps_failing": failing}
 
     @app.get("/v1/supervisor/remedies")
@@ -2066,6 +2076,16 @@ def create_app(
     async def spec_issue(ref: str, scheme: str | None, names: list[str], settings: dict[str, str]) -> Any:
         """An issue of a goal's tracker, read to draft the goal from: 422 says why it could not be read."""
         spelled = [repos.get(n).name if repos.get(n) else n for n in names]
+        # Only an issue the goal could take: of its Jira project, or of a repo it names. New goal drafts from a
+        # specification before its repos are chosen: then a GitHub issue's own repo must be one the asker's
+        # goal could name, and a Jira issue is still held to the goal's project.
+        if spelled or not ref.startswith("github:"):
+            checked_refs([ref], spelled or ["no/repo-chosen-yet"], scheme, settings)
+        else:
+            try:
+                await goal_repos([parse_ref(ref)[0]], owners.asking() or "")
+            except ValueError as err:
+                raise HTTPException(status_code=422, detail=f"{ref} is not an issue's ref: {err}") from err
         reader = bound_tracker(scheme, spelled, settings) if hasattr(tracker, "named") else tracker
         try:
             return await reader.read(ref)

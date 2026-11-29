@@ -1191,9 +1191,17 @@ def test_the_planner_is_told_a_change_and_its_tests_are_one_task(world):
     assert "A change and the tests that prove it are one task" in task["description"]
 
 
-def test_a_yolo_goals_plan_is_approved_by_the_planner_as_its_owner_with_nobody_asked(world):
+def test_a_yolo_goals_plan_is_approved_by_the_planner_as_its_owner_with_nobody_asked(world, monkeypatch):
     from meta_harness import db
+    from meta_harness.config import store as config_store
     from meta_harness.planner import store, yolo
+
+    current = config_store.current_document
+    monkeypatch.setattr(
+        config_store,
+        "current_document",
+        lambda kind: {**current(kind), "autonomy_modes": ["full", "yolo"]} if kind == "task_policy" else current(kind),
+    )
 
     client, events, tracker, tasks = world
     goal = _feature(client)

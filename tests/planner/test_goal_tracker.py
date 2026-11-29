@@ -487,3 +487,30 @@ def test_an_issue_that_is_not_started_is_told_why_in_its_tracker_once_for_each_r
     [(_, _, said)] = [told for told in jira.told if told[0] == "comment" and told[1] == ref]
     assert said.startswith("The meta-harness has not started work on this issue: it names none of the goal's repos")
     assert "add a line `Repo: <owner/name>`" in said and "its goal's page in the meta-harness console" in said
+
+
+def test_a_specification_is_an_issue_of_the_goals_own_project_and_no_other_is_read(world):
+    client, _, jira, _, document = world
+    document["trackers"]["jira"] = {
+        "site": "https://example.atlassian.net",
+        "default_project": "VL",
+        "projects": {"VL": {}, "OPS": {}},
+    }
+    jira.issues["jira:SECRET-1"] = Issue(
+        ref="jira:SECRET-1", repo=REPO, number=1, title="Payroll", body="Everyone's pay.", labels=[], state="open"
+    )
+    read_before = len(getattr(jira, "read_refs", []))
+    body = {
+        "statement": "Build it",
+        "repos": [REPO],
+        "label": "mh:spec",
+        "start": False,
+        "tracker_settings": {"project": "VL"},
+        "spec": {"ref": "jira:SECRET-1"},
+    }
+
+    refused = client.post("/v1/goals", json=body, headers=OPERATOR)
+
+    assert refused.status_code == 422, refused.text
+    assert "Everyone's pay" not in refused.text and "Payroll" not in refused.text
+    assert len(getattr(jira, "read_refs", [])) == read_before
