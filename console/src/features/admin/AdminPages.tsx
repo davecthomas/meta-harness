@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Decisions } from "./Decisions";
 import { api, type MhEvent } from "../../api";
-import { DataTable, Empty, ErrorAlert, Facts, PageHeader, when } from "../../components/ui";
+import { DataTable, ErrorAlert, Facts, PageHeader, when } from "../../components/ui";
 
 const REPO_URL = "https://github.com/davecthomas/meta-harness";
 
@@ -51,7 +51,6 @@ export function AuditPage() {
       {view === "decisions" ? <Decisions /> : (
       <>
       <ErrorAlert error={error} />
-      {events && events.length === 0 && <Empty>No changes yet. Changes to configuration, the kill switch and user access show here, with who made them.</Empty>}
       {events && events.length > 0 && (
         <DataTable head={["When", "Who", "What"]}>
           {events.map((e) => (

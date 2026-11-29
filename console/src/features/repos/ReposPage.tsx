@@ -107,14 +107,12 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
         </SimpleGrid>
         {/* The open goals in the repo, as a list of goals: each with its status, and a whole row to press. A
             clamp of links under "Work here" said neither what they were nor how each stood. */}
+        {!idle && (
         <Stack gap={4} data-testid={`repo-goals-${repo.repo}`}>
           <Group justify="space-between" gap="xs">
             <Label>Open goals in this repo</Label>
-            {!idle && <Text size="xs" c="dimmed">{count(repo.tasks, "task", "tasks")} running, {count(repo.pulls, "open pull request", "open pull requests")}</Text>}
+            <Text size="xs" c="dimmed">{count(repo.tasks, "task", "tasks")} running, {count(repo.pulls, "open pull request", "open pull requests")}</Text>
           </Group>
-          {idle ? (
-            <Text size="sm" c="dimmed">No open goal uses this repo.</Text>
-          ) : (
             <Table withTableBorder={false} verticalSpacing={6} highlightOnHover>
               <Table.Tbody>
                 {repo.goals.map((g) => (
@@ -125,8 +123,8 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
                 ))}
               </Table.Tbody>
             </Table>
-          )}
         </Stack>
+        )}
         {repo.registered && (
           <Group gap="lg" wrap="wrap" pt="xs" style={{ borderTop: "1px solid var(--mantine-color-default-border)" }}>
             <Text size="xs" c="dimmed">Checks Muxxy runs: <Text span ff="monospace" inherit>{repo.default_checks.join(", ") || "none"}</Text></Text>

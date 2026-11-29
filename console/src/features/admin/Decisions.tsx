@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Anchor, SegmentedControl, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type MhEvent } from "../../api";
-import { DataTable, Empty, ErrorAlert, when } from "../../components/ui";
+import { DataTable, ErrorAlert, when } from "../../components/ui";
 import { candidateName } from "../tasks/path";
 
 // The decisions a model or Muxxy's own rules made about the work, newest first: which model a task was sent
@@ -71,7 +71,6 @@ export function Decisions() {
         data={[{ value: "all", label: "All" }, ...Object.entries(DECISIONS).map(([value, label]) => ({ value, label }))]}
       />
       <ErrorAlert error={error} />
-      {events && events.length === 0 && <Empty>Nothing of this kind has been decided yet. Decisions show here once a task runs.</Empty>}
       {events && events.length > 0 && (
         <DataTable head={["When", "Task", "About", "Decided by", "What was decided"]} minWidth={900}>
           {events.map((e) => {

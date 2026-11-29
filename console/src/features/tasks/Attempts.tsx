@@ -82,7 +82,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
 
   if (error) return <ErrorAlert error={error} />;
   if (!compare) return <Text size="sm" c="dimmed">Reading the attempts…</Text>;
-  if (!compare.attempts.length) return <Text size="sm" c="dimmed">No attempt has finished yet.</Text>;
+  if (!compare.attempts.length) return null;
   return (
     <Stack gap="sm">
       {compare.waiting && <Text size="sm">The task is waiting for you. Pick the attempt whose changes should become the pull request.</Text>}

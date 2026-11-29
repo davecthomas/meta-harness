@@ -85,7 +85,9 @@ test("each repo shows its checks on the main branch, what last went live and its
   // No pill that reads as a fault or a button: a line that says why there is no result and what makes one.
   expect(idle.queryByText("Not checked yet")).toBeNull();
   expect(idle.getByTestId("repo-unchecked-acme/idle").textContent).toBe("The checks have not run on the newest commit yet. Muxxy runs them when the next task starts in this repo.");
-  expect(idle.getByText("No open goal uses this repo.")).toBeTruthy();
+  // A repo no open goal uses has no goals section: no line that only says the list is empty.
+  expect(idle.queryByText("Open goals in this repo")).toBeNull();
+  expect(idle.queryByText("No open goal uses this repo.")).toBeNull();
 });
 
 test("the sidebar counts the failing repos, and the marker beside a repo reads the same health", async () => {

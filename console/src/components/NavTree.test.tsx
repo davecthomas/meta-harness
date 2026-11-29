@@ -52,14 +52,18 @@ test("goals list current ones first and past ones folded away, and a goal opens 
 });
 
 test("the goal whose page is open starts open", async () => {
+  const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
     if (url.startsWith("/v1/goals")) return respond({ goals: [goal("g-1", "Console UX", "active")], total: 1 });
     if (url.includes("goal_id=g-1")) return respond({ tasks: [], total: 0 });
     return respond({ detail: "not stubbed" }, 404);
   });
   show(<GoalHistory />, "/goals/g-1");
 
-  expect(await screen.findByText("No tasks yet.")).toBeTruthy();
+  // Open: its task list was asked for. An empty list draws nothing: no line saying it is empty.
+  await vi.waitFor(() => expect(asked.some((url) => url.includes("goal_id=g-1"))).toBe(true));
+  expect(screen.queryByText("No tasks yet.")).toBeNull();
 });
 
 test("tasks list the ones still going, and past ones a page at a time", async () => {

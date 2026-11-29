@@ -346,9 +346,7 @@ export function PerformancePage() {
                     <Table.Td><Text size="sm" fw={650}>{usd(costs.top_tasks.reduce((all, t) => all + t.usd, 0))}</Text></Table.Td>
                   </Table.Tr>
                 </DataTable>
-              ) : (
-                <Text size="sm" c="dimmed">No task spent anything in this range.</Text>
-              )}
+              ) : null}
             </div>}
           </SimpleGrid>
 
