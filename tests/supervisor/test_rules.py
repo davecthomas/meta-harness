@@ -2,6 +2,7 @@
 
 import dataclasses
 import itertools
+from collections.abc import Iterator
 
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.rules import (
@@ -22,28 +23,32 @@ from meta_harness.supervisor.rules import (
 from meta_harness.tasks import store as task_store
 
 
-def _every() -> list[Facts]:
-    """Every combination of facts. How a pull request stands for a merge, and the supervisor's tries and
-    waits, are read only for a parked task with an open pull request, so they are varied only there."""
+def _base() -> Iterator[Facts]:
+    """Every combination of the facts every task has. How a pull request stands for a merge, and the
+    supervisor's tries and waits, are read only for a parked task with an open pull request, so they are varied
+    only there."""
     flags = (False, True)
-    found = []
     for status, workflow, pull, goal, waiting_on, cancel, admitted, auto_merge in itertools.product(
         OPEN_STATUSES, WORKFLOWS, PULLS, GOALS, WAITING_ON, flags, flags, flags
     ):
         base = Facts(status, workflow, pull, goal, waiting_on, cancel, admitted, auto_merge)
         if status in ("ready", "review_unresolved") and pull == "open":
-            found += [
-                dataclasses.replace(base, mergeable=how, drives_left=left, stale=stale)
-                for how, left, stale in itertools.product(MERGEABLE, flags, flags)
-            ]
+            for how, left, stale in itertools.product(MERGEABLE, flags, flags):
+                yield dataclasses.replace(base, mergeable=how, drives_left=left, stale=stale)
         else:
-            found.append(base)
+            yield base
+
+
+def _every() -> Iterator[Facts]:
+    """Every combination of facts, one at a time. Built as one list it held millions of them, 4 GB for each
+    test that read it: two such tests on parallel workers in a 6 GB sandbox were killed (2026-11-29)."""
+    flags = (False, True)
+    yield from _base()
     # Whether a failure was the system's, and when, is read only for a failed or unresolved task.
-    failed = []
-    for facts in found:
+    for facts in _base():
         if facts.status in ("failed", "review_unresolved"):
-            failed += [
-                dataclasses.replace(
+            for kind, due, old, strong, again, clean in itertools.product(FAILURES, flags, flags, flags, flags, flags):
+                yield dataclasses.replace(
                     facts,
                     failure=kind,
                     retry_due=due,
@@ -52,20 +57,15 @@ def _every() -> list[Facts]:
                     fix_again_left=again,
                     clean_review=clean and facts.status == "review_unresolved",
                 )
-                for kind, due, old, strong, again, clean in itertools.product(
-                    FAILURES, flags, flags, flags, flags, flags
-                )
-            ]
     # Where its dependencies stand is read only for a blocked task.
-    blocked = [
-        dataclasses.replace(facts, dependency=how, blocker="o/r#7")
-        for facts in found
-        if facts.status == "blocked"
-        for how in DEPENDENCIES
-    ]
+    for facts in _base():
+        if facts.status == "blocked":
+            for how in DEPENDENCIES:
+                yield dataclasses.replace(facts, dependency=how, blocker="o/r#7")
     # Whether its spend limit may be raised is read only for a task held for budget.
-    held = [dataclasses.replace(facts, raise_left=True) for facts in found if facts.waiting_on == "budget"]
-    return found + failed + blocked + held
+    for facts in _base():
+        if facts.waiting_on == "budget":
+            yield dataclasses.replace(facts, raise_left=True)
 
 
 def test_the_rules_cover_every_status_a_task_can_be_left_in():
