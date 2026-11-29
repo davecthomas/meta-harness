@@ -188,7 +188,9 @@ def gather(tasks: Any, events: Any, usual: dict[str, dict[str, int]]) -> list[di
                 "repo": name,
                 "registered": entry is not None,
                 "default_checks": list(entry.default_checks) if entry else [],
-                "deploy_check": entry.deploy_check if entry else "",
+                # The deploy check the settings name, else the one Muxxy found among the default branch's checks.
+                "deploy_check": (entry.deploy_check if entry else "") or repos.found_deploy_check(times),
+                "deploy_check_found": not (entry and entry.deploy_check) and bool(repos.found_deploy_check(times)),
                 "base": {**base, "found_by": titles.get(base["goal_id"], "")} if base else None,
                 "fix": _fix(name) if base and base["state"] == "failing" else None,
                 # The slowest check: they run side by side, so the wait is its.

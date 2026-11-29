@@ -72,7 +72,7 @@ test("each repo shows its checks on the main branch, what last went live and its
   expect(goals.getAllByRole("row").length).toBeGreaterThan(0);
   expect(red.getByText("2 tasks running, 1 open pull request")).toBeTruthy();
   expect(red.getByRole("link", { name: "Open the fix task" }).getAttribute("href")).toBe("/tasks/t-fix");
-  expect(red.getByRole("link", { name: "Pick the deploy check" }).getAttribute("href")).toBe("/repos?tab=settings&repo=acme%2Fapi");
+  expect(red.getByRole("link", { name: "Name the deploy job" }).getAttribute("href")).toBe("/repos?tab=settings&repo=acme%2Fapi");
 
   const green = within(screen.getByTestId("repo-health-acme/web"));
   expect(green.getByTestId("repo-base").textContent).toBe("Checks pass on the default branch");

@@ -29,7 +29,7 @@ function DeployCheck({ name, value, staging: s }: { name: string; value: string;
     api.repoChecks(name).then((found) => setChecks(found.checks ?? []), (err) => setUnread(err instanceof Error ? err.message : String(err)));
   }, [name, s.readOnly]);
   const shared = {
-    label: `Deploy check of ${name}`,
+    label: `Deploy job of ${name}`,
     empty: <Text size="sm" c="dimmed">None: a task is done when the checks on its merge commit finish</Text>,
     changed: changed(s, ["repos", name, "deploy_check"]),
     reasons: s.reasons(`repo:${name}:deploy_check`),
@@ -105,7 +105,7 @@ export function ReposView({ staging: s }: { staging: Staging }) {
             {installLine || <span />}
             {add}
           </Group>
-          <DataTable head={["Repository", "Default acceptance checks", "Deploy check", ""]}>
+          <DataTable head={["Repository", "Default acceptance checks", "Deploy job", ""]}>
             {Object.entries(repos).map(([name, r]) => (
               <Table.Tr key={name} data-testid={`repo-${name}`}>
                 <Table.Td>

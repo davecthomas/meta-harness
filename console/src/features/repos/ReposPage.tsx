@@ -94,11 +94,13 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
                 {repo.live.at && <Text size="xs" c="dimmed">{when(repo.live.at)}</Text>}
               </>
             ) : repo.deploy_check ? (
-              <Text size="sm" c="dimmed">Nothing from Muxxy has gone live here yet</Text>
+              <Text size="sm" c="dimmed">No change Muxxy merged here has been deployed yet.</Text>
             ) : (
+              // Muxxy looks for a GitHub job whose name says it deploys. Without one it cannot tell when a merged
+              // change is live, and the person who knows the repo names it.
               <>
-                <Text size="sm" c="dimmed">Muxxy does not know which check deploys this repo.</Text>
-                <div><Button component={Link} to={admin ? settingsOf(repo.repo) : "/settings"} size="compact-xs" variant="light">Pick the deploy check</Button></div>
+                <Text size="sm" c="dimmed">None of this repo&apos;s GitHub jobs is named as a deploy, so Muxxy cannot tell when a change goes live.</Text>
+                <div><Button component={Link} to={admin ? settingsOf(repo.repo) : "/settings"} size="compact-xs" variant="light">Name the deploy job</Button></div>
               </>
             )}
           </Stack>
@@ -128,7 +130,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
         {repo.registered && (
           <Group gap="lg" wrap="wrap" pt="xs" style={{ borderTop: "1px solid var(--mantine-color-default-border)" }}>
             <Text size="xs" c="dimmed">Checks Muxxy runs: <Text span ff="monospace" inherit>{repo.default_checks.join(", ") || "none"}</Text></Text>
-            <Text size="xs" c="dimmed">Deploy check: {repo.deploy_check || "none"}</Text>
+            <Text size="xs" c="dimmed">Deploy job: {repo.deploy_check || "none"}{repo.deploy_check_found ? ", found by its name" : ""}</Text>
             {!!repo.alerts && (
               <Anchor href={`https://github.com/${repo.repo}/security`} target="_blank" rel="noreferrer" size="xs">
                 {count(repo.alerts, "security alert", "security alerts")} filed as issues

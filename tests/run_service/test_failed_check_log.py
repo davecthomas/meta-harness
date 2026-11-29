@@ -125,7 +125,32 @@ def test_a_merge_commits_checks_say_whether_the_repos_named_deploy_check_passed(
         "not the deploy's word"
     )
     assert activities._live("o/r", ChecksResult(state="pending")) == {}
-    assert activities._live("o/unnamed", ChecksResult(state="passed")) == {}, "a repo that names none reads as before"
+    assert activities._live("o/unnamed", ChecksResult(state="passed")) == {}, "no deploy job named, none found"
+
+
+def test_a_repo_that_names_no_deploy_check_uses_the_one_check_whose_name_says_it_deploys(monkeypatch):
+    from meta_harness.planner import repos
+    from meta_harness.run_service.shared import ChecksResult
+
+    monkeypatch.setattr(repos, "get", lambda name: None)
+
+    passed = ChecksResult(state="passed", passed=["control plane tests", "deploy to Google Cloud"])
+    assert activities._live("o/r", passed) == {"deploy_check": "deploy to Google Cloud", "live": True}
+    broke = ChecksResult(state="failed", passed=["tests"], failed=[FailedCheck("Deploy production", "")])
+    assert activities._live("o/r", broke) == {"deploy_check": "Deploy production", "live": False}
+    # Two that might deploy: Muxxy does not guess which one says the change is live.
+    two = ChecksResult(state="passed", passed=["deploy staging", "deploy production"])
+    assert activities._live("o/r", two) == {}
+
+
+def test_a_deploy_job_is_found_by_a_name_that_says_it_deploys():
+    from meta_harness.planner import repos
+
+    assert repos.found_deploy_check(["tests", "deploy to Google Cloud", "lint"]) == "deploy to Google Cloud"
+    assert repos.found_deploy_check(["Deploy", "build"]) == "Deploy"
+    assert repos.found_deploy_check(["redeploy-docs"]) == "", "a word that only contains deploy"
+    assert repos.found_deploy_check(["tests"]) == "" and repos.found_deploy_check([]) == ""
+    assert repos.found_deploy_check(["deploy a", "deploy b"]) == ""
 
 
 def test_a_repos_deploy_check_is_one_checks_name():
