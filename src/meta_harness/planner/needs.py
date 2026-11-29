@@ -22,7 +22,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db
+from meta_harness import db, problems
 from meta_harness.planner import actions, budget, plans, store
 
 log = logging.getLogger("meta_harness.planner")
@@ -105,12 +105,25 @@ def gather(tasks: Any, events: Any = None) -> list[dict]:
             found += [{**need, "goal": ""} for need in actions.for_settings(settings_reports(events))]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read the services' settings reports: %s", err)
+        try:
+            # What the services reported as going wrong in the last day (meta_harness/problems.py). The event
+            # service answers a user who is not a sysadmin with none: these are the deployment's.
+            found += [{**need, "goal": ""} for need in actions.for_problems(problems.recent(events))]
+        except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
+            log.warning("could not read the services' reported problems: %s", err)
     return [{**need, "key": _key(need)} for need in found]
 
 
 def _key(need: dict) -> str:
     """A need's name for a page to keep its row by: the task, else the issue, else the goal and what is asked."""
-    about = need.get("task_id") or need.get("ref") or need.get("goal_id") or need.get("title") or ""
+    about = (
+        need.get("task_id")
+        or need.get("ref")
+        or need.get("goal_id")
+        or need.get("signature")
+        or need.get("title")
+        or ""
+    )
     return f"{need['action']}:{about}"
 
 

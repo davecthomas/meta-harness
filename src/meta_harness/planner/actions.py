@@ -389,6 +389,36 @@ def for_settings(reports: list[dict]) -> list[dict]:
     return found
 
 
+def for_problems(found: list[dict]) -> list[dict]:
+    """What a service's reported problems need: one action for each problem of the last day (problems.recent),
+    newest first. The words are the service's own message, which says what to do next, with how often it
+    happened; the button opens the logs at it."""
+    out = []
+    for problem in found:
+        service = str(problem.get("service") or "a service")
+        count = int(problem.get("count") or 1)
+        times = "once" if count == 1 else f"{count} times"
+        kind = "a warning" if str(problem.get("level")) == "WARNING" else "an error"
+        message = str(problem.get("message") or "").strip().rstrip(".")
+        out.append(
+            {
+                "what": f"The {service} reported {kind} {times} in the last day: {message}.",
+                "ref": "",
+                "action": "fix_problem",
+                "task_id": "",
+                "pr_url": "",
+                "asks": ASKS["fix_problem"],
+                "title": f"{service}: {message[:80]}",
+                "goal_id": "",
+                # What the Logs page searches for to show it: the start of the message, which holds no value
+                # that changes from one time to the next more often than not.
+                "search": message[:60],
+                "signature": str(problem.get("signature") or ""),
+            }
+        )
+    return out
+
+
 def _title(link: dict | None, task: dict | None) -> str:
     """What an action is about, by name: the task's short name or title, else its issue's."""
     return str((task or {}).get("name") or (task or {}).get("title") or (link or {}).get("title") or "")
@@ -414,6 +444,8 @@ ASKS = {
     "open_task": "Look at",
     # A setting with a safe default that was set badly, so its service runs on the default (fallback.py).
     "fix_setting": "Fix a setting",
+    # A service logged an error, or a warning that is not a retry (meta_harness/problems.py).
+    "fix_problem": "Look at a problem",
     # A repo's base branch fails its standing checks, and a goal that asks before it acts found it.
     "fix_base": "Fix the base branch",
 }

@@ -111,3 +111,35 @@ def test_the_days_problems_are_one_entry_each_newest_first_and_an_old_one_is_ove
     )
 
     assert [(p["signature"], p["count"]) for p in found] == [("a", 7), ("b", 1)]
+
+
+def test_each_reported_problem_is_something_the_sysadmin_is_told_of_with_the_logs_one_press_away():
+    from meta_harness.planner import actions
+
+    found = [
+        {
+            "signature": "abc",
+            "service": "planner",
+            "level": "ERROR",
+            "message": "could not read goal g-1: timeout. Reload the page.",
+            "count": 4,
+        },
+        {
+            "signature": "def",
+            "service": "tasks",
+            "level": "WARNING",
+            "message": "no billing export table yet",
+            "count": 1,
+        },
+    ]
+
+    first, second = actions.for_problems(found)
+
+    assert first["action"] == "fix_problem" and first["asks"] == "Look at a problem"
+    assert (
+        first["what"]
+        == "The planner reported an error 4 times in the last day: could not read goal g-1: timeout. Reload the page."
+    )
+    assert first["search"] == "could not read goal g-1: timeout. Reload the page" and first["signature"] == "abc"
+    assert second["what"] == "The tasks reported a warning once in the last day: no billing export table yet."
+    assert actions.for_problems([]) == []

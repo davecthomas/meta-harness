@@ -101,11 +101,12 @@ export function HeldIssueAction({ goalId, issueRef, label, fallback, onDone }: {
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting"
+  | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "fix_base";
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
 // changes: a fix's changes as a count for each kind. fixes: why the fix was drafted, each gap with what settles it.
-export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[] };
+// search: for fix_problem, the words the Logs page looks for to show the problem.
+export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -212,6 +213,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     // A service's setting that fell back to its default: the logs name it, the value and how to fix it.
     case "fix_setting":
       return <Button size="xs" variant="default" component={Link} to="/sysadmin/logs">Open the logs</Button>;
+    case "fix_problem":
+      // A service's own error: the logs, at that message, over the last day.
+      return <Button size="xs" variant="default" component={Link} to={`/sysadmin/logs?minutes=1440${need.search ? `&q=${encodeURIComponent(need.search)}` : ""}`}>Open the logs</Button>;
     default: {
       const url = need.ref ? issueUrl(need.ref) : null;
       const open = url ? (
