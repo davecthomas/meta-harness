@@ -185,7 +185,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
   // Review and save; the leave goes ahead only once that save succeeds.
   const unsaved = useUnsavedChanges({
     dirty: count > 0,
-    describe: `the ${KIND_NAMES[summary.kind]}, staged on version ${current?.version ?? ""}`,
+    describe: `the ${KIND_NAMES[summary.kind]}, made on version ${current?.version ?? ""}`,
     save: review,
     saveOpensDialog: true,
     discard,
@@ -204,7 +204,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       const why = err instanceof ApiError && err.reasons.length ? err.reasons : null;
       notifications.show({
         color: "red",
-        title: `Version ${version} no longer fits`,
+        title: `Version ${version} could not be made active`,
         message: why ? why.join("; ") : err instanceof Error ? err.message : String(err),
         autoClose: false,
       });
@@ -236,7 +236,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
           {admin ? (
             <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Advanced: JSON</Button>
           ) : (
-            <Badge variant="light" color="gray" tt="none" data-testid="read-only">Only an admin changes this</Badge>
+            <Badge variant="light" color="gray" tt="none" data-testid="read-only">Only an admin can change this</Badge>
           )}
         </Group>
       </Paper>
@@ -245,7 +245,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
         <StagedBar count={count} version={current.version} onDiscard={discard} onReview={() => setReviewing(true)} />
       )}
       {loose.length > 0 && (
-        <Alert color="red" mb="md" title="Not saved: the service would refuse this version">
+        <Alert color="red" mb="md" title="Not saved. Fix these problems, then save again.">
           <List size="sm" spacing={4}>{loose.map((r) => <List.Item key={r}>{r}</List.Item>)}</List>
         </Alert>
       )}
@@ -271,7 +271,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
             </Table.Td>
             <Table.Td>
               <Badge size="sm" variant="light" color={ORIGIN_COLORS[v.origin]} tt="none">
-                {v.origin === "rollback" ? `rollback to v${v.rolled_back_from}` : v.origin}
+                {v.origin === "rollback" ? `rollback to v${v.rolled_back_from}` : v.origin === "seed" ? "from the deployment's file" : v.origin}
               </Badge>
             </Table.Td>
             <Table.Td><Text size="sm">{v.edited_by}</Text></Table.Td>
@@ -306,7 +306,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
         />
       )}
       {editingJson && (
-        <JsonDialog title={`${summary.title}: version ${current.version}${count ? ` with ${count} staged ${count === 1 ? "change" : "changes"}` : ""}`} document={document} check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
+        <JsonDialog title={`${summary.title}: version ${current.version}${count ? ` with ${count} unsaved ${count === 1 ? "change" : "changes"}` : ""}`} document={document} check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
       )}
     </>
   );
@@ -322,7 +322,7 @@ function RollbackButton({ version, onConfirm }: { version: number; onConfirm: ()
         </Button>
       </Popover.Target>
       <Popover.Dropdown maw={300}>
-        <Text size="sm" mb="sm">Make version {version} active again? It is saved as a new version, and the next task routed uses it.</Text>
+        <Text size="sm" mb="sm">Make version {version} active again? Muxxy saves it as a new version, and the next task uses it.</Text>
         <Group justify="flex-end" gap="xs">
           <Button size="xs" variant="default" onClick={() => setOpened(false)}>Keep current</Button>
           <Button size="xs" color="orange" onClick={() => { setOpened(false); onConfirm(); }}>Make active</Button>

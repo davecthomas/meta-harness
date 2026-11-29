@@ -26,8 +26,8 @@ function loadGoogle(): Promise<GoogleId> {
     const script = document.createElement("script");
     script.src = GIS_SCRIPT;
     script.async = true;
-    script.onload = () => (window.google ? resolve(window.google.accounts.id) : reject(new Error("Google sign-in did not load")));
-    script.onerror = () => reject(new Error("Google sign-in did not load"));
+    script.onload = () => (window.google ? resolve(window.google.accounts.id) : reject(new Error("Google sign-in did not load. Reload the page to try again.")));
+    script.onerror = () => reject(new Error("Google sign-in did not load. Reload the page to try again."));
     document.head.appendChild(script);
   });
 }
@@ -43,7 +43,7 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
     api
       .authConfig()
       .then(async ({ google_client_id }) => {
-        if (!google_client_id) throw new Error("Google sign-in is not configured for this console.");
+        if (!google_client_id) throw new Error("Google sign-in is not set up for this console. Ask your sysadmin to set it up.");
         const google = await loadGoogle();
         if (!live || !button.current) return;
         google.initialize({

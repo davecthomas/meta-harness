@@ -30,7 +30,7 @@ function DeployCheck({ name, value, staging: s }: { name: string; value: string;
   }, [name, s.readOnly]);
   const shared = {
     label: `Deploy check of ${name}`,
-    empty: <Text size="sm" c="dimmed">None: a task ends at its merge commit's checks</Text>,
+    empty: <Text size="sm" c="dimmed">None: a task is done when the checks on its merge commit finish</Text>,
     changed: changed(s, ["repos", name, "deploy_check"]),
     reasons: s.reasons(`repo:${name}:deploy_check`),
     readOnly: s.readOnly,

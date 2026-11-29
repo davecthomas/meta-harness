@@ -110,9 +110,9 @@ export function ClassifierFields(props: {
           <PickedName
             label="Classifier engine"
             what="classifier engine"
-            where="The router library"
+            where="The router"
             value={props.engine}
-            empty="the library's default"
+            empty="the default engine"
             known={engines?.map((e) => e.engine) ?? null}
             unreadable={error}
             testId="classifier-engine-unknown"

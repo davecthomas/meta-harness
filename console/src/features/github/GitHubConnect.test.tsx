@@ -50,7 +50,7 @@ test("a connection says who it is as, and a broken one says to reconnect", async
   show(<GitHubSection />);
   expect((await screen.findByTestId("github-section")).textContent).toContain("Connected as octo-dave");
   // The accounts to use are picked from what the connection reaches; with none picked, all of them count.
-  await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("Muxxy offers 15 repos"));
+  await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("You can use 15 repos in Muxxy"));
   expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
   cleanup();
 
@@ -104,12 +104,12 @@ test("picking accounts saves them, and the count follows", async () => {
   });
   show(<GitHubSection />);
   const box = (await screen.findByTestId("github-owners")).querySelector("input:not([type=hidden])") as HTMLElement;
-  await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("Muxxy offers 15 repos"));
+  await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("You can use 15 repos in Muxxy"));
   expect(screen.getByTestId("github-owners-saved").textContent).toBe("Each change saves as you make it.");
   fireEvent.click(box);
   fireEvent.click(await screen.findByRole("option", { name: "octo-dave (3)", hidden: true }));
   await waitFor(() => expect(sent).toEqual(['{"owners":["octo-dave"]}']));
   // The change says it went through: there is no Save button to look for.
   await waitFor(() => expect(screen.getByTestId("github-owners-saved").textContent).toBe("Saved"));
-  await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("Muxxy offers 3 repos"));
+  await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("You can use 3 repos in Muxxy"));
 });

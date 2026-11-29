@@ -169,7 +169,7 @@ test("a need about a task kept in Muxxy shows no ref beside it", async () => {
 
   const needs = await screen.findByTestId("planner-needs-you");
   expect(needs.textContent).toContain("Merge pull request #382.");
-  expect(needs.textContent).not.toContain("Kept here");
+  expect(needs.textContent).not.toContain("Muxxy task");
 });
 
 test("a closed goal keeps its last update and offers no new one", async () => {

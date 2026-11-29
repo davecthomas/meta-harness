@@ -54,7 +54,7 @@ export function RepoSettings({ settings, repos, defaults, save }: {
   return (
     <Paper p="md" withBorder maw={720} mb="lg" data-testid="my-repo-settings">
       <Title order={4}>Repo settings</Title>
-      <Text size="sm" c="dimmed" mb="sm">Your goals run these in the repo, in place of the sysadmin's.</Text>
+      <Text size="sm" c="dimmed" mb="sm">These apply to your goals only. They replace the sysadmin's settings for the repo.</Text>
       <NativeSelect aria-label="Repo" data={names} value={repo} onChange={(e) => setPicked(e.currentTarget.value)} mb="sm" maw={420} />
       <Facts
         items={[

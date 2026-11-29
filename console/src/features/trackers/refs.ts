@@ -41,7 +41,7 @@ export function isOwn(ref: string): boolean {
 // A ref as people read it, without its tracker: owner/repo#12, PROJ-12. A task kept in the meta-harness has no
 // name anywhere else, so it reads as that, with the end of its id to tell two apart.
 export function refLabel(ref: string): string {
-  if (isOwn(ref)) return `Kept here · ${ref.slice(-6)}`;
+  if (isOwn(ref)) return `Muxxy task · ${ref.slice(-6)}`;
   return ref.replace(/^[a-z]+:/, "");
 }
 

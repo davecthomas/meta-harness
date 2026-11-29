@@ -46,7 +46,7 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
             <Group gap="xs">
               <InlineField
                 kind="select"
-                label="Planner's harness profile"
+                label="Planner's profile"
                 value={profile || null}
                 data={withValue(profiles, profile)}
                 display={profile ? <Badge variant="dot" tt="none">{profile}</Badge> : undefined}
@@ -70,7 +70,7 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
               />
             </Group>
             <Text size="sm" c="dimmed">
-              Its profile needs the create_issue tool.
+              The profile must have the create_issue tool.
             </Text>
           </Stack>,
         ],
@@ -147,7 +147,7 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
               label="The planner writes updates on each goal's page"
               nameByLabel
               value={updatesOn}
-              switchLabel={updatesOn ? "Written as each goal moves" : "Off"}
+              switchLabel={updatesOn ? "On" : "Off"}
               changed={changed(s, ["updates", "enabled"])}
               reasons={s.reasons("updates")}
               readOnly={s.readOnly}
@@ -161,7 +161,7 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
                 value={doc.updates?.model || null}
                 data={withValue(models, String(doc.updates?.model ?? ""))}
                 display={doc.updates?.model ? <Code>{doc.updates.model}</Code> : undefined}
-                empty="goal drafting's model"
+                empty="the model that drafts goals"
                 changed={changed(s, ["updates", "model"])}
                 readOnly={s.readOnly}
                 onCommit={(v) => s.stage(["updates", "model"], v ?? undefined)}
@@ -172,7 +172,7 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
                 value={doc.updates?.max_per_goal ?? 60}
                 min={1}
                 decimalScale={0}
-                suffix=" a goal at most"
+                suffix=" per goal at most"
                 changed={changed(s, ["updates", "max_per_goal"])}
                 readOnly={s.readOnly}
                 onCommit={(v) => s.stage(["updates", "max_per_goal"], v ?? undefined)}
@@ -217,7 +217,7 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
         ],
         ["Similar goals", <SimilarGoalsSettings staging={s} />],
         [
-          "Spend limit without asking",
+          "Planner spending without asking",
           <Stack gap={4}>
             <InlineField
               kind="number"
@@ -231,7 +231,7 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
               readOnly={s.readOnly}
               onCommit={(v) => s.stage(["max_unasked_usd"], v === null ? undefined : Number(v).toFixed(2))}
             />
-            <Text size="sm" c="dimmed">Covers the planner's own runs: plan reviews, continuing a stopped plan, resizing tasks and fixing gaps. Resets each time you ask for a planning run.</Text>
+            <Text size="sm" c="dimmed">The most the planner may spend on one goal for runs it starts itself: plan reviews, continuing a stopped plan, resizing tasks and fixing gaps. The amount resets each time you ask for a planning run.</Text>
           </Stack>,
         ],
         [

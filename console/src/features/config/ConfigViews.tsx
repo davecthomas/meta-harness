@@ -47,8 +47,8 @@ export function Reasons({ reasons }: { reasons: string[] }) {
 // The line under the parallel limit: the VM's ceiling, which a save above it is refused by.
 function ceilingLine(maxSandboxes: number | null): string {
   return maxSandboxes
-    ? `At most ${maxSandboxes}: the deployment's VM holds ${maxSandboxes} sandboxes. A goal can hold itself to fewer.`
-    : "This deployment sets no ceiling (MH_MAX_SANDBOXES). A goal can hold itself to fewer.";
+    ? `At most ${maxSandboxes}, the number of sandboxes this deployment's VM can run. A goal can set a lower number for itself.`
+    : "This deployment sets no maximum (MH_MAX_SANDBOXES). A goal can set a lower number for itself.";
 }
 
 // profiles and models: the harness profiles and models the configuration has, which a reviewer is picked from.
@@ -68,7 +68,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
               min={1}
               max={maxSandboxes ?? undefined}
               decimalScale={0}
-              display={<Text size="sm" fw={600}>{doc.max_parallel}, across every goal</Text>}
+              display={<Text size="sm" fw={600}>{doc.max_parallel} at a time, across all goals</Text>}
               changed={changed(s, ["max_parallel"])}
               reasons={s.reasons("max_parallel")}
               readOnly={s.readOnly}
@@ -110,8 +110,8 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             />
             <Text size="sm" c="dimmed">
               {doc.budget_policy !== "track"
-                ? "A task stops at its spend limit. A goal stops at its budget plus its overage, 10% unless set."
-                : "A goal's budget and a task's own spend limit stop nothing, and spend is still recorded against them. Each task still stops at the most one task may spend. A task takes this when it starts; one already running keeps its limit."}
+                ? "A task stops at its spend limit. A goal stops when it has spent its budget plus its allowed overage, which is 10% unless the goal sets another."
+                : "Muxxy records spend but does not stop a goal at its budget or a task at its own spend limit. A task still stops at the most any one task may spend. This applies to tasks that start after you save. A running task keeps its limit."}
             </Text>
           </Stack>,
         ],
@@ -130,8 +130,8 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             />
             <Text size="sm" c="dimmed">
               {doc.writing_pass !== false
-                ? "A pull request description, a review, a comment and a plan's issue go through the writing skill's scanner before they are posted. One with findings gets one rewrite, kept only when it is clean and keeps every heading, link, code span and number."
-                : "Nothing is scanned or rewritten before it is posted. Runs are still told to apply the writing skill themselves."}
+                ? "Muxxy checks pull request descriptions, reviews, comments and plan issues against the writing skill before it posts them. It tries one rewrite of a text that fails the check."
+                : "Muxxy posts text without checking or rewriting it. Each run is still told to follow the writing skill itself."}
             </Text>
           </Stack>,
         ],
@@ -150,8 +150,8 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             />
             <Text size="sm" c="dimmed">
               {doc.credential_redaction === true
-                ? "Access tokens, API keys, private keys, passwords in a URL and this service's own secrets become [redacted] before a text is posted. Personal data is not looked for: names, email addresses and phone numbers stay as written."
-                : "Off. Nothing is replaced in what is posted. Turned on, it replaces tokens, keys and passwords. It never looks for personal data."}
+                ? "Before Muxxy posts a text, it replaces access tokens, API keys, private keys, passwords in a URL and Muxxy's own secrets with [redacted]. It does not look for personal data: names, email addresses and phone numbers stay as written."
+                : "Off. Muxxy posts text as written. When this is on, Muxxy replaces tokens, keys and passwords. It never looks for personal data."}
             </Text>
           </Stack>,
         ],
@@ -163,7 +163,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             value={doc.review?.max_rounds ?? null}
             min={0}
             decimalScale={0}
-            display={<Text size="sm">Up to {doc.review?.max_rounds} before a pull request waits for an operator</Text>}
+            display={<Text size="sm">Up to {doc.review?.max_rounds} rounds of fixes after a review. Then the pull request waits for a person.</Text>}
             changed={changed(s, ["review", "max_rounds"])}
             reasons={s.reasons("max_rounds")}
             readOnly={s.readOnly}
@@ -171,10 +171,10 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
           />,
         ],
         [
-          "Stronger retry",
+          "Retry on a stronger model",
           <InlineField
             kind="number"
-            label="Stronger retry"
+            label="Retry on a stronger model"
             value={doc.remedies?.retry_stronger ?? 1}
             min={0}
             max={3}
@@ -182,8 +182,8 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             display={
               <Text size="sm">
                 {(doc.remedies?.retry_stronger ?? 1) === 0
-                  ? "Off: a task that fails on its own waits for you"
-                  : `A task that fails on its own runs again on the complex tier, up to ${doc.remedies?.retry_stronger ?? 1} time${(doc.remedies?.retry_stronger ?? 1) === 1 ? "" : "s"}, before it waits for you`}
+                  ? "Off: a task that could not finish its work waits for you"
+                  : `Muxxy runs a task that could not finish its work again on the complex tier, up to ${doc.remedies?.retry_stronger ?? 1} time${(doc.remedies?.retry_stronger ?? 1) === 1 ? "" : "s"}. Then the task waits for you.`}
               </Text>
             }
             changed={changed(s, ["remedies", "retry_stronger"])}
@@ -204,8 +204,8 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             display={
               <Text size="sm">
                 {(doc.remedies?.fix_again ?? 1) === 0
-                  ? "Off: a review its fixes did not settle waits for you"
-                  : `A review its fixes did not settle gets another set of fix rounds on the complex tier, at most ${doc.remedies?.fix_again ?? 1} time${(doc.remedies?.fix_again ?? 1) === 1 ? "" : "s"}. Then it waits for you.`}
+                  ? "Off: a pull request that still has review findings after its fix rounds waits for you"
+                  : `When review findings remain after a pull request's fix rounds, Muxxy runs another set on the complex tier, at most${doc.remedies?.fix_again ?? 1} time${(doc.remedies?.fix_again ?? 1) === 1 ? "" : "s"}. Then the pull request waits for you.`}
               </Text>
             }
             changed={changed(s, ["remedies", "fix_again"])}
@@ -215,10 +215,10 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
           />,
         ],
         [
-          "Spend limit raise",
+          "Raise a task's spend limit",
           <InlineField
             kind="number"
-            label="Spend limit raise"
+            label="Raise a task's spend limit"
             value={doc.remedies?.raise_limit ?? 1}
             min={0}
             max={3}
@@ -227,7 +227,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
               <Text size="sm">
                 {(doc.remedies?.raise_limit ?? 1) === 0
                   ? "Off: a task at its spend limit waits for you"
-                  : `A task at its spend limit has the limit raised to what its next run needs, ${doc.remedies?.raise_limit ?? 1} time${(doc.remedies?.raise_limit ?? 1) === 1 ? "" : "s"}, before it waits for you. A raise goes up to twice the limit and stays within the goal's budget. A goal's budget is never raised for you.`}
+                  : `When a task reaches its spend limit, Muxxy raises the limit to what the task's next run needs, ${doc.remedies?.raise_limit ?? 1} time${(doc.remedies?.raise_limit ?? 1) === 1 ? "" : "s"}. Then the task waits for you. A raise is at most twice the limit and stays within the goal's budget. Muxxy never raises a goal's budget.`}
               </Text>
             }
             changed={changed(s, ["remedies", "raise_limit"])}
@@ -249,7 +249,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
               <Text size="sm">
                 {(doc.remedies?.auto_split ?? 1) === 0
                   ? "Off: an issue too large for one pull request waits for you to split it or run it as one"
-                  : `An issue too large for one pull request is split by the planner into complete parts, up to ${doc.remedies?.auto_split ?? 1} tr${(doc.remedies?.auto_split ?? 1) === 1 ? "y" : "ies"}, before it waits for you`}
+                  : `The planner splits an issue too large for one pull request into smaller issues, up to ${doc.remedies?.auto_split ?? 1} tr${(doc.remedies?.auto_split ?? 1) === 1 ? "y" : "ies"}. Then the issue waits for you.`}
               </Text>
             }
             changed={changed(s, ["remedies", "auto_split"])}
@@ -270,8 +270,8 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             display={
               <Text size="sm">
                 {(doc.remedies?.rerun_checks ?? 1) === 0
-                  ? "Off: a failed check goes straight to a fix run"
-                  : `A pull request's failed GitHub Actions jobs are re-run ${doc.remedies?.rerun_checks ?? 1} time${(doc.remedies?.rerun_checks ?? 1) === 1 ? "" : "s"} first, so one that failed by chance costs no fix run`}
+                  ? "Off: a fix run starts as soon as a check fails"
+                  : `Muxxy re-runs a pull request's failed GitHub Actions jobs ${doc.remedies?.rerun_checks ?? 1} time${(doc.remedies?.rerun_checks ?? 1) === 1 ? "" : "s"} before it starts a fix run. A job that failed by chance then costs no fix run.`}
               </Text>
             }
             changed={changed(s, ["remedies", "rerun_checks"])}
@@ -292,8 +292,8 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             display={
               <Text size="sm">
                 {doc.review?.hold_minutes
-                  ? `${doc.review.hold_minutes} minutes: a review that asks for changes waits up to this long for an operator to dismiss findings, then the fix run starts`
-                  : "None: findings go straight to the fix run"}
+                  ? `${doc.review.hold_minutes} minutes: after a review asks for changes, a person has this long to dismiss findings before the fix run starts`
+                  : "None: the fix run starts as soon as a review asks for changes"}
               </Text>
             }
             changed={changed(s, ["review", "hold_minutes"])}

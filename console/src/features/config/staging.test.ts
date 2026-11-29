@@ -57,14 +57,14 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
 
 test("shapeProblems names each container a kind's view can't read, and passes a document it can", () => {
   expect(shapeProblems("tiers", { tiers: [{ name: "standard", models: ["harness:a/b:c"] }], classifier: {} })).toEqual([]);
-  expect(shapeProblems("tiers", { tiers: "standard" })).toEqual(["tiers is a list"]);
-  expect(shapeProblems("tiers", { tiers: [{ models: "x" }, 3] })).toEqual(["tiers[0] has a name", "tiers[0].models is a list of candidates", "tiers[1] is an object"]);
+  expect(shapeProblems("tiers", { tiers: "standard" })).toEqual(["tiers must be a list"]);
+  expect(shapeProblems("tiers", { tiers: [{ models: "x" }, 3] })).toEqual(["tiers[0] needs a name", "tiers[0].models must be a list of models", "tiers[1] must be an object"]);
   expect(shapeProblems("profiles", { profiles: { lean: { tools: "bash", resources: 2 } } })).toEqual([
-    "profiles.lean.tools is a list of tool names",
-    "profiles.lean.resources is an object",
+    "profiles.lean.tools must be a list of tool names",
+    "profiles.lean.resources must be an object",
   ]);
-  expect(shapeProblems("repos", { repos: [] })).toEqual(["repos is an object of named entries"]);
-  expect(shapeProblems("task_policy", { review: { reviewers: "x" } })).toEqual(["review.reviewers is a list of candidates"]);
+  expect(shapeProblems("repos", { repos: [] })).toEqual(["repos must be an object of named entries"]);
+  expect(shapeProblems("task_policy", { review: { reviewers: "x" } })).toEqual(["review.reviewers must be a list of reviewers"]);
 });
 
 test("the review says each change in words, by where it is, one line for each change counted", () => {
