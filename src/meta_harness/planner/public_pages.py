@@ -65,7 +65,7 @@ By signing in to Muxxy, you agree to these terms.
 
 ## Access
 
-Muxxy is invite-only. An administrator invites you, and can change your role or remove your access.
+Muxxy is invite-only. An administrator can change your role or remove your access.
 
 ## Your work and your accounts
 
