@@ -12,6 +12,12 @@ and what is planned.
   `MH_DATABASE_URL` and skip without it. No test calls a model provider.
   `uv run pytest -q -n auto` runs them across cores, as CI does: each worker
   has a database of its own, so a test may read a whole table.
+- While you work, run the tests of what you changed, such as
+  `uv run pytest -q tests/planner/test_plans.py`. Run the whole suite once,
+  at the end, with `-n auto`. In a task's sandbox the whole suite takes
+  minutes, and each minute is paid for.
+- A test run that stops with "The test database cannot be reached" has lost
+  its database. Do not run tests again in that run: say so in your answer.
 - Lint and format: `uv run ruff check .` and `uv run ruff format --check src tests`.
   Run `uv run ruff format src tests` to fix formatting.
 - The harness image, `images/harness-pi`, has its own tests: `npm ci`, then

@@ -141,6 +141,8 @@ PIDS_LIMIT = 4096
 # Its data is in memory and goes with the run. The image is pulled when the machine does not have it.
 DATABASE_IMAGE = os.environ.get("MH_SANDBOX_POSTGRES_IMAGE", "postgres:16-alpine")
 DATABASE_USER = "mh"
+# What a run's database may use. Its data is in memory, so this is its disk too.
+DATABASE_CPUS, DATABASE_MEMORY = "2", "2g"
 DATABASE_READY_SECONDS = fallback.seconds("SANDBOX_DATABASE_READY_SECONDS", 60.0)
 SERVICES = ("postgres",)
 
@@ -188,9 +190,14 @@ def database_args(*, name: str, network: str, run_id: str, ref: str) -> list[str
         "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID",
         "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
         "--security-opt", "no-new-privileges",
-        "--cpus", "1", "--memory", "512m",
-        # In memory: nothing of a run's database outlives it, and the tests are quicker.
+        "--cpus", DATABASE_CPUS, "--memory", DATABASE_MEMORY,
+        # In memory: nothing of a run's database outlives it, and the tests are quicker. Its data counts
+        # against the container's memory, which is why the limit is not small: at 512m a test suite run
+        # across cores filled it, the kernel killed the database, and every test after that waited on a
+        # dead one (2026-11-29).
         "--tmpfs", "/var/lib/postgresql/data",
+        # Killed all the same, it starts again empty, and the tests make their databases again.
+        "--restart", "on-failure:5",
         "--env", f"POSTGRES_USER={DATABASE_USER}",
         "--env", f"POSTGRES_PASSWORD={DATABASE_USER}",
         "--env", f"POSTGRES_DB={DATABASE_USER}",
@@ -215,7 +222,15 @@ def run_args(
     egress = f"http://{EGRESS_PROXY}:{EGRESS_PORT}"
     direct = "localhost,127.0.0.1"
     databases: list[str] = []
+    # A tool that counts cores sees the machine's, not the container's share of them: `pytest -n auto` started
+    # 16 workers in a sandbox allowed 2. These tell the test runners how many the run may use.
+    workers = str(max(1, int(resources.cpus)))
+    cores = ["--env", f"PYTEST_XDIST_AUTO_NUM_WORKERS={workers}", "--env", f"VITEST_MAX_THREADS={workers}",
+             "--env", f"VITEST_MAX_FORKS={workers}", "--env", f"MH_SANDBOX_CPUS={workers}"]  # fmt: skip
     if database:
+        # A run given a database has one: its tests stop at once when it cannot be reached (tests/conftest.py),
+        # where they used to skip one by one, each after a connection timeout.
+        databases += ["--env", "MH_REQUIRE_DATABASE=1"]
         # The database is on the run's own network: reached by name, never through the egress proxy.
         direct += f",{database.rsplit('@', 1)[1].split(':', 1)[0]}"
         # Not `name`: that is the container's, used below.
@@ -246,6 +261,7 @@ def run_args(
         "--env", f"NO_PROXY={direct}", "--env", f"no_proxy={direct}",
         "--env", "NODE_USE_ENV_PROXY=1",
         "--env", "NODE_OPTIONS=--disable-warning=UNDICI-EHPA",
+        *cores,
         *databases,
         image,
     ]  # fmt: skip
