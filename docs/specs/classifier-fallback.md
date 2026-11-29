@@ -53,3 +53,7 @@ Muxxy tries these in order, so routing keeps working through one provider's outa
 
 - A fallback for the minimum confidence: a classifier that answers but is unsure still sends the task one
   tier up, as now.
+
+## Status
+
+Built on 2026-11-29: ai-api-unified 3.33.0 and ai-api-unified-http 1.22.0 carry the fallbacks and the jev engine. Muxxy ships the order above, edits it on the Router tiers page, and records the deciding classifier.

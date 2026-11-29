@@ -138,6 +138,10 @@ class RouteResult:
     config_id: str | None
     # The tier's thinking level, else the router's; None when neither sets one.
     thinking: str | None = None
+    # The classifier that picked the tier, as "engine:model": the main one, or a fallback when it could not
+    # answer. None when no classifier picked it, as on the default tier. A history from before this field reads
+    # back with None.
+    classifier: str | None = None
 
 
 @dataclass

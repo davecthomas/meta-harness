@@ -236,10 +236,11 @@ async def route(request: RouteRequest) -> RouteResult:
         raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
     config = router.config
     activity.logger.info(
-        "route: tier %s (%s%s), %d candidates, classifier $%s",
+        "route: tier %s (%s%s, by %s), %d candidates, classifier $%s",
         decision.tier,
         decision.method,
         f", confidence {decision.confidence:.2f}" if decision.confidence is not None else "",
+        decision.classifier or "no classifier",
         len(candidates),
         decision.classifier_usd,
     )
@@ -254,6 +255,7 @@ async def route(request: RouteRequest) -> RouteResult:
         on_exhausted=config.on_exhausted,
         classifier_usd=str(decision.classifier_usd),
         config_id=decision.config_id,
+        classifier=decision.classifier,
     )
 
 

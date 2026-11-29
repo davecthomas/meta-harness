@@ -237,6 +237,11 @@ def validate() -> list[str]:
     lines.append(
         f"classifier: {classifier.model_name if classifier else 'none, so every task takes tier ' + str(config.default_tier)}"
     )
+    fallbacks = getattr(config.classifier, "fallbacks", None) or [] if config.classifier else []
+    if fallbacks:
+        lines.append(
+            "classifier fallbacks, in order: " + ", ".join(f"{f.engine}:{f.model or 'its default'}" for f in fallbacks)
+        )
     lines.extend(review_policy_lines())
     return lines
 
