@@ -4773,12 +4773,14 @@ first try. A try is a task's own run or a fix run, counted until it merged; a
 review run checks the work and is not one. Beside the dollar-hours figure is
 Muxxy's rank on it among measured harness and model pairs
 (`tasks/leaderboard.py`, `config/dollar_hours_ranking.json`, which holds a
-harness, a model and that one figure for each, and nothing else). The whole
+harness, a model, the skills it ran with and that one figure for each). A row
+reads as its harness, its model and its skills: `no skills`, `small` or
+`Heavy`. The skills tell apart two rows of one harness and model. The whole
 board opens from the rank, with Muxxy in its place, and under the numbers
 every figure is drawn on one logarithmic scale, since they run from under 1 to
-several hundred. Both say that the measured pairs ran one fixed set of tasks
-and Muxxy's figure is over its own tasks in the time in view: a place among
-them, never a like-for-like result. Under that, Goal Cost Composition (`GET /v1/costs/goals`) shows as a
+several hundred. The measured pairs ran one fixed set of tasks and Muxxy's
+figure is over its own tasks in the time in view, so its rank is a place among
+them. The board carries no note under it. Under that, Goal Cost Composition (`GET /v1/costs/goals`) shows as a
 ring the share of a goal's cost that goes to each stage, averaged over the
 completed goals in the time in view, each goal counting the same, with each
 stage's share and average dollars beside it. The stages are in the order the

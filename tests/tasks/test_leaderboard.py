@@ -41,11 +41,20 @@ def test_with_no_figure_the_board_is_the_measured_pairs_alone(tmp_path):
     assert leaderboard.board(2.0, path=tmp_path / "missing.json")["rows"] == []
 
 
-def test_the_shipped_file_holds_a_harness_a_model_and_the_one_figure_and_nothing_else():
+def test_the_shipped_file_holds_a_harness_a_model_its_skills_and_the_one_figure_and_nothing_else():
     data = json.loads(leaderboard.FILE.read_text(encoding="utf-8"))
     assert set(data) == {"metric", "direction", "ranking"}
     assert data["ranking"], "there are pairs to rank against"
     for row in data["ranking"]:
-        assert set(row) == {"harness", "model", "dollar_hours_per_successful_task"}
+        assert set(row) == {"harness", "model", "skills", "dollar_hours_per_successful_task"}
+        assert row["skills"] in ("none", "small", "heavy")
     figures = [row["dollar_hours_per_successful_task"] for row in data["ranking"]]
     assert figures == sorted(figures), "cheapest first"
+
+
+def test_two_rows_of_one_harness_and_model_are_told_apart_by_their_skills():
+    """The board once showed three rows that read alike, such as claude with claude-opus-5 three times."""
+    rows = leaderboard.board(None)["rows"]
+    named = [(r["harness"], r["model"], r["skills"]) for r in rows]
+    assert len(set(named)) == len(named), "no two rows read the same"
+    assert ("claude", "claude-opus-5", "heavy") in named and ("claude", "claude-opus-5", "none") in named

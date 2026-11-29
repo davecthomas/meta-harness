@@ -8,7 +8,10 @@ import type { Board, BoardRow } from "./api";
 // logarithmic scale, since they span from under 1 to several hundred. Lower is better.
 
 const figure = (value: number) => (value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2));
-const nameOf = (row: BoardRow) => (row.muxxy ? "Muxxy" : `${row.harness} · ${row.model}`);
+// What a row's skills are called: a reader does not know the skill packages by name.
+const SKILLS: Record<string, string> = { none: "no skills", small: "small", heavy: "Heavy" };
+const nameOf = (row: BoardRow) =>
+  row.muxxy ? "Muxxy" : [row.harness, row.model, SKILLS[row.skills ?? ""]].filter(Boolean).join(" · ");
 
 // The row that is Muxxy has its mark beside the name, at the height of the text, so a glance finds it.
 function Name({ row, size }: { row: BoardRow; size: number }) {
@@ -18,16 +21,6 @@ function Name({ row, size }: { row: BoardRow; size: number }) {
       <img src={symbol} alt="" height={size} data-testid="board-logo" style={{ display: "block" }} />
       Muxxy
     </span>
-  );
-}
-
-// The same caveat wherever the board is shown: the two sets of figures are not over the same tasks.
-function Candid({ board }: { board: Board }) {
-  return (
-    <Text size="xs" c="dimmed" data-testid="board-candid">
-      The other figures were measured on one fixed set of tasks. Muxxy's is over its own {board.tasks} task{board.tasks === 1 ? "" : "s"} in
-      this time, which are different tasks, so this is a place among them and not a like-for-like result.
-    </Text>
   );
 }
 
@@ -52,7 +45,6 @@ export function BoardChart({ board }: { board: Board }) {
     <Card withBorder padding="lg" mb="lg" data-testid="board-chart">
       <Group justify="space-between" align="baseline" wrap="wrap" gap="xs" mb="sm">
         <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Dollar-hours per successful task, against measured harness and model pairs</Text>
-        <Text size="xs" c="dimmed">Lower is better. Logarithmic: each mark is ten times the one before.</Text>
       </Group>
       <Stack gap={4} role="list" aria-label="Dollar-hours per successful task, cheapest first">
         {board.rows.map((row) => (
@@ -87,7 +79,6 @@ export function BoardChart({ board }: { board: Board }) {
           <div style={{ width: 52, flex: "none" }} />
         </Group>
       </Stack>
-      <Candid board={board} />
     </Card>
   );
 }
@@ -116,7 +107,7 @@ export function RankCard({ board }: { board: Board }) {
             <Table.Thead>
               <Table.Tr>
                 <Table.Th w={60}>Rank</Table.Th>
-                <Table.Th>Harness and model</Table.Th>
+                <Table.Th>Harness, model and skills</Table.Th>
                 <Table.Th ta="right">Dollar-hours</Table.Th>
               </Table.Tr>
             </Table.Thead>
@@ -130,8 +121,6 @@ export function RankCard({ board }: { board: Board }) {
               ))}
             </Table.Tbody>
           </Table>
-          <Text size="xs" c="dimmed">Lower is better.</Text>
-          <Candid board={board} />
         </Stack>
       </Modal>
     </Card>

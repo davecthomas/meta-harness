@@ -12,10 +12,10 @@ const BOARD: Board = {
   multiple_of_best: 15.62,
   tasks: 14,
   rows: [
-    { rank: 1, harness: "cursor", model: "fast", value: 0.16, muxxy: false },
-    { rank: 2, harness: "pi", model: "opus", value: 1.88, muxxy: false },
-    { rank: 3, harness: "Muxxy", model: "", value: 2.5, muxxy: true },
-    { rank: 4, harness: "claude", model: "opus", value: 596.82, muxxy: false },
+    { rank: 1, harness: "cursor", model: "fast", skills: "none", value: 0.16, muxxy: false },
+    { rank: 2, harness: "pi", model: "opus", skills: "small", value: 1.88, muxxy: false },
+    { rank: 3, harness: "Muxxy", model: "", skills: "", value: 2.5, muxxy: true },
+    { rank: 4, harness: "claude", model: "opus", skills: "heavy", value: 596.82, muxxy: false },
   ],
 };
 
@@ -31,15 +31,17 @@ test("the rank is a big number, and the board opens with Muxxy in its place amon
 
   const table = await screen.findByTestId("board-table");
   const rows = within(table).getAllByRole("row").slice(1).map((r) => r.textContent);
-  expect(rows).toEqual(["1cursor · fast0.16", "2pi · opus1.88", "3Muxxy2.50", "4claude · opus597"]);
+  // Each pair says the skills it ran with, in words a reader knows: two rows of one harness and model differ by them.
+  expect(rows).toEqual(["1cursor · fast · no skills0.16", "2pi · opus · small1.88", "3Muxxy2.50", "4claude · opus · Heavy597"]);
   expect(within(table).getByTestId("board-row-muxxy").textContent).toBe("3Muxxy2.50");
   // Muxxy's row, and no other, carries its mark, sized to the row's text.
   const marks = within(table).getAllByTestId("board-logo");
   expect(marks).toHaveLength(1);
   expect(within(table).getByTestId("board-row-muxxy").contains(marks[0])).toBe(true);
   expect(marks[0].getAttribute("height")).toBe("20");
-  // Said with the board, wherever it is shown: the figures are not over the same tasks.
-  expect(screen.getAllByTestId("board-candid").at(-1)?.textContent).toContain("Muxxy's is over its own 14 tasks in this time, which are different tasks");
+  // No fine print under the board: the rows and the figures are the whole of it.
+  expect(screen.queryByTestId("board-candid")).toBeNull();
+  expect(screen.queryByText("Lower is better.")).toBeNull();
 });
 
 test("the chart is logarithmic, so a figure a thousand times another still fits on one line", () => {
@@ -54,7 +56,7 @@ test("the chart is logarithmic, so a figure a thousand times another still fits 
   const chart = screen.getByTestId("board-chart");
   expect(within(chart).getAllByRole("listitem")).toHaveLength(4);
   expect(within(chart).getByTestId("board-bar-muxxy").textContent).toContain("Muxxy");
-  expect(chart.textContent).toContain("Lower is better. Logarithmic: each mark is ten times the one before.");
+  expect(chart.textContent).not.toContain("Lower is better");
 });
 
 test("with no figure to place, the rank says so and the board is still the measured pairs", () => {
