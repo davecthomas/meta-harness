@@ -83,7 +83,14 @@ jobs:
         # The replay test's recording runs only when asked (MH_RECORD_HISTORIES); every other skip fails the job.
         # Across the runner's cores, each worker on a database of its own (tests/conftest.py): the suite took
         # four and a half minutes on one core, and that was the longest check on every pull request.
-        run: uv run pytest -q -rs -n auto | tee pytest.out && ! grep "SKIPPED" pytest.out | grep -v "records histories only when asked"
+        # pipefail: without it the step ends with tee's status, and a failed test passed this check.
+        run: |
+          set -o pipefail
+          uv run pytest -q -rs -n auto | tee pytest.out
+          if grep "SKIPPED" pytest.out | grep -v "records histories only when asked"; then
+            echo "::error::A test was skipped that must run here. Read the SKIPPED lines above: give the test what it needs in this job, or fix its skip condition."
+            exit 1
+          fi
 
   # What a pull request adds that no test or type check covers, said to its reviewer, and it holds nothing: the
   # tests' own job says whether they pass. The changed lines no test runs are posted as one comment on the pull
@@ -128,6 +135,7 @@ jobs:
           git worktree add --quiet /tmp/base "$BASE"
           uvx pyright@1.1.407 /tmp/base/src --pythonpath .venv/bin/python --outputjson > /tmp/base.json || true
           uvx pyright@1.1.407 src --pythonpath .venv/bin/python --outputjson > /tmp/head.json || true
+          set -o pipefail
           python3 deploy/type_ratchet.py /tmp/base.json /tmp/head.json --strip /tmp/base/ | tee -a "$GITHUB_STEP_SUMMARY"
       - run: uv run mh migrate
         if: always()
