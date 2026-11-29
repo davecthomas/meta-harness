@@ -3,20 +3,19 @@
     "tiers": [
       {
         "name": "standard",
-        "description": "A feature or fix inside one module, with clear acceptance checks, or anything smaller: config, copy, a one-file edit.",
+        "description": "Most work: a feature or fix in one service or one part of the console, with clear acceptance checks, even when it touches several files, their tests and the docs. Also anything smaller: config, copy, a one-file edit.",
         "models": ["harness:pi-lean/claude:claude-sonnet-5-5", "harness:pi-lean/openai-responses:gpt-5.6-luna"],
         "thinking": "medium"
       },
       {
         "name": "complex",
-        "description": "Cross-module changes, migrations, concurrency, security-sensitive code, or vague requirements.",
+        "description": "Work that spans services or changes how they talk to each other, a database migration, a workflow change, concurrency, security-sensitive code, or requirements that leave the design open.",
         "models": ["harness:pi-careful/claude:claude-opus-5-5", "harness:pi-careful/openai-responses:gpt-6-sol"],
         "thinking": "high"
       }
     ],
     "classifier": {
       "engine": "openai-decisions",
-      "min_confidence": 0.7,
       "fallbacks": [
         {"engine": "jev", "model": "jev-latest", "timeout_seconds": 3},
         {"engine": "claude", "model": "claude-haiku-5-5"}
