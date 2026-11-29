@@ -522,7 +522,8 @@ class RunTask:
         while True:
             if prepared.pinned:
                 tier: str | None = None
-                candidates = [prepared.pinned]
+                # A pinned task tries its pairs in order. One started before a pin could name several has one.
+                candidates = [prepared.pinned, *prepared.pinned_more]
             else:
                 route_result = await self._route(prepared.prompt, floor, request.ceiling)
                 tier, candidates = route_result.tier, route_result.candidates

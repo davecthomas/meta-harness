@@ -120,6 +120,11 @@ def pinned(pin: str) -> Candidate:
     return candidate(engine.strip(), model.strip())
 
 
+def pinned_all(pin: str) -> list[Candidate]:
+    """A pin of one pair or several, separated by commas, as Candidates in the order tried."""
+    return [pinned(part) for part in pin.split(",") if part.strip()]
+
+
 def router(models: dict[str, list[str]] | None = None) -> AiRouteClassifier:
     """The classify-only ai-api-unified router: over the active tiers version, or models.json's `router`.
     models: a user's own candidates for a tier, by tier name, in place of the sysadmin's (overrides.py). They

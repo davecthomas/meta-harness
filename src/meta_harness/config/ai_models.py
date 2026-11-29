@@ -46,7 +46,13 @@ class Job:
 
 # The jobs, in the order the page lists them. The coding tiers and the classifiers are the router's.
 JOBS: tuple[Job, ...] = (
-    Job("plan", "Plan a goal", "Reads the goal and the code, and writes the plan's tasks", tool="create_issue"),
+    Job(
+        "plan",
+        "Plan a goal",
+        "Reads the goal and the code, and writes the plan's tasks",
+        tool="create_issue",
+        many=True,
+    ),
     Job(
         "plan_review",
         "Review a plan",
