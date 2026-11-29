@@ -107,7 +107,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && !drafts) setLater(err.detail);
       else if (drafts) setSaveError(`Could not draft again: ${message(err)}. The draft shown is unchanged.`);
-      else setFailed(`Fix with AI failed: ${message(err)}. Nothing was changed.`);
+      else setFailed(`Fix with AI failed: ${message(err)}. Nothing was changed. Try again.`);
     } finally {
       setDrafting(false);
     }
@@ -159,7 +159,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
         </Group>
         {status && !later && (
           <Text size="xs" c="orange" data-testid="fix-running">
-            Its task is {status.replace(/_/g, " ")}, and its run has read the issue already. A draft accepted now is kept for the next run.
+            Its task is {status.replace(/_/g, " ")} and has already read the issue. If you accept a draft now, Muxxy saves it for the task's next run.
           </Text>
         )}
         {later && <Text size="xs" c="orange" data-testid="fix-later">{later.replace(/\.$/, "")}.</Text>}
@@ -173,7 +173,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
             {kept && (
               <Alert color="blue" variant="light" data-testid="fix-kept">
                 <Group justify="space-between" gap="xs">
-                  <Text size="sm">Saved while the task ran. Accept it to add it to the issue before the next run.</Text>
+                  <Text size="sm">Muxxy saved this draft while the task ran. Accept it to add it to the issue before the next run.</Text>
                   <Button size="compact-xs" variant="default" loading={drafting} onClick={() => void draft(true)}>Draft again</Button>
                 </Group>
               </Alert>

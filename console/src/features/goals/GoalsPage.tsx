@@ -62,7 +62,7 @@ export function GoalsPage() {
       <ErrorAlert error={goals.error} />
       {goals.items.length ? (
         <>
-        <DataTable head={["Goal", "Status", "Cost", "Budget", "Its issues", "Label", "Repos", "Created"]} minWidth={980}>
+        <DataTable head={["Goal", "Status", "Cost", "Budget", "Issues come from", "Label", "Repos", "Created"]} minWidth={980}>
           {shown.map((g, i) => (
             <Table.Tr key={g.id} data-picked={picked === i || undefined} bg={picked === i ? "var(--mantine-color-default-hover)" : undefined}>
               <Table.Td maw={420}><TitleLink to={`/goals/${g.id}`} title={goalTitle(g)} id={g.id} /></Table.Td>
@@ -100,8 +100,8 @@ export function GoalsPage() {
         </DataTable>
         <Text size="sm" mt="xs" data-testid="goal-totals">
           {shown.length} goal{shown.length === 1 ? "" : "s"} listed: {money(sum.cost)} spent
-          {sum.unknown ? `, and ${sum.unknown} whose cost could not be read` : ""}
           {sum.budget !== null ? ` of ${money(sum.budget)} budgeted` : ""}.
+          {sum.unknown ? ` The cost of ${sum.unknown} could not be read. Reload to try again.` : ""}
         </Text>
         </>
       ) : (
@@ -109,7 +109,7 @@ export function GoalsPage() {
           <Empty>
             {show === "open" || show === "all"
               ? <>No {show === "open" ? "open " : ""}goal yet. Start one from issues that exist, or from a spec or an epic. <Anchor component={Link} to="/goals/new">New goal</Anchor></>
-              : `No goal is ${FILTERS[show].label.toLowerCase()} yet. A goal is met when every issue it holds is done, and ended when it is met or canceled.`}
+              : `No goal is ${FILTERS[show].label.toLowerCase()} yet. A goal is met when every issue in it is done, and ended when it is met or canceled.`}
           </Empty>
         )
       )}

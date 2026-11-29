@@ -91,7 +91,7 @@ export function AlreadyDone({ goalId, tasks, watch }: { goalId: string; tasks: T
               )}
               <Text size="sm">{item.where}</Text>
               <Text size="xs" c="dimmed">
-                {item.by === "plan" ? "Left out of the plan, so no task ran." : "Its run changed nothing, and a second model confirmed the work is on the base branch."}
+                {item.by === "plan" ? "Left out of the plan, so no task ran." : "The task changed nothing, and a second model confirmed the work is already in the repo."}
               </Text>
             </List.Item>
           ))}

@@ -163,7 +163,7 @@ export function IssuesPicker(props: {
               </Table.Th>
               <Table.Th>Issue</Table.Th>
               <Table.Th>Labels</Table.Th>
-              <Table.Th>Held by</Table.Th>
+              <Table.Th>Already in goal</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -171,7 +171,7 @@ export function IssuesPicker(props: {
               <Table.Tr key={row.ref} opacity={free(row) ? 1 : 0.55}>
                 <Table.Td>
                   {labeled.has(row.ref) && free(row) ? (
-                    <Tooltip label="The goal's label takes this issue. To leave it out, clear the label and pick issues by hand." multiline w={280}>
+                    <Tooltip label="This issue is in the goal because it has the goal's label. To leave it out, clear the label and pick issues by hand." multiline w={280}>
                       <Checkbox aria-label={`${row.ref} is in the goal by its label`} checked disabled readOnly />
                     </Tooltip>
                   ) : (
@@ -200,7 +200,7 @@ export function IssuesPicker(props: {
             ))}
           </Table.Tbody>
         </Table>
-        {total === 0 && <Text size="sm" c="dimmed">No open issue matches.</Text>}
+        {total === 0 && <Text size="sm" c="dimmed">No open issue matches. Change the repo, label or search text.</Text>}
         <Group justify="space-between">
           <Group gap="xs">
             <Button size="xs" variant="default" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>

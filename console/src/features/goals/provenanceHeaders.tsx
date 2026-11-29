@@ -8,9 +8,9 @@ export type Provenance = boolean | null;
 export type ProvenanceGoal = Goal & { provenance?: Provenance };
 
 const CHOICES = [
-  { value: "configured", label: "Default: the deployment's setting for each repo" },
+  { value: "configured", label: "Default: follow the system setting for each repo" },
   { value: "on", label: "On: each new file starts with a comment naming the run that wrote it" },
-  { value: "off", label: "Off: new files get no header" },
+  { value: "off", label: "Off: new files get no such comment" },
 ];
 
 export function provenanceChoice(value: Provenance | undefined): string {
@@ -23,7 +23,7 @@ export function provenanceValue(choice: string | null): Provenance {
 
 // The goal's folded settings summary names the setting only when the goal made one.
 export function provenanceSummary(value: Provenance | undefined): string[] {
-  return value === true ? ["provenance headers on"] : value === false ? ["provenance headers off"] : [];
+  return value === true ? ["new files marked with their run"] : value === false ? ["new files not marked"] : [];
 }
 
 export function ProvenanceEdit(props: { goal: ProvenanceGoal; readOnly: boolean; save: (fields: { provenance: Provenance }) => Promise<unknown> }) {

@@ -102,7 +102,7 @@ test("an issue's standing names what it waits for or what it needs", () => {
   expect(standing(failed, "attention", byRef)).toBe("Needs you: failed, retry it");
   // On a goal that is over, the same issue is said as what it was left as: nothing is asked of anyone.
   expect(standing(failed, "attention", byRef, true)).toBe("Left failed");
-  expect(standing({ ...ISSUES[0], depends_on: [] }, "queued", byRef)).toBe("Queued: starts when a place is free");
+  expect(standing({ ...ISSUES[0], depends_on: [] }, "queued", byRef)).toBe("Queued: waiting for its turn");
   expect(standing({ ...ISSUES[0], pr_url: "https://github.com/o/r/pull/30" }, "review", byRef)).toBe("In review: pull request #30");
 });
 

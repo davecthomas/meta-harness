@@ -70,7 +70,7 @@ test("a label held entirely by another goal is marked", async () => {
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "rel" } });
 
-  expect(await screen.findByText(/all held by goal g-7/)).toBeTruthy();
+  expect(await screen.findByText(/all already in goal g-7/)).toBeTruthy();
 });
 
 test("a label no open issue has is allowed, and the field says so", async () => {

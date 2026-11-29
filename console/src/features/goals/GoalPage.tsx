@@ -320,7 +320,7 @@ export function GoalPage() {
           <>
             {goal.status === "active" && (
               <>
-                <Button leftSection={<IconDownload size={16} />} onClick={() => act(() => api.goalAction(goal.id, "sweep"))}>Take in issues now</Button>
+                <Button leftSection={<IconDownload size={16} />} onClick={() => act(() => api.goalAction(goal.id, "sweep"))}>Check for new issues now</Button>
                 <Button variant="default" leftSection={<IconPlayerPause size={16} />} onClick={() => act(() => api.goalAction(goal.id, "pause"))}>Pause</Button>
               </>
             )}
@@ -338,7 +338,7 @@ export function GoalPage() {
               <ConfirmButton
                 label="Complete goal"
                 title="Mark this goal met?"
-                says="The goal is marked met and takes in no more issues. Tasks already running go on to their pull requests; tasks that have not started stay queued and are not canceled. Use Cancel goal to stop its work. You can reopen the goal later."
+                says="The goal is marked met and stops picking up new issues. Running tasks continue to their pull requests. Tasks that have not started stay queued and are not canceled. To stop the goal's work, use Cancel goal. You can reopen the goal later."
                 confirm="Mark it met"
                 color="teal"
                 variant="light"
@@ -366,7 +366,7 @@ export function GoalPage() {
                     left = (await api.cancelGoal(goal.id, closeIssues)).issues?.errors ?? [];
                   });
                   // The goal is canceled all the same: say which of its issues are still open, and why.
-                  if (left.length) setError(`The goal is canceled, and ${left.length === 1 ? "one of its issues" : `${left.length} of its issues`} could not be closed: ${left.join("; ")}`);
+                  if (left.length) setError(`The goal is canceled, and ${left.length === 1 ? "one of its issues" : `${left.length} of its issues`} could not be closed: ${left.join("; ")}. Close ${left.length === 1 ? "it" : "them"} in ${trackerTitle(goal.tracker ?? "github")}.`);
                 }}
               />
             )}
@@ -445,7 +445,7 @@ export function GoalPage() {
                 "Where its issues come from",
                 <Stack gap={0}>
                   <Text size="sm">{issueSourceLabel(goal.modality)}</Text>
-                  <Text size="sm" c="dimmed">Set at creation; it can't change.</Text>
+                  <Text size="sm" c="dimmed">Set when the goal was created. It can't be changed.</Text>
                 </Stack>,
               ],
               // One tracker for all the goal's issues, fixed when it was created.
@@ -454,7 +454,7 @@ export function GoalPage() {
                 <Text size="sm">
                   {trackerTitle(goal.tracker ?? "github")}
                   {Object.entries(goal.tracker_settings ?? {}).filter(([name]) => name !== "assignee" && name !== "parent").map(([name, value]) => (name === "assigned" && value === "yes" ? ", takes the issues assigned to Muxxy" : `, ${name} ${value}`)).join("")}
-                  <Text span size="sm" c="dimmed" display="block">Set at creation; it can't change.</Text>
+                  <Text span size="sm" c="dimmed" display="block">Set when the goal was created. It can't be changed.</Text>
                 </Text>,
               ],
               ["Assignee", <AssigneeField goal={goal} />],
@@ -463,12 +463,12 @@ export function GoalPage() {
               ["Label", <LabelEdit {...editable} />],
               ["Repos", <ReposEdit {...editable} />],
               ["GitHub access", <ActsAs goal={goal} readOnly={!open} />],
-              ["Without asking", <AutonomyEdit {...editable} />],
+              ["How much Muxxy does without asking", <AutonomyEdit {...editable} />],
               // The amount, what happens when it is reached, and the allowed overage, in one row.
               ["Budget", <BudgetRow {...editable} />],
               ["Priority", <PriorityEdit {...editable} />],
               ["Parallel tasks", <ParallelEdit {...editable} system={systemParallel} />],
-              ["Hold incomplete issues", <StrictIssuesEdit goal={goal} readOnly={!open} save={(fields) => saveField(fields as Partial<Goal>)} />],
+              ["Don't start incomplete issues", <StrictIssuesEdit goal={goal} readOnly={!open} save={(fields) => saveField(fields as Partial<Goal>)} />],
               ["Mark new files with their run", <ProvenanceEdit goal={goal} readOnly={!open} save={(fields) => saveField(fields as Partial<Goal>)} />],
               ["Created", <Text size="sm">{goal.created_by}, {when(goal.created_at)}</Text>],
               ["Started", <Text size="sm">{goal.started_at ? when(goal.started_at) : "Not started"}</Text>],
@@ -481,12 +481,12 @@ export function GoalPage() {
 
       {waiting && (
         <>
-          <SectionTitle>Open issues with its label</SectionTitle>
+          <SectionTitle>Open issues with this goal's label</SectionTitle>
           <Text size="sm" c="dimmed" mb="sm">
-            Read, not taken in. Start turns each one into a task, except one another goal already holds.
+            These are not part of the goal yet. When you press Start, each one becomes a task, unless another goal already has it.
           </Text>
           {waiting.length ? (
-            <DataTable head={["Issue", "Title", "Updated", "Held by"]}>
+            <DataTable head={["Issue", "Title", "Updated", "Already in goal"]}>
               {waiting.map((i) => (
                 <Table.Tr key={i.ref}>
                   <Table.Td><IssueLink issueRef={i.ref} /></Table.Td>
@@ -500,7 +500,7 @@ export function GoalPage() {
             </DataTable>
           ) : (
             <Empty>
-              No open issue has the label <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in the goal's repos yet.
+              No open issue has the label <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in the goal's repos yet. Add the label to an issue, or pick issues with Add issues.
             </Empty>
           )}
         </>
@@ -615,7 +615,7 @@ export function GoalPage() {
         <Empty>No tasks yet. Once you approve the plan, its tasks appear here within a minute.</Empty>
       ) : (
         <Empty>
-          No issues yet. {goal.label ? <>Label an open issue <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in one of the goal's repos, or pick issues with Add issues.</> : "Pick issues with Add issues."} The planner takes them in within a minute, or now with Take in issues now.
+          No issues yet. {goal.label ? <>Label an open issue <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in one of the goal's repos, or pick issues with Add issues.</> : "Pick issues with Add issues."} Muxxy picks them up within a minute, or right away when you press Check for new issues now.
         </Empty>
       )}
       </ListBox>

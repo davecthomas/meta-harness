@@ -58,9 +58,9 @@ const SHOWN = 8;
 // Where the goal's work comes from: issues that exist, a spec or an epic, or what the operator describes.
 export type Source = "issues" | "spec" | "describe";
 const SOURCES: { value: Source; label: string; says: string; icon: typeof IconListCheck }[] = [
-  { value: "issues", label: "Issues that already exist", says: "Run open issues as they are: by label, picked by hand, or assigned to Muxxy.", icon: IconListCheck },
-  { value: "spec", label: "A spec or an epic", says: "A planner splits a document or an epic into tasks. Planning is a paid run. You approve the plan before any task runs.", icon: IconFileDescription },
-  { value: "describe", label: "I'll describe it", says: "A planner splits your description into tasks. Planning is a paid run. You approve the plan before any task runs.", icon: IconWriting },
+  { value: "issues", label: "Issues that already exist", says: "Muxxy works on open issues as they are. Choose them by label, pick them by hand, or use the ones assigned to Muxxy.", icon: IconListCheck },
+  { value: "spec", label: "A spec or an epic", says: "A planner splits a document or an epic into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconFileDescription },
+  { value: "describe", label: "I'll describe it", says: "A planner splits your description into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconWriting },
 ];
 
 // What the goal's label brings in: its open issues in the goal's repos, by title. Issues another goal holds
@@ -74,7 +74,7 @@ export function LabelIssues({ label, issues }: { label: string; issues: LabeledI
   return (
     <Stack gap={4} data-testid="label-issues">
       <Text size="sm" fw={600}>
-        {free.length} open {free.length === 1 ? "issue" : "issues"} with this label{held ? `, and ${held} more that another goal holds` : ""}
+        {free.length} open {free.length === 1 ? "issue" : "issues"} with this label{held ? `, and ${held} more that another goal already has` : ""}
       </Text>
       {free.slice(0, SHOWN).map((i) => (
         <Text key={i.ref} size="sm">
@@ -82,7 +82,7 @@ export function LabelIssues({ label, issues }: { label: string; issues: LabeledI
         </Text>
       ))}
       {free.length > SHOWN && <Text size="xs" c="dimmed">and {free.length - SHOWN} more</Text>}
-      <Text size="sm" c="dimmed">The goal runs every open issue with this label, now and later. Pick issues adds others.</Text>
+      <Text size="sm" c="dimmed">The goal works on every open issue with this label, including issues labeled later. Use Pick issues to add others.</Text>
     </Stack>
   );
 }
@@ -293,7 +293,7 @@ export function NewGoal() {
   // Each panel's answer, and whether it is answered enough to go on.
   const sourceAnswer = SOURCES.find((s) => s.value === source)?.label ?? "";
   const whereReady = chosen.length > 0 && missing.length === 0 && (source !== "issues" || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
-  const whereAnswer = `${chosen.join(", ")}${untracked ? " · kept in Muxxy" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "").join("")}`;
+  const whereAnswer = `${chosen.join(", ")}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "").join("")}`;
   const madeReady =
     source === "issues"
       ? Boolean(label.trim() || refs.length || takesAssigned)
@@ -307,7 +307,7 @@ export function NewGoal() {
         ? spec ? specName(spec) : ""
         : statement.trim().slice(0, 90);
   const planned = source !== "issues" || plansEvery;
-  const runsAnswer = `${AUTONOMY[autonomy].label}${planned && reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "the most one goal may spend" : `budget $${budget}`}`;
+  const runsAnswer = `${AUTONOMY[autonomy].label}${planned && reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "budget: the most one goal may spend" : `budget $${budget}`}`;
 
   // The description is always the system's to write, from the issues, the spec, or what the operator typed:
   // drafted on the way to the last panel, unless the operator wrote their own.
@@ -360,15 +360,15 @@ export function NewGoal() {
 
   // What the goal still needs before it can be saved; null once it has what it needs.
   const lacking: string | null = !source
-    ? "Choose where the work comes from."
+    ? "Choose what the goal starts from, in step 1."
     : !whereReady
-      ? "Choose the goal's repositories and tracker, in panel 2."
+      ? "Choose the goal's repositories and tracker in step 2."
       : !madeReady
-        ? "Say what the goal is made of, in panel 3."
+        ? source === "issues" ? "Choose the goal's issues in step 3." : source === "spec" ? "Choose the spec in step 3." : "Describe the goal in step 3."
         : drafting || specDraft.writing
           ? "Writing the description…"
           : !statement.trim()
-            ? "The description is being written. If it does not appear, type one in panel 3."
+            ? "Muxxy is writing the description. If it does not appear, type one in step 3."
             : null;
 
   const similar = useSimilarGoals(statement);
@@ -495,7 +495,7 @@ export function NewGoal() {
       {unsaved.element}
       <form onSubmit={submit}>
         <Stack gap="md">
-          <Panel n={1} question="Where does the work come from?" answer={sourceAnswer} open={open(1)} done={!!source} onEdit={() => go(1)}>
+          <Panel n={1} question="What does the goal start from?" answer={sourceAnswer} open={open(1)} done={!!source} onEdit={() => go(1)}>
             <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
               {SOURCES.map((s) => {
                 const blocked = s.value === "issues" && trackersRead && !realTrackers.length;
@@ -515,7 +515,7 @@ export function NewGoal() {
           </Panel>
 
           {reached >= 2 && source && (
-            <Panel n={2} question="Where is the work?" answer={whereAnswer} open={open(2)} done={done(2)} onEdit={() => go(2)}>
+            <Panel n={2} question="Which repositories and issue tracker?" answer={whereAnswer} open={open(2)} done={done(2)} onEdit={() => go(2)}>
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
                 <RepoPick offered={reposRead ? repos : null} value={chosen} onChange={setChosen} label="Repositories" required />
                 <FailingBases repos={chosen} />
@@ -531,10 +531,10 @@ export function NewGoal() {
                   />
                   <Text size="sm" c="dimmed">
                     {source === "issues"
-                      ? "Where the issues are."
+                      ? "The goal takes its issues from this tracker."
                       : untracked
-                        ? "No tracker: the planned tasks are kept in Muxxy, and the pull requests are the only record outside it."
-                        : `The planned tasks are created as issues in ${trackerTitle}.`}
+                        ? "With no tracker, the planned tasks exist only in Muxxy. Outside Muxxy, the pull requests are the only record."
+                        : `Muxxy creates the planned tasks as issues in ${trackerTitle}.`}
                   </Text>
                   {source === "issues" && untracked && <Text size="sm" c="orange">Choose the tracker the issues are in.</Text>}
                 </Stack>
@@ -557,7 +557,7 @@ export function NewGoal() {
                   </Group>
                   {/* What the tracker asks besides where the issues are: who gets them, and which come in by themselves. */}
                   <GoalTrackerFields trackers={trackers} tracker={tracker} onTracker={chooseTracker} settings={trackerSettings} onSettings={chooseSettings} repos={chosen} settingsOnly shows={(s) => !s.required && s.name !== "parent"} />
-                  {plansEvery && <Text size="sm" c="dimmed">A planner reads the issues together first and proposes the order, any splits and anything missing. Planning is a paid run. You approve its plan before any task runs.</Text>}
+                  {plansEvery && <Text size="sm" c="dimmed">A planner reads the issues first. It proposes an order, which issues to split, and anything missing. Planning costs money. You approve the plan before any task runs.</Text>}
                 </Stack>
               )}
               {source === "spec" && (
@@ -584,8 +584,8 @@ export function NewGoal() {
                   source === "describe"
                     ? "Ask for anything. The planner splits it into tasks."
                     : source === "spec"
-                      ? "Written from the spec. Change it, or add anything the spec leaves out."
-                      : "Written from the issues when you continue. Change it, or add anything they leave out."
+                      ? "Muxxy writes this from the spec. Change it, or add anything the spec leaves out."
+                      : "Muxxy writes this from the issues when you continue. Change it, or add anything the issues leave out."
                 }
                 required={source === "describe"}
                 autosize
@@ -626,20 +626,20 @@ export function NewGoal() {
           )}
 
           {reached >= 4 && source && (
-            <Panel n={4} question="How does it run?" answer={runsAnswer} open={open(4)} done={done(4) || reached >= 4} onEdit={() => go(4)}>
+            <Panel n={4} question="How should it run?" answer={runsAnswer} open={open(4)} done={done(4) || reached >= 4} onEdit={() => go(4)}>
               {drafting && (
                 <div data-testid="drafting">
                   <AiTyping>AI is writing the description from the issues</AiTyping>
                 </div>
               )}
               <div>
-                <Text size="sm" fw={500} mb={4}>How much it does without asking</Text>
-                <AutonomyPicker label="How much it does without asking" value={autonomy} onChange={setAutonomy} />
+                <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>
+                <AutonomyPicker label="How much Muxxy does without asking" value={autonomy} onChange={setAutonomy} />
               </div>
               {planned && (
                 <Switch
                   label="Adversarial plan review"
-                  description="A second model looks for problems before you approve, and the planner fixes what blocks. Up to three more paid planning runs."
+                  description="A second model looks for problems in the plan before you approve it, and the planner fixes the serious ones. This can add up to three more paid planning runs."
                   checked={reviews}
                   onChange={(event) => setReviewed(event.currentTarget.checked)}
                   data-testid="new-goal-plan-review"
@@ -666,7 +666,7 @@ export function NewGoal() {
                 <Collapse expanded={more}>
                   <Stack gap="md" mt="sm">
                     <Group grow align="flex-start">
-                      <NumberInput label="Priority" description="Higher runs first." value={priority} onChange={setPriority} />
+                      <NumberInput label="Priority" description="A goal with a higher number runs first." value={priority} onChange={setPriority} />
                       <NumberInput
                         label="Parallel tasks"
                         description={PARALLEL_HELP}
@@ -697,7 +697,7 @@ export function NewGoal() {
                         repos={chosen}
                         source={readable ? issueSource : null}
                         required={false}
-                        fieldProps={{ description: "Optional. Left empty, the goal gets a label of its own for the issues it creates." }}
+                        fieldProps={{ description: "Optional. If you leave it empty, the goal gets its own label for the issues it creates." }}
                       />
                     )}
                   </Stack>
@@ -712,8 +712,8 @@ export function NewGoal() {
             <Stack gap="xs" maw={960}>
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
                 {planned
-                  ? `Save and plan starts the planner. Its split into tasks opens on the goal's page for you to edit and approve before any task runs${untracked ? "" : `, and nothing is created in ${trackerTitle} before then`}.`
-                  : "Save and start runs the goal's issues now. Save keeps it paused until you start it."}
+                  ? `Save and plan starts the planner. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`
+                  : "Save and start begins work on the goal's issues now. Save stores the goal, and nothing runs until you start it."}
               </Text>
               {error && (
                 <Alert color="red" title="The goal was not saved" data-testid="goal-not-saved">
@@ -721,7 +721,7 @@ export function NewGoal() {
                   {/* A goal works on GitHub as its creator: the ask comes with the button that connects. */}
                   {error.includes("connect your GitHub account") && <ConnectButton />}
                   {error.includes("add a model key first") && <Button component={Link} to="/settings" size="xs" mt={6}>Open Settings</Button>}
-                  <Text size="sm" mt={4}>Nothing was created. Fix what it names, then save again.</Text>
+                  <Text size="sm" mt={4}>Nothing was created. Fix the problem above, then save again.</Text>
                 </Alert>
               )}
               {lacking && !error && <Text size="sm" c="dimmed" ta="right" data-testid="goal-lacking">{lacking}</Text>}

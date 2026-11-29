@@ -74,7 +74,7 @@ export function LabelEdit({ goal, readOnly, save }: FieldProps) {
   const shown = goal.label ? (
     <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge>
   ) : (
-    <Text size="sm" c="dimmed">None: the goal runs only the issues picked for it</Text>
+    <Text size="sm" c="dimmed">None. The goal works only on the issues picked for it</Text>
   );
   return (
     <InlineEdit<string>
@@ -97,7 +97,7 @@ export function LabelEdit({ goal, readOnly, save }: FieldProps) {
             description: undefined,
             "aria-label": "Label",
             error: invalid,
-            placeholder: picked ? "None: the goal runs only the issues picked for it" : "meta-harness:bootstrap",
+            placeholder: picked ? "None. The goal works only on the issues picked for it" : "muxxy:bootstrap",
             comboboxProps: { withinPortal: false },
           }}
         />
@@ -162,7 +162,7 @@ export function BudgetEdit({ goal, readOnly, save }: FieldProps) {
       input={({ value, onChange, invalid }) => (
         <NumberInput
           aria-label="Budget"
-          description="The most its runs may spend. Leave empty for the most one goal may spend."
+          description="The most this goal may spend. Leave empty to use the most any one goal may spend."
           placeholder="None"
           prefix="$"
           min={0}
@@ -184,13 +184,13 @@ export function PriorityEdit({ goal, readOnly, save }: FieldProps) {
       value={goal.priority}
       display={
         <Text size="sm">
-          {goal.priority} <Text span size="sm" c="dimmed">Higher runs first.</Text>
+          {goal.priority} <Text span size="sm" c="dimmed">A goal with a higher number runs first.</Text>
         </Text>
       }
       same={(a, b) => (Number(a) || 0) === (Number(b) || 0)}
       save={(v) => save({ priority: Number(v) || 0 })}
       input={({ value, onChange, invalid }) => (
-        <NumberInput aria-label="Priority" description="Higher runs first." allowDecimal={false} value={value} error={invalid} onChange={onChange} />
+        <NumberInput aria-label="Priority" description="A goal with a higher number runs first." allowDecimal={false} value={value} error={invalid} onChange={onChange} />
       )}
     />
   );
@@ -206,8 +206,8 @@ export function ParallelEdit({ goal, readOnly, save, system }: FieldProps & { sy
       same={sameAmount}
       check={(v) => {
         if (v === "") return null;
-        if (!Number.isInteger(Number(v)) || Number(v) < 1) return "Parallel tasks is a whole number, 1 or more.";
-        if (system && Number(v) > system) return `No more than the system setting, ${system}.`;
+        if (!Number.isInteger(Number(v)) || Number(v) < 1) return "Enter a whole number, 1 or more.";
+        if (system && Number(v) > system) return `Enter no more than the system setting, ${system}.`;
         return null;
       }}
       // Emptied: back to the system setting.
@@ -215,7 +215,7 @@ export function ParallelEdit({ goal, readOnly, save, system }: FieldProps & { sy
       input={({ value, onChange, invalid }) => (
         <NumberInput
           aria-label="Parallel tasks"
-          description={`${PARALLEL_HELP} It applies the next time the goal starts tasks.`}
+          description={`${PARALLEL_HELP} The change applies the next time the goal starts tasks.`}
           placeholder={system ? `System setting: ${system}` : "System setting"}
           min={1}
           max={system ?? undefined}
@@ -239,7 +239,7 @@ export function AutonomyEdit({ goal, readOnly, save }: FieldProps) {
     <Stack gap={4}>
       <AutonomyPicker
         size="xs"
-        label="What it does without asking"
+        label="How much Muxxy does without asking"
         disabled={busy}
         value={now}
         onChange={(value) => {
@@ -279,7 +279,7 @@ export function AssigneeField({ goal }: { goal: FieldProps["goal"] }) {
     };
   }, [scheme, named, project, repos]);
   if (!named) {
-    return <Text size="sm">None: issues go to the goal's owner if the tracker knows their email.</Text>;
+    return <Text size="sm">None. Issues are assigned to the goal's owner if the tracker knows their email.</Text>;
   }
   const found = people?.find((p) => p.value === named);
   return (
@@ -291,7 +291,7 @@ export function AssigneeField({ goal }: { goal: FieldProps["goal"] }) {
           {named} is not one of the people the tracker can assign now, so the goal's issues stay unassigned. Add them to the tracker, or start a new goal that names another assignee.
         </Text>
       )}
-      <Text size="sm" c="dimmed">Set at creation; it can't change.</Text>
+      <Text size="sm" c="dimmed">Set when the goal was created. It can't be changed.</Text>
     </Stack>
   );
 }
@@ -331,7 +331,7 @@ export function ParentField({ goal }: { goal: FieldProps["goal"] }) {
           {named} is not one of the project's open epics now, so Jira may refuse it. Each issue it refuses is created without a parent, and the goal says which. Reopen the epic, or set each issue's parent in Jira.
         </Text>
       )}
-      <Text size="sm" c="dimmed">The issues its plan creates go under it. Set at creation; it can't change.</Text>
+      <Text size="sm" c="dimmed">The issues its plan creates go under it. Set when the goal was created. It can't be changed.</Text>
     </Stack>
   );
 }
@@ -342,7 +342,7 @@ export function AutoMergeEdit({ goal, readOnly, save }: FieldProps) {
       label="Auto-merge"
       checked={goal.auto_merge}
       onText="On"
-      offText="Off: pull requests wait for you"
+      offText="Off: you merge pull requests yourself"
       readOnly={readOnly}
       save={(on) => save({ auto_merge: on })}
     />

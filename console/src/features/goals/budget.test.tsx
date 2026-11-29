@@ -93,7 +93,7 @@ test("the budget and its overage share one row, with the most one goal may spend
   const row = container.querySelector('[data-testid="budget-row"]')!;
   expect(row.textContent).toContain("$10.00");
   expect(row.textContent).toContain("10% over, stops at $11.00");
-  expect(row.textContent).toContain("Stops by $100.00 at most");
+  expect(row.textContent).toContain("The most one goal may spend is $100.00");
   // Every goal's budget stops it: there is no choice to warn and keep going.
   expect(row.textContent).not.toContain("Warn and keep going");
 });
@@ -106,7 +106,7 @@ test("under the track budget policy a goal over its budget keeps going, with not
       <BudgetRow goal={tracked} readOnly={false} save={async () => undefined} />
     </>,
   );
-  expect(container.textContent).toContain("The budget policy only tracks spend, so nothing is held.");
-  expect(container.textContent).toContain("this budget stops nothing for now");
+  expect(container.textContent).toContain("The budget policy only tracks spend, so nothing is stopped.");
+  expect(container.textContent).toContain("this budget does not stop the goal for now");
   expect(screen.queryByRole("button", { name: "Raise budget" })).toBeNull();
 });

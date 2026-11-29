@@ -65,7 +65,7 @@ test("only the first question shows at first, and each answer opens the next", a
   stub([]);
   show();
 
-  expect(await screen.findByText("Where does the work come from?")).toBeTruthy();
+  expect(await screen.findByText("What does the goal start from?")).toBeTruthy();
   expect(screen.queryByTestId("step-2")).toBeNull();
   expect(screen.queryByLabelText(/Description/)).toBeNull();
   expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
@@ -92,7 +92,7 @@ test("a described goal gets a written title as the page's title, and is saved to
 
   // The title is written from the description and becomes the page's title, with a pencil to change it.
   expect(await screen.findByRole("heading", { name: "Add a CSV export" })).toBeTruthy();
-  expect(screen.getByText("How much it does without asking")).toBeTruthy();
+  expect(screen.getByText("How much Muxxy does without asking")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
@@ -156,9 +156,9 @@ test("a panel's pencil opens it again, and another source starts the goal's make
   await next(2);
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
   await next(3);
-  await screen.findByText("How much it does without asking");
+  await screen.findByText("How much Muxxy does without asking");
 
-  fireEvent.click(screen.getByRole("button", { name: "Change: Where does the work come from?" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change: What does the goal start from?" }));
   expect(screen.getByTestId("step-1").getAttribute("data-open")).toBe("true");
   await pick("issues");
   // The description was the operator's, so it stays; the issues are asked for afresh.
@@ -229,7 +229,7 @@ test("stepping between panels is not leaving: nothing asks, under the router the
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
   await next(3);
   expect(screen.queryByText("Save your changes?")).toBeNull();
-  expect(await screen.findByText("How much it does without asking")).toBeTruthy();
+  expect(await screen.findByText("How much Muxxy does without asking")).toBeTruthy();
 });
 
 test("leaving a started New goal asks first: keep editing stays, discard leaves", async () => {
@@ -248,7 +248,7 @@ test("leaving a started New goal asks first: keep editing stays, discard leaves"
 
 test("an untouched New goal leaves without asking", async () => {
   const router = editorRouter([]);
-  await screen.findByText("Where does the work come from?");
+  await screen.findByText("What does the goal start from?");
   await act(() => router.navigate("/goals"));
   expect(await screen.findByText("Goals list")).toBeTruthy();
 });
@@ -287,7 +287,7 @@ test("the autonomy chosen last time is where a new goal starts, and this goal's 
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
   await next(3);
 
-  const levels = await screen.findByRole("radiogroup", { name: "How much it does without asking" });
+  const levels = await screen.findByRole("radiogroup", { name: "How much Muxxy does without asking" });
   expect((within(levels).getByRole("radio", { name: "Chill" }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(within(levels).getByRole("radio", { name: "Assertive" }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));

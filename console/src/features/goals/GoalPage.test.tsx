@@ -163,7 +163,7 @@ test("Complete goal sets the goal met, and Reopen goal makes it active again", a
 
   // Completing asks first, saying what happens to the goal's tasks.
   fireEvent.click(await screen.findByRole("button", { name: "Complete goal" }));
-  expect(await screen.findByText(/Tasks already running go on to their pull requests/)).toBeTruthy();
+  expect(await screen.findByText(/Running tasks continue to their pull requests/)).toBeTruthy();
   expect(posted).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Mark it met" }));
   fireEvent.click(await screen.findByRole("button", { name: "Reopen goal" }));

@@ -135,7 +135,7 @@ function DraftCard({ draft, index, onEdit, onRemove }: { draft: PlanDraft; index
         )}
         {(draft.depends_on.length > 0 || draft.labels.length > 0) && (
           <Group gap="xs">
-            {draft.depends_on.length > 0 && <Text size="xs" c="dimmed">After</Text>}
+            {draft.depends_on.length > 0 && <Text size="xs" c="dimmed">Waits on</Text>}
             {draft.depends_on.map((dep) => <Badge key={dep} size="sm" variant="dot" tt="none">{dep}</Badge>)}
             {draft.labels.map((label) => <Badge key={label} size="sm" variant="outline" color="gray" tt="none">{label}</Badge>)}
           </Group>
@@ -230,9 +230,9 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
           error={
             refused ??
             (unreadable
-              ? `The goal's open issues could not be read (${unreadable}). A typed owner/repo#12 or Jira key is still taken.`
+              ? `The goal's open issues could not be read (${unreadable}). You can still type an issue as owner/repo#12 or a Jira key.`
               : gone.length
-                ? `No longer a task or open issue of the goal: ${gone.join(", ")}`
+                ? `No longer a task or open issue of the goal: ${gone.join(", ")}. Remove what is listed.`
                 : undefined)
           }
           onChange={(entries) => {
@@ -247,7 +247,7 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
               } else if (TYPED_ISSUE.test(entry)) kept.push(entry);
               else bad.push(entry);
             }
-            setRefused(bad.length ? `Not a task id or an open issue of the goal: ${bad.join(", ")}` : null);
+            setRefused(bad.length ? `Not a task id or an open issue of the goal: ${bad.join(", ")}. Pick one from the list.` : null);
             setForm({ ...form, depends_on: [...new Set(kept)] });
           }}
         />
@@ -350,7 +350,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       onApproved();
     } else if (!shown.approving && shown.approve_error) {
       setWatching(false);
-      setError(`${shown.approve_error}. Approve again to go on: a task already created is not made twice.`);
+      setError(`${shown.approve_error}. Approve again to continue. Tasks already created are not created twice.`);
     }
   }, [watching, shown, onApproved]);
 
@@ -485,7 +485,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Text size="sm">
               {planningFor(shown.planning_asked_at, now)}
               {plan
-                ? `Version ${plan.version} stays below until the new one is ready, which shows here by itself. No task starts until you approve a plan.`
+                ? `Version ${plan.version} stays below until the new one is ready. The new one appears here without a reload. No task starts until you approve a plan.`
                 : "No task starts until you approve its plan."}
             </Text>
             <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">Watch its run</Anchor>
@@ -523,7 +523,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {dirty && (
             <Alert color="yellow" title="Edits not saved yet">
               <Group gap="sm">
-                <Text size="sm">Saving makes version {plan.version + 1}. The plan can be approved once it is saved.</Text>
+                <Text size="sm">Saving makes version {plan.version + 1}. You can approve the plan once it is saved.</Text>
                 <Button size="xs" loading={busy} onClick={() => void save()}>Save as version {plan.version + 1}</Button>
                 <Button
                   size="xs"
@@ -558,7 +558,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {(drafts.length > 0 || issues.length > 0) && (
             <div>
               <SubTitle>New tasks</SubTitle>
-              {drafts.length === 0 && <Text size="sm" c="dimmed">None: the goal's issues cover it.</Text>}
+              {drafts.length === 0 && <Text size="sm" c="dimmed">None. The goal's existing issues cover the work.</Text>}
             </div>
           )}
           {embedded ? (
@@ -640,7 +640,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       <Modal opened={asking === "approve" && !approving && canApprove} onClose={() => setAsking(null)} title={error ? "The plan was not approved" : "Approve the plan"} size="lg">
         <Stack gap="md">
           <Text size="sm" data-testid="approve-says">
-            {planSentence(base, items)} Then the goal starts: each task runs to a pull request, in the order shown.
+            {planSentence(base, items)} Then the goal starts, and each task produces a pull request, in the order shown.
           </Text>
           {base.length > 0 && !untracked && (
             <Switch
@@ -651,12 +651,12 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               description={
                 track
                   ? `Each becomes an issue there, with the label ${shown.label}. ${SIGNED_ISSUES}`
-                  : `Off: kept in Muxxy only. Nothing is written to ${tracker}.`
+                  : `Off: the new tasks exist only in Muxxy. Nothing is written to ${tracker}.`
               }
             />
           )}
           {base.length > 0 && untracked && (
-            <Text size="sm" c="dimmed">This goal has no issue tracker: Muxxy keeps its tasks.</Text>
+            <Text size="sm" c="dimmed">This goal has no issue tracker, so its tasks exist only in Muxxy.</Text>
           )}
           {error && <Alert color="red" title="The plan was not approved" role="alert" data-testid="approve-error"><Text size="sm">{error}</Text></Alert>}
           <Group justify="flex-end">
@@ -716,7 +716,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
       <Group gap="sm">
         <Text size="sm" c="dimmed">
           Plan version {plan.version}, approved {when(shown.approved_at)}. {planSentence(drafts, items).replace("Approving this plan", "It")}
-          {drafts.length > 0 && (kept ? " The new tasks are kept in Muxxy only." : ` The new tasks are issues in ${trackerTitle(goal.tracker ?? "github")}.`)}
+          {drafts.length > 0 && (kept ? " The new tasks exist only in Muxxy." : ` The new tasks are issues in ${trackerTitle(goal.tracker ?? "github")}.`)}
         </Text>
         {(issues.length > 0 || drafts.length > 0) && (
           <Button size="compact-sm" variant="subtle" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Hide the plan" : "Show the plan"}</Button>

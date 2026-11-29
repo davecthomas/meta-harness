@@ -40,7 +40,7 @@ export function TaskNeedAction({ taskId, onDone }: { taskId: string; onDone: () 
       color="teal"
       label={label}
       title="Merge this pull request?"
-      says="It merges once its checks pass. A merge to main cannot be taken back from here."
+      says="The pull request merges once its checks pass. You cannot undo a merge to main from here."
       confirm="Merge"
       leftSection={<IconGitMerge size={14} />}
       onConfirm={run(() => tasksApi.mergeTask(taskId))}

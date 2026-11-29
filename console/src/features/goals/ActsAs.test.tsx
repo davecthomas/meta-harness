@@ -37,7 +37,7 @@ test("a connection that no longer works says the goal stops, with the button tha
   show();
   const row = await screen.findByTestId("acts-as");
   expect(row.textContent).toContain("GitHub refused the connection");
-  expect(row.textContent).toContain("The goal stops where it next needs GitHub. Reconnect to carry on.");
+  expect(row.textContent).toContain("The goal will stop the next time it needs GitHub. Reconnect to carry on.");
   expect(screen.getByRole("button", { name: "Reconnect GitHub" })).toBeTruthy();
 });
 

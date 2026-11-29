@@ -139,11 +139,11 @@ function IssueCard(props: {
               </Text>
             )}
             <Text size="xs">
-              {(issue.split ?? []).length > 0 ? "Split makes those separate issues, which run in place of this one. " : ""}Run anyway runs it as one task: a larger pull request, and more likely to need fix rounds.
+              {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}Run anyway does it as one task. That makes a larger pull request, which is more likely to need fixes after review.
             </Text>
           </Stack>
         ) : held ? (
-          <Text size="xs" c="orange" data-testid="held-reason">Held: {held}</Text>
+          <Text size="xs" c="orange" data-testid="held-reason">Not started: {held}</Text>
         ) : null}
         {gap && <Text size="xs" c="yellow.8" data-testid="issue-gap">{gap}</Text>}
         <SizingDoubts issue={issue} />
@@ -182,7 +182,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; spend: Record<str
           {props.onSpend && spent > 0 && (
             <>
               {" · "}
-              <Anchor component="button" type="button" size="sm" onClick={props.onSpend}>where it went</Anchor>
+              <Anchor component="button" type="button" size="sm" onClick={props.onSpend}>see where it went</Anchor>
             </>
           )}
         </Text>
@@ -285,9 +285,9 @@ export function standing(issue: IssueProgress, column: Column, byRef: Map<string
     if (issue.task_status === "review_unresolved") return "Needs you: review unresolved";
     if (issue.task_status === "canceled") return "Canceled";
     if (issue.checks?.state === "failed") return "Needs you: checks failed";
-    return "Stuck behind an issue that needs you";
+    return "Waiting on an issue that needs you";
   }
-  return open.length ? `Waits on ${open.length} ${open.length === 1 ? "issue" : "issues"} to its left` : "Queued: starts when a place is free";
+  return open.length ? `Waits on ${open.length} ${open.length === 1 ? "issue" : "issues"} to its left` : "Queued: waiting for its turn";
 }
 
 // The goal's issues in the order they can be worked: an issue sits to the right of every issue it waits on,
@@ -320,7 +320,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; tasks: Record<string
     <Stack gap="xs" mb="lg">
       <Group gap="lg" data-testid="graph-legend">
         <Text size="sm" c="dimmed">An arrow points from an issue to one that waits on it.</Text>
-        <Group gap={6}><Badge size="xs" color="red" variant="outline">red</Badge><Text size="xs" c="dimmed">needs you, or is stuck behind one that does</Text></Group>
+        <Group gap={6}><Badge size="xs" color="red" variant="outline">red</Badge><Text size="xs" c="dimmed">needs you, or waits on one that does</Text></Group>
         <Group gap={6}><Badge size="xs" color="teal" variant="outline">green</Badge><Text size="xs" c="dimmed">done</Text></Group>
       </Group>
       <div style={{ overflowX: "auto" }}>

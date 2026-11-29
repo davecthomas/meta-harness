@@ -65,7 +65,7 @@ test("the goal's page counts it in one line, and lists each with where the work 
   expect(list).toContain("src/export.py has the endpoint, from commit 1a2b3c.");
   expect(list).toContain("Left out of the plan, so no task ran.");
   expect(screen.getByRole("link", { name: "Add a button" }).getAttribute("href")).toBe("/tasks/t-1");
-  expect(list).toContain("a second model confirmed the work is on the base branch");
+  expect(list).toContain("a second model confirmed the work is already in the repo");
 });
 
 test("a goal with nothing already done shows nothing", async () => {

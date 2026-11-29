@@ -4,4 +4,4 @@ export function parallelLabel(own: number | null | undefined, system: number | n
   return system ? `${system}, the system setting` : "The system setting";
 }
 
-export const PARALLEL_HELP = "Leave empty to use the system setting. A lower number holds this goal to fewer tasks at once.";
+export const PARALLEL_HELP = "Leave empty to use the system setting. A lower number limits this goal to fewer tasks at once.";

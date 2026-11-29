@@ -81,7 +81,7 @@ test("the plan shows each draft in the order the work can be done, with its chec
   fireEvent.click(within(api).getByRole("button", { name: "Show the details of api" }));
   expect(within(api).getByText("Acceptance checks")).toBeTruthy();
   expect(api.textContent).toContain("- make test");
-  expect(api.textContent).toContain("Afterstore");
+  expect(api.textContent).toContain("Waits onstore");
   expect(screen.getByTestId("plan-order").textContent).toContain("store");
   expect(screen.getByText(/Version 1, made by the planner/)).toBeTruthy();
   // The order of work says how much can run side by side.
@@ -126,7 +126,7 @@ test("Approve says what it will create, creates the issues and tells the page", 
   expect(toTracker.checked).toBe(true);
   expect(dialog.textContent).toContain("Add the 3 new tasks to GitHub as issues");
   expect(dialog.textContent).toContain("with the label meta-harness:goal-g-1");
-  expect(dialog.textContent).toContain("Each one ends with a provenance line naming this goal and you.");
+  expect(dialog.textContent).toContain("Each one ends with a line that names this goal and you.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Approve and start" }));
   await waitFor(() => expect(approved).toHaveLength(1));
   expect(asked.at(-1)).toMatchObject({ url: "/v1/goals/g-1/approve", method: "POST", body: { track: true } });
@@ -210,7 +210,7 @@ test("an approval that stops says why in the dialog, with what approving again d
 
   const error = await screen.findByTestId("approve-error", undefined, { timeout: 5000 });
   expect(error.textContent).toContain("the issue tracker refused after creating 1 of 3 issues: 403");
-  expect(error.textContent).toContain("Approve again to go on: a task already created is not made twice.");
+  expect(error.textContent).toContain("Approve again to continue. Tasks already created are not created twice.");
   expect(screen.getByRole("button", { name: "Approve and start" })).toBeTruthy();
 }, 15000);
 
@@ -280,12 +280,12 @@ test("approving says what the plan does in numbers, and new tasks can be kept ou
   fireEvent.click(await screen.findByRole("button", { name: "Approve the plan" }));
   const dialog = await screen.findByRole("dialog", { name: "Approve the plan" });
   expect(within(dialog).getByTestId("approve-says").textContent).toContain(
-    "Approving this plan runs 1 issue of the goal's as it is, replaces 1 issue with new tasks, leaves 1 issue out and adds 2 new tasks.",
+    "Approving this plan runs 1 of the goal's issues as it is, replaces 1 issue with new tasks, leaves 1 issue out and adds 2 new tasks.",
   );
 
   expect(dialog.textContent).toContain("Add the 2 new tasks to jira as issues");
   fireEvent.click(within(dialog).getByRole("switch"));
-  expect(dialog.textContent).toContain("kept in Muxxy only");
+  expect(dialog.textContent).toContain("exist only in Muxxy");
   fireEvent.click(within(dialog).getByRole("button", { name: "Approve and start" }));
 
   await waitFor(() => expect(approved).toHaveLength(1));
@@ -298,7 +298,7 @@ test("a goal with no tracker is told its tasks stay in Muxxy, with no choice to 
   const dialog = await screen.findByRole("dialog", { name: "Approve the plan" });
 
   expect(within(dialog).queryByRole("switch")).toBeNull();
-  expect(dialog.textContent).toContain("This goal has no issue tracker: Muxxy keeps its tasks.");
+  expect(dialog.textContent).toContain("This goal has no issue tracker, so its tasks exist only in Muxxy.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Approve and start" }));
   await waitFor(() => expect(approved).toHaveLength(1));
   expect(asked.at(-1)!.body).toEqual({ track: false });
@@ -307,7 +307,7 @@ test("a goal with no tracker is told its tasks stay in Muxxy, with no choice to 
 test("a plan's tasks are the issues it keeps and its new tasks, and its sentence counts each decision", () => {
   const tasks = tasksOf([draft("store"), draft("api", ["store"])], DECIDED, ISSUES);
   expect(tasks.map((t) => [t.key, t.kind])).toEqual([["store", "new"], ["api", "new"], ["jira:VL-1", "issue"]]);
-  expect(planSentence([], [item("jira:VL-1", "keep"), item("jira:VL-2", "keep")])).toBe("Approving this plan runs 2 issues of the goal's as they are.");
+  expect(planSentence([], [item("jira:VL-1", "keep"), item("jira:VL-2", "keep")])).toBe("Approving this plan runs 2 of the goal's issues as they are.");
   expect(planSentence([], [])).toBe("Approving this plan runs nothing.");
 });
 
@@ -332,8 +332,8 @@ test("an approved plan stays readable on the goal's page: what the planner said,
 
   const section = await screen.findByTestId("approved-plan");
   expect(section.textContent).toContain("Plan version 1, approved");
-  expect(section.textContent).toContain("It runs 1 issue of the goal's as it is, replaces 1 issue with new tasks, leaves 1 issue out and adds 2 new tasks.");
-  expect(section.textContent).toContain("The new tasks are kept in Muxxy only.");
+  expect(section.textContent).toContain("It runs 1 of the goal's issues as it is, replaces 1 issue with new tasks, leaves 1 issue out and adds 2 new tasks.");
+  expect(section.textContent).toContain("The new tasks exist only in Muxxy.");
   expect(screen.queryByTestId("plan-issues")).toBeNull();
 
   fireEvent.click(within(section).getByRole("button", { name: "Show the plan" }));
@@ -449,7 +449,7 @@ test("while the planner writes a new version, the section says which, and keeps 
 
   const drafting = await screen.findByTestId("plan-drafting");
   expect(within(drafting).getByText("The planner is writing version 2 of the plan")).toBeTruthy();
-  expect(drafting.textContent).toContain("Version 1 stays below until the new one is ready, which shows here by itself.");
+  expect(drafting.textContent).toContain("Version 1 stays below until the new one is ready. The new one appears here without a reload.");
   expect(drafting.textContent).toMatch(/Planning for /);
   expect(screen.getAllByText("Build store").length).toBeGreaterThan(0);
 });
