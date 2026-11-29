@@ -30,6 +30,8 @@ PROVIDER_FOR_ENGINE: dict[str, tuple[str, str]] = {
     "google-gemini": ("google", ""),
     "bedrock": ("bedrock", ""),
     "anthropic": ("bedrock", "anthropic."),
+    # TypeSafe's Jev, a classifier made for routing: it prices input only, so its models have no output price.
+    "jev": ("typesafe", ""),
 }
 
 
@@ -45,8 +47,10 @@ def _models(engine: str) -> list[str]:
             continue
         want, holds = PROVIDER_FOR_ENGINE[engine]
         rates = info.pricing.token_rates if info.pricing is not None else None
-        # No output price: an embedding or image model. A "decisions/" model is the Decisions engine's.
-        if provider != want or holds not in model or rates is None or rates.output_per_1m is None or "/" in model:
+        # No output price: an embedding or image model, except Jev's, which answers a choice and is billed only
+        # for what it reads.
+        priced = rates is not None and (rates.output_per_1m is not None or engine == "jev")
+        if provider != want or holds not in model or not priced or "/" in model:
             continue
         found.add(model)
     return sorted(found)

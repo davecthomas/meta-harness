@@ -493,11 +493,28 @@ candidates, in order.
      "models": ["harness:pi-careful/claude:claude-opus-5-5", "harness:pi-careful/openai-responses:gpt-6-sol"],
      "thinking": "high"}
   ],
-  "classifier": {"engine": "openai-decisions", "min_confidence": 0.7},
+  "classifier": {
+    "engine": "openai-decisions",
+    "min_confidence": 0.7,
+    "fallbacks": [
+      {"engine": "jev", "model": "jev-latest", "timeout_seconds": 3},
+      {"engine": "claude", "model": "claude-haiku-5-5"}
+    ]
+  },
   "default_tier": "standard",
   "on_exhausted": "escalate"
 }
 ```
+
+When the classifier fails, times out, refuses or names no tier, the library
+tries each fallback in order, then `default_tier`. The shipped order is
+OpenAI's decisions model, then TypeSafe's Jev, a classifier made for routing,
+then Claude Haiku (`docs/specs/classifier-fallback.md`). A save refuses a
+fallback on the same provider as one before it, since one outage would stop
+both. A fallback whose key is missing is left out with a warning. Jev reads
+`TYPESAFE_API_KEY`, a deployment key: the classifier routes every user's tasks.
+The sysadmin edits the order under Configuration, Router tiers, below
+Classifier model.
 
 The shipped tiers are `standard` and `complex`. The task policy and the
 `route: trivial` calls name a `trivial` tier. It is planned, with the
@@ -532,7 +549,10 @@ process and shares it across tasks; the library keeps per-call state in
 context variables.
 
 - The ai-api-unified router classifies the task with its classifier model,
-  and below `min_confidence` it picks `default_tier`.
+  or a fallback when it cannot answer, and below `min_confidence` it picks
+  `default_tier`. The classifier that picked the tier, as `engine:model`, is
+  kept in `run_service.routing_decision.classifier` and on the `task_routed`
+  event, and Decisions by AI names it.
 - The RunTask workflow tries the tier's candidates in order. A run that ends
   on infrastructure moves to the next candidate. That is no per-run sandbox
   within `ready_timeout`, a rate limit or exhausted quota at the model, a lost
@@ -567,7 +587,7 @@ ai-api-unified library events.
 
 | Where | Fields |
 |---|---|
-| Meta-harness run service `route` activity result | From the ai-api-unified router: `route_tier`, `route_method`, `route_confidence`, `thinking`, the ordered tier candidates, and `classifier_usd` for the ai-api-unified router classifier model call |
+| Meta-harness run service `route` activity result | From the ai-api-unified router: `route_tier`, `route_method`, `route_confidence`, `thinking`, the ordered tier candidates, `classifier`, the classifier that picked the tier, and `classifier_usd` for every classifier call it made |
 | Meta-harness run service run activity Collect result | `run_id`, `sandbox_id`, the harness profile, `end_reason`, `turns`, `elapsed_ms`, the prompt cache hit rate, the run's model token totals (input, output, `cached_input_tokens`, `cache_write_5m_tokens` and `cache_write_1h_tokens`) from the harness server Run API `GET /usage`, and the dollars the HTTP Gateway counted against the run's HTTP Gateway run grant |
 | The task's `max_usd` | The task's spend limit across all its runs, $10.00 when the task names none. Each run's grant gets what the task has left |
 

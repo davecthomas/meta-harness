@@ -74,3 +74,41 @@ test("with no tier it says no task can be routed and what to do", () => {
   show({ tiers: [] });
   expect(screen.getByTestId("no-tiers").textContent).toContain("Add a tier, give it a model, and make it the default tier");
 });
+
+test("classifier fallbacks are added, put in order and removed, as the classifier's own setting", () => {
+  const classifier = {
+    engine: "openai-decisions",
+    fallbacks: [{ engine: "jev", model: "jev-latest" }, { engine: "claude", model: "claude-haiku-5-5" }],
+  };
+  const staged = show({ ...ROUTER, classifier });
+
+  expect(screen.getByTestId("classifier-fallback-0")).toBeTruthy();
+  expect(screen.getByTestId("classifier-fallback-1")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Move fallback 2 up" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove fallback 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a fallback" }));
+
+  const engines = (value: any) => (value.fallbacks ?? []).map((f: any) => f.engine ?? "");
+  expect(staged.map(([path, value]) => [path, engines(value)])).toEqual([
+    [["classifier"], ["claude", "jev"]],
+    [["classifier"], ["claude"]],
+    [["classifier"], ["jev", "claude", ""]],
+  ]);
+  // Each change keeps the classifier's own engine.
+  expect(staged.every(([, value]) => value.engine === "openai-decisions")).toBe(true);
+});
+
+test("with the last fallback removed, the setting has none, and someone who only reads cannot change them", () => {
+  const classifier = { engine: "openai-decisions", fallbacks: [{ engine: "jev", model: "jev-latest" }] };
+  const staged = show({ ...ROUTER, classifier });
+  fireEvent.click(screen.getByRole("button", { name: "Remove fallback 1" }));
+  expect(staged[0]).toEqual([["classifier"], { engine: "openai-decisions" }]);
+});
+
+test("someone who only reads sees the fallbacks with no controls", () => {
+  show({ ...ROUTER, classifier: { engine: "openai-decisions", fallbacks: [{ engine: "jev", model: "jev-latest" }] } }, true);
+  expect(screen.getByTestId("classifier-fallback-0")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add a fallback" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove fallback 1" })).toBeNull();
+});

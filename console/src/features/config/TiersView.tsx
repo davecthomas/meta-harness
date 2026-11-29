@@ -52,6 +52,19 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
     }
     s.stage(["classifier"], Object.keys(next).length ? next : undefined);
   };
+  // The classifiers tried in order when the one before cannot answer, each an engine and a model.
+  const fallbacks: Record<string, any>[] = Array.isArray(classifier.fallbacks) ? classifier.fallbacks : [];
+  const stageFallbacks = (next: Record<string, any>[]) => stageClassifier({ fallbacks: next.length ? next : undefined });
+  const setFallback = (i: number, fields: Record<string, unknown>) =>
+    stageFallbacks(fallbacks.map((f, j) => {
+      if (j !== i) return f;
+      const next = { ...f };
+      for (const [key, value] of Object.entries(fields)) {
+        if (value === null || value === undefined || value === "") delete next[key];
+        else next[key] = value;
+      }
+      return next;
+    }));
   const exhausted = router.on_exhausted ?? "fail";
   // A new tier goes last, the hardest work's place, named so no two share a name, with nothing to try yet:
   // the save is refused until it has a candidate, and says so on its card.
@@ -90,7 +103,40 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
               <Reasons reasons={s.reasons("classifier")} />
             </Stack>,
             // What the row is for: the setting decides which models run every task, and nothing on the page said so.
-            "Before a task runs, this model reads it and picks the tier that fits, which decides the models that do the work. When it is less sure than the confidence set here, the task goes one tier up. When it cannot be reached, the task runs on the default tier."
+            "Before a task runs, this model reads it and picks the tier that fits, which decides the models that do the work. When it is less sure than the confidence set here, the task goes one tier up. When it cannot be reached, the fallbacks below are tried in order, and when none can, the task runs on the default tier."
+          ],
+          [
+            "Classifier fallbacks",
+            <Stack gap={6} data-testid="classifier-fallbacks">
+              {fallbacks.map((f, i) => (
+                <Group key={i} gap="sm" wrap="wrap" align="flex-start" data-testid={`classifier-fallback-${i}`}>
+                  <Text size="sm" c="dimmed" w={18} mt={6}>{i + 1}.</Text>
+                  <ClassifierFields
+                    engine={typeof f.engine === "string" ? f.engine : ""}
+                    model={typeof f.model === "string" ? f.model : ""}
+                    list={classifiers ?? { engines: null, error: null }}
+                    engineChanged={changed(s, ["classifier", "fallbacks", i, "engine"])}
+                    modelChanged={changed(s, ["classifier", "fallbacks", i, "model"])}
+                    readOnly={s.readOnly}
+                    onEngine={(engine, model) => setFallback(i, { engine, model })}
+                    onModel={(model) => setFallback(i, { model })}
+                  />
+                  {!s.readOnly && (
+                    <Group gap={4} wrap="nowrap" mt={2}>
+                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0} aria-label={`Move fallback ${i + 1} up`} onClick={() => stageFallbacks(move(fallbacks, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === fallbacks.length - 1} aria-label={`Move fallback ${i + 1} down`} onClick={() => stageFallbacks(move(fallbacks, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Remove it"><ActionIcon variant="default" color="red" aria-label={`Remove fallback ${i + 1}`} onClick={() => stageFallbacks(fallbacks.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
+                    </Group>
+                  )}
+                </Group>
+              ))}
+              {!s.readOnly && (
+                <Button variant="default" size="xs" w="fit-content" leftSection={<IconPlus size={14} />} onClick={() => stageFallbacks([...fallbacks, {}])}>
+                  Add a fallback
+                </Button>
+              )}
+            </Stack>,
+            "Tried in order when the one before cannot be reached. Each must be on another provider than the ones before it, since one outage would stop both.",
           ],
           [
             "Default tier",

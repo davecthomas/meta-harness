@@ -127,8 +127,8 @@ def _insert_route(record: RouteRecord, labels: list[str]) -> None:
     with db.connect(autocommit=True) as conn, conn.transaction():
         conn.execute(
             "INSERT INTO run_service.routing_decision (task_id, route_no, route_tier, route_method, route_confidence, "
-            "candidates, route_floor, route_ceiling, classifier_usd, config_id) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (task_id, route_no) DO NOTHING",
+            "candidates, route_floor, route_ceiling, classifier_usd, config_id, classifier) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (task_id, route_no) DO NOTHING",
             (
                 record.task_id,
                 record.route_no,
@@ -140,6 +140,7 @@ def _insert_route(record: RouteRecord, labels: list[str]) -> None:
                 record.ceiling or None,
                 Decimal(route.classifier_usd),
                 route.config_id,
+                route.classifier,
             ),
         )
 
@@ -160,6 +161,8 @@ async def record_route(record: RouteRecord) -> None:
             "floor": record.floor or None,
             "ceiling": record.ceiling or None,
             "classifier_usd": route.classifier_usd,
+            # Which classifier picked the tier, "engine:model". The schema takes fields beyond its own.
+            "classifier": route.classifier,
         },
         task_id=record.task_id,
         # One event per route call, however often Temporal retries this activity.

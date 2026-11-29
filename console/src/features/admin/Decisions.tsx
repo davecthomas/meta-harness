@@ -33,7 +33,10 @@ export function decisionOf(e: MhEvent): Decision {
     case "task_routed": {
       const first = Array.isArray(p.candidates) && p.candidates.length ? candidateName(String(p.candidates[0])) : "";
       const sure = p.method === "classifier" && typeof p.confidence === "number" ? `, ${Math.round(p.confidence * 100)}% sure` : "";
-      const by = p.method === "classifier" ? "The classifier model" : `Muxxy's routing rules (${p.method})`;
+      // The classifier that picked the tier, by name: a fallback answers when the main one cannot. A route from
+      // before Muxxy recorded it says only that the classifier did.
+      const named = typeof p.classifier === "string" ? p.classifier : "";
+      const by = p.method === "classifier" || named ? (named || "The classifier model") : `Muxxy's routing rules (${p.method})`;
       return { kind, by, what: `Sent the task to the ${p.tier} tier${sure}${first ? `. It runs first on ${first}` : ""}` };
     }
     case "pull_request_reviewed": {
