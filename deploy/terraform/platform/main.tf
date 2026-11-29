@@ -220,6 +220,21 @@ resource "google_project_iam_member" "vm" {
   member   = "serviceAccount:${local.vm_sa}"
 }
 
+# Each user's own model provider keys (docs/specs/multi-user.md): the planner writes a user's key as a secret,
+# and the HTTP Gateway reads it when a run of that user's needs it. Both run on the VM. The grant is held to
+# the secrets whose names start with the gateway's prefix, so it reaches no other secret of the deployment.
+resource "google_project_iam_member" "vm_user_keys" {
+  project = var.project
+  role    = "roles/secretmanager.admin"
+  member  = "serviceAccount:${local.vm_sa}"
+
+  condition {
+    title       = "user-model-keys"
+    description = "Only the secrets that hold users' model provider keys"
+    expression  = "resource.name.startsWith(\"projects/${local.project_number}/secrets/aiapi-\")"
+  }
+}
+
 # CI's deploys: workload identity federation from GitHub Actions, for this repository's main branch only.
 resource "google_iam_workload_identity_pool" "github" {
   workload_identity_pool_id = "github"
