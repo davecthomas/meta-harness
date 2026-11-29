@@ -323,6 +323,13 @@ resource "google_secret_manager_secret" "this" {
   }
 }
 
+# TYPESAFE_API_KEY was created by hand on 2026-11-29, with its value, before this stack named it: the stack takes
+# it over here rather than failing to create it. A later pull request removes this block once it has applied.
+import {
+  to = google_secret_manager_secret.this["TYPESAFE_API_KEY"]
+  id = "projects/${var.project}/secrets/TYPESAFE_API_KEY"
+}
+
 # The Google Cloud bill, which the billing account's standard usage cost export writes here daily. Turning the
 # export on is the billing account's setting, made once in the console (Billing, Billing export); Google then
 # creates the table gcp_billing_export_v1_<billing account> in this dataset. The VM's cost service reads it
