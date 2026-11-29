@@ -1,0 +1,157 @@
+"""A service's errors reach the sysadmin, instead of sitting in the logs until someone reads them.
+
+Every service logged its errors and warnings and did nothing more: the Logs page showed pages of them, and
+nobody was told. This sends each one on as a `service_problem` event, which the planner lists in what needs
+the sysadmin (planner/needs.py), with a button that opens the logs at it. The inbox counts it and a browser
+notification says so, as for anything else that needs a person.
+
+What is sent:
+
+- Every ERROR and above. A final failure is logged as an error (AGENTS.md), and each error's message says
+  what to do next, so the message is the remedy.
+- A WARNING that is not a retry. Each retry is logged as a warning by rule, and a retry that works needs
+  nobody: those stay in the logs. A warning that is not a retry says something is set up wrong (a missing
+  billing export, a GitHub App permission), and it goes on saying so every pass until someone acts.
+
+The same problem is sent once an hour at most, with how many times it happened since it was last sent, so a
+problem that repeats every few seconds is one item and not a flood. A problem is the same when the same line
+of code logged it: its logger and its message before the values were filled in.
+
+A service calls `install` once at startup. Nothing here raises: a problem that cannot be reported is dropped,
+since reporting it is not worth a service.
+"""
+
+import hashlib
+import logging
+import re
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+EVENT = "service_problem"
+# How long the same problem is held back after it is sent.
+HOLD_SECONDS = 3600.0
+# How much of a message is sent: enough to read what happened and what to do.
+MESSAGE_CHARS = 600
+# A warning that is one try of several: the retry rule logs these, and a later try usually works.
+RETRY = re.compile(r"trying again in|try \d+ of \d+|; retrying|will retry|is tried again", re.IGNORECASE)
+# Loggers whose records are never sent: the event client's own (it would report its own failure to report), and
+# libraries that log at warning for what is not this deployment's to fix.
+SKIPPED = ("meta_harness.events", "meta_harness.problems", "httpx", "httpcore", "asyncio", "uvicorn.access")
+
+
+def signature(record: logging.LogRecord) -> str:
+    """A problem's name: the same for every record the same line of code logs, whatever its values."""
+    return hashlib.sha256(f"{record.name}\x1f{record.msg}".encode()).hexdigest()[:16]
+
+
+def reportable(record: logging.LogRecord) -> bool:
+    """Whether a record is a problem the sysadmin is told of (the module's rule)."""
+    if record.name.startswith(SKIPPED):
+        return False
+    if record.levelno >= logging.ERROR:
+        return True
+    if record.levelno < logging.WARNING:
+        return False
+    try:
+        text = record.getMessage()
+    except Exception:  # noqa: BLE001 - a record that cannot be formatted is not worth a report
+        return False
+    return not RETRY.search(text)
+
+
+class Reporter(logging.Handler):
+    """Sends each reportable record on as a `service_problem` event, the same one once an hour at most."""
+
+    def __init__(self, service: str, emit: Callable[..., Any], clock: Callable[[], float] = time.monotonic) -> None:
+        super().__init__(level=logging.WARNING)
+        self.service = service
+        self._emit = emit
+        self._clock = clock
+        self._lock = threading.Lock()
+        # For each problem: when it was last sent, and how many times it has happened since.
+        self._seen: dict[str, tuple[float, int]] = {}
+        self._sending = threading.local()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # Sending an event may itself log: never report from inside a report.
+        if getattr(self._sending, "now", False):
+            return
+        try:
+            if not reportable(record):
+                return
+            name = signature(record)
+            now = self._clock()
+            with self._lock:
+                last, waiting = self._seen.get(name, (None, 0))
+                if last is not None and now - last < HOLD_SECONDS:
+                    self._seen[name] = (last, waiting + 1)
+                    return
+                self._seen[name] = (now, 0)
+            self._sending.now = True
+            try:
+                self._emit(
+                    EVENT,
+                    {
+                        "service": self.service,
+                        "level": record.levelname,
+                        "signature": name,
+                        "message": record.getMessage()[:MESSAGE_CHARS],
+                        "count": waiting + 1,
+                    },
+                    actor=self.service,
+                )
+            finally:
+                self._sending.now = False
+        except Exception:  # noqa: BLE001 - reporting a problem never becomes one
+            return
+
+
+def install(service: str, emit: Callable[..., Any]) -> Reporter:
+    """Starts sending this service's problems on. emit: the event client's emit. Installing twice replaces the
+    first, so a service that starts its logging again reports each problem once."""
+    root = logging.getLogger()
+    for handler in [h for h in root.handlers if isinstance(h, Reporter)]:
+        root.removeHandler(handler)
+    reporter = Reporter(service, emit)
+    root.addHandler(reporter)
+    return reporter
+
+
+# How far back a problem still needs the sysadmin: one that has not happened for a day is over.
+RECENT_SECONDS = 24 * 3600
+# How many of the newest problem events are read to work that out.
+READ = 300
+
+
+def recent(events: Any, now: float | None = None) -> list[dict[str, Any]]:
+    """Each problem a service reported in the last day, newest first: its service, level and message, how many
+    times it happened in all, and when it last did. One entry for a problem, however often it was sent."""
+    from datetime import UTC, datetime
+
+    page = events.read(0, READ, before_position=2**62, event_type=EVENT)["events"]
+    cutoff = (now if now is not None else time.time()) - RECENT_SECONDS
+    found: dict[str, dict[str, Any]] = {}
+    for event in sorted(page, key=lambda e: e["position"]):
+        payload = event.get("payload") or {}
+        at = str(event.get("time_utc") or event.get("created_at") or "")
+        try:
+            when = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(UTC).timestamp() if at else 0.0
+        except ValueError:
+            when = 0.0
+        if when and when < cutoff:
+            continue
+        name = str(payload.get("signature") or "")
+        if not name:
+            continue
+        before = found.get(name, {}).get("count", 0)
+        found[name] = {
+            "signature": name,
+            "service": str(payload.get("service") or "a service"),
+            "level": str(payload.get("level") or "ERROR"),
+            "message": str(payload.get("message") or ""),
+            "count": before + int(payload.get("count") or 1),
+            "last_at": at,
+        }
+    return sorted(found.values(), key=lambda p: p["last_at"], reverse=True)

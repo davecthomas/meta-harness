@@ -77,6 +77,11 @@ def _configure_logging() -> None:
     default. The sample's messages name the ids they need, so that is turned off.
     """
     logs.configure(formatter=_TagFormatter("%(message)s"))
+    # The worker's errors reach the sysadmin too (problems.py).
+    from meta_harness import problems
+    from meta_harness.events.client import EventClient
+
+    problems.install("run service", EventClient(source="worker").emit)
     workflow.logger.workflow_info_on_message = False
     activity.logger.activity_info_on_message = False
 
