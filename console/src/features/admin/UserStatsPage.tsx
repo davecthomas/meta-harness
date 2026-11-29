@@ -1,0 +1,86 @@
+import { useEffect, useState } from "react";
+import { Badge, Card, Group, SimpleGrid, Table, Text } from "@mantine/core";
+import { call } from "../../client";
+import { DataTable, Empty, ErrorAlert, PageHeader } from "../../components/ui";
+
+// One user as the sysadmin sees them: who they are and how much they use. Counts only, never their work.
+export interface UserStats {
+  email: string;
+  role: string;
+  status: string;
+  invited_at: string | null;
+  last_sign_in_at: string | null;
+  goals: number;
+  open_goals: number;
+  tasks: number;
+  running_tasks: number;
+  spent_usd: string;
+  key_providers: string[];
+  github_login: string | null;
+}
+
+export interface UserStatsAnswer {
+  users: UserStats[];
+  totals: { users: number; signed_in: number; open_goals: number; running_tasks: number; spent_usd: string };
+}
+
+export const userStats = () => call<UserStatsAnswer>("/v1/sysadmin/users");
+
+const PROVIDERS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google" };
+const when = (at: string | null) => (at ? new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "Never");
+
+function Figure({ label, value }: { label: string; value: string | number }) {
+  return (
+    <Card withBorder padding="md">
+      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>{label}</Text>
+      <Text fz={28} fw={700} lh={1.1} mt={4} style={{ fontVariantNumeric: "tabular-nums" }}>{value}</Text>
+    </Card>
+  );
+}
+
+// The sysadmin console's first page: every user with their sign-in, goals, tasks, spend, keys and GitHub
+// connection. It lists no goal and no task: what a user works on is theirs alone.
+export function UserStatsPage() {
+  const [found, setFound] = useState<UserStatsAnswer | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    userStats().then(setFound, (err) => setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to try again.`));
+  }, []);
+  const users = (found?.users ?? []).filter((u) => u.status !== "deprovisioned");
+  return (
+    <>
+      <PageHeader title="User statistics" />
+      <ErrorAlert error={error} />
+      {found && (
+        <SimpleGrid cols={{ base: 2, sm: 5 }} spacing="md" mb="lg" data-testid="user-totals">
+          <Figure label="Users" value={found.totals.users} />
+          <Figure label="Have signed in" value={found.totals.signed_in} />
+          <Figure label="Open goals" value={found.totals.open_goals} />
+          <Figure label="Running tasks" value={found.totals.running_tasks} />
+          <Figure label="Spent" value={`$${found.totals.spent_usd}`} />
+        </SimpleGrid>
+      )}
+      {found && users.length === 0 && <Empty>No user yet. Invite one on the Users page.</Empty>}
+      {users.length > 0 && (
+        <DataTable head={["User", "Last sign-in", "Goals", "Tasks", "Spent", "Model keys", "GitHub"]} minWidth={860}>
+          {users.map((u) => (
+            <Table.Tr key={u.email} data-testid={`stats-${u.email}`}>
+              <Table.Td>
+                <Group gap={6} wrap="nowrap">
+                  <Text size="sm">{u.email}</Text>
+                  {u.role === "admin" && <Badge size="xs" variant="light" tt="none">Sysadmin</Badge>}
+                </Group>
+              </Table.Td>
+              <Table.Td>{when(u.last_sign_in_at)}</Table.Td>
+              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{u.goals}{u.open_goals > 0 ? ` (${u.open_goals} open)` : ""}</Table.Td>
+              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{u.tasks}{u.running_tasks > 0 ? ` (${u.running_tasks} running)` : ""}</Table.Td>
+              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>${u.spent_usd}</Table.Td>
+              <Table.Td>{u.key_providers.length ? u.key_providers.map((p) => PROVIDERS[p] ?? p).join(", ") : "None"}</Table.Td>
+              <Table.Td>{u.github_login ?? "Not connected"}</Table.Td>
+            </Table.Tr>
+          ))}
+        </DataTable>
+      )}
+    </>
+  );
+}

@@ -7,14 +7,15 @@ import { IconChevronRight, IconShieldCog } from "@tabler/icons-react";
 // they take one row of it whether open or not. The entry is highlighted while an admin page is showing.
 export function AdminMenu(props: { items: { label: string; to: string; icon: ComponentType<{ size?: number; stroke?: number }> }[] }) {
   const path = useLocation().pathname;
-  const showing = (to: string) => path === to || path.startsWith(to + "/");
+  // The first page is /sysadmin itself, which every other page's address starts with: it shows only on its own.
+  const showing = (to: string) => path === to || (to !== "/sysadmin" && path.startsWith(to + "/"));
   if (!props.items.length) return null;
   return (
     <Menu position="right-end" offset={12} width={220} withinPortal>
       <Menu.Target>
         <NavLink
           component="button"
-          label="Admin"
+          label="Sysadmin"
           leftSection={<IconShieldCog size={18} stroke={1.6} />}
           rightSection={<IconChevronRight size={14} />}
           active={props.items.some((item) => showing(item.to))}
@@ -23,7 +24,7 @@ export function AdminMenu(props: { items: { label: string; to: string; icon: Com
         />
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Label>Admin</Menu.Label>
+        <Menu.Label>Sysadmin</Menu.Label>
         {props.items.map((item) => (
           <Menu.Item
             key={item.to}

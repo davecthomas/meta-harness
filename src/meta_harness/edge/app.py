@@ -92,6 +92,8 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/costs", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # The console's users, for admins: every /v1/admin path is an admin's.
     ("/v1/admin/users", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
+    # The sysadmin console: user statistics, for the person who runs the deployment.
+    ("/v1/sysadmin", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # The email domains an admin may invite a user from.
     ("/v1/admin/invite-domains", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/tasks", "MH_TASKS_URL", "http://127.0.0.1:8302"),
@@ -133,13 +135,19 @@ def admins_from_env() -> set[str]:
     return {a.strip().lower() for a in os.environ.get("MH_CONSOLE_ADMINS", "").split(",") if a.strip()}
 
 
+def sysadmins_from_env() -> set[str]:
+    """MH_SYSADMINS: the only accounts that may be an admin, whatever role a user's record holds. The
+    deployment sets it, so nobody becomes a sysadmin from inside the console. Empty: the users' roles decide."""
+    return {a.strip().lower() for a in os.environ.get("MH_SYSADMINS", "").split(",") if a.strip()}
+
+
 # Writes only an admin may make, by path prefix. Every /v1/admin path is an admin's, whatever the method.
 ADMIN_WRITES = ("/v1/config", "/v1/kill-switch")
 
 
 def admin_only(method: str, path: str) -> bool:
     """Whether a request needs the admin role."""
-    if path == "/v1/admin" or path.startswith("/v1/admin/"):
+    if path in ("/v1/admin", "/v1/sysadmin") or path.startswith(("/v1/admin/", "/v1/sysadmin/")):
         return True
     return method in WRITE_METHODS and any(path == p or path.startswith(p + "/") for p in ADMIN_WRITES)
 
@@ -264,6 +272,7 @@ def create_app(
     admins: set[str] | None = None,
     logs_transport: httpx.AsyncBaseTransport | None = None,
     directory: Directory | None = None,
+    sysadmins: set[str] | None = None,
 ) -> FastAPI:
     app_dir = dist or REPO_ROOT / "console" / "dist"
     allowed = operators if operators is not None else operators_from_env()
@@ -309,7 +318,14 @@ def create_app(
         allowed,
         admin_list,
     )
-    is_admin = users.is_admin
+    only = sysadmins if sysadmins is not None else sysadmins_from_env()
+
+    def is_admin(who: str) -> bool:
+        """Whether this user is the deployment's sysadmin: an admin by their record, and one of MH_SYSADMINS
+        when the deployment names any. The admin pages, configuration, the kill switch and the sysadmin console
+        are theirs alone."""
+        return users.is_admin(who) and (not only or who in only)
+
     app = FastAPI(title="meta-harness edge", docs_url=None, redoc_url=None)
 
     def signed_in(request: Request) -> tuple[str, JSONResponse | None]:
@@ -422,7 +438,7 @@ def create_app(
         who, denied = signed_in(request)
         if denied:
             return denied
-        roles = ["operator", "admin"] if is_admin(who) else ["operator"]
+        roles = ["operator", "admin", "sysadmin"] if is_admin(who) else ["operator"]
         return private(JSONResponse({"identity": who, "roles": roles}))
 
     @app.get("/v1/version")

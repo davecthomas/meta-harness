@@ -176,8 +176,45 @@ It holds:
 - **Settings no other user may change:** models, harness profiles, routing tiers, task policy, the kill
   switch, logs and deploys.
 
-Today's Admin menu and Configuration page move there. The `MH_SYSADMINS` setting replaces the `admin`
-role. A user who is not a sysadmin changes only their own goals, keys, trackers and GitHub connection.
+Today's Admin menu and Configuration page move there. A sysadmin is a user with the `admin` role who is
+also one of `MH_SYSADMINS`, which the deployment sets to its admins. Nobody becomes a sysadmin from inside
+the console.
+
+## Sysadmin settings and user settings
+
+A setting is the sysadmin's when it decides who gets in, uses the deployment's own money or capacity, or
+changes what every user's work does. A setting is a user's when it affects only that user's own work, which
+their own keys pay for.
+
+The sysadmin's, at `/sysadmin`:
+
+- Users, invitations and the allowed domains.
+- User statistics.
+- The kill switch.
+- Deploys, logs and the audit record.
+- Google Cloud costs and the AI costs of all users.
+- Harness profiles and skills: what any agent may run.
+- How many tasks run at once.
+- The most one goal and one task may spend.
+- Reviewer models, review rounds and retry counts.
+- The models the planner itself uses.
+
+A user's, in Settings:
+
+- Their GitHub connection and their model keys.
+- Their trackers, with their own credentials, stored as their model keys are.
+- What New goal starts from, appearance and notifications.
+- How the planner writes to them: its tone and detail.
+- Their own costs and Performance.
+
+The sysadmin sets a default and each user may override it for themselves, for:
+
+- Which model runs each kind of task.
+- The budget for a task of each size, and the planning spend limits. A user's value never passes the
+  sysadmin's ceiling.
+- A repo's own settings: which checks to run and which check says a change is deployed.
+
+A user who is not a sysadmin changes only what is theirs.
 
 Each user sets up their own trackers, as they set up their own GitHub connection.
 
@@ -214,7 +251,8 @@ whether the group's maximum is too low.
    Performance and the reviewers table) and the event service's (reads and the live stream).
 4. Model keys: Settings, Secret Manager, the model list, grants that name a profile. Built. An admin with
    no key of their own uses the deployment's keys, so the deployment keeps running as users add theirs.
-5. The sysadmin console.
+5. The sysadmin console. Built: user statistics at /sysadmin, with the pages only a sysadmin may open.
+   Each user's overrides of the sysadmin's defaults, and their own trackers, come next.
 6. Fair share in the scheduler.
 7. The worker group, Cloud SQL and Temporal.
 

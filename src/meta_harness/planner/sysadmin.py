@@ -1,0 +1,98 @@
+"""What the sysadmin sees of every user: who they are and how much they use, and none of their work's content.
+
+    GET /v1/sysadmin/users    each user with their sign-in, goals, tasks, spend, keys and GitHub connection
+
+The sysadmin console is for the person who runs the deployment (docs/specs/multi-user.md). The edge lets only
+a sysadmin reach these paths, and this service holds the same rule. A user's goals and tasks are counted here
+and never listed: their statements, plans and events stay the user's own.
+"""
+
+from collections.abc import Callable
+from typing import Any
+
+from fastapi import Depends, FastAPI
+from psycopg.rows import dict_row
+
+from meta_harness import auth
+
+STATS = """
+SELECT u.email,
+       u.role,
+       u.status,
+       u.invited_at,
+       u.last_sign_in_at,
+       COALESCE(g.goals, 0) AS goals,
+       COALESCE(g.open_goals, 0) AS open_goals,
+       COALESCE(t.tasks, 0) AS tasks,
+       COALESCE(t.running, 0) AS running_tasks,
+       COALESCE(c.usd, 0) AS spent_usd,
+       COALESCE(k.providers, '{}') AS key_providers,
+       gh.login AS github_login
+FROM planner.console_user u
+LEFT JOIN (
+    SELECT lower(COALESCE(owner, created_by)) AS email,
+           count(*) AS goals,
+           count(*) FILTER (WHERE status IN ('planning', 'active', 'paused', 'budget_exhausted')) AS open_goals
+    FROM planner.goal GROUP BY 1
+) g ON g.email = u.email
+LEFT JOIN (
+    SELECT lower(COALESCE(goal.owner, goal.created_by)) AS email,
+           count(*) AS tasks,
+           count(*) FILTER (WHERE task.status = 'running') AS running
+    FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id GROUP BY 1
+) t ON t.email = u.email
+LEFT JOIN (
+    SELECT lower(operator) AS email, sum(usd) AS usd FROM costs.daily_cost WHERE operator <> '' GROUP BY 1
+) c ON c.email = u.email
+LEFT JOIN (
+    SELECT email, array_agg(provider ORDER BY provider) AS providers FROM planner.user_key GROUP BY 1
+) k ON k.email = u.email
+LEFT JOIN planner.github_connection gh ON lower(gh.identity) = u.email
+ORDER BY u.status = 'deprovisioned', COALESCE(c.usd, 0) DESC, u.email
+"""
+
+
+def users(conn: Any) -> list[dict[str, Any]]:
+    """Each console user with what they have used, most spend first, deprovisioned users last."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(STATS)
+        rows = cur.fetchall()
+    return [
+        {
+            "email": row["email"],
+            "role": row["role"],
+            "status": row["status"],
+            "invited_at": row["invited_at"].isoformat() if row["invited_at"] else None,
+            "last_sign_in_at": row["last_sign_in_at"].isoformat() if row["last_sign_in_at"] else None,
+            "goals": int(row["goals"]),
+            "open_goals": int(row["open_goals"]),
+            "tasks": int(row["tasks"]),
+            "running_tasks": int(row["running_tasks"]),
+            "spent_usd": f"{row['spent_usd']:.2f}",
+            "key_providers": list(row["key_providers"] or []),
+            "github_login": row["github_login"],
+        }
+        for row in rows
+    ]
+
+
+def register(app: FastAPI, operator: Callable[..., str]) -> None:
+    """Adds the sysadmin routes. The edge lets only a sysadmin reach them; admin_only holds the rule here too."""
+
+    @app.get("/v1/sysadmin/users", dependencies=[Depends(auth.admin_only)])
+    def user_statistics(who: str = Depends(operator)) -> dict:
+        """Each user with their last sign-in, how many goals and tasks they have, what their work has spent,
+        which providers they have a key for and their GitHub login. Counts only: nothing of a user's work."""
+        with app.state.pool.connection() as conn:
+            found = users(conn)
+        active = [u for u in found if u["status"] != "deprovisioned"]
+        return {
+            "users": found,
+            "totals": {
+                "users": len(active),
+                "signed_in": sum(1 for u in active if u["last_sign_in_at"]),
+                "open_goals": sum(u["open_goals"] for u in found),
+                "running_tasks": sum(u["running_tasks"] for u in found),
+                "spent_usd": f"{sum(float(u['spent_usd']) for u in found):.2f}",
+            },
+        }

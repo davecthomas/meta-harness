@@ -44,7 +44,7 @@ export function BoardChart({ board }: { board: Board }) {
   return (
     <Card withBorder padding="lg" mb="lg" data-testid="board-chart">
       <Group justify="space-between" align="baseline" wrap="wrap" gap="xs" mb="sm">
-        <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Dollar-hours per successful task, against measured harness and model pairs</Text>
+        <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Harness Efficiency Leaderboard · dollar-hours per successful task</Text>
       </Group>
       <Stack gap={4} role="list" aria-label="Dollar-hours per successful task, cheapest first">
         {board.rows.map((row) => (
@@ -101,7 +101,7 @@ export function RankCard({ board }: { board: Board }) {
         {" · "}
         <Anchor component="button" type="button" size="xs" onClick={() => setOpen(true)}>Show the leaderboard</Anchor>
       </Text>
-      <Modal opened={open} onClose={() => setOpen(false)} title="Dollar-hours per successful task" size="lg">
+      <Modal opened={open} onClose={() => setOpen(false)} title="Harness Efficiency Leaderboard" size="lg">
         <Stack gap="sm">
           <Table striped withTableBorder data-testid="board-table">
             <Table.Thead>

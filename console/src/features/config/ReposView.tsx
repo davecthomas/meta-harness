@@ -83,7 +83,7 @@ export function ReposView({ staging: s }: { staging: Staging }) {
       {unlisted && (
         <Text size="sm" c="orange">
           The GitHub App's repositories could not be listed, so none can be added now: {unlisted}. Reload to try again; if it
-          keeps failing, <Anchor component={Link} to="/admin/logs?q=GitHub%20App&minutes=60" size="sm">Admin, Logs</Anchor> has
+          keeps failing, <Anchor component={Link} to="/sysadmin/logs?q=GitHub%20App&minutes=60" size="sm">Sysadmin, Logs</Anchor> has
           the warning that says why.
         </Text>
       )}

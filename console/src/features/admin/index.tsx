@@ -1,30 +1,44 @@
-import { Navigate } from "react-router-dom";
-import { IconCloud, IconFileText, IconHistory, IconRocket, IconScale, IconUsers } from "@tabler/icons-react";
+import { Navigate, useLocation, useParams } from "react-router-dom";
+import { IconChartBar, IconCloud, IconFileText, IconHistory, IconRocket, IconScale, IconUsers } from "@tabler/icons-react";
 import { UsersPage } from "./UsersPage";
 import { AuditPage, CloudPage, DeploysPage } from "./AdminPages";
 import { LogsPage } from "./LogsPage";
 import { ReviewersPage } from "./ReviewersPage";
+import { UserStatsPage } from "./UserStatsPage";
 import type { Feature } from "../types";
+
+// The sysadmin console, at /sysadmin: user statistics, and every page only the person who runs the deployment
+// may open. What is a user's own (their keys, GitHub connection, trackers and defaults) is in Settings.
+// These pages were once under /admin, and a link to one of those still arrives.
+function FromAdmin() {
+  const { page } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={`/sysadmin/${page ?? ""}${search}`} replace />;
+}
 
 export const feature: Feature = {
   routes: [
-    { path: "/admin/users", element: <UsersPage /> },
+    { path: "/sysadmin", element: <UserStatsPage /> },
+    { path: "/sysadmin/users", element: <UsersPage /> },
     // Each thing has one place. Repositories are under Configuration, and the kill switch is in the header of
     // every page: the addresses these once had lead there.
     { path: "/admin/repos", element: <Navigate to="/config?kind=repos" replace /> },
     { path: "/admin/kill-switch", element: <Navigate to="/" replace /> },
-    { path: "/admin/deploys", element: <DeploysPage /> },
-    { path: "/admin/logs", element: <LogsPage /> },
-    { path: "/admin/audit", element: <AuditPage /> },
-    { path: "/admin/cloud", element: <CloudPage /> },
-    { path: "/admin/reviewers", element: <ReviewersPage /> },
+    { path: "/sysadmin/deploys", element: <DeploysPage /> },
+    { path: "/sysadmin/logs", element: <LogsPage /> },
+    { path: "/sysadmin/audit", element: <AuditPage /> },
+    { path: "/sysadmin/cloud", element: <CloudPage /> },
+    { path: "/sysadmin/reviewers", element: <ReviewersPage /> },
+    { path: "/admin", element: <Navigate to="/sysadmin" replace /> },
+    { path: "/admin/:page", element: <FromAdmin /> },
   ],
   nav: [
-    { section: "Admin", label: "Users", to: "/admin/users", icon: IconUsers, admin: true },
-    { section: "Admin", label: "Deploys", to: "/admin/deploys", icon: IconRocket, admin: true },
-    { section: "Admin", label: "Logs", to: "/admin/logs", icon: IconFileText, admin: true },
-    { section: "Admin", label: "Audit", to: "/admin/audit", icon: IconHistory, admin: true },
-    { section: "Admin", label: "Reviewers", to: "/admin/reviewers", icon: IconScale, admin: true },
-    { section: "Admin", label: "Google Cloud", to: "/admin/cloud", icon: IconCloud, admin: true },
+    { section: "Admin", label: "User statistics", to: "/sysadmin", icon: IconChartBar, admin: true },
+    { section: "Admin", label: "Users", to: "/sysadmin/users", icon: IconUsers, admin: true },
+    { section: "Admin", label: "Deploys", to: "/sysadmin/deploys", icon: IconRocket, admin: true },
+    { section: "Admin", label: "Logs", to: "/sysadmin/logs", icon: IconFileText, admin: true },
+    { section: "Admin", label: "Audit", to: "/sysadmin/audit", icon: IconHistory, admin: true },
+    { section: "Admin", label: "Reviewers", to: "/sysadmin/reviewers", icon: IconScale, admin: true },
+    { section: "Admin", label: "Google Cloud", to: "/sysadmin/cloud", icon: IconCloud, admin: true },
   ],
 };

@@ -57,7 +57,7 @@ export function TaskFailure({ task, status, events, onChanged }: { task: Task; s
           </List>
         )}
         {admin ? (
-          <Anchor component={Link} to={`/admin/logs?q=${encodeURIComponent(task.id)}&minutes=1440`} size="sm">
+          <Anchor component={Link} to={`/sysadmin/logs?q=${encodeURIComponent(task.id)}&minutes=1440`} size="sm">
             Warnings and errors logged for this task
           </Anchor>
         ) : (
