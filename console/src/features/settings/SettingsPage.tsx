@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Paper, Text, Title, useMantineColorScheme } from "@mantine/core";
 import { api, type SettingDefaults, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
-import { AutonomyPicker, autonomyOf } from "../goals/autonomy";
+import { AutonomyPicker, autonomyOf, mergesItself } from "../goals/autonomy";
 import { ErrorAlert, Facts, PageHeader } from "../../components/ui";
 
 const APPEARANCES = [
@@ -136,7 +136,7 @@ export function SettingsPage() {
                 size="xs"
                 label="How much a new goal does without asking"
                 value={autonomyOf(planner)}
-                onChange={(v) => void savePlanner({ autonomy: v, auto_merge: v === "full" })}
+                onChange={(v) => void savePlanner({ autonomy: v, auto_merge: mergesItself(v) })}
               />,
             ],
           ]}

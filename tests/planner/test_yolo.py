@@ -1,0 +1,153 @@
+"""YOLO: a goal that takes its plan's recommended step itself, and where it stops (planner/yolo.py)."""
+
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from meta_harness.config import kinds
+from meta_harness.config import store as config_store
+from meta_harness.planner import plan_review, store, yolo
+from meta_harness.planner.service import create_app
+
+from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
+
+db_test = pytest.mark.db
+
+
+def _goal(**fields) -> dict:
+    return {
+        "id": f"g-{uuid.uuid4().hex[:10]}",
+        "autonomy": "yolo",
+        "status": "planning",
+        "owner": "ana@example.com",
+        **fields,
+    }
+
+
+def _decision(*actions: str) -> dict:
+    return {"state": "ready", "says": "3 tasks.", "buttons": [{"action": a, "label": a} for a in actions]}
+
+
+class Pressed:
+    def __init__(self, fail: bool = False) -> None:
+        self.calls: list[tuple[str, str, str]] = []
+        self.fail = fail
+
+    async def __call__(self, goal_id: str, action: str, who: str) -> None:
+        self.calls.append((goal_id, action, who))
+        if self.fail:
+            raise RuntimeError("the tracker refused")
+
+
+@db_test
+async def test_a_yolo_goal_takes_its_plans_first_button_once_as_its_owner_and_records_it():
+    goal, press, events = _goal(), Pressed(), Events()
+    plan = {"version": 3}
+
+    assert await yolo.step(goal, plan, _decision("approve_plan", "replan"), press, events) == "approve_plan"
+    assert press.calls == [(goal["id"], "approve_plan", "ana@example.com")], "the recommended button, as the owner"
+    assert ("plan_step_taken", {"goal_id": goal["id"], "action": "approve_plan", "version": 3}) in events.events
+    # The loop passes again before the goal has moved: the step is not taken twice for this version.
+    assert await yolo.step(goal, plan, _decision("approve_plan"), press, events) == ""
+    assert len(press.calls) == 1
+
+
+@db_test
+async def test_only_a_yolo_goal_in_planning_with_a_decision_to_take_is_acted_on():
+    press, events = Pressed(), Events()
+    for goal, decision in [
+        (_goal(autonomy="full"), _decision("approve_plan")),
+        (_goal(status="active"), _decision("approve_plan")),
+        # The plan is being written or reviewed: no button, so nothing to take.
+        (_goal(), {"state": "improving", "says": "…", "buttons": []}),
+    ]:
+        assert await yolo.step(goal, {"version": 1}, decision, press, events) == ""
+    assert press.calls == []
+
+
+@db_test
+async def test_it_stops_at_a_budget_and_says_so():
+    goal, press = _goal(), Pressed()
+    decision = _decision("raise_budget", "replan")
+
+    assert await yolo.step(goal, {"version": 1}, decision, press, Events()) == ""
+    assert press.calls == [], "a spend limit is a hard cap: raising one is the owner's"
+    assert yolo.stopped(goal, decision) == "YOLO stopped at the budget: a spend limit is yours to raise."
+
+
+@db_test
+async def test_serious_problems_are_sent_back_twice_and_then_the_plan_waits_never_approved_with_one_open():
+    goal, press, events = _goal(), Pressed(), Events()
+    # What the Plan page offers with serious problems open: fix first, "Approve with n open" second.
+    decision = _decision("fix_findings", "approve_plan")
+
+    assert await yolo.step(goal, {"version": 1}, decision, press, events) == "fix_findings"
+    assert await yolo.step(goal, {"version": 2}, decision, press, events) == "fix_findings"
+    assert await yolo.step(goal, {"version": 3}, decision, press, events) == ""
+    assert [action for _, action, _ in press.calls] == ["fix_findings", "fix_findings"]
+    assert "serious problems are still open" in yolo.stopped(goal, decision)
+
+
+@db_test
+async def test_a_step_that_fails_is_logged_with_what_to_do_and_leaves_the_plan_to_its_owner(caplog):
+    goal, press, events = _goal(), Pressed(fail=True), Events()
+
+    assert await yolo.step(goal, {"version": 1}, _decision("approve_plan"), press, events) == ""
+    assert not [e for e in events.events if e[0] == "plan_step_taken"]
+    assert "can press the same button on the Plan page" in caplog.text
+
+
+def test_the_sysadmin_offers_every_level_but_yolo_until_the_task_policy_names_them():
+    assert kinds.autonomy_modes({}) == ["ask", "standard", "full"]
+    assert kinds.autonomy_modes({"autonomy_modes": ["yolo", "ask"]}) == ["ask", "yolo"], "least to most"
+    assert kinds.autonomy_modes({"autonomy_modes": ["warp"]}) == ["ask", "standard", "full"]
+    policy = {"max_parallel": 1, "review": {"reviewers": ["a"], "max_rounds": 1}}
+    assert not [r for r in kinds.check_task_policy({**policy, "autonomy_modes": ["full", "yolo"]}) if "autonomy" in r]
+    for bad in ([], ["warp"], "yolo"):
+        assert any(
+            "autonomy_modes must be a list" in r for r in kinds.check_task_policy({**policy, "autonomy_modes": bad})
+        )
+
+
+def test_a_yolo_goals_plan_is_reviewed_unless_its_creator_says_otherwise():
+    assert plan_review.default_for("yolo") and plan_review.default_for("ask")
+    assert not plan_review.default_for("full") and not plan_review.default_for(None)
+
+
+@db_test
+def test_a_goal_takes_yolo_only_where_the_sysadmin_offers_it_and_then_merges_its_own_pull_requests(monkeypatch):
+    app = create_app(
+        Events(), FakeTracker(), FakeTasks(), operator_keys={"op-key": "dave@example.com"}, service_keys={},
+        sweep_seconds=0, titler=_no_title,
+    )  # fmt: skip
+    current = config_store.current_document
+    offered: list[str] = ["ask", "standard", "full"]
+    monkeypatch.setattr(
+        config_store,
+        "current_document",
+        lambda kind: {**current(kind), "autonomy_modes": offered} if kind == "task_policy" else current(kind),
+    )
+    with TestClient(app) as client:
+        body = {"statement": "Fix bugs", "repos": [REPO], "label": _label(), "start": False, "autonomy": "yolo"}
+        refused = client.post("/v1/goals", json=body, headers=OPERATOR)
+        assert refused.status_code == 422
+        assert "yolo is not a level this deployment offers" in refused.json()["detail"]
+        assert "Configuration, Task policy" in refused.json()["detail"], "what to do next"
+        assert client.get("/v1/me/defaults", headers=OPERATOR).json()["autonomy_modes"] == ["ask", "standard", "full"]
+
+        offered.append("yolo")
+        made = client.post("/v1/goals", json={**body, "label": _label()}, headers=OPERATOR)
+        assert made.status_code == 201, made.text
+        goal = made.json()
+        assert (goal["autonomy"], goal["auto_merge"]) == ("yolo", True)
+        assert (
+            "yolo" in store.AUTONOMY
+            and client.get("/v1/me/defaults", headers=OPERATOR).json()["autonomy_modes"][-1] == "yolo"
+        )
+
+        # A goal already at yolo cannot be moved back up to it once the sysadmin stops offering it.
+        down = client.patch(f"/v1/goals/{goal['id']}", json={"autonomy": "standard"}, headers=OPERATOR)
+        assert down.status_code == 200 and down.json()["auto_merge"] is False
+        offered.remove("yolo")
+        assert client.patch(f"/v1/goals/{goal['id']}", json={"autonomy": "yolo"}, headers=OPERATOR).status_code == 422

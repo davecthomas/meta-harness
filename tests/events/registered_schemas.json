@@ -2370,5 +2370,25 @@
       "tracker"
     ],
     "type": "object"
+  },
+  "plan_step_taken v1": {
+    "additionalProperties": true,
+    "properties": {
+      "action": {
+        "type": "string"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "version": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "goal_id",
+      "action",
+      "version"
+    ],
+    "type": "object"
   }
 }

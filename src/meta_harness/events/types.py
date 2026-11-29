@@ -863,6 +863,16 @@ REGISTRY: list[EventType] = [
         ),
     ),
     EventType("plan_fix_dismissed", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"])),
+    # The planner took a step on a yolo goal's plan with nobody asked (planner/yolo.py): which button of the
+    # plan's decision, on which version
+    EventType(
+        "plan_step_taken",
+        1,
+        _object(
+            {"goal_id": {"type": "string"}, "action": {"type": "string"}, "version": {"type": "integer"}},
+            ["goal_id", "action", "version"],
+        ),
+    ),
     # One of a repo's standing checks was run on a commit of its base branch, in the sandbox a task runs in
     # (run_service/base_checks.py). It runs once for a commit. output is the end of what it printed. goal_id
     # is the goal whose task ran it, when it has one.

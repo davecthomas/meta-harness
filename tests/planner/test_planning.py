@@ -1189,3 +1189,27 @@ def test_the_planner_is_told_a_change_and_its_tests_are_one_task(world):
     goal = _feature(client)
     [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
     assert "A change and the tests that prove it are one task" in task["description"]
+
+
+def test_a_yolo_goals_plan_is_approved_by_the_planner_as_its_owner_with_nobody_asked(world):
+    from meta_harness import db
+    from meta_harness.planner import store, yolo
+
+    client, events, tracker, tasks = world
+    goal = _feature(client)
+    _planned(client, events, tasks, goal, [draft("api", ("store",)), draft("store")])
+    with db.connect(autocommit=True) as conn:
+        store.update(conn, goal["id"], autonomy="yolo")
+        fresh = store.get(conn, goal["id"])
+    app = client.app
+    seen = app.state.plan_shown(fresh)
+    assert seen["decision"]["buttons"][0]["action"] == "approve_plan"
+    assert seen["decision"]["says"].endswith("YOLO takes the first step here itself, in a moment.")
+
+    taken = client.portal.call(yolo.step, fresh, seen["plan"], seen["decision"], app.state.press_plan, events)
+
+    assert taken == "approve_plan"
+    assert [i.title for i in tracker.created] == ["Build store", "Build api"]
+    after = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert after["status"] == "active" and after["auto_merge"] is True
+    assert "plan_step_taken" in events.types() and "plan_approved" in events.types()

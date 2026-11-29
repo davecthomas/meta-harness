@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { InviteDialog, inviteText } from "./InviteEmail";
 import { Badge, Button, Group, NativeSelect, Paper, Stack, Table, Text, TextInput } from "@mantine/core";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
@@ -10,11 +11,6 @@ import { errorText } from "../../components/ReadFailed";
 
 const ROLES = [{ value: "user", label: "Regular user" }, { value: "admin", label: "Admin" }];
 const STATUS_COLOR: Record<string, string> = { active: "teal", invited: "blue", deprovisioned: "gray" };
-
-// What to send someone who was invited: this deployment sends no email itself.
-export function inviteText(email: string, by: string, origin: string): string {
-  return `${by} invited you to the Muxxy console. Sign in at ${origin} with your Google account, ${email}.`;
-}
 
 export function UsersPage() {
   const [users, setUsers] = useState<ConsoleUser[] | null>(null);
@@ -56,6 +52,7 @@ export function UsersPage() {
     }
   }
 
+  const [inviting, setInviting] = useState<ConsoleUser | null>(null);
   const admins = (users ?? []).filter((u) => u.role === "admin" && u.status !== "deprovisioned").length;
   const invite = () =>
     act(async () => {
@@ -80,6 +77,7 @@ export function UsersPage() {
     <>
       <PageHeader title="Users" description="An admin changes configuration, uses the kill switch and opens the admin pages." />
       <ErrorAlert error={error} />
+      {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} onClose={() => setInviting(null)} />}
       <Paper p="md" mb="lg" withBorder maw={720}>
         <form
           onSubmit={(e) => {
@@ -92,7 +90,7 @@ export function UsersPage() {
             <NativeSelect label="Role" data={ROLES} value={role} onChange={(e) => setRole(e.currentTarget.value)} />
             <Button type="submit" loading={busy} disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())} leftSection={<IconUserPlus size={16} />}>Invite</Button>
           </Group>
-          <Text size="sm" c="dimmed" mt="xs">The console sends no email: after inviting, use Copy invite on their row and send it to them yourself.</Text>
+          <Text size="sm" c="dimmed" mt="xs">The console sends no email. After inviting, press Email invite on their row: it shows the email, copies it and opens a draft to them in your mail program.</Text>
         </form>
         <form
           onSubmit={(e) => {
@@ -141,7 +139,10 @@ export function UsersPage() {
                 <Table.Td>
                   <Group gap="xs" justify="flex-end" wrap="nowrap">
                     {u.status === "invited" && (
-                      <Button size="compact-xs" variant="light" onClick={() => copy(u)}>{copied === u.email ? "Copied" : "Copy invite"}</Button>
+                      <>
+                        <Button size="compact-xs" onClick={() => setInviting(u)}>Email invite</Button>
+                        <Button size="compact-xs" variant="light" onClick={() => copy(u)}>{copied === u.email ? "Copied" : "Copy invite"}</Button>
+                      </>
                     )}
                     {gone ? (
                       <Button size="compact-xs" variant="light" loading={busy} onClick={() => void act(() => api.inviteUser(u.email, u.role))}>Invite again</Button>

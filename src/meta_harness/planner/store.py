@@ -42,7 +42,9 @@ GOAL_COLUMNS = (
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
 # full: the same, and a clean pull request merges by itself (auto_merge).
-AUTONOMY = ("ask", "standard", "full")
+AUTONOMY = ("ask", "standard", "full", "yolo")
+# The levels at which a pull request that passed its checks and review is merged with nobody asked.
+MERGES_ITSELF = ("full", "yolo")
 # picked: an operator picked the issue for the goal by ref; false for one its label's sweep took in.
 LINK_COLUMNS = (
     "ref, goal_id, repo, task_id, state, depends_on, refused_reason, picked, first_seen_at, last_seen_at, title, "
@@ -258,9 +260,13 @@ def update(
         # the other, so an older caller that only knows auto_merge still moves the goal between the levels.
         row["autonomy"] = autonomy_of(row)
         if "autonomy" in fields:
-            fields["auto_merge"] = fields["autonomy"] == "full"
+            fields["auto_merge"] = fields["autonomy"] in MERGES_ITSELF
         elif "auto_merge" in fields:
-            fields["autonomy"] = "full" if fields["auto_merge"] else ("ask" if row["autonomy"] == "ask" else "standard")
+            # Turning merging on keeps a yolo goal yolo; turning it off keeps a goal that asks asking.
+            merging = "yolo" if row["autonomy"] == "yolo" else "full"
+            fields["autonomy"] = (
+                merging if fields["auto_merge"] else ("ask" if row["autonomy"] == "ask" else "standard")
+            )
         if "status" in fields and fields["status"] != row["status"]:
             if fields["status"] not in GOAL_MOVES.get(row["status"], set()):
                 raise GoalError(f"a {row['status']} goal cannot become {fields['status']}")

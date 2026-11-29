@@ -5,6 +5,7 @@ model is a fake writer, or a mock HTTP Gateway: no model is called.
 """
 
 import asyncio
+import time
 import json
 
 import httpx
@@ -553,5 +554,11 @@ def test_a_page_is_told_when_the_goal_moved_since_its_update_and_the_new_one_is_
             break
         client.get("/v1/goals", headers=OPERATOR)
     assert len(writer.calls) == 2
-    after = client.get(at, headers=OPERATOR).json()
+    # The writer has answered; the update is saved a moment after, by the same background write. Reading the
+    # page between the two found the old words still held back, and failed this test one run in many.
+    for _ in range(50):
+        after = client.get(at, headers=OPERATOR).json()
+        if after["stale"] is False:
+            break
+        time.sleep(0.05)
     assert after["stale"] is False and after["updates"][0]["number"] == 2

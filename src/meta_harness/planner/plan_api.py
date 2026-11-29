@@ -28,6 +28,7 @@ from meta_harness.planner import (
     plan_view,
     planning,
     plans,
+    yolo,
     specs,
     store,
     suggestions,
@@ -116,6 +117,17 @@ def _review_usd() -> str | None:
         return None
 
 
+def _for_yolo(goal: dict, decision: dict) -> dict:
+    """The decision as a yolo goal's page shows it: it opens with why the plan waits for its owner, when it
+    does, and says the planner takes the step itself when it will."""
+    if goal.get("autonomy") != yolo.YOLO or goal.get("status") != "planning" or not decision.get("buttons"):
+        return decision
+    why = yolo.stopped(goal, decision)
+    if why:
+        return {**decision, "says": f"{why} {decision['says']}"}
+    return {**decision, "says": f"{decision['says']} YOLO takes the first step here itself, in a moment."}
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -179,15 +191,18 @@ def register(
             "planning_usd": _planning_usd(),
             # The plan's state and the one thing it asks now, with its buttons (actions.plan_decision): the Plan
             # page draws this and decides nothing itself.
-            "decision": actions.plan_decision(
+            "decision": _for_yolo(
                 goal,
-                # Marked when its review is about to start, so the decision asks nothing in that moment.
-                {**plan, "review_due": plan_review.due(goal, plan)} if plan else plan,
-                glance,
-                suggestion,
-                _planning_usd(),
-                review,
-                _review_usd(),
+                actions.plan_decision(
+                    goal,
+                    # Marked when its review is about to start, so the decision asks nothing in that moment.
+                    {**plan, "review_due": plan_review.due(goal, plan)} if plan else plan,
+                    glance,
+                    suggestion,
+                    _planning_usd(),
+                    review,
+                    _review_usd(),
+                ),
             ),
             # The plan's figures for a glance, and what it changes about the version it is compared with.
             "glance": glance,
@@ -517,3 +532,21 @@ def register(
             renewing.cancel()
         await asyncio.to_thread(end)
         return await asyncio.to_thread(shown, load(goal_id))
+
+    async def press(goal_id: str, action: str, who: str) -> Any:
+        """Does what a button of the plan's decision does, as `who`: the planner's own way to take a step for a
+        yolo goal (planner/yolo.py). The same functions the routes run, so every check a press meets applies."""
+        if action == "approve_plan":
+            return await approve(goal_id, None, who)
+        if action == "accept_fix":
+            return await asyncio.to_thread(accept_suggestion, goal_id, who)
+        if action == "fix_findings":
+            return await fix_findings(goal_id, who)
+        if action == "replan":
+            return await replan(goal_id, None, who)
+        if action == "review_plan":
+            return await review_again(goal_id, who)
+        raise ValueError(f"{action} is not a step the planner takes for a goal")
+
+    app.state.press_plan = press
+    app.state.plan_shown = shown
