@@ -103,7 +103,6 @@ from meta_harness.planner import (
     sysadmin,
     user_keys_api,
     planning_spend,
-    user_trackers,
     users,
     splits,
 )
@@ -123,7 +122,6 @@ from meta_harness.planner.sweep import (
     still_as_read,
 )
 from meta_harness.planner.tracker import Tracker, TrackerError, outside_author, parse_ref
-from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import Source
 from meta_harness.supervisor import ledger
@@ -1245,6 +1243,19 @@ def create_app(
             "install_urls": sorted({r["install_url"] for r in installed}),
         }
 
+    def starts_with(scheme: str, spec: Any, site: dict | None, who: str) -> dict[str, str]:
+        """What a new goal of this user's starts with for a tracker: the tracker's own default, under what the
+        user chose for themselves (their Jira project). A choice the tracker no longer takes is left out: a
+        project the sysadmin stopped listing falls back to the default."""
+        defaults = spec.goal_defaults(site)
+        with app.state.pool.connection() as conn:
+            mine = settings.read(conn, who).planner.tracker_settings.get(scheme) or {}
+        asked = {setting.name for setting in spec.goal_settings}
+        chosen = {name: value for name, value in mine.items() if name in asked and value}
+        if chosen and spec.check_goal({**defaults, **chosen}, site):
+            return defaults
+        return {**defaults, **chosen}
+
     @app.get("/v1/trackers")
     def list_trackers(who: str = Depends(operator)) -> dict:
         """Every tracker the meta-harness supports, as its adapter describes it: its settings, for the console's
@@ -1266,7 +1277,8 @@ def create_app(
                     # What a goal that uses it says besides its repos, for the New goal form.
                     "goal_settings": [asdict(setting) for setting in spec.goal_settings],
                     # What a new goal starts with for them, from the tracker's settings: Jira's default project.
-                    "goal_defaults": spec.goal_defaults(set_up.get(scheme)) if scheme in set_up else {},
+                    # The signed-in user's own choice comes first: their Jira project.
+                    "goal_defaults": starts_with(scheme, spec, set_up.get(scheme), who) if scheme in set_up else {},
                     "credentials": spec.credentials,
                     # The meta-harness's own tracker has nothing to set up: it is the choice of no tracker.
                     "configured": scheme in set_up or spec is own,
@@ -1484,8 +1496,11 @@ def create_app(
         chosen_tracker = body.tracker or tracker_registry.default()
         spec = tracker_registry.spec(chosen_tracker)
         if spec:
-            # What the goal does not say starts as its tracker's default: Jira's default project.
-            defaults = spec.goal_defaults(tracker_registry.settings(chosen_tracker))
+            # What the goal does not say starts as its creator's own choice, else the tracker's default: their
+            # Jira project, else the site's default project.
+            defaults = await asyncio.to_thread(
+                starts_with, chosen_tracker, spec, tracker_registry.settings(chosen_tracker), who
+            )
             body.tracker_settings = {**defaults, **body.tracker_settings}
         assigned = bool(spec and spec.takes_assigned(body.tracker_settings))
         if chosen_tracker == tracker_registry.OWN.scheme and not planned:
@@ -2048,9 +2063,6 @@ def create_app(
     user_keys.backend()
     user_keys.install(user_keys_api.resolve)
     user_keys_api.register_routes(app, operator, events, gateway_transport, tasks=tasks, load=load)
-    # A user's own Jira sign-in, and the Jira adapter told whose account a call is for.
-    user_trackers.register(app, operator, events)
-    jira_tracker.signin_for = user_trackers.signin(user_keys_api.standing)
     app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)
     overview.register(app, operator, app.state.overview)
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))

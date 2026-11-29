@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Anchor, Badge, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Tabs, Text } from "@mantine/core";
+import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Tabs, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ConfigSummary, type RepoHealth } from "../../api";
@@ -17,6 +17,15 @@ const Label = ({ children }: { children: string }) => (
   <Text size="xs" fw={600} c="dimmed" tt="uppercase">{children}</Text>
 );
 
+// What a repo with no result says. A result is kept for the base branch's newest commit, so a repo has none
+// each time its base moves, until a task starts there. Nothing is asked of the user, except to name the
+// checks of a repo that names none.
+const SAYS_HEALTH = "Whether each repo's checks pass on its base branch, before any task changes it. A task learns which ones already fail.";
+const unchecked = (repo: RepoHealth): string =>
+  repo.default_checks.length === 0
+    ? "This repo names no checks to run on its base branch. Add them in its settings."
+    : "Its checks have not run on the base branch's newest commit. The next task to start here runs them.";
+
 const settingsOf = (repo: string) => `/repos?tab=settings&repo=${encodeURIComponent(repo)}`;
 
 function FixAction({ repo }: { repo: RepoHealth }) {
@@ -29,7 +38,7 @@ function FixAction({ repo }: { repo: RepoHealth }) {
 
 function Base({ repo }: { repo: RepoHealth }) {
   const base = repo.base;
-  if (!base) return <Text size="sm" c="dimmed">Not checked yet</Text>;
+  if (!base) return <Text size="sm" c="dimmed">{unchecked(repo)}</Text>;
   const onHost = base.checks.length > 0 && base.checks.every((c) => c.on === "code_host");
   return (
     <>
@@ -58,7 +67,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
         <Group justify="space-between" wrap="wrap" gap="xs">
           <Group gap="xs" wrap="wrap">
             <Anchor href={`https://github.com/${repo.repo}`} target="_blank" rel="noreferrer" ff="monospace" fw={500}>{repo.repo}</Anchor>
-            {repo.base ? <BaseBadge repo={repo} link={false} /> : <Badge color="gray" variant="light" tt="none" radius="sm">Not checked yet</Badge>}
+            {repo.base && <BaseBadge repo={repo} link={false} />}
           </Group>
           <Group gap="md">
             <Anchor component={Link} to={settingsOf(repo.repo)} size="sm">{repo.registered ? "Edit settings" : "Add its settings"}</Anchor>
@@ -66,7 +75,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
           </Group>
         </Group>
         {idle && !repo.base ? (
-          <Text size="sm" c="dimmed">No goal is working here. A task's next start checks its base.</Text>
+          <Text size="sm" c="dimmed" data-testid={`repo-unchecked-${repo.repo}`}>{unchecked(repo)}</Text>
         ) : (
           <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="md">
             <Stack gap={2}>
@@ -167,7 +176,10 @@ export function ReposPage() {
           <Tabs.Tab value="health">Health</Tabs.Tab>
           <Tabs.Tab value="settings">Settings</Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel value="health"><Health /></Tabs.Panel>
+        <Tabs.Panel value="health">
+          <Text size="sm" c="dimmed" mb="sm">{SAYS_HEALTH}</Text>
+          <Health />
+        </Tabs.Panel>
         <Tabs.Panel value="settings"><Settings /></Tabs.Panel>
       </Tabs>
     </>

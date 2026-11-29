@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Alert, Anchor, Badge, Button, Group, Loader, MultiSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import { StateLabel } from "../../components/StateLabel";
+import { Alert, Anchor, Button, Group, Loader, MultiSelect, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type GitHubConnection, type Reachable } from "../../api";
@@ -93,7 +94,7 @@ export function GitHubSection() {
             <Group gap="xs">
               <IconBrandGithub size={18} />
               <Text size="sm">Connected as <b>{found.login}</b></Text>
-              <Badge variant="light" color="teal" tt="none" radius="sm">Connected</Badge>
+              <StateLabel state="good">Connected</StateLabel>
             </Group>
             <Button size="xs" variant="default" color="red" loading={busy} onClick={() => void disconnect()}>Disconnect</Button>
           </Group>

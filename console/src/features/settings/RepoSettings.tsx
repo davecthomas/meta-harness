@@ -53,7 +53,8 @@ export function RepoSettings({ settings, repos, defaults, save }: {
     save((s) => ({ ...s, overrides: { ...s.overrides, repos: { ...(s.overrides?.repos ?? {}), [key]: { ...mine, ...fields } } } }));
   return (
     <Paper p="md" withBorder maw={720} mb="lg" data-testid="my-repo-settings">
-      <Title order={4} mb="sm">Repo settings</Title>
+      <Title order={4}>Repo settings</Title>
+      <Text size="sm" c="dimmed" mb="sm">Your goals run these in the repo, in place of the sysadmin's.</Text>
       <NativeSelect aria-label="Repo" data={names} value={repo} onChange={(e) => setPicked(e.currentTarget.value)} mb="sm" maw={420} />
       <Facts
         items={[

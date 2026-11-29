@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Badge, Button, Group, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
+import { StateLabel } from "../../components/StateLabel";
+import { Button, Group, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
 import { call } from "../../client";
 import { ErrorAlert } from "../../components/ui";
 
@@ -77,7 +78,7 @@ export function ModelKeysSection() {
                   label={
                     <Group gap={6} component="span">
                       {key.name}
-                      {key.set ? <Badge size="xs" color="teal" variant="light" tt="none">{`Set, ends in ${key.hint}`}</Badge> : <Badge size="xs" color="gray" variant="light" tt="none">{found?.deployment_keys ? "Using the deployment's key" : "Not set"}</Badge>}
+                      {key.set ? <StateLabel state="good">{`Set, ends in ${key.hint}`}</StateLabel> : <StateLabel state={found?.deployment_keys ? "info" : "warn"}>{found?.deployment_keys ? "Using the deployment's key" : "Not set"}</StateLabel>}
                     </Group>
                   }
                   aria-label={`${key.name} API key`}

@@ -100,7 +100,7 @@ test("the programs of the profile's image are offered, and the picked ones are s
     return respond(PROGRAMS);
   });
   const input = openAllowlist();
-  await waitFor(() => expect(input.getAttribute("placeholder")).toBe("Pick a program, Enter to add; Enter again to save"));
+  await waitFor(() => expect(input.getAttribute("placeholder")).toBe("Pick or type a program, Enter to add; Enter again to save"));
   expect(asked).toEqual(["/v1/config/images/programs?image=harness-pi%3Adev"]);
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "py" } });
@@ -112,14 +112,14 @@ test("the programs of the profile's image are offered, and the picked ones are s
   await waitFor(() => expect(staged).toEqual([[["profiles", "pi-lean", "bash_allow"], ["git", "ls"]]]));
 });
 
-test("a program the image lacks is refused, and a saved one is marked", async () => {
-  const staged = show(() => respond(IMAGES), { ...LEAN, bash_allow: ["git", "kubectl"] });
-  expect((await screen.findByTestId("bash-unknown-pi-lean")).textContent).toBe("The harness image harness-pi:dev has no program named kubectl");
+test("a program the image lacks is kept and takes no warning: a repo installs tools of its own", async () => {
+  const staged = show(() => respond(IMAGES), { ...LEAN, bash_allow: ["git", "pytest"] });
   const input = openAllowlist();
-  add(input, "gti");
+  await waitFor(() => expect(input.getAttribute("placeholder")).toBe("Pick or type a program, Enter to add; Enter again to save"));
+  expect(screen.queryByTestId("bash-unknown-pi-lean")).toBeNull();
+  add(input, "ruff");
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(await screen.findByText("The harness image harness-pi:dev has no program named kubectl, gti: pick each from the list")).toBeTruthy();
-  expect(staged).toEqual([]);
+  await waitFor(() => expect(staged).toEqual([[["profiles", "pi-lean", "bash_allow"], ["git", "pytest", "ruff"]]]));
 });
 
 test("when the programs cannot be listed the field says why and still takes typed names", async () => {

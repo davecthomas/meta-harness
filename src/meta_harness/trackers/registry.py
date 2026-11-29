@@ -7,7 +7,7 @@ for a saved configuration to be checked against. Which are set up, and which one
     {"default": "jira", "trackers": {"github": {}, "jira": {"site": ..., "projects": [...]}}}
 
 It may also name the label every issue the meta-harness creates or changes carries, in any tracker
-(`"label": "ai:meta-harness"`, which is what it is when the configuration names none).
+(`"label": "ai:muxxy"`, which is what it is when the configuration names none).
 
 A goal uses one tracker, the default when it is created unless it names another, and keeps it.
 """

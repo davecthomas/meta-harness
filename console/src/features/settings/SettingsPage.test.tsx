@@ -139,8 +139,14 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
   expect(put[1].overrides.voice.tone).toBe("formal");
 
   // Their own model for a kind of task, picked from what the deployment offers, each named as a person reads it.
+  // With none of their own, the sysadmin's model shows picked, and a pick adds to it.
   expect(section.textContent).toContain("sonnet on pi-lean, the default");
+  expect((screen.getByRole("checkbox", { name: "sonnet on pi-lean, the default" }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(screen.getByRole("checkbox", { name: "opus on pi-careful" }));
   await waitFor(() => expect(put).toHaveLength(3));
-  expect(put[2].overrides.models).toEqual({ standard: ["harness:pi-careful/claude:opus"] });
+  expect(put[2].overrides.models).toEqual({ standard: ["harness:pi-lean/claude:sonnet", "harness:pi-careful/claude:opus"] });
+  // Back to exactly the sysadmin's: nothing of their own is kept, so they follow its list again.
+  fireEvent.click(screen.getByRole("checkbox", { name: "opus on pi-careful" }));
+  await waitFor(() => expect(put).toHaveLength(4));
+  expect(put[3].overrides.models).toEqual({ standard: [] });
 });

@@ -62,6 +62,16 @@
   border-color: var(--mh-control-border);
 }
 .mantine-SegmentedControl-root { border-width: 1px; border-style: solid; }
+/* A light, subtle or transparent button has no edge of Mantine's, and read as a label or a link. Each takes
+   an edge in its own color, so a button shows where it starts and ends whatever its variant. */
+.mantine-Button-root[data-variant="light"]:not(:disabled),
+.mantine-Button-root[data-variant="subtle"]:not(:disabled),
+.mantine-Button-root[data-variant="transparent"]:not(:disabled) {
+  border: 1px solid var(--button-color);
+}
+/* An icon button that cannot be pressed keeps the look of the ones beside it, only fainter. Mantine fills a
+   disabled one, so a row of them had some filled and some not. */
+.mantine-ActionIcon-root[data-variant="subtle"]:disabled { background: transparent; opacity: 0.45; }
 
 /* Tabs: each tab is boxed, a little shaded until it is chosen; the chosen one is heavier and joins its panel. */
 .mantine-Tabs-list[data-variant="outline"] { gap: 4px; --tab-border-color: var(--mh-control-border); }

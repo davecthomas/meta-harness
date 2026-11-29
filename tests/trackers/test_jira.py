@@ -142,7 +142,7 @@ async def test_an_issue_is_created_in_the_goals_project_and_a_label_with_a_space
             "description": "Body.",
             "issuetype": {"name": "Task"},
             # Its goal's label, and the one that says the meta-harness made it.
-            "labels": ["mh", "ai:meta-harness"],
+            "labels": ["mh", "ai:muxxy"],
         }
     }
     await adapter.ensure_label("o/r", "meta-harness:goal-1")
@@ -320,7 +320,7 @@ async def test_a_comment_and_a_pull_requests_link_are_added_to_the_issue():
     await adapter.link_pull_request("jira:VL-7", "https://github.com/o/r/pull/9", "Fix it")
 
     # The issue is labeled as the meta-harness's before its first write, and once for all of them.
-    assert jira.asked[0] == ("PUT", "/rest/api/2/issue/VL-7", {"update": {"labels": [{"add": "ai:meta-harness"}]}})
+    assert jira.asked[0] == ("PUT", "/rest/api/2/issue/VL-7", {"update": {"labels": [{"add": "ai:muxxy"}]}})
     assert [path for _, path, _ in jira.asked].count("/rest/api/2/issue/VL-7") == 1
     assert jira.asked[1][2] == {"body": "The task started."}
     assert jira.asked[2] == (

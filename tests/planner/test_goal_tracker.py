@@ -154,6 +154,36 @@ def test_a_goal_starts_with_jiras_default_project_and_names_only_a_listed_one(wo
     assert "AB is not one of the Jira projects Muxxy works in (OPS, VL)" in refused.json()["detail"]
 
 
+def test_a_users_own_jira_project_is_where_their_new_goal_starts_and_another_users_is_not(world):
+    client, _, _, _, document = world
+    document["trackers"]["jira"] = {
+        "site": "https://example.atlassian.net",
+        "default_project": "VL",
+        "projects": {"VL": {}, "OPS": {}},
+    }
+
+    def starts() -> dict:
+        listed = {t["scheme"]: t for t in client.get("/v1/trackers", headers=OPERATOR).json()["trackers"]}
+        return listed["jira"]["goal_defaults"]
+
+    mine = client.get("/v1/me/settings", headers=OPERATOR).json()
+    before = mine["planner"].get("tracker_settings") or {}
+    try:
+        mine["planner"]["tracker_settings"] = {"jira": {"project": "OPS"}}
+        assert client.put("/v1/me/settings", json=mine, headers=OPERATOR).status_code == 200
+        assert starts() == {"project": "OPS"}, "every user shares the site, each with a project of their own"
+        assert _goal(client, tracker_settings={})["tracker_settings"] == {"project": "OPS"}
+        assert _goal(client, tracker_settings={"project": "VL"})["tracker_settings"] == {"project": "VL"}
+
+        # A project the sysadmin stopped listing is not where a goal starts: the site's default is.
+        mine["planner"]["tracker_settings"] = {"jira": {"project": "GONE"}}
+        assert client.put("/v1/me/settings", json=mine, headers=OPERATOR).status_code == 200
+        assert starts() == {"project": "VL"}
+    finally:
+        mine["planner"]["tracker_settings"] = before
+        client.put("/v1/me/settings", json=mine, headers=OPERATOR)
+
+
 def test_a_project_an_open_goal_uses_cannot_leave_the_trackers_configuration(world):
     client, _, _, _, document = world
     jira_settings = {

@@ -403,8 +403,13 @@ export function NewGoal() {
       // So are the repos it names: the next New goal starts with them chosen.
       const mine = saved.current;
       const sameRepos = mine && [...mine.planner.repos].sort().join("\n") === [...chosen].sort().join("\n");
-      if (mine && (mine.planner.autonomy !== autonomy || !sameRepos)) {
-        const kept = { ...mine, planner: { ...mine.planner, autonomy, auto_merge: autonomy === "full", repos: chosen } };
+      // So is its tracker's project: each user works in a Jira project of their own.
+      const project = (trackerSettings.project ?? "").trim();
+      const mineFor = mine?.planner.tracker_settings ?? {};
+      const sameProject = !project || mineFor[tracker]?.project === project;
+      if (mine && (mine.planner.autonomy !== autonomy || !sameRepos || !sameProject)) {
+        const trackerKept = sameProject ? mineFor : { ...mineFor, [tracker]: { ...(mineFor[tracker] ?? {}), project } };
+        const kept = { ...mine, planner: { ...mine.planner, autonomy, auto_merge: autonomy === "full", repos: chosen, tracker_settings: trackerKept } };
         void api.saveSettings(kept).then((s) => (saved.current = s), () => undefined);
       }
       return goal.id;
