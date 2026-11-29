@@ -244,7 +244,7 @@ class GoalPatch(BaseModel):
     # How much is done without asking: ask, standard or full (store.AUTONOMY). full turns auto_merge on.
     autonomy: Literal["ask", "standard", "full", "yolo"] | None = None
     priority: int | None = None
-    # Sent as null: the goal's budget is the most one goal may spend (the task policy's max_goal_usd).
+    # Sent as null: the goal has no budget. Nothing stops it for what it spends in all; each task keeps its limit.
     max_usd: Decimal | None = Field(default=None, gt=0)
     budget_mode: Literal["block", "warn"] | None = None
     budget_overage_percent: int | None = Field(default=None, ge=0, le=1000)
@@ -301,6 +301,22 @@ def supervisor_seconds() -> float:
     """How often the supervisor looks at every open task, from MH_SUPERVISOR_SECONDS: 60 when it is not set,
     0 to turn the supervisor off. A bad value falls back to 60, and says so (fallback.py)."""
     return fallback.seconds("MH_SUPERVISOR_SECONDS", 60.0)
+
+
+def _changed_settings(before: Any, after: Any, at: str = "") -> dict[str, dict[str, Any]]:
+    """Each setting that differs, by its dotted path, with its old and new value. A user's settings hold no
+    secret, so the values are recorded as they are."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        found: dict[str, dict[str, Any]] = {}
+        for key in sorted(set(before) | set(after)):
+            found |= _changed_settings(before.get(key), after.get(key), f"{at}.{key}" if at else key)
+        return found
+    return {} if before == after else {at: {"from": before, "to": after}}
+
+
+def _text(value: Any) -> str | None:
+    """A changed field's value as a goal_changed event records it: text, or null for a field left empty."""
+    return None if value is None else str(value)
 
 
 def create_app(
@@ -733,7 +749,8 @@ def create_app(
                 "goal_changed",
                 {
                     "goal_id": goal_id,
-                    "changes": {k: {"from": str(v), "to": str(goal[k])} for k, v in changed.items()},
+                    # A field cleared is recorded as null, not the text "None": a budget cleared means no budget.
+                    "changes": {k: {"from": _text(v), "to": _text(goal[k])} for k, v in changed.items()},
                     **(event_extra or {}),
                 },
                 actor=who,
@@ -1238,12 +1255,18 @@ def create_app(
         if reasons:
             raise HTTPException(status_code=422, detail=". ".join(reasons))
 
-        def write() -> dict:
+        def write() -> tuple[dict, dict]:
             with app.state.pool.connection() as conn:
-                return settings.write(conn, who, body).model_dump(mode="json")
+                before = settings.read(conn, who).model_dump(mode="json")
+                return before, settings.write(conn, who, body).model_dump(mode="json")
 
-        saved = await asyncio.to_thread(write)
+        before, saved = await asyncio.to_thread(write)
         overrides.forget(who)
+        # Each change is on the record, so a setting that changed with nobody meaning it to can be traced: a
+        # user's autonomy went from YOLO back to Standard on 2026-11-29, and nothing said what wrote it.
+        changes = _changed_settings(before, saved)
+        if changes:
+            events.emit("user_settings_changed", {"changes": changes}, actor=who)
         return saved
 
     def sysadmin_defaults() -> tuple[dict, Any]:

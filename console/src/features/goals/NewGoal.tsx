@@ -307,7 +307,7 @@ export function NewGoal() {
         ? spec ? specName(spec) : ""
         : statement.trim().slice(0, 90);
   const planned = source !== "issues" || plansEvery;
-  const runsAnswer = `${AUTONOMY[autonomy].label}${planned && reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "budget: the most one goal may spend" : `budget $${budget}`}`;
+  const runsAnswer = `${AUTONOMY[autonomy].label}${planned && reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}`}`;
 
   // The description is always the system's to write, from the issues, the spec, or what the operator typed:
   // drafted on the way to the last panel, unless the operator wrote their own.
@@ -408,9 +408,11 @@ export function NewGoal() {
       const mineFor = mine?.planner.tracker_settings ?? {};
       const sameProject = !project || mineFor[tracker]?.project === project;
       if (mine && (mine.planner.autonomy !== autonomy || !sameRepos || !sameProject)) {
-        const trackerKept = sameProject ? mineFor : { ...mineFor, [tracker]: { ...(mineFor[tracker] ?? {}), project } };
-        const kept = { ...mine, planner: { ...mine.planner, autonomy, auto_merge: mergesItself(autonomy), repos: chosen, tracker_settings: trackerKept } };
-        void api.saveSettings(kept).then((s) => (saved.current = s), () => undefined);
+        // Applied to the settings as they are now, so nothing else this form did not choose is put back.
+        void api
+          .settings()
+          .then((now) => api.saveSettings({ ...now, planner: { ...now.planner, autonomy, auto_merge: mergesItself(autonomy), repos: chosen, tracker_settings: { ...(now.planner.tracker_settings ?? {}), ...(sameProject ? {} : { [tracker]: { ...((now.planner.tracker_settings ?? {})[tracker] ?? {}), project } }) } } }))
+          .then((s) => (saved.current = s), () => undefined);
       }
       return goal.id;
     } catch (err) {
@@ -647,7 +649,7 @@ export function NewGoal() {
               )}
               <NumberInput
                 label="Budget"
-                description="Leave empty for the most one goal may spend."
+                description="Leave empty for no budget: each task still stops at its own spend limit."
                 prefix="$"
                 min={0}
                 decimalScale={2}

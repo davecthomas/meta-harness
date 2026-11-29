@@ -165,8 +165,8 @@ def test_reaching_the_budget_is_recorded_once_and_the_goal_runs_on_to_its_blocki
 
 
 def test_no_goal_spends_without_a_hard_cap(world):
-    """Every spend limit is a hard cap (the owner's rule): a goal had been allowed no budget, a budget that only
-    warned, and overage up to ten times over. The ceiling is the task policy's max_goal_usd, $100."""
+    """A budget is a hard cap (the owner's rule): a budget that only warned, and overage up to ten times over, are
+    refused. The ceiling is the task policy's max_goal_usd, $100. A goal may have no budget: its tasks keep theirs."""
     from meta_harness import db
 
     client, _, tracker, _ = world
@@ -181,18 +181,20 @@ def test_no_goal_spends_without_a_hard_cap(world):
     )
     assert above.status_code == 422 and "raise max_goal_usd in the task policy" in above.json()["detail"]
 
-    # No budget given: the ceiling, and a blocking line that stays at it, its overage shrunk to fit.
+    # No budget given: none. Nothing stops the goal for what it spends in all, and each task keeps its own limit
+    # (the owner, 2026-11-29). The ceiling is still said, for a budget set later.
     none = _goal(client, tracker, max_usd=None)
-    assert (none["max_usd"], none["budget_mode"], none["budget_ceiling"]) == ("100.00", "block", "100.00")
-    assert Decimal(none["budget_block_at"]) == Decimal("100") and none["budget_overage_percent"] == 0
+    assert none["max_usd"] is None and none["budget_block_at"] is None and none["budget_state"] == "ok"
+    assert none["budget_ceiling"] == "100.00"
     # A budget near the ceiling keeps only the overage that fits under it.
     near = _goal(client, tracker, max_usd="95")
     assert near["budget_overage_percent"] == 5 and Decimal(near["budget_block_at"]) <= Decimal("100")
 
-    # A goal saved before budgets became hard caps, warning only and with no budget, is read as capped.
+    # A goal saved before budgets became hard caps, warning only and with a budget above the ceiling, is read as
+    # held to the ceiling and stopping there.
     with db.connect(autocommit=True) as conn:
         conn.execute(
-            "UPDATE planner.goal SET max_usd = NULL, budget_mode = 'warn', budget_overage_percent = 500 WHERE id = %s",
+            "UPDATE planner.goal SET max_usd = 500, budget_mode = 'warn', budget_overage_percent = 500 WHERE id = %s",
             (near["id"],),
         )
     old = _read(client, near)
@@ -292,7 +294,7 @@ def test_resume_takes_an_amount_and_refuses_one_that_leaves_the_goal_stopped(wor
 
     no_budget = _goal(client, tracker, max_usd=None)
     refused = client.post(f"/v1/goals/{no_budget['id']}/resume-budget", headers=OPERATOR)
-    assert refused.status_code == 409 and "of its $100.00 budget: nothing to resume" in refused.json()["detail"]
+    assert refused.status_code == 409 and "the goal has no budget" in refused.json()["detail"]
 
 
 def test_under_the_track_budget_policy_no_goal_stops_and_spend_is_still_recorded(world, monkeypatch):

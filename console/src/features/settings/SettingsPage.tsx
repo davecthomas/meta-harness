@@ -67,7 +67,10 @@ export function SettingsPage() {
     const run = async (): Promise<string | null> => {
       if (!latest.current) return "Your settings have not loaded. Reload the page and try again.";
       try {
-        const stored = await api.saveSettings(change(latest.current));
+        // From the settings as they are now, not as this page loaded them: a page left open saved its old copy
+        // over a choice made since, and a user's YOLO went back to Standard (2026-11-29).
+        const now = await api.settings();
+        const stored = await api.saveSettings(change(now));
         latest.current = stored;
         setSettings(stored);
         return null;

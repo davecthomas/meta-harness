@@ -156,7 +156,7 @@ export function BudgetEdit({ goal, readOnly, save }: FieldProps) {
       value={goal.max_usd ? Number(goal.max_usd) : ""}
       display={<Text size="sm">{goal.max_usd ? `$${Number(goal.max_usd).toFixed(2)}` : "None"}</Text>}
       same={sameAmount}
-      check={(v) => (v === "" || Number(v) > 0 ? null : "A budget is more than $0. Leave it empty for the most one goal may spend.")}
+      check={(v) => (v === "" || Number(v) > 0 ? null : "A budget is more than $0. Leave it empty for no budget: each task still stops at its own spend limit.")}
       // Emptied: the goal has no budget.
       save={(v) => save({ max_usd: v === "" ? null : String(v) })}
       input={({ value, onChange, invalid }) => (

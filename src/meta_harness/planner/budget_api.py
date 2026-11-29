@@ -152,6 +152,11 @@ def register(
             raise HTTPException(
                 status_code=409, detail="the budget policy only tracks spend, so no goal is stopped: nothing to resume"
             )
+        if goal.get("max_usd") is None:
+            raise HTTPException(
+                status_code=409,
+                detail="the goal has no budget, so nothing stops it for what it has spent: nothing to resume",
+            )
         if goal["status"] not in ("active", "budget_exhausted"):
             raise HTTPException(
                 status_code=409,

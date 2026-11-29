@@ -78,7 +78,7 @@ def test_a_patch_sends_only_the_fields_given_and_clears_those_sent_as_null(patch
 
     assert sent == [{"max_usd": None}, {"label": None}, {"priority": 3}]
     changes = [p["changes"] for t, p in events.events if t == "goal_changed"]
-    assert changes[0] == {"max_usd": {"from": "10", "to": "None"}}
+    assert changes[0] == {"max_usd": {"from": "10", "to": None}}
 
 
 def test_a_patch_takes_a_label_and_registered_repos_by_their_registry_names(patched):
