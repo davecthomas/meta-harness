@@ -5098,6 +5098,15 @@ cannot change stay read-only.
   of that field alone, one `goal_changed` record. There is no Edit goal
   dialog.
 
+- Configuration opens on AI models: every model Muxxy uses, one row for each
+  job, numbered from the one tried first (`GET /v1/config/ai-models`,
+  `config/ai_models.py`). The coding tiers and the classifiers come from the
+  router; the other jobs from where their services read them, the planning
+  configuration, the task policy and `config/planner.json`. A job whose
+  settings name different models lists each. Each row's Edit opens the tab
+  where its models are changed; a model kept in `config/planner.json` names
+  the file. See `docs/specs/ai-models.md`.
+
 - Configuration: every value in a kind's view edits in place. Router tiers:
   each tier's name, description, thinking and candidates (added, removed and
   reordered). Also the classifier, the default tier and what happens when a

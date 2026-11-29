@@ -1,6 +1,7 @@
 # AI models: one page for every model Muxxy uses
 
-Status: proposed. No part of it exists yet.
+Status: step 1 is built: the AI models tab shows every job's models, read from where each service keeps
+them. Steps 2 to 5 are not.
 
 ## Why
 
@@ -53,7 +54,7 @@ first and the next one when it cannot be used.
 | Write code, complex tier | Does a hard task's work | Claude Opus 5.5, then GPT-6 Sol |
 | Review a pull request | Reads the change and gives a verdict | Claude Opus 5.5, then GPT-6 Sol |
 | Size an issue | Says whether an issue is small, medium or large | GPT-5.6 Luna, then Claude Haiku 5.5 |
-| Write goals and issues | Drafts a goal, titles it, fills an issue's missing sections, splits an issue | Claude Haiku 5.5, then GPT-5.6 Luna |
+| Write goals and issues | Drafts and titles a goal, improves its text, fills an issue's missing sections, splits an issue, suggests fixes for a plan's gaps | Claude Haiku 5.5, then GPT-5.6 Luna |
 | Report on work | Status updates, the Overview report, narratives, next steps, task names, a failure's cause | Claude Haiku 5.5, then GPT-5.6 Luna |
 | Clean up text | Rewrites model-written text before Muxxy posts it | Claude Haiku 5.5, then GPT-5.6 Luna |
 | Find similar goals | Turns a goal's text into numbers to compare | OpenAI text-embedding-3-small |
