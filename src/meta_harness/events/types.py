@@ -544,6 +544,18 @@ REGISTRY: list[EventType] = [
         _object({"email": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}}, ["email", "to"]),
     ),
     EventType("user_deprovisioned", 1, _object({"email": {"type": "string"}}, ["email"])),
+    # An admin changed the email domains a user may be invited from
+    EventType(
+        "invite_domains_changed",
+        1,
+        _object(
+            {
+                "from": {"type": "array", "items": {"type": "string"}},
+                "to": {"type": "array", "items": {"type": "string"}},
+            },
+            ["to"],
+        ),
+    ),
     # Configuration: every saved or rolled-back version, with the operator as actor
     EventType(
         "config_changed",

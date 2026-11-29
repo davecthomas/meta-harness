@@ -43,6 +43,19 @@ class Directory:
     ) -> None:
         """base_url None: there is no planner to ask, and the first access list decides (tests, mostly)."""
         self.operators, self.admins = operators, admins
+        # Who may come in before the planner has any user: the admins, and nobody else. Muxxy is invitation
+        # only, so the access list's other addresses are not let in and are not made users: an admin invites
+        # them. With no admin list, a deployment with one operator has that operator; one with several has
+        # nobody until MH_CONSOLE_ADMINS names an admin.
+        # With no planner to ask (a test, or the console run alone) nobody can be invited, and the access list
+        # decides as it always did.
+        self.first = operators if base_url is None else (admins or (operators if len(operators) == 1 else set()))
+        if not self.first and operators:
+            log.error(
+                "MH_CONSOLE_ADMINS names nobody and MH_CONSOLE_OPERATORS names %d addresses, so nobody can sign "
+                "in. Set MH_CONSOLE_ADMINS to the admin's address, then deploy",
+                len(operators),
+            )
         self.refresh_seconds = refresh_seconds
         self.http = (
             httpx.Client(
@@ -77,11 +90,8 @@ class Directory:
             self.read_at = time.monotonic()
             try:
                 found = self.http.get("/v1/admin/users").raise_for_status().json()["users"]
-                if not found and self.operators:
-                    seed = [
-                        {"email": email, "role": "admin" if not self.admins or email in self.admins else "user"}
-                        for email in sorted(self.operators)
-                    ]
+                if not found and self.first:
+                    seed = [{"email": email, "role": "admin"} for email in sorted(self.first)]
                     found = (
                         self.http.post("/v1/admin/users/seed", json={"users": seed}).raise_for_status().json()["users"]
                     )
@@ -107,7 +117,7 @@ class Directory:
         if not self.known:
             return False
         if self.users is None:
-            return who in self.operators
+            return who in self.first
         return who in self.users and self.users[who]["status"] != "deprovisioned"
 
     def is_admin(self, who: str) -> bool:
@@ -115,8 +125,10 @@ class Directory:
         if not self.known:
             return False
         if self.users is None:
-            # No admin list: every operator is an admin, so a deploy before the list is set changes nothing.
-            return not self.admins or who in self.admins
+            if self.http is None:
+                # No planner and no admin list: every operator is an admin.
+                return who in self.operators and (not self.admins or who in self.admins)
+            return who in self.first
         return self.allowed(who) and self.users[who]["role"] == "admin"
 
     def signed_in(self, who: str) -> None:

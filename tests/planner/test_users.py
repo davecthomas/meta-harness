@@ -18,6 +18,9 @@ def world():
     # Each test starts with no users: the table is the deployment's one access list.
     with db.connect(autocommit=True) as conn:
         conn.execute("DELETE FROM planner.console_user")
+        # The tests invite people at example.com: the deployment's own default is another domain.
+        conn.execute("DELETE FROM planner.invite_domain")
+        conn.execute("INSERT INTO planner.invite_domain (domain) VALUES ('example.com')")
     events = Events()
     app = create_app(
         events, FakeTracker(), FakeTasks(), operator_keys={"op-key": "dave@example.com"}, service_keys={}, sweep_seconds=0,
@@ -37,8 +40,8 @@ def test_the_edges_first_access_list_is_taken_once_while_there_are_no_users(worl
     seeded = client.post("/v1/admin/users/seed", json={"users": first}, headers=OPERATOR).json()
     assert seeded["added"] == 2
     assert {u["email"]: (u["role"], u["status"]) for u in seeded["users"]} == {
-        "dave@example.com": ("admin", "active"),
-        "pat@example.com": ("user", "active"),
+        "dave@example.com": ("admin", "invited"),
+        "pat@example.com": ("user", "invited"),
     }
     again = client.post(
         "/v1/admin/users/seed", json={"users": [{"email": "eve@example.com", "role": "admin"}]}, headers=OPERATOR
@@ -119,3 +122,46 @@ def test_a_regular_console_user_is_refused_by_the_planner_itself(world):
 
     admin = {**OPERATOR, "X-MH-Role": "admin"}
     assert client.patch("/v1/admin/users/pat@example.com", json={"role": "admin"}, headers=admin).status_code == 200
+
+
+def test_an_invite_to_an_address_outside_the_allowed_domains_is_refused_and_says_what_to_do(world):
+    client, events = world
+
+    refused = client.post("/v1/admin/users", json={"email": "sam@elsewhere.org", "role": "user"}, headers=OPERATOR)
+
+    assert refused.status_code == 409
+    said = refused.json()["detail"]
+    assert "sam@elsewhere.org is not at a domain invites are allowed from (example.com)" in said
+    assert "Change the allowed domains on the Users page" in said, "the refusal says what to do"
+    assert "sam@elsewhere.org" not in _users(client)
+    # A deprovisioned user outside the domains is not invited back either.
+    assert client.post("/v1/admin/users", json={"email": "ann@example.com"}, headers=OPERATOR).status_code == 201
+
+
+def test_an_admin_sets_the_domains_invites_are_allowed_from_and_there_is_always_one(world):
+    client, events = world
+    assert client.get("/v1/admin/invite-domains", headers=OPERATOR).json() == {"domains": ["example.com"]}
+
+    saved = client.put(
+        "/v1/admin/invite-domains", json={"domains": [" Partner.org ", "@example.com", "partner.org"]}, headers=OPERATOR
+    )
+
+    assert saved.status_code == 200 and saved.json() == {"domains": ["example.com", "partner.org"]}
+    assert ("invite_domains_changed", {"from": ["example.com"], "to": ["example.com", "partner.org"]}) in events.events
+    assert client.post("/v1/admin/users", json={"email": "sam@partner.org"}, headers=OPERATOR).status_code == 201
+
+    none = client.put("/v1/admin/invite-domains", json={"domains": ["  "]}, headers=OPERATOR)
+    assert none.status_code == 422 and "name at least one domain" in none.json()["detail"]
+    bad = client.put("/v1/admin/invite-domains", json={"domains": ["not a domain"]}, headers=OPERATOR)
+    assert bad.status_code == 422 and "Write it as example.com" in bad.json()["detail"]
+    assert client.get("/v1/admin/invite-domains", headers=OPERATOR).json()["domains"] == ["example.com", "partner.org"]
+
+
+def test_the_deployment_starts_with_its_default_domain():
+    """The migration's own row, read from a file: the tests' table is set to example.com."""
+    from pathlib import Path
+
+    from meta_harness.planner import service
+
+    sql = (Path(service.__file__).parent / "migrations" / "0051_invite_domain.sql").read_text()
+    assert "VALUES ('codeandtheory.com')" in sql

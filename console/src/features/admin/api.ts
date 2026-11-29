@@ -41,6 +41,10 @@ export const adminApi = {
     ),
   // The console's users: list them, invite one, set a role, end one's access.
   users: () => call<{ users: ConsoleUser[] }>("/v1/admin/users").then((r) => r.users),
+  // The email domains a user may be invited from: read them, or replace them (at least one).
+  inviteDomains: () => call<{ domains: string[] }>("/v1/admin/invite-domains").then((r) => r.domains),
+  setInviteDomains: (domains: string[]) =>
+    call<{ domains: string[] }>("/v1/admin/invite-domains", { method: "PUT", body: JSON.stringify({ domains }) }).then((r) => r.domains),
   inviteUser: (email: string, role: string) => call<ConsoleUser>("/v1/admin/users", { method: "POST", body: JSON.stringify({ email, role }) }),
   setUserRole: (email: string, role: string) =>
     call<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "PATCH", body: JSON.stringify({ role }) }),

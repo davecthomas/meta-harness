@@ -18,7 +18,8 @@ function show() {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (method !== "GET") asked.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null });
-    const answer = url === "/v1/me" ? { identity: "dave@example.com", roles: ["operator", "admin"] } : method === "GET" ? { users: USERS } : USERS[1];
+    const domains = url === "/v1/admin/invite-domains" ? { domains: method === "GET" ? ["example.com"] : (JSON.parse(String(init?.body)) as { domains: string[] }).domains } : null;
+    const answer = domains ?? (url === "/v1/me" ? { identity: "dave@example.com", roles: ["operator", "admin"] } : method === "GET" ? { users: USERS } : USERS[1]);
     return Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><UsersPage /></MemoryRouter></MantineProvider>);
@@ -70,4 +71,17 @@ test("an invitation is text to send by hand, and each change reads plainly in th
   expect(describeAudit(event("user_invited", { email: "pat@example.com", role: "user" }))).toBe("Invited pat@example.com as a regular user");
   expect(describeAudit(event("user_role_changed", { email: "pat@example.com", to: "admin" }))).toBe("Made pat@example.com an admin");
   expect(describeAudit(event("user_deprovisioned", { email: "pat@example.com" }))).toBe("Ended pat@example.com's access");
+});
+
+test("an admin sets the domains an invite may go to, and Save waits for a change", async () => {
+  const asked = show();
+  const field = (await screen.findByLabelText("Invite only from these domains")) as HTMLInputElement;
+  await waitFor(() => expect(field.value).toBe("example.com"));
+  const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: "example.com, @Partner.org" } });
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  await waitFor(() => expect(asked).toContainEqual({ method: "PUT", url: "/v1/admin/invite-domains", body: { domains: ["example.com", "partner.org"] } }));
+  await waitFor(() => expect(field.value).toBe("example.com, partner.org"));
 });

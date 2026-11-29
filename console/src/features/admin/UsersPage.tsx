@@ -28,8 +28,17 @@ export function UsersPage() {
   const [copied, setCopied] = useState<string | null>(null);
 
   const load = useCallback(() => api.users().then(setUsers, (err) => setError(err instanceof Error ? err.message : String(err))), []);
+  // The domains an invite may go to, as the admin types them and as they were last saved.
+  const [domains, setDomains] = useState("");
+  const [savedDomains, setSavedDomains] = useState<string[]>([]);
+  const typedDomains = domains.split(/[\s,]+/).map((d) => d.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
+  const took = (found: string[]) => {
+    setSavedDomains(found);
+    setDomains(found.join(", "));
+  };
   useEffect(() => {
     void load();
+    api.inviteDomains().then(took, (err) => setError(err instanceof Error ? err.message : String(err)));
     api.me().then((m) => setMe(m.identity), () => setMe(""));
   }, [load]);
 
@@ -79,14 +88,25 @@ export function UsersPage() {
           }}
         >
           <Group gap="sm" align="flex-end">
-            <TextInput label="Invite a user" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.currentTarget.value)} style={{ flex: 1 }} />
+            <TextInput label="Invite a user" placeholder={`name@${savedDomains[0] ?? "example.com"}`} value={email} onChange={(e) => setEmail(e.currentTarget.value)} style={{ flex: 1 }} />
             <NativeSelect label="Role" data={ROLES} value={role} onChange={(e) => setRole(e.currentTarget.value)} />
             <Button type="submit" loading={busy} disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())} leftSection={<IconUserPlus size={16} />}>Invite</Button>
           </Group>
           <Text size="sm" c="dimmed" mt="xs">The console sends no email: after inviting, use Copy invite on their row and send it to them yourself.</Text>
         </form>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act(async () => took(await api.setInviteDomains(typedDomains)));
+          }}
+        >
+          <Group gap="sm" align="flex-end" mt="md">
+            <TextInput label="Invite only from these domains" placeholder="example.com, partner.org" value={domains} onChange={(e) => setDomains(e.currentTarget.value)} style={{ flex: 1 }} />
+            <Button type="submit" variant="default" loading={busy} disabled={typedDomains.length === 0 || typedDomains.join(",") === savedDomains.join(",")}>Save</Button>
+          </Group>
+        </form>
       </Paper>
-      {users && users.length === 0 && <Empty>No one has been invited yet. Until someone is, the accounts in the deployment's MH_CONSOLE_OPERATORS setting can sign in. Invite an account above to manage access here.</Empty>}
+      {users && users.length === 0 && <Empty>No one has been invited yet. Until someone is, only the admins in the deployment's MH_CONSOLE_ADMINS setting can sign in. Invite an account above to manage access here.</Empty>}
       {users && users.length > 0 && (
         <DataTable head={["User", "Role", "Status", "Invited by", "Last sign-in", ""]}>
           {users.map((u) => {

@@ -2301,5 +2301,26 @@
       "ref"
     ],
     "additionalProperties": true
+  },
+  "invite_domains_changed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "from": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "to": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "to"
+    ],
+    "type": "object"
   }
 }
