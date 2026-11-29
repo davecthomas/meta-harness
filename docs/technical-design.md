@@ -2851,8 +2851,8 @@ Each user's own model provider keys pay for the model calls made for their work
 sets up to three keys in Settings, one for each of Anthropic, OpenAI and Google.
 A key goes to Secret Manager, as the secret `aiapi-<label>--<key id>`, and to
 nowhere else: Postgres holds its id and its last four characters
-(`planner.user_key`), and no log or event holds it. The key id is made from a
-hash of the user's address and the provider. The setting `MH_USER_KEYS` turns
+(`planner.user_key`), and no log or event holds it. The planner makes the key id from
+a hash of the user's address and the provider. The setting `MH_USER_KEYS` turns
 this on: `off`, `gcp:<project>` or `file:<directory>`. Any other value stops
 the service.
 
@@ -3017,7 +3017,7 @@ credential.
 | GET | `/v1/me` | Edge | The signed-in operator's identity and roles (`operator`, and `admin` for an admin) | built |
 | GET | `/v1/admin/logs` | Edge | The VM's services' and the edge's log entries from Cloud Logging, newest first, at most 500, by unit, lowest severity, time and text. Every entry has a message. A service's line is its text. A request Cloud Run served, which has none, reads as its method, path, status and time, and counts as an error at 500 or above. An audit entry reads as its method and status, and any other structured entry as its fields. An empty line a service printed is left out. The VM's Ops Agent ships the journal as `mh_journald`; the edge reads with its own service account's `roles/logging.viewer`. Admins only | built |
 | GET | `/v1/admin/deploys` | Edge | What is deployed: the version, the commit the VM and the edge run, and the edge's revision. Admins only | built |
-| GET | `/v1/me/keys` | Planner | Whether users' own model keys are on (`enabled`), whether the deployment's keys pay for the caller (`deployment_keys`, an admin with no key), and for each provider whether the caller's key is set, with its last four characters. Never a key. `PUT /v1/me/keys/{provider}` with `{key}` stores one, replacing any before it, and registers the caller's profile with the gateway: 422 for text that is not a key, 409 while users' keys are off, 502 when the gateway could not check a saved key. `DELETE` removes one. Records `user_key_set` and `user_key_removed` | built |
+| GET | `/v1/me/keys` | Planner | Whether users' own model keys are on (`enabled`), and whether the deployment's keys pay for the caller (`deployment_keys`, an admin with no key). For each provider it has `set` and the key's last four characters. It never returns a key. `PUT /v1/me/keys/{provider}` with `{key}` stores one, replacing any before it, and registers the caller's profile with the gateway: 422 for text that is not a key, 409 while users' keys are off, 502 when the gateway could not check a saved key. `DELETE` removes one. Records `user_key_set` and `user_key_removed` | built |
 | GET | `/v1/payer?task_id=` | Planner, a service's call only | Whose keys pay for a task's runs: `{owner, profile_id}`. `profile_id` is null when the deployment's keys pay. 409 when the goal's owner has set no key, with what to do | built |
 | GET, PUT | `/v1/admin/invite-domains` | Planner, through the edge | The email domains a user may be invited from, as `{domains}`. PUT replaces them: at least one, each a domain name, or 422 with what to write. The planner refuses an invite to an address at any other domain (409). Users already invited keep their access. Records `invite_domains_changed` | built |
 | GET, POST | `/v1/admin/users` | Planner, through the edge | The console's users: list them, or invite an email with a role (`admin` or `user`). `PATCH /v1/admin/users/{email}` sets the role and `DELETE` deprovisions. The last admin can be neither deprovisioned nor made a regular user (409). Each change is recorded (`user_invited`, `user_role_changed`, `user_deprovisioned`) with the admin as actor and shows on the Audit page. Admins only | built |
