@@ -2,8 +2,8 @@
 
 ## Why
 
-Whether a new goal's plan gets an adversarial review follows its autonomy: on for "Ask before each step", off
-otherwise. An operator who always wants a review, or never, has to set the switch on every goal
+Whether a new goal's plan gets an adversarial review follows its autonomy: on for Chill and YOLO, off for
+Standard and Assertive (`plan_review.default_for`). An operator who always wants a review, or never, has to set the switch on every goal
 (`docs/specs/adversarial-plan-review.md`, "Choosing it on a goal").
 
 ## What we want
