@@ -488,3 +488,36 @@ def test_a_deploys_smoke_task_is_not_something_running_to_stop(repo):
         conn.execute(
             "DELETE FROM scheduler.repo_area_lock WHERE task_id IN (%s, %s)", (f"t-smoke-{repo}", f"t-work-{repo}")
         )
+
+
+def test_users_take_turns_so_one_with_many_tasks_does_not_delay_one_with_few():
+    from meta_harness.scheduler.admission import fair_order
+
+    queued = [{"id": f"a{n}"} for n in range(4)] + [{"id": "b0"}, {"id": "smoke"}, {"id": "c0"}]
+    owner_of = {**{f"a{n}": "ana" for n in range(4)}, "b0": "bo", "c0": "cy"}
+
+    order = [t["id"] for t in fair_order(queued, owner_of, {})]
+
+    assert order == ["smoke", "a0", "b0", "c0", "a1", "a2", "a3"], (
+        "the deployment's own task first, then one for each user in turn, a user's own tasks in queue order"
+    )
+    # A user with tasks already running waits for the others to catch up.
+    busy = [t["id"] for t in fair_order(queued, owner_of, {"ana": 2})]
+    assert busy[:4] == ["smoke", "b0", "c0", "a0"]
+    # One user: the queue's own order.
+    alone = [{"id": "x"}, {"id": "y"}]
+    assert fair_order(alone, {"x": "ana", "y": "ana"}, {}) == alone
+
+
+async def test_with_one_slot_left_it_goes_to_the_user_with_nothing_running(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g-ana"] = {"status": "active", "max_usd": None, "max_parallel": None, "owner": "ana@example.com"}
+    goals.goals["g-bo"] = {"status": "active", "max_usd": None, "max_parallel": None, "owner": "bo@example.com"}
+    anas = [tasks.add(f"{repo}-a{n}", goal_id="g-ana") for n in range(3)]
+    bos = tasks.add(f"{repo}-b", goal_id="g-bo")
+    admission, started = _admission(tasks, goals, max_running=2)
+
+    first = await admission.pass_once()
+
+    assert first.started == [anas[0], bos], "one each, though Ana queued three first"
+    assert first.held[anas[1]].startswith("the system already runs 2 tasks")

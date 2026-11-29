@@ -74,11 +74,20 @@ def standing_checks(repo: str) -> list[str]:
     from meta_harness.planner import repos
 
     try:
-        registered = repos.get(repo)
+        return list(repos.settings(repo).default_checks)
     except Exception as err:  # noqa: BLE001 - with no registry to read there is nothing to check the base with
         activity.logger.warning("base checks: the repo registry could not be read: %s", err)
         return []
-    return list(registered.default_checks) if registered else []
+
+
+async def _checks_for(request: BaseChecksRequest) -> list[str]:
+    """The repo's standing checks as the task's goal's owner set them for this repo, else the registry's."""
+    from meta_harness import user_keys
+    from meta_harness.run_service import activities
+
+    owner = ((await activities._who_pays(request.task_id)) or {}).get("owner")
+    with user_keys.paying_for(owner):
+        return await asyncio.to_thread(standing_checks, request.repo)
 
 
 def kept(repo: str, commit: str, commands: list[str]) -> BaseChecksResult:
@@ -183,7 +192,7 @@ def _run_id(workflow_id: str) -> str:
 async def known_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
     """What is kept for the repo's standing checks at its base's newest commit. Nothing to check, and nothing
     missing, for a repo with no standing checks."""
-    commands = await asyncio.to_thread(standing_checks, request.repo)
+    commands = await _checks_for(request)
     if not commands:
         return BaseChecksResult()
     try:
@@ -250,7 +259,7 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
     from meta_harness.run_service import activities
 
     info = activity.info()
-    commands = await asyncio.to_thread(standing_checks, request.repo)
+    commands = await _checks_for(request)
     mine = await asyncio.to_thread(claim, request.repo, request.commit, commands, request.task_id)
     if not mine:
         return await asyncio.to_thread(kept, request.repo, request.commit, commands)

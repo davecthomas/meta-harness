@@ -102,6 +102,7 @@ from meta_harness.planner import (
     unstick_api,
     sysadmin,
     user_keys_api,
+    user_trackers,
     users,
     splits,
 )
@@ -121,6 +122,7 @@ from meta_harness.planner.sweep import (
     still_as_read,
 )
 from meta_harness.planner.tracker import Tracker, TrackerError, outside_author, parse_ref
+from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import Source
 from meta_harness.supervisor import ledger
@@ -1157,6 +1159,8 @@ def create_app(
         """Save the signed-in user's own settings. Each user writes only their own row. A default repo is one a
         goal of theirs could name: in the registry, or one they can push to with their own connection."""
         body.planner.repos = await goal_repos(body.planner.repos, who)
+        # A repo's settings are kept by its name in lower case, as the registry reads names.
+        body.overrides.repos = {name.strip().lower(): value for name, value in body.overrides.repos.items()}
         mine = body.overrides.model_dump(mode="json")
         reasons = overrides.check(mine, *sysadmin_defaults(), config_store.current_document("tiers"))
         if reasons:
@@ -1197,6 +1201,11 @@ def create_app(
                 for name, models in overrides.tier_models(config_store.current_document("tiers")).items()
             ],
             "models": overrides.allowed_models(config_store.current_document("tiers")),
+            # The registry's checks and deploy check for each repo it lists.
+            "repos": {
+                name: {"default_checks": repo.default_checks, "deploy_check": repo.deploy_check}
+                for name, repo in repos.registry().items()
+            },
         }
 
     @app.get("/v1/repos/{owner}/{name}/checks")
@@ -2036,6 +2045,9 @@ def create_app(
     user_keys.backend()
     user_keys.install(user_keys_api.resolve)
     user_keys_api.register_routes(app, operator, events, gateway_transport, tasks=tasks, load=load)
+    # A user's own Jira sign-in, and the Jira adapter told whose account a call is for.
+    user_trackers.register(app, operator, events)
+    jira_tracker.signin_for = user_trackers.signin(user_keys_api.standing)
     app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)
     overview.register(app, operator, app.state.overview)
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))

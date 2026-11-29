@@ -85,6 +85,34 @@ def conflicts(wanted: list[str], held: list[str]) -> bool:
     return WHOLE_REPO in wanted or WHOLE_REPO in held or any(_overlap(a, b) for a in wanted for b in held)
 
 
+def fair_order(queued: list[dict], owner_of: dict[str, str], running: dict[str, int]) -> list[dict]:
+    """The queued tasks in the order they are considered, so that no user takes every free slot.
+
+    Each next task is the first waiting task of the user who has the fewest tasks running or already picked,
+    so users take turns and a user who queues 20 tasks does not delay a user who queues one. A user's own
+    tasks keep the order the queue gave them (priority, then age), and a tie between users goes to the task
+    earlier in the queue. A task of no user, such as a deploy's smoke task, is the deployment's own and comes
+    first. With one user the order is the queue's own.
+
+    owner_of: each task's user, by task id; a task missing from it is the deployment's own. running: how many
+    tasks each user has running now.
+    """
+    own = [task for task in queued if not owner_of.get(task["id"])]
+    waiting: dict[str, list[tuple[int, dict]]] = {}
+    for place, task in enumerate(queued):
+        if owner := owner_of.get(task["id"]):
+            waiting.setdefault(owner, []).append((place, task))
+    counts = {owner: running.get(owner, 0) for owner in waiting}
+    ordered = list(own)
+    while waiting:
+        owner = min(waiting, key=lambda o: (counts[o], waiting[o][0][0]))
+        ordered.append(waiting[owner].pop(0)[1])
+        counts[owner] += 1
+        if not waiting[owner]:
+            del waiting[owner]
+    return ordered
+
+
 class Admission:
     def __init__(
         self,
@@ -137,7 +165,7 @@ class Admission:
         for task_id in in_flight:
             if goal_id := self._running_goal.get(task_id):
                 per_goal[goal_id] = per_goal.get(goal_id, 0) + 1
-        for task in queued:
+        for task in await self._in_turn(queued, in_flight, goals):
             if task["id"] in in_flight:
                 continue
             # A deploy's smoke task runs whatever is running: it is tiny, and the deploy waits on it.
@@ -247,6 +275,31 @@ class Admission:
                 result.released.append(task_id)
         self._running_goal = running
         self._published = published
+
+    async def _in_turn(self, queued: list[dict], in_flight: set[str], goals: dict) -> list[dict]:
+        """The queued tasks in the order they are considered: users take turns (fair_order). A task's user is
+        its goal's owner. A goal that cannot be read leaves its task the deployment's own for this pass, which
+        only moves it forward: its own hold says why it cannot start."""
+        if self.goals is None:
+            return queued
+
+        async def owner(goal_id: str | None) -> str:
+            if not goal_id:
+                return ""
+            if goal_id not in goals:
+                try:
+                    goals[goal_id] = await asyncio.to_thread(self.goals.get, goal_id)
+                except Exception:  # noqa: BLE001 - the task's own goal hold reports it
+                    return ""
+            goal = goals[goal_id]
+            return str(goal.get("owner") or goal.get("created_by") or "").lower()
+
+        owner_of = {task["id"]: await owner(task.get("goal_id")) for task in queued if task["id"] not in in_flight}
+        running: dict[str, int] = {}
+        for task_id in in_flight:
+            if who := await owner(self._running_goal.get(task_id)):
+                running[who] = running.get(who, 0) + 1
+        return fair_order(queued, owner_of, running)
 
     def _goal_parallel_hold(self, task: dict, goals: dict, per_goal: dict[str, int]) -> Hold | None:
         """Why the task waits for its goal's own parallel limit, when the goal sets one and runs that many."""

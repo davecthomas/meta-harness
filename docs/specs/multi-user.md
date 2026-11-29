@@ -252,9 +252,9 @@ whether the group's maximum is too low.
 4. Model keys: Settings, Secret Manager, the model list, grants that name a profile. Built. An admin with
    no key of their own uses the deployment's keys, so the deployment keeps running as users add theirs.
 5. The sysadmin console. Built: user statistics at /sysadmin, with the pages only a sysadmin may open.
-   A user's own planner voice, spend limits and models for each kind of task are built. Their own repo
-   settings and their own trackers come next.
-6. Fair share in the scheduler.
+   A user's own planner voice, spend limits, models for each kind of task and repo settings are built. So is
+   their own Jira sign-in. The Jira site and its projects are still the sysadmin's.
+6. Fair share in the scheduler. Built: users take turns for a free sandbox (scheduler/admission.py).
 7. The worker group, Cloud SQL and Temporal.
 
 The version becomes 1.0.0 when step 5 has merged: by then users are separate, pay for their own calls, and

@@ -60,3 +60,20 @@ def _parse(loaded: dict) -> dict[str, Repo]:
 
 def get(name: str) -> Repo | None:
     return registry().get(name.lower())
+
+
+def settings(name: str) -> Repo:
+    """A repo's settings for the work being done now: the registry's, with the checks and the deploy check the
+    user the work is for set for this repo themselves (meta_harness/overrides.py). A repo the registry does not
+    list has only what that user set: no checks and no deploy check, where they set none."""
+    from meta_harness import overrides
+
+    listed = get(name) or Repo(name, "github", [])
+    mine = (overrides.current().get("repos") or {}).get(name.lower()) or {}
+    checks, deploy = mine.get("default_checks"), mine.get("deploy_check")
+    return Repo(
+        listed.name,
+        listed.tracker,
+        [str(c) for c in checks] if checks is not None else listed.default_checks,
+        str(deploy).strip() if deploy is not None else listed.deploy_check,
+    )

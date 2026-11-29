@@ -2865,6 +2865,8 @@ Settings page under "Planner and spend limits":
 - The spend limit of one planning run, and of the planning the planner starts by itself.
 - The models that run each kind of task: a routing tier's candidates, picked from those the sysadmin's tiers
   name.
+- A repo's own settings: the checks to run and the check that says a change is deployed. The registry gives
+  the default, and a repo it does not list has only what the user set (`repos.settings`).
 
 The run service's router reads the owner's models when it routes a task (`GET /v1/payer` answers them with
 the providers the owner has a key for). A candidate of a provider the owner has no key for is left out, and a
@@ -2898,6 +2900,20 @@ is for:
   run of a goal they own ends with what to do.
 - The deployment's own work, such as a deploy's smoke task, uses the
   deployment's keys.
+
+The scheduler gives users turns (`scheduler/admission.py`, `fair_order`). Each pass considers the queued
+tasks in an order where the next task is the first waiting task of the user with the fewest tasks running or
+already picked. A user who queues 20 tasks does not delay a user who queues one. A user's own tasks keep the
+queue's order, by priority and then age, so a priority orders a user's own work and moves nobody else's. A
+task of no user, such as a deploy's smoke task, comes first. A task's user is its goal's owner.
+
+A user's goal reads and writes Jira as that user (`planner/user_trackers.py`). They give their Jira account
+and an API token in Settings. The token goes to the same secret store as a model key, and only this service
+reads it back, to sign in. The Jira adapter asks whose account a call is for (`jira.signin_for`): the own
+account of the user the work is for, the deployment's for the deployment's own work and for an admin with
+none, and a refusal with what to do for any other user with none. The Jira site, its projects and its
+statuses are the sysadmin's, under Configuration. GitHub Issues needs no sign-in here: a goal works on GitHub
+as its creator.
 
 A run's grant names the owner's profile (`GET /v1/payer`, which the run service
 asks before `POST /v1/run-grants`). The planner's own model calls for a goal

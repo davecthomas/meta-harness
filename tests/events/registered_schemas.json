@@ -2346,5 +2346,29 @@
       "provider"
     ],
     "type": "object"
+  },
+  "user_tracker_set v1": {
+    "additionalProperties": true,
+    "properties": {
+      "tracker": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "tracker"
+    ],
+    "type": "object"
+  },
+  "user_tracker_removed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "tracker": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "tracker"
+    ],
+    "type": "object"
   }
 }
