@@ -103,6 +103,10 @@ test("an admin sees the totals, the chart with its trend, where the money went a
   expect(stats.textContent).toContain("$105.90");
   expect(stats.textContent).toContain("Rising $0.63 a day");
   expect(asked[0]).toMatch(/^\/v1\/costs\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d&bucket=day&group_by=source$/);
+  // With no range in the address, the page shows the last 7 days.
+  const [from, to] = [/from=([\d-]+)/.exec(asked[0])![1], /to=([\d-]+)/.exec(asked[0])![1]];
+  expect((Date.parse(to) - Date.parse(from)) / 86_400_000).toBe(6);
+  expect(screen.getByRole("radio", { name: "7 days" }).getAttribute("aria-checked") ?? (screen.getByRole("radio", { name: "7 days" }) as HTMLInputElement).checked.toString()).toBe("true");
 
   const chart = screen.getByTestId("cost-chart");
   expect(chart.querySelectorAll("path[data-series]").length).toBe(3);

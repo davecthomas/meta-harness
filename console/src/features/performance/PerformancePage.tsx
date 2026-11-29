@@ -13,6 +13,8 @@ import { CostChart, seriesColor, usd } from "./CostChart";
 // sees every cost source; anyone else, the model cost of their own work, and the page says which it is showing.
 // The range, bucket, breakdown and filters live in the URL, so a view can be shared.
 
+const DEFAULT_RANGE = "7";
+
 const RANGES = [
   { value: "7", label: "7 days" },
   { value: "30", label: "30 days" },
@@ -114,7 +116,8 @@ function Stat(props: { label: string; value: string; note?: React.ReactNode; exp
 
 export function PerformancePage() {
   const [params, setParams] = useSearchParams();
-  const range = params.get("range") ?? "30";
+  // The last 7 days unless the URL names another range: the week is what an owner looks at first.
+  const range = params.get("range") ?? DEFAULT_RANGE;
   const bucket = params.get("bucket") ?? "day";
   // A regular user sees only their own AI costs: the category is AI, whatever the URL says.
   const [own, setOwn] = useState(false);
@@ -125,7 +128,10 @@ export function PerformancePage() {
   const by = breakdown.value;
   const custom = range === "custom";
   const span = useMemo(
-    () => (custom ? { from: params.get("from") ?? rangeDays(30).from, to: params.get("to") ?? rangeDays(30).to } : rangeDays(Number(range) || 30)),
+    () =>
+      custom
+        ? { from: params.get("from") ?? rangeDays(Number(DEFAULT_RANGE)).from, to: params.get("to") ?? rangeDays(Number(DEFAULT_RANGE)).to }
+        : rangeDays(Number(range) || Number(DEFAULT_RANGE)),
     [custom, range, params],
   );
   // Only the category's own filters apply: one left in the URL from another category would hide its costs.
