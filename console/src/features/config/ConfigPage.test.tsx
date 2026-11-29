@@ -107,7 +107,7 @@ test("a refused save shows each reason beside the value it is about, the rest on
   stub(() => respond({ detail: { reasons: ["tier standard has no candidates", "default_tier is required: the router needs a tier", "the router does not parse: x"] } }, 422));
   renderPage();
 
-  fireEvent.click(await screen.findByRole("button", { name: "Remove model 1 in standard" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove coding model 1 in standard" }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
   fireEvent.click(await screen.findByRole("button", { name: "Save as version 2" }));

@@ -295,13 +295,13 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         readOnly={s.readOnly}
         onCommit={(v) => stageOptional(s, [...path, "description"], v.trim())}
       />
-      <SubTitle mt="md">Models, in the order tried</SubTitle>
+      <SubTitle mt="md">Coding models, in the order tried</SubTitle>
       <Stack gap={6}>
         {candidates.map((candidate, i) => {
           const { profile, model } = splitCandidate(String(candidate));
           const was = original[i] === undefined ? null : splitCandidate(String(original[i]));
           const replace = (next: string) => setCandidates(candidates.map((m, j) => (j === i ? next : m)));
-          const where = `model ${i + 1} in ${tier.name}`;
+          const where = `coding model ${i + 1} in ${tier.name}`;
           return (
             <Stack key={i} gap={2}>
               <Group gap="xs" wrap="nowrap" align="center">
@@ -351,12 +351,12 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         })}
         <Reasons reasons={s.reasons(`${at}:candidates`)} />
         {original.length > candidates.length && <Badge size="xs" color="yellow" variant="light" tt="none">not saved: {original.length - candidates.length} removed</Badge>}
-        {!s.readOnly && <RemovedRows compact what={`model of ${tier.name}`} testId={`candidate of ${tier.name}`} rows={removedCandidates} />}
+        {!s.readOnly && <RemovedRows compact what={`coding model of ${tier.name}`} testId={`candidate of ${tier.name}`} rows={removedCandidates} />}
       </Stack>
       {!s.readOnly && (
         <Group mt="sm">
           <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={() => setCandidates([...candidates, joinCandidate(profiles[0] ?? "", "")])}>
-            Add a model to {tier.name}
+            Add a coding model to {tier.name}
           </Button>
         </Group>
       )}
