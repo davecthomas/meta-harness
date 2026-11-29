@@ -53,7 +53,7 @@ export const WORK_EVENTS = [
   "issue_added", "issue_joined", "issue_dropped", "issue_released", "issue_closed", "issue_split", "issue_sized",
   "task_created", "task_status_changed", "task_held", "task_unblocked", "task_cancel_requested",
   "pull_request_opened", "pull_request_merged", "pull_request_closed", "pull_request_reviewed", "pull_request_checks",
-  "budget_hold", "budget_decision", "review_hold", "review_proceeded",
+  "budget_hold", "budget_decision", "review_hold", "review_proceeded", "run_service_lost",
   "operator_review_claimed", "operator_review_released", "operator_review_submitted",
 ];
 

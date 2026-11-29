@@ -223,3 +223,46 @@ async def test_a_network_docker_refuses_for_a_moment_is_asked_for_again(monkeypa
     monkeypatch.setattr(sandbox, "_docker", never)
     with pytest.raises(sandbox.SandboxError, match="failed after 4 tries: docker exited 1 and said nothing"):
         await sandbox._ensure_network("mh-run-y", "run-y", "ref")
+
+
+# --- A run's services, watched while it runs -----------------------------------------------------------
+
+
+def _docker_saying(states: dict[str, tuple[int, str]]):
+    """A stand-in for docker inspect: each container's exit code and output, by name."""
+
+    async def docker(*args: str, env=None):
+        code, out = states.get(args[-1], (1, ""))
+        return code, out, ""
+
+    return docker
+
+
+async def test_a_run_whose_services_are_up_has_lost_none(monkeypatch):
+    name = sandbox.database_name("task:run-1")
+    monkeypatch.setattr(
+        sandbox, "_docker", _docker_saying({name: (0, "true false 0\n"), sandbox.EGRESS_PROXY: (0, "true\n")})
+    )
+    assert await sandbox.lost_service("task:run-1", ("postgres",)) == ""
+    # A run with no database is not asked about one.
+    monkeypatch.setattr(sandbox, "_docker", _docker_saying({sandbox.EGRESS_PROXY: (0, "true\n")}))
+    assert await sandbox.lost_service("task:run-1", ()) == ""
+
+
+async def test_a_database_killed_for_memory_is_lost_even_once_it_has_started_again(monkeypatch):
+    """What happened on 2026-11-29: the kernel killed the run's database, and nothing told the run."""
+    name = sandbox.database_name("task:run-1")
+    up = {sandbox.EGRESS_PROXY: (0, "true\n")}
+    monkeypatch.setattr(sandbox, "_docker", _docker_saying({**up, name: (0, "false true 0\n")}))
+    assert "stopped for using more memory" in await sandbox.lost_service("task:run-1", ("postgres",))
+    # Started again by its restart policy: it runs, and it is empty.
+    monkeypatch.setattr(sandbox, "_docker", _docker_saying({**up, name: (0, "true false 1\n")}))
+    said = await sandbox.lost_service("task:run-1", ("postgres",))
+    assert "stopped for using more memory" in said and "is gone" in said
+    monkeypatch.setattr(sandbox, "_docker", _docker_saying(up))
+    assert "is gone" in await sandbox.lost_service("task:run-1", ("postgres",))
+
+
+async def test_a_stopped_egress_proxy_is_lost(monkeypatch):
+    monkeypatch.setattr(sandbox, "_docker", _docker_saying({sandbox.EGRESS_PROXY: (0, "false\n")}))
+    assert "the egress proxy" in await sandbox.lost_service("task:run-1", ())

@@ -105,6 +105,8 @@ REGISTRY: list[EventType] = [
             ["run_id", "kind", "template", "prompt"],
         ),
     ),
+    # A run was stopped because a service it was given had stopped: its database, or the egress proxy.
+    EventType("run_service_lost", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Where a run came from, as the control plane knows it (run_service/run_provenance.py), before the run starts.
     EventType(
         "run_provenance",

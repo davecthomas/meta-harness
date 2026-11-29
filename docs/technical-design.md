@@ -2262,6 +2262,18 @@ them:
   in a sandbox allowed 2. A run given a database also gets
   `MH_REQUIRE_DATABASE=1`, and this repo's tests stop at once when that
   database cannot be reached (`tests/conftest.py`), with what to do.
+
+  The run service also watches what it gave the run. Every
+  `SERVICE_WATCH_SECONDS` (15), `sandbox.lost_service` looks at the run's
+  database container and at the egress proxy. A database that is gone,
+  stopped, killed for memory, or started again empty is lost, and so is a
+  stopped proxy. The run is then stopped at once
+  (`activities._watch_services`), a `run_service_lost` event records why on
+  the task, and the run ends as `ServiceLost`. The workflow does not run it
+  again as it is: the task's next model starts in a sandbox of its own, and
+  with none left the task fails with that reason, which the Task Manager and
+  the operator read. Before, nothing told a run its database had died, and
+  its agent went on paying for model turns against nothing.
   Before, this repo's `db` tests could not run there, and every review
   reported it. One fix run spent 75 turns trying to start a Postgres in
   `/tmp`.
