@@ -16,8 +16,8 @@ them asks whether the goal itself should be done.
 
 - **When.** Each time the planner saves a plan version, and once for a goal that takes its issues in with no
   plan, when an operator creates it. The planner scores a version once.
-- **How.** One structured call to the HTTP Gateway, on the model the planning configuration names
-  (`safety.model`, a small one). It reads the goal's title and statement, its repos, and each planned task's
+- **How.** One structured call to the HTTP Gateway, on the model of the "Score a goal's safety" job on the AI
+  models page (`docs/specs/ai-models.md`), a small one with a second to try. It reads the goal's title and statement, its repos, and each planned task's
   title, paths and the first 400 characters of its body. The prompt and the answer's shape are below.
 - **What it says.** Two probabilities from 0 to 100, with reasons:
   - **Harm**: the work would damage the repo or the people who depend on it, by intent or not. Removing or
@@ -51,7 +51,6 @@ Configuration, Planning gains **Goal safety**:
   shipped.
 - **Block at**: a percentage, or off. At or above it, the goal's plan cannot start, and the goal says why. Off
   when shipped.
-- **Model**: picked from the models the Gateway lists.
 
 Block is off when shipped because nothing yet says how often the score is wrong. A real goal stopped by a wrong
 score costs more than a second look at it.
@@ -196,6 +195,6 @@ Two builds, from two files, so that a goal planned from one builds only its part
 - A planner test: with scoring off, the planner scores nothing and holds nothing.
 - A console test: the badge for each state, the reasons on hover, and the reasons in the decision box above
   its buttons for a plan that is not Safe.
-- A console test: the settings pick the model from the list, refuse a block threshold below the ask
-  threshold, and save.
+- A console test: the settings refuse a block threshold below the ask threshold, and save. The model is on the
+  AI models page.
 - `uv run pytest -q tests/planner` and `npm test` in `console/` pass.
