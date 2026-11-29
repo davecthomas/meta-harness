@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ActionIcon, Badge, Button, Code, Group, MultiSelect, Stack, Text, Tooltip } from "@mantine/core";
-import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconInfoCircle, IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { Facts, SectionTitle } from "../../components/ui";
@@ -17,9 +17,23 @@ function withValue(options: string[], value: string): string[] {
 
 // One job's models, numbered from the one tried first, each picked from the allowed models; and the harness
 // profile of a job that runs in a sandbox.
-function JobModels({ job, staging: s, options, profiles }: { job: AiModelJob; staging: Staging; options: string[]; profiles: string[] }) {
+function JobModels({ job, staging: s, options, profiles, inUse }: { job: AiModelJob; staging: Staging; options: string[]; profiles: string[]; inUse: string }) {
   const mine: { models?: string[]; profile?: string } = s.document.jobs?.[job.key] ?? {};
   const models = mine.models ?? [];
+  // The embedding model is shown and not changed here: it has no fallback, and the goals already compared
+  // were compared with it.
+  if (!job.fallback) {
+    return (
+      <Group gap={6} wrap="nowrap" data-testid={`job-${job.key}`}>
+        <Code>{models[0] || inUse || "none"}</Code>
+        <Tooltip label="No embedding model fallback supported.">
+          <ActionIcon variant="subtle" color="gray" size="sm" aria-label="No embedding model fallback supported.">
+            <IconInfoCircle size={16} />
+          </ActionIcon>
+        </Tooltip>
+      </Group>
+    );
+  }
   const was: string[] = s.original.jobs?.[job.key]?.models ?? [];
   const set = (next: string[]) => s.stage(["jobs", job.key, "models"], next);
   const full = !job.many && models.length >= 1;
@@ -64,7 +78,6 @@ function JobModels({ job, staging: s, options, profiles }: { job: AiModelJob; st
             Add a model
           </Button>
         )}
-        {!job.fallback && <Badge variant="light" color="gray">No fallback</Badge>}
         {job.tool && (
           <Group gap={6} wrap="nowrap">
             <Text size="xs" c="dimmed">Runs on</Text>
@@ -91,12 +104,10 @@ function JobModels({ job, staging: s, options, profiles }: { job: AiModelJob; st
 // models: the models a coding, planning or review run can use; classifiers: the classifier engines.
 export function AiModelsView({ staging: s, profileTools, models, classifiers }: { staging: Staging; profileTools: Record<string, string[]>; models: string[]; classifiers?: ClassifierList }) {
   const [page, setPage] = useState<AiModelsPage | null>(null);
-  const [embedding, setEmbedding] = useState<string[]>([]);
   const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
     api.aiModels().then(setPage, (err) => setFailed(err instanceof Error ? err.message : String(err)));
-    api.embeddingModelNames().then(setEmbedding, () => setEmbedding([]));
   }, []);
 
   const allowed: string[] = s.document.allowed ?? [];
@@ -149,7 +160,8 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
           <JobModels
             job={job}
             staging={s}
-            options={(job.fallback ? models : embedding).filter((m) => permitted.has(m))}
+            options={models.filter((m) => permitted.has(m))}
+            inUse={page?.embedding ?? ""}
             profiles={profiles.filter((name) => !job.tool || (profileTools[name] ?? []).includes(job.tool))}
           />,
           job.does,

@@ -31,6 +31,7 @@ const PAGE = {
     { key: "similar_goals", name: "Find similar goals", does: "Embeds", tool: "", fallback: false, optional: false, many: false },
   ],
   known: [...DOC.allowed, "claude:claude-fable-5", "openai:text-embedding-3-large"],
+  embedding: "openai:text-embedding-3-small",
 };
 const TOOLS = { "pi-lean": ["bash"], "pi-plan": ["read", "create_issue"], "pi-review": ["read", "submit_review"], "pi-second": ["submit_review"] };
 const MODELS = ["claude:claude-sonnet-5-5", "claude:claude-opus-5-5", "openai-responses:gpt-6-sol", "claude:claude-haiku-5-5", "claude:claude-fable-5"];
@@ -85,13 +86,12 @@ test("a model is added to a job, moved first and removed; the only model of a jo
   expect(screen.queryByRole("button", { name: "Add a model to Plan a goal" })).toBeNull();
 });
 
-test("finding similar goals takes one model and says it has no fallback", async () => {
+test("the embedding model is shown, not changed, and its note says it has no fallback", async () => {
   show();
   const similar = await screen.findByTestId("job-similar_goals");
-  expect(similar.textContent).toContain("No fallback");
-  expect(within(similar).queryByRole("button", { name: "Add a model to Find similar goals" })).toBeNull();
-  expect(within(similar).queryByRole("button", { name: /Move model/ })).toBeNull();
-  expect(screen.getByTestId("job-plan").textContent).not.toContain("No fallback");
+  expect(similar.textContent).toContain("openai:text-embedding-3-small");
+  expect(within(similar).getByLabelText("No embedding model fallback supported.")).toBeTruthy();
+  expect(within(similar).queryByRole("button", { name: /Add a model|Remove model|Edit/ })).toBeNull();
 });
 
 test("a job that may be off says so with no model, and can be given one", async () => {

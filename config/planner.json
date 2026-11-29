@@ -85,5 +85,19 @@
       "cutoff": 0.7,
       "most": 3
     }
+  },
+  "job_fallbacks": {
+    "size": [
+      "claude:claude-haiku-5-5"
+    ],
+    "write": [
+      "openai-responses:gpt-6-luna"
+    ],
+    "report": [
+      "openai-responses:gpt-6-luna"
+    ],
+    "clean_up": [
+      "openai-responses:gpt-6-luna"
+    ]
   }
 }
