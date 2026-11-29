@@ -7,10 +7,15 @@ run in their own check, so for such a change the two slow checks say nothing new
 that a task's review then waits on.
 
 A change that touches only documentation needs no check at all: no test, build or image reads those files.
-So the answer has three values. Reads the changed files' paths on stdin, one a line, and prints `docs` when
-every one is documentation (every check is skipped), `skip` when every one is the console's source or
-documentation (the two slow checks are skipped), and `run` otherwise, an empty list included: when in doubt,
-the checks run. A push to main never asks: every check runs there. The deploy waits for them unless
+A change to the console's source and documentation alone, such as a string's wording, needs only the console's
+own check: no Python file, service or image changed. The console check also scans the console's strings for
+slop then, the part of the Python suite that reads them (tests/outbound/test_fixed_strings.py).
+
+So the answer has four values. Reads the changed files' paths on stdin, one a line, and prints `docs` when
+every one is documentation (every check is skipped), `console` when every one is the console's source or
+documentation (only the console's check runs), `skip` when every one is the console's source or prose any
+check reads, such as AGENTS.md (the two slow checks are skipped), and `run` otherwise, an empty list included:
+when in doubt, the checks run. A push to main never asks: every check runs there. The deploy waits for them unless
 the merged files are exactly those the pull request's checks passed on (tested_already.py).
 """
 
@@ -37,10 +42,21 @@ def only_docs(paths: list[str]) -> bool:
     return bool(changed) and all(path.startswith(DOCS_PREFIXES) or path in DOCS_FILES for path in changed)
 
 
+CONSOLE_PREFIXES = ("console/src/", *DOCS_PREFIXES)
+
+
+def only_console(paths: list[str]) -> bool:
+    """True only for a change that touches nothing but the console's source and documentation no check reads."""
+    changed = [path.strip() for path in paths if path.strip()]
+    return bool(changed) and all(path.startswith(CONSOLE_PREFIXES) or path in DOCS_FILES for path in changed)
+
+
 def scope(paths: list[str]) -> str:
-    """`docs`, `skip` or `run`, as the module docstring says."""
+    """`docs`, `console`, `skip` or `run`, as the module docstring says."""
     if only_docs(paths):
         return "docs"
+    if only_console(paths):
+        return "console"
     return "run" if needs_slow_checks(paths) else "skip"
 
 

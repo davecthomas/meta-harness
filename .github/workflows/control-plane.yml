@@ -46,8 +46,9 @@ jobs:
   test:
     name: control plane tests
     needs: scope
-    # Only an explicit docs answer skips: if the scope job fails or is canceled, the check still runs.
-    if: ${{ always() && needs.scope.outputs.scope != 'docs' }}
+    # Only an explicit docs or console answer skips: if the scope job fails or is canceled, the check still runs.
+    # A console-only change runs the one test that reads the console, in the console's own job.
+    if: ${{ always() && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -99,7 +100,7 @@ jobs:
   quality:
     name: what this change adds unchecked
     needs: scope
-    if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' }}
+    if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -184,3 +185,13 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # A console-only change skips the control plane's tests, and one of them reads the console's strings: the
+      # slop scan of every string a person sees (tests/outbound/test_fixed_strings.py). It runs here instead.
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        if: needs.scope.outputs.scope == 'console'
+        with:
+          version: "0.12.5"
+      - name: the console's strings keep the writing rules
+        if: needs.scope.outputs.scope == 'console'
+        working-directory: .
+        run: uv sync --locked && uv run pytest -q tests/outbound/test_fixed_strings.py -k console_shows

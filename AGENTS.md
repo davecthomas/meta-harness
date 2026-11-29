@@ -33,7 +33,9 @@ and what is planned.
   sandbox or image problem to fix, not a check to weaken.
 - Those two checks are skipped on a pull request that touches only the
   console's source (`console/src`) or the docs, which cannot change what they
-  prove (`deploy/checks_scope.py`). Every other pull request runs them, and so
+  prove (`deploy/checks_scope.py`). A pull request that touches only the
+  console's source and the docs runs only the console check, with the slop
+  scan of the console's strings. Every other pull request runs them, and so
   does every push to main. The deploy waits for main's checks unless the
   merged files are exactly the ones the pull request's checks passed on
   (`deploy/tested_already.py`).

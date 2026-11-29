@@ -388,20 +388,44 @@ def test_only_a_console_source_or_docs_change_skips_the_slow_checks():
     assert scope.needs_slow_checks([]), "with nothing to go on, the checks run"
 
 
+def test_a_change_to_the_consoles_source_alone_runs_only_the_console_check():
+    """A string's wording took a five-minute Python suite (2026-11-29): no Python file had changed."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("checks_scope", ROOT / "deploy" / "checks_scope.py")
+    scope = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scope)
+
+    assert scope.scope(["console/src/features/config/SkillsView.tsx"]) == "console"
+    assert scope.scope(["console/src/api.ts", "docs/technical-design.md", "README.md"]) == "console"
+    assert scope.scope(["docs/technical-design.md"]) == "docs"
+    # AGENTS.md is read by a Python test, and any other file may change what one tests: they run.
+    assert scope.scope(["console/src/api.ts", "AGENTS.md"]) == "skip"
+    assert scope.scope(["console/src/api.ts", "src/meta_harness/planner/service.py"]) == "run"
+    assert scope.scope(["console/package.json"]) == "run"
+    assert scope.scope([]) == "run"
+    workflow = (ROOT / ".github" / "workflows" / "control-plane.yml").read_text()
+    test_job = workflow.split("  test:", 1)[1].split("\n    steps:", 1)[0]
+    assert "needs.scope.outputs.scope != 'console'" in test_job
+    console_job = workflow.split("  console:", 1)[1]
+    assert "uv run pytest -q tests/outbound/test_fixed_strings.py -k console_shows" in console_job, "the scan moves"
+
+
 def test_the_checks_skip_only_on_an_explicit_answer_and_never_on_main():
     workflow = (ROOT / ".github" / "workflows" / "e2e.yml").read_text()
     guard = "if: ${{ always() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}"
     assert workflow.count(guard) == 3, "the end-to-end check, the sandbox check's parts and their one result"
     for job in ("  e2e:", "  image-check-parts:", "  image-checks:"):
         assert guard in workflow.split(job, 1)[1].split("\n    steps:", 1)[0], job
-    docs = "if: ${{ always() && needs.scope.outputs.slow != 'docs' }}"
+    docs = "if: ${{ always() && needs.scope.outputs.slow != 'docs' && needs.scope.outputs.slow != 'console' }}"
     assert docs in workflow.split("  harness-server:", 1)[1].split("\n    steps:", 1)[0]
     # Anything but a pull request, a push to main among them, runs them: the deploy waits for all five checks.
     assert 'slow=run\n          if [ "$EVENT" = pull_request ]; then' in workflow
     control = (ROOT / ".github" / "workflows" / "control-plane.yml").read_text()
     guard = "if: ${{ always() && needs.scope.outputs.scope != 'docs' }}"
-    for job in ("  test:", "  console:"):
-        assert guard in control.split(job, 1)[1].split("\n    steps:", 1)[0], job
+    assert guard in control.split("  console:", 1)[1].split("\n    steps:", 1)[0], "the console check"
+    tests = "if: ${{ always() && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}"
+    assert tests in control.split("  test:", 1)[1].split("\n    steps:", 1)[0], "the control plane tests"
     assert 'scope=run\n          if [ "$EVENT" = pull_request ]; then' in control
     deploy = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
     assert "sandbox runs this repo's checks" in deploy and "zero-cost end-to-end check" in deploy
