@@ -120,14 +120,48 @@ def pinned(pin: str) -> Candidate:
     return candidate(engine.strip(), model.strip())
 
 
-def router() -> AiRouteClassifier:
-    """The classify-only ai-api-unified router: over the active tiers version, or models.json's `router`."""
+def router(models: dict[str, list[str]] | None = None) -> AiRouteClassifier:
+    """The classify-only ai-api-unified router: over the active tiers version, or models.json's `router`.
+    models: a user's own candidates for a tier, by tier name, in place of the sysadmin's (overrides.py). They
+    apply where the tiers are read from the database, which is every deployment with users."""
     if _from_database():
+        from meta_harness import overrides
         from meta_harness.config import store
 
         version, document = store.active_document("tiers")
+        if models:
+            document = overrides.tiers(document, {"models": models})
         return _versioned_router(version, json.dumps(document, sort_keys=True))
     return _file_router()
+
+
+# The provider whose key a candidate's engine needs, by how the engine's name starts.
+ENGINE_PROVIDERS = (("claude", "anthropic"), ("anthropic", "anthropic"), ("openai", "openai"), ("gemini", "google"))
+
+
+def provider_of(engine: str) -> str | None:
+    """The provider whose key an engine needs; None for one that needs no user's key."""
+    return next((provider for start, provider in ENGINE_PROVIDERS if engine.lower().startswith(start)), None)
+
+
+def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: str) -> list[Candidate]:
+    """The candidates a run can use with the keys its goal's owner has: those of a provider they have a key
+    for. providers None: the deployment's keys pay, and every candidate stays.
+
+    Raises:
+        ValueError: None is left, with what to do.
+    """
+    if providers is None:
+        return candidates
+    kept = [c for c in candidates if provider_of(c.engine) is None or provider_of(c.engine) in providers]
+    if not kept:
+        needed = sorted({p for c in candidates if (p := provider_of(c.engine))})
+        raise ValueError(
+            f"no model for a {tier} task can run with the goal's owner's keys: its models need a key for "
+            f"{' or '.join(needed)}. Add one in Settings, under Model keys, or pick another model for {tier} tasks "
+            "under Planner and spend limits"
+        )
+    return kept
 
 
 @cache
@@ -135,7 +169,7 @@ def _file_router() -> AiRouteClassifier:
     return AIFactory.get_route_classifier()
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=64)
 def _versioned_router(version: int, document: str) -> AiRouteClassifier:
     """One router per tiers version, built once and shared by every route activity that sees that version."""
     return AIFactory.get_route_classifier(router=load_router_config(document))

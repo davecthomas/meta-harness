@@ -19,7 +19,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from meta_harness import db
+from meta_harness import db, overrides, owners
 from meta_harness.config import store as config_store
 from meta_harness.planner import (
     actions,
@@ -91,7 +91,13 @@ def _limits(goal: dict) -> tuple[dict[str, str], int | None]:
         policy = config_store.current_document("task_policy")
     except Exception:  # noqa: BLE001 - the plan is still shown, without what it may spend
         return {}, goal.get("max_parallel")
-    return dict(policy.get("max_usd_by_size") or {}), goal.get("max_parallel") or policy.get("max_parallel")
+    # The goal's owner may have set their own limit for a task of a size (overrides.py).
+    mine, ceiling = overrides.of(owners.owner_of(goal)), policy.get("max_task_usd")
+    limits = {
+        size: overrides.size_limit(size, limit, ceiling, mine)
+        for size, limit in (policy.get("max_usd_by_size") or {}).items()
+    }
+    return limits, goal.get("max_parallel") or policy.get("max_parallel")
 
 
 def _planning_usd() -> str | None:

@@ -71,3 +71,31 @@ def test_a_grant_carries_the_profile_only_when_one_pays(monkeypatch):
     asyncio.run(run_grants.issue(**terms))
 
     assert sent[0]["profile_id"] == "u-abc" and "profile_id" not in sent[1]
+
+
+def test_a_run_uses_only_models_of_a_provider_its_owner_has_a_key_for():
+    from meta_harness.run_service import routing
+    from meta_harness.run_service.shared import Candidate
+
+    def one(engine: str) -> Candidate:
+        return Candidate(label=f"harness:p/{engine}:m", profile_name="p", engine=engine, model="m", profile={})
+
+    all_three = [one("claude"), one("openai-responses"), one("gemini")]
+
+    assert routing.with_a_key(all_three, None, "standard") == all_three, "the deployment's keys pay: every one"
+    assert [c.engine for c in routing.with_a_key(all_three, ["openai", "google"], "standard")] == [
+        "openai-responses",
+        "gemini",
+    ]
+    with pytest.raises(ValueError) as none:
+        routing.with_a_key([one("claude")], ["openai"], "complex")
+    assert "no model for a complex task can run with the goal's owner's keys" in str(none.value)
+    assert "Add one in Settings, under Model keys" in str(none.value), "it says what to do"
+
+
+def test_the_route_asks_who_the_task_is_for_and_gets_their_models_and_providers(monkeypatch, tmp_path):
+    monkeypatch.setenv(user_keys.SETTING, f"file:{tmp_path}")
+    answer = {"owner": "ana@example.com", "profile_id": "u-abc", "models": {"standard": ["x"]}, "providers": ["openai"]}
+    _planner(monkeypatch, answer)
+    assert asyncio.run(activities._who_pays("t-1")) == answer
+    assert asyncio.run(activities._payer("t-1")) == "u-abc"

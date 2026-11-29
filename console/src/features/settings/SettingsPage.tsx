@@ -1,8 +1,8 @@
 import { GitHubSection } from "../github/GitHubConnect";
 import { ModelKeysSection } from "../keys/ModelKeys";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Paper, Title, useMantineColorScheme } from "@mantine/core";
-import { api, type UserSettings } from "../../api";
+import { api, type SettingDefaults, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { AutonomyPicker, autonomyOf } from "../goals/autonomy";
 import { ErrorAlert, Facts, PageHeader } from "../../components/ui";
@@ -13,7 +13,22 @@ const APPEARANCES = [
   { value: "system", label: "System" },
 ];
 
-// The signed-in user's own settings: what New goal starts from, appearance and notifications.
+const NO_OVERRIDES: UserSettings["overrides"] = {
+  voice: { tone: null, detail: null },
+  budgets: { small: null, medium: null, large: null },
+  planning: { max_usd: null, max_unasked_usd: null },
+  models: {},
+};
+
+// A candidate as a person reads it: harness:pi-lean/claude:claude-sonnet-5-5 is "claude-sonnet-5-5 on pi-lean".
+export function modelName(candidate: string): string {
+  const [profile, rest] = candidate.replace(/^harness:/, "").split("/", 2);
+  const model = (rest ?? "").split(":").slice(1).join(":");
+  return model && profile ? `${model} on ${profile}` : candidate;
+}
+
+// The signed-in user's own settings: what New goal starts from, their own values for the sysadmin's defaults,
+// appearance and notifications.
 // Each field edits in place and saves when it is committed.
 export function SettingsPage() {
   const [settings, setSettings] = useState<UserSettings | null>(null);
@@ -23,6 +38,8 @@ export function SettingsPage() {
   // first is in flight builds on the first's result instead of the settings both started from.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const [repos, setRepos] = useState<string[]>([]);
+  // The sysadmin's defaults, shown where the user has set no value of their own.
+  const [defaults, setDefaults] = useState<SettingDefaults | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { setColorScheme } = useMantineColorScheme();
 
@@ -35,6 +52,7 @@ export function SettingsPage() {
       (err) => setError(err instanceof Error ? err.message : String(err)),
     );
     api.repos().then((r) => setRepos(r.map((x) => x.name)), () => setRepos([]));
+    api.settingDefaults().then(setDefaults, () => setDefaults(null));
   }, []);
 
   // Saves one field. A failure is the field's refusal: it stays open with the reason.
@@ -58,6 +76,22 @@ export function SettingsPage() {
 
   if (!settings) return <ErrorAlert error={error} />;
   const planner = settings.planner;
+  // A service from before overrides answers without them, as during a deploy: the page then shows the defaults.
+  const mine = settings.overrides ?? NO_OVERRIDES;
+  const saveOverride = <K extends keyof UserSettings["overrides"]>(part: K, fields: Partial<UserSettings["overrides"][K]>) =>
+    save((s) => {
+      const now = s.overrides ?? NO_OVERRIDES;
+      return { ...s, overrides: { ...now, [part]: { ...now[part], ...fields } } };
+    });
+  const usd = (value: string | undefined) => (value === undefined ? "the default" : `$${Number(value).toFixed(2)}, the default`);
+  // A choice with the sysadmin's default as its first option, which stores no value of the user's own.
+  const choice = (values: string[], fallback: string | undefined) => [
+    { value: "", label: fallback ? `${fallback[0].toUpperCase()}${fallback.slice(1)}, the default` : "The default" },
+    ...values.map((v) => ({ value: v, label: `${v[0].toUpperCase()}${v.slice(1)}` })),
+  ];
+  const limit = (label: string, value: string | null, fallback: string | undefined, onSave: (v: string | null) => Promise<string | null>) => (
+    <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} prefix="$" allowEmpty empty={usd(fallback)} showSaved onCommit={(v) => onSave(v === null ? null : String(v))} />
+  );
 
   return (
     <>
@@ -72,7 +106,7 @@ export function SettingsPage() {
             ["Repositories", <InlineField kind="checkboxes" label="Repositories" value={planner.repos} data={repos} empty="No repositories yet: an admin adds one under Configuration, Repositories" showSaved onCommit={(v) => savePlanner({ repos: v })} />],
             [
               "Budget",
-              <InlineField kind="number" label="Budget" value={planner.max_usd === null ? null : Number(planner.max_usd)} min={0} decimalScale={2} prefix="$" allowEmpty empty="None" showSaved onCommit={(v) => savePlanner({ max_usd: v === null ? null : String(v) })} />,
+              <InlineField kind="number" label="Budget" value={planner.max_usd === null ? null : Number(planner.max_usd)} min={0} decimalScale={2} prefix="$" allowEmpty empty="The most one goal may spend" showSaved onCommit={(v) => savePlanner({ max_usd: v === null ? null : String(v) })} />,
             ],
             [
               "Without asking",
@@ -83,6 +117,32 @@ export function SettingsPage() {
                 onChange={(v) => void savePlanner({ autonomy: v, auto_merge: v === "full" })}
               />,
             ],
+          ]}
+        />
+      </Paper>
+      <Paper p="md" withBorder maw={720} mb="lg" data-testid="my-overrides">
+        <Title order={4} mb="sm">Planner, spend limits and models</Title>
+        <Facts
+          items={[
+            ["Planner's tone", <InlineField kind="select" label="Planner's tone" value={mine.voice.tone ?? ""} data={choice(["casual", "balanced", "formal"], defaults?.voice?.tone)} showSaved onCommit={(v) => saveOverride("voice", { tone: (v || null) as UserSettings["overrides"]["voice"]["tone"] })} />],
+            ["Planner's detail", <InlineField kind="select" label="Planner's detail" value={mine.voice.detail ?? ""} data={choice(["low", "medium", "high"], defaults?.voice?.detail)} showSaved onCommit={(v) => saveOverride("voice", { detail: (v || null) as UserSettings["overrides"]["voice"]["detail"] })} />],
+            ["A small task", limit("Spend limit of a small task", mine.budgets.small, defaults?.budgets?.small, (v) => saveOverride("budgets", { small: v }))],
+            ["A medium task", limit("Spend limit of a medium task", mine.budgets.medium, defaults?.budgets?.medium, (v) => saveOverride("budgets", { medium: v }))],
+            ["A large task", limit("Spend limit of a large task", mine.budgets.large, defaults?.budgets?.large, (v) => saveOverride("budgets", { large: v }))],
+            ...(defaults?.tiers ?? []).map((tier): [string, ReactNode] => [
+              `Models for a ${tier.name} task`,
+              <InlineField
+                kind="checkboxes"
+                label={`Models for a ${tier.name} task`}
+                value={mine.models?.[tier.name] ?? []}
+                // With none picked the sysadmin's models run, so each of those is marked as the default.
+                data={(defaults?.models ?? []).map((m) => ({ value: m, label: tier.models.includes(m) ? `${modelName(m)}, the default` : modelName(m) }))}
+                showSaved
+                onCommit={(v) => save((s) => ({ ...s, overrides: { ...(s.overrides ?? NO_OVERRIDES), models: { ...(s.overrides?.models ?? {}), [tier.name]: v } } }))}
+              />,
+            ]),
+            ["One planning run", limit("Spend limit of one planning run", mine.planning.max_usd, defaults?.planning?.max_usd, (v) => saveOverride("planning", { max_usd: v }))],
+            ["Planning without asking", limit("Spend limit of planning the planner starts by itself", mine.planning.max_unasked_usd, defaults?.planning?.max_unasked_usd, (v) => saveOverride("planning", { max_unasked_usd: v }))],
           ]}
         />
       </Paper>

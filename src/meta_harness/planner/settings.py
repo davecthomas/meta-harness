@@ -26,9 +26,47 @@ class PlannerDefaults(BaseModel):
     autonomy: Literal["ask", "standard", "full"] | None = None
 
 
+class VoiceOverride(BaseModel):
+    """How the planner writes to this user. None: the sysadmin's default."""
+
+    model_config = ConfigDict(extra="forbid")
+    tone: Literal["casual", "balanced", "formal"] | None = None
+    detail: Literal["low", "medium", "high"] | None = None
+
+
+class BudgetOverride(BaseModel):
+    """The spend limit of a task of each size, for this user's goals. None: the sysadmin's default."""
+
+    model_config = ConfigDict(extra="forbid")
+    small: Decimal | None = Field(default=None, gt=0)
+    medium: Decimal | None = Field(default=None, gt=0)
+    large: Decimal | None = Field(default=None, gt=0)
+
+
+class PlanningOverride(BaseModel):
+    """What planning may spend on this user's goals. None: the sysadmin's default."""
+
+    model_config = ConfigDict(extra="forbid")
+    max_usd: Decimal | None = Field(default=None, gt=0)
+    max_unasked_usd: Decimal | None = Field(default=None, gt=0)
+
+
+class Overrides(BaseModel):
+    """This user's own values for settings the sysadmin gives a default for (meta_harness/overrides.py)."""
+
+    model_config = ConfigDict(extra="forbid")
+    voice: VoiceOverride = Field(default_factory=VoiceOverride)
+    budgets: BudgetOverride = Field(default_factory=BudgetOverride)
+    planning: PlanningOverride = Field(default_factory=PlanningOverride)
+    # The models that run each kind of task, in the order they are tried, by routing tier. A tier left out, or
+    # with none, uses the sysadmin's.
+    models: dict[str, list[str]] = Field(default_factory=dict)
+
+
 class UserSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     planner: PlannerDefaults = Field(default_factory=PlannerDefaults)
+    overrides: Overrides = Field(default_factory=Overrides)
     appearance: Literal["light", "dark", "system"] = "system"
     # Browser notifications for new inbox items, once the operator allows them in the browser.
     notifications: bool = False

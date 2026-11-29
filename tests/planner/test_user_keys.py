@@ -275,6 +275,12 @@ def test_the_run_service_is_told_whose_profile_pays_for_a_task(keys):
     fake.tasks["t-1"] = {"id": "t-1", "goal_id": goal["id"]}
     fake.tasks["t-2"] = {"id": "t-2", "goal_id": None}
     told = client.get("/v1/payer?task_id=t-1", headers=service).json()
-    assert told == {"owner": ana, "profile_id": user_keys.user_id(ana)} and user_keys.user_id(ana) in gateway.profiles
+    assert told == {
+        "owner": ana,
+        "profile_id": user_keys.user_id(ana),
+        "models": {},
+        "providers": ["anthropic"],
+    }, "her profile, and what the router needs: her own models, and the providers she has a key for"
+    assert user_keys.user_id(ana) in gateway.profiles
     assert client.get("/v1/payer?task_id=t-2", headers=service).json() == {"owner": None, "profile_id": None}
     assert client.get("/v1/payer?task_id=t-1", headers=_as(ana)).status_code == 403, "not a console user's to ask"

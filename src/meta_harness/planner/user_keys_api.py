@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-from meta_harness import db, owners, retrying, user_keys
+from meta_harness import db, overrides, owners, retrying, user_keys
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -182,6 +182,8 @@ def register_routes(
         if not task.get("goal_id"):
             return {"owner": None, "profile_id": None}
         owner = owners.owner_of(await asyncio.to_thread(load, task["goal_id"]))
+        # The owner's own models for each kind of task, for the run service's router (overrides.py).
+        models = (await asyncio.to_thread(overrides.of, owner)).get("models") or {}
         found = await asyncio.to_thread(standing, owner)
         if found == NONE:
             raise HTTPException(
@@ -189,14 +191,16 @@ def register_routes(
                 detail=f"the goal's owner, {owner}, has set no model key, so the run cannot call a model. {ADD_A_KEY}",
             )
         if found == DEPLOYMENT:
-            return {"owner": owner, "profile_id": None}
+            return {"owner": owner, "profile_id": None, "models": models, "providers": None}
         try:
             await register(owner, transport)
         except ProfileError as err:
             raise HTTPException(
                 status_code=502, detail=f"{owner}'s keys could not be given to the gateway: {err}"
             ) from err
-        return {"owner": owner, "profile_id": user_keys.user_id(owner)}
+        # providers: the ones the owner has a key for. A model of any other provider cannot run for them.
+        providers = sorted(await asyncio.to_thread(held, owner))
+        return {"owner": owner, "profile_id": user_keys.user_id(owner), "models": models, "providers": providers}
 
     def shown(email: str) -> dict:
         mine = held(email)

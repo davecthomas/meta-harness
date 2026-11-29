@@ -2856,6 +2856,27 @@ many goals and tasks they have, what their work has spent, which providers they 
 GitHub login. It answers counts and never a goal or a task. The pages were once under `/admin`, and those
 addresses lead to the same page under `/sysadmin`.
 
+The sysadmin sets a default and each user may set their own value for some settings (`overrides.py`). A
+user's values are part of their settings (`planner.user_settings`, under `overrides`), edited on their
+Settings page under "Planner and spend limits":
+
+- The planner's tone and detail when it writes to them.
+- The spend limit of a small, a medium and a large task.
+- The spend limit of one planning run, and of the planning the planner starts by itself.
+- The models that run each kind of task: a routing tier's candidates, picked from those the sysadmin's tiers
+  name.
+
+The run service's router reads the owner's models when it routes a task (`GET /v1/payer` answers them with
+the providers the owner has a key for). A candidate of a provider the owner has no key for is left out, and a
+task with none left ends with what to do.
+
+A setting is read for whoever the work is for: the owner of the goal being worked on, or the console user
+asking (`user_keys.payer`). `planning.settings()` and `config.store.max_usd_for_size` return that user's
+value where they set one and the sysadmin's default otherwise. The deployment's own work reads the defaults.
+A user's limit above the sysadmin's is refused when they save it (422, with what to set), and is held to the
+sysadmin's when read. `GET /v1/me/defaults` answers the sysadmin's defaults, which the Settings page shows
+where the user has no value of their own.
+
 Each user's own model provider keys pay for the model calls made for their work
 (`user_keys.py`, `planner/user_keys_api.py`, `docs/specs/multi-user.md`). A user
 sets up to three keys in Settings, one for each of Anthropic, OpenAI and Google.

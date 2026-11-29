@@ -223,10 +223,14 @@ async def route(request: RouteRequest) -> RouteResult:
     options = {
         key: value for key, value in (("route_floor", request.floor), ("route_ceiling", request.ceiling)) if value
     }
-    router = routing.router()
+    # The task's goal's owner may have picked their own models for a kind of task, and can run only models of
+    # a provider they have a key for (docs/specs/multi-user.md).
+    owner = await _who_pays(request.task_id) or {}
+    router = routing.router(owner.get("models") or None)
     try:
         decision = await router.aclassify_route(request.prompt, provider_options=options or None)
         candidates = [routing.candidate(c.engine, c.model) for c in decision.candidates]
+        candidates = routing.with_a_key(candidates, owner.get("providers"), str(decision.tier))
     except ValueError as err:
         # An unknown tier in a hint, or a candidate the worker's startup check would have refused.
         raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
@@ -759,10 +763,15 @@ async def _release(tag: str, run_id: str, ref: str) -> None:
 
 
 async def _payer(task_id: str) -> str | None:
-    """The model profile of the user whose keys pay for this task's runs, as the planner answers it, or None
-    when the deployment's keys pay: a task of no goal, an admin with no key of their own, or users' keys
-    turned off (docs/specs/multi-user.md). With no planner key set, as in a run service on its own, nobody is
-    asked and the deployment's keys pay."""
+    """The model profile of the user whose keys pay for this task's runs, or None when the deployment's keys
+    pay (_who_pays)."""
+    return (await _who_pays(task_id) or {}).get("profile_id")
+
+
+async def _who_pays(task_id: str) -> dict | None:
+    """What the planner answers about who a task's runs are for: `{owner, profile_id, models, providers}`. None
+    when nobody is asked: users' keys are turned off, the task is of no goal, or no planner key is set, as in a
+    run service on its own. The deployment's keys and tiers then apply (docs/specs/multi-user.md)."""
     from meta_harness.planner.client import GoalsClient
     from meta_harness.tasks.client import TaskApiError
 
@@ -780,7 +789,7 @@ async def _payer(task_id: str) -> str | None:
         raise ApplicationError(
             f"could not ask the planner whose keys pay for task {task_id}: {err}", type="PlannerUnavailable"
         ) from err
-    return answer.get("profile_id")
+    return answer
 
 
 async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> str:

@@ -382,7 +382,10 @@ def max_usd_for_size(size: str | None) -> str | None:
     # A limit above the ceiling would get the task refused, so it gives none.
     if check_size_limits({size: limits[size]}, task_spend_ceiling()):
         return None
-    return str(limits[size])
+    # The user the work is for may have set their own limit for a task of this size, held to the ceiling.
+    from meta_harness import overrides
+
+    return str(overrides.size_limit(size, limits[size], task_spend_ceiling()))
 
 
 def max_parallel() -> int:

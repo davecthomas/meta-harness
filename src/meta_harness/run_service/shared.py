@@ -118,6 +118,9 @@ class RouteRequest:
     prompt: str
     floor: str = ""
     ceiling: str = ""
+    # The task being routed, so its goal's owner's own models and keys decide its candidates. Empty in a
+    # workflow started before the field: the deployment's tiers then apply, as they did.
+    task_id: str = ""
 
 
 @dataclass
