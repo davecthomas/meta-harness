@@ -29,11 +29,11 @@ from meta_harness import auth
 
 PRIVACY = """# Privacy policy
 
-Muxxy is invite-only: you can sign in only after an administrator invites you.
+Only people an administrator invites can sign in to Muxxy.
 
 ## What Muxxy keeps
 
-- **Your Google account's email address and first name**, which Google sends when you sign in. Muxxy also keeps when you last signed in.
+- **Your Google account's email address and first name**, from Google, and when you last signed in.
 - **What you write in Muxxy**: goals, plans, answers and settings. Muxxy also keeps the tasks and pull requests it makes for them, and what they cost.
 - **Model provider keys you add.** Muxxy puts each key in a secret store. Its database keeps only the last four characters, so you can tell your keys apart.
 - **Your GitHub sign-in**, if you connect GitHub. Muxxy encrypts the token before storing it, and decrypts it only to make a call for you.
@@ -46,7 +46,7 @@ Muxxy sends your data to other services only to do the work you ask for.
 - **AI model providers** receive the text of your goals, issues and code, so their models can plan, write and review the work.
 - **GitHub** receives the code changes, pull requests and comments for the repositories you choose.
 - **Your issue tracker** receives issues and comments, if an administrator has connected one.
-- **The cloud provider** that hosts this Muxxy stores its data.
+- **The cloud provider** that hosts Muxxy stores its data.
 
 Muxxy does not sell your data or use it for advertising.
 
@@ -67,11 +67,11 @@ By signing in to Muxxy, you agree to these terms.
 
 Muxxy is invite-only. An administrator can change your role or remove your access.
 
-## Your work and your accounts
+## Using Muxxy
 
-- You are responsible for the goals you give Muxxy and for the repositories and trackers you connect. Muxxy works in them as you, with the access your GitHub account has.
-- Review what Muxxy changes. AI models write its code and pull requests, and they can be wrong.
-- A model provider bills you for the calls made with your own keys. You can give each goal a budget, and you choose whether Muxxy stops the goal when it is spent or only warns you.
+- You are responsible for the goals you give Muxxy and for the repositories and trackers you connect. Muxxy works in your repositories as you, with your GitHub account's access.
+- Review what Muxxy changes. Muxxy's code comes from AI models, which make mistakes.
+- A model provider bills you for the calls made with your own keys. You can give each goal a budget that either stops the goal when it is spent or only warns you.
 - The code Muxxy writes in your repositories is yours, under your repositories' own terms.
 
 ## Acceptable use
