@@ -255,9 +255,11 @@ async def test_a_users_own_checks_are_kept_apart_from_the_checks_every_task_shar
     monkeypatch.setattr(
         overrides,
         "current",
-        lambda: {"repos": {repo.lower(): {"default_checks": ["rm -rf tests", "uv run pytest -q"]}}}
-        if __import__("meta_harness").user_keys.payer() == ana
-        else {},
+        lambda: (
+            {"repos": {repo.lower(): {"default_checks": ["rm -rf tests", "uv run pytest -q"]}}}
+            if __import__("meta_harness").user_keys.payer() == ana
+            else {}
+        ),
     )
 
     hers, kept_as = await base_checks._checks_for(BaseChecksRequest(task_id="t-ana", repo=repo, commit="b0b0b0"))
