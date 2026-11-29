@@ -2967,7 +2967,7 @@ name in braces at save.
 A sysadmin can view the console as a regular user does, from their account menu (`POST /auth/view`). The
 edge replaces their session with one that says so, ending when the first would have. Until they switch back,
 the edge answers `/v1/me` with a regular user's roles, refuses every admin path, and names the role `user` to
-the services, so the view is held where each rule is and not only on the page. They are still themselves:
+the services, so each rule holds the view where the rule is enforced. They are still themselves:
 the goals, keys and settings are their own. A strip across the top of every page says which view it is and
 holds the button that ends it.
 
