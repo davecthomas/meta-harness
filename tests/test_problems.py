@@ -135,7 +135,7 @@ def test_each_reported_problem_is_something_the_sysadmin_is_told_of_with_the_log
 
     first, second = actions.for_problems(found)
 
-    assert first["action"] == "fix_problem" and first["asks"] == "Look at a problem"
+    assert first["action"] == "fix_problem" and first["asks"] == "Check an error"
     assert (
         first["what"]
         == "The planner reported an error 4 times in the last day: could not read goal g-1: timeout. Reload the page."

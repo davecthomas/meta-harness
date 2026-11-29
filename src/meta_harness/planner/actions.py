@@ -435,19 +435,19 @@ ASKS = {
     "fix_plan": "Fix the plan",
     "accept_fix": "Update the plan",
     "merge": "Merge",
-    "settle_review": "Settle the review",
+    "settle_review": "Decide on the review",
     "retry": "Retry or fix",
-    "split_or_run": "Split or run",
+    "split_or_run": "Split the issue or run it whole",
     "raise_budget": "Raise the budget",
     "review": "Review the changes",
-    "open_issue": "Look at the issue",
-    "open_task": "Look at",
+    "open_issue": "Open the issue",
+    "open_task": "Open the task",
     # A setting with a safe default that was set badly, so its service runs on the default (fallback.py).
     "fix_setting": "Fix a setting",
     # A service logged an error, or a warning that is not a retry (meta_harness/problems.py).
-    "fix_problem": "Look at a problem",
+    "fix_problem": "Check an error",
     # A repo's base branch fails its standing checks, and a goal that asks before it acts found it.
-    "fix_base": "Fix the base branch",
+    "fix_base": "Fix the default branch",
 }
 
 
@@ -465,7 +465,7 @@ def asks(need: dict, goal: dict, task: dict | None) -> str:
         return "Decide on the review"
     if need["action"] == "raise_budget" and goal.get("status") != "budget_exhausted":
         return "Over budget" if goal.get("budget_state") == "over" else ASKS["raise_budget"]
-    return ASKS.get(need["action"], "Look at")
+    return ASKS.get(need["action"], ASKS["open_task"])
 
 
 def _short(text: object, most: int = 140) -> str:
