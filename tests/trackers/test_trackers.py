@@ -38,7 +38,7 @@ async def test_the_github_adapter_comments_on_an_issue_and_says_where():
     await tracker.comment(REF, "Again.")
     # Labeled as the meta-harness's before its first write, and once for all of them.
     assert apps.calls == [
-        ({"issues": "write"}, "POST", "/repos/o/r/issues/7/labels", {"labels": ["ai:meta-harness"]}),
+        ({"issues": "write"}, "POST", "/repos/o/r/issues/7/labels", {"labels": ["ai:muxxy"]}),
         ({"issues": "write"}, "POST", "/repos/o/r/issues/7/comments", {"body": "The task started."}),
         ({"issues": "write"}, "POST", "/repos/o/r/issues/7/comments", {"body": "Again."}),
     ]

@@ -1,9 +1,9 @@
 import { GitHubSection } from "../github/GitHubConnect";
 import { ModelKeysSection } from "../keys/ModelKeys";
-import { JiraAccountSection } from "../keys/JiraAccount";
+import { TrackerChoice, useTrackerDefaults } from "./TrackerDefaults";
 import { RepoSettings } from "./RepoSettings";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Paper, Title, useMantineColorScheme } from "@mantine/core";
+import { Paper, Text, Title, useMantineColorScheme } from "@mantine/core";
 import { api, type SettingDefaults, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { AutonomyPicker, autonomyOf } from "../goals/autonomy";
@@ -14,6 +14,10 @@ const APPEARANCES = [
   { value: "dark", label: "Dark" },
   { value: "system", label: "System" },
 ];
+
+// The line under a section's title, only where the title alone leaves a question open. "New goal defaults"
+// has none: a line there said again what the title says.
+const SAYS = { overrides: "These apply to your goals only. Clear one to use the default again." };
 
 const NO_OVERRIDES: UserSettings["overrides"] = {
   voice: { tone: null, detail: null },
@@ -77,6 +81,7 @@ export function SettingsPage() {
   }
   const savePlanner = (fields: Partial<UserSettings["planner"]>) => save((s) => ({ ...s, planner: { ...s.planner, ...fields } }));
 
+  const trackerDefaults = useTrackerDefaults();
   if (!settings) return <ErrorAlert error={error} />;
   const planner = settings.planner;
   // A service from before overrides answers without them, as during a deploy: the page then shows the defaults.
@@ -102,11 +107,24 @@ export function SettingsPage() {
       <ErrorAlert error={error} />
       <GitHubSection />
       <ModelKeysSection />
-      <JiraAccountSection />
       <Paper p="md" withBorder maw={720} mb="lg">
         <Title order={4} mb="sm">New goal defaults</Title>
         <Facts
           items={[
+            ...trackerDefaults.map((t): [string, ReactNode] => [
+              `${t.title} project`,
+              <TrackerChoice
+                scheme={t.scheme}
+                setting={t.setting}
+                label={`${t.title} project`}
+                value={planner.tracker_settings?.[t.scheme]?.[t.setting] ?? null}
+                fallback={t.fallback}
+                onCommit={(v) => {
+                  const { [t.setting]: _dropped, ...rest } = planner.tracker_settings?.[t.scheme] ?? {};
+                  return savePlanner({ tracker_settings: { ...(planner.tracker_settings ?? {}), [t.scheme]: v ? { ...rest, [t.setting]: v } : rest } });
+                }}
+              />,
+            ]),
             ["Repositories", <InlineField kind="checkboxes" label="Repositories" value={planner.repos} data={repos} empty="No repositories yet: an admin adds one under Configuration, Repositories" showSaved onCommit={(v) => savePlanner({ repos: v })} />],
             [
               "Budget",
@@ -125,7 +143,8 @@ export function SettingsPage() {
         />
       </Paper>
       <Paper p="md" withBorder maw={720} mb="lg" data-testid="my-overrides">
-        <Title order={4} mb="sm">Planner, spend limits and models</Title>
+        <Title order={4}>Planner, spend limits and models</Title>
+        <Text size="sm" c="dimmed" mb="sm">{SAYS.overrides}</Text>
         <Facts
           items={[
             ["Planner's tone", <InlineField kind="select" label="Planner's tone" value={mine.voice.tone ?? ""} data={choice(["casual", "balanced", "formal"], defaults?.voice?.tone)} showSaved onCommit={(v) => saveOverride("voice", { tone: (v || null) as UserSettings["overrides"]["voice"]["tone"] })} />],
@@ -138,11 +157,15 @@ export function SettingsPage() {
               <InlineField
                 kind="checkboxes"
                 label={`Models for a ${tier.name} task`}
-                value={mine.models?.[tier.name] ?? []}
-                // With none picked the sysadmin's models run, so each of those is marked as the default.
+                // With none of the user's own, the sysadmin's models run: those are the ones shown picked. Picking
+                // exactly those again stores nothing, so the user keeps following the sysadmin's list.
+                value={mine.models?.[tier.name]?.length ? mine.models[tier.name] : tier.models}
                 data={(defaults?.models ?? []).map((m) => ({ value: m, label: tier.models.includes(m) ? `${modelName(m)}, the default` : modelName(m) }))}
                 showSaved
-                onCommit={(v) => save((s) => ({ ...s, overrides: { ...(s.overrides ?? NO_OVERRIDES), models: { ...(s.overrides?.models ?? {}), [tier.name]: v } } }))}
+                onCommit={(v) => {
+                  const same = v.length === tier.models.length && v.every((m) => tier.models.includes(m));
+                  return save((s) => ({ ...s, overrides: { ...(s.overrides ?? NO_OVERRIDES), models: { ...(s.overrides?.models ?? {}), [tier.name]: same ? [] : v } } }));
+                }}
               />,
             ]),
             ["One planning run", limit("Spend limit of one planning run", mine.planning.max_usd, defaults?.planning?.max_usd, (v) => saveOverride("planning", { max_usd: v }))],

@@ -2911,13 +2911,10 @@ already picked. A user who queues 20 tasks does not delay a user who queues one.
 queue's order, by priority and then age, so a priority orders a user's own work and moves nobody else's. A
 task of no user, such as a deploy's smoke task, comes first. A task's user is its goal's owner.
 
-A user's goal reads and writes Jira as that user (`planner/user_trackers.py`). They give their Jira account
-and an API token in Settings. The token goes to the same secret store as a model key, and only this service
-reads it back, to sign in. The Jira adapter asks whose account a call is for (`jira.signin_for`): the own
-account of the user the work is for, the deployment's for the deployment's own work and for an admin with
-none, and a refusal with what to do for any other user with none. The Jira site, its projects and its
-statuses are the sysadmin's, under Configuration. GitHub Issues needs no sign-in here: a goal works on GitHub
-as its creator.
+Every user shares the trackers the sysadmin set up: one Jira site, signed in to with the deployment's
+account. Each user works in a Jira project of their own. Their new goal starts with the project they last
+chose, kept in their settings (`planner.tracker_settings`), and a project the sysadmin no longer lists falls
+back to the site's default (`starts_with`).
 
 A run's grant names the owner's profile (`GET /v1/payer`, which the run service
 asks before `POST /v1/run-grants`). The planner's own model calls for a goal
@@ -4000,7 +3997,7 @@ note that nobody is assigned. Like the other tracker settings, it is fixed
 when the goal is created.
 
 **Every issue the meta-harness creates or changes has its label**,
-`ai:meta-harness` unless the `trackers` configuration names another
+`ai:muxxy` unless the `trackers` configuration names another
 (`label`, set on the Issue trackers page). A label is up to 50 characters with
 no space or comma, since a Jira label has none. The rule is the adapter's. An
 adapter creates every issue with the label beside the ones it was given. It

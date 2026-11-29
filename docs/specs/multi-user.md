@@ -198,11 +198,12 @@ The sysadmin's, at `/sysadmin`:
 - The most one goal and one task may spend.
 - Reviewer models, review rounds and retry counts.
 - The models the planner itself uses.
+- The issue trackers: the Jira site, its sign-in and the projects it lists.
 
 A user's, in Settings:
 
 - Their GitHub connection and their model keys.
-- Their trackers, with their own credentials, stored as their model keys are.
+- Their own Jira project, one of those the sysadmin lists.
 - What New goal starts from, appearance and notifications.
 - How the planner writes to them: its tone and detail.
 - Their own costs and Performance.
@@ -216,7 +217,7 @@ The sysadmin sets a default and each user may override it for themselves, for:
 
 A user who is not a sysadmin changes only what is theirs.
 
-Each user sets up their own trackers, as they set up their own GitHub connection.
+Every user shares the trackers the sysadmin set up. A user's goals work in the user's own Jira project.
 
 Sign-up is by invitation only. An admin invites each user by address, and an invite goes only to an
 address at an allowed domain. The admin sets the allowed domains on the Users page, and the list starts
@@ -252,8 +253,8 @@ whether the group's maximum is too low.
 4. Model keys: Settings, Secret Manager, the model list, grants that name a profile. Built. An admin with
    no key of their own uses the deployment's keys, so the deployment keeps running as users add theirs.
 5. The sysadmin console. Built: user statistics at /sysadmin, with the pages only a sysadmin may open.
-   A user's own planner voice, spend limits, models for each kind of task and repo settings are built. So is
-   their own Jira sign-in. The Jira site and its projects are still the sysadmin's.
+   A user's own planner voice, spend limits, models for each kind of task and repo settings are built. The
+   trackers are the sysadmin's: every user shares the one Jira site, and each sets a project of their own.
 6. Fair share in the scheduler. Built: users take turns for a free sandbox (scheduler/admission.py).
 7. The worker group, Cloud SQL and Temporal.
 
@@ -264,7 +265,7 @@ the sysadmin has a console.
 
 - Each user's keys pay for every AI call on their work, the planner's included.
 - Sign-up is by invitation.
-- Each user sets up their own trackers.
+- The sysadmin sets up the trackers. Every user shares the Jira site, and each works in their own project.
 - Existing work stays with its creator, and work with no user as its creator goes to the first admin.
 - A user's model list is a models document that names key IDs. It holds no key.
 - A run grant pins one model, and the profile supplies the fallback chain.

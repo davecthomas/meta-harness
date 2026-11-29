@@ -185,10 +185,36 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
   };
   return (
     <Card withBorder padding="lg" data-testid={`tier-${tier.name}`}>
-      <Group justify="space-between" mb="xs" wrap="nowrap">
-        <Group gap="xs">
+      {/* Every card has the same rows, whatever its badges: what it is and its controls, then its name and
+          thinking level. A name beside the badges sat a row higher in a card with one badge than with two. */}
+      <Group justify="space-between" align="center" mb={6} wrap="nowrap" mih={28}>
+        <Group gap="xs" wrap="nowrap" data-testid={`tier-marks-${tier.name}`}>
           <Badge variant="light" radius="sm">Tier {index + 1}</Badge>
           {isDefault && <Badge variant="light" color="indigo" radius="sm" tt="none">Default</Badge>}
+          {getIn(s.original, ["tiers"])?.every((t: any) => t.name !== tier.name) && <Badge size="xs" color="yellow" variant="light" tt="none">not saved</Badge>}
+        </Group>
+        {!s.readOnly && (
+          <Group gap={4} wrap="nowrap" data-testid={`tier-controls-${tier.name}`}>
+            <Tooltip label="Easier work: move this tier earlier">
+              <ActionIcon variant="subtle" color="gray" size="sm" disabled={index === 0} aria-label={`Move ${tier.name} earlier`} onClick={() => moveTier(index - 1)}>
+                <IconArrowUp size={14} />
+              </ActionIcon>
+            </Tooltip>
+            <Tooltip label="Harder work: move this tier later">
+              <ActionIcon variant="subtle" color="gray" size="sm" disabled={index === count - 1} aria-label={`Move ${tier.name} later`} onClick={() => moveTier(index + 1)}>
+                <IconArrowDown size={14} />
+              </ActionIcon>
+            </Tooltip>
+            <Tooltip label={isDefault ? "This is the default tier: make another tier the default before removing it" : "Remove this tier"} multiline maw={260}>
+              <ActionIcon variant="subtle" color="red" size="sm" disabled={isDefault} aria-label={`Remove ${tier.name}`} onClick={removeTier}>
+                <IconTrash size={14} />
+              </ActionIcon>
+            </Tooltip>
+          </Group>
+        )}
+      </Group>
+      <Group justify="space-between" align="center" mb="xs" wrap="nowrap">
+        <Group gap="xs" wrap="nowrap">
           <InlineField
             kind="text"
             label={`Name of tier ${index + 1}`}
@@ -213,26 +239,6 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
           onCommit={(v) => stageOptional(s, [...path, "thinking"], v)}
         />
       </Group>
-      {!s.readOnly && (
-        <Group gap={4} mb="xs" data-testid={`tier-controls-${tier.name}`}>
-          <Tooltip label="Easier work: move this tier earlier">
-            <ActionIcon variant="subtle" color="gray" size="sm" disabled={index === 0} aria-label={`Move ${tier.name} earlier`} onClick={() => moveTier(index - 1)}>
-              <IconArrowUp size={14} />
-            </ActionIcon>
-          </Tooltip>
-          <Tooltip label="Harder work: move this tier later">
-            <ActionIcon variant="subtle" color="gray" size="sm" disabled={index === count - 1} aria-label={`Move ${tier.name} later`} onClick={() => moveTier(index + 1)}>
-              <IconArrowDown size={14} />
-            </ActionIcon>
-          </Tooltip>
-          <Tooltip label={isDefault ? "This is the default tier: make another tier the default before removing it" : "Remove this tier"} multiline maw={260}>
-            <ActionIcon variant="subtle" color="red" size="sm" disabled={isDefault} aria-label={`Remove ${tier.name}`} onClick={removeTier}>
-              <IconTrash size={14} />
-            </ActionIcon>
-          </Tooltip>
-          {getIn(s.original, ["tiers"])?.every((t: any) => t.name !== tier.name) && <Badge size="xs" color="yellow" variant="light" tt="none">not saved</Badge>}
-        </Group>
-      )}
       <InlineField
         kind="textarea"
         label={`Description of ${tier.name}`}
@@ -252,8 +258,9 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
           const where = `candidate ${i + 1} in ${tier.name}`;
           return (
             <Stack key={i} gap={2}>
-              <Group gap="xs" wrap="nowrap">
+              <Group gap="xs" wrap="nowrap" align="center">
                 <Text size="sm" c="dimmed" w={18}>{i + 1}.</Text>
+                <div style={{ flex: "0 0 150px", minWidth: 0 }}>
                 <InlineField
                   kind="select"
                   label={`Profile of ${where}`}
@@ -266,19 +273,22 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
                   readOnly={s.readOnly}
                   onCommit={(v) => replace(joinCandidate(v ?? "", model))}
                 />
+                </div>
+                <div style={{ flex: "1 1 0", minWidth: 0 }}>
                 <InlineField
                   kind="select"
                   searchable
                   label={`Model of ${where}`}
                   value={model || null}
                   data={withValue(models, model)}
-                  display={model ? <Code>{model}</Code> : undefined}
+                  display={model ? <Code style={{ whiteSpace: "nowrap" }}>{model}</Code> : undefined}
                   empty="pick a model"
                   changed={was?.model !== model}
                   reasons={s.reasons(`${at}:candidate:${i}:model`)}
                   readOnly={s.readOnly}
                   onCommit={(v) => replace(joinCandidate(profile, v ?? ""))}
                 />
+                </div>
                 {!s.readOnly && (
                   <Group gap={0} wrap="nowrap" ml="auto">
                     <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} up`} disabled={i === 0} onClick={() => setCandidates(move(candidates, i, i - 1))}><IconArrowUp size={16} /></ActionIcon>

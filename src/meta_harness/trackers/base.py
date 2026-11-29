@@ -21,7 +21,7 @@ STATUSES = (TODO, IN_PROGRESS, IN_REVIEW, DONE)
 
 # The label every issue the meta-harness creates or changes carries, so a person in the tracker can tell its
 # work from anyone else's and list it. A deployment may name another (the trackers configuration's `label`).
-MARK_LABEL = "ai:meta-harness"
+MARK_LABEL = "ai:muxxy"
 
 
 def configured_label() -> str:

@@ -76,7 +76,9 @@ test("each repo says how its base stands, its checks, the work there and what we
   expect(green.getByRole("link", { name: "Edit settings" })).toBeTruthy();
 
   const idle = within(screen.getByTestId("repo-health-acme/idle"));
-  expect(idle.getByText("No goal is working here. A task's next start checks its base.")).toBeTruthy();
+  // No pill that reads as a fault or a button: a line that says why there is no result and what makes one.
+  expect(idle.queryByText("Not checked yet")).toBeNull();
+  expect(idle.getByTestId("repo-unchecked-acme/idle").textContent).toBe("Its checks have not run on the base branch's newest commit. The next task to start here runs them.");
 });
 
 test("the sidebar counts the failing repos, and the marker beside a repo reads the same health", async () => {

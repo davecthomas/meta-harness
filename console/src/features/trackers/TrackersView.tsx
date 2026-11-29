@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { StateLabel } from "../../components/StateLabel";
 import { Alert, Autocomplete, Badge, Button, Group, Paper, Stack, Text, Tooltip } from "@mantine/core";
 import { getIn } from "../config/staging";
 import { api, type Tracker, type TrackerSetting } from "../../api";
@@ -43,15 +44,15 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
             label="Label on Muxxy's issues"
             value={s.document.label ?? ""}
             monospace
-            empty={<Text size="sm" ff="monospace">ai:meta-harness</Text>}
-            placeholder="ai:meta-harness"
+            empty={<Text size="sm" ff="monospace">ai:muxxy</Text>}
+            placeholder="ai:muxxy"
             changed={changed(s, ["label"])}
             reasons={s.reasons("label")}
             readOnly={s.readOnly}
             onCommit={(v) => stageOptional(s, ["label"], v.trim())}
           />
           <Text size="sm" c="dimmed">
-            Put on every issue Muxxy creates or changes. No spaces. Empty: ai:meta-harness.
+            Put on every issue Muxxy creates or changes. No spaces. Empty: ai:muxxy.
           </Text>
         </Stack>
       </Paper>
@@ -65,14 +66,12 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
           <Paper key={tracker.scheme} p="md" data-testid={`tracker-${tracker.scheme}`}>
             <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
               <Stack gap={4} style={{ flex: "1 1 360px" }}>
-                <Group gap="xs">
+                <Group gap="md">
                   <Text fw={600}>{tracker.title}</Text>
-                  {isDefault && <Badge color="indigo" variant="light" tt="none">Default for new goals</Badge>}
-                  {!builtIn && <Badge color={isSetUp ? "teal" : "gray"} variant="light" tt="none">{isSetUp ? "Set up" : "Not set up"}</Badge>}
+                  {isDefault && <StateLabel state="info">Default for new goals</StateLabel>}
+                  {!builtIn && <StateLabel state={isSetUp ? "good" : "info"}>{isSetUp ? "Set up" : "Not set up"}</StateLabel>}
                   {isSetUp && tracker.credentials.length > 0 && (
-                    <Badge color={tracker.signed_in ? "teal" : "orange"} variant="light" tt="none">
-                      {tracker.signed_in ? "Signed in" : "Sign-in missing"}
-                    </Badge>
+                    <StateLabel state={tracker.signed_in ? "good" : "warn"}>{tracker.signed_in ? "Signed in" : "Sign-in missing"}</StateLabel>
                   )}
                 </Group>
                 <Text size="sm" c="dimmed">{tracker.description}</Text>

@@ -65,19 +65,17 @@ function onList(known: string[], name: string): string | undefined {
   return known.find((k) => k === name) ?? known.find((k) => k.toLowerCase() === name.toLowerCase());
 }
 
-// A profile's bash allowlist, picked from the programs its image has, since a name the image lacks allows
-// nothing. A name the list lacks is refused and a saved one is marked. While the list loads, or when it cannot
-// be read (the field says why), names are typed.
+// A profile's bash allowlist. The field offers the programs its image has, in the list's own spelling, and
+// takes a typed name the list lacks: a repo installs tools of its own when a task starts (pytest, ruff, tsc),
+// and the image has none of them. Such a name was once refused and marked in orange under every profile, a
+// warning with nothing to act on. While the list loads, or when it cannot be read (the field says why), names
+// are typed.
 function AllowlistField({ s, name, value, list }: { s: Staging; name: string; value: string[]; list: ProgramList }) {
   const at = ["profiles", name, "bash_allow"];
   const known = list.known?.length ? list.known : null;
-  const where = list.image ? `The harness image ${list.image}` : "The default harness image";
-  const missing = known ? value.filter((p) => !onList(known, p)) : [];
   const commit = (next: string[]) => {
     if (!known) return stageOptional(s, at, next);
-    const lacking = next.filter((p) => !onList(known, p));
-    if (lacking.length) return `${where} has no program named ${lacking.join(", ")}: pick each from the list`;
-    stageOptional(s, at, Array.from(new Set(next.map((p) => onList(known, p)!))));
+    stageOptional(s, at, Array.from(new Set(next.map((p) => onList(known, p) ?? p.trim()).filter(Boolean))));
   };
   return (
     <Stack gap={2}>
@@ -88,7 +86,7 @@ function AllowlistField({ s, name, value, list }: { s: Staging; name: string; va
         data={known ?? []}
         monospace
         empty="any program"
-        placeholder={known ? "Pick a program, Enter to add; Enter again to save" : list.error ? "Type each program's exact name" : undefined}
+        placeholder={known ? "Pick or type a program, Enter to add; Enter again to save" : list.error ? "Type each program's exact name" : undefined}
         display={
           value.length ? (
             <Tooltip multiline w={320} label={value.join(", ")}>
@@ -101,9 +99,6 @@ function AllowlistField({ s, name, value, list }: { s: Staging; name: string; va
         readOnly={s.readOnly}
         onCommit={commit}
       />
-      {missing.length > 0 && (
-        <Text size="xs" c="orange" data-testid={`bash-unknown-${name}`}>{where} has no program named {missing.join(", ")}</Text>
-      )}
       <Unreadable what={list.image ? `programs of ${list.image}` : "programs of the default image"} error={list.error} />
     </Stack>
   );

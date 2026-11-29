@@ -12,10 +12,12 @@ FROM node:22.23.3-bookworm-slim
 
 # git: pi's tools run git in the task repo's clone. ripgrep and fd-find: pi's
 # grep and find tools use rg and fd (or fdfind), and the per-run sandbox's
-# egress allowlist does not let pi download them. make and a C toolchain: a
+# egress allowlist does not let pi download them. Debian names fd's program fdfind, so fd is linked to it:
+# the profiles' bash allowlists name fd. jq: the allowlists name it, for reading JSON in a check. make and a C toolchain: a
 # Python package with no wheel for this platform builds from source.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates curl ripgrep fd-find make build-essential \
+ && apt-get install -y --no-install-recommends git ca-certificates curl ripgrep fd-find jq make build-essential \
+ && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && rm -rf /var/lib/apt/lists/*
 
 # Python 3.12, uv and Poetry, so a run can install and test the Python repos it works on
