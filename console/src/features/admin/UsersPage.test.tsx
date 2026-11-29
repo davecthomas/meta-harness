@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { describeAudit } from "./AdminPages";
-import { UsersPage, inviteText } from "./UsersPage";
+import { UsersPage } from "./UsersPage";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -63,10 +63,7 @@ test("an admin invites a user, sets a role, and ends access with a second click"
   ]);
 });
 
-test("an invitation is text to send by hand, and each change reads plainly in the audit", () => {
-  expect(inviteText("pat@example.com", "dave@example.com", "https://console.example")).toBe(
-    "dave@example.com invited you to the Muxxy console. Sign in at https://console.example with your Google account, pat@example.com.",
-  );
+test("each change to a user reads plainly in the audit", () => {
   const event = (event_type: string, payload: Record<string, unknown>) => ({ event_type, payload }) as Parameters<typeof describeAudit>[0];
   expect(describeAudit(event("user_invited", { email: "pat@example.com", role: "user" }))).toBe("Invited pat@example.com as a regular user");
   expect(describeAudit(event("user_role_changed", { email: "pat@example.com", to: "admin" }))).toBe("Made pat@example.com an admin");
