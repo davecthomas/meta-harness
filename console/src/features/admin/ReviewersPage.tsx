@@ -11,6 +11,9 @@ import type { ReviewerRow } from "./api";
 // A reviewer whose problems are often dismissed or never fixed costs fix runs for nothing, and this is where
 // that shows. The page had no way to act on what it showed: the button opens where the reviewers are changed.
 
+// When a review first judged the problems of the review before it (finding_resolved events).
+const RECORDED_SINCE = "November 24, 2026";
+
 const RANGES = [
   { value: "7", label: "7 days" },
   { value: "30", label: "30 days" },
@@ -40,6 +43,13 @@ export function ReviewersPage() {
         actions={<Button component={Link} to="/config?kind=task_policy" size="xs">Change reviewers</Button>}
       />
       <SegmentedControl mb="md" size="xs" value={days} onChange={setDays} data={RANGES} />
+      {rows && rows.length > 0 && rows.every((row) => row.fixed + row.not_fixed + row.dismissed === 0) && (
+        // Every problem reads "not checked again" when the reviews are from before outcomes were kept, which
+        // looked like a fault in the reviewers. The table says why.
+        <Text size="sm" c="dimmed" mb="sm" data-testid="reviewers-no-outcomes">
+          Muxxy began recording whether each problem was fixed on {RECORDED_SINCE}. Nothing has been recorded as fixed or not fixed in these days, so every problem shows as not checked again.
+        </Text>
+      )}
       <ErrorAlert error={error} />
       {rows && rows.length === 0 && <Empty>No pull request was reviewed in these days. Pick a longer time above.</Empty>}
       {rows && rows.length > 0 && (

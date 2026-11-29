@@ -40,6 +40,8 @@ test("each reviewer shows its rounds, what became of its findings, and what its 
   expect(screen.getByText("These are the reviewers set up for pull requests, and what happened to the problems each one found.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Change reviewers" }).getAttribute("href")).toBe("/config?kind=task_policy");
   expect(screen.getByText("Not checked again")).toBeTruthy();
+  // Some outcomes are known here, so the page does not explain their absence.
+  expect(screen.queryByTestId("reviewers-no-outcomes")).toBeNull();
   expect(asked[0]).toBe("/v1/reviewers?days=30");
 
   fireEvent.click(screen.getByText("7 days"));
