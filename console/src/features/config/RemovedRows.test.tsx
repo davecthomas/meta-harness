@@ -71,10 +71,10 @@ test("a removed tier goes back where it was, and a renamed tier is not called re
 
 test("a removed candidate goes back in its place", () => {
   render(<Tiers />);
-  fireEvent.click(screen.getByRole("button", { name: "Remove model 1 in simple" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove coding model 1 in simple" }));
   expect(staged().tiers[0].models).toEqual(["harness:pi-lean/claude:b"]);
 
-  fireEvent.click(screen.getByRole("button", { name: "Undo removing model of simple harness:pi-lean/claude:a" }));
+  fireEvent.click(screen.getByRole("button", { name: "Undo removing coding model of simple harness:pi-lean/claude:a" }));
   expect(staged()).toEqual(ROUTER);
   expect(screen.queryByTestId("removed-candidate of simple")).toBeNull();
 });

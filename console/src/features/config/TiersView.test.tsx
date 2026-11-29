@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import { TiersView } from "./TiersView";
@@ -75,40 +75,49 @@ test("with no tier it says no task can be routed and what to do", () => {
   expect(screen.getByTestId("no-tiers").textContent).toContain("Add a tier, give it a model, and make it the default tier");
 });
 
-test("classifier fallbacks are added, put in order and removed, as the classifier's own setting", () => {
+test("every classifier is one list numbered from the one tried first: the classifier's own model is 1", () => {
   const classifier = {
     engine: "openai-decisions",
+    min_confidence: 0.7,
     fallbacks: [{ engine: "jev", model: "jev-latest" }, { engine: "claude", model: "claude-haiku-5-5" }],
   };
-  const staged = show({ ...ROUTER, classifier });
-
-  expect(screen.getByTestId("classifier-fallback-0")).toBeTruthy();
-  expect(screen.getByTestId("classifier-fallback-1")).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("button", { name: "Move fallback 2 up" }));
-  fireEvent.click(screen.getByRole("button", { name: "Remove fallback 1" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add a fallback" }));
-
-  const engines = (value: any) => (value.fallbacks ?? []).map((f: any) => f.engine ?? "");
-  expect(staged.map(([path, value]) => [path, engines(value)])).toEqual([
-    [["classifier"], ["claude", "jev"]],
-    [["classifier"], ["claude"]],
-    [["classifier"], ["jev", "claude", ""]],
-  ]);
-  // Each change keeps the classifier's own engine.
-  expect(staged.every(([, value]) => value.engine === "openai-decisions")).toBe(true);
+  show({ ...ROUTER, classifier });
+  const rows = [0, 1, 2].map((i) => screen.getByTestId(`classifier-${i}`).textContent ?? "");
+  expect(rows[0]).toMatch(/^1\..*openai-decisions/);
+  expect(rows[1]).toMatch(/^2\..*jev/);
+  expect(rows[2]).toMatch(/^3\..*claude/);
+  // The first cannot move up, the last cannot move down.
+  expect((screen.getByRole("button", { name: "Move classifier 1 up" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Move classifier 3 down" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-test("with the last fallback removed, the setting has none, and someone who only reads cannot change them", () => {
+test("moving a fallback to the top makes it the classifier, and the old one a fallback; its settings stay", () => {
+  const classifier = { engine: "openai-decisions", min_confidence: 0.7, fallbacks: [{ engine: "jev", model: "jev-latest" }] };
+  const staged = show({ ...ROUTER, classifier });
+
+  fireEvent.click(screen.getByRole("button", { name: "Move classifier 2 up" }));
+
+  expect(staged[0]).toEqual([["classifier"], { min_confidence: 0.7, engine: "jev", model: "jev-latest", fallbacks: [{ engine: "openai-decisions" }] }]);
+});
+
+test("a classifier is added last and one is removed; the only one left cannot be removed", () => {
   const classifier = { engine: "openai-decisions", fallbacks: [{ engine: "jev", model: "jev-latest" }] };
   const staged = show({ ...ROUTER, classifier });
-  fireEvent.click(screen.getByRole("button", { name: "Remove fallback 1" }));
-  expect(staged[0]).toEqual([["classifier"], { engine: "openai-decisions" }]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Add a classifier" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove classifier 1" }));
+
+  expect(staged[0]).toEqual([["classifier"], { engine: "openai-decisions", fallbacks: [{ engine: "jev", model: "jev-latest" }, {}] }]);
+  // Removing the first makes the next one the classifier.
+  expect(staged[1]).toEqual([["classifier"], { engine: "jev", model: "jev-latest" }]);
 });
 
-test("someone who only reads sees the fallbacks with no controls", () => {
+test("with one classifier, it cannot be removed, and someone who only reads sees no controls", () => {
+  show({ ...ROUTER, classifier: { engine: "openai-decisions" } });
+  expect((screen.getByRole("button", { name: "Remove classifier 1" }) as HTMLButtonElement).disabled).toBe(true);
+  cleanup();
   show({ ...ROUTER, classifier: { engine: "openai-decisions", fallbacks: [{ engine: "jev", model: "jev-latest" }] } }, true);
-  expect(screen.getByTestId("classifier-fallback-0")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Add a fallback" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Remove fallback 1" })).toBeNull();
+  expect(screen.getByTestId("classifier-1")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add a classifier" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove classifier 2" })).toBeNull();
 });

@@ -43,28 +43,42 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
         setGone((all) => all.filter((x) => x !== g));
       },
     }));
-  // A classifier left with no field is dropped, so the library's default applies.
-  const stageClassifier = (fields: Record<string, unknown>) => {
-    const next = { ...classifier };
-    for (const [key, value] of Object.entries(fields)) {
-      if (value === null || value === undefined || value === "") delete next[key];
-      else next[key] = value;
-    }
-    s.stage(["classifier"], Object.keys(next).length ? next : undefined);
-  };
-  // The classifiers tried in order when the one before cannot answer, each an engine and a model.
+  // Every classifier in the order tried: the first is the classifier's own engine and model, the rest its
+  // fallbacks, tried when the one before cannot answer. One list, numbered from the one tried first: shown as a
+  // classifier and a separate list of fallbacks, "1." named the second one tried.
   const fallbacks: Record<string, any>[] = Array.isArray(classifier.fallbacks) ? classifier.fallbacks : [];
-  const stageFallbacks = (next: Record<string, any>[]) => stageClassifier({ fallbacks: next.length ? next : undefined });
-  const setFallback = (i: number, fields: Record<string, unknown>) =>
-    stageFallbacks(fallbacks.map((f, j) => {
-      if (j !== i) return f;
-      const next = { ...f };
+  const tried: Record<string, any>[] = [
+    { ...(typeof classifier.engine === "string" ? { engine: classifier.engine } : {}), ...(typeof classifier.model === "string" ? { model: classifier.model } : {}) },
+    ...fallbacks,
+  ];
+  // Writes the list back: its first as the classifier's engine and model, the rest as its fallbacks. The
+  // classifier's own settings (confidence, timeout) stay with the classifier whichever model is first.
+  const stageTried = (next: Record<string, any>[]) => {
+    const kept = { ...classifier };
+    delete kept.engine;
+    delete kept.model;
+    delete kept.fallbacks;
+    const [first = {}, ...rest] = next;
+    const top = {
+      ...kept,
+      ...(first.engine ? { engine: first.engine } : {}),
+      ...(first.model ? { model: first.model } : {}),
+      ...(rest.length ? { fallbacks: rest } : {}),
+    };
+    s.stage(["classifier"], Object.keys(top).length ? top : undefined);
+  };
+  const setTried = (i: number, fields: Record<string, unknown>) =>
+    stageTried(tried.map((t, j) => {
+      if (j !== i) return t;
+      const next = { ...t };
       for (const [key, value] of Object.entries(fields)) {
         if (value === null || value === undefined || value === "") delete next[key];
         else next[key] = value;
       }
       return next;
     }));
+  // Where each one's fields are in the document, to mark a change not saved yet.
+  const pathOf = (i: number, field: string) => (i === 0 ? ["classifier", field] : ["classifier", "fallbacks", i - 1, field]);
   const exhausted = router.on_exhausted ?? "fail";
   // A new tier goes last, the hardest work's place, named so no two share a name, with nothing to try yet:
   // the save is refused until it has a candidate, and says so on its card.
@@ -82,61 +96,45 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
       <Facts
         items={[
           [
-            "Classifier model",
-            <Stack gap={4}>
-              <Group gap="lg" wrap="wrap" align="flex-start">
-                <ClassifierFields
-                  engine={typeof classifier.engine === "string" ? classifier.engine : ""}
-                  model={typeof classifier.model === "string" ? classifier.model : ""}
-                  list={classifiers ?? { engines: null, error: null }}
-                  engineChanged={changed(s, ["classifier", "engine"])}
-                  modelChanged={changed(s, ["classifier", "model"])}
-                  readOnly={s.readOnly}
-                  onEngine={(engine, model) => stageClassifier({ engine, model })}
-                  onModel={(model) => stageClassifier({ model })}
-                />
-                <Group gap={6} wrap="nowrap">
-                  <Text size="xs" c="dimmed">Confidence at least</Text>
-                  <InlineField kind="number" label="Classifier minimum confidence" value={classifier.min_confidence ?? null} min={0} max={1} step={0.05} decimalScale={2} allowEmpty empty="any" changed={changed(s, ["classifier", "min_confidence"])} readOnly={s.readOnly} onCommit={(v) => stageClassifier({ min_confidence: v })} />
-                </Group>
-              </Group>
-              <Reasons reasons={s.reasons("classifier")} />
-            </Stack>,
-            // What the row is for: the setting decides which models run every task, and nothing on the page said so.
-            "Before a task runs, this model reads it and picks the tier that fits, which decides the models that do the work. When it is less sure than the confidence set here, the task goes one tier up. When it cannot be reached, the fallbacks below are tried in order, and when none can, the task runs on the default tier."
-          ],
-          [
-            "Classifier fallbacks",
-            <Stack gap={6} data-testid="classifier-fallbacks">
-              {fallbacks.map((f, i) => (
-                <Group key={i} gap="sm" wrap="wrap" align="flex-start" data-testid={`classifier-fallback-${i}`}>
-                  <Text size="sm" c="dimmed" w={18} mt={6}>{i + 1}.</Text>
+            "Classifier models, in the order tried",
+            <Stack gap={6} data-testid="classifier-models">
+              {tried.map((t, i) => (
+                <Group key={i} gap="sm" wrap="wrap" align="center" data-testid={`classifier-${i}`}>
+                  <Text size="sm" fw={600} w={18} ta="right">{i + 1}.</Text>
                   <ClassifierFields
-                    engine={typeof f.engine === "string" ? f.engine : ""}
-                    model={typeof f.model === "string" ? f.model : ""}
+                    engine={typeof t.engine === "string" ? t.engine : ""}
+                    model={typeof t.model === "string" ? t.model : ""}
                     list={classifiers ?? { engines: null, error: null }}
-                    engineChanged={changed(s, ["classifier", "fallbacks", i, "engine"])}
-                    modelChanged={changed(s, ["classifier", "fallbacks", i, "model"])}
+                    engineChanged={changed(s, pathOf(i, "engine"))}
+                    modelChanged={changed(s, pathOf(i, "model"))}
                     readOnly={s.readOnly}
-                    onEngine={(engine, model) => setFallback(i, { engine, model })}
-                    onModel={(model) => setFallback(i, { model })}
+                    onEngine={(engine, model) => setTried(i, { engine, model })}
+                    onModel={(model) => setTried(i, { model })}
                   />
                   {!s.readOnly && (
-                    <Group gap={4} wrap="nowrap" mt={2}>
-                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0} aria-label={`Move fallback ${i + 1} up`} onClick={() => stageFallbacks(move(fallbacks, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
-                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === fallbacks.length - 1} aria-label={`Move fallback ${i + 1} down`} onClick={() => stageFallbacks(move(fallbacks, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
-                      <Tooltip label="Remove it"><ActionIcon variant="default" color="red" aria-label={`Remove fallback ${i + 1}`} onClick={() => stageFallbacks(fallbacks.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
+                    <Group gap={4} wrap="nowrap">
+                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0} aria-label={`Move classifier ${i + 1} up`} onClick={() => stageTried(move(tried, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === tried.length - 1} aria-label={`Move classifier ${i + 1} down`} onClick={() => stageTried(move(tried, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={tried.length === 1} aria-label={`Remove classifier ${i + 1}`} onClick={() => stageTried(tried.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
                     </Group>
                   )}
                 </Group>
               ))}
-              {!s.readOnly && (
-                <Button variant="default" size="xs" w="fit-content" leftSection={<IconPlus size={14} />} onClick={() => stageFallbacks([...fallbacks, {}])}>
-                  Add a fallback
-                </Button>
-              )}
+              <Group gap="md" wrap="wrap" align="center">
+                {!s.readOnly && (
+                  <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} onClick={() => stageTried([...tried, {}])}>
+                    Add a classifier
+                  </Button>
+                )}
+                <Group gap={6} wrap="nowrap">
+                  <Text size="xs" c="dimmed">Confidence at least</Text>
+                  <InlineField kind="number" label="Classifier minimum confidence" value={classifier.min_confidence ?? null} min={0} max={1} step={0.05} decimalScale={2} allowEmpty empty="any" changed={changed(s, ["classifier", "min_confidence"])} readOnly={s.readOnly} onCommit={(v) => { const next = { ...classifier }; if (v === null || v === undefined) delete next.min_confidence; else next.min_confidence = v; s.stage(["classifier"], Object.keys(next).length ? next : undefined); }} />
+                </Group>
+              </Group>
+              <Reasons reasons={s.reasons("classifier")} />
             </Stack>,
-            "Tried in order when the one before cannot be reached. Each must be on another provider than the ones before it, since one outage would stop both.",
+            // What the row is for: these models decide which models run every task, and nothing on the page said so.
+            "Before a task runs, the first of these reads it and picks the tier that fits, which decides the models that do the work. When it cannot be reached, the next one tries, and so on down the list. When none can, the task runs on the default tier. When the one that answers is less sure than the confidence set here, the task goes one tier up. Each must be on a different provider from the ones above it, so one outage cannot stop two.",
           ],
           [
             "Default tier",
@@ -297,13 +295,13 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         readOnly={s.readOnly}
         onCommit={(v) => stageOptional(s, [...path, "description"], v.trim())}
       />
-      <SubTitle mt="md">Models, in the order tried</SubTitle>
+      <SubTitle mt="md">Coding models, in the order tried</SubTitle>
       <Stack gap={6}>
         {candidates.map((candidate, i) => {
           const { profile, model } = splitCandidate(String(candidate));
           const was = original[i] === undefined ? null : splitCandidate(String(original[i]));
           const replace = (next: string) => setCandidates(candidates.map((m, j) => (j === i ? next : m)));
-          const where = `model ${i + 1} in ${tier.name}`;
+          const where = `coding model ${i + 1} in ${tier.name}`;
           return (
             <Stack key={i} gap={2}>
               <Group gap="xs" wrap="nowrap" align="center">
@@ -353,12 +351,12 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         })}
         <Reasons reasons={s.reasons(`${at}:candidates`)} />
         {original.length > candidates.length && <Badge size="xs" color="yellow" variant="light" tt="none">not saved: {original.length - candidates.length} removed</Badge>}
-        {!s.readOnly && <RemovedRows compact what={`model of ${tier.name}`} testId={`candidate of ${tier.name}`} rows={removedCandidates} />}
+        {!s.readOnly && <RemovedRows compact what={`coding model of ${tier.name}`} testId={`candidate of ${tier.name}`} rows={removedCandidates} />}
       </Stack>
       {!s.readOnly && (
         <Group mt="sm">
           <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={() => setCandidates([...candidates, joinCandidate(profiles[0] ?? "", "")])}>
-            Add a model to {tier.name}
+            Add a coding model to {tier.name}
           </Button>
         </Group>
       )}
