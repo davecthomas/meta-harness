@@ -54,6 +54,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import httpx
 import jwt
@@ -238,9 +239,26 @@ def google_verifier(client_id: str) -> Callable[[str], str]:
     return verify
 
 
-def new_session(who: str, key: str, now: float | None = None) -> str:
+def new_session(who: str, key: str, now: float | None = None, as_user: bool = False, expires: int | None = None) -> str:
+    """A signed session for this operator. as_user: a sysadmin's session that is held to what a regular user
+    may see and do, until they switch back. expires: when it ends, for a session that replaces another and
+    must not outlast it."""
     issued = int(now if now is not None else time.time())
-    return jwt.encode({"sub": who, "iat": issued, "exp": issued + SESSION_SECONDS}, key, algorithm="HS256")
+    claims: dict[str, Any] = {"sub": who, "iat": issued, "exp": expires or issued + SESSION_SECONDS}
+    if as_user:
+        claims["view"] = "user"
+    return jwt.encode(claims, key, algorithm="HS256")
+
+
+def session_claims(token: str, key: str) -> dict[str, Any]:
+    """What a valid session holds, or {} when it is missing, forged, expired or a stream ticket."""
+    if not token:
+        return {}
+    try:
+        claims = jwt.decode(token, key, algorithms=["HS256"], options={"require": ["exp", "sub"]})
+    except jwt.PyJWTError:
+        return {}
+    return claims if claims.get("scope", "session") == "session" else {}
 
 
 def session_identity(token: str, key: str, scope: str = "session") -> str:
@@ -331,6 +349,19 @@ def create_app(
         when the deployment names any. The admin pages, configuration, the kill switch and the sysadmin console
         are theirs alone."""
         return users.is_admin(who) and (not only or who in only)
+
+    def as_user(request: Request) -> bool:
+        """Whether this session is a sysadmin's that is viewing the console as a regular user. The session
+        itself says so, signed, since the console's host passes the edge no other cookie."""
+        if verify is None:
+            return False
+        return session_claims(request.cookies.get(SESSION_COOKIE, ""), signing_key).get("view") == "user"
+
+    def admin_now(request: Request, who: str) -> bool:
+        """Whether this request is an admin's: the user is one, and is not viewing as a regular user. Every
+        admin check on a request uses this, so the view is held here and in the services, not only on the
+        page."""
+        return is_admin(who) and not as_user(request)
 
     app = FastAPI(title="meta-harness edge", docs_url=None, redoc_url=None)
 
@@ -452,8 +483,52 @@ def create_app(
         who, denied = signed_in(request)
         if denied:
             return denied
-        roles = ["operator", "admin", "sysadmin"] if is_admin(who) else ["operator"]
-        return private(JSONResponse({"identity": who, "roles": roles}))
+        roles = ["operator", "admin", "sysadmin"] if admin_now(request, who) else ["operator"]
+        found: dict[str, Any] = {"identity": who, "roles": roles}
+        if is_admin(who) and verify is not None:
+            # A sysadmin may view the console as a regular user, and is told when they are.
+            found["view"] = "user" if as_user(request) else "sysadmin"
+        return private(JSONResponse(found))
+
+    @app.post("/auth/view")
+    def view(request: Request, to: str = Body(embed=True, alias="as")) -> Response:
+        """A sysadmin switches between the console as a regular user sees it ("user") and their own
+        ("sysadmin"). The session is replaced by one that says which, and ends when the old one would have."""
+        who, denied = signed_in(request)
+        if denied:
+            return denied
+        refused = foreign(request)
+        if refused:
+            return refused
+        if verify is None:
+            return private(
+                JSONResponse(
+                    {"detail": "this console has no sign-in, so there is no view to switch: use it as it is"},
+                    status_code=404,
+                )
+            )
+        if to not in ("user", "sysadmin"):
+            return private(JSONResponse({"detail": 'send {"as": "user"} or {"as": "sysadmin"}'}, status_code=422))
+        if not is_admin(who):
+            return private(
+                JSONResponse(
+                    {"detail": f"{who} is not a sysadmin, and only a sysadmin has another view to switch to"},
+                    status_code=403,
+                )
+            )
+        ends = int(session_claims(request.cookies.get(SESSION_COOKIE, ""), signing_key)["exp"])
+        log.info("%s now views the console as %s", who, "a regular user" if to == "user" else "the sysadmin")
+        response = private(JSONResponse({"identity": who, "view": to}))
+        response.set_cookie(
+            SESSION_COOKIE,
+            new_session(who, signing_key, as_user=to == "user", expires=ends),
+            max_age=max(1, ends - int(time.time())),
+            httponly=True,
+            secure=True,
+            samesite="strict",
+            path="/",
+        )
+        return response
 
     @app.get("/v1/version")
     def version(request: Request) -> Response:
@@ -476,7 +551,7 @@ def create_app(
         who, denied = await asyncio.to_thread(signed_in, request)
         if denied:
             return denied
-        if not is_admin(who):
+        if not admin_now(request, who):
             return private(
                 JSONResponse(
                     {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
@@ -495,7 +570,7 @@ def create_app(
         who, denied = signed_in(request)
         if denied:
             return denied
-        if not is_admin(who):
+        if not admin_now(request, who):
             return private(
                 JSONResponse(
                     {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
@@ -540,7 +615,7 @@ def create_app(
                     status_code=403,
                 )
             )
-        if admin_only(request.method, request.url.path) and not is_admin(who):
+        if admin_only(request.method, request.url.path) and not admin_now(request, who):
             return private(
                 JSONResponse(
                     {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
@@ -562,7 +637,7 @@ def create_app(
         headers["Authorization"] = f"Bearer {key}"
         headers["X-MH-Actor"] = who
         # The role too, for a service that answers an admin and a regular user differently (costs).
-        headers["X-MH-Role"] = "admin" if is_admin(who) else "user"
+        headers["X-MH-Role"] = "admin" if admin_now(request, who) else "user"
         content = await request.body()
         waited, pause = 0.0, 0.25
         while True:

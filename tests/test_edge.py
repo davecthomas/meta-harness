@@ -642,3 +642,76 @@ def test_anyone_can_read_the_privacy_policy_and_the_terms_without_signing_in(tmp
     down = client.get("/terms")
     assert down.status_code == 503 and "Reload it in a minute" in down.text
     assert len([r for r in asked if r.url.path == "/v1/pages/terms"]) > 1
+
+
+def test_a_sysadmin_views_the_console_as_a_regular_user_and_switches_back(tmp_path):
+    client, token, seen = _cloud_edge(tmp_path)
+    client.post("/auth/google", json={"credential": token()}, headers={"origin": ORIGIN})
+    me = client.get("/v1/me").json()
+    assert me["roles"] == ["operator", "admin", "sysadmin"] and me["view"] == "sysadmin"
+
+    switched = client.post("/auth/view", json={"as": "user"}, headers={"origin": ORIGIN})
+
+    assert switched.status_code == 200 and switched.json() == {"identity": "dave@example.com", "view": "user"}
+    assert "HttpOnly" in switched.headers["set-cookie"] and "SameSite=strict" in switched.headers["set-cookie"]
+    # Still themselves, and told so; a regular user in every other way.
+    me = client.get("/v1/me").json()
+    assert me == {"identity": "dave@example.com", "roles": ["operator"], "view": "user"}
+    # The edge refuses what only an admin may do, and tells the services this is a regular user.
+    assert client.get("/v1/admin/users").status_code == 403
+    assert client.get("/v1/admin/deploys").status_code == 403
+    assert client.put("/v1/config/tiers", json={}, headers={"origin": ORIGIN}).status_code == 403
+    seen.clear()
+    assert client.get("/v1/goals").status_code == 200
+    assert seen[0].headers["x-mh-role"] == "user" and seen[0].headers["x-mh-actor"] == "dave@example.com"
+
+    back = client.post("/auth/view", json={"as": "sysadmin"}, headers={"origin": ORIGIN})
+
+    assert back.status_code == 200 and client.get("/v1/me").json()["view"] == "sysadmin"
+    assert client.get("/v1/admin/users").status_code == 200
+    seen.clear()
+    client.get("/v1/goals")
+    assert seen[0].headers["x-mh-role"] == "admin"
+    # Anything else is refused with what to send, and so is a change from another site.
+    assert client.post("/auth/view", json={"as": "pat@example.com"}, headers={"origin": ORIGIN}).status_code == 422
+    assert (
+        client.post("/auth/view", json={"as": "user"}, headers={"origin": "https://evil.example.com"}).status_code
+        == 403
+    )
+
+
+def test_the_view_does_not_lengthen_a_session_and_a_regular_user_has_none_to_switch(tmp_path):
+    import jwt
+
+    from meta_harness.edge import app as edge
+
+    # A session that replaces another ends when the first would have.
+    first = edge.new_session("dave@example.com", SESSION_KEY, now=1_000)
+    ends = edge.session_claims(first, SESSION_KEY) or jwt.decode(
+        first, SESSION_KEY, ["HS256"], options={"verify_exp": False}
+    )
+    viewing = edge.new_session("dave@example.com", SESSION_KEY, as_user=True, expires=int(ends["exp"]))
+    held = jwt.decode(viewing, SESSION_KEY, ["HS256"], options={"verify_exp": False})
+    assert held["exp"] == 1_000 + edge.SESSION_SECONDS and held["view"] == "user"
+    # A stream ticket is not a session, and a forged view is no view.
+    assert edge.session_claims(edge.new_ticket("dave@example.com", SESSION_KEY), SESSION_KEY) == {}
+    assert (
+        edge.session_claims(
+            jwt.encode({"sub": "dave@example.com", "view": "user", "exp": 9_999_999_999}, "x" * 32), SESSION_KEY
+        )
+        == {}
+    )
+
+    # A user who is not a sysadmin has no other view, and is told nothing of one.
+    token, verify = _google_tokens()
+    (tmp_path / "index.html").write_text("<div id=root></div>")
+    app = create_app(
+        dist=tmp_path, operators={"dave@example.com", "pat@example.com"}, admins={"dave@example.com"}, identity="",
+        service_key="svc-key", transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})),
+        google_client_id=CLIENT_ID, session_key=SESSION_KEY, console_origin=ORIGIN, verify_google=verify,
+    )  # fmt: skip
+    client = TestClient(app, base_url="https://testserver")
+    client.post("/auth/google", json={"credential": token("pat@example.com")}, headers={"origin": ORIGIN})
+    assert client.get("/v1/me").json() == {"identity": "pat@example.com", "roles": ["operator"]}
+    refused = client.post("/auth/view", json={"as": "sysadmin"}, headers={"origin": ORIGIN})
+    assert refused.status_code == 403 and "only a sysadmin has another view" in refused.json()["detail"]

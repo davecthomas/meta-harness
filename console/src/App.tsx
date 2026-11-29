@@ -24,7 +24,7 @@ import {
   useMantineColorScheme,
 } from "@mantine/core";
 import { useDisclosure, useHotkeys } from "@mantine/hooks";
-import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMoon, IconPlus, IconSettings, IconSun } from "@tabler/icons-react";
+import { IconEye, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMoon, IconPlus, IconSettings, IconSun } from "@tabler/icons-react";
 import { api, ApiError } from "./api";
 import { SIGNED_OUT } from "./client";
 import { SignIn, signOut } from "./features/auth/SignIn";
@@ -37,6 +37,7 @@ import { loadTrackers } from "./features/trackers/refs";
 import { KillSwitchBanner, KillSwitchButton } from "./components/KillSwitch";
 import { TreeItem } from "./components/NavTree";
 import { NewVersion } from "./components/NewVersion";
+import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./components/ViewAs";
 import { Footer } from "./components/Footer";
 import lockup from "./brand/muxxy-lockup.svg";
 import symbol from "./brand/muxxy-symbol.svg";
@@ -109,6 +110,8 @@ function MenuToggle({ hidden, onToggle }: { hidden: boolean; onToggle: () => voi
 export function App() {
   const [who, setWho] = useState<string | null>(null);
   const [admin, setAdmin] = useState(false);
+  // A sysadmin's view: their own, or the console as a regular user sees it. Null for everyone else.
+  const [view, setView] = useState<View | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const [notAllowed, setNotAllowed] = useState(false);
   const [signIn, setSignIn] = useState(false);
@@ -143,6 +146,7 @@ export function App() {
         await loadTrackers();
         setWho(me.identity);
         setAdmin((me.roles ?? []).includes("admin"));
+        setView(me.view ?? null);
       },
       (err) => {
         if (err instanceof ApiError && err.status === 401) setSignIn(true);
@@ -168,7 +172,13 @@ export function App() {
     setExpired(false);
     setWho(identity);
     void loadTrackers();
-    api.me().then((me) => setAdmin((me.roles ?? []).includes("admin")), () => setAdmin(false));
+    api.me().then(
+      (me) => {
+        setAdmin((me.roles ?? []).includes("admin"));
+        setView(me.view ?? null);
+      },
+      () => setAdmin(false),
+    );
   }, []);
 
 
@@ -180,9 +190,10 @@ export function App() {
   if (signIn) return <SignIn onSignedIn={signedIn} expired={expired} />;
 
   return (
-    <AppShell header={{ height: HEADER_HEIGHT }} navbar={{ width: 300, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
+    <AppShell header={{ height: HEADER_HEIGHT + (view === "user" ? VIEW_BANNER_HEIGHT : 0) }} navbar={{ width: 300, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
       <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between" wrap="nowrap">
+        {view === "user" && <ViewAsBanner />}
+        <Group h={HEADER_HEIGHT} px="md" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
             {who && <MenuToggle hidden={hidden} onToggle={toggleMenu} />}
@@ -197,7 +208,7 @@ export function App() {
             {who && <CommandPalette admin={admin} />}
             {who && <Inbox />}
             <ColorSchemeToggle />
-            {who && <UserMenu who={who} />}
+            {who && <UserMenu who={who} view={view} />}
           </Group>
         </Group>
       </AppShell.Header>
@@ -325,7 +336,7 @@ function ColorSchemeToggle() {
   );
 }
 
-function UserMenu({ who }: { who: string }) {
+function UserMenu({ who, view }: { who: string; view: View | null }) {
   return (
     <Menu position="bottom-end" width={280}>
       <Menu.Target>
@@ -338,6 +349,8 @@ function UserMenu({ who }: { who: string }) {
         <Menu.Item disabled>{who}</Menu.Item>
         <Menu.Divider />
         <Menu.Item component={RouterLink} to="/settings" leftSection={<IconSettings size={16} />}>Settings</Menu.Item>
+        {view === "sysadmin" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => void switchView("user").catch(() => undefined)}>View as a regular user</Menu.Item>}
+        {view === "user" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => void switchView("sysadmin").catch(() => undefined)}>Back to sysadmin view</Menu.Item>}
         <Menu.Item onClick={() => void signOut()}>Sign out</Menu.Item>
       </Menu.Dropdown>
     </Menu>

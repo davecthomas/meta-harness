@@ -277,3 +277,62 @@ test("one press of the theme toggle changes the theme, and the saved theme does 
   await new Promise((r) => setTimeout(r, 400));
   expect(scheme()).toBe("light");
 });
+
+test("a sysadmin viewing as a regular user sees a strip across the top with the way back, and no admin menu", async () => {
+  const sent: { url: string; body: string }[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") sent.push({ url, body: String(init.body) });
+    if (url === "/v1/me") return respond({ identity: "dave@example.com", roles: ["operator"], view: "user" });
+    if (url === "/auth/view") return respond({ identity: "dave@example.com", view: "sysadmin" });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...window.location, reload, assign: vi.fn() });
+
+  renderAt("/goals");
+
+  const strip = await screen.findByTestId("view-as-banner");
+  expect(strip.textContent).toContain("You are viewing Muxxy as a regular user.");
+  // The strip is in the header, above everything, on every page.
+  expect(strip.closest("header")).not.toBeNull();
+  expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+
+  fireEvent.click(within(strip).getByRole("button", { name: "Back to sysadmin view" }));
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+  expect(sent).toEqual([{ url: "/auth/view", body: JSON.stringify({ as: "sysadmin" }) }]);
+});
+
+test("a sysadmin's account menu offers the regular user's view, and a regular user's has no such entry", async () => {
+  const sent: { url: string; body: string }[] = [];
+  let me: Record<string, unknown> = { identity: "dave@example.com", roles: ["operator", "admin", "sysadmin"], view: "sysadmin" };
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") sent.push({ url, body: String(init.body) });
+    if (url === "/v1/me") return respond(me);
+    if (url === "/auth/view") return respond({ identity: "dave@example.com", view: "user" });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, reload: vi.fn(), assign });
+
+  const first = renderAt("/goals");
+  await screen.findByRole("heading", { name: "Goals" });
+  expect(screen.queryByTestId("view-as-banner")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Your account" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "View as a regular user" }));
+
+  // The regular user's view opens on the Overview: the page they were on may be an admin's.
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+  expect(sent).toEqual([{ url: "/auth/view", body: JSON.stringify({ as: "user" }) }]);
+  first.unmount();
+
+  me = { identity: "pat@example.com", roles: ["operator"] };
+  renderAt("/goals");
+  await screen.findByRole("heading", { name: "Goals" });
+  fireEvent.click(screen.getByRole("button", { name: "Your account" }));
+  await screen.findByRole("menuitem", { name: "Sign out" });
+  expect(screen.queryByRole("menuitem", { name: "View as a regular user" })).toBeNull();
+  expect(screen.queryByTestId("view-as-banner")).toBeNull();
+});

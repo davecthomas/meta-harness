@@ -230,7 +230,10 @@ export interface KillSwitch {
 // The calls every feature shares; each feature's own calls are in features/<feature>/api.ts.
 export const api = {
   version: () => call<{ version: string; commit: string | null }>("/v1/version"),
-  me: () => call<{ identity: string; roles?: string[] }>("/v1/me"),
+  // view: for a sysadmin only, whether they see the console as themselves or as a regular user.
+  me: () => call<{ identity: string; roles?: string[]; view?: "user" | "sysadmin" }>("/v1/me"),
+  // A sysadmin switches between the console as a regular user sees it and their own.
+  viewAs: (to: "user" | "sysadmin") => call<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }),
   // The newest `limit` events of these types, oldest first.
   recentEvents: (eventTypes: string[], limit: number) =>
     call<{ events: MhEvent[] }>("/v1/events" + query({ event_type: eventTypes.join(","), limit, before_position: Number.MAX_SAFE_INTEGER })).then((r) => r.events),
