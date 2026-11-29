@@ -710,6 +710,15 @@ egress proxy still reaches the gateway, at the main bridge's address from its
 own network. The egress check tries each port from inside a sandbox, and fails
 if one connects.
 
+A sandbox reaches github.com and the npm registry, to clone and install. It
+reaches them through HTTPS tunnels, so the proxy sees the host and port and not
+the request: it cannot refuse a `git push` or an `npm publish` while allowing
+a clone or an install. Muxxy accepts this risk. A push or a publish needs a token,
+and nothing in a sandbox holds a code-host or registry credential. And what a
+push could carry out, the code under work, already goes to the model providers
+on every turn. Refusing them would mean decrypting the sandbox's HTTPS at the
+proxy, which needs a certificate authority installed in every sandbox.
+
 The RunTask workflow's Temporal history records every attempt, tier candidate
 and decision. The operator console and the harness analyzer read each run's
 `attempt_finished` from the event service. A goal's spend is summed from
