@@ -223,6 +223,12 @@ REGISTRY: list[EventType] = [
         ),
     ),
     EventType("review_proceeded", 1, _object({"round": {"type": "integer"}}, ["round"])),
+    # A sysadmin saved the invite email's words, or went back to the ones Muxxy ships with (shipped true)
+    EventType(
+        "invite_email_changed",
+        1,
+        _object({"subject": {"type": "string"}, "shipped": {"type": "boolean"}}, ["subject", "shipped"]),
+    ),
     # A service logged an error, or a warning that is not a retry (problems.py): what it said, and how many
     # times since it was last sent. The planner lists the day's as what needs the sysadmin.
     EventType(

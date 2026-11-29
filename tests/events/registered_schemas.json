@@ -2418,5 +2418,21 @@
       "count"
     ],
     "type": "object"
+  },
+  "invite_email_changed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "shipped": {
+        "type": "boolean"
+      },
+      "subject": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "subject",
+      "shipped"
+    ],
+    "type": "object"
   }
 }
