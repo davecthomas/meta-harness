@@ -11,6 +11,8 @@ from meta_harness import outbound
 from meta_harness.planner import drafting, enrich, spec_draft
 from meta_harness.planner.tracker import Issue, TrackerError
 
+from .test_planner import registry  # noqa: F401
+
 OPERATOR = {"Authorization": "Bearer op-key"}
 REPO = "davecthomas/meta-harness"
 SPEC = "# Data export\n\nLet users export their data.\n\n- The export is a CSV file, one row per record.\n"
@@ -54,7 +56,7 @@ class Tracker:
 
 
 @pytest.fixture
-def world(monkeypatch):
+def world(monkeypatch, registry):  # noqa: F811
     from meta_harness.planner.service import create_app
 
     asked: list[tuple[str, str]] = []

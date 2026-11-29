@@ -1468,7 +1468,7 @@ def create_app(
             return spec.name.strip(), spec.text
         # The issue is one of the goal's own: of its Jira project, or of a repo it names. Any other was read
         # with the deployment's account and saved as the goal's specification, whoever could see it.
-        checked_refs([spec.ref], names, scheme, body.tracker_settings)
+        checked_refs([str(spec.ref)], names, scheme, body.tracker_settings)
         reader = bound_tracker(scheme, names, body.tracker_settings) if hasattr(tracker, "named") else tracker
         try:
             issue = await reader.read(spec.ref)

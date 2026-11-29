@@ -15,7 +15,7 @@ import logging
 import math
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException
@@ -105,12 +105,13 @@ def open_goals() -> list[dict]:
     mine = owners.goal_clause("g.id")
     where, values = (f" AND {mine[0]}", mine[1]) if mine else ("", [])
     with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
+        query = (
             "SELECT g.id, g.title, g.statement, g.status, g.created_at, g.updated_at, e.model, e.vector, e.text_hash "
             "FROM planner.goal g LEFT JOIN planner.goal_embedding e ON e.goal_id = g.id "
-            f"WHERE g.status = ANY(%s){where} ORDER BY g.created_at",
-            (list(OPEN), *values),
+            f"WHERE g.status = ANY(%s){where} ORDER BY g.created_at"
         )
+        # The owner's clause is this code's own text (owners.goal_clause); every value is a parameter.
+        cur.execute(cast("LiteralString", query), (list(OPEN), *values))
         return cur.fetchall()
 
 
@@ -242,7 +243,7 @@ def _titles() -> list[dict]:
     mine = owners.goal_clause("id")
     where, values = (f" WHERE {mine[0]}", mine[1]) if mine else ("", [])
     with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT id, title, statement FROM planner.goal{where}", values)
+        cur.execute(cast("LiteralString", f"SELECT id, title, statement FROM planner.goal{where}"), values)
         return cur.fetchall()
 
 
