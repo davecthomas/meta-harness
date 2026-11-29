@@ -287,7 +287,7 @@ export function App() {
           <KillSwitchBanner admin={admin} />
           <Routes>
             {FEATURES.flatMap((f) => f.routes).map((r) => (
-              <Route key={r.path} path={r.path} element={r.element} />
+              <Route key={r.path} path={r.path} element={r.admin && !admin ? <AdminOnly viewing={view === "user"} /> : r.element} />
             ))}
             <Route path="*" element={<NoSuchPage />} />
           </Routes>
@@ -301,6 +301,26 @@ export function App() {
 }
 
 // An address that is no page's: a mistyped or old link says so, with the ways on, where it once showed nothing.
+// An admin page opened by someone who is not one now: the page is not drawn, since every call it makes would be
+// refused. A sysadmin viewing as a regular user is offered the way back.
+function AdminOnly({ viewing }: { viewing: boolean }) {
+  return (
+    <Alert color="yellow" title="This page is for admins" maw={640} data-testid="admin-only">
+      {viewing ? (
+        <Group gap="sm">
+          <Text size="sm">You are viewing Muxxy as a regular user, who cannot open this page.</Text>
+          <Button size="compact-sm" variant="white" color="dark" onClick={() => void switchView("sysadmin").catch(() => undefined)}>Back to sysadmin view</Button>
+        </Group>
+      ) : (
+        <>
+          <Text size="sm" mb="xs">Ask an admin if you need what it shows.</Text>
+          <Anchor component={RouterLink} to="/" size="sm">Overview</Anchor>
+        </>
+      )}
+    </Alert>
+  );
+}
+
 function NoSuchPage() {
   const location = useLocation();
   return (

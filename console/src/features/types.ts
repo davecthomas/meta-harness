@@ -2,7 +2,8 @@ import type { ComponentType, ReactElement } from "react";
 
 // What a feature adds to the console: its routes, and its entries in the navigation.
 export interface Feature {
-  routes: { path: string; element: ReactElement }[];
+  // admin: a page only an admin may open. Anyone else who opens its address is told so, and not shown the page.
+  routes: { path: string; element: ReactElement; admin?: boolean }[];
   // section: the navigation group; the Admin entries share one menu at the bottom of the pane, and Help sits
   // just above it. admin: shown only
   // to admins. history: what the entry opens to in the pane, such as every goal, current and past.
