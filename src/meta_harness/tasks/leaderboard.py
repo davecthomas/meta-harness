@@ -1,11 +1,13 @@
 """Where Muxxy's dollar-hours per successful task stands among measured harness and model pairs.
 
 The figures it is ranked against are in config/dollar_hours_ranking.json: a harness, a model and its
-dollar-hours per successful task, by the formula the Performance page uses (tasks/performance.py), and nothing
-else. Lower is better. A harness and model measured more than one way is in the file once for each.
+dollar-hours per successful task, by the formula the Performance page uses (tasks/performance.py), and the
+skills it ran with: `none`, `small` (a short pull request flow) or `heavy` (a full review flow). Lower is
+better. A harness and model measured with different skills is in the file once for each, and the skills are
+what tells those rows apart.
 
 Muxxy's own figure is over whatever tasks finished in the days in view, which are not the tasks those pairs
-were measured on: the answer is a place among them, not a like-for-like result, and the page says so.
+were measured on: the answer is a place among them, not a like-for-like result.
 """
 
 import json
@@ -36,13 +38,14 @@ def board(value: float | None, tasks: int = 0, path: Path = FILE) -> dict[str, A
         {
             "harness": row["harness"],
             "model": row["model"],
+            "skills": str(row.get("skills") or ""),
             "value": float(row["dollar_hours_per_successful_task"]),
             "muxxy": False,
         }
         for row in data.get("ranking") or []
     ]
     if value is not None and rows:
-        rows.append({"harness": MUXXY, "model": "", "value": float(value), "muxxy": True})
+        rows.append({"harness": MUXXY, "model": "", "skills": "", "value": float(value), "muxxy": True})
     rows.sort(key=lambda row: (row["value"], not row["muxxy"]))
     for place, row in enumerate(rows, 1):
         row["rank"] = place

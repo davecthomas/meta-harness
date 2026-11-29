@@ -68,6 +68,8 @@ export interface BoardRow {
   rank: number;
   harness: string;
   model: string;
+  // The skills the pair ran with: "none", "small" or "heavy". Empty for Muxxy's own row.
+  skills?: string;
   value: number;
   muxxy: boolean;
 }
