@@ -101,7 +101,7 @@ export function entries(events: MhEvent[]): Entry[] {
         out.push({ kind: "status", position: e.position, text: `Waiting: ${heldLine(p)}`, error: false });
         break;
       case "task_admitted":
-        out.push({ kind: "status", position: e.position, text: "Admitted by the scheduler: its run starts", error: false });
+        out.push({ kind: "status", position: e.position, text: "The task's turn came, so its run starts", error: false });
         break;
       case "writing_checked":
         out.push({ kind: "status", position: e.position, text: writingLine(p), error: false });

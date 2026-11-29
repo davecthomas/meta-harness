@@ -42,8 +42,8 @@ test("a run's provenance reads as a sentence", () => {
   const [first, review, fix] = provenanceOf(EVENTS);
   expect(originText(first)).toBe("Run 1, the task's own run, following no earlier run");
   expect(originText(review)).toBe("Run 2, a review run, after run 1");
-  expect(originText(fix)).toBe("Run 3, a fix run, after run 2, in workflow 3, after 2 retries");
-  expect(originText({ ...fix, workflow: 2 })).toBe("Run 3, a fix run, after run 2, in workflow 2, after one retry");
+  expect(originText(fix)).toBe("Run 3, a fix run, after run 2, after 2 retries of the task");
+  expect(originText({ ...fix, workflow: 2 })).toBe("Run 3, a fix run, after run 2, after one retry of the task");
 });
 
 test("the task page lists each run and links the task that made this one", () => {
@@ -55,5 +55,5 @@ test("the task page lists each run and links the task that made this one", () =>
 
 test("a task with no recorded provenance says so", () => {
   render(<MantineProvider theme={theme}><MemoryRouter><RunProvenance events={[]} /></MemoryRouter></MantineProvider>);
-  expect(screen.getByText(/None yet/)).toBeTruthy();
+  expect(screen.getByText(/No run has started yet/)).toBeTruthy();
 });

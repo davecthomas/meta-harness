@@ -36,11 +36,11 @@ const STREAM_COLORS: Record<string, string> = { live: "teal", connecting: "yello
 // Tasks as a list or as terminal tiles, 4, 16 or 32 up. Both read ahead as you scroll.
 // What each tab says when it has no task: why there is none, and where tasks come from.
 const NONE: Record<string, ReactNode> = {
-  running: <>No task is being worked on. A task starts when an active goal has an open issue and a free place to run. <Anchor component={Link} to="/goals">Goals</Anchor></>,
-  waiting: "No task waits to start. One waits here when every place to run is taken, or when it depends on an issue that is not done.",
-  ready: "No pull request waits on anyone. A task comes here when its review is clean and it waits for a merge, or when its review left findings for a person.",
+  running: <>No tasks are running. A task starts when an active goal has an open issue and Muxxy has room to run it. <Anchor component={Link} to="/goals">Goals</Anchor></>,
+  waiting: "No tasks are waiting to start. A task waits here when Muxxy is already running as many tasks as it allows. It also waits when it depends on an issue that is still open.",
+  ready: "No pull requests are waiting for a person. A task shows here when its review passed and it is ready to merge, or when its review left findings for a person to handle.",
   ended: "No task has ended yet. A task ends when its pull request merges, it fails, or it is canceled.",
-  all: <>No task yet. A task is made for each open issue of an active goal. <Anchor component={Link} to="/goals/new">New goal</Anchor></>,
+  all: <>No tasks yet. Muxxy makes a task for each open issue in an active goal. <Anchor component={Link} to="/goals/new">New goal</Anchor></>,
 };
 
 export function TasksPage() {
@@ -147,7 +147,7 @@ export function TasksPage() {
           <ConfirmButton
             label={`Clear selected (${picked.size})`}
             title={`Clear ${picked.size} ${picked.size === 1 ? "task" : "tasks"}?`}
-            says={`Each of the ${picked.size} checked ${picked.size === 1 ? "task" : "tasks"} is ended: one whose pull request merged is marked done, and any other is canceled. Their pull requests stay as they are on GitHub. A canceled task can be retried from its page.`}
+            says={`This ends the ${picked.size} selected ${picked.size === 1 ? "task" : "tasks"}. A task whose pull request merged is marked done, and any other task is canceled. Their pull requests stay as they are on GitHub. You can retry a canceled task from its page.`}
             confirm={`Clear ${picked.size}`}
             cancel="Keep them"
             size="xs"
@@ -156,13 +156,13 @@ export function TasksPage() {
             loading={clearing}
             onConfirm={() => clearPicked()}
           />
-          <Text size="sm" c="dimmed">A merged pull request closes its task; any other cancels it. The pull request stays on GitHub.</Text>
+          <Text size="sm" c="dimmed">Clearing a task marks it done if its pull request merged, and cancels it if not. The pull request stays on GitHub.</Text>
         </Group>
       )}
       {unclear.length > 0 && (
-        <Alert color="red" mb="sm" title="Not cleared">{unclear.map((u) => <Text key={u} size="sm">{u}</Text>)}</Alert>
+        <Alert color="red" mb="sm" title="These tasks were not cleared. Try again.">{unclear.map((u) => <Text key={u} size="sm">{u}</Text>)}</Alert>
       )}
-      {tasks.total === 0 && <Empty>{NONE[filter[0]] ?? "No task here."}</Empty>}
+      {tasks.total === 0 && <Empty>{NONE[filter[0]] ?? "No tasks here."}</Empty>}
 
       {tiles ? (
         <>
@@ -177,7 +177,7 @@ export function TasksPage() {
         </>
       ) : (
         tasks.items.length > 0 && (
-          <DataTable head={[...(clearable ? [""] : []), "Task", "Status", ...(filter[0] === "waiting" ? ["Why it waits"] : []), "Repo", "Issue", "Pull request", "Updated"]}>
+          <DataTable head={[...(clearable ? [""] : []), "Task", "Status", ...(filter[0] === "waiting" ? ["Why it is waiting"] : []), "Repo", "Issue", "Pull request", "Updated"]}>
             {tasks.items.map((t, i) => (
               <Table.Tr key={t.id} data-picked={row === i || undefined} bg={row === i ? "var(--mantine-color-default-hover)" : undefined}>
                 {clearable && (

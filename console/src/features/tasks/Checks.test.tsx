@@ -139,7 +139,7 @@ test("a merged task's run that a newer merge canceled shows the newer run, and s
   };
   render(<MantineProvider theme={theme}><Checks checks={replaced} error={null} /></MantineProvider>);
   const notes = screen.getAllByTestId("check-replaced").map((n) => n.textContent);
-  expect(notes).toEqual(["Canceled by a newer merge; the newer commit's run counts", "Failed here; the newer commit's run counts"]);
-  expect(screen.getByText(/These run at the same time on the merge; a deploy waits for the rest to pass/)).toBeTruthy();
+  expect(notes).toEqual(["Canceled by a newer merge. The newer commit's run counts instead.", "Failed here. The newer commit's run counts instead."]);
+  expect(screen.getByText(/The task closes when all of these checks pass/)).toBeTruthy();
   expect(screen.queryByText(/Failed \(cancelled\)/)).toBeNull();
 });

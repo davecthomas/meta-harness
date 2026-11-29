@@ -25,9 +25,9 @@ export function latestPlan(events: MhEvent[]): PlanStep[] | null {
 export function planStanding(events: MhEvent[], running: boolean, now = Date.now()): string {
   const last = latestPlanEvent(events);
   if (!last) return "";
-  if (!running) return "As the last run left it. No run is under way.";
+  if (!running) return "This is the plan as the last run left it. No run is in progress.";
   const newestRun = [...events].filter((e) => e.run_id).sort((a, b) => a.position - b.position).at(-1)?.run_id;
-  if (newestRun && last.run_id && newestRun !== last.run_id) return "From an earlier run. The run under way has not recorded a plan yet.";
+  if (newestRun && last.run_id && newestRun !== last.run_id) return "This plan is from an earlier run. The current run has not recorded a plan yet.";
   return last.time_utc ? `Live: the agent last updated it ${ago(last.time_utc, now)}.` : "Live: it changes as the agent updates it.";
 }
 
@@ -40,7 +40,7 @@ export function Plan({ events, running = false }: { events: MhEvent[]; running?:
     if (!running) return null;
     return (
       <Text size="xs" c="dimmed" mb="md" data-testid="no-plan">
-        No plan yet. An agent records one, as a checklist shown here, on a task of more than a few steps.
+        No plan yet. On a task with more than a few steps, the agent writes a plan, and it shows here as a checklist.
       </Text>
     );
   }

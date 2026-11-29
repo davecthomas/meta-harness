@@ -33,12 +33,12 @@ test("the recorded summaries are read in round order, each round once, and an un
 });
 
 test("each summary's line says whose words it is", () => {
-  expect(summaryLine({ fix_round: 0, source: "run" })).toBe("The pull request's summary: the run's own words");
+  expect(summaryLine({ fix_round: 0, source: "run" })).toBe("The pull request's summary was written by the run");
   expect(summaryLine({ fix_round: 0, source: "recorded" })).toBe(
-    "The pull request's summary: written by Muxxy from its record of the run, as the run left none it could use",
+    "The pull request's summary was written by Muxxy from its record of the run, because the run left no usable summary",
   );
   expect(summaryLine({ fix_round: 2, source: "files" })).toBe(
-    "Fix round 2's summary: written by Muxxy from the files the branch changes, as the run left none it could use",
+    "Fix round 2's summary was written by Muxxy from the files the branch changes, because the run left no usable summary",
   );
 });
 
@@ -63,7 +63,7 @@ test("the pull request view shows each summary with its source, and says when Mu
   );
   const opening = screen.getByTestId("pull-summary-0");
   expect(within(opening).getByText("Summary from the run")).toBeTruthy();
-  expect(within(opening).getByTestId("summary-source").textContent).toBe("The run's own words");
+  expect(within(opening).getByTestId("summary-source").textContent).toBe("Written by the run");
   expect(within(opening).getByText("Fixed the save path; uv run pytest -q passes.")).toBeTruthy();
   const fix = screen.getByTestId("pull-summary-1");
   expect(within(fix).getByText("Fix round 1")).toBeTruthy();

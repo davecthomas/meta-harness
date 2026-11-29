@@ -58,7 +58,7 @@ test("Merge as it is asks first and says the findings stay unfixed", async () =>
   expect(screen.getByRole("link", { name: "Read the last review (recommended)" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Merge as it is" }));
   const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(/The last review's findings stay unfixed/)).toBeTruthy();
+  expect(dialog.getByText(/The findings from the last review stay unfixed/)).toBeTruthy();
   expect(asked).toHaveLength(0);
   fireEvent.click(dialog.getByRole("button", { name: "Merge as it is" }));
   await waitFor(() => expect(asked.map((a) => a.url)).toEqual(["/v1/tasks/t-1/merge"]));

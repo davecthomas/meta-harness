@@ -274,8 +274,8 @@ export function TaskPage() {
   // What stopping it does, by where it is: said before it is stopped.
   const cancelSays =
     status === "running"
-      ? "The agent's run is stopped and the task is canceled. What the run changed so far stays in its workspace and is not published. A pull request already open stays open. You can retry the task later."
-      : "The task is canceled before it starts. Its issue stays open; retry the task later, or remove the issue from its goal.";
+      ? "This stops the agent's run and cancels the task. The changes the run made so far stay in its workspace and are not published. A pull request that is already open stays open. You can retry the task later."
+      : "This cancels the task before it starts. Its issue stays open. You can retry the task later, or remove the issue from its goal.";
 
   return (
     <>
@@ -350,7 +350,7 @@ export function TaskPage() {
                 <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm" ff={goalName ? undefined : "monospace"}>{goalName ?? task.goal_id}</Anchor>
               </>
             ) : (
-              <Text span c="dimmed">A task with no goal</Text>
+              <Text span c="dimmed">This task has no goal</Text>
             )}
           </Text>
           <Button size="compact-sm" variant="subtle" onClick={toggleDetails} aria-expanded={detailsOpen} aria-controls="task-details-body">
@@ -373,8 +373,8 @@ export function TaskPage() {
             ["Pull request", task.pr_url ? <Group gap="xs"><PrLink url={task.pr_url} /><Text size="xs" c="dimmed">{task.pr_url}</Text><OpeningSummaryBadge events={events} /></Group> : <Text size="sm" c="dimmed">None yet</Text>],
             ...provenanceFacts(events),
             ["Acceptance checks", <Stack gap={2}>{task.acceptance_checks.map((c) => <Code key={c}>{c}</Code>)}</Stack>],
-            ["Run provenance", <RunProvenance events={events} />],
-            ["Turn and spend", <Stack gap={4}><SpendLine spend={spendOf(events)} turn={facts.turn} total={spent} running={status === "running"} model={facts.model} /></Stack>],
+            ["Runs", <RunProvenance events={events} />],
+            ["Turns and spend", <Stack gap={4}><SpendLine spend={spendOf(events)} turn={facts.turn} total={spent} running={status === "running"} model={facts.model} /></Stack>],
           ]}
         />
           </div>
@@ -440,7 +440,7 @@ export function TaskPage() {
       <SectionTitle
         right={running
           ? <Badge variant="dot" color={STREAM_COLORS[state] ?? "gray"} tt="none">{state}</Badge>
-          : ended ? <Text size="xs" c="dimmed">Output is the record of this task's runs</Text> : undefined}
+          : ended ? <Text size="xs" c="dimmed">This is the output of the task's past runs</Text> : undefined}
       >Run</SectionTitle>
       {onlyRun && (
         <Group gap="xs" mb="xs">

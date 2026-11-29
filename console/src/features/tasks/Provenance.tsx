@@ -59,7 +59,7 @@ export function provenanceFacts(events: MhEvent[]): [string, ReactNode][] {
   for (const s of provenanceOf(events)) newest.set(s.what, s);
   if (!newest.size) return [];
   return [[
-    "Provenance",
+    "Who wrote each post",
     <Stack gap={2} data-testid="task-provenance">
       {[...newest.values()].map((s) => (
         <Text key={s.what} size="sm"><Code>{provenanceText(s)}</Code></Text>

@@ -76,7 +76,7 @@ export function RetryAll({ plan, onChanged }: { plan: { id: string; limit: numbe
         leftSection={<IconArrowBackUp size={14} />}
         label={done ? "Sent back to the queue" : label}
         title={`${label}?`}
-        says={`Each task runs again with the spend limit its own Retry gives it. Together they can spend at most ${usd(total)}.`}
+        says={`Each task runs again with its own spend limit. Together they can spend at most ${usd(total)}.`}
         confirm={label}
         onConfirm={() => go()}
       />
@@ -134,7 +134,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, s
       await api.mergeTask(tasks[0].id);
       setMerged(true);
     } catch (err) {
-      setError(`The merge was not asked for: ${err instanceof Error ? err.message : String(err)}`);
+      setError(`The merge did not start: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy(false);
       onChanged?.();
@@ -178,11 +178,11 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, s
         loading={busy}
         disabled={merged || sent}
         leftSection={<IconGitMerge size={14} />}
-        label={merged ? "Merge asked for" : clean ? `Merge${mark("merge")}` : `Merge as it is${mark("merge")}`}
+        label={merged ? "Merge requested" : clean ? `Merge${mark("merge")}` : `Merge as it is${mark("merge")}`}
         title={clean ? "Merge the pull request?" : "Merge as it is?"}
         says={clean
-          ? "The review passed. A fix run resolves the conflict with the base first, then its checks and a review run, and it merges once that review is clean."
-          : "The last review's findings stay unfixed. If the pull request conflicts with its base, a fix run resolves that first, and the merge waits for a clean review."}
+          ? "The review passed. Muxxy first runs a fix to resolve the conflict with the branch the pull request merges into. It then runs the checks and a new review. The pull request merges once that review is clean."
+          : "The findings from the last review stay unfixed. If the pull request conflicts with the branch it merges into, Muxxy runs a fix for the conflict first. The merge then needs a clean review."}
         confirm={clean ? "Merge" : "Merge as it is"}
         onConfirm={() => merge()}
       />

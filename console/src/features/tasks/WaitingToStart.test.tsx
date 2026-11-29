@@ -63,7 +63,7 @@ test("a task whose goal is paused links to the goal, and one stopped by the kill
 test("a queued task nothing holds starts in a moment, and a running task shows no notice", () => {
   expect(show({ ...QUEUED, held: null })?.textContent).toContain("It starts in a moment. Nothing for you to do.");
   expect(waitReason({ status: "queued", held: null })).toBe("starts in a moment");
-  expect(waitReason({ status: "queued", held: hold("repo_area", "x", {}) })).toBe("waits for a task on the same files");
+  expect(waitReason({ status: "queued", held: hold("repo_area", "x", {}) })).toBe("waiting for a task that changes the same files");
   expect(waitReason({ status: "running", held: null })).toBeNull();
 });
 
@@ -79,7 +79,7 @@ test("a blocked task lists each issue it waits on with its state", async () => {
   expect(await screen.findByRole("link", { name: "Open its task" })).toBeTruthy();
   expect(screen.getByTestId("waits-on-github:o/r#5").textContent).toContain("open");
   expect(screen.getByTestId("waits-on-github:o/r#6").textContent).toContain("closed");
-  expect(waitReason(blocked)).toBe("waits on 2 issues");
+  expect(waitReason(blocked)).toBe("waiting for 2 issues to close");
 });
 
 test("a blocked task whose goal is canceled says so first, not what it waits on", async () => {

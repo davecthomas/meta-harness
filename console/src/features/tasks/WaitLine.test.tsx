@@ -21,15 +21,15 @@ test("a task waiting on the same files names the tasks changing them", async () 
   show({ status: "queued", held: hold("repo_area", { holders: ["t-a", "t-b"] }) as Task["held"] });
   expect((await screen.findByRole("link", { name: "Capture reviewer summaries" })).getAttribute("href")).toBe("/tasks/t-a");
   expect(await screen.findByRole("link", { name: "Hint text contrast" })).toBeTruthy();
-  expect(screen.getByTestId("wait-line").textContent).toMatch(/^Waits for Capture reviewer summaries and Hint text contrast, which are changing the same files$/);
+  expect(screen.getByTestId("wait-line").textContent).toMatch(/^Waiting for Capture reviewer summaries and Hint text contrast, which are changing the same files$/);
 });
 
 test("other waits say why in a sentence, a blocked task says what it waits on, and a running task shows nothing", () => {
   const { unmount } = show({ status: "queued", held: hold("system_parallel") as Task["held"] });
-  expect(screen.getByTestId("wait-line").textContent).toContain("The system is running as many tasks as it allows");
+  expect(screen.getByTestId("wait-line").textContent).toContain("Muxxy is running as many tasks as it allows");
   unmount();
   const blocked = show({ status: "blocked", depends_on: ["jira:VL-1", "jira:VL-2"] });
-  expect(screen.getByTestId("wait-line").textContent).toBe("Waits for 2 other issues to be done");
+  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for 2 other issues to close");
   blocked.unmount();
   const { container } = show({ status: "running", held: null });
   expect(container.querySelector('[data-testid="wait-line"]')).toBeNull();

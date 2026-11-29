@@ -12,11 +12,11 @@ const WAITING = ["ready", "review_unresolved"];
 export function describe(action: "retry" | "merge" | "cancel" | "done", task: Task): string {
   if (action === "retry")
     return task.pr_url
-      ? "Sends the task back to the queue. Its pull request goes through checks, review and fixes again, with its fix rounds and spend counted from nothing. If the pull request has merged, the task closes."
-      : "Sends the task back to the queue for a new first run, with its spend counted from nothing.";
+      ? "Sends the task back to the queue. Its pull request goes through checks, review and fixes again. Its fix rounds and its spend start again from zero. If the pull request has merged, the task closes."
+      : "Sends the task back to the queue to run from the start. Its spend starts again from zero.";
   if (action === "merge")
-    return "Merges the pull request through the merge queue, whatever the goal's auto-merge says, then waits for the merge commit's checks.";
-  if (action === "done") return "Marks the task closed: its pull request merged. Nothing changes on GitHub.";
+    return "Merges the pull request through the merge queue, even if the goal's auto-merge is off. The task then waits for the checks on the merge commit.";
+  if (action === "done") return "Marks the task closed, because its pull request merged. Nothing changes on GitHub.";
   return "Marks the task canceled. Its pull request stays open on GitHub; close it there if you don't want it.";
 }
 
@@ -58,7 +58,7 @@ export function TaskActions({ task, status, merged, onChanged, onError }: {
         <ConfirmButton
           label="Merge"
           title="Merge this pull request?"
-          says={`${describe("merge", task)} A merge to the repository's main branch cannot be taken back from here.`}
+          says={`${describe("merge", task)} A merge to the repository's main branch cannot be undone from here.`}
           color="teal"
           variant="light"
           leftSection={<IconGitMerge size={16} />}

@@ -49,7 +49,7 @@ test("Merge asks for the merge, and a merged pull request offers Mark done in pl
   // Merge asks first, saying what it does, and merges only from its dialog.
   fireEvent.click(screen.getByRole("button", { name: "Merge" }));
   const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(/cannot be taken back from here/)).toBeTruthy();
+  expect(dialog.getByText(/cannot be undone from here/)).toBeTruthy();
   expect(asked).toHaveLength(0);
   fireEvent.click(dialog.getByRole("button", { name: "Merge" }));
   await waitFor(() => expect(asked).toHaveLength(1));
@@ -66,7 +66,7 @@ test("a task whose pull request merged is marked done, and a failed one with no 
 });
 
 test("each action's description says what happens to the task and to the pull request", () => {
-  expect(describe("retry", { ...TASK, pr_url: null })).toContain("new first run");
+  expect(describe("retry", { ...TASK, pr_url: null })).toContain("run from the start");
   expect(describe("cancel", TASK)).toContain("stays open on GitHub");
   expect(describe("merge", TASK)).toContain("merge queue");
   expect(describe("done", TASK)).toContain("closed");

@@ -13,7 +13,7 @@ export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "depen
     return (
       <Group gap={4} wrap="nowrap" data-testid="wait-line">
         <IconLock size={12} color="var(--mantine-color-yellow-6)" style={{ flex: "none" }} />
-        <Text size="xs" c="dimmed">Waits for {n === 1 ? "another issue" : n ? `${n} other issues` : "other issues"} to be done</Text>
+        <Text size="xs" c="dimmed">Waiting for {n === 1 ? "another issue" : n ? `${n} other issues` : "other issues"} to close</Text>
       </Group>
     );
   }
@@ -24,7 +24,7 @@ export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "depen
       <IconHourglass size={12} color="var(--mantine-color-gray-6)" style={{ flex: "none" }} />
       {holders.length ? (
         <Text size="xs" c="dimmed" component="div">
-          Waits for{" "}
+          Waiting for{" "}
           {holders.map((id, n) => (
             <span key={id}>
               {n > 0 && (n === holders.length - 1 ? " and " : ", ")}

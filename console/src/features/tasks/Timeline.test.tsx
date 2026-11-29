@@ -55,6 +55,6 @@ test("the scheduler's hold and its admission show as items", () => {
   const list = entries([ev("task_held", { reason: "goal g-1 is paused", kind: "goal_status" }), ev("task_admitted", { repo: "o/r", areas: [] })]);
   expect(list.map((e) => (e.kind === "status" ? e.text : e.kind))).toEqual([
     "Waiting: goal g-1 is paused",
-    "Admitted by the scheduler: its run starts",
+    "The task's turn came, so its run starts",
   ]);
 });

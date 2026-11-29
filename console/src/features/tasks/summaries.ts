@@ -16,8 +16,8 @@ export interface PullSummary {
 
 const SOURCES: Record<SummarySource, { label: string; says: string; color: string }> = {
   run: {
-    label: "The run's own words",
-    says: "The run wrote this summary at the end of its work. The writing pass checked it before it was posted.",
+    label: "Written by the run",
+    says: "The run wrote this summary at the end of its work. Muxxy checked the writing before posting it.",
     color: "teal",
   },
   recorded: {
@@ -59,7 +59,7 @@ export function summaryLine(payload: Record<string, unknown>): string {
   const round = Number(payload.fix_round) || 0;
   const what = round ? `Fix round ${round}'s summary` : "The pull request's summary";
   if (!isSource(payload.source)) return `${what} was added to the description`;
-  if (payload.source === "run") return `${what}: the run's own words`;
+  if (payload.source === "run") return `${what} was written by the run`;
   const from = payload.source === "recorded" ? "its record of the run" : "the files the branch changes";
-  return `${what}: written by Muxxy from ${from}, as the run left none it could use`;
+  return `${what} was written by Muxxy from ${from}, because the run left no usable summary`;
 }

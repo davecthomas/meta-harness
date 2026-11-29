@@ -87,7 +87,7 @@ test("Retry all retries every retryable task across the groups, each at its own 
   render(<MantineProvider theme={theme}><RetryAll plan={plan} /></MantineProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Retry all 2 tasks" }));
   const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText("Each task runs again with the spend limit its own Retry gives it. Together they can spend at most $25.00.")).toBeTruthy();
+  expect(dialog.getByText("Each task runs again with its own spend limit. Together they can spend at most $25.00.")).toBeTruthy();
   expect(asked).toHaveLength(0);
   fireEvent.click(dialog.getByRole("button", { name: "Retry all 2 tasks" }));
   await waitFor(() => expect(asked).toEqual([{ max_usd: 20 }, { max_usd: 5 }]));

@@ -148,7 +148,7 @@ async function openTerminal(status: string) {
   await screen.findByRole("log");
 }
 
-const RECORD = "Output is the record of this task's runs";
+const RECORD = "This is the output of the task's past runs";
 
 test("a closed task's Terminal says its output is the record of its runs, with no live badge", async () => {
   await openTerminal("closed");
@@ -205,7 +205,7 @@ test("the task's facts are folded behind a line that links its goal, and stay op
 
   fireEvent.click(screen.getByRole("button", { name: "Show details" }));
   expect(screen.getByText("Acceptance checks")).toBeTruthy();
-  expect(screen.getByText("Turn and spend")).toBeTruthy();
+  expect(screen.getByText("Turns and spend")).toBeTruthy();
   cleanup();
 
   // The next task page opens with them shown, since this browser left them open.

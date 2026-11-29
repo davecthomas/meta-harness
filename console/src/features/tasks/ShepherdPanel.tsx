@@ -21,7 +21,7 @@ const OPENING: Record<TaskStanding["owner"], string> = {
   operator: "I need you on this one.",
   supervisor: "I have this one.",
   workflow: "Nothing for you to do: the task is running.",
-  scheduler: "Nothing for you to do: the task waits its turn.",
+  scheduler: "Nothing for you to do: the task is waiting its turn.",
   planner: "Nothing for you to do: the Goal Planner has it.",
 };
 
@@ -45,7 +45,7 @@ function movesFor(task: Task): Record<string, Move> {
     merge: {
       label: "Merge",
       icon: <IconGitMerge size={14} />,
-      asks: { title: "Merge the pull request?", says: "Its review is clean. It merges once its checks pass on the newest base." },
+      asks: { title: "Merge the pull request?", says: "The review passed. The pull request merges once its checks pass on the latest code of the branch it merges into." },
       run: (t) => api.mergeTask(t.id),
     },
     resolve_and_merge: {
@@ -53,7 +53,7 @@ function movesFor(task: Task): Record<string, Move> {
       icon: <IconGitMerge size={14} />,
       asks: {
         title: "Resolve the conflict and merge?",
-        says: `A fix run resolves the conflict with the base first. Then its checks and a review run, and it merges once the review is clean. The task can spend up to ${limit}.`,
+        says: `Muxxy first runs a fix to resolve the conflict with the branch the pull request merges into. Then it runs the checks and a new review, and the pull request merges once that review is clean. The task can spend up to ${limit}.`,
       },
       run: (t) => api.mergeTask(t.id),
     },
@@ -70,14 +70,14 @@ function movesFor(task: Task): Record<string, Move> {
       icon: <IconArrowBackUp size={14} />,
       asks: {
         title: "Start over on main?",
-        says: `The pull request is closed and its branch deleted. The task then runs fresh from the current base and opens a new pull request. It can spend up to ${limit}.`,
+        says: `This closes the pull request and deletes its branch. The task then starts again from the latest code and opens a new pull request. It can spend up to ${limit}.`,
       },
       run: (t) => api.restartTask(t.id, retryLimit(t, false)),
     },
     cancel: {
       label: "Cancel the task",
       icon: <IconX size={14} />,
-      asks: { title: "Cancel the task?", says: "The task ends and no more runs start for it. Its pull request stays open on the code host." },
+      asks: { title: "Cancel the task?", says: "The task ends and no more runs start for it. Its pull request stays open on GitHub." },
       run: (t) => api.cancelTask(t.id),
     },
     open_pull_request: {
@@ -141,7 +141,7 @@ function Moves({ task, moves, onChanged }: { task: Task; moves: string[]; onChan
                 loading={busy === id}
                 disabled={!!done}
                 leftSection={move.icon}
-                label={done === id ? "Asked for" : label}
+                label={done === id ? "Requested" : label}
                 title={move.asks.title}
                 says={move.asks.says}
                 confirm={move.label}
@@ -175,13 +175,13 @@ export function ShepherdPanel({ task, status, children, onChanged }: {
   const yours = standing.owner === "operator";
   const moves = yours ? standing.moves ?? [] : [];
   return (
-    <VoicePanel who="shepherd" note={`looked ${when(standing.checked_at)}`} testId="shepherd-panel">
+    <VoicePanel who="shepherd" note={`last checked ${when(standing.checked_at)}`} testId="shepherd-panel">
       <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3}>{standing.over ? OVER : OPENING[standing.owner] ?? ""}</Text>
       <Text size="sm" mt={2}>
         {sentence(standing.owner === "workflow" && task.status_reason ? task.status_reason : standing.reason)}
         {standing.saw ? ` ${sentence(standing.saw)}` : ""}
         {mine && standing.attempts > 0 && ` I have acted on it ${standing.attempts} ${standing.attempts === 1 ? "time" : "times"}.`}
-        {mine && " I look again within a minute."}
+        {mine && " I will check again within a minute."}
         {mine && standing.last_error && ` My last try failed: ${standing.last_error}`}
       </Text>
       {yours && !moves.length && standing.ask && <Text size="sm" mt={2}><Text span fw={600}>What to do:</Text> {standing.ask}</Text>}

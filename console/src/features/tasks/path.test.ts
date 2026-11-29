@@ -62,12 +62,12 @@ test("a hold for budget is a wait with its reason, how long it lasted, and what 
     ev("budget_decision", { action: "raise", max_usd: "15" }, 3600, { actor: "pat@example.com" }),
     ...run(4, "fix", "fix", 600, "2.39"),
   ]);
-  const hold = path.find((s) => s.title === "Held for budget")!;
+  const hold = path.find((s) => s.title === "Waiting for more budget")!;
   expect(hold).toMatchObject({ kind: "wait", column: 0, detail: "fix run 4 needs about $1.96", notes: ["pat@example.com raised the spend limit to $15.00"] });
   expect(Date.parse(hold.end!) - Date.parse(hold.start)).toBe(3600_000);
   expect(path.find((s) => s.runId === "t:run-3")).toMatchObject({ tone: "bad", detail: "ended ERROR (spend_limit)" });
   // The failed fix run, the hold and the next fix run: the hold starts a row of its own.
-  expect(rows(path).map((r) => r.steps[0].title)).toEqual(["Queued", "Fix run", "Held for budget"]);
+  expect(rows(path).map((r) => r.steps[0].title)).toEqual(["Queued", "Fix run", "Waiting for more budget"]);
 });
 
 test("a task the supervisor sends back for its merge shows where it was parked, for how long, and the return", () => {
@@ -118,7 +118,7 @@ test("a run recorded before prompts were is known by its tier, and an operator's
   ]);
   expect(path.map((s) => [s.title, s.column])).toEqual([["Queued", 0], ["Task run", 1], ["Task run", 1], ["Review", 3]]);
   expect(path[0].notes).toEqual(["pat@example.com: keep the old name"]);
-  expect(path[1].detail).toBe("ended ERROR. The next candidate takes it");
+  expect(path[1].detail).toBe("ended ERROR. The next model takes over");
   // Two candidates' runs share the Run stage of one row.
   expect(rows(path)).toHaveLength(1);
 });

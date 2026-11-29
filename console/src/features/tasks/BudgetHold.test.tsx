@@ -53,7 +53,7 @@ test("a task held for its goal's budget has a field for the goal's new budget, l
   expect(await screen.findByLabelText(/New goal budget/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Raise the goal's budget and carry on" })).toBeTruthy();
   asked.length = 0;
-  expect(screen.getByRole("link", { name: "The goal's page" }).getAttribute("href")).toBe("/goals/g-1");
+  expect(screen.getByRole("link", { name: "Open the goal" }).getAttribute("href")).toBe("/goals/g-1");
   expect(screen.queryByLabelText(/New spend limit/)).toBeNull();
   // Ending a task stops its run, so it asks first: one click sends nothing.
   fireEvent.click(screen.getByRole("button", { name: "End the task" }));
@@ -72,11 +72,11 @@ test("a task that is not held shows nothing", () => {
 test("a hold that says what it asks for is granted in one click, and another limit can still be set", async () => {
   const request = { for: "task" as const, what: "fix run 4", needs_usd: "1.00", left_usd: "0.20", limit_usd: "10.00", add_usd: "1", to_usd: "11.00" };
   const { asked, answered } = show({ ...HELD, budget_request: request });
-  expect(screen.getByRole("alert").textContent).toContain("this task asks for $1.00 more");
+  expect(screen.getByRole("alert").textContent).toContain("this task needs $1.00 more");
   // The other limit starts at what the request asks for, not at a guess.
   expect((screen.getByLabelText(/Or set another limit/) as HTMLInputElement).value).toBe("$11");
 
-  fireEvent.click(screen.getByRole("button", { name: "Grant $1.00: its limit becomes $11.00" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add $1.00 (new limit $11.00)" }));
   await waitFor(() => expect(answered).toHaveLength(1));
   expect(asked[0]).toEqual({ url: "/v1/tasks/t-1/budget", body: { action: "raise", max_usd: 11 } });
 });
@@ -170,7 +170,7 @@ test("the line stays however long the scheduler takes, and the alert comes back 
 test("Grant says what was sent in place of the alert", async () => {
   const request = { for: "task" as const, what: "fix run 4", needs_usd: "1.00", left_usd: "0.20", limit_usd: "10.00", add_usd: "1", to_usd: "11.00" };
   served({ ...HELD, budget_request: request }, [{}]);
-  fireEvent.click(screen.getByRole("button", { name: "Grant $1.00: its limit becomes $11.00" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add $1.00 (new limit $11.00)" }));
   expect((await screen.findByRole("status")).textContent).toBe("Limit raised to $11.00. The task continues at its next step.");
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -179,7 +179,7 @@ test("End the task says what was sent in place of the alert", async () => {
   served(HELD, [{}]);
   fireEvent.click(screen.getByRole("button", { name: "End the task" }));
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "End the task" }));
-  expect((await screen.findByRole("status")).textContent).toBe("Sent: end the task. It ends at its next step.");
+  expect((await screen.findByRole("status")).textContent).toBe("You ended the task. It stops at its next step.");
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -195,8 +195,8 @@ const goalServed = (url: string) =>
 test("Look again now, on a task held for its goal's budget, says what was sent in place of the alert", async () => {
   const asked = served(FOR_GOAL, [{}], goalServed);
   await screen.findByLabelText(/New goal budget/);
-  fireEvent.click(screen.getByRole("button", { name: "Look again now" }));
-  expect((await screen.findByRole("status")).textContent).toBe("Sent: look again at the goal's budget. The task continues at its next step if the budget allows it.");
+  fireEvent.click(screen.getByRole("button", { name: "Check the budget again" }));
+  expect((await screen.findByRole("status")).textContent).toBe("The task is checking the goal's budget again. It continues at its next step if the budget allows it.");
   expect(asked.find((a) => a.url === "/v1/tasks/t-1/budget")!.body).toEqual({ action: "raise" });
 });
 
@@ -226,7 +226,7 @@ test("a goal raise that did not tell this task asks the task to look again itsel
   const asked = served(FOR_GOAL, [{}], goalNotTelling);
   await screen.findByLabelText(/New goal budget/);
   fireEvent.click(screen.getByRole("button", { name: "Raise the goal's budget and carry on" }));
-  expect((await screen.findByRole("status")).textContent).toBe("The goal's budget raised to $20.00. The task continues at its next step.");
+  expect((await screen.findByRole("status")).textContent).toBe("The goal's budget was raised to $20.00. The task continues at its next step.");
   expect(asked.find((a) => a.url === "/v1/tasks/t-1/budget")!.body).toEqual({ action: "raise" });
 });
 
@@ -234,7 +234,7 @@ test("a goal raise that did not tell this task, and a task that could not be ask
   served(FOR_GOAL, [{}], (url) => (url === "/v1/tasks/t-1/budget" ? json({ detail: "the task's workflow did not answer" }, 503) : goalNotTelling(url)));
   await screen.findByLabelText(/New goal budget/);
   fireEvent.click(screen.getByRole("button", { name: "Raise the goal's budget and carry on" }));
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("could not be told to look again"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("could not be told to check it again"));
   expect(screen.queryByRole("status")).toBeNull();
 });
 
@@ -250,7 +250,7 @@ test("raising the goal's budget from the task's page says what was sent in place
   served(FOR_GOAL, [{}], goalServed);
   await screen.findByLabelText(/New goal budget/);
   fireEvent.click(screen.getByRole("button", { name: "Raise the goal's budget and carry on" }));
-  expect((await screen.findByRole("status")).textContent).toBe("The goal's budget raised to $20.00. The task continues at its next step.");
+  expect((await screen.findByRole("status")).textContent).toBe("The goal's budget was raised to $20.00. The task continues at its next step.");
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -258,7 +258,7 @@ test("a run that needs more than one task may spend offers no raise: it says why
   const asks = { for: "task", add_usd: "1", to_usd: "9.00", limit_usd: "8.00", ceiling_usd: "8.00", over_ceiling: true };
   show({ ...HELD, max_usd: "8.00", budget_request: asks } as Task);
 
-  expect(screen.getByTestId("over-ceiling").textContent).toContain("would have to be $9.00, more than the $8.00 one task may spend");
+  expect(screen.getByTestId("over-ceiling").textContent).toContain("needs a limit of $9.00, which is more than the $8.00 a single task may spend");
   expect(screen.queryByTestId("grant-request")).toBeNull();
   expect(screen.queryByText("Raise the limit and carry on")).toBeNull();
   expect(screen.getByText("End the task")).toBeTruthy();

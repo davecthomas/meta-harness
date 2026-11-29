@@ -20,7 +20,7 @@ export function SteerBox({ taskId }: { taskId: string }) {
       notifications.show({
         color: "teal",
         title: when === "stop" ? "Stopping after this turn" : "Message sent",
-        message: when === "stop" ? "The run ends after its turn and keeps its work." : when === "next_turn" ? "The agent reads it at its next turn." : "The agent gets it when it would otherwise stop.",
+        message: when === "stop" ? "The run ends after this turn and keeps its work." : when === "next_turn" ? "The agent reads it at its next turn." : "The agent gets it when it would otherwise stop.",
       });
       if (when !== "stop") setText("");
     } catch (err) {
@@ -39,7 +39,7 @@ export function SteerBox({ taskId }: { taskId: string }) {
         <Group justify="space-between">
           <Group gap="xs">
             <Button size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim()} loading={busy === "next_turn"} onClick={() => void send("next_turn")}>Send</Button>
-            <Button size="xs" variant="default" disabled={!text.trim()} loading={busy === "after_stop"} onClick={() => void send("after_stop")}>Send after</Button>
+            <Button size="xs" variant="default" disabled={!text.trim()} loading={busy === "after_stop"} onClick={() => void send("after_stop")}>Send when the agent stops</Button>
           </Group>
           <Button size="xs" color="orange" variant="light" leftSection={<IconPlayerStop size={14} />} loading={busy === "stop"} onClick={() => void send("stop")}>
             Stop after this turn
