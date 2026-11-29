@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 ROLES = ("admin", "user")
 log = logging.getLogger("meta_harness.planner")
 
-COLUMNS = "email, role, status, invited_by, invited_at, last_sign_in_at, updated_at"
+COLUMNS = "email, role, status, invited_by, invited_at, last_sign_in_at, updated_at, first_name"
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
 
@@ -52,6 +52,10 @@ class DomainsIn(BaseModel):
 
 class RoleIn(BaseModel):
     role: Literal["admin", "user"]
+
+
+class SignedInIn(BaseModel):
+    first_name: str | None = Field(default=None, max_length=80)
 
 
 class SeedIn(BaseModel):
@@ -211,13 +215,15 @@ def seed(conn: psycopg.Connection, users: list[tuple[str, str]], by: str) -> int
         return len(users)
 
 
-def signed_in(conn: psycopg.Connection, email: str) -> None:
-    """A user signed in: an invited one is active from now."""
+def signed_in(conn: psycopg.Connection, email: str, first_name: str | None = None) -> None:
+    """A user signed in: an invited one is active from now. The first name Google gave keeps the one known
+    before when Google gave none, since the invite email signs off with it."""
+    name = (first_name or "").strip() or None
     with conn.transaction():
         conn.execute(
-            "UPDATE planner.console_user SET status = 'active', last_sign_in_at = now(), updated_at = now() "
-            "WHERE email = %s AND status <> 'deprovisioned'",
-            (email.strip().lower(),),
+            "UPDATE planner.console_user SET status = 'active', last_sign_in_at = now(), updated_at = now(), "
+            "first_name = COALESCE(%s, first_name) WHERE email = %s AND status <> 'deprovisioned'",
+            (name, email.strip().lower()),
         )
 
 
@@ -272,9 +278,9 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
             return {"added": added, "users": list_users(conn)}
 
     @app.post("/v1/admin/users/{email}/signed-in")
-    def user_signed_in(email: str, who: str = Depends(operator)) -> dict:
+    def user_signed_in(email: str, body: SignedInIn | None = None, who: str = Depends(operator)) -> dict:
         with app.state.pool.connection() as conn:
-            signed_in(conn, email)
+            signed_in(conn, email, body.first_name if body else None)
         return {"email": email.lower()}
 
     @app.patch("/v1/admin/users/{email}", dependencies=[Depends(auth.admin_only)])

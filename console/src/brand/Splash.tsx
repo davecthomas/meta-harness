@@ -9,7 +9,7 @@ import { spawner, spawnSeconds } from "./spawn";
 import "./splash.css";
 
 export const NAME = "Muxxy";
-export const TAGLINE = "The Open Meta-Harness for Coding at Scale";
+export const TAGLINE = "The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale";
 
 // The bubbles that rise from behind the octopus: where each starts across its width (percent), its size in
 // pixels, how long one rise takes and when it first starts, in seconds. Fixed, so the splash is the same on

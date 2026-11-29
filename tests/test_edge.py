@@ -715,3 +715,14 @@ def test_the_view_does_not_lengthen_a_session_and_a_regular_user_has_none_to_swi
     assert client.get("/v1/me").json() == {"identity": "pat@example.com", "roles": ["operator"]}
     refused = client.post("/auth/view", json={"as": "sysadmin"}, headers={"origin": ORIGIN})
     assert refused.status_code == 403 and "only a sysadmin has another view" in refused.json()["detail"]
+
+
+def test_the_first_name_in_a_google_token_is_read_and_a_token_without_one_gives_none():
+    import jwt
+
+    from meta_harness.edge import app as edge
+
+    key = "k" * 32
+    assert edge.first_name(jwt.encode({"email": "d@example.com", "given_name": " Dave "}, key)) == "Dave"
+    assert edge.first_name(jwt.encode({"email": "d@example.com"}, key)) is None
+    assert edge.first_name("not a token") is None

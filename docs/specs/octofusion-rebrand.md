@@ -2,7 +2,7 @@
 
 ## Why
 
-The product has a name and a mark now: Octofusion AI, "The Open Meta-Harness for Coding at Scale", with an octopus as its symbol. The console still calls itself Meta-harness and shows a stock hexagon icon. This spec puts the new name and artwork on the places a person first meets the console: the browser tab, the sign-in screen, the header and a new footer. It retires the old name from the console's text.
+The product has a name and a mark now: Octofusion AI, "The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale", with an octopus as its symbol. The console still calls itself Meta-harness and shows a stock hexagon icon. This spec puts the new name and artwork on the places a person first meets the console: the browser tab, the sign-in screen, the header and a new footer. It retires the old name from the console's text.
 
 Two parts of the rebrand are specified apart and are not this spec's work: the animated splash (`octofusion-splash.md`), which needs a person to judge how it moves, and the console's new web addresses (`octofusion-web-addresses.md`), which is infrastructure with a step only a person can take.
 
@@ -29,7 +29,7 @@ The name sweep touches most of the console's files, so it comes last: every othe
 
 The console calls itself Octofusion AI wherever it names itself: the browser tab's title, the header, the footer, the web app manifest and the Help page's introduction. The sign-in screen already does: the splash there shows the name and the tagline, and is left as it is.
 
-The tagline is "The Open Meta-Harness for Coding at Scale". It is the only place the console says "meta-harness".
+The tagline is "The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale". It is the only place the console says "meta-harness".
 
 Everywhere else the words are retired from what a person reads in the console. About 34 of the console's source files use them today, mostly as "the meta-harness": "issues assigned to the meta-harness", "the meta-harness wrote this summary". Each becomes Octofusion, or the sentence is reworded so it needs no name. This covers:
 

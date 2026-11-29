@@ -148,7 +148,7 @@ test("the footer ends a signed-in page with the version and the deployed commit,
   expect((await footer.findByTestId("version")).textContent).toBe("v0.21.1 · 4a286e3");
   expect(footer.getByRole("link", { name: "4a286e3" }).getAttribute("href")).toBe("https://github.com/davecthomas/meta-harness/commit/4a286e3c0ffee");
   expect(footer.getByRole("link", { name: "GitHub" }).getAttribute("href")).toBe("https://github.com/davecthomas/meta-harness");
-  expect(footer.getByText("The Open Meta-Harness for Coding at Scale")).toBeTruthy();
+  expect(footer.getByText("The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale")).toBeTruthy();
   // The footer comes after the page's content, inside the main area.
   const main = screen.getByRole("main");
   expect(main.lastElementChild).toBe(screen.getByTestId("footer"));
@@ -174,7 +174,7 @@ test("the sign-in screen ends with the footer, without the version, which needs 
 
   const footer = within(await screen.findByTestId("footer"));
   expect(footer.getByRole("img", { name: "Muxxy" })).toBeTruthy();
-  expect(footer.getByText("The Open Meta-Harness for Coding at Scale")).toBeTruthy();
+  expect(footer.getByText("The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale")).toBeTruthy();
   expect(footer.getByRole("link", { name: "GitHub" }).getAttribute("href")).toBe("https://github.com/davecthomas/meta-harness");
   expect(screen.getByTestId("google-sign-in")).toBeTruthy();
   // Signed out, the version is not asked for: the edge would refuse it.

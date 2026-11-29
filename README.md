@@ -1,5 +1,7 @@
 # Muxxy
 
+*The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale*
+
 **You state a goal. Muxxy plans the work, writes the code, and reviews and fixes it until it can merge.**
 
 [![control plane](https://github.com/davecthomas/meta-harness/actions/workflows/control-plane.yml/badge.svg?branch=main)](https://github.com/davecthomas/meta-harness/actions/workflows/control-plane.yml)

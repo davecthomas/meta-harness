@@ -62,9 +62,12 @@ test("the splash's name and tagline are built from the same artwork, each on a c
   expect(letters.length).toBe(5);
   for (const letter of letters) expect(letter.getAttribute("fill")).toBe("#670fdc");
   const said = parse(tagline);
-  expect(said.getAttribute("aria-label")).toBe("The Open Meta-Harness for Coding at Scale");
+  expect(said.getAttribute("aria-label")).toBe("The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale");
   const [, , width, height] = said.getAttribute("viewBox")!.split(" ").map(Number);
-  expect(width / height).toBeGreaterThan(10);
+  // The divider, and the words under it on two lines, as text: no outline of an earlier tagline is left.
+  expect(Array.from(said.querySelectorAll("text")).map((t) => t.textContent)).toEqual(["THE OPEN META-HARNESS FOR CONVERTING", "IDEAS TO DEPLOYED CODE, AT SCALE"]);
+  expect(said.querySelector("#tagline-outlined-paths")).toBeNull();
+  expect(width / height).toBeGreaterThan(6);
 });
 
 // The source artwork leaves a tenth of its canvas empty on each side and draws the name at under a third of

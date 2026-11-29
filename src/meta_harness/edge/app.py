@@ -239,6 +239,16 @@ def google_verifier(client_id: str) -> Callable[[str], str]:
     return verify
 
 
+def first_name(credential: str) -> str | None:
+    """The first name in a Google ID token that has already been verified, or None. The invite email signs off
+    with the inviter's; reading it again here keeps the verifier returning the email alone."""
+    try:
+        name = jwt.decode(credential, options={"verify_signature": False}).get("given_name")
+    except jwt.PyJWTError:
+        return None
+    return str(name).strip()[:80] or None if name else None
+
+
 def new_session(who: str, key: str, now: float | None = None, as_user: bool = False, expires: int | None = None) -> str:
     """A signed session for this operator. as_user: a sysadmin's session that is held to what a regular user
     may see and do, until they switch back. expires: when it ends, for a session that replaces another and
@@ -443,7 +453,7 @@ def create_app(
                     {"detail": f"{who} is not on the console's access list. Ask an admin to add you"}, status_code=403
                 )
             )
-        users.signed_in(who)
+        users.signed_in(who, first_name(credential))
         response = private(JSONResponse({"identity": who}))
         response.set_cookie(
             SESSION_COOKIE,
