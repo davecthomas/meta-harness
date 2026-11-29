@@ -254,7 +254,7 @@ whether the group's maximum is too low.
 5. The sysadmin console. Built: user statistics at /sysadmin, with the pages only a sysadmin may open.
    A user's own planner voice, spend limits, models for each kind of task and repo settings are built. So is
    their own Jira sign-in. The Jira site and its projects are still the sysadmin's.
-6. Fair share in the scheduler.
+6. Fair share in the scheduler. Built: users take turns for a free sandbox (scheduler/admission.py).
 7. The worker group, Cloud SQL and Temporal.
 
 The version becomes 1.0.0 when step 5 has merged: by then users are separate, pay for their own calls, and

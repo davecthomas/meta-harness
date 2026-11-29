@@ -2901,6 +2901,12 @@ is for:
 - The deployment's own work, such as a deploy's smoke task, uses the
   deployment's keys.
 
+The scheduler gives users turns (`scheduler/admission.py`, `fair_order`). Each pass considers the queued
+tasks in an order where the next task is the first waiting task of the user with the fewest tasks running or
+already picked. A user who queues 20 tasks does not delay a user who queues one. A user's own tasks keep the
+queue's order, by priority and then age, so a priority orders a user's own work and moves nobody else's. A
+task of no user, such as a deploy's smoke task, comes first. A task's user is its goal's owner.
+
 A user's goal reads and writes Jira as that user (`planner/user_trackers.py`). They give their Jira account
 and an API token in Settings. The token goes to the same secret store as a model key, and only this service
 reads it back, to sign in. The Jira adapter asks whose account a call is for (`jira.signin_for`): the own
