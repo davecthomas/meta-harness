@@ -26,7 +26,6 @@ const BUCKETS = [{ value: "day", label: "Daily" }, { value: "week", label: "Week
 // has its own breakdowns and filters, since a model, a goal or a kind of run means nothing for the cloud bill,
 // and a billed service nothing for model calls. Each category's costs are the source of that name.
 type Category = "all" | "ai" | "cloud";
-const CATEGORIES = [{ value: "all", label: "All costs" }, { value: "ai", label: "AI" }, { value: "cloud", label: "Cloud" }];
 const SOURCE_OF: Record<Category, string | null> = { all: null, ai: "model", cloud: "cloud" };
 // Within a category, the dimension each breakdown is. In both kinds the source's item is "kind": for AI the
 // kind of run, for the cloud bill the service billed.
@@ -56,7 +55,6 @@ const FILTERS: Record<Category, { name: CostFilter; label: string }[]> = {
   ],
   cloud: [{ name: "kind", label: "Cloud service" }],
 };
-const ALL_FILTERS: CostFilter[] = ["source", "kind", "goal", "repo", "model", "label", "outcome"];
 // What became of a task's pull request: what merged work cost, and what abandoned work cost, are one choice each.
 export const OUTCOME_NAMES: Record<string, string> = {
   merged: "Merged",
@@ -114,15 +112,40 @@ function Stat(props: { label: string; value: string; note?: React.ReactNode; exp
   );
 }
 
+// Performance: the AI costs of the work, with the key numbers, the goals' costs and the similar goals shown.
+// The cloud bill is the deployment's, so it is on the sysadmin's Google Cloud page (CostExplorer, cloud).
 export function PerformancePage() {
+  return (
+    <>
+      <PageHeader title="Performance" />
+      <CostExplorer
+        fixed="ai"
+        // Under the filters, so the time in view is plainly theirs too.
+        between={(span, own) =>
+          !own && (
+            <>
+              <KeyNumbers from={span.from} to={span.to} />
+              <GoalCosts from={span.from} to={span.to} />
+            </>
+          )
+        }
+      />
+      <SimilarShown />
+    </>
+  );
+}
+
+// One cost category's costs over a range: the range and its filters, the totals, the chart, where the money went,
+// and where the figures come from. fixed: which costs, AI or the cloud bill. between: what goes under the
+// filters, for the range they set.
+export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; between?: (span: { from: string; to: string }, own: boolean) => React.ReactNode }) {
   const [params, setParams] = useSearchParams();
   // The last 7 days unless the URL names another range: the week is what an owner looks at first.
   const range = params.get("range") ?? DEFAULT_RANGE;
   const bucket = params.get("bucket") ?? "day";
   // A regular user sees only their own AI costs: the category is AI, whatever the URL says.
   const [own, setOwn] = useState(false);
-  const asked_category = (params.get("category") ?? "all") as Category;
-  const category: Category = own ? "ai" : CATEGORIES.some((c) => c.value === asked_category) ? asked_category : "all";
+  const category: Category = fixed;
   const breakdowns = BREAKDOWNS[category];
   const breakdown = breakdowns.find((b) => b.value === params.get("by")) ?? breakdowns[0];
   const by = breakdown.value;
@@ -175,11 +198,10 @@ export function PerformancePage() {
 
   return (
     <>
-      <PageHeader title="Performance" />
       <ErrorAlert error={error} />
       {own && (
         <Alert color="blue" mb="md" data-testid="own-scope">
-          This page shows what the model calls cost for the goals you created. An admin sees every goal's cost and the cloud costs.
+          This page shows what the model calls cost for the goals you created. An admin sees every goal&apos;s cost.
         </Alert>
       )}
       <Paper p="md" mb="lg" withBorder>
@@ -195,18 +217,6 @@ export function PerformancePage() {
             <SegmentedControl aria-label="Show costs per day, week or month" value={bucket} onChange={(v) => set({ bucket: v })} data={BUCKETS} />
           </Group>
           <Group gap="md" align="flex-end" wrap="wrap">
-            {!own && (
-              <Stack gap={4}>
-                <Text size="sm" fw={500}>Cost category</Text>
-                <SegmentedControl
-                  aria-label="Cost category"
-                  value={category}
-                  data={CATEGORIES}
-                  // A new category starts from its own breakdown, with no filter of another category's.
-                  onChange={(v) => set({ category: v === "all" ? null : v, by: null, ...Object.fromEntries(ALL_FILTERS.map((f) => [f, null])) })}
-                />
-              </Stack>
-            )}
             {breakdowns.length > 1 ? (
               <NativeSelect label="Break down by" data={breakdowns} value={by} onChange={(e) => set({ by: e.currentTarget.value })} />
             ) : (
@@ -241,9 +251,7 @@ export function PerformancePage() {
         </Stack>
       </Paper>
 
-      {/* Under the filters, so the time in view is plainly theirs too. */}
-      {!own && <KeyNumbers from={span.from} to={span.to} />}
-      {!own && <GoalCosts from={span.from} to={span.to} />}
+      {between?.(span, own)}
 
       {!costs && !error && <Center h={240}><Loader /></Center>}
       {costs && (
@@ -279,8 +287,7 @@ export function PerformancePage() {
           <Paper p="md" mb="lg" withBorder>
             <Group justify="space-between" mb="xs" wrap="wrap">
               <Text fw={650}>
-                {category === "all" ? "" : `${CATEGORIES.find((c) => c.value === category)?.label} cost`}
-                {category === "all" ? "Cost" : ""} per {per}, by {breakdown.label.toLowerCase()}
+                {category === "cloud" ? "Cloud" : "AI"} cost per {per}, by {breakdown.label.toLowerCase()}
               </Text>
               <Group gap="md" wrap="wrap" className="cost-viz" data-testid="cost-legend">
                 {costs.series.map((s) => (
@@ -354,7 +361,7 @@ export function PerformancePage() {
             <>
               <SectionTitle>Cost sources</SectionTitle>
               <Stack gap={6} mb="lg" data-testid="cost-sources">
-                {Object.entries(costs.sources).map(([name, s]) => (
+                {Object.entries(costs.sources).filter(([name]) => (name === "model") === (category === "ai")).map(([name, s]) => (
                   <Text key={name} size="sm">
                     <Text span fw={600}>{NAMES[name] ?? name[0].toUpperCase() + name.slice(1)}</Text>: {s.note}
                     {s.harvested_at && <Text span c="dimmed"> Last read {when(s.harvested_at)}.</Text>}
@@ -366,7 +373,6 @@ export function PerformancePage() {
           )}
         </>
       )}
-      <SimilarShown />
     </>
   );
 }

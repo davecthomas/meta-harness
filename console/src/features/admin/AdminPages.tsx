@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
+import { CostExplorer } from "../performance/PerformancePage";
+import { Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
 import { Decisions } from "./Decisions";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, Facts, PageHeader, when } from "../../components/ui";
@@ -115,6 +116,10 @@ export function CloudPage() {
           </Paper>
         ))}
       </SimpleGrid>
+      {/* What the deployment's Google Cloud bill comes to: the deployment's cost, not any user's work, so it is
+          here and not on Performance. */}
+      <Title order={3} mt="xl" mb="md">Cloud costs</Title>
+      <CostExplorer fixed="cloud" />
     </>
   );
 }

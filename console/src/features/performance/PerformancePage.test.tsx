@@ -6,7 +6,7 @@ import type { Costs } from "../../api";
 import { theme } from "../../theme";
 import { axisTicks, bucketLabel, seriesColor } from "./CostChart";
 import { composition } from "./GoalCosts";
-import { PerformancePage, costLabel, rangeDays } from "./PerformancePage";
+import { CostExplorer, PerformancePage, costLabel, rangeDays } from "./PerformancePage";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -92,7 +92,7 @@ test("the page says what the work costs, under the old name nowhere", async () =
   expect(document.body.textContent).not.toMatch(/meta-harness/i);
 });
 
-test("an admin sees the totals, the chart with its trend, where the money went and each source", async () => {
+test("an admin sees the AI costs' totals, the chart with its trend, where the money went and where they come from", async () => {
   const asked = show(COSTS);
   const stats = await screen.findByTestId("cost-stats");
   expect(stats.textContent).toContain("$8.71");
@@ -102,7 +102,8 @@ test("an admin sees the totals, the chart with its trend, where the money went a
   expect(stats.textContent).toContain("$4.00 in the 3 days before");
   expect(stats.textContent).toContain("$105.90");
   expect(stats.textContent).toContain("Rising $0.63 a day");
-  expect(asked[0]).toMatch(/^\/v1\/costs\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d&bucket=day&group_by=source$/);
+  // Performance is the AI costs: the cloud bill is on the sysadmin's Google Cloud page.
+  expect(asked[0]).toMatch(/^\/v1\/costs\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d&bucket=day&group_by=model&source=model$/);
   // With no range in the address, the page shows the last 7 days.
   const [from, to] = [/from=([\d-]+)/.exec(asked[0])![1], /to=([\d-]+)/.exec(asked[0])![1]];
   expect((Date.parse(to) - Date.parse(from)) / 86_400_000).toBe(6);
@@ -118,7 +119,8 @@ test("an admin sees the totals, the chart with its trend, where the money went a
   expect(screen.getByTestId("cost-breakdown-total").textContent).toBe("Total$8.71");
   expect(screen.getByTestId("top-tasks-total").textContent).toBe("Total of these 1$3.25");
   expect(screen.getByRole("link", { name: "Fix it" }).getAttribute("href")).toBe("/tasks/t-1?tab=spend");
-  expect(screen.getByTestId("cost-sources").textContent).toContain("Not connected: turn on the billing export");
+  expect(screen.getByTestId("cost-sources").textContent).toContain("What model calls cost, from each run's grant.");
+  expect(screen.getByTestId("cost-sources").textContent).not.toContain("billing export");
   expect(screen.queryByTestId("own-scope")).toBeNull();
 
   // Hovering a bucket lists every series in it.
@@ -129,7 +131,7 @@ test("an admin sees the totals, the chart with its trend, where the money went a
   expect(tip.textContent).toContain("$4.20Cloud");
 });
 
-test("the cost category sets the source, and each category has its own breakdowns and filters", async () => {
+test("Performance has AI's breakdowns and filters, and no switch to the cloud bill", async () => {
   const asked = show(COSTS, "/performance?category=ai&by=model&model=claude-opus-5-5&goal=g-a");
   await screen.findByTestId("cost-stats");
   expect(asked[0]).toContain("group_by=model");
@@ -142,19 +144,8 @@ test("the cost category sets the source, and each category has its own breakdown
   // A filter with a value stays, so it can be cleared, though it has one choice.
   expect(screen.getAllByText("Goal").some((e) => e.tagName === "LABEL")).toBe(true);
 
-  fireEvent.click(screen.getByRole("radio", { name: "Cloud" }));
-  await waitFor(() => expect(asked[asked.length - 1]).toContain("source=cloud"));
-  const last = asked[asked.length - 1];
-  expect(last).toContain("group_by=kind");
-  expect(last).not.toContain("model=");
-  expect(last).not.toContain("goal=");
-  expect(screen.getAllByText("Cloud service").length).toBeGreaterThan(0);
-  expect(screen.queryByLabelText("Break down by")).toBeNull();
-  expect(screen.queryByText("Most expensive tasks")).toBeNull();
-
-  fireEvent.click(screen.getByRole("radio", { name: "All costs" }));
-  await waitFor(() => expect(asked[asked.length - 1]).not.toContain("source="));
-  expect(asked[asked.length - 1]).toContain("group_by=source");
+  expect(screen.queryByRole("radio", { name: "Cloud" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "All costs" })).toBeNull();
 });
 
 test("the breakdown, bucket and filters are asked for from the URL", async () => {
@@ -195,22 +186,25 @@ test("AI costs are filtered and broken down by the issue's label and by what bec
   expect(costLabel("", { labels: {}, group_by: "label" })).toBe("No label");
   expect(costLabel("none", { labels: {}, group_by: "outcome" })).toBe("No pull request");
 
-  // A label filter belongs to AI costs: the cloud bill is no issue's.
-  fireEvent.click(screen.getByRole("radio", { name: "Cloud" }));
-  await waitFor(() => expect(asked[asked.length - 1]).toContain("source=cloud"));
-  expect(asked[asked.length - 1]).not.toContain("label=");
-  expect(asked[asked.length - 1]).not.toContain("outcome=");
 });
 
-test("the cloud category breaks the bill down by the service billed", async () => {
+test("the Google Cloud page breaks the cloud bill down by the service billed", async () => {
   const cloud = { ...COSTS, group_by: "kind", series: [{ key: "Compute Engine", usd: [1, 1.2, 1.1], total: 3.3 }, { key: "Cloud Run", usd: [0.1, 0.1, 0.1], total: 0.3 }] };
-  const asked = show(cloud, "/performance?category=cloud");
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    return Promise.resolve(new Response(JSON.stringify(cloud), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><CostExplorer fixed="cloud" /></MemoryRouter></MantineProvider>);
   const breakdown = await screen.findByTestId("cost-breakdown");
   expect(asked[0]).toContain("group_by=kind");
   expect(asked[0]).toContain("source=cloud");
   expect(breakdown.textContent).toContain("Compute Engine$3.30");
   expect(screen.getByTestId("cost-legend").textContent).toContain("Cloud Run");
   expect(screen.queryByLabelText("Source")).toBeNull();
+  // Where the cloud figures come from, and not the model calls' source.
+  expect(screen.getByTestId("cost-sources").textContent).toContain("billing export");
+  expect(screen.getByTestId("cost-sources").textContent).not.toContain("each run's grant");
 });
 
 test("too little spent before shows no percentage, and says why", async () => {
