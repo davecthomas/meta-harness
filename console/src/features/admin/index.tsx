@@ -19,18 +19,18 @@ function FromAdmin() {
 
 export const feature: Feature = {
   routes: [
-    { path: "/sysadmin", element: <UserStatsPage /> },
-    { path: "/sysadmin/users", element: <UsersPage /> },
-    { path: "/sysadmin/pages", element: <PublicPagesPage /> },
+    { path: "/sysadmin", element: <UserStatsPage /> , admin: true },
+    { path: "/sysadmin/users", element: <UsersPage /> , admin: true },
+    { path: "/sysadmin/pages", element: <PublicPagesPage /> , admin: true },
     // Each thing has one place. Repositories are under Configuration, and the kill switch is in the header of
     // every page: the addresses these once had lead there.
     { path: "/admin/repos", element: <Navigate to="/config?kind=repos" replace /> },
     { path: "/admin/kill-switch", element: <Navigate to="/" replace /> },
-    { path: "/sysadmin/deploys", element: <DeploysPage /> },
-    { path: "/sysadmin/logs", element: <LogsPage /> },
-    { path: "/sysadmin/audit", element: <AuditPage /> },
-    { path: "/sysadmin/cloud", element: <CloudPage /> },
-    { path: "/sysadmin/reviewers", element: <ReviewersPage /> },
+    { path: "/sysadmin/deploys", element: <DeploysPage /> , admin: true },
+    { path: "/sysadmin/logs", element: <LogsPage /> , admin: true },
+    { path: "/sysadmin/audit", element: <AuditPage /> , admin: true },
+    { path: "/sysadmin/cloud", element: <CloudPage /> , admin: true },
+    { path: "/sysadmin/reviewers", element: <ReviewersPage /> , admin: true },
     { path: "/admin", element: <Navigate to="/sysadmin" replace /> },
     { path: "/admin/:page", element: <FromAdmin /> },
   ],

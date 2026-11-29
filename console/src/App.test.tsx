@@ -336,3 +336,26 @@ test("a sysadmin's account menu offers the regular user's view, and a regular us
   expect(screen.queryByRole("menuitem", { name: "View as a regular user" })).toBeNull();
   expect(screen.queryByTestId("view-as-banner")).toBeNull();
 });
+
+
+test("an admin page opened by someone who is not an admin says so, and offers a sysadmin in the user's view the way back", async () => {
+  let me: Record<string, unknown> = { identity: "pat@example.com", roles: ["operator"] };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return respond(me);
+    return respond({ detail: "pat@example.com is not an admin" }, 403);
+  });
+
+  const first = renderAt("/sysadmin/users");
+
+  const said = await screen.findByTestId("admin-only");
+  expect(said.textContent).toContain("This page is for admins");
+  expect(screen.queryByRole("heading", { name: "Users" })).toBeNull();
+  expect(within(said).queryByRole("button", { name: "Back to sysadmin view" })).toBeNull();
+  first.unmount();
+
+  me = { identity: "dave@example.com", roles: ["operator"], view: "user" };
+  renderAt("/sysadmin/logs");
+  const viewing = await screen.findByTestId("admin-only");
+  expect(viewing.textContent).toContain("You are viewing Muxxy as a regular user, who cannot open this page.");
+  expect(within(viewing).getByRole("button", { name: "Back to sysadmin view" })).toBeTruthy();
+});
