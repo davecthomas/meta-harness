@@ -37,7 +37,8 @@ test("each reviewer shows its rounds, what became of its findings, and what its 
   expect(row.textContent).toContain("75%");
   expect(row.textContent).toContain("$1.60");
   // The page says what it lists in plain words, and carries the way to change it.
-  expect(screen.getByText("These are the reviewers set up for pull requests, and what happened to the problems each one found.")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Reviewer findings" })).toBeTruthy();
+  expect(screen.getByText("The problems each reviewer model found in pull requests, and what happened to them.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Change reviewers" }).getAttribute("href")).toBe("/config?kind=task_policy");
   expect(screen.getByText("Not checked again")).toBeTruthy();
   // Some outcomes are known here, so the page does not explain their absence.

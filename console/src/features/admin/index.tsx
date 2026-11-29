@@ -38,7 +38,7 @@ export const feature: Feature = {
     { section: "Admin", label: "Deploys", to: "/sysadmin/deploys", icon: IconRocket, admin: true },
     { section: "Admin", label: "Logs", to: "/sysadmin/logs", icon: IconFileText, admin: true },
     { section: "Admin", label: "Audit", to: "/sysadmin/audit", icon: IconHistory, admin: true },
-    { section: "Admin", label: "Reviewers", to: "/sysadmin/reviewers", icon: IconScale, admin: true },
+    { section: "Admin", label: "Reviewer findings", to: "/sysadmin/reviewers", icon: IconScale, admin: true },
     { section: "Admin", label: "Google Cloud", to: "/sysadmin/cloud", icon: IconCloud, admin: true },
   ],
 };
