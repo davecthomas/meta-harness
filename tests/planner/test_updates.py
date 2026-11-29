@@ -561,4 +561,6 @@ def test_a_page_is_told_when_the_goal_moved_since_its_update_and_the_new_one_is_
         if after["stale"] is False:
             break
         time.sleep(0.05)
-    assert after["stale"] is False and after["updates"][0]["number"] == 2
+    # A read that finds the old words asks for a new update, so one read in that moment can add a third: what
+    # matters is that the page ends in step, on an update newer than the first.
+    assert after["stale"] is False and after["updates"][0]["number"] >= 2
