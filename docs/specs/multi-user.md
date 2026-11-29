@@ -19,8 +19,8 @@ use the same deployment: each needs their own work kept private, and each should
 - **Costs are recorded per user.** `daily_cost.operator` holds the goal's creator.
 - **Model keys are shared.** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GOOGLE_GEMINI_API_KEY` are in Secret
   Manager, written into the gateway's environment at boot. Every run uses them.
-- **Capacity is one VM.** One e2-standard-16 (16 vCPU, 64 GB) runs the services, Postgres, Temporal and at
-  most 8 sandboxes (`MH_MAX_SANDBOXES`). There is a limit per goal and none per user, so one user can hold
+- **Capacity is one VM.** One e2-standard-32 (32 vCPU, 128 GB) runs the services, Postgres, Temporal and at
+  most 12 sandboxes (`MH_MAX_SANDBOXES`). There is a limit per goal and none per user, so one user can hold
   all 8.
 
 ## Goals

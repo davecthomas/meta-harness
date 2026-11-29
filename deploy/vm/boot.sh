@@ -196,7 +196,7 @@ umask 077
   version=$(sudo -u mh python3 "$MH/src/meta_harness/versioning.py" 2>/dev/null || true)
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || version=$(head -n 1 "$MH/VERSION" | tr -cd '0-9.')
   echo "MH_VERSION=$version"
-  echo "MH_MAX_SANDBOXES=8"
+  echo "MH_MAX_SANDBOXES=12"
   # Every run gets a Postgres beside its sandbox, for its task's tests, unless its harness profile says otherwise.
   echo "MH_SANDBOX_SERVICES=postgres"
   # Each into a variable first: echo "NAME=$(secret NAME)" succeeds whatever the read did, and wrote an

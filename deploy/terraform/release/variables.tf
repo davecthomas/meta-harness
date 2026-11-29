@@ -18,12 +18,13 @@ variable "edge_image" {
 }
 
 variable "machine_type" {
-  # 16 vCPU and 64 GB: MH_MAX_SANDBOXES (8, deploy/vm/boot.sh) per-run sandboxes at their profiles' cap of
-  # 6 GB each, 48 GB at most, and 16 GB for Postgres, Temporal, Redis, the HTTP Gateway, the egress proxy
-  # and the services, and for each run's own Postgres beside its sandbox (512 MB each, 4 GB for eight).
-  # A sandbox's 2 vCPU is a cap, not a reservation, and an agent spends most of a run
-  # waiting on its model, so eight share 16 vCPU and slow down, not fail, when several test at once.
-  # tests/test_deploy.py checks this sum. A change here replaces the VM, which stops the runs on it.
+  # 32 vCPU and 128 GB: MH_MAX_SANDBOXES (12, deploy/vm/boot.sh) runs, each a sandbox at its profile's cap
+  # of 6 GB and the run's own Postgres at 2 GB (sandbox.DATABASE_MEMORY), 96 GB at most, and 16 GB for
+  # Postgres, Temporal, Redis, the HTTP Gateway, the egress proxy and the services. A run's vCPU are a cap,
+  # not a reservation, and an agent spends most of a run waiting on its model, so twelve share 32 vCPU and
+  # slow down, not fail, when several test at once. Raised from e2-standard-16 for more users (2026-11-29).
+  # tests/test_deploy.py checks this sum. A change here stops the VM, changes it and starts it again
+  # (allow_stopping_for_update), which stops the runs on it.
   type    = string
-  default = "e2-standard-16"
+  default = "e2-standard-32"
 }

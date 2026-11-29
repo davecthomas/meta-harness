@@ -401,16 +401,16 @@ def test_the_model_catalog_offers_priced_chat_models_on_the_engines_a_harness_us
 
 
 def test_the_task_policy_is_a_kind_whose_parallel_limit_the_vm_caps(client, monkeypatch):
-    monkeypatch.setenv("MH_MAX_SANDBOXES", "8")
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
     policy = client.get("/v1/config/task_policy").json()["document"]
-    assert policy["max_parallel"] == 8
-    assert client.get("/v1/config").json()["max_sandboxes"] == 8
+    assert policy["max_parallel"] == 12
+    assert client.get("/v1/config").json()["max_sandboxes"] == 12
 
-    too_many = {**policy, "max_parallel": 9}
+    too_many = {**policy, "max_parallel": 13}
     refused = client.put("/v1/config/task_policy", json={"document": too_many})
     assert refused.status_code == 422
     assert refused.json()["detail"]["reasons"] == [
-        "max_parallel 9 is more than the 8 sandboxes this deployment's VM holds. Set it to 8 or fewer"
+        "max_parallel 13 is more than the 12 sandboxes this deployment's VM holds. Set it to 12 or fewer"
     ]
 
     gone = {**policy, "review": {**policy["review"], "reviewers": ["harness:pi-gone/claude:claude-opus-5-5"]}}
