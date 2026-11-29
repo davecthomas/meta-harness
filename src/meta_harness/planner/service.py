@@ -102,6 +102,7 @@ from meta_harness.planner import (
     unstick_api,
     sysadmin,
     user_keys_api,
+    planning_spend,
     user_trackers,
     users,
     splits,
@@ -1192,7 +1193,9 @@ def create_app(
             "voice": planner_voice.of(planning_document),
             "budgets": {size: str(v) for size, v in (policy.get("max_usd_by_size") or {}).items()},
             "planning": {
-                k: str(planning_document[k]) for k in ("max_usd", "max_unasked_usd") if k in planning_document
+                **({"max_usd": str(planning_document["max_usd"])} if "max_usd" in planning_document else {}),
+                # The limit in force: a configuration that names none still has one (planning_spend.limit).
+                "max_unasked_usd": f"{planning_spend.limit(planning_document):.2f}",
             },
             "max_task_usd": f"{ceiling:.2f}",
             # Each kind of task with the models that run it, and every model a user may pick for one.

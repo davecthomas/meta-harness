@@ -113,6 +113,7 @@ def test_a_user_saves_their_overrides_and_work_for_them_reads_their_values(conso
         "medium",
         "large",
     }
+    assert float(defaults["planning"]["max_unasked_usd"]) > 0, "the limit in force, though the document names none"
     mine = console.get("/v1/me/settings", headers=_as(ana)).json()
     mine["overrides"] = {
         "voice": {"tone": "formal", "detail": "high"},
