@@ -53,7 +53,7 @@ from pydantic import BaseModel, Field, ValidationError
 from meta_harness import fallback, outbound
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
-from meta_harness import acting, auth, db, github_user, owners, retrying, user_keys
+from meta_harness import acting, auth, db, github_user, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
 from meta_harness.config import api as config_api
 from meta_harness.config import store as config_store
@@ -1157,12 +1157,41 @@ def create_app(
         """Save the signed-in user's own settings. Each user writes only their own row. A default repo is one a
         goal of theirs could name: in the registry, or one they can push to with their own connection."""
         body.planner.repos = await goal_repos(body.planner.repos, who)
+        mine = body.overrides.model_dump(mode="json")
+        reasons = overrides.check(mine, *sysadmin_defaults())
+        if reasons:
+            raise HTTPException(status_code=422, detail=". ".join(reasons))
 
         def write() -> dict:
             with app.state.pool.connection() as conn:
                 return settings.write(conn, who, body).model_dump(mode="json")
 
-        return await asyncio.to_thread(write)
+        saved = await asyncio.to_thread(write)
+        overrides.forget(who)
+        return saved
+
+    def sysadmin_defaults() -> tuple[dict, Any]:
+        """The sysadmin's planning configuration and the most one task may spend: what a user's own values are
+        held to."""
+        return config_store.current_document("planning"), config_store.task_spend_ceiling()
+
+    @app.get("/v1/me/defaults")
+    def my_defaults(who: str = Depends(operator)) -> dict:
+        """The sysadmin's defaults for what a user may override, for the Settings page to show beside each
+        field: the planner's voice, the spend limit of a task of each size, the planning spend limits, and the
+        most one task may spend."""
+        from meta_harness.planner import voice as planner_voice
+
+        planning_document, ceiling = sysadmin_defaults()
+        policy = config_store.current_document("task_policy")
+        return {
+            "voice": planner_voice.of(planning_document),
+            "budgets": {size: str(v) for size, v in (policy.get("max_usd_by_size") or {}).items()},
+            "planning": {
+                k: str(planning_document[k]) for k in ("max_usd", "max_unasked_usd") if k in planning_document
+            },
+            "max_task_usd": f"{ceiling:.2f}",
+        }
 
     @app.get("/v1/repos/{owner}/{name}/checks")
     async def repo_checks(owner: str, name: str, who: str = Depends(operator)) -> dict:

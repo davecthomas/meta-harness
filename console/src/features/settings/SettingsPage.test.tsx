@@ -101,3 +101,40 @@ test("two fields committed before the first save returns both persist", async ()
   expect(notify().checked).toBe(true);
   expect((screen.getByRole("radio", { name: "Assertive" }) as HTMLInputElement).checked).toBe(true);
 });
+
+test("a user sets their own planner tone and a task's spend limit, and the sysadmin's default shows where they have none", async () => {
+  const put: any[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me/settings" && init?.method === "PUT") {
+      put.push(JSON.parse(String(init.body)));
+      return respond(put.at(-1));
+    }
+    if (url === "/v1/me/settings") return respond({ ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null } } });
+    if (url === "/v1/repos") return respond({ repos: [] });
+    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00", max_unasked_usd: "12.00" }, max_task_usd: "100.00" });
+    return respond({});
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <Notifications />
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const section = await screen.findByTestId("my-overrides");
+  await waitFor(() => expect(section.textContent).toContain("$3.00, the default"));
+  expect(section.textContent).toContain("Casual, the default");
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Planner's tone" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Formal", hidden: true }));
+  await waitFor(() => expect(put).toHaveLength(1));
+  expect(put[0].overrides.voice).toEqual({ tone: "formal", detail: null });
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Spend limit of a small task" }));
+  fireEvent.change(screen.getByLabelText("Spend limit of a small task"), { target: { value: "1.5" } });
+  fireEvent.keyDown(screen.getByLabelText("Spend limit of a small task"), { key: "Enter" });
+  await waitFor(() => expect(put).toHaveLength(2));
+  expect(put[1].overrides.budgets.small).toBe("1.5");
+  expect(put[1].overrides.voice.tone).toBe("formal");
+});

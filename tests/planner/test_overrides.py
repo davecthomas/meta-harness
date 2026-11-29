@@ -1,0 +1,107 @@
+"""A user's own values for settings the sysadmin gives a default for (meta_harness/overrides.py)."""
+
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from meta_harness import overrides, owners, user_keys
+from meta_harness.config import store as config_store
+from meta_harness.planner import planning, voice
+from meta_harness.planner.service import create_app
+
+from .test_planner import Events, FakeTasks, FakeTracker, _no_title, migrated, registry  # noqa: F401
+
+SYSADMINS = {"voice": {"tone": "casual", "detail": "low"}, "max_usd": "4.00", "max_unasked_usd": "12.00"}
+
+
+def test_a_users_voice_and_planning_limits_replace_the_sysadmins_and_a_limit_never_passes_it():
+    mine = {"voice": {"tone": "formal", "detail": None}, "planning": {"max_usd": "2", "max_unasked_usd": "50"}}
+
+    found = overrides.planning(SYSADMINS, mine)
+
+    assert voice.of(found) == {"tone": "formal", "detail": "low"}, "what they did not set stays the sysadmin's"
+    assert found["max_usd"] == "2.00", "lower than the sysadmin's: theirs"
+    assert found["max_unasked_usd"] == "12.00", "above the sysadmin's: held to it"
+    assert overrides.planning(SYSADMINS, {}) is SYSADMINS, "no overrides: the sysadmin's own document"
+
+
+def test_a_users_budget_for_a_task_size_replaces_the_default_under_the_most_one_task_may_spend():
+    mine = {"budgets": {"small": "1.5", "large": "500"}}
+    assert overrides.size_limit("small", "3.00", "100.00", mine) == "1.50"
+    assert overrides.size_limit("medium", "8.00", "100.00", mine) == "8.00", "none set: the default"
+    assert overrides.size_limit("large", "20.00", "100.00", mine) == "100.00", "held to the ceiling"
+
+
+def test_a_limit_above_the_sysadmins_is_refused_when_saved_with_what_to_set():
+    reasons = overrides.check(
+        {"budgets": {"small": "200"}, "planning": {"max_usd": "9", "max_unasked_usd": "5"}}, SYSADMINS, "100.00"
+    )
+    assert reasons == [
+        "the budget for a small task is $200.00, above $100.00, the most one task may spend here. Set $100.00 or less",
+        "the spend limit for one planning run is $9.00, above the deployment's $4.00. Set $4.00 or less",
+    ]
+    assert overrides.check({"budgets": {"small": "2"}, "planning": {}}, SYSADMINS, "100.00") == []
+
+
+pytestmark_db = pytest.mark.db
+
+
+@pytest.fixture
+def console():
+    app = create_app(
+        Events(), FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    with TestClient(app) as client:
+        yield client
+    owners.ask_as(None)
+    overrides.forget()
+
+
+def _as(user: str) -> dict:
+    return {"Authorization": "Bearer svc", "X-MH-Actor": user}
+
+
+@pytestmark_db
+def test_a_user_saves_their_overrides_and_work_for_them_reads_their_values(console):
+    ana, bo = f"ana-{uuid.uuid4().hex[:6]}@example.com", f"bo-{uuid.uuid4().hex[:6]}@example.com"
+    defaults = console.get("/v1/me/defaults", headers=_as(ana)).json()
+    assert defaults["voice"] == {"tone": "casual", "detail": "low"} and set(defaults["budgets"]) == {
+        "small",
+        "medium",
+        "large",
+    }
+    mine = console.get("/v1/me/settings", headers=_as(ana)).json()
+    mine["overrides"] = {
+        "voice": {"tone": "formal", "detail": "high"},
+        "budgets": {"small": "1.25", "medium": None, "large": None},
+        "planning": {"max_usd": "1.00", "max_unasked_usd": None},
+    }
+
+    saved = console.put("/v1/me/settings", json=mine, headers=_as(ana))
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["overrides"]["voice"] == {"tone": "formal", "detail": "high"}
+    # Work done for her reads her values: her own request, and a sweep of a goal she owns.
+    with user_keys.paying_for(ana):
+        assert voice.of(planning.settings()) == {"tone": "formal", "detail": "high"}
+        assert planning.settings()["max_usd"] == "1.00"
+        assert config_store.max_usd_for_size("small") == "1.25"
+        assert config_store.max_usd_for_size("medium") == defaults["budgets"]["medium"]
+    with user_keys.paying_for(bo):
+        assert voice.of(planning.settings()) == {"tone": "casual", "detail": "low"}, "another user: the defaults"
+        assert config_store.max_usd_for_size("small") == defaults["budgets"]["small"]
+    assert voice.of(planning.settings()) == {"tone": "casual", "detail": "low"}, "the deployment's own work"
+
+
+@pytestmark_db
+def test_saving_a_limit_above_the_sysadmins_is_refused_and_nothing_is_saved(console):
+    ana = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+    mine = console.get("/v1/me/settings", headers=_as(ana)).json()
+    mine["overrides"]["budgets"]["large"] = "100000"
+
+    refused = console.put("/v1/me/settings", json=mine, headers=_as(ana))
+
+    assert refused.status_code == 422 and "the most one task may spend here" in refused.json()["detail"]
+    assert console.get("/v1/me/settings", headers=_as(ana)).json()["overrides"]["budgets"]["large"] is None

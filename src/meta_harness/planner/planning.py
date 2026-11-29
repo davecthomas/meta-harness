@@ -20,7 +20,7 @@ import re
 from typing import Any, Protocol
 
 from meta_harness import outbound
-from meta_harness import db
+from meta_harness import db, overrides
 from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.planner import voice
@@ -92,7 +92,8 @@ def settings() -> dict[str, Any]:
     its spend limit, which goals are planned (`goals`), how much of a goal's issues its planning task is shown,
     and whether a plan's new tasks go to the goal's tracker by default. The console's active version, or the
     planning section of config/planner.json."""
-    return config_store.current_document("planning")
+    # Read for the user the work is for: their own voice and planning limits, where they set any.
+    return overrides.planning(config_store.current_document("planning"))
 
 
 def plans_every_goal() -> bool:
