@@ -2865,6 +2865,8 @@ Settings page under "Planner and spend limits":
 - The spend limit of one planning run, and of the planning the planner starts by itself.
 - The models that run each kind of task: a routing tier's candidates, picked from those the sysadmin's tiers
   name.
+- A repo's own settings: the checks to run and the check that says a change is deployed. The registry gives
+  the default, and a repo it does not list has only what the user set (`repos.settings`).
 
 The run service's router reads the owner's models when it routes a task (`GET /v1/payer` answers them with
 the providers the owner has a key for). A candidate of a provider the owner has no key for is left out, and a

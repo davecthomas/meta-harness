@@ -10,6 +10,8 @@ export interface UserSettings {
     planning: { max_usd: string | null; max_unasked_usd: string | null };
     // The models that run each kind of task, by routing tier, in the order they are tried. None: the default.
     models?: Record<string, string[]>;
+    // This user's own checks and deploy check for a repo, by its name in lower case. null: the registry's.
+    repos?: Record<string, { default_checks: string[] | null; deploy_check: string | null }>;
   };
   appearance: "light" | "dark" | "system";
   notifications: boolean;
@@ -24,6 +26,8 @@ export interface SettingDefaults {
   // Each kind of task with the models that run it by default, and every model a user may pick for one.
   tiers?: { name: string; models: string[] }[];
   models?: string[];
+  // The registry's checks and deploy check for each repo it lists, by name in lower case.
+  repos?: Record<string, { default_checks: string[]; deploy_check: string }>;
 }
 
 // The settings feature's calls; src/api.ts spreads them into `api`.

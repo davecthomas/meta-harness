@@ -1166,6 +1166,11 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
         await asyncio.sleep(CHECKS_POLL_SECONDS)
         waited += CHECKS_POLL_SECONDS
     if request.task_id:
+        # The repo's deploy check as the task's goal's owner set it, else the registry's.
+        from meta_harness import user_keys
+
+        with user_keys.paying_for(((await _who_pays(request.task_id)) or {}).get("owner")):
+            live = await asyncio.to_thread(_live, request.repo, result)
         events.emit(
             "merge_checks",
             {
@@ -1173,7 +1178,7 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
                 "state": result.state,
                 "failed": [f.name for f in result.failed],
                 "round": request.round_no,
-                **_live(request.repo, result),
+                **live,
             },
             task_id=request.task_id,
             event_id=events.stable_id(request.task_id, "merge_checks", request.merge_sha),
@@ -1189,11 +1194,10 @@ def _live(repo: str, result: ChecksResult) -> dict[str, Any]:
     from meta_harness.planner import repos
 
     try:
-        registered = repos.get(repo)
+        named = repos.settings(repo).deploy_check
     except Exception as err:  # noqa: BLE001 - with no registry to read, the checks are said as they were before
         activity.logger.warning("the repo registry could not be read for %s's deploy check: %s", repo, err)
         return {}
-    named = registered.deploy_check if registered else ""
     if not named or result.state not in ("passed", "failed"):
         return {}
     failed = {check.name for check in result.failed}

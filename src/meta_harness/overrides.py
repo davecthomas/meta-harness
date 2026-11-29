@@ -5,7 +5,8 @@ The sysadmin sets a default, and each user may override it for their own work:
 - how the planner writes to them: its tone and how much technical detail it shares;
 - the spend limit of a task of each size, and of planning, never above the sysadmin's own value;
 - which models run each kind of task (a routing tier's candidates, in the order they are tried), picked from
-  the candidates the sysadmin's tiers already name.
+  the candidates the sysadmin's tiers already name;
+- a repo's own settings: the checks to run and the check that says a change is deployed (planner/repos.py).
 
 A user's overrides are part of their settings (`planner.user_settings`, under `overrides`). The work a setting
 is read for belongs to someone: the owner of the goal being worked on, or the console user asking
@@ -18,6 +19,7 @@ read, since the sysadmin may lower a value after a user saved theirs.
 
 from __future__ import annotations
 
+import re
 import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -25,6 +27,8 @@ from typing import Any
 from meta_harness import db, user_keys
 
 SIZES = ("small", "medium", "large")
+REPO_NAME = re.compile(r"^[\w.-]+/[\w.-]+$")
+MAX_CHECK_CHARS = 300
 # How long a user's overrides are remembered, so a burst of reads does not ask the database for each.
 HELD_SECONDS = 15.0
 _held: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -147,6 +151,14 @@ def check(
 ) -> list[str]:
     """Why a user's overrides cannot be saved, each with what to do; empty when they can."""
     reasons: list[str] = []
+    for repo, mine_for in (mine.get("repos") or {}).items():
+        if not REPO_NAME.match(repo):
+            reasons.append(f"{repo} is not a repo's name. Write it as owner/name, as GitHub does")
+        long = [c for c in (mine_for or {}).get("default_checks") or [] if not c.strip() or len(c) > MAX_CHECK_CHARS]
+        if long:
+            reasons.append(
+                f"a check for {repo} is empty or over {MAX_CHECK_CHARS} characters. Write each check as one command"
+            )
     names, allowed = tier_models(tiers_document or {}), set(allowed_models(tiers_document or {}))
     for tier, models in (mine.get("models") or {}).items():
         if tier not in names:

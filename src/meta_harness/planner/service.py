@@ -1157,6 +1157,8 @@ def create_app(
         """Save the signed-in user's own settings. Each user writes only their own row. A default repo is one a
         goal of theirs could name: in the registry, or one they can push to with their own connection."""
         body.planner.repos = await goal_repos(body.planner.repos, who)
+        # A repo's settings are kept by its name in lower case, as the registry reads names.
+        body.overrides.repos = {name.strip().lower(): value for name, value in body.overrides.repos.items()}
         mine = body.overrides.model_dump(mode="json")
         reasons = overrides.check(mine, *sysadmin_defaults(), config_store.current_document("tiers"))
         if reasons:
@@ -1197,6 +1199,11 @@ def create_app(
                 for name, models in overrides.tier_models(config_store.current_document("tiers")).items()
             ],
             "models": overrides.allowed_models(config_store.current_document("tiers")),
+            # The registry's checks and deploy check for each repo it lists.
+            "repos": {
+                name: {"default_checks": repo.default_checks, "deploy_check": repo.deploy_check}
+                for name, repo in repos.registry().items()
+            },
         }
 
     @app.get("/v1/repos/{owner}/{name}/checks")

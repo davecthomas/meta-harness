@@ -1,5 +1,6 @@
 import { GitHubSection } from "../github/GitHubConnect";
 import { ModelKeysSection } from "../keys/ModelKeys";
+import { RepoSettings } from "./RepoSettings";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Paper, Title, useMantineColorScheme } from "@mantine/core";
 import { api, type SettingDefaults, type UserSettings } from "../../api";
@@ -18,6 +19,7 @@ const NO_OVERRIDES: UserSettings["overrides"] = {
   budgets: { small: null, medium: null, large: null },
   planning: { max_usd: null, max_unasked_usd: null },
   models: {},
+  repos: {},
 };
 
 // A candidate as a person reads it: harness:pi-lean/claude:claude-sonnet-5-5 is "claude-sonnet-5-5 on pi-lean".
@@ -146,6 +148,7 @@ export function SettingsPage() {
           ]}
         />
       </Paper>
+      <RepoSettings settings={{ ...settings, overrides: mine }} repos={repos} defaults={defaults?.repos ?? {}} save={save} />
       <Paper p="md" withBorder maw={720} mb="lg">
         <Title order={4} mb="sm">Appearance and notifications</Title>
         <Facts

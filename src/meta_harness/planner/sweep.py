@@ -564,8 +564,8 @@ async def _take_in_one(
         return
     # An issue refused before is looked at again each sweep, so one given its acceptance checks since, or
     # whose repo was given default checks, becomes a task without anyone dropping and adding it.
-    registered = repos.get(issue.repo)
-    checks = issue.checks or (registered.default_checks if registered else [])
+    # The repo's checks as the goal's owner set them, else the registry's (repos.settings).
+    checks = issue.checks or repos.settings(issue.repo).default_checks
     found = await _size(goal, issue, existing, sizer, events, title, labels, result)
     if found is None:
         return
@@ -678,7 +678,7 @@ async def _retake(task_id: str, goal: dict, issue: Issue, tasks: TaskClient, res
             # again with a fresh spend limit. Retry on its page takes it up when they mean it to.
             return
         repo = issue.repo or task["repo"]
-        registered = repos.get(repo)
+        registered = repos.settings(repo)
         await asyncio.to_thread(
             tasks.create,
             external_ref=issue.ref,
@@ -687,7 +687,7 @@ async def _retake(task_id: str, goal: dict, issue: Issue, tasks: TaskClient, res
             priority=goal["priority"],
             title=task_text(issue.title)[:300],
             description=task_text(issue.body).strip() or task_text(issue.title),
-            acceptance_checks=issue.checks or (registered.default_checks if registered else []),
+            acceptance_checks=issue.checks or registered.default_checks,
             goal_id=goal["id"],
             paths=issue.paths or None,
         )

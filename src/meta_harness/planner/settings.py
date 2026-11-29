@@ -51,6 +51,16 @@ class PlanningOverride(BaseModel):
     max_unasked_usd: Decimal | None = Field(default=None, gt=0)
 
 
+class RepoOverride(BaseModel):
+    """This user's own settings for one repo. None: the registry's, or none for a repo it does not list."""
+
+    model_config = ConfigDict(extra="forbid")
+    # The commands that check a change in this repo, run for a task that names none.
+    default_checks: list[str] | None = Field(default=None, max_length=20)
+    # The check on a merge to the base branch that says the change is deployed.
+    deploy_check: str | None = Field(default=None, max_length=200)
+
+
 class Overrides(BaseModel):
     """This user's own values for settings the sysadmin gives a default for (meta_harness/overrides.py)."""
 
@@ -61,6 +71,8 @@ class Overrides(BaseModel):
     # The models that run each kind of task, in the order they are tried, by routing tier. A tier left out, or
     # with none, uses the sysadmin's.
     models: dict[str, list[str]] = Field(default_factory=dict)
+    # This user's own checks and deploy check for a repo, by the repo's name in lower case.
+    repos: dict[str, RepoOverride] = Field(default_factory=dict)
 
 
 class UserSettings(BaseModel):

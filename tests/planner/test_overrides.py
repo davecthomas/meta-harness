@@ -146,3 +146,35 @@ def test_saving_a_limit_above_the_sysadmins_is_refused_and_nothing_is_saved(cons
 
     assert refused.status_code == 422 and "the most one task may spend here" in refused.json()["detail"]
     assert console.get("/v1/me/settings", headers=_as(ana)).json()["overrides"]["budgets"]["large"] is None
+
+
+def test_a_repos_settings_are_the_owners_own_where_set_and_the_registrys_otherwise(monkeypatch):
+    from meta_harness.planner import repos
+
+    listed = repos.Repo("o/listed", "github", ["make test"], "deploy")
+    monkeypatch.setattr(repos, "registry", lambda: {"o/listed": listed})
+    mine = {
+        "repos": {
+            "o/listed": {"default_checks": ["npm test"], "deploy_check": None},
+            "me/own": {"deploy_check": "ship"},
+        }
+    }
+    monkeypatch.setattr(overrides, "current", lambda: mine)
+
+    assert repos.settings("O/Listed") == repos.Repo("o/listed", "github", ["npm test"], "deploy"), (
+        "her checks, and the registry's deploy check, which she left alone"
+    )
+    assert repos.settings("me/own") == repos.Repo("me/own", "github", [], "ship"), "a repo the registry lacks"
+    monkeypatch.setattr(overrides, "current", lambda: {})
+    assert repos.settings("o/listed") == listed and repos.settings("me/other").default_checks == []
+    assert repos.get("me/own") is None, "the registry itself is as it was"
+
+
+def test_a_repo_override_with_a_bad_name_or_an_empty_check_is_refused():
+    reasons = overrides.check(
+        {"repos": {"not a repo": {}, "o/r": {"default_checks": ["make test", "  "]}}}, SYSADMINS, "100.00", TIERS
+    )
+    assert reasons == [
+        "not a repo is not a repo's name. Write it as owner/name, as GitHub does",
+        "a check for o/r is empty or over 300 characters. Write each check as one command",
+    ]
