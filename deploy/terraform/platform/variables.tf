@@ -74,6 +74,9 @@ variable "secrets" {
     # a deployment with no value in them has no such connection, the console says so, and goals use the GitHub
     # App as before. All three or none.
     "MH_GITHUB_OAUTH_CLIENT_ID", "MH_GITHUB_OAUTH_CLIENT_SECRET", "MH_GITHUB_TOKEN_KEY",
+    # TypeSafe's key, for Jev, the router's second classifier when OpenAI's cannot answer
+    # (docs/specs/classifier-fallback.md). A deployment key: the classifier routes every user's tasks.
+    "TYPESAFE_API_KEY",
   ]
 }
 
