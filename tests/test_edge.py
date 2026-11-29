@@ -588,3 +588,20 @@ def test_an_event_stream_cut_by_its_services_restart_ends_cleanly_and_logs_no_er
     assert stream.status_code == 200 and stream.text == "id: 1\ndata: {}\n\n", "what arrived before the cut is kept"
     assert not [r for r in caplog.records if r.levelname in ("ERROR", "CRITICAL")]
     assert "the event stream to a console ended as its service restarted" in caplog.text
+
+
+def test_the_invite_email_goes_to_the_planner_and_only_a_sysadmin_reaches_it(tmp_path):
+    client, seen = _edge(tmp_path, admins=("dave@example.com",))
+    assert client.get("/v1/admin/invite-email").status_code == 200
+    assert seen[-1].url.path == "/v1/admin/invite-email" and seen[-1].url.port == 8303
+
+    (tmp_path / "pat").mkdir()
+    user, theirs = _edge(
+        tmp_path / "pat",
+        identity="pat@example.com",
+        operators=("dave@example.com", "pat@example.com"),
+        admins=("dave@example.com",),
+    )
+    assert user.put("/v1/admin/invite-email", json={"subject": "x", "body": "y"}).status_code == 403
+    assert user.get("/v1/admin/invite-email").status_code == 403
+    assert theirs == [], "a user who is not a sysadmin is refused at the edge: nothing reaches the planner"
