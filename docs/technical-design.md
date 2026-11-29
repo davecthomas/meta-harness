@@ -513,8 +513,8 @@ then Claude Haiku (`docs/specs/classifier-fallback.md`). A save refuses a
 fallback on the same provider as one before it, since one outage would stop
 both. A fallback whose key is missing is left out with a warning. Jev reads
 `TYPESAFE_API_KEY`, a deployment key: the classifier routes every user's tasks.
-The sysadmin edits the order under Configuration, Router tiers, below
-Classifier model.
+The sysadmin edits the order under Configuration, Router tiers, in one
+list numbered from the classifier tried first.
 
 The shipped tiers are `standard` and `complex`. The task policy and the
 `route: trivial` calls name a `trivial` tier. It is planned, with the
