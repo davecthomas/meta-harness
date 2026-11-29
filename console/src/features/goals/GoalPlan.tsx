@@ -490,7 +490,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
         </Alert>
       )}
       {drafting && (
-        <Alert color="blue" mb="md" title={plan ? `The planner is writing version ${plan.version + 1} of the plan` : "The planner is working on the plan"} data-testid="plan-drafting">
+        <Alert color="blue" mb="md" title={plan ? `The planner task is writing version ${plan.version + 1} of the plan` : "The planner task is writing the plan"} data-testid="plan-drafting">
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">
@@ -501,7 +501,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                 ? "Muxxy approves the plan itself and starts its tasks. It stops only at the budget, or at a serious problem it cannot fix."
                 : plan ? "No task starts until you approve a plan." : "No task starts until you approve its plan."}
             </Text>
-            <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">Watch its run</Anchor>
+            <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">Open the planner task</Anchor>
           </Group>
         </Alert>
       )}

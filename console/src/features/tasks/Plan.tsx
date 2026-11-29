@@ -25,9 +25,9 @@ export function latestPlan(events: MhEvent[]): PlanStep[] | null {
 export function planStanding(events: MhEvent[], running: boolean, now = Date.now()): string {
   const last = latestPlanEvent(events);
   if (!last) return "";
-  if (!running) return "This is the plan as the last run left it. No run is in progress.";
+  if (!running) return "This is the checklist as the last run left it. No run is in progress.";
   const newestRun = [...events].filter((e) => e.run_id).sort((a, b) => a.position - b.position).at(-1)?.run_id;
-  if (newestRun && last.run_id && newestRun !== last.run_id) return "This plan is from an earlier run. The current run has not recorded a plan yet.";
+  if (newestRun && last.run_id && newestRun !== last.run_id) return "This checklist is from an earlier run. The current run has not recorded one yet.";
   return last.time_utc ? `Live: the agent last updated it ${ago(last.time_utc, now)}.` : "Live: it changes as the agent updates it.";
 }
 
@@ -40,7 +40,7 @@ export function Plan({ events, running = false }: { events: MhEvent[]; running?:
     if (!running) return null;
     return (
       <Text size="xs" c="dimmed" mb="md" data-testid="no-plan">
-        No plan yet. On a task with more than a few steps, the agent writes a plan, and it shows here as a checklist.
+        No checklist yet. On a task with more than a few steps, the agent lists its steps here as it works.
       </Text>
     );
   }
@@ -49,7 +49,7 @@ export function Plan({ events, running = false }: { events: MhEvent[]; running?:
   return (
     <Paper withBorder p="sm" mb="md" data-testid="plan">
       <Group justify="space-between" mb={4}>
-        <SubTitle>Plan</SubTitle>
+        <SubTitle>Checklist</SubTitle>
         <Badge size="xs" variant="light">{done} of {steps.length} done</Badge>
       </Group>
       <Text size="xs" c="dimmed" mb={6} data-testid="plan-standing">{planStanding(events, running)}</Text>

@@ -80,6 +80,9 @@ const STREAM_COLORS: Record<string, string> = { live: "teal", connecting: "yello
 
 // One task: its facts, cancel, and its run as a live terminal. The terminal opens at the newest
 // events and loads older ones as you scroll up.
+export const PLANNER_TASK = "Planner task";
+export const PLAN_REVIEW_TASK = "Plan review task";
+
 export function TaskPage() {
   const { taskId = "" } = useParams();
   const [task, setTask] = useState<Task | null>(null);
@@ -277,13 +280,18 @@ export function TaskPage() {
       ? "This stops the agent's run and cancels the task. The changes the run made so far stay in its workspace and are not published. A pull request that is already open stays open. You can retry the task later."
       : "This cancels the task before it starts. Its issue stays open. You can retry the task later, or remove the issue from its goal.";
 
+  // A goal's planning run, or its plan's review: both are tasks of type plan, told apart by their ref.
+  const planner = task.task_type === "plan" ? ((task.external_ref ?? "").startsWith("plan-review") ? PLAN_REVIEW_TASK : PLANNER_TASK) : null;
+
   return (
     <>
       <PageHeader
-        title={taskName(task)}
+        title={planner ? planner : taskName(task)}
         description={
           <Stack gap={6}>
-            {task.name && <Text size="sm">{task.title}</Text>}
+            {/* A goal's planning run is a task like any other: said plainly, so it is not taken for the goal's work. */}
+            {planner && <Text size="sm" data-testid="planner-task-says">{planner === PLANNER_TASK ? "This task writes the plan for its goal. When it finishes, Muxxy reads its drafts into the goal's plan." : "This task reviews its goal's plan, with a second model, before anyone approves it."}</Text>}
+            {(task.name || planner) && <Text size="sm">{task.title}</Text>}
             <Group gap={6}>
               <StatusBadge status={shown} />
               {/* A blocked task says why beside its badge: the issues it waits for. */}

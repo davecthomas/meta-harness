@@ -434,7 +434,7 @@ test("a goal being planned has no narrative yet and no empty tasks section under
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
-    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "The planner is writing the plan.", buttons: [] } });
+    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "The planner task is writing the plan.", buttons: [] } });
     return respond({ ...goal("planning"), planned: true, issues: [] });
   });
   render(
@@ -446,7 +446,7 @@ test("a goal being planned has no narrative yet and no empty tasks section under
       </MemoryRouter>
     </MantineProvider>,
   );
-  expect((await screen.findByTestId("plan-decision-says")).textContent).toBe("The planner is writing the plan.");
+  expect((await screen.findByTestId("plan-decision-says")).textContent).toBe("The planner task is writing the plan.");
   // Its summary is named, the story of its work waits for there to be work, and nothing says "no tasks".
   expect(screen.getByText("Goal summary")).toBeTruthy();
   expect(asked.some((url) => url.includes("/narrative"))).toBe(false);
