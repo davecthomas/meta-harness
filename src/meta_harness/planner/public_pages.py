@@ -29,34 +29,34 @@ from meta_harness import auth
 
 PRIVACY = """# Privacy policy
 
-Only people an administrator invites can sign in to Muxxy.
+Muxxy is invite-only.
 
 ## What Muxxy keeps
 
-- **Your Google account's email address and first name**, from Google, and when you last signed in.
-- **What you write in Muxxy**: goals, plans, answers and settings. Muxxy also keeps the tasks and pull requests it makes for them, and what they cost.
-- **Model provider keys you add.** Muxxy puts each key in a secret store. Its database keeps only the last four characters, so you can tell your keys apart.
-- **Your GitHub sign-in**, if you connect GitHub. Muxxy encrypts the token before storing it, and decrypts it only to make a call for you.
-- **A session cookie** that keeps you signed in. Muxxy uses no advertising or analytics cookies.
+- **Your email address and first name**, from your Google account, and when you last signed in.
+- **Your goals, plans, answers and settings**, and the tasks, pull requests and costs of the work.
+- **Your model provider keys**, in a secret store. The database holds only each key's last four characters.
+- **Your GitHub token**, encrypted, if you connect GitHub.
+- **A session cookie.** Muxxy has no advertising or analytics cookies.
 
 ## Where it goes
 
-Muxxy sends your data to other services only to do the work you ask for.
+Muxxy shares your data only to do your work.
 
-- **AI model providers** receive the text of your goals, issues and code, so their models can plan, write and review the work.
-- **GitHub** receives the code changes, pull requests and comments for the repositories you choose.
-- **Your issue tracker** receives issues and comments, if an administrator has connected one.
-- **The cloud provider** that hosts Muxxy stores its data.
+- **AI model providers** get your goals, issues and code.
+- **GitHub** gets code changes, pull requests and comments, in the repositories you choose.
+- **Your issue tracker** gets issues and comments, if Muxxy uses one.
+- **The cloud provider** stores Muxxy's data.
 
 Muxxy does not sell your data or use it for advertising.
 
 ## Who can see it
 
-Muxxy keeps each user's goals and work apart from other users'. Administrators manage the users and see the service's settings, costs and logs.
+Each user's goals and work are separate. Administrators see users, settings, costs and logs.
 
 ## Removing your data
 
-You can remove your model keys and disconnect GitHub in Settings. To remove your account or the rest of your data, ask the administrator who invited you.
+Remove your keys or disconnect GitHub in Settings. For anything else, ask your administrator.
 """
 
 TERMS = """# Terms of service
@@ -69,22 +69,22 @@ Muxxy is invite-only. An administrator can change your role or remove your acces
 
 ## Using Muxxy
 
-- You are responsible for the goals you give Muxxy and for the repositories and trackers you connect. Muxxy works in your repositories as you, with your GitHub account's access.
-- Review what Muxxy changes. Muxxy's code comes from AI models, which make mistakes.
-- A model provider bills you for the calls made with your own keys. You can give each goal a budget that either stops the goal when it is spent or only warns you.
-- The code Muxxy writes in your repositories is yours, under your repositories' own terms.
+- You are responsible for your goals and for the repositories and trackers you connect. Muxxy works in your repositories as you.
+- Review Muxxy's changes. AI models write them and make mistakes.
+- Model providers bill you for calls made with your keys. A goal's budget can stop the goal or only warn you.
+- Code Muxxy writes in your repositories is yours.
 
 ## Acceptable use
 
-Don't use Muxxy to break the law, to harm others, or to get around the limits of a service it connects to. Follow the terms of GitHub, your issue tracker and the model providers you use through it.
+Don't use Muxxy to break the law, harm others, or get around another service's limits. Follow the terms of GitHub, your issue tracker and your model providers.
 
 ## The software
 
-Muxxy's source code is open, under the [Apache License 2.0](https://github.com/davecthomas/meta-harness/blob/main/LICENSE). The service has no warranty, and may change or stop.
+Muxxy is open source, under the [Apache License 2.0](https://github.com/davecthomas/meta-harness/blob/main/LICENSE). The service has no warranty and may change or stop.
 
 ## Privacy
 
-The [privacy policy](/privacy) says what Muxxy keeps and where it goes.
+See the [privacy policy](/privacy).
 """
 
 # Each page: its title, the address the edge serves it at, and the text Muxxy ships with.
