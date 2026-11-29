@@ -45,7 +45,7 @@ def tries(goal_id: str, action: str) -> int:
         row = conn.execute(
             "SELECT count(*) FROM planner.yolo_step WHERE goal_id = %s AND action = %s", (goal_id, action)
         ).fetchone()
-    return int(row[0])
+    return int(row[0]) if row else 0
 
 
 def claim(goal_id: str, action: str, version: int) -> bool:
