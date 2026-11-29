@@ -93,6 +93,8 @@ PAGES: dict[str, dict[str, str]] = {
     "terms": {"title": "Terms of service", "path": "/terms", "body": TERMS},
 }
 MAX_CHARS = 20000
+# The product's tagline, shown under its name on each page, as the console's footer and the invite email show it.
+TAGLINE = "The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale"
 
 BOLD = re.compile(r"\*\*(.+?)\*\*")
 LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
@@ -110,6 +112,7 @@ STYLE = (
     "header{display:flex;align-items:center;gap:12px}"
     "header img{width:44px;height:44px;border-radius:10px}"
     "header b{font-size:26px;color:var(--accent)}"
+    ".tagline{margin:2px 0 0;color:var(--soft);font-size:13px;font-weight:600}"
     "h1{font-size:28px;margin:28px 0 4px}h2{font-size:19px;margin:28px 0 6px}h3{font-size:16px;margin:20px 0 4px}"
     "a{color:var(--accent)}.soft{color:var(--soft);font-size:14px}"
 )
@@ -183,6 +186,7 @@ def document(name: str, body: str, saved_at: str | None = None) -> str:
         '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
         f"<style>{STYLE}</style></head><body><main>"
         '<header><img src="/icon-192.png" alt=""><b>Muxxy</b></header>'
+        f'<p class="tagline">{html.escape(TAGLINE)}</p>'
         f"{render(body)}{dated}"
         f'<p class="soft"><a href="{other["path"]}">{html.escape(other["title"])}</a> · '
         '<a href="/">Sign in to Muxxy</a></p>'
