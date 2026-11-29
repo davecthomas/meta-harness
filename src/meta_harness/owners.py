@@ -20,23 +20,35 @@ from contextvars import ContextVar
 from typing import Any
 
 _asking: ContextVar[str | None] = ContextVar("mh_asking", default=None)
+# Whether the console user asking is an admin. An admin sees no more of another user's work than anyone does.
+# They also see what belongs to no goal: the deployment's own tasks and events, such as a deploy's smoke task
+# or a change of configuration.
+_admin: ContextVar[bool] = ContextVar("mh_asking_admin", default=False)
 
 
-def ask_as(user: str | None) -> None:
-    """Names the console user this request is for, or nobody for a service's own work. It holds for the
-    request's own task and for the threads and tasks started from it."""
+def ask_as(user: str | None, role: str | None = None) -> None:
+    """Names the console user this request is for, or nobody for a service's own work, and their role as the
+    edge sends it. It holds for the request's own task and for the threads and tasks started from it."""
     _asking.set(user.strip().lower() if user and user.strip() else None)
+    _admin.set(role == "admin")
 
 
 @contextmanager
-def acting_as(user: str | None) -> Iterator[None]:
+def acting_as(user: str | None, admin: bool = False) -> Iterator[None]:
     """For a service's own work done for one owner, such as their Overview report written between visits:
     inside it, the stores read what that owner may see."""
     token = _asking.set(user.strip().lower() if user and user.strip() else None)
+    role = _admin.set(admin)
     try:
         yield
     finally:
         _asking.reset(token)
+        _admin.reset(role)
+
+
+def asking_admin() -> bool:
+    """Whether the console user asking is an admin."""
+    return _admin.get()
 
 
 def asking() -> str | None:
@@ -66,7 +78,31 @@ def goal_clause(column: str = "goal_id") -> tuple[str, list[str]] | None:
     user = asking()
     if user is None:
         return None
+    if _admin.get():
+        return f"({column} IS NULL OR {column} IN ({_MY_GOALS}))", [user]
     return f"{column} IN ({_MY_GOALS})", [user]
+
+
+def event_clause() -> tuple[str, list[str]] | None:
+    """A SQL condition and its values that hold events to those whoever is asking may see. None for a service's
+    own work, which reads every event.
+
+    An event is a console user's when it is about one of their goals (its tags or its payload name the goal,
+    or it is about one of the goal's tasks), or its payload names them as its owner, as their Overview report
+    does. An event about no goal, such as a change of configuration, is no console user's."""
+    user = asking()
+    if user is None:
+        return None
+    mine = (
+        f"tags->>'goal_id' IN ({_MY_GOALS}) OR payload->>'goal_id' IN ({_MY_GOALS}) "
+        f"OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IN ({_MY_GOALS})) OR payload->>'owner' = %s"
+    )
+    if _admin.get():
+        # The deployment's own: about no goal and nobody's, and about no task or a task of no goal.
+        nobodys = "tags->>'goal_id' IS NULL AND payload->>'goal_id' IS NULL AND payload->>'owner' IS NULL"
+        loose = "task_id IS NULL OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IS NULL)"
+        mine += f" OR ({nobodys} AND ({loose}))"
+    return f"({mine})", [user, user, user, user]
 
 
 def sees_goal(conn: Any, goal_id: str | None) -> bool:
@@ -76,7 +112,7 @@ def sees_goal(conn: Any, goal_id: str | None) -> bool:
     if user is None:
         return True
     if not goal_id:
-        return False
+        return _admin.get()
     return conn.execute(f"SELECT 1 FROM ({_MY_GOALS}) mine WHERE id = %s", (user, goal_id)).fetchone() is not None
 
 

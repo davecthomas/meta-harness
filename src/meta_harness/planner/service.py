@@ -741,14 +741,36 @@ def create_app(
     charter.check_settings()
     draft = drafter or drafting.draft_goal
 
+    # What a console user is told when they start a goal before connecting GitHub. The console draws the
+    # Connect GitHub button beside it.
+    CONNECT_FIRST = (
+        "connect your GitHub account first: a goal works on GitHub as you, in the repos your account can push to. "
+        "Press Connect GitHub, then create the goal again"
+    )
+
     async def goal_repos(names: list[str], who: str) -> list[str]:
         """The repos a goal may name, each spelled as the registry or GitHub spells it: one in the registry, or
         one the operator can push to with their own GitHub connection. 422 names each other one and what to do."""
         found: list[str] = []
         unknown: list[str] = []
         reachable: dict[str, str] | None = None
+        # A console user's goal acts on GitHub as them (docs/specs/multi-user.md): they connect their own
+        # account first, and name only repos that account can push to. The registry alone does not open a repo
+        # to them. An operator's key and a deployment with no GitHub sign-in set up use the registry, as before.
+        own_access = owners.asking() is not None and github_user.settings() is not None
+        if own_access:
+            if not await asyncio.to_thread(acting.connected, who):
+                raise HTTPException(status_code=409, detail=CONNECT_FIRST)
+            reachable = await pushable(who)
         for name in names:
-            if listed := repos.get(name):
+            listed = repos.get(name)
+            if own_access:
+                if name.lower() in (reachable or {}) or (listed and listed.name.lower() in (reachable or {})):
+                    found.append(listed.name if listed else (reachable or {})[name.lower()])
+                else:
+                    unknown.append(name)
+                continue
+            if listed:
                 found.append(listed.name)
                 continue
             if reachable is None:

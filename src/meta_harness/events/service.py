@@ -21,12 +21,12 @@ from datetime import datetime
 from typing import Any
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from meta_harness import auth, db
+from meta_harness import auth, db, owners
 from meta_harness.events import store
 
 POLL_SECONDS = 5.0
@@ -107,8 +107,16 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
             "Set it to label:key pairs, the same value the task service has."
         )
 
-    def service(key: str = Depends(auth.bearer)) -> str:
+    async def service(
+        key: str = Depends(auth.bearer),
+        actor: str | None = Header(default=None, alias="X-MH-Actor"),
+        role: str | None = Header(default=None, alias="X-MH-Role"),
+    ) -> str:
+        """A control-plane service. The edge is one, and names the console user it reads for: that user is
+        held to the events of their own goals from here on (owners.py). It is a coroutine so that naming them
+        holds for the handler."""
         if label := auth.label_for(key, keys):
+            owners.ask_as(actor, role)
             return label
         raise HTTPException(status_code=401, detail="unknown API key: send a control-plane service key")
 
@@ -189,7 +197,9 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
                 cursor = conn.execute("SELECT coalesce(max(position), 0) FROM events.event").fetchone()[0]
         filters = _filters(run_id, task_id, event_type, source, goal_id)
         return StreamingResponse(
-            _tail(app, request, filters, cursor),
+            # The stream outlives this handler: it is told who it reads for, and does not rely on the request's
+            # own context still holding.
+            _tail(app, request, filters, cursor, owners.asking(), owners.asking_admin()),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache"},
         )
@@ -197,11 +207,14 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
     return app
 
 
-async def _tail(app: FastAPI, request: Request, filters: dict[str, str], cursor: int):
-    """Server-sent events: each event once, in position order, then new ones as they commit."""
+async def _tail(
+    app: FastAPI, request: Request, filters: dict[str, str], cursor: int, user: str | None = None, admin: bool = False
+):
+    """Server-sent events: each event once, in position order, then new ones as they commit. user: the console
+    user the stream is for, who gets the events of their own goals; None for a service's own."""
 
     def fetch(after: int, limit: int) -> list[dict[str, Any]]:
-        with app.state.pool.connection() as conn:
+        with owners.acting_as(user, admin), app.state.pool.connection() as conn:
             return store.read(conn, filters, after, limit)
 
     sent: dict[str, int] = {}

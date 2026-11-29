@@ -189,3 +189,38 @@ def test_a_report_in_the_event_log_is_read_only_by_its_owner():
     assert loaded("ana@example.com") == "Ana's goals are moving."
     assert loaded("bo@example.com") is None
     assert loaded(None) == "From before owners."
+
+
+def test_a_users_goal_needs_their_own_github_connection_and_a_repo_their_account_can_push_to(console, monkeypatch):
+    """A goal works on GitHub as its creator. The repo registry alone opens no repo to a console user: without
+    this, any user could run goals in a registered repo through the shared App, whatever their own access."""
+    from meta_harness import acting, github_user
+    from meta_harness.planner import reach
+
+    ana = _user("ana")
+    connected: set[str] = set()
+    monkeypatch.setattr(github_user, "settings", lambda: object())
+    monkeypatch.setattr(acting, "connected", lambda who: who in connected)
+    monkeypatch.setattr(acting, "set_for", lambda goal_id, who: None)
+
+    async def offered(who, transport=None):
+        return {"repos": [{"name": "ana/her-own", "access": "write"}, {"name": "ana/read-only", "access": "read"}]}
+
+    monkeypatch.setattr(reach, "offered", offered)
+
+    def create(repo: str):
+        body = {"statement": "Add exports.", "repos": [repo], "label": _label(), "start": False}
+        return console.post("/v1/goals", json=body, headers=_as(ana))
+
+    refused = create(REPO)
+    assert refused.status_code == 409 and "connect your GitHub account first" in refused.json()["detail"]
+
+    connected.add(ana)
+    assert create(REPO).status_code == 422, "in the registry, and not one her account can push to"
+    assert create("ana/read-only").status_code == 422
+    made = create("ana/her-own")
+    assert made.status_code == 201 and made.json()["repos"] == ["ana/her-own"] and made.json()["acts_as"] == ana
+
+    # An operator's key works from the registry, as before.
+    body = {"statement": "Add exports.", "repos": [REPO], "label": _label(), "start": False}
+    assert console.post("/v1/goals", json=body, headers=OPERATOR).status_code == 201

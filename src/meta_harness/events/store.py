@@ -15,6 +15,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from meta_harness import owners
 from meta_harness.events import types
 
 NOTIFY_CHANNEL = "mh_event_committed"
@@ -137,6 +138,10 @@ def append(conn: psycopg.Connection, events: list[NewEvent]) -> list[int]:
 def _where(filters: dict[str, str]) -> tuple[str, list[Any]]:
     """A filter value with commas matches any of its parts, so one tail can follow many tasks."""
     clauses, params = [], []
+    # A console user reads the events of their own goals only (owners.py).
+    if mine := owners.event_clause():
+        clauses.append(mine[0])
+        params += mine[1]
     for column, value in filters.items():
         if column == "goal_id":
             # An event is a goal's when its tags or its payload name the goal, or it is about one of the goal's
