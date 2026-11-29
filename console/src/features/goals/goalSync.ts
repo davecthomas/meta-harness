@@ -48,7 +48,7 @@ export function useWorkChanged(reload: () => void): void {
 // line of output) is not among them: it is followed on the task's page, by the task's own stream.
 export const WORK_EVENTS = [
   "goal_created", "goal_changed", "goal_met", "goal_budget_reached", "goal_acts_as_changed", "goal_update_written",
-  "plan_requested", "plan_saved", "plan_updated", "plan_approved", "plan_fix_accepted", "plan_fix_dismissed",
+  "plan_requested", "plan_saved", "plan_updated", "plan_approved", "plan_approval_started", "plan_approval_stopped", "plan_fix_accepted", "plan_fix_dismissed",
   "plan_review_started", "plan_review_finished", "plan_findings_settled",
   "issue_added", "issue_joined", "issue_dropped", "issue_released", "issue_closed", "issue_split", "issue_sized",
   "task_created", "task_status_changed", "task_held", "task_unblocked", "task_cancel_requested",

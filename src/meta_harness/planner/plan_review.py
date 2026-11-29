@@ -326,7 +326,10 @@ def marked(goal_id: str, plan: dict | None, goal: dict | None = None) -> dict | 
     latest = found[-1] if found else None
     running = bool(latest and latest["state"] == "running" and latest["version"] == plan.get("version"))
     about_to = bool(goal) and not running and due(goal, plan)
-    return {**plan, "reviewing": running or about_to, "review_due": about_to}
+    # And while an approval is creating its tasks: Approve is not asked for a second time.
+    with db.connect(autocommit=True) as conn:
+        approving = plans.approval(conn, goal_id)["approving"]
+    return {**plan, "reviewing": running or about_to, "review_due": about_to, "approving": approving}
 
 
 def current(goal_id: str) -> dict | None:

@@ -2450,5 +2450,33 @@
       "shipped"
     ],
     "type": "object"
+  },
+  "plan_approval_started v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id"
+    ],
+    "additionalProperties": true
+  },
+  "plan_approval_stopped v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id",
+      "reason"
+    ],
+    "additionalProperties": true
   }
 }

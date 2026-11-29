@@ -200,7 +200,9 @@ def register(
                 actions.plan_decision(
                     goal,
                     # Marked when its review is about to start, so the decision asks nothing in that moment.
-                    {**plan, "review_due": plan_review.due(goal, plan)} if plan else plan,
+                    {**plan, "review_due": plan_review.due(goal, plan), "approving": approval["approving"]}
+                    if plan
+                    else plan,
                     glance,
                     suggestion,
                     _planning_usd(),
@@ -499,6 +501,9 @@ def register(
                 ),
             )
         renewing = asyncio.create_task(alive())
+        # Recorded, so every page showing the goal reads it again now: an approval runs for minutes, and a
+        # page told nothing kept offering Approve all that time.
+        events.emit("plan_approval_started", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         try:
 
             def approvable() -> bool:
@@ -529,6 +534,12 @@ def register(
             await activate(goal_id, who)
         except planning.PlanError as err:
             await asyncio.to_thread(end, str(err))
+            events.emit(
+                "plan_approval_stopped",
+                {"goal_id": goal_id, "reason": str(err)[:500]},
+                actor=who,
+                tags={"goal_id": goal_id},
+            )
             code = 502 if str(err).startswith(planning.REFUSED) else 409
             raise HTTPException(status_code=code, detail=str(err)) from err
         except BaseException as err:

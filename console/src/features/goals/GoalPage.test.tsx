@@ -138,38 +138,26 @@ function renderGoal(status: string, after: Record<string, string> = {}) {
   return posted;
 }
 
-test.each(["active", "paused", "stalled"])("a %s goal can be completed or canceled, not reopened", async (status) => {
+// A goal completes by itself, once its issues are closed and none of its tasks has work left. Nobody marks it
+// complete by hand: stopping its work is Cancel goal, and holding it is Pause.
+test.each(["active", "paused", "stalled", "budget_exhausted"])("a %s goal can be canceled, never completed by hand or reopened", async (status) => {
   renderGoal(status);
-  expect(await screen.findByRole("button", { name: "Complete goal" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Cancel goal" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Cancel goal" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Complete goal" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Reopen goal" })).toBeNull();
 });
 
-test.each(["met", "canceled"])("a %s goal can be reopened, not completed or canceled", async (status) => {
+test.each(["met", "canceled"])("a %s goal can be reopened, not canceled", async (status) => {
   renderGoal(status);
   expect(await screen.findByRole("button", { name: "Reopen goal" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Complete goal" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Cancel goal" })).toBeNull();
 });
 
-test("a budget-exhausted goal offers no Complete goal", async () => {
-  renderGoal("budget_exhausted");
-  expect(await screen.findByRole("button", { name: "Cancel goal" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Complete goal" })).toBeNull();
-});
-
-test("Complete goal sets the goal met, and Reopen goal makes it active again", async () => {
-  const posted = renderGoal("active", { complete: "met", reopen: "active" });
-
-  // Completing asks first, saying what happens to the goal's tasks.
-  fireEvent.click(await screen.findByRole("button", { name: "Complete goal" }));
-  expect(await screen.findByText(/Running tasks continue to their pull requests/)).toBeTruthy();
-  expect(posted).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: "Mark it met" }));
+test("Reopen goal makes a met goal active again", async () => {
+  const posted = renderGoal("met", { reopen: "active" });
   fireEvent.click(await screen.findByRole("button", { name: "Reopen goal" }));
-
-  await waitFor(() => expect(screen.getByRole("button", { name: "Complete goal" })).toBeTruthy());
-  expect(posted).toEqual(["complete", "reopen"]);
+  await waitFor(() => expect(posted).toEqual(["reopen"]));
 });
 
 test("a row with a task opens the task, and its links open GitHub instead", async () => {

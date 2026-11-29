@@ -205,6 +205,8 @@ def test_approving_creates_the_issues_in_order_with_the_goals_label_and_starts_t
     assert after["status"] == "active" and after["started_at"] and after["plan_approved_at"]
     assert {i["ref"] for i in after["issues"]} == {store_issue.ref, api_issue.ref, ui_issue.ref}
     assert "plan_approved" in events.types()
+    # The approval's start is on the record before its end, so a page showing the goal reads it again at once.
+    assert events.types().index("plan_approval_started") < events.types().index("plan_approved")
     # The plan is settled: it is read, not changed.
     assert client.put(f"/v1/goals/{goal['id']}/plan", json={"drafts": []}, headers=OPERATOR).status_code == 409
 
