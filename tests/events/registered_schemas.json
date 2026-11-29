@@ -2490,5 +2490,17 @@
       "reason"
     ],
     "additionalProperties": true
+  },
+  "user_settings_changed v1": {
+    "type": "object",
+    "properties": {
+      "changes": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "changes"
+    ],
+    "additionalProperties": true
   }
 }

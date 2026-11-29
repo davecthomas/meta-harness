@@ -6,9 +6,11 @@ A goal with a budget (`max_usd`) says what the budget does once its runs have sp
   of it (10 by default). Between the budget and that line the goal runs on, over budget.
 - `warn`: no longer taken. A goal saved with it before every budget became a hard cap is read as `block`.
 
-Every goal's budget is a hard cap at or below the deployment's ceiling, the task policy's `max_goal_usd`
-($100 unless it says otherwise). A goal with no budget of its own is read as having the ceiling, one above it
-as having the ceiling, and its blocking line never passes the ceiling: its overage shrinks to fit (`capped`).
+A goal's budget is a hard cap at or below the deployment's ceiling, the task policy's `max_goal_usd` ($100
+unless it says otherwise): one above it is read as having the ceiling, and its blocking line never passes the
+ceiling: its overage shrinks to fit (`capped`). A goal with no budget of its own has none: nothing stops it for
+what it has spent in all, and each of its tasks still stops at its own spend limit (the owner, 2026-11-29: an
+empty budget means do not block on budget).
 
 Above every goal is the deployment's budget policy (the task policy's `budget_policy`). Under `track`, no
 goal's budget stops anything, whatever its own mode: each behaves as `warn`, and spend is still recorded and
@@ -53,12 +55,16 @@ def state(max_usd: Any, mode: str, overage_percent: int, spent: Any, status: str
 
 
 def capped(goal: dict, ceiling: Decimal) -> dict:
-    """The goal as its budget binds it: never without a budget, never only warning, and never able to spend past
-    the ceiling. A goal saved before budgets became hard caps is read this way, so no stored row needs to
-    change. budget_ceiling says the ceiling, for a page to show."""
+    """The goal as its budget binds it: never only warning, and never able to spend past the ceiling. A goal with
+    no budget keeps none. A goal saved before budgets became hard caps is read this way, so no stored row needs
+    to change. budget_ceiling says the ceiling, for a page to show."""
     ceiling = Decimal(str(ceiling)).quantize(CENT)
-    max_usd = Decimal(str(goal["max_usd"])) if goal.get("max_usd") is not None else ceiling
-    max_usd = min(max_usd, ceiling)
+    goal["budget_ceiling"] = str(ceiling)
+    if goal.get("budget_mode") != "block":
+        goal["budget_mode"] = "block"
+    if goal.get("max_usd") is None:
+        return goal
+    max_usd = min(Decimal(str(goal["max_usd"])), ceiling)
     goal["max_usd"] = str(max_usd)
     if goal.get("budget_mode") != "block":
         goal["budget_mode"] = "block"

@@ -34,4 +34,4 @@ def test_a_goal_s_provenance_can_be_turned_on_off_and_back_to_the_configuration(
         assert api.get(url, headers=OPERATOR).json()["provenance"] is value
 
     changes = [p["changes"] for t, p in events.events if t == "goal_changed" and "provenance" in p.get("changes", {})]
-    assert [c["provenance"]["to"] for c in changes] == ["True", "False", "None"]
+    assert [c["provenance"]["to"] for c in changes] == ["True", "False", None]

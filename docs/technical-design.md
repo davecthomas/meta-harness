@@ -616,7 +616,7 @@ The scheduler reads `max_parallel` each admission pass. The run service reads
 out or `true` it is on. `credential_redaction` is a switch too. Only `true`
 turns on the replacing of tokens, keys and passwords in what is posted
 (Credential redaction), and left out or `false` it is off. `max_task_usd` is
-the most one task may spend whatever else is set (Budgets). `max_goal_usd`, $100.00 unless set, is the most one goal may spend: every goal's budget stops at or below it. Those fields are
+the most one task may spend whatever else is set (Budgets). `max_goal_usd`, $100.00 unless set, is the most one goal may spend: a goal's budget stops at or below it. A goal with no budget has none: nothing stops it for what it spends in all, and each of its tasks still stops at its own spend limit (the owner, 2026-11-29). Each change to a user's own settings is a `user_settings_changed` event, by setting, with its old and new value, and every save in the console starts from the settings as they are now, so a page left open does not put back a choice made elsewhere. Those fields are
 built today. The policy's other fields are planned.
 
 ```json

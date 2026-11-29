@@ -20,12 +20,14 @@ const SAVED = {
 
 test("each field saves when it is committed and says Saved, with no Save settings button", async () => {
   const put: any[] = [];
+  let stored: any = SAVED;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url === "/v1/me/settings" && init?.method === "PUT") {
       put.push(JSON.parse(String(init.body)));
+      stored = put.at(-1);
       return respond(put.at(-1));
     }
-    if (url === "/v1/me/settings") return respond(SAVED);
+    if (url === "/v1/me/settings") return respond(stored);
     if (url === "/v1/repos") return respond({ repos: [{ name: "o/a" }, { name: "o/b" }] });
     return respond({});
   });
@@ -66,15 +68,17 @@ test("each field saves when it is committed and says Saved, with no Save setting
 test("two fields committed before the first save returns both persist", async () => {
   const put: any[] = [];
   const held: (() => void)[] = [];
+  let stored: any = SAVED;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url === "/v1/me/settings" && init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       put.push(body);
+      stored = body;
       return new Promise<Response>((resolve) =>
         held.push(() => resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }))),
       );
     }
-    if (url === "/v1/me/settings") return respond(SAVED);
+    if (url === "/v1/me/settings") return respond(stored);
     if (url === "/v1/repos") return respond({ repos: [] });
     return respond({});
   });
@@ -104,12 +108,14 @@ test("two fields committed before the first save returns both persist", async ()
 
 test("a user sets their own planner tone and a task's spend limit, and the sysadmin's default shows where they have none", async () => {
   const put: any[] = [];
+  let stored: any = { ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null } } };
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url === "/v1/me/settings" && init?.method === "PUT") {
       put.push(JSON.parse(String(init.body)));
+      stored = put.at(-1);
       return respond(put.at(-1));
     }
-    if (url === "/v1/me/settings") return respond({ ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null } } });
+    if (url === "/v1/me/settings") return respond(stored);
     if (url === "/v1/repos") return respond({ repos: [] });
     if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00", max_unasked_usd: "12.00" }, max_task_usd: "100.00", tiers: [{ name: "standard", models: ["harness:pi-lean/claude:sonnet"] }], models: ["harness:pi-lean/claude:sonnet", "harness:pi-careful/claude:opus"] });
     return respond({});
@@ -149,4 +155,37 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
   fireEvent.click(screen.getByRole("checkbox", { name: "opus on pi-careful" }));
   await waitFor(() => expect(put).toHaveLength(4));
   expect(put[3].overrides.models).toEqual({ standard: [] });
+});
+
+test("a Settings page left open does not put back a choice made elsewhere since it loaded", async () => {
+  // On 2026-11-29 a user's YOLO went back to Standard: a page saved its old copy of every setting.
+  const put: any[] = [];
+  let stored: any = { ...SAVED, planner: { ...SAVED.planner, autonomy: "standard", auto_merge: false } };
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me/settings" && init?.method === "PUT") {
+      put.push(JSON.parse(String(init.body)));
+      stored = put.at(-1);
+      return respond(stored);
+    }
+    if (url === "/v1/me/settings") return respond(stored);
+    if (url === "/v1/repos") return respond({ repos: [] });
+    return respond({});
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <Notifications />
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const notify = await screen.findByRole("switch", { name: "Browser notifications when something needs me" });
+  // Chosen on New goal, in another tab, after this page loaded.
+  stored = { ...stored, planner: { ...stored.planner, autonomy: "yolo", auto_merge: true } };
+
+  fireEvent.click(notify);
+
+  await waitFor(() => expect(put).toHaveLength(1));
+  expect(put[0].planner.autonomy).toBe("yolo");
+  expect(put[0].notifications).toBe(!SAVED.notifications);
 });

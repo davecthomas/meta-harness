@@ -544,6 +544,8 @@ REGISTRY: list[EventType] = [
         ),
     ),
     EventType("goal_changed", 1, _object({"goal_id": {"type": "string"}, "changes": {"type": "object"}}, ["goal_id"])),
+    # A user's own settings changed: each setting by its dotted path, with its old and new value.
+    EventType("user_settings_changed", 1, _object({"changes": {"type": "object"}}, ["changes"])),
     # The first time a goal's spend reaches its budget: block_at is null for a goal that only warns
     EventType(
         "goal_budget_reached",
