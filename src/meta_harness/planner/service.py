@@ -667,6 +667,7 @@ def create_app(
         app.state.pool = db.pool(database_url)
         if config_store.from_database():
             await asyncio.to_thread(add_shipped_configuration, app.state.pool, events)
+        await asyncio.to_thread(end_orphaned_approvals)
         loop = asyncio.create_task(sweep_forever()) if interval > 0 else None
         titling = asyncio.create_task(title_untitled()) if interval > 0 else None
         # The cost sources, harvested beside the sweeps: off wherever the sweeps are (tests).
@@ -685,6 +686,30 @@ def create_app(
             if supervising:
                 supervising.cancel()
             app.state.pool.close()
+
+    def end_orphaned_approvals() -> None:
+        """An approval a stopped planner was running holds its plan until it ages out: it is let go here, and
+        the goal's page reads it again."""
+        try:
+            with app.state.pool.connection() as conn:
+                ended = plans.end_orphaned_approvals(conn)
+        except Exception as err:  # noqa: BLE001 - the claims still age out; the planner starts all the same
+            log.error(
+                "could not let go of approvals left by a stopped planner: %s. They free in %s minutes",
+                err,
+                plans.APPROVAL_CLAIM_MINUTES,
+            )
+            return
+        for goal_id in ended:
+            log.warning(
+                "goal %s: an approval left by a stopped planner was let go; approving again finishes it", goal_id
+            )
+            events.emit(
+                "plan_approval_stopped",
+                {"goal_id": goal_id, "reason": "the planner restarted"},
+                actor="planner",
+                tags={"goal_id": goal_id},
+            )
 
     app = FastAPI(title="meta-harness planner", lifespan=lifespan)
 

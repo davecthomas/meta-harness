@@ -495,3 +495,37 @@ def test_a_goal_with_reviews_off_is_ready_as_soon_as_its_plan_is_saved(world):  
 
     assert _goal(client, goal)["adversarial_review"] is False
     assert shown["decision"]["state"] == "ready"
+
+
+def test_an_approval_left_by_a_stopped_planner_is_let_go_when_the_planner_starts(world):  # noqa: F811
+    """A deploy restarted the planner while it approved a plan (2026-11-29). Its claim held the plan for 15
+    minutes: every Approve, the owner's and YOLO's, was refused as an approval already running."""
+    from fastapi.testclient import TestClient
+
+    client, events, _, tasks = world
+    goal = _feature(client, autonomy="ask")
+    _planned(client, events, tasks, goal, [draft("store")])
+    with db.connect(autocommit=True) as conn:
+        assert plans.claim_approval(conn, goal["id"]), "the stopped planner's approval"
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 409
+
+    # The planner starts again: a new process, with the same records.
+    from meta_harness.planner.service import create_app
+
+    from .test_planning import WritingTracker
+    from .test_planner import FakeTasks, _no_title
+
+    restarted = create_app(
+        events, WritingTracker(), FakeTasks(), operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    with TestClient(restarted):
+        pass
+
+    with db.connect(autocommit=True) as conn:
+        left = plans.approval(conn, goal["id"])
+    assert left["approving"] is False and "restarted while approving" in left["approve_error"]
+    assert ("plan_approval_stopped", {"goal_id": goal["id"], "reason": "the planner restarted"}) in [
+        (t, p) for t, p in events.events
+    ]
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200

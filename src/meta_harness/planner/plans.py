@@ -563,6 +563,23 @@ def claim_approval(conn: psycopg.Connection, goal_id: str) -> bool:
 APPROVAL_REFRESH_SECONDS = 60.0
 
 
+def end_orphaned_approvals(conn: psycopg.Connection) -> list[str]:
+    """Lets go of every approval claim a planner left when it stopped: one planner runs, so a claim found as it
+    starts is held by nothing. Without this a plan could not be approved, by its owner or by YOLO, until the
+    claim aged out (APPROVAL_CLAIM_MINUTES). What the stopped approval created is on the plan, so approving
+    again carries on from it. Returns the goals whose claim was let go."""
+    with conn.transaction():
+        rows = conn.execute(
+            "UPDATE planner.goal SET approving_at = NULL, approve_error = %s WHERE approving_at IS NOT NULL "
+            "RETURNING id",
+            (
+                "the planner restarted while approving this plan. Approve it again to finish: the tasks already "
+                "created are kept",
+            ),
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
 def keep_approval(conn: psycopg.Connection, goal_id: str) -> None:
     """Renew a running approval's claim, so a second approval cannot join it however long it runs."""
     with conn.transaction():
