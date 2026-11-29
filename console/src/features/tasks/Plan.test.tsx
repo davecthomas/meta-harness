@@ -46,21 +46,21 @@ test("while its run is under way the plan says it is live, and the step in progr
 test("with no run under way the plan is as the last run left it, and its step in progress is where it stopped", () => {
   const events = [plan(3, [{ step: "Read", status: "done" }, { step: "Fix", status: "in_progress" }])];
   show(events, false);
-  expect(screen.getByTestId("plan-standing").textContent).toBe("This is the plan as the last run left it. No run is in progress.");
+  expect(screen.getByTestId("plan-standing").textContent).toBe("This is the checklist as the last run left it. No run is in progress.");
   expect(screen.getByText("Fix").textContent).toContain("stopped here");
 });
 
 test("a new run that has recorded no plan shows the earlier run's as an earlier run's", () => {
   const started: MhEvent = { ...plan(9, []), event_type: "turn_started", run_id: "r2", payload: {} };
   const events = [plan(3, [{ step: "Fix", status: "in_progress" }], "r1"), started];
-  expect(planStanding(events, true)).toBe("This plan is from an earlier run. The current run has not recorded a plan yet.");
+  expect(planStanding(events, true)).toBe("This checklist is from an earlier run. The current run has not recorded one yet.");
   show(events, true);
   expect(screen.getByText("Fix").textContent).toContain("stopped here");
 });
 
 test("a running task with no plan says one may come, and an ended one says nothing", () => {
   const { unmount } = show([], true);
-  expect(screen.getByTestId("no-plan").textContent).toContain("No plan yet");
+  expect(screen.getByTestId("no-plan").textContent).toContain("No checklist yet");
   unmount();
   const { container } = show([], false);
   expect(container.querySelector("[data-testid]")).toBeNull();

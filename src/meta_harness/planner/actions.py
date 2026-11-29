@@ -165,7 +165,7 @@ def plan_decision(
     drafting = bool(goal.get("plan_task_id"))
     if plan is None:
         if drafting:
-            return {"state": "drafting", "says": "The planner is writing the plan.", "buttons": []}
+            return {"state": "drafting", "says": "The planner task is writing the plan.", "buttons": []}
         return {"state": "none", "says": "This goal has no plan.", "buttons": []}
     tasks = len(plan.get("drafts") or [])
     if goal["status"] != "planning":

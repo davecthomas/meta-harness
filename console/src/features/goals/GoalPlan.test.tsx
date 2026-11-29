@@ -53,8 +53,8 @@ function show(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: str
 
 test("while the planning task drafts, the page says so and links to its run", async () => {
   show({ ...planned(), plan: null, planning_task_id: "t-plan" });
-  expect(await screen.findByText("The planner is working on the plan")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Watch its run" }).getAttribute("href")).toBe("/tasks/t-plan");
+  expect(await screen.findByText("The planner task is writing the plan")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open the planner task" }).getAttribute("href")).toBe("/tasks/t-plan");
   expect(screen.queryByRole("button", { name: "Approve the plan" })).toBeNull();
 });
 
@@ -134,7 +134,7 @@ test("Approve says what it will create, creates the issues and tells the page", 
 
 test("asked to approve while the planner is still planning, the page says so and offers nothing to press", async () => {
   const { asked } = show({ ...planned(), plan: null, planning_task_id: "t-plan" });
-  await screen.findByText("The planner is working on the plan");
+  await screen.findByText("The planner task is writing the plan");
 
   window.dispatchEvent(new CustomEvent("mh:approve-plan"));
 
@@ -219,7 +219,7 @@ test("Replan takes a note and starts a new planning task", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: "Plan again" }));
   await waitFor(() => expect(asked.some((a) => a.url.endsWith("/replan"))).toBe(true));
   expect(asked.find((a) => a.url.endsWith("/replan"))!.body).toEqual({ note: "Smaller issues." });
-  expect(await screen.findByText("The planner is writing version 2 of the plan")).toBeTruthy();
+  expect(await screen.findByText("The planner task is writing version 2 of the plan")).toBeTruthy();
 });
 
 // --- A plan over the issues a goal already has ---------------------------------------------------------
@@ -445,7 +445,7 @@ test("while the planner writes a new version, the section says which, and keeps 
   show(planned({}, { planning_task_id: "t-plan-2", planning_asked_at: "2026-11-10T10:05:00Z" } as Partial<Plan>));
 
   const drafting = await screen.findByTestId("plan-drafting");
-  expect(within(drafting).getByText("The planner is writing version 2 of the plan")).toBeTruthy();
+  expect(within(drafting).getByText("The planner task is writing version 2 of the plan")).toBeTruthy();
   expect(drafting.textContent).toContain("Version 1 stays below until the new one is ready. The new one appears here without a reload.");
   expect(drafting.textContent).toMatch(/Planning for /);
   expect(screen.getAllByText("Build store").length).toBeGreaterThan(0);
