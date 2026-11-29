@@ -79,7 +79,7 @@ def current(conn: psycopg.Connection) -> dict[str, Any]:
     }
 
 
-def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
+def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
     """Adds the routes. Each is an admin's: the edge holds /v1/admin to admins, and so does each route."""
 
     @app.get("/v1/admin/invite-email", dependencies=[Depends(auth.admin_only)])
