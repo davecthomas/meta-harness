@@ -75,6 +75,8 @@ class Directory:
         self.lock = threading.Lock()
         # Sign-ins the planner could not be told of yet; told again after the next read that reaches it.
         self.unrecorded: set[str] = set()
+        # First names Google gave at sign-in, sent again with a sign-in told late.
+        self.first_names: dict[str, str] = {}
 
     def _read(self) -> None:
         if self.http is None:
@@ -131,17 +133,21 @@ class Directory:
             return who in self.first
         return self.allowed(who) and self.users[who]["role"] == "admin"
 
-    def signed_in(self, who: str) -> None:
+    def signed_in(self, who: str, first_name: str | None = None) -> None:
         """Tells the planner of a sign-in, so an invited user becomes active and the sign-in shows on the Users
         page. A planner that cannot be reached is told after the next read that reaches it, since a session
         lasts for days and its user may not sign in again until it ends."""
         if self.http is None:
             return
+        if first_name:
+            self.first_names[who] = first_name
         self._record(who)
 
     def _record(self, who: str) -> None:
         try:
-            self.http.post(f"/v1/admin/users/{who}/signed-in").raise_for_status()
+            self.http.post(
+                f"/v1/admin/users/{who}/signed-in", json={"first_name": self.first_names.get(who)}
+            ).raise_for_status()
         except Exception as err:  # noqa: BLE001
             log.warning("could not record %s's sign-in: %s", who, err)
             self.unrecorded.add(who)

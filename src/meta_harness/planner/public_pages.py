@@ -29,34 +29,34 @@ from meta_harness import auth
 
 PRIVACY = """# Privacy policy
 
-Muxxy is invite-only: you can sign in only after an administrator invites you.
+Muxxy is invite-only.
 
 ## What Muxxy keeps
 
-- **Your Google account's email address**, which Google sends when you sign in, and when you last signed in.
-- **What you write in Muxxy**: goals, plans, answers and settings. Muxxy also keeps the work it does for them, such as tasks, pull requests and their costs.
-- **Model provider keys you add.** Muxxy puts each key in a secret store. Its database keeps only the last four characters, so you can tell your keys apart.
-- **Your GitHub sign-in**, if you connect GitHub. Muxxy encrypts the token before storing it, and decrypts it only to make a call for you.
-- **A session cookie** that keeps you signed in. Muxxy uses no advertising or analytics cookies.
+- **Your email address and first name**, from your Google account, and when you last signed in.
+- **Your goals, plans, answers and settings**, and the tasks, pull requests and costs of the work.
+- **Your model provider keys**, in a secret store. The database holds only each key's last four characters.
+- **Your GitHub token**, encrypted, if you connect GitHub.
+- **A session cookie.** Muxxy has no advertising or analytics cookies.
 
 ## Where it goes
 
-Muxxy sends your data to other services only to do the work you ask for.
+Muxxy shares your data only to do your work.
 
-- **AI model providers** receive the text of your goals, issues and code, so their models can plan, write and review the work.
-- **GitHub** receives the code changes, pull requests and comments for the repositories you choose.
-- **Your issue tracker** receives issues and comments, if an administrator has connected one.
-- **The cloud provider** that hosts this Muxxy stores its data.
+- **AI model providers** get your goals, issues and code.
+- **GitHub** gets code changes, pull requests and comments, in the repositories you choose.
+- **Your issue tracker** gets issues and comments, if Muxxy uses one.
+- **The cloud provider** stores Muxxy's data.
 
 Muxxy does not sell your data or use it for advertising.
 
 ## Who can see it
 
-Muxxy keeps each user's goals and work apart from other users'. Administrators manage the users and see the service's settings, costs and logs.
+Each user's goals and work are separate. Administrators see users, settings, costs and logs.
 
 ## Removing your data
 
-You can remove your model keys and disconnect GitHub in Settings at any time. To remove your account or the rest of your data, ask the administrator who invited you.
+Remove your keys or disconnect GitHub in Settings. For anything else, ask your administrator.
 """
 
 TERMS = """# Terms of service
@@ -65,26 +65,26 @@ By signing in to Muxxy, you agree to these terms.
 
 ## Access
 
-Muxxy is invite-only. An administrator invites you, and can change your role or remove your access at any time.
+Muxxy is invite-only. An administrator can change your role or remove your access.
 
-## Your work and your accounts
+## Using Muxxy
 
-- You are responsible for the goals you give Muxxy and for the repositories and trackers you connect. Muxxy works in them as you, with the access your GitHub account has.
-- Review what Muxxy changes. AI models write its code and pull requests, and they can be wrong.
-- A model provider bills you for the calls made with your own keys. Muxxy stops a goal at its spending limit, and you set that limit.
-- The code Muxxy writes in your repositories is yours, under your repositories' own terms.
+- You are responsible for your goals and for the repositories and trackers you connect. Muxxy works in your repositories as you.
+- Review Muxxy's changes. AI models write them and make mistakes.
+- Model providers bill you for calls made with your keys. A goal's budget can stop the goal or only warn you.
+- Code Muxxy writes in your repositories is yours.
 
 ## Acceptable use
 
-Don't use Muxxy to break the law, to harm others, or to get around the limits of a service it connects to. Follow the terms of GitHub, your issue tracker and the model providers you use through it.
+Don't use Muxxy to break the law, harm others, or get around another service's limits. Follow the terms of GitHub, your issue tracker and your model providers.
 
 ## The software
 
-Muxxy's source code is open, under the [Apache License 2.0](https://github.com/davecthomas/meta-harness/blob/main/LICENSE). The service comes as it is, without warranty, and may change or stop.
+Muxxy is open source, under the [Apache License 2.0](https://github.com/davecthomas/meta-harness/blob/main/LICENSE). The service has no warranty and may change or stop.
 
 ## Privacy
 
-The [privacy policy](/privacy) says what Muxxy keeps and where it goes.
+See the [privacy policy](/privacy).
 """
 
 # Each page: its title, the address the edge serves it at, and the text Muxxy ships with.
@@ -93,6 +93,8 @@ PAGES: dict[str, dict[str, str]] = {
     "terms": {"title": "Terms of service", "path": "/terms", "body": TERMS},
 }
 MAX_CHARS = 20000
+# The product's tagline, shown under its name on each page, as the console's footer and the invite email show it.
+TAGLINE = "The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale"
 
 BOLD = re.compile(r"\*\*(.+?)\*\*")
 LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
@@ -110,6 +112,7 @@ STYLE = (
     "header{display:flex;align-items:center;gap:12px}"
     "header img{width:44px;height:44px;border-radius:10px}"
     "header b{font-size:26px;color:var(--accent)}"
+    ".tagline{margin:2px 0 0;color:var(--soft);font-size:13px;font-weight:600}"
     "h1{font-size:28px;margin:28px 0 4px}h2{font-size:19px;margin:28px 0 6px}h3{font-size:16px;margin:20px 0 4px}"
     "a{color:var(--accent)}.soft{color:var(--soft);font-size:14px}"
 )
@@ -183,6 +186,7 @@ def document(name: str, body: str, saved_at: str | None = None) -> str:
         '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
         f"<style>{STYLE}</style></head><body><main>"
         '<header><img src="/icon-192.png" alt=""><b>Muxxy</b></header>'
+        f'<p class="tagline">{html.escape(TAGLINE)}</p>'
         f"{render(body)}{dated}"
         f'<p class="soft"><a href="{other["path"]}">{html.escape(other["title"])}</a> · '
         '<a href="/">Sign in to Muxxy</a></p>'

@@ -15,6 +15,8 @@ export interface ConsoleUser {
   role: "admin" | "user";
   status: "invited" | "active" | "deprovisioned";
   invited_by: string;
+  // The first name Google gave at the user's last sign-in; none until they sign in after it was first kept.
+  first_name?: string | null;
   invited_at: string;
   last_sign_in_at: string | null;
 }

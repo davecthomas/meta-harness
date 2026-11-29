@@ -34,7 +34,7 @@ test("the footer holds the lockup at a size its name reads, the tagline, the ver
   // The footer's logo was a 20-pixel symbol nobody could make out.
   expect(FOOTER_LOGO_HEIGHT).toBeGreaterThanOrEqual(53);
   expect(image.style.getPropertyValue("--image-height") || image.style.height).toContain(`${FOOTER_LOGO_HEIGHT / 16}rem`);
-  expect(within(footer).getByText("The Open Meta-Harness for Coding at Scale")).toBeTruthy();
+  expect(within(footer).getByText("The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale")).toBeTruthy();
   expect(within(footer).getByRole("link", { name: "GitHub" }).getAttribute("href")).toBe("https://github.com/davecthomas/meta-harness");
   expect((await within(footer).findByTestId("version")).textContent).toBe("v0.21.1 · 4a286e3");
   expect(within(footer).getByRole("link", { name: "4a286e3" }).getAttribute("href")).toBe(

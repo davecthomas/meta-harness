@@ -74,7 +74,7 @@ export function UsersPage() {
       </Tabs>
       {tab === "email" && <InviteEmailEditor />}
       {tab === "users" && <ErrorAlert error={error} />}
-      {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} onClose={() => setInviting(null)} />}
+      {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} byName={(users ?? []).find((u) => u.email === inviting.invited_by)?.first_name} onClose={() => setInviting(null)} />}
       {tab === "users" && (
       <>
       <Paper p="md" mb="lg" withBorder maw={720}>

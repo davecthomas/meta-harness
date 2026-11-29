@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { retries } from "../../client";
 import { theme } from "../../theme";
-import { InviteDialog, InviteEmailEditor, copyInvite, fill, inviteDraft, inviteHtml, inviteText, markdownToEmail, type Invite, type InviteWords } from "./InviteEmail";
+import { InviteDialog, InviteEmailEditor, aroundButton, copyInvite, fill, firstName, gmailDraft, inviteDraft, inviteHtml, inviteText, markdownToEmail, type Invite, type InviteWords } from "./InviteEmail";
 
 retries.baseMs = 0;
 afterEach(() => {
@@ -12,7 +12,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const INVITE: Invite = { inviter: "dave@example.com", email: "pat@example.com", link: "https://console.example" };
+const INVITE: Invite = { inviter: "dave@example.com", "inviter-firstname": "Dave", email: "pat@example.com", link: "https://console.example" };
 const WORDS: InviteWords = {
   subject: "{inviter} invited you to Muxxy",
   body: "## {inviter} invited you to Muxxy\n\nYou state a goal.\n\n**After you sign in, open Settings:**\n\n1. **Connect GitHub.** So your goals work in your repos.\n2. **Add a model key.** Your keys pay.\n\nQuestions? [Write to us](mailto:help@example.com).\n",
@@ -60,6 +60,32 @@ test("the email is the sysadmin's words between a fixed header and a fixed sign-
   expect(text).not.toMatch(/\*\*|##/);
 });
 
+test("the email signs off with the inviter's first name, under the Sign in button, with the tagline under the logo", () => {
+  const words: InviteWords = { subject: "Hi", body: "## Welcome\n\n{button}\n\nHappy building!\n-{inviter-firstname}\n" };
+  const html = inviteHtml(words, INVITE);
+  // The tagline is in the fixed header, straight under the logo and the name, before any of the text.
+  const tagline = html.indexOf("The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale");
+  expect(tagline).toBeGreaterThan(html.indexOf(">Muxxy</td>"));
+  expect(tagline).toBeLessThan(html.indexOf("Welcome"));
+  expect(html).toMatch(/padding:2px 32px 0 32px[^>]*>The Open Meta-Harness/);
+  // The sign-off comes after the button, and the line that placed the button is not shown.
+  expect(html.indexOf("Happy building!<br>-Dave")).toBeGreaterThan(html.indexOf("Sign in to Muxxy"));
+  expect(html).not.toContain("{button}");
+  expect(inviteText(words, INVITE)).toBe("Welcome\n\nSign in at https://console.example with your Google account, pat@example.com.\n\nHappy building!\n-Dave");
+  // With no line for the button, it follows all of the text, as it always did.
+  expect(aroundButton("One.\nTwo.")).toEqual(["One.\nTwo.", ""]);
+});
+
+test("a first name is the one Google gave, or the start of the address before the person has signed in", () => {
+  expect(firstName("dave.thomas@example.com", "David")).toBe("David");
+  expect(firstName("dave.thomas@example.com", null)).toBe("Dave");
+  expect(firstName("pat@example.com", "  ")).toBe("Pat");
+});
+
+test("a Gmail draft opens in the browser, addressed and titled", () => {
+  expect(gmailDraft("pat+x@example.com", "Hi there")).toBe("https://mail.google.com/mail/?view=cm&fs=1&to=pat%2Bx%40example.com&su=Hi%20there");
+});
+
 test("the draft is addressed and titled with the saved subject, and carries no body: the formatted email is pasted", () => {
   expect(inviteDraft("pat+x@example.com", "Hi there")).toBe("mailto:pat%2Bx%40example.com?subject=Hi%20there");
 });
@@ -88,8 +114,24 @@ test("the dialog shows the saved email, and a browser that refuses the clipboard
   render(<MantineProvider theme={theme}><InviteDialog email="pat@example.com" by="dave@example.com" onClose={() => undefined} /></MantineProvider>);
   const frame = await screen.findByTitle("The invite email");
   expect(frame.getAttribute("srcdoc")).toContain("dave@example.com invited you to Muxxy");
-  fireEvent.click(screen.getByRole("button", { name: "Copy the email and open a draft" }));
+  fireEvent.click(screen.getByRole("button", { name: "Copy and open my mail app" }));
   await waitFor(() => expect(screen.getByTestId("invite-error").textContent).toContain("Select the email below, copy it, and paste it into a new message to pat@example.com."));
+});
+
+test("Copy and open Gmail copies the email and opens a Gmail draft in a new tab", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(json(WORDS)));
+  const copied: string[] = [];
+  vi.stubGlobal("navigator", { clipboard: { writeText: (text: string) => { copied.push(text); return Promise.resolve(); } } });
+  const opened: unknown[][] = [];
+  vi.stubGlobal("open", (...args: unknown[]) => { opened.push(args); return null; });
+  render(<MantineProvider theme={theme}><InviteDialog email="pat@example.com" by="dave.thomas@example.com" byName="Dave" onClose={() => undefined} /></MantineProvider>);
+  await screen.findByTitle("The invite email");
+
+  fireEvent.click(screen.getByRole("button", { name: "Copy and open Gmail" }));
+
+  expect((await screen.findByTestId("invite-copied")).textContent).toBe("Copied. A draft to pat@example.com is opening in Gmail, in a new tab. Paste the email into it and send.");
+  expect(copied.length).toBe(1);
+  expect(opened).toEqual([["https://mail.google.com/mail/?view=cm&fs=1&to=pat%40example.com&su=dave.thomas%40example.com%20invited%20you%20to%20Muxxy", "_blank", "noopener"]]);
 });
 
 test("the sysadmin edits the text, sees the email change as they type, and saves it", async () => {

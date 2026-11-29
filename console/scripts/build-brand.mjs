@@ -16,7 +16,7 @@
 // never redrawn or recolored: the optimizer only rewrites numbers and merges same-color paths, and the
 // lockup only places and scales the two drawings.
 // It also writes the splash's own two files: src/brand/wordmark.svg, the name alone, and
-// src/brand/tagline.svg, the tagline cut from muxxy-full-lockup.svg, which draws it as paths.
+// src/brand/tagline.svg, the divider cut from muxxy-full-lockup.svg with the tagline's words as text under it.
 
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -31,7 +31,7 @@ const outDir = join(consoleDir, "src", "brand");
 const publicDir = join(consoleDir, "public");
 
 const TITLE = "Muxxy";
-const DESC = "Vector brand artwork for Muxxy, the Open Meta-Harness for Coding at Scale.";
+const DESC = "Vector brand artwork for Muxxy, the Open Meta-Harness for Converting Ideas to Deployed Code, at Scale.";
 const PRECISION = 2;
 // 40 KB and 120 KB read as 40,000 and 120,000 bytes, as the size note does.
 const SYMBOL_LIMIT = 40_000;
@@ -39,7 +39,13 @@ const LOCKUP_LIMIT = 120_000;
 const BRAND_FILLS = ["#670fdc", "#08e7f5", "#0a0a14", "#fb5b52", "#c402f5"];
 // The tagline's own cyan, in the stacked lockup it is cut from.
 const TAGLINE_FILLS = [...BRAND_FILLS, "#20d9ff"];
-const TAGLINE = "The Open Meta-Harness for Coding at Scale";
+const TAGLINE = "The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale";
+// The tagline's two lines on the splash, each with the length it is set to, in the artwork's units.
+const TAGLINE_LINES = [
+  ["The Open Meta-Harness for Converting", 1700],
+  ["Ideas to Deployed Code, at Scale", 1510],
+];
+if (TAGLINE_LINES.map(([words]) => words).join(" ") !== TAGLINE) throw new Error("the tagline's lines do not make the tagline");
 // The splash's name and tagline, each a file of its own so the splash can bring them in one after the other.
 const SPLASH_LIMIT = 60_000;
 // Space between the symbol and the wordmark, in the symbol's units.
@@ -178,6 +184,30 @@ function alone(inner, viewBox, title) {
     ` shape-rendering="geometricPrecision" viewBox="${box}"><title>${title}</title>${inner}</svg>\n`;
   const box = drawnBox(whole(viewBox));
   return whole(`${round(box.x - PAD)} ${round(box.y - PAD)} ${round(box.width + 2 * PAD)} ${round(box.height + 2 * PAD)}`);
+}
+
+/**
+ * The splash's tagline: the artwork's divider, and the words under it as text on two lines. The artwork draws
+ * an earlier tagline as outlines, which cannot be reworded, so the words are text in the page's own heavy
+ * face, in the artwork's color and outline. Each line is set to a fixed length, so it fills the divider's
+ * width whatever face the browser has. The canvas is written out: the renderer here has no fonts to measure.
+ */
+function taglineDrawing(fromDivider) {
+  const end = fromDivider.indexOf('<g id="tagline-outlined-paths"');
+  if (end < 0) throw new Error('the brand file has no group "tagline-outlined-paths": the artwork\'s layout changed');
+  const divider = fromDivider.slice(0, end);
+  const lines = TAGLINE_LINES.map(
+    ([words, length], i) =>
+      `<text x="887.5" y="${1412 + i * 92}" textLength="${length}" lengthAdjust="spacingAndGlyphs">${words.toUpperCase()}</text>`,
+  ).join("");
+  const text =
+    `<g id="tagline-text" fill="#20d9ff" stroke="#0a0a14" stroke-width="8" stroke-linejoin="round"` +
+    ` paint-order="stroke fill" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"` +
+    ` font-weight="800" font-size="70" text-anchor="middle">${lines}</g>`;
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${TAGLINE}"` +
+    ` shape-rendering="geometricPrecision" viewBox="-1 1284 1777 244"><title>${TAGLINE}</title>${divider}${text}</svg>\n`
+  );
 }
 
 /** A source file's viewBox, as written. */
@@ -352,10 +382,10 @@ async function main() {
   const symbol = await optimizeSource("muxxy-symbol.svg");
   const wordmark = await optimizeSource("muxxy-wordmark.svg");
   // The splash's two: the name it brings out of the octopus's arms, and the tagline that rolls out under it,
-  // cut from the stacked lockup, which draws the tagline as paths.
+  // its divider cut from the stacked lockup, its words set as text.
   const letters = await optimizeSource("muxxy-wordmark.svg", true);
   const stacked = await optimizeSource("muxxy-full-lockup.svg");
-  const tagline = alone(fromGroup(stacked, "tagline-divider"), viewBoxOf(stacked), TAGLINE);
+  const tagline = taglineDrawing(fromGroup(stacked, "tagline-divider"));
   const outputs = [
     ["muxxy-symbol.svg", tightSymbol(symbol), SYMBOL_LIMIT],
     ["muxxy-lockup.svg", lockup(symbol, wordmark), LOCKUP_LIMIT],

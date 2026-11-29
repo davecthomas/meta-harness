@@ -8,9 +8,10 @@ The text was written into the console, so a change to a sentence of it needed a 
 now writes the subject and the body, the body in Markdown. The console draws the email around them: the logo,
 the Muxxy name and the sign-in button are not part of the text and do not change here.
 
-Three names in braces are filled in for each invite: {inviter}, who sent it; {email}, the invited person's
-address; {link}, where they sign in. Any other name in braces is refused at save, so a typing slip does not
-reach a new user as "{invitor}".
+Names in braces are filled in for each invite: {inviter}, the address of who sent it; {inviter-firstname},
+their first name, as Google gave it when they signed in; {email}, the invited person's address; {link}, where
+they sign in. {button}, on a line of its own, is where the Sign in button goes: with none, it follows the text.
+Any other name in braces is refused at save, so a typing slip does not reach a new user as "{invitor}".
 """
 
 import re
@@ -24,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import auth
 
-PLACEHOLDERS = ("inviter", "email", "link")
+PLACEHOLDERS = ("inviter", "inviter-firstname", "email", "link", "button")
 NAMED = re.compile(r"\{([^{}\s]*)\}")
 SUBJECT = "You are invited to Muxxy"
 BODY = """## {inviter} invited you to Muxxy
@@ -36,6 +37,11 @@ You state a goal. Muxxy plans the work, writes the code, and reviews and fixes i
 1. **Connect GitHub.** Your goals then work in the repos you can push to, as you.
 2. **Add a model key.** Your keys pay for the model calls made for your work.
 3. **Press New goal.** Say what you want built or fixed.
+
+{button}
+
+Happy building!
+-{inviter-firstname}
 """
 
 

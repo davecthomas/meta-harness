@@ -33,6 +33,9 @@ def test_a_page_names_muxxy_shows_its_text_and_links_to_the_other_page_and_to_si
     assert "<title>Muxxy: Privacy policy</title>" in page and "<h1>Privacy policy</h1>" in page
     assert '<a href="/terms">Terms of service</a>' in page and '<a href="/">Sign in to Muxxy</a>' in page
     assert "Last updated 2026-11-29" in page
+    # The tagline sits straight under the name, before the page's own text.
+    said = '<p class="tagline">The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale</p>'
+    assert page.index("<b>Muxxy</b></header>" + said) < page.index("<h1>Privacy policy</h1>")
     assert "Last updated" not in public_pages.document("terms", public_pages.TERMS)
 
 

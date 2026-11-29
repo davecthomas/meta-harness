@@ -2957,12 +2957,16 @@ allowed domain (`planner.invite_domain`, `codeandtheory.com` to start with),
 which an admin changes on the Users page, and there is always at least one.
 
 The deployment sends no email. An admin presses Email invite on a user's row: the console shows the email,
-copies it with its formatting and opens a draft to that user in the admin's own mail program. The sysadmin
+copies it with its formatting and opens a draft to that user, in Gmail in the browser or in the admin's own
+mail program, as the admin chooses. The sysadmin
 writes the email's subject and text on the Users page's Invite email tab, the text in Markdown, with the
 finished email shown beside it as they type (`planner/invite_email.py`, `GET`, `PUT` and `DELETE
-/v1/admin/invite-email`). The logo, the Muxxy name and the sign-in button are drawn around the text and are
-not part of it. Muxxy fills in `{inviter}`, `{email}` and `{link}` for each invite, and refuses any other
-name in braces at save.
+/v1/admin/invite-email`). The logo, the Muxxy name and the tagline under them are drawn above the text and
+are not part of it. Muxxy fills in `{inviter}`, `{inviter-firstname}`, `{email}` and `{link}` for each
+invite, and refuses any other name in braces at save. `{button}` on a line of its own places the sign-in
+button, so a sign-off can follow it; with no such line the button follows the text. The inviter's first name
+is the one Google gave at their last sign-in (`planner.console_user.first_name`), and the start of their
+address until they have signed in once.
 
 A sysadmin can view the console as a regular user does, from their account menu (`POST /auth/view`). The
 edge replaces their session with one that says so, ending when the first would have. Until they switch back,
@@ -4828,7 +4832,8 @@ specified in `docs/specs/octofusion-splash.md`): the octopus's arms flail and
 settle into a slow sway that never stops, and bubbles rise behind it. It
 spawns the name: each letter comes out from under its body, small, and swims
 to its place writhing as the arms do (`spawn.ts`), keeping a faint wriggle once
-there. The tagline then rolls out from under the name. Its eyes follow the
+there. The tagline then rolls out from under the name, its words set as text
+on two lines under the artwork's divider. Its eyes follow the
 pointer, a slit pupil kept inside each (`eyes.ts`), and a click near it gets a
 swipe from the arm nearest the click, which whips toward it and curls back.
 All of it is drawn

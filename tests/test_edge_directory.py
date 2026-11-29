@@ -14,6 +14,8 @@ class Planner:
         self.users = users or []
         self.down = down
         self.calls: list[tuple[str, str]] = []
+        # What each sign-in report carried.
+        self.told: list[dict] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls.append((request.method, request.url.path))
@@ -26,6 +28,9 @@ class Planner:
                 self.users = [{**u, "status": "active"} for u in json.loads(request.content)["users"]]
             return httpx.Response(200, json={"added": len(self.users), "users": self.users})
         if request.url.path.endswith("/signed-in"):
+            import json as _json
+
+            self.told.append(_json.loads(request.content))
             return httpx.Response(200, json={})
         return httpx.Response(200, json={"users": self.users})
 
@@ -118,13 +123,15 @@ def test_a_sign_in_the_planner_could_not_be_told_of_is_told_once_it_can_be_reach
     directory = _directory(planner)
     assert directory.allowed("dave@example.com")
     planner.down = True
-    directory.signed_in("dave@example.com")
+    directory.signed_in("dave@example.com", "Dave")
     assert directory.allowed("dave@example.com")
 
     planner.down = False
     planner.calls.clear()
     assert directory.allowed("dave@example.com")
     assert ("POST", "/v1/admin/users/dave@example.com/signed-in") in planner.calls
+    # The first name Google gave goes with the report, late as it is.
+    assert planner.told == [{"first_name": "Dave"}]
 
     planner.calls.clear()
     directory.allowed("dave@example.com")

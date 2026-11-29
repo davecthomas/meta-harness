@@ -12,8 +12,13 @@ from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _no_title, m
 
 def test_a_name_in_braces_muxxy_does_not_fill_in_is_refused_with_the_ones_it_does():
     assert invite_email.check(invite_email.SUBJECT, invite_email.BODY) == []
+    # The email Muxxy ships with places the button and signs off with the inviter's first name.
+    assert invite_email.BODY.rstrip().endswith("{button}\n\nHappy building!\n-{inviter-firstname}")
     [why] = invite_email.check("Hi", "From {invitor} to {email}")
-    assert why == "{invitor} is not a name Muxxy fills in. Use {inviter}, {email}, {link}, or take the braces out"
+    assert why == (
+        "{invitor} is not a name Muxxy fills in. Use {inviter}, {inviter-firstname}, {email}, {link}, {button}, "
+        "or take the braces out"
+    )
     assert invite_email.check("two\nlines", "x") == ["the subject is one line: take the line break out"]
     assert any("the body is empty" in reason for reason in invite_email.check("Hi", "   "))
 
@@ -38,7 +43,13 @@ def test_the_sysadmin_saves_their_own_words_and_can_go_back_to_the_ones_muxxy_sh
     client, events = world
     shipped = client.get("/v1/admin/invite-email", headers=OPERATOR).json()
     assert shipped["shipped"] is True and shipped["subject"] == invite_email.SUBJECT
-    assert shipped["body"] == invite_email.BODY and shipped["placeholders"] == ["inviter", "email", "link"]
+    assert shipped["body"] == invite_email.BODY and shipped["placeholders"] == [
+        "inviter",
+        "inviter-firstname",
+        "email",
+        "link",
+        "button",
+    ]
 
     saved = client.put(
         "/v1/admin/invite-email",
