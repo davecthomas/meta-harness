@@ -22,9 +22,9 @@ def yolo_offered(monkeypatch):
     monkeypatch.setattr(
         config_store,
         "current_document",
-        lambda kind: {**current(kind), "autonomy_modes": list(kinds.AUTONOMY_MODES)}
-        if kind == "task_policy"
-        else current(kind),
+        lambda kind: (
+            {**current(kind), "autonomy_modes": list(kinds.AUTONOMY_MODES)} if kind == "task_policy" else current(kind)
+        ),
     )
 
 
@@ -172,9 +172,9 @@ async def test_a_yolo_goal_stops_taking_steps_once_the_sysadmin_no_longer_offers
     monkeypatch.setattr(
         config_store,
         "current_document",
-        lambda kind: {**current(kind), "autonomy_modes": ["ask", "standard", "full"]}
-        if kind == "task_policy"
-        else current(kind),
+        lambda kind: (
+            {**current(kind), "autonomy_modes": ["ask", "standard", "full"]} if kind == "task_policy" else current(kind)
+        ),
     )
     press = Pressed()
     assert await yolo.step(_goal(), {"version": 1}, _decision("approve_plan"), press, Events()) == ""

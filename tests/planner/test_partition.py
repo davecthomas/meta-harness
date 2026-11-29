@@ -74,9 +74,9 @@ def test_turning_merging_on_cannot_reach_a_level_the_sysadmin_does_not_offer(mon
     monkeypatch.setattr(
         config_store,
         "current_document",
-        lambda kind: {**current(kind), "autonomy_modes": ["ask", "standard"]}
-        if kind == "task_policy"
-        else current(kind),
+        lambda kind: (
+            {**current(kind), "autonomy_modes": ["ask", "standard"]} if kind == "task_policy" else current(kind)
+        ),
     )
     with TestClient(app) as client:
         body = {"statement": "Fix bugs", "repos": [REPO], "label": _label(), "start": False}

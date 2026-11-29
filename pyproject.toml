@@ -32,7 +32,7 @@ dev = [
     "pytest-cov==7.1.0",
     "pytest-timeout==2.4.0",
     "pytest-xdist==3.8.0",
-    "ruff==0.11.13",
+    "ruff==0.17.6",
 ]
 
 [build-system]
@@ -56,6 +56,11 @@ markers = [
 line-length = 120
 # Shipped skills (config/skills) keep their source's code exactly as it is.
 extend-exclude = ["samples", "images", "config/skills"]
+
+[tool.ruff.lint]
+# The rules ruff 0.11 checked by default. Ruff 0.17 checks about 400 by default; taking those on is a change of
+# its own, not part of moving to a newer ruff.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.uv.sources]
 ai-api-unified = { git = "https://github.com/davecthomas/ai-api-unified", rev = "a761a7c3e28910cc1c157ec364c83244ff5622f3" }
