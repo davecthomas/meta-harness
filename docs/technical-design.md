@@ -2901,6 +2901,14 @@ is for:
 - The deployment's own work, such as a deploy's smoke task, uses the
   deployment's keys.
 
+A user's goal reads and writes Jira as that user (`planner/user_trackers.py`). They give their Jira account
+and an API token in Settings. The token goes to the same secret store as a model key, and only this service
+reads it back, to sign in. The Jira adapter asks whose account a call is for (`jira.signin_for`): the own
+account of the user the work is for, the deployment's for the deployment's own work and for an admin with
+none, and a refusal with what to do for any other user with none. The Jira site, its projects and its
+statuses are the sysadmin's, under Configuration. GitHub Issues needs no sign-in here: a goal works on GitHub
+as its creator.
+
 A run's grant names the owner's profile (`GET /v1/payer`, which the run service
 asks before `POST /v1/run-grants`). The planner's own model calls for a goal
 name it in the header `X-Model-Profile`, which one place adds to every such

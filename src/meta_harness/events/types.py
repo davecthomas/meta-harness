@@ -547,6 +547,9 @@ REGISTRY: list[EventType] = [
     # A user set or removed their own model provider key. The key itself is never in an event
     EventType("user_key_set", 1, _object({"provider": {"type": "string"}}, ["provider"])),
     EventType("user_key_removed", 1, _object({"provider": {"type": "string"}}, ["provider"])),
+    # A user set or removed their own sign-in to a tracker. The token itself is never in an event
+    EventType("user_tracker_set", 1, _object({"tracker": {"type": "string"}}, ["tracker"])),
+    EventType("user_tracker_removed", 1, _object({"tracker": {"type": "string"}}, ["tracker"])),
     # An admin changed the email domains a user may be invited from
     EventType(
         "invite_domains_changed",

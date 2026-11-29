@@ -1,5 +1,6 @@
 import { GitHubSection } from "../github/GitHubConnect";
 import { ModelKeysSection } from "../keys/ModelKeys";
+import { JiraAccountSection } from "../keys/JiraAccount";
 import { RepoSettings } from "./RepoSettings";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Paper, Title, useMantineColorScheme } from "@mantine/core";
@@ -101,6 +102,7 @@ export function SettingsPage() {
       <ErrorAlert error={error} />
       <GitHubSection />
       <ModelKeysSection />
+      <JiraAccountSection />
       <Paper p="md" withBorder maw={720} mb="lg">
         <Title order={4} mb="sm">New goal defaults</Title>
         <Facts

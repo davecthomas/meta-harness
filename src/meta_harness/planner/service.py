@@ -102,6 +102,7 @@ from meta_harness.planner import (
     unstick_api,
     sysadmin,
     user_keys_api,
+    user_trackers,
     users,
     splits,
 )
@@ -121,6 +122,7 @@ from meta_harness.planner.sweep import (
     still_as_read,
 )
 from meta_harness.planner.tracker import Tracker, TrackerError, outside_author, parse_ref
+from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import Source
 from meta_harness.supervisor import ledger
@@ -2043,6 +2045,9 @@ def create_app(
     user_keys.backend()
     user_keys.install(user_keys_api.resolve)
     user_keys_api.register_routes(app, operator, events, gateway_transport, tasks=tasks, load=load)
+    # A user's own Jira sign-in, and the Jira adapter told whose account a call is for.
+    user_trackers.register(app, operator, events)
+    jira_tracker.signin_for = user_trackers.signin(user_keys_api.standing)
     app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)
     overview.register(app, operator, app.state.overview)
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))

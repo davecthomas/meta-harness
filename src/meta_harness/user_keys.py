@@ -141,11 +141,37 @@ def user_id(email: str) -> str:
     return "u-" + hashlib.sha256(email.strip().lower().encode()).hexdigest()[:16]
 
 
+# What a user's secret may be for besides a model provider: their sign-in to a tracker.
+OTHER_SECRETS = ("jira",)
+
+
 def credential_ref(email: str, provider: str) -> str:
-    """The id of one user's key for one provider."""
-    if provider not in PROVIDERS:
+    """The id of one user's key for one provider, or of their token for a tracker."""
+    if provider not in PROVIDERS and provider not in OTHER_SECRETS:
         raise KeyError_(f"{provider!r} is not a provider. Use one of {', '.join(PROVIDERS)}")
     return f"{user_id(email)}-{provider}"
+
+
+def read(email: str, name: str, transport: httpx.BaseTransport | None = None) -> str | None:
+    """A user's secret from the store, for a service that signs in as them itself (a tracker's token). None
+    when they have stored none. A model provider's key is never read here: only the gateway reads those."""
+    if name not in OTHER_SECRETS:
+        raise KeyError_(f"{name!r} is not a secret this service reads. A model key is read only by the gateway")
+    ref = credential_ref(email, name)
+    kind, where = backend()
+    if kind == "off":
+        return None
+    if kind == "file":
+        path = Path(where) / label() / ref
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+    with _client(transport) as client:
+        auth = {"Authorization": f"Bearer {_token(client)}"}
+        found = client.get(f"{SECRETS}/projects/{where}/secrets/{_secret_id(ref)}/versions/latest:access", headers=auth)
+        if found.status_code == 404:
+            return None
+        if found.status_code != 200:
+            raise _refused("read the token", found)
+        return base64.b64decode(found.json()["payload"]["data"]).decode()
 
 
 def check(key: str) -> str:

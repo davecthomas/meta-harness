@@ -165,6 +165,12 @@ def parse_ref(ref: str) -> str:
     return match["key"]
 
 
+# Whose Jira account a call signs in with, when users have their own: a function answering (account, token)
+# for the user the work is for, or None for the deployment's account. The planner installs it at startup
+# (planner/user_trackers.py). Unset, every call uses the deployment's account, as before.
+signin_for: Callable[[], tuple[str, str] | None] | None = None
+
+
 def configured_site() -> Site:
     """The site from the trackers configuration; an empty address when Jira is not set up."""
     from meta_harness.trackers import registry
@@ -323,17 +329,25 @@ class JiraTracker:
             raise ValueError(f"{key} is not in {project}, the goal's Jira project")
         return self.source.repos[0]
 
-    async def _call(self, method: str, path: str, **kwargs: Any) -> Any:
-        site = self._site()
-        if not self.email or not self.token:
+    def _signed_in_as(self) -> tuple[str, str]:
+        """The Jira account and token this call signs in with: the own account of the user the work is for,
+        when they connected one, else the deployment's (signin_for)."""
+        mine = signin_for() if signin_for is not None else None
+        email, token = mine if mine else (self.email, self.token)
+        if not email or not token:
             raise TrackerError(
                 "Jira is not signed in: add the secrets MH_JIRA_EMAIL (the Jira account) and MH_JIRA_TOKEN (an "
                 "API token of that account) to the deployment, then deploy",
                 retryable=False,
             )
+        return email, token
+
+    async def _call(self, method: str, path: str, **kwargs: Any) -> Any:
+        site = self._site()
+        signed_in = await asyncio.to_thread(self._signed_in_as)
         try:
             response = await self.connections.client(self.transport).request(
-                method, f"{site.site}/rest/api/2{path}", auth=(self.email, self.token), **kwargs
+                method, f"{site.site}/rest/api/2{path}", auth=signed_in, **kwargs
             )
         except httpx.HTTPError as err:
             raise TrackerError(
@@ -342,7 +356,7 @@ class JiraTracker:
             ) from err
         if response.status_code >= 400:
             hint = {
-                401: " Check MH_JIRA_EMAIL and MH_JIRA_TOKEN: the token may have expired or been revoked.",
+                401: " Check the Jira account and its API token: the token may have expired or been revoked.",
                 403: " The Jira account needs that permission in the project.",
                 404: " The issue or project may not exist, or the Jira account may not see it.",
             }.get(response.status_code, "")
