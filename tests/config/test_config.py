@@ -68,6 +68,7 @@ def test_every_kind_is_seeded_from_its_file_on_first_read(client):
     listed = client.get("/v1/config").json()["kinds"]
 
     assert [k["kind"] for k in listed] == [
+        "ai_models",
         "tiers",
         "profiles",
         "repos",
@@ -164,9 +165,12 @@ def test_the_worker_routes_with_the_active_versions_when_the_source_is_the_datab
     profiles = copy.deepcopy(PROFILES)
     profiles["profiles"]["pi-swift"] = copy.deepcopy(profiles["profiles"]["pi-lean"])
     assert client.put("/v1/config/profiles", json={"document": profiles}).status_code == 200
-    tiers = copy.deepcopy(TIERS)
-    tiers["tiers"][0]["models"] = ["harness:pi-swift/claude:claude-sonnet-5"]
-    assert client.put("/v1/config/tiers", json={"document": tiers}).status_code == 200
+    # The router a service reads is the models document's: the tiers kind is where it came from.
+    models = client.get("/v1/config/ai_models").json()["document"]
+    models["router"]["tiers"][0]["models"] = ["harness:pi-swift/claude:claude-sonnet-5"]
+    models["allowed"].append("claude:claude-sonnet-5")
+    saved = client.put("/v1/config/ai_models", json={"document": models})
+    assert saved.status_code == 200, saved.text
 
     lines = routing.validate()
 
@@ -273,7 +277,15 @@ def test_a_profile_shipped_after_the_first_seed_is_added_as_a_new_version(monkey
 def test_an_operator_change_is_kept_and_a_removed_profile_stays_removed(monkeypatch):
     with db.connect(autocommit=True) as conn:
         seeded = store.active(conn, "profiles")["document"]
-        edited = copy.deepcopy(seeded)
+        # A profile can go once no job runs on it: the reviews move to another profile with the review tool.
+        spare = copy.deepcopy(seeded)
+        spare["profiles"]["pi-second-look"] = copy.deepcopy(spare["profiles"]["pi-review"])
+        store.save(conn, "profiles", spare, "op@example.com", "another review profile")
+        models = copy.deepcopy(store.active(conn, "ai_models")["document"])
+        for job in ("plan_review", "pr_review"):
+            models["jobs"][job]["profile"] = "pi-second-look"
+        store.save(conn, "ai_models", models, "op@example.com", "reviews on the new profile")
+        edited = copy.deepcopy(spare)
         del edited["profiles"]["pi-review"]
         edited["profiles"]["pi-lean"]["max_turns"] = 12
         store.save(conn, "profiles", edited, "op@example.com", "no reviews here")
@@ -560,3 +572,95 @@ def test_only_a_sysadmin_reads_configuration_or_its_history(client):
         assert client.get(path, headers=admin).status_code == 200, path
         # A service or an operator key acting for itself names no role, and reads as before.
         assert client.get(path).status_code == 200, path
+
+
+# --- The models document ------------------------------------------------------------------------------
+
+
+def test_the_models_document_starts_as_what_each_service_read_and_changes_nothing(client, monkeypatch):
+    monkeypatch.setenv(store.SOURCE_ENV, "db")
+    before = {
+        kind: client.get(f"/v1/config/{kind}").json()["document"] for kind in ("tiers", "planning", "task_policy")
+    }
+
+    seeded = client.get("/v1/config/ai_models").json()
+
+    assert seeded["version"] == 1 and seeded["note"] == "from the models each service was reading"
+    assert seeded["document"]["router"] == before["tiers"]
+    assert store.current_document("tiers") == before["tiers"]
+    assert store.current_document("task_policy") == before["task_policy"]
+    now = store.current_document("planning")
+    assert now["candidate"] == before["planning"]["candidate"] and now["candidates"] == [now["candidate"]]
+    for section in ("updates", "overview", "narratives", "similar_goals"):
+        assert now[section]["model"] == before["planning"][section]["model"]
+    # Every model named is allowed, so the first save is not refused for what was already running.
+    assert client.put("/v1/config/ai_models", json={"document": seeded["document"]}).status_code == 200
+
+
+def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monkeypatch):
+    monkeypatch.setenv(store.SOURCE_ENV, "db")
+    from meta_harness.planner import sizing
+    from meta_harness.run_service import writing
+
+    document = client.get("/v1/config/ai_models").json()["document"]
+    document["allowed"] += ["claude:claude-haiku-5-5", "openai-responses:gpt-5.6-luna"]
+    document["jobs"]["report"]["models"] = ["claude:claude-haiku-5-5"]
+    document["jobs"]["clean_up"]["models"] = ["claude:claude-haiku-5-5"]
+    document["jobs"]["size"]["models"] = []
+    document["jobs"]["plan"]["models"] = ["openai-responses:gpt-6-sol"]
+    document["jobs"]["pr_review"]["models"] = ["openai-responses:gpt-6-sol"]
+    saved = client.put("/v1/config/ai_models", json={"document": document})
+    assert saved.status_code == 200, saved.text
+
+    planning = store.current_document("planning")
+    assert planning["updates"]["model"] == planning["overview"]["model"] == "claude:claude-haiku-5-5"
+    assert planning["candidate"] == "harness:pi-plan/openai-responses:gpt-6-sol"
+    assert store.current_document("task_policy")["review"]["reviewers"] == [
+        "harness:pi-review/openai-responses:gpt-6-sol"
+    ]
+    assert (writing.settings()["engine"], writing.settings()["model"]) == ("claude", "claude-haiku-5-5")
+    assert writing.settings()["max_response_tokens"] == 8000, "the file's other settings stay"
+    assert not sizing.enabled(), "a size job with no model turns sizing off"
+
+
+@pytest.mark.parametrize(
+    "change, reason",
+    [
+        (lambda d: d["jobs"]["report"]["models"].append("claude:claude-fable-5"), "is not in the allowed models"),
+        (lambda d: d["allowed"].append("claude:no-such-model"), "the library does not know claude:no-such-model"),
+        (lambda d: d["jobs"]["plan"].update(models=[]), "Plan a goal has no model"),
+        (lambda d: d["jobs"]["plan"].update(profile="pi-review"), "lacks the create_issue tool"),
+        (lambda d: d["jobs"]["pr_review"].update(profile="pi-gone"), "which does not exist"),
+        (
+            lambda d: (
+                d["allowed"].append("openai:text-embedding-3-large"),
+                d["jobs"]["similar_goals"]["models"].append("openai:text-embedding-3-large"),
+            ),
+            "Find similar goals takes one model",
+        ),
+        (
+            lambda d: d["allowed"].remove("claude:claude-opus-5-5"),
+            "claude:claude-opus-5-5 is used and is not in the allowed models",
+        ),
+        (lambda d: d["jobs"]["plan"]["models"].append("openai-responses:gpt-6-sol"), "Plan a goal takes one model"),
+        (lambda d: d["jobs"].update(dance={"models": ["claude:claude-opus-5-5"]}), "jobs.dance is not a job"),
+    ],
+)
+def test_a_models_document_is_refused_with_what_to_do(client, change, reason):
+    document = client.get("/v1/config/ai_models").json()["document"]
+    change(document)
+
+    refused = client.put("/v1/config/ai_models", json={"document": document})
+
+    assert refused.status_code == 422
+    assert any(reason in r for r in refused.json()["detail"]["reasons"]), refused.json()
+
+
+def test_a_profile_a_job_runs_on_cannot_be_removed(client):
+    profiles = client.get("/v1/config/profiles").json()["document"]
+    del profiles["profiles"]["pi-plan"]
+
+    refused = client.put("/v1/config/profiles", json={"document": profiles})
+
+    assert refused.status_code == 422
+    assert any("plan still runs on the profile pi-plan" in r for r in refused.json()["detail"]["reasons"])

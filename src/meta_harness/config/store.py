@@ -255,7 +255,7 @@ def _seed(conn: psycopg.Connection, kind: str) -> dict[str, Any]:
         ).fetchone()
         if existing:
             return _row(existing)
-        return _insert(conn, kind, document, "seed", "from the deployment's file", "seed", None)
+        return _insert(conn, kind, document, "seed", KINDS[kind].seeded_from, "seed", None)
 
 
 def _insert(
@@ -310,11 +310,20 @@ def active_document(kind: str) -> tuple[int, dict[str, Any]]:
     return _cache[kind]
 
 
+# The kinds whose models a service reads from the models document (ai_models.overlay).
+MODELS_FROM = ("tiers", "planning", "task_policy")
+
+
 def current_document(kind: str) -> dict[str, Any]:
     """The document a service uses for a kind: the active version when this deployment reads configuration
     from the database, otherwise the deployment's file."""
     if from_database():
-        return active_document(kind)[1]
+        document = active_document(kind)[1]
+        if kind in MODELS_FROM:
+            from meta_harness.config import ai_models
+
+            return ai_models.overlay(kind, document, active_document("ai_models")[1])
+        return document
     _known(kind)
     return KINDS[kind].seed()
 

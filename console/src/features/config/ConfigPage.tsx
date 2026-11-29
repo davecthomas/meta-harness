@@ -13,7 +13,6 @@ import { ReposView } from "./ReposView";
 import { ProfilesView } from "./ProfilesView";
 import { SkillsView } from "./SkillsView";
 import { JsonDialog, ReviewDialog, StagedBar } from "./StagedChanges";
-import { TiersView } from "./TiersView";
 import { AiModelsView } from "./AiModelsView";
 import { useClassifierEngines } from "./ClassifierFields";
 import { TrackersView } from "../trackers/TrackersView";
@@ -31,8 +30,11 @@ export function ConfigPage() {
   const [source, setSource] = useState<"db" | "file">("db");
   const [maxSandboxes, setMaxSandboxes] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // "models": the AI models tab, every model Muxxy uses by job; the rest are the configuration kinds.
-  const kind = (params.get("kind") as ConfigKind | "models") || "models";
+  // The page opens on AI models. The router's tiers are part of it now: an old link to them goes there.
+  const asked = (params.get("kind") as ConfigKind) || "ai_models";
+  const kind: ConfigKind = asked === "tiers" ? "ai_models" : asked;
+  // The kinds with a tab: a repo's settings are on the Repos page, and the tiers are under AI models.
+  const tabbed = (k: ConfigSummary) => k.kind !== "repos" && k.kind !== "tiers";
 
   const reload = useCallback(() => {
     api.configKinds().then(
@@ -63,16 +65,12 @@ export function ConfigPage() {
       )}
       <Tabs value={kind} onChange={(value) => value && setParams({ kind: value })} keepMounted={false}>
         <Tabs.List mb="lg">
-          <Tabs.Tab value="models">AI models</Tabs.Tab>
-          {kinds.filter((k) => k.kind !== "repos").map((k) => (
+          {kinds.filter(tabbed).map((k) => (
             // The tab names the kind alone, so the row fits one line; its version is in the panel under it.
             <Tabs.Tab key={k.kind} value={k.kind}>{k.title}</Tabs.Tab>
           ))}
         </Tabs.List>
-        <Tabs.Panel value="models">
-          <AiModelsView open={(where) => setParams({ kind: where })} />
-        </Tabs.Panel>
-        {kinds.filter((k) => k.kind !== "repos").map((k) => (
+        {kinds.filter(tabbed).map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
             <KindPanel summary={k} onSaved={reload} maxSandboxes={maxSandboxes} />
           </Tabs.Panel>
@@ -99,7 +97,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
   const [profileDocs, setProfileDocs] = useState<Record<string, { skills?: string[]; tools?: string[] }>>({});
   const [skillNames, setSkillNames] = useState<string[]>([]);
   const [models, setModels] = useState<string[]>([]);
-  const classifiers = useClassifierEngines(summary.kind === "tiers");
+  const classifiers = useClassifierEngines(summary.kind === "ai_models");
   const admin = useAdmin();
 
   const load = useCallback(async () => {
@@ -120,7 +118,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
   // names skills, and a skill says which profiles use it.
   useEffect(() => {
     // The task policy picks its reviewers, and planning its planner, from the same profiles and models.
-    if (!["tiers", "profiles", "skills", "task_policy", "planning"].includes(summary.kind)) return;
+    if (!["ai_models", "profiles", "skills"].includes(summary.kind)) return;
     api.config("profiles").then(
       (p) => {
         setProfileNames(Object.keys(p.document.profiles ?? {}));
@@ -132,8 +130,6 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
     api.configModels().then((m) => setModels(m.map((x) => x.name)), () => setModels([]));
   }, [summary.kind]);
 
-  // The profiles a planning task can run on: a plan is recorded with create_issue.
-  const planningProfiles = profileNames.filter((name) => (profileDocs[name]?.tools ?? []).includes("create_issue"));
   const original = current?.document ?? {};
   const document = staged ?? original;
   const count = current ? countChanges(original, document) : 0;
@@ -257,13 +253,20 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       )}
       <ErrorAlert error={error} />
 
-      {summary.kind === "tiers" && <TiersView staging={staging} profiles={profileNames} models={models} classifiers={classifiers} />}
+      {summary.kind === "ai_models" && (
+        <AiModelsView
+          staging={staging}
+          profileTools={Object.fromEntries(profileNames.map((name) => [name, profileDocs[name]?.tools ?? []]))}
+          models={models}
+          classifiers={classifiers}
+        />
+      )}
       {summary.kind === "profiles" && <ProfilesView staging={staging} skills={skillNames} />}
       {summary.kind === "skills" && <SkillsView staging={staging} profiles={profileDocs} />}
       {summary.kind === "repos" && <ReposView staging={staging} />}
       {summary.kind === "trackers" && <TrackersView staging={staging} />}
-      {summary.kind === "planning" && <PlanningView staging={staging} profiles={planningProfiles} models={models} />}
-      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} profiles={profileNames} models={models} />}
+      {summary.kind === "planning" && <PlanningView staging={staging} />}
+      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} />}
 
       <SectionTitle>Version history</SectionTitle>
       <DataTable head={["Version", "Change", "By", "When", "Note", ""]} minWidth={760}>
@@ -340,6 +343,7 @@ function RollbackButton({ version, onConfirm }: { version: number; onConfirm: ()
 
 // What each kind is called in a sentence.
 const KIND_NAMES: Record<ConfigKind, string> = {
+  ai_models: "AI models",
   tiers: "router tiers",
   trackers: "issue trackers",
   profiles: "harness profiles",

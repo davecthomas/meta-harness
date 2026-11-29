@@ -158,8 +158,16 @@ Sizer = Callable[[Issue], Awaitable[Sized | None]]
 
 
 @cache
-def settings() -> dict[str, Any]:
+def _filed() -> dict[str, Any]:
     return json.loads(PLANNER_CONFIG_PATH.read_text(encoding="utf-8"))["issue_sizing"]
+
+
+def settings() -> dict[str, Any]:
+    """config/planner.json's issue_sizing, with the model the AI models configuration names for this job
+    where services read configuration from the database (config/ai_models.py)."""
+    from meta_harness.config import ai_models
+
+    return ai_models.with_model("size", _filed())
 
 
 def enabled() -> bool:

@@ -3,7 +3,6 @@ import { AUTONOMY, forgetOfferedModes, type Autonomy } from "../goals/autonomy";
 import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
 import { isChanged, type Path } from "./staging";
-import { ReviewersField } from "./ReviewersField";
 
 // A kind's view edits in place against a staged copy of its document. Every commit stages; nothing saves
 // until the operator reviews the changes and saves them as one version.
@@ -51,8 +50,8 @@ function ceilingLine(maxSandboxes: number | null): string {
     : "This deployment sets no maximum (MH_MAX_SANDBOXES). A goal can set a lower number for itself.";
 }
 
-// profiles and models: the harness profiles and models the configuration has, which a reviewer is picked from.
-export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging; profiles?: string[]; models?: string[] }) {
+// The reviewers are under AI models.
+export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging }) {
   const s = staging ?? viewOnly(policy);
   const doc = s.document;
   return (
@@ -301,10 +300,6 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["review", "hold_minutes"], v ?? 0)}
           />,
-        ],
-        [
-          "Reviewers, in order",
-          <ReviewersField staging={s} profiles={profiles ?? []} models={models ?? []} />,
         ],
       ]}
     />

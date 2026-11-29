@@ -1,14 +1,8 @@
-import { Badge, Code, Group, Stack, Text } from "@mantine/core";
+import { Group, Stack, Text } from "@mantine/core";
 import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
 import { SimilarGoalsSettings } from "./SimilarGoalsSettings";
 import { changed, type Staging } from "./ConfigViews";
-import { joinCandidate, splitCandidate } from "./staging";
-
-// With the value itself first when the list does not name it, so a select can show what the document holds.
-function withValue(options: string[], value: string): string[] {
-  return !value || options.includes(value) ? options : [value, ...options];
-}
 
 const TONES = [
   { value: "casual", label: "Casual and friendly" },
@@ -26,54 +20,17 @@ const GOALS = [
   { value: "from_description", label: "Only goals written as a description" },
 ];
 
-// The planning configuration: who the planner is (the harness profile and model a planning task runs on), what
-// one planning task may spend, which goals are planned before their tasks run, where a plan's new tasks go
+// The planning configuration: what one planning task may spend, which goals are planned before their tasks run, where a plan's new tasks go
 // unless the operator says otherwise, and how much of a goal's issues the planner is shown.
-// profiles: the harness profiles a planning task can run on (those with the create_issue tool, which a
-// planning run records its plan with). models: every model the configuration prices.
-export function PlanningView({ staging: s, profiles, models }: { staging: Staging; profiles: string[]; models: string[] }) {
+// The models planning uses are under AI models.
+export function PlanningView({ staging: s }: { staging: Staging }) {
   const doc = s.document;
-  const { profile, model } = splitCandidate(String(doc.candidate ?? ""));
   const everyGoal = (doc.goals ?? "from_description") === "all";
   const tracks = doc.track_new_tasks !== false;
   const updatesOn = doc.updates?.enabled !== false;
   return (
     <Facts
       items={[
-        [
-          "The planner",
-          <Stack gap={4}>
-            <Group gap="xs">
-              <InlineField
-                kind="select"
-                label="Planner's profile"
-                value={profile || null}
-                data={withValue(profiles, profile)}
-                display={profile ? <Badge variant="dot" tt="none">{profile}</Badge> : undefined}
-                empty="pick a profile"
-                changed={changed(s, ["candidate"])}
-                readOnly={s.readOnly}
-                onCommit={(v) => s.stage(["candidate"], joinCandidate(v ?? "", model))}
-              />
-              <InlineField
-                kind="select"
-                searchable
-                label="Planner's model"
-                value={model || null}
-                data={withValue(models, model)}
-                display={model ? <Code>{model}</Code> : undefined}
-                empty="pick a model"
-                changed={changed(s, ["candidate"])}
-                reasons={s.reasons("candidate")}
-                readOnly={s.readOnly}
-                onCommit={(v) => s.stage(["candidate"], joinCandidate(profile, v ?? ""))}
-              />
-            </Group>
-            <Text size="sm" c="dimmed">
-              The profile must have the create_issue tool.
-            </Text>
-          </Stack>,
-        ],
         [
           "Which goals are planned",
           <Stack gap={4}>
@@ -154,18 +111,6 @@ export function PlanningView({ staging: s, profiles, models }: { staging: Stagin
               onCommit={(on) => s.stage(["updates", "enabled"], on)}
             />
             <Group gap="lg">
-              <InlineField
-                kind="select"
-                searchable
-                label="Model that writes the updates"
-                value={doc.updates?.model || null}
-                data={withValue(models, String(doc.updates?.model ?? ""))}
-                display={doc.updates?.model ? <Code>{doc.updates.model}</Code> : undefined}
-                empty="the model that drafts goals"
-                changed={changed(s, ["updates", "model"])}
-                readOnly={s.readOnly}
-                onCommit={(v) => s.stage(["updates", "model"], v ?? undefined)}
-              />
               <InlineField
                 kind="number"
                 label="Most updates a goal may have"

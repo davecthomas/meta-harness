@@ -48,14 +48,21 @@ def test_every_job_names_the_models_its_service_reads_in_order():
     assert jobs["similar_goals"]["models"] == ["openai:text-embedding-3-small"]
 
 
-def test_a_job_whose_settings_disagree_lists_each_with_its_model():
-    report = ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)["jobs"]["report"]
+def test_a_job_several_settings_named_takes_the_first_and_every_model_named_is_allowed():
+    document = ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)
 
-    assert report["models"] == ["claude:claude-haiku-4-5"], "the status updates setting comes first"
-    said = {s["setting"]: s["model"] for s in report["set_by"]}
-    assert said["Planning, Overview report"] == "claude:claude-haiku-5-5"
-    # Narratives with no model of their own use the status updates model, as the service does.
-    assert said["Planning, narratives"] == "claude:claude-haiku-4-5"
+    assert document["jobs"]["report"] == {"models": ["claude:claude-haiku-4-5"]}, (
+        "the status updates setting comes first"
+    )
+    assert set(document["allowed"]) == set(ai_models.named(document))
+    assert {"openai-decisions", "jev:jev-latest", "claude:claude-sonnet-5-5", "openai:text-embedding-3-small"} <= set(
+        document["allowed"]
+    )
+
+
+def test_a_sizing_engine_of_none_is_a_size_job_with_no_model():
+    planner = {**PLANNER, "issue_sizing": {"engine": "none"}}
+    assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["size"] == {"models": []}
 
 
 def test_the_router_is_the_tiers_document_as_it_is():
@@ -72,18 +79,24 @@ def test_only_finding_similar_goals_has_no_fallback():
     assert [j.key for j in ai_models.JOBS if not j.fallback] == ["similar_goals"]
 
 
-def test_the_shipped_files_name_a_model_for_every_job():
-    document = ai_models.derive(
-        ai_models.store_seed("tiers"),
-        ai_models.store_seed("planning"),
-        ai_models.store_seed("task_policy"),
-        ai_models.planner_file(),
-    )
+def test_the_shipped_files_make_a_document_the_check_accepts(monkeypatch):
+    monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
+    from meta_harness.config.kinds import KINDS
+
+    document = ai_models.seed()
+
     assert all(document["jobs"][key]["models"] for key in ai_models.JOB_KEYS)
+    assert ai_models.check(document, {"profiles": KINDS["profiles"].seed()}) == []
 
 
-def test_the_page_is_for_admins_and_lists_each_job_once(monkeypatch):
-    monkeypatch.setattr(ai_models, "live", lambda: ai_models.derive(TIERS, PLANNING, POLICY, PLANNER))
+def test_services_that_read_files_keep_their_files_model(monkeypatch):
+    monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
+    settings = {"engine": "claude", "model": "claude-haiku-4-5", "max_response_tokens": 5}
+    assert ai_models.call_models("write") is None
+    assert ai_models.with_model("write", settings) is settings
+
+
+def test_the_page_lists_each_job_once_and_every_model_the_library_knows():
     app = FastAPI()
     app.include_router(config_api.router(lambda: None, lambda: "op@example.com", events=None))
     client = TestClient(app)
@@ -91,4 +104,6 @@ def test_the_page_is_for_admins_and_lists_each_job_once(monkeypatch):
     assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "user"}).status_code == 403
     body = client.get("/v1/config/ai-models").json()
     assert [j["key"] for j in body["jobs"]] == list(ai_models.JOB_KEYS)
-    assert body["document"]["jobs"]["plan"]["profile"] == "pi-plan"
+    assert {"claude:claude-opus-5-5", "openai-decisions", "jev:jev-latest", "openai:text-embedding-3-small"} <= set(
+        body["known"]
+    )

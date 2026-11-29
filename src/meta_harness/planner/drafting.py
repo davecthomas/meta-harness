@@ -94,8 +94,16 @@ class Draft:
 
 
 @cache
-def settings() -> dict[str, Any]:
+def _filed() -> dict[str, Any]:
     return json.loads(PLANNER_CONFIG_PATH.read_text(encoding="utf-8"))["goal_drafting"]
+
+
+def settings() -> dict[str, Any]:
+    """config/planner.json's goal_drafting, with the model the AI models configuration names for this job
+    where services read configuration from the database (config/ai_models.py)."""
+    from meta_harness.config import ai_models
+
+    return ai_models.with_model("write", _filed())
 
 
 def check_settings() -> None:

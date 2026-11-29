@@ -17,7 +17,7 @@ const DEFAULT_LIMIT = 10;
 // Which Configuration tab holds what a failure's fix changes, and the tab's name: a link goes to the setting,
 // not to the first tab.
 const CONFIG_TAB: Record<string, [string, string]> = {
-  grant_refused: ["tiers", "Router tiers"],
+  grant_refused: ["ai_models", "AI models"],
   config: ["profiles", "Harness profiles"],
   limit: ["profiles", "Harness profiles"],
   refused_no_checks: ["repos", "Repositories"],
@@ -208,8 +208,8 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, s
       : <Anchor key="review" href={reviewUrl} target="_blank" size="sm">Read the last review</Anchor> });
   }
   if (diagnosis.remedies.includes("config")) {
-    const to = `/config?kind=${CONFIG_TAB[diagnosis.kind]?.[0] ?? "tiers"}`;
-    const name = `Configuration, ${CONFIG_TAB[diagnosis.kind]?.[1] ?? "Router tiers"}`;
+    const to = `/config?kind=${CONFIG_TAB[diagnosis.kind]?.[0] ?? "ai_models"}`;
+    const name = `Configuration, ${CONFIG_TAB[diagnosis.kind]?.[1] ?? "AI models"}`;
     offered.push({ step: "config", node: recommended === "config"
       ? <Button key="config" component={Link} to={to} size="compact-sm" variant="filled">{name} (recommended)</Button>
       : <Anchor key="config" component={Link} to={to} size="sm">{name}</Anchor> });

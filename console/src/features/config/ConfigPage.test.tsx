@@ -13,7 +13,12 @@ const TIERS = {
   default_tier: "standard",
   on_exhausted: "escalate",
 };
-const VERSION = { kind: "tiers", version: 1, document: TIERS, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: "2026-11-07T23:00:00Z" };
+const MODELS = {
+  allowed: ["openai-decisions", "claude:claude-sonnet-5", "openai-responses:gpt-6-sol"],
+  router: TIERS,
+  jobs: {},
+};
+const VERSION = { kind: "ai_models", version: 1, document: MODELS, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: "2026-11-07T23:00:00Z" };
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -27,17 +32,19 @@ function stub(onPut: (body: any, url: string) => Promise<Response>) {
       return respond({
         source: "db",
         kinds: [
-          { kind: "tiers", title: "Router tiers", description: "The router's tiers.", version: 1, edited_by: "seed", created_at: VERSION.created_at },
+          { kind: "ai_models", title: "AI models", description: "Every model.", version: 1, edited_by: "seed", created_at: VERSION.created_at },
           { kind: "profiles", title: "Harness profiles", description: "Profiles.", version: 1, edited_by: "seed", created_at: VERSION.created_at },
         ],
       });
     }
     if (init?.method === "PUT") return onPut(JSON.parse(String(init.body)), url);
-    if (url === "/v1/config/tiers") return respond(VERSION);
-    if (url === "/v1/config/tiers/versions") return respond({ versions: [VERSION] });
+    if (url === "/v1/config/ai_models") return respond(VERSION);
+    if (url === "/v1/config/ai_models/versions") return respond({ versions: [VERSION] });
     if (url === "/v1/config/profiles/versions") return respond({ versions: [] });
     if (url === "/v1/config/profiles") return respond({ ...VERSION, kind: "profiles", document: { profiles: { "pi-lean": {}, "pi-careful": {} } } });
     if (url === "/v1/config/models") return respond({ models: [{ name: "claude:claude-sonnet-5" }, { name: "openai-responses:gpt-6-sol" }] });
+    if (url === "/v1/config/ai-models") return respond({ jobs: [], known: MODELS.allowed });
+    if (url === "/v1/config/embedding-models") return respond({ models: [] });
     return respond({ detail: "not stubbed" }, 404);
   });
 }
@@ -45,22 +52,25 @@ function stub(onPut: (body: any, url: string) => Promise<Response>) {
 function renderPage() {
   return render(
     <MantineProvider theme={theme}>
-      <MemoryRouter initialEntries={["/config?kind=tiers"]}>
+      <MemoryRouter initialEntries={["/config"]}>
         <ConfigPage />
       </MemoryRouter>
     </MantineProvider>,
   );
 }
 
-test("the tiers tab lays out each tier with its thinking level and its candidates in order, with no Edit button", async () => {
+test("the AI models tab lays out each tier with its thinking level and its candidates in order, with no Edit button", async () => {
   stub(() => respond({}));
   renderPage();
 
   expect(await screen.findByText("thinking medium")).toBeTruthy();
   expect(screen.getByText("Tier 1")).toBeTruthy();
   expect(screen.getByText("Try the next tier up")).toBeTruthy();
-  expect(screen.getByText("pi-lean")).toBeTruthy();
-  expect(screen.getByText("claude:claude-sonnet-5")).toBeTruthy();
+  const tier = within(screen.getByTestId("tier-standard"));
+  expect(tier.getByText("pi-lean")).toBeTruthy();
+  expect(tier.getByText("claude:claude-sonnet-5")).toBeTruthy();
+  // The models this deployment may use are on the same page.
+  expect(screen.getAllByLabelText("Allowed models").length).toBeGreaterThan(0);
   expect(screen.getByRole("tab", { name: /Harness profiles/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
 });
@@ -83,14 +93,15 @@ test("an edit in place is staged and marked, and Review and save saves every cha
   expect(saved).toHaveLength(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));
-  fireEvent.click(await screen.findByText("openai-responses:gpt-6-sol"));
+  // The allowed models' own list offers the same name: the model field's options are the ones opened last.
+  fireEvent.click((await screen.findAllByRole("option", { name: "openai-responses:gpt-6-sol", hidden: true })).at(-1)!);
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
   // The review says each change in words, by where it is; the JSON is behind a button.
   const changes = (await screen.findByTestId("review-changes")).textContent ?? "";
-  expect(changes).toContain("tiers › standard › models: added harness:pi-lean/openai-responses:gpt-6-sol");
-  expect(changes).toContain("tiers › standard › description");
+  expect(changes).toContain("router › tiers › standard › models: added harness:pi-lean/openai-responses:gpt-6-sol");
+  expect(changes).toContain("router › tiers › standard › description");
   fireEvent.click(screen.getByRole("button", { name: "Show the JSON" }));
   expect(await screen.findByText(/\+ .*harness:pi-lean\/openai-responses:gpt-6-sol/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Sol first" } });
@@ -99,7 +110,7 @@ test("an edit in place is staged and marked, and Review and save saves every cha
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toMatchObject({
     note: "Sol first",
-    document: { tiers: [{ description: "One module, clear checks.", models: ["harness:pi-lean/openai-responses:gpt-6-sol"] }] },
+    document: { router: { tiers: [{ description: "One module, clear checks.", models: ["harness:pi-lean/openai-responses:gpt-6-sol"] }] } },
   });
 });
 
@@ -150,18 +161,20 @@ test("making another version active with changes staged asks first, and Discard 
     if (url === "/v1/config") {
       return respond({
         source: "db",
-        kinds: [{ kind: "tiers", title: "Router tiers", description: "The router's tiers.", version: active.version, edited_by: "dave", created_at: VERSION.created_at }],
+        kinds: [{ kind: "ai_models", title: "AI models", description: "Every model.", version: active.version, edited_by: "dave", created_at: VERSION.created_at }],
       });
     }
-    if (url === "/v1/config/tiers/rollback") {
+    if (url === "/v1/config/ai_models/rollback") {
       rolledBack.push(JSON.parse(String(init?.body)));
       active = { ...VERSION, version: 3, origin: "rollback", rolled_back_from: 1 } as any;
       return respond(active);
     }
-    if (url === "/v1/config/tiers") return respond(active);
-    if (url === "/v1/config/tiers/versions") return respond({ versions: [active, older] });
+    if (url === "/v1/config/ai_models") return respond(active);
+    if (url === "/v1/config/ai_models/versions") return respond({ versions: [active, older] });
     if (url === "/v1/config/profiles") return respond({ ...VERSION, kind: "profiles", document: { profiles: { "pi-lean": {} } } });
     if (url === "/v1/config/models") return respond({ models: [] });
+    if (url === "/v1/config/ai-models") return respond({ jobs: [], known: [] });
+    if (url === "/v1/config/embedding-models") return respond({ models: [] });
     return respond({ detail: "not stubbed" }, 404);
   });
   renderPage();
@@ -190,24 +203,26 @@ test("Save in the prompt before a rollback opens the review, and the rollback go
     if (url === "/v1/config") {
       return respond({
         source: "db",
-        kinds: [{ kind: "tiers", title: "Router tiers", description: "The router's tiers.", version: active.version, edited_by: "dave", created_at: VERSION.created_at }],
+        kinds: [{ kind: "ai_models", title: "AI models", description: "Every model.", version: active.version, edited_by: "dave", created_at: VERSION.created_at }],
       });
     }
-    if (url === "/v1/config/tiers" && init?.method === "PUT") {
+    if (url === "/v1/config/ai_models" && init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       saved.push(body);
       active = { ...VERSION, version: 3, origin: "edit", document: body.document, note: body.note };
       return respond(active);
     }
-    if (url === "/v1/config/tiers/rollback") {
+    if (url === "/v1/config/ai_models/rollback") {
       rolledBack.push(JSON.parse(String(init?.body)));
       active = { ...VERSION, version: 4, origin: "rollback", rolled_back_from: 1 };
       return respond(active);
     }
-    if (url === "/v1/config/tiers") return respond(active);
-    if (url === "/v1/config/tiers/versions") return respond({ versions: [active, VERSION] });
+    if (url === "/v1/config/ai_models") return respond(active);
+    if (url === "/v1/config/ai_models/versions") return respond({ versions: [active, VERSION] });
     if (url === "/v1/config/profiles") return respond({ ...VERSION, kind: "profiles", document: { profiles: { "pi-lean": {} } } });
     if (url === "/v1/config/models") return respond({ models: [] });
+    if (url === "/v1/config/ai-models") return respond({ jobs: [], known: [] });
+    if (url === "/v1/config/embedding-models") return respond({ models: [] });
     return respond({ detail: "not stubbed" }, 404);
   });
   renderPage();
@@ -234,7 +249,7 @@ test("Save in the prompt before a rollback opens the review, and the rollback go
   fireEvent.click(within(review).getByRole("button", { name: "Save as version 3" }));
 
   await waitFor(() => expect(saved).toHaveLength(1));
-  expect(saved[0]).toMatchObject({ note: "fail, not escalate", document: { on_exhausted: "fail" } });
+  expect(saved[0]).toMatchObject({ note: "fail, not escalate", document: { router: { on_exhausted: "fail" } } });
   await waitFor(() => expect(rolledBack).toEqual([{ version: 1 }]));
 });
 
@@ -289,7 +304,7 @@ test("a tier's name edits in place, and a rename carries the default tier with i
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Advanced: JSON" }));
   const json = (await screen.findByLabelText(/JSON/, { selector: "textarea" })) as HTMLTextAreaElement;
-  expect(JSON.parse(json.value)).toMatchObject({ default_tier: "small", tiers: [{ name: "small" }] });
+  expect(JSON.parse(json.value)).toMatchObject({ router: { default_tier: "small", tiers: [{ name: "small" }] } });
 });
 
 test("Advanced: JSON refuses a document whose shape the view can't show, and stages nothing", async () => {
@@ -298,10 +313,10 @@ test("Advanced: JSON refuses a document whose shape the view can't show, and sta
 
   fireEvent.click(await screen.findByRole("button", { name: "Advanced: JSON" }));
   const json = await screen.findByLabelText(/JSON/, { selector: "textarea" });
-  fireEvent.change(json, { target: { value: '{"tiers": "standard", "default_tier": "standard"}' } });
+  fireEvent.change(json, { target: { value: '{"allowed": [], "jobs": {}, "router": {"tiers": "standard", "default_tier": "standard"}}' } });
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
-  expect(await screen.findByText(/Not applied: tiers must be a list/)).toBeTruthy();
+  expect(await screen.findByText(/Not applied: router.tiers must be a list/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByText(/changes? to version 1/)).toBeNull();
   expect(screen.getByText("Tier 1")).toBeTruthy();

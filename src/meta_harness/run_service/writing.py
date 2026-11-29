@@ -115,8 +115,16 @@ def record(kind: str, outcomes: list[Outcome | None], **extra: Any) -> dict[str,
 
 
 @cache
-def settings() -> dict[str, Any]:
+def _filed() -> dict[str, Any]:
     return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["writing_pass"]
+
+
+def settings() -> dict[str, Any]:
+    """config/planner.json's writing_pass, with the model the AI models configuration names for this job
+    where services read configuration from the database (config/ai_models.py)."""
+    from meta_harness.config import ai_models
+
+    return ai_models.with_model("clean_up", _filed())
 
 
 def check_settings() -> None:

@@ -1,7 +1,8 @@
 # AI models: one page for every model Muxxy uses
 
-Status: step 1 is built: the AI models tab shows every job's models, read from where each service keeps
-them. Steps 2 to 5 are not.
+Status: steps 1 to 3 exist. The AI models tab holds the allowed models and every job's list, and the
+services read their models from it. The reviews, the classifiers and the coding tiers take several models;
+each other job takes one until its fallback exists (steps 4 and 5). Step 6 is not started.
 
 ## Why
 
@@ -101,7 +102,7 @@ ai-api-unified and the gateway need no change.
 
 ## Storage
 
-One versioned configuration document, `models`, holds the allowed list and every job's list. Muxxy saves,
+One versioned configuration document, `ai_models`, holds the allowed list and every job's list. Muxxy saves,
 checks and rolls it back like the other configuration.
 
 On first read Muxxy fills it from what is live: the tiers' models and classifiers, the planning model, the
@@ -120,9 +121,9 @@ A user's lists sit with their other overrides. Their coding models today move ac
 
 ## Build order
 
-1. The `models` document, filled from what is live, and the AI models page showing every job. Services
+1. The `ai_models` document, filled from what is live, and the AI models page showing every job. Services
    still read the old fields.
-2. Services read the `models` document. Each job that shared another's model reads its own row.
+2. Services read the `ai_models` document. Each job that shared another's model reads its own row.
 3. Allowed models, enforced at save and in every picker.
 4. Fallback for single calls, through a profile for each user and job. The provider key check for every job.
 5. Plan a goal and Review a plan try the next model.
