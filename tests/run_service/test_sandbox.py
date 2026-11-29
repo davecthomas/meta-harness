@@ -124,6 +124,31 @@ def test_a_run_without_a_database_gets_no_database_environment(tmp_path: Path):
     assert env["NO_PROXY"] == "localhost,127.0.0.1"
 
 
+def test_a_sandbox_tells_its_test_runners_how_many_cores_it_has(tmp_path):
+    """`pytest -n auto` counts the machine's cores: in a sandbox allowed 2 of 16 it started 16 workers, each
+    with a database of its own, and they filled the run's database until the kernel killed it."""
+    args = sandbox.run_args(
+        name="mh-sandbox-x",
+        network="mh-run-x",
+        run_id="task:run-1",
+        ref="task",
+        workspace=tmp_path,
+        git_dir=tmp_path / "none",
+        image="harness",
+        resources=sandbox.Resources(cpus=2, memory_gb=6),
+        database="postgresql://mh:mh@mh-db-x:5432/mh",
+    )
+    env = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("meta-harness."))
+    assert env["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "2" and env["VITEST_MAX_THREADS"] == "2"
+    assert env["VITEST_MAX_FORKS"] == "2" and env["MH_SANDBOX_CPUS"] == "2"
+    # A run given a database must have it: its tests stop when it is gone (tests/conftest.py).
+    assert env["MH_REQUIRE_DATABASE"] == "1"
+    bare = sandbox.run_args(
+        name="x", network="n", run_id="r", ref="t", workspace=tmp_path, git_dir=tmp_path / "none", image="harness"
+    )
+    assert not any(a.startswith("MH_REQUIRE_DATABASE") for a in bare), "a run with no database requires none"
+
+
 def test_a_runs_database_is_on_its_own_network_in_memory_and_labeled_as_the_runs():
     args = sandbox.database_args(name="mh-sandbox-x-db", network="mh-run-x", run_id="task:run-1", ref="task")
     assert args[args.index("--network") + 1] == "mh-run-x"
@@ -131,7 +156,9 @@ def test_a_runs_database_is_on_its_own_network_in_memory_and_labeled_as_the_runs
     assert "meta-harness.run_id=task:run-1" in args and args[-1] == sandbox.DATABASE_IMAGE
     assert args[args.index("--pull") + 1] == "missing"
     assert "--publish" not in args and "-p" not in args, "no port on the host"
-    assert args[args.index("--memory") + 1] == "512m"
+    # Its data is in memory: a small limit let a test suite run across cores fill it, and the kernel killed it.
+    assert args[args.index("--memory") + 1] == "2g" and args[args.index("--cpus") + 1] == "2"
+    assert args[args.index("--restart") + 1] == "on-failure:5", "killed all the same, it starts again"
 
 
 def test_a_profiles_services_are_checked():

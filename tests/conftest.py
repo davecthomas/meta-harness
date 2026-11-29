@@ -35,11 +35,32 @@ def _ensure_database(url: str) -> None:
 
 
 TEST_DATABASE_URL = _test_database_url()
+# Set where a database was promised, as in a task's sandbox: the tests then stop when it cannot be reached.
+REQUIRED = os.environ.get("MH_REQUIRE_DATABASE") == "1"
+NO_DATABASE = (
+    "The test database cannot be reached, and this environment was given one (MH_REQUIRE_DATABASE=1). It may "
+    "have been stopped for using too much memory. Stop running tests: every database test would wait and then "
+    "skip. Say so in your answer; the next run gets a fresh database."
+)
+_unreachable = ""
 try:
     _ensure_database(TEST_DATABASE_URL)
-except Exception:  # noqa: BLE001 - no Postgres: the database tests skip
-    pass
+except Exception as err:  # noqa: BLE001 - no Postgres: the database tests skip, or the run stops when one is required
+    _unreachable = f"{type(err).__name__}: {err}"
 os.environ["MH_DATABASE_URL"] = TEST_DATABASE_URL
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Stops the run before any test when a required database is not there."""
+    if REQUIRED and _unreachable:
+        pytest.exit(f"{NO_DATABASE} ({_unreachable})", returncode=3)
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    """Stops the run when a required database goes away part-way: a test that skips for want of Postgres is
+    the first sign, and hundreds more would follow it, each after a connection timeout."""
+    if REQUIRED and report.skipped and "no Postgres" in str(report.longrepr):
+        pytest.exit(NO_DATABASE, returncode=3)
 
 
 @pytest.fixture

@@ -131,9 +131,9 @@ jobs:
       matrix:
         include:
           - part: python-a
-            checks: uv sync && uv run ruff check . && uv run pytest -q tests/planner tests/run_service tests/events
+            checks: uv sync && uv run ruff check . && uv run pytest -q -n auto tests/planner tests/run_service tests/events
           - part: python-b
-            checks: uv sync && uv run pytest -q --ignore=tests/planner --ignore=tests/run_service --ignore=tests/events
+            checks: uv sync && uv run pytest -q -n auto --ignore=tests/planner --ignore=tests/run_service --ignore=tests/events
           - part: console
             checks: cd console && npm ci --no-audit --no-fund && npm run typecheck && npm test && npm run brand && git diff --exit-code -- .
     steps:

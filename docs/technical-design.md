@@ -2243,11 +2243,19 @@ them:
   rewriting the profiles they keep. With `postgres`, the run service starts a
   Postgres container (`postgres:16-alpine`, or `MH_SANDBOX_POSTGRES_IMAGE`) on
   the run's own network before the sandbox. The container has its data in
-  memory, one CPU and 512 MB, and no port on the host. The run service waits
-  until it takes connections. The sandbox is given its URL as `DATABASE_URL`
+  memory, two CPUs and 2 GB, and no port on the host. Its data counts against
+  that memory: at 512 MB a test suite run across cores filled it and the
+  kernel killed the database (2026-11-29). Killed all the same, it starts
+  again empty. The run service waits until it takes connections. The sandbox is given its URL as `DATABASE_URL`
   and `MH_DATABASE_URL` (or the names in `MH_SANDBOX_DATABASE_ENV`), and
   reaches it by name, not through the egress proxy. It is removed with the
   sandbox. So a task's tests that need a database run in its sandbox (#200).
+  The sandbox is told how many cores it has (`PYTEST_XDIST_AUTO_NUM_WORKERS`,
+  `VITEST_MAX_THREADS`, `VITEST_MAX_FORKS`, `MH_SANDBOX_CPUS`): a tool that
+  counts cores sees the machine's, and `pytest -n auto` started 16 workers
+  in a sandbox allowed 2. A run given a database also gets
+  `MH_REQUIRE_DATABASE=1`, and this repo's tests stop at once when that
+  database cannot be reached (`tests/conftest.py`), with what to do.
   Before, this repo's `db` tests could not run there, and every review
   reported it. One fix run spent 75 turns trying to start a Postgres in
   `/tmp`.

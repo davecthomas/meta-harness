@@ -626,9 +626,12 @@ def test_the_sandbox_checks_parts_run_everything_the_one_command_runs():
     python, console = whole.split(" && cd console && ", 1)
     assert parts["console"] == f"cd console && {console}"
     # The two Python parts: the first names some test folders, the second ignores exactly those and runs the rest.
-    named = parts["python-a"].split("uv run pytest -q ", 1)[1].split()
+    # Across cores, as a task's agent runs them: run one at a time, the check never met the run that filled the
+    # sandbox's database.
+    named = parts["python-a"].split("uv run pytest -q -n auto ", 1)[1].split()
     assert named and all((ROOT / folder).is_dir() for folder in named)
-    assert parts["python-b"] == "uv sync && uv run pytest -q " + " ".join(f"--ignore={folder}" for folder in named)
+    ignored = " ".join(f"--ignore={folder}" for folder in named)
+    assert parts["python-b"] == f"uv sync && uv run pytest -q -n auto {ignored}"
     assert parts["python-a"].replace(" " + " ".join(named), "") == python
     # One check, under its old name, stands for all the parts.
     result = workflow.split("  image-checks:", 1)[1].split("\n  harness-server:", 1)[0]
