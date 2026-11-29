@@ -701,6 +701,13 @@ async def read_pull_request(repo: str, number: int) -> PullRequest:
     )
 
 
+async def head_commit(repo: str) -> dict[str, str]:
+    """The default branch's newest commit: its sha and the first line of its message. Read only."""
+    commit = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/commits/HEAD") or {}
+    message = str(((commit.get("commit") or {}).get("message")) or "")
+    return {"sha": str(commit.get("sha", "")), "title": message.splitlines()[0] if message else ""}
+
+
 async def branch_head(repo: str, branch: str) -> str:
     """The branch's newest commit."""
     commit = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/commits/{branch}") or {}

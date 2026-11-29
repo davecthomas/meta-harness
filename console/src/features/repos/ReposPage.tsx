@@ -87,14 +87,24 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
             {repo.reruns.map((r) => <Text key={r.check} size="xs" c="dimmed">{r.check} was run again {count(r.times, "time", "times")} this week</Text>)}
           </Stack>
           <Stack gap={2}>
-            <Label>Last change that went live</Label>
-            {repo.live ? (
+            <Label>Last deploy</Label>
+            {repo.deployed ? (
+              // The newest commit on the default branch and how its deploy job ended, whoever merged it.
+              <>
+                <Text size="sm" lineClamp={2}>{repo.deployed.title || repo.deployed.sha.slice(0, 7)}</Text>
+                <Text size="xs" c={repo.deployed.state === "failed" ? "red" : "dimmed"}>
+                  {repo.deployed.state === "passed" ? "Deployed" : repo.deployed.state === "failed" ? "The deploy failed" : "Deploying now"}
+                  {repo.deployed.at ? `, ${when(repo.deployed.at)}` : ""}
+                  {repo.deployed.url && <> · <Anchor href={repo.deployed.url} target="_blank" rel="noreferrer" size="xs">Deploy log</Anchor></>}
+                </Text>
+              </>
+            ) : repo.live ? (
               <>
                 <Anchor component={Link} to={`/tasks/${repo.live.task_id}`} size="sm" lineClamp={2}>{repo.live.title || repo.live.task_id}</Anchor>
                 {repo.live.at && <Text size="xs" c="dimmed">{when(repo.live.at)}</Text>}
               </>
             ) : repo.deploy_check ? (
-              <Text size="sm" c="dimmed">No change Muxxy merged here has been deployed yet.</Text>
+              <Text size="sm" c="dimmed">The deploy job has not run on the newest commit yet.</Text>
             ) : (
               // Muxxy looks for a GitHub job whose name says it deploys. Without one it cannot tell when a merged
               // change is live, and the person who knows the repo names it.

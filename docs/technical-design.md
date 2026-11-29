@@ -1127,13 +1127,19 @@ Repos have a page of their own in the console (`console/src/features/repos`,
 goal or a registry entry, a failing base first: how its base stands and where
 that was said, the fix for a failing one, how long its checks usually take,
 each check re-run for failing by chance in the last seven days, the goals and
-running tasks there, the last change its deploy check said was live, and its
+running tasks there, its last deploy, and its
 settings. It reads what is already recorded, and asks the code host only for
-the checks' usual times, kept ten minutes. The page's Settings tab is the
+the checks on the default branch's newest commit and that commit, kept ten
+minutes. The last deploy comes from them: the deploy job's run on that commit,
+whoever merged it, with whether it passed, when, and its log. The deploy job
+is the one the repo's settings name, else the one check whose name says it
+deploys (`repos.found_deploy_check`). It once counted only the merges a Muxxy
+task made and then watched, so a repo whose changes people merged showed no
+deploy at all. The page's Settings tab is the
 repositories' configuration, moved from Configuration with its review, save
 and history; `/config?kind=repos` opens it. The sidebar's entry counts the
-repos whose base fails. One marker, "Base passes" or "Base fails N checks",
-reads the same health beside a goal's repos and under New goal's repo picker.
+repos whose base fails. One marker, "Checks pass on the default branch" or
+"N checks fail on the default branch", reads the same health beside a goal's repos and under New goal's repo picker.
 
 A review is told which changed lines no test runs. This repo's checks report
 them on each pull request as one comment, found by its first line

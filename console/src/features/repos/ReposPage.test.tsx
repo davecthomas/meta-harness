@@ -151,3 +151,14 @@ test("a user who is not a sysadmin sees each repo's health and their own way to 
   expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
   expect(screen.queryByRole("link", { name: /Add repository/ })).toBeNull();
 });
+
+test("the last deploy is the deploy job's newest run on the default branch, whoever merged", async () => {
+  serve([{ ...GREEN, live: null, deployed: { check: "deploy to Google Cloud", state: "passed", at: "2026-11-29T16:20:00Z", url: "https://github.com/acme/web/actions/runs/1", sha: "8eab9b4c0", title: "fix/plain-text: every screen says what it shows (#773)" } }]);
+  show();
+  const box = within(await screen.findByTestId("repo-health-acme/web"));
+  expect(box.getByText("Last deploy")).toBeTruthy();
+  expect(box.getByText("fix/plain-text: every screen says what it shows (#773)")).toBeTruthy();
+  expect(box.getByText(/^Deployed, /)).toBeTruthy();
+  expect(box.getByRole("link", { name: "Deploy log" }).getAttribute("href")).toBe("https://github.com/acme/web/actions/runs/1");
+  expect(box.queryByText(/cannot tell when a change goes live/)).toBeNull();
+});

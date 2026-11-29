@@ -133,9 +133,12 @@ def _fix(repo: str) -> dict | None:
     }
 
 
-def gather(tasks: Any, events: Any, usual: dict[str, dict[str, int]]) -> list[dict]:
+def gather(
+    tasks: Any, events: Any, usual: dict[str, dict[str, int]], deploys: dict[str, dict] | None = None
+) -> list[dict]:
     """Every repo with an open goal or a registry entry, a failing base first, then by name. usual: each
-    repo's checks with how long each usually takes, as far as they are known."""
+    repo's checks with how long each usually takes, as far as they are known. deploys: each repo's deploy job
+    on its default branch's newest commit (last_deploy in the planner service)."""
     with db.connect(autocommit=True) as conn:
         goals = store.list_goals(conn, list(OPEN))
     registered = repos.registry()
@@ -200,6 +203,8 @@ def gather(tasks: Any, events: Any, usual: dict[str, dict[str, int]]) -> list[di
                 "tasks": (work.get(key) or {}).get("tasks", 0),
                 "pulls": (work.get(key) or {}).get("pulls", 0),
                 "live": live.get(key),
+                # The deploy job's newest run on the default branch, whoever merged: what last went live.
+                "deployed": (deploys or {}).get(key),
                 # The security alerts filed as issues for it (planner/security_alerts.py).
                 "alerts": alerts.get(key, 0),
             }
@@ -213,6 +218,7 @@ def register(
     tasks: Any,
     events: Any,
     usual_seconds: Callable[[str], Awaitable[dict[str, int]]],
+    last_deploy: Callable[[str, str], Awaitable[dict | None]] | None = None,
 ) -> None:
     @app.get("/v1/repos/health")
     async def repos_health(who: str = Depends(operator)) -> dict:
@@ -228,8 +234,13 @@ def register(
             )
 
         usual: dict[str, dict[str, int]] = {}
+        deploys: dict[str, dict] = {}
         for name in await asyncio.to_thread(names):
             if "/" in name and not name.startswith(("/", ".")):
                 usual[name.lower()] = await usual_seconds(name)
-        found = await asyncio.to_thread(gather, tasks, events, usual)
+                listed = repos.get(name)
+                deploy = (listed.deploy_check if listed else "") or repos.found_deploy_check(usual[name.lower()])
+                if deploy and last_deploy is not None and (ran := await last_deploy(name, deploy)):
+                    deploys[name.lower()] = ran
+        found = await asyncio.to_thread(gather, tasks, events, usual, deploys)
         return {"repos": found, "failing": sum(1 for r in found if r["base"] and r["base"]["state"] == "failing")}

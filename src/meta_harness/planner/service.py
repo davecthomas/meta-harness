@@ -1084,20 +1084,49 @@ def create_app(
 
     # How long each of a repo's checks took on its default branch's newest commit, kept a while: what a wait for
     # checks usually lasts, read once for every task that asks.
-    usual_checks: dict[str, tuple[float, dict[str, int]]] = {}
+    # Each repo's checks on that commit, and the commit, kept the same while: the Repos page reads its last deploy
+    # from them.
+    usual_checks: dict[str, tuple[float, dict[str, int], list[dict], dict[str, str]]] = {}
 
-    async def usual_seconds(repo: str) -> dict[str, int]:
+    async def head_checks(repo: str) -> tuple[dict[str, int], list[dict], dict[str, str]]:
         kept = usual_checks.get(repo)
         if kept and time.monotonic() - kept[0] < USUAL_CHECKS_SECONDS:
-            return kept[1]
+            return kept[1], kept[2], kept[3]
         try:
             found = await code_host.check_details(repo, "HEAD")
         except code_host.CodeHostError as err:
-            log.warning("could not read %s's usual check times: %s", repo, err)
-            return kept[1] if kept else {}
+            log.warning("could not read %s's checks on its default branch: %s", repo, err)
+            return (kept[1], kept[2], kept[3]) if kept else ({}, [], {})
+        # The commit only names the last deploy: the checks stand without it.
+        try:
+            commit = await code_host.head_commit(repo)
+        except Exception as err:  # noqa: BLE001 - the deploy is shown by its log, with no title
+            log.warning("could not read %s's newest commit: %s", repo, err)
+            commit = {}
         usual = {check["name"]: check["seconds"] for check in found if check["seconds"] is not None}
-        usual_checks[repo] = (time.monotonic(), usual)
-        return usual
+        usual_checks[repo] = (time.monotonic(), usual, found, commit)
+        return usual, found, commit
+
+    async def usual_seconds(repo: str) -> dict[str, int]:
+        return (await head_checks(repo))[0]
+
+    async def last_deploy(repo: str, deploy: str) -> dict | None:
+        """The deploy job's run on the default branch's newest commit, whoever merged it: how it ended, when, its
+        log, and the commit. None when that commit has no run of it."""
+        _, found, commit = await head_checks(repo)
+        run = next((check for check in found if check["name"] == deploy), None)
+        if run is None:
+            return None
+        return {
+            "check": deploy,
+            "state": "running"
+            if run.get("status") != "completed"
+            else ("passed" if run.get("conclusion") == "success" else "failed"),
+            "at": run.get("completed_at") or run.get("started_at") or "",
+            "url": run.get("url") or "",
+            "sha": commit.get("sha", ""),
+            "title": commit.get("title", ""),
+        }
 
     @app.get("/v1/pulls/{task_id}/checks")
     async def pull_checks(task_id: str, who: str = Depends(operator)) -> dict:
@@ -2113,7 +2142,7 @@ def create_app(
     plan_api.register(app, operator, load, events, tracker, tasks, activate, issues_to_plan, plan_again, sizer=size)
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
-    repo_health.register(app, operator, tasks, events, usual_seconds)
+    repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy)
     github_api.register(app, operator, events, github_transport)
     reach.register(app, operator, github_transport)
     acts_as_api.register(app, operator, load, events, github_transport)
