@@ -83,8 +83,10 @@ def actionable(
             action = of_plan
         else:
             action = "raise_budget" if goal["status"] == "budget_exhausted" else "open_issue"
-        # Nor while a second model is checking this version: its findings may change the plan.
-        if (replanning or (plan or {}).get("reviewing")) and action in ("approve_plan", "fix_plan"):
+        # Nor while a second model is checking this version: its findings may change the plan. Nor while an
+        # approval is creating the plan's tasks: it was asked for already.
+        busy = (plan or {}).get("reviewing") or (plan or {}).get("approving")
+        if (replanning or busy) and action in ("approve_plan", "fix_plan"):
             continue
         out.append(
             {
@@ -152,6 +154,12 @@ def plan_decision(
 
     While a review runs the decision has a link (Approve now): a way through that is not the recommended
     course. The console draws it as a plain button beside the others, never the filled one."""
+    if plan is not None and plan.get("approving") and goal["status"] == "planning":
+        # An approval is running: it writes each new task, which takes minutes. Nothing is asked meanwhile, so
+        # no button is offered that would be refused.
+        made, drafts = len(plan.get("created") or {}), len(plan.get("drafts") or [])
+        progress = f" Creating its tasks: {made} of {drafts} so far." if drafts else ""
+        return {"state": "approving", "says": f"Starting the goal.{progress}", "buttons": []}
     again = f" (up to {_usd(planning_usd)})" if planning_usd is not None else ""
     replan = {"action": "replan", "label": f"Plan again{again}"}
     drafting = bool(goal.get("plan_task_id"))

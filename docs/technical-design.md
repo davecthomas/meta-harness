@@ -3234,9 +3234,9 @@ emits `goal_met`, when all of this holds. It has held at least one issue, its
 issues are all closed, and its label has no open issue it could take in. None
 of its tasks is queued, blocked, running, taken over, ready or unresolved.
 A goal that never held an issue waits for its first one, and a paused goal,
-including one saved without starting, is not checked. An operator completes a
-goal with Complete goal and reopens a `met` or `canceled` one with Reopen
-goal. A reopened goal whose label has no open issue is met again on its next
+including one saved without starting, is not checked. An operator reopens a `met` or `canceled` goal with Reopen goal. The
+goal page has no button to complete a goal by hand: a goal is met when its
+work is, and Cancel goal stops one whose work no longer matters. A reopened goal whose label has no open issue is met again on its next
 sweep. Every change of status is a `goal_changed` event, the goal's history.
 Nothing sets `stalled` yet. `success_criteria`, the modality classifier and
 latitude are planned.
@@ -5538,11 +5538,10 @@ An action that stops or ships work, or cannot be taken back, asks first
 (`console/src/components/ConfirmButton.tsx`). Its dialog says what will happen
 and what will not, and the action runs only from the dialog's own button. A
 failure keeps the dialog open with why and that nothing changed. Cancel task,
-Merge, Mark done, an ended task's Cancel, Clear selected on the Tasks page and
-Complete goal all ask. So do Cancel goal, Remove from goal and the kill
+Merge, Mark done, an ended task's Cancel and Clear selected on the Tasks page
+all ask. So do Cancel goal, Remove from goal and the kill
 switch. Cancel task stops a working task's run and leaves its unpublished
-changes in its workspace, and cancels a task that has not started. Complete
-goal lets running tasks go on and leaves unstarted ones queued. The button
+changes in its workspace, and cancels a task that has not started. The button
 that raises a
 goal's budget reads "Raise budget"; "Resume" is only a paused goal's.
 

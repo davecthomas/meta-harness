@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -171,17 +171,14 @@ test("an approval shows its tasks being created, and an answer that never comes 
 
   const progress = await screen.findByTestId("approve-progress");
   expect(progress.textContent).toContain("Creating its tasks: 0 of 3 so far.");
-  expect(progress.textContent).toContain("nothing else needs you");
+  // It is a line in the page, never a popup over it.
+  expect(progress.closest('[role="dialog"]')).toBeNull();
   await waitFor(() => expect(screen.queryByRole("button", { name: "Approve and start" })).toBeNull());
   expect(screen.queryByTestId("approve-error")).toBeNull();
 
   created = { store: "o/a#1", api: "o/a#2" };
   await waitFor(() => expect(screen.getByTestId("approve-progress").textContent).toContain("2 of 3 so far"), { timeout: 5000 });
   expect(asks.filter((a) => a.endsWith("/approve")).length).toBe(1);
-
-  // The operator may close it: the goal starts the same.
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "" }));
-  await waitFor(() => expect(screen.queryByTestId("approve-progress")).toBeNull());
 
   status = "active";
   await waitFor(() => expect(approved).toEqual([1]), { timeout: 5000 });
@@ -452,6 +449,18 @@ test("while the planner writes a new version, the section says which, and keeps 
   expect(drafting.textContent).toContain("Version 1 stays below until the new one is ready. The new one appears here without a reload.");
   expect(drafting.textContent).toMatch(/Planning for /);
   expect(screen.getAllByText("Build store").length).toBeGreaterThan(0);
+});
+
+test("a goal waits for its plan's approval, and a YOLO goal says it approves the plan itself", async () => {
+  const writing = planned({}, { planning_task_id: "t-plan-2", planning_asked_at: "2026-11-10T10:05:00Z" } as Partial<Plan>);
+  show(writing);
+  expect((await screen.findByTestId("plan-drafting")).textContent).toContain("No task starts until you approve a plan.");
+  cleanup();
+
+  show(writing, { ...GOAL, autonomy: "yolo" } as Goal);
+  const drafting = await screen.findByTestId("plan-drafting");
+  expect(drafting.textContent).toContain("Muxxy approves the plan itself and starts its tasks.");
+  expect(drafting.textContent).not.toContain("until you approve");
 });
 
 test("a fix the planner applied itself is said in a few lines, with a way to undo it", async () => {

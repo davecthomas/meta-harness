@@ -5,7 +5,7 @@ import { UnstickGoal } from "./Unstick";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Anchor, Badge, Button, Center, Collapse, Group, Loader, Paper, SegmentedControl, Stack, Table, Text } from "@mantine/core";
-import { IconArrowBackUp, IconCircleCheck, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
+import { IconArrowBackUp, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { IssuesPicker } from "./IssuesPicker";
 import { STEP_EVENTS } from "../tasks/path";
 import { api, trackerTitle, goalStatus, goalTitle, type Goal, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
@@ -35,7 +35,6 @@ import { HeldActions, StrictIssuesEdit } from "./sizing";
 import { ProvenanceEdit, provenanceSummary, type ProvenanceGoal } from "./provenanceHeaders";
 import { useEventStream, useInfinite } from "../../hooks";
 import { DataTable, Empty, ErrorAlert, Facts, IssueLink, PageHeader, PrLink, ScrollFold, SectionTitle, StatusBadge, when } from "../../components/ui";
-import { ConfirmButton } from "../../components/ConfirmButton";
 import { afterFailedChange } from "../../client";
 
 // How often an open goal's page rereads its issues.
@@ -333,21 +332,6 @@ export function GoalPage() {
             {/* Stopped by its budget, or past it and heading there: Resume raises the budget. */}
             {budgetStops(goal) && ["active", "budget_exhausted"].includes(goal.status) && budgetStanding(goal, spentNow) !== "ok" && (
               <ResumeBudget goalId={goal.id} goal={goal} onResumed={() => void act(async () => undefined)} />
-            )}
-            {["active", "paused", "stalled"].includes(goal.status) && goal.started_at && (
-              <ConfirmButton
-                label="Complete goal"
-                title="Mark this goal met?"
-                says="The goal is marked met and stops picking up new issues. Running tasks continue to their pull requests. Tasks that have not started stay queued and are not canceled. To stop the goal's work, use Cancel goal. You can reopen the goal later."
-                confirm="Mark it met"
-                color="teal"
-                variant="light"
-                leftSection={<IconCircleCheck size={16} />}
-                onConfirm={async () => {
-                  await api.goalAction(goal.id, "complete");
-                  await Promise.all([load(), loadProgress()]);
-                }}
-              />
             )}
             {!open && (
               <Button leftSection={<IconArrowBackUp size={16} />} onClick={() => act(() => api.goalAction(goal.id, "reopen"))}>Reopen goal</Button>

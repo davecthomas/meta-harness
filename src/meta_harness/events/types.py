@@ -1024,6 +1024,14 @@ REGISTRY: list[EventType] = [
             ["goal_id", "version", "source", "drafts"],
         ),
     ),
+    # An approval of a goal's plan began creating its tasks, and one that stopped before it finished. A
+    # finished one is plan_approved. Both tell a page showing the goal to read it again.
+    EventType("plan_approval_started", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"])),
+    EventType(
+        "plan_approval_stopped",
+        1,
+        _object({"goal_id": {"type": "string"}, "reason": {"type": "string"}}, ["goal_id", "reason"]),
+    ),
     EventType(
         "plan_approved",
         1,

@@ -335,8 +335,6 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   // the page does not wait on the answer: it reads the plan again every two seconds, shows how many tasks
   // exist so far, and ends when the goal has started or the approval says why it stopped.
   const approving = watching || !!shown?.approving;
-  // Closed by the operator: the goal starts the same, and the page shows its tasks as they come.
-  const [progressClosed, setProgressClosed] = useState(false);
   useEffect(() => {
     if (!approving) return;
     const timer = setInterval(() => void load(), APPROVING_MS);
@@ -478,15 +476,30 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       </SectionTitle>
       {unsaved.element}
       <ErrorAlert error={error} />
+      {/* An approval in progress says so in the page, where the plan is: a popup over it asked for nothing. */}
+      {approving && (
+        <Alert color="blue" mb="md" title="Starting the goal" data-testid="approve-progress" role="status">
+          <Group gap="xs">
+            <Loader size="xs" />
+            <Text size="sm">
+              {plan && plan.drafts.length > 0
+                ? `Creating its tasks: ${Object.keys(plan.created ?? {}).length} of ${plan.drafts.length} so far.`
+                : "Starting its tasks."}
+            </Text>
+          </Group>
+        </Alert>
+      )}
       {drafting && (
         <Alert color="blue" mb="md" title={plan ? `The planner is writing version ${plan.version + 1} of the plan` : "The planner is working on the plan"} data-testid="plan-drafting">
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">
               {planningFor(shown.planning_asked_at, now)}
-              {plan
-                ? `Version ${plan.version} stays below until the new one is ready. The new one appears here without a reload. No task starts until you approve a plan.`
-                : "No task starts until you approve its plan."}
+              {plan && `Version ${plan.version} stays below until the new one is ready. The new one appears here without a reload. `}
+              {/* A YOLO goal approves its own plan (planner/yolo.py): it is not told to wait for an approval. */}
+              {goal.autonomy === "yolo"
+                ? "Muxxy approves the plan itself and starts its tasks. It stops only at the budget, or at a serious problem it cannot fix."
+                : plan ? "No task starts until you approve a plan." : "No task starts until you approve its plan."}
             </Text>
             <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">Watch its run</Anchor>
           </Group>
@@ -621,19 +634,6 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setAsking(null)}>Close</Button>
           </Group>
-        </Stack>
-      </Modal>
-      <Modal opened={approving && asking !== "replan" && !progressClosed} onClose={() => setProgressClosed(true)} title="Starting the goal" size="lg">
-        <Stack gap="md" data-testid="approve-progress" role="status">
-          <Group gap="sm">
-            <Loader size="sm" />
-            <Text size="sm">
-              {plan && plan.drafts.length > 0
-                ? `Creating its tasks: ${Object.keys(plan.created ?? {}).length} of ${plan.drafts.length} so far.`
-                : "Starting its tasks."}
-            </Text>
-          </Group>
-          <Text size="sm" c="dimmed">Writing and checking each task takes a few minutes. You can close this or leave the page; nothing else needs you.</Text>
         </Stack>
       </Modal>
       {/* Only for the main goal page's own Approve, or after a refusal: the decision bar approves at once. */}

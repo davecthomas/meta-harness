@@ -151,6 +151,23 @@ def test_a_canceled_review_of_an_older_version_offers_another():
     assert all(b["action"] != "review_plan" for b in same["buttons"])
 
 
+def test_a_plan_being_approved_says_its_progress_and_offers_no_button():
+    plan = {"version": 1, "drafts": [{"draft_id": "a"}, {"draft_id": "b"}], "created": {"a": "o/r#1"}}
+
+    waiting = actions.plan_decision(_PLANNING, plan)
+    assert any(b["action"] == "approve_plan" for b in waiting["buttons"])
+
+    running = actions.plan_decision(_PLANNING, {**plan, "approving": True})
+    assert running == {
+        "state": "approving",
+        "says": "Starting the goal. Creating its tasks: 1 of 2 so far.",
+        "buttons": [],
+    }
+    # Once the goal has started, the plan reads as approved, whatever the claim says.
+    done = actions.plan_decision({"id": "g-1", "status": "active"}, {**plan, "approving": True})
+    assert done["state"] == "approved"
+
+
 def test_a_plan_reads_as_approved_only_when_it_was():
     plan = {"version": 1, "drafts": [{"draft_id": "a"}]}
 
