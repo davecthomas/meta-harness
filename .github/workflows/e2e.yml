@@ -192,7 +192,7 @@ jobs:
   harness-server:
     name: harness server tests
     needs: scope
-    if: ${{ always() && needs.scope.outputs.slow != 'docs' }}
+    if: ${{ always() && needs.scope.outputs.slow != 'docs' && needs.scope.outputs.slow != 'console' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
