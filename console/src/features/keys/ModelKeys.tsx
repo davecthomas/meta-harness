@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { StateLabel } from "../../components/StateLabel";
-import { Button, Group, Paper, PasswordInput, Stack, Text, Title } from "@mantine/core";
+import { Button, Group, Paper, PasswordInput, Stack, Text, TextInput, Title } from "@mantine/core";
 import { call } from "../../client";
 import { ErrorAlert } from "../../components/ui";
 
@@ -37,6 +37,8 @@ export function ModelKeysSection() {
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  // The providers whose key is being typed: a stored key, or the deployment's, shows as it stands until asked.
+  const [editing, setEditing] = useState<Record<string, boolean>>({});
   useEffect(() => {
     keysApi.mine().then(setFound, (err) => setError(`${say(err)}. Reload the page to try again.`));
   }, []);
@@ -48,6 +50,8 @@ export function ModelKeysSection() {
     try {
       setFound(await action());
       setTyped((now) => ({ ...now, [provider]: "" }));
+      // Saved or removed: the row goes back to showing how the key stands.
+      setEditing((now) => ({ ...now, [provider]: false }));
     } catch (err) {
       setError(`${say(err)}. Press ${again} to try again.`);
     } finally {
@@ -55,14 +59,43 @@ export function ModelKeysSection() {
     }
   };
 
+  const ownKey = (found?.keys ?? []).some((key) => key.set);
   return (
     <Paper p="md" withBorder maw={720} mb="lg" data-testid="model-keys">
       <Title order={4} mb="sm">Model keys</Title>
-      <Text size="sm" c="dimmed" mb="md">Your keys pay for every model call made for your work.</Text>
+      <Text size="sm" c="dimmed" mb="md">
+        {found?.deployment_keys && !ownKey
+          ? "Your work uses the deployment's keys. You can add a key of your own, and it will pay for your work instead."
+          : "Your keys pay for every model call made for your work."}
+      </Text>
       <ErrorAlert error={error} />
       <Stack gap="sm">
         {(found?.keys ?? []).map((key) => {
           const value = typed[key.provider] ?? "";
+          const entering = editing[key.provider] || (!key.set && !found?.deployment_keys);
+          const stop = () => setEditing((now) => ({ ...now, [key.provider]: false }));
+          if (!entering) {
+            // A stored key shows as stars and its last four characters, so its owner knows it at a glance. No
+            // eye: the key itself never comes back to the browser, so there is nothing an eye could show.
+            return (
+              <Group key={key.provider} gap="sm" align="flex-end" wrap="wrap" data-testid={`model-key-${key.provider}`}>
+                <TextInput
+                  label={key.name}
+                  aria-label={`${key.name} API key`}
+                  readOnly
+                  value={key.set ? `*********${key.hint}` : "The deployment's key"}
+                  styles={{ input: { fontFamily: key.set ? "var(--mantine-font-family-monospace)" : undefined, cursor: "default" } }}
+                  style={{ flex: "1 1 280px" }}
+                />
+                <Button variant="default" disabled={busy !== null} onClick={() => setEditing((now) => ({ ...now, [key.provider]: true }))}>
+                  {key.set ? "Replace" : "Use my own key"}
+                </Button>
+                {key.set && (
+                  <Button variant="default" disabled={busy !== null} onClick={() => void act(key.provider, () => keysApi.remove(key.provider), "Remove")}>Remove</Button>
+                )}
+              </Group>
+            );
+          }
           return (
             <form
               key={key.provider}
@@ -73,25 +106,24 @@ export function ModelKeysSection() {
               }}
             >
               <Group gap="sm" align="flex-end" wrap="wrap">
+                {/* The eye shows what is being typed, so a pasted key can be checked before it is saved. */}
                 <PasswordInput
                   id={`model-key-${key.provider}-input`}
                   label={
                     <Group gap={6} component="span">
                       {key.name}
-                      {key.set ? <StateLabel state="good">{`Set, ends in ${key.hint}`}</StateLabel> : <StateLabel state={found?.deployment_keys ? "info" : "warn"}>{found?.deployment_keys ? "Using the deployment's key" : "Not set"}</StateLabel>}
+                      {!key.set && !found?.deployment_keys && <StateLabel state="warn">Not set</StateLabel>}
                     </Group>
                   }
                   aria-label={`${key.name} API key`}
-                  placeholder={key.set ? "Paste a new key to replace it" : "Paste your key"}
+                  placeholder={key.set ? "Paste the new key" : "Paste your key"}
                   autoComplete="off"
                   value={value}
                   onChange={(e) => setTyped((now) => ({ ...now, [key.provider]: e.currentTarget.value }))}
                   style={{ flex: "1 1 280px" }}
                 />
                 <Button type="submit" loading={busy === key.provider} disabled={!value.trim() || busy !== null}>Save</Button>
-                {key.set && (
-                  <Button variant="default" disabled={busy !== null} onClick={() => void act(key.provider, () => keysApi.remove(key.provider), "Remove")}>Remove</Button>
-                )}
+                {editing[key.provider] && <Button variant="default" disabled={busy !== null} onClick={stop}>Cancel</Button>}
               </Group>
             </form>
           );

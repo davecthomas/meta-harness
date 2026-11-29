@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { AdminProvider } from "../../components/Role";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -130,4 +131,21 @@ test("under a repo picker only the chosen repos whose base fails are named, with
   expect(lines.textContent).toContain("acme/api");
   expect(lines.textContent).not.toContain("acme/web");
   expect(lines.textContent).toContain("its tasks are told what already fails");
+});
+
+test("a user who is not a sysadmin sees each repo's health and their own way to set checks, and no registry settings", async () => {
+  serve([GREEN]);
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/repos?tab=settings"]}>
+        <AdminProvider value={false}>
+          <ReposPage />
+        </AdminProvider>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const box = within(await screen.findByTestId("repo-health-acme/web"));
+  expect(box.getByRole("link", { name: "Set your own checks" }).getAttribute("href")).toBe("/settings");
+  expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Add repository/ })).toBeNull();
 });

@@ -33,7 +33,7 @@ function show(first: ModelKeys, answer?: (method: string, url: string) => Respon
   return asked;
 }
 
-test("a user pastes a key, saves it, and then sees only that it is set", async () => {
+test("a user pastes a key, saves it, and then sees it as stars and its last four characters", async () => {
   const asked = show(KEYS());
   const row = await screen.findByTestId("model-key-anthropic");
   expect(row.textContent).toContain("Not set");
@@ -44,8 +44,12 @@ test("a user pastes a key, saves it, and then sees only that it is set", async (
   fireEvent.change(field, { target: { value: "sk-ant-secret-key-1234WXYZ" } });
   fireEvent.click(save);
   await waitFor(() => expect(asked).toEqual([{ method: "PUT", url: "/v1/me/keys/anthropic", body: { key: "sk-ant-secret-key-1234WXYZ" } }]));
-  await waitFor(() => expect(screen.getByTestId("model-key-anthropic").textContent).toContain("Set, ends in WXYZ"));
-  expect((within(screen.getByTestId("model-key-anthropic")).getByLabelText("Anthropic API key") as HTMLInputElement).value).toBe("");
+  // The stored key shows so its owner knows it, never the key itself, and with no eye that could show nothing.
+  await waitFor(() => expect((within(screen.getByTestId("model-key-anthropic")).getByLabelText("Anthropic API key") as HTMLInputElement).value).toBe("*********WXYZ"));
+  const stored = within(screen.getByTestId("model-key-anthropic")).getByLabelText("Anthropic API key") as HTMLInputElement;
+  expect(stored.readOnly).toBe(true);
+  expect(stored.type).toBe("text");
+  expect(within(screen.getByTestId("model-key-anthropic")).getByRole("button", { name: "Replace" })).toBeTruthy();
 });
 
 test("a set key can be removed, and one that is not set offers no Remove", async () => {
@@ -70,4 +74,17 @@ test("a refusal is shown with what to press, and the typed key stays", async () 
 test("with users' keys off in the deployment, the section is not shown", async () => {
   show({ enabled: false, keys: [] });
   await waitFor(() => expect(screen.queryByTestId("model-keys")).toBeNull());
+});
+
+test("an admin on the deployment's keys is told so, with no empty box that reads as a missing key", async () => {
+  show({ ...KEYS(), deployment_keys: true });
+  const row = await screen.findByTestId("model-key-anthropic");
+  expect((within(row).getByLabelText("Anthropic API key") as HTMLInputElement).value).toBe("The deployment's key");
+  expect(row.textContent).not.toContain("Not set");
+  expect(screen.getByTestId("model-keys").textContent).toContain("Your work uses the deployment's keys.");
+  // Their own key is one press away, and the eye shows what they type.
+  fireEvent.click(within(row).getByRole("button", { name: "Use my own key" }));
+  expect((within(screen.getByTestId("model-key-anthropic")).getByLabelText("Anthropic API key") as HTMLInputElement).type).toBe("password");
+  fireEvent.click(within(screen.getByTestId("model-key-anthropic")).getByRole("button", { name: "Cancel" }));
+  expect((within(screen.getByTestId("model-key-anthropic")).getByLabelText("Anthropic API key") as HTMLInputElement).value).toBe("The deployment's key");
 });

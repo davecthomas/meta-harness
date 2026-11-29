@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useAdmin } from "../../components/Role";
 import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -23,7 +24,7 @@ const Label = ({ children }: { children: string }) => (
 const SAYS_HEALTH = "This shows whether the checks pass on each repo's default branch, and the open goals in each repo.";
 const unchecked = (repo: RepoHealth): string =>
   repo.default_checks.length === 0
-    ? "This repo has no checks set. Add them under Edit settings."
+    ? "This repo has no checks set. Add them with the link at the top of this box."
     : "The checks have not run on the newest commit yet. Muxxy runs them when the next task starts in this repo.";
 
 const settingsOf = (repo: string) => `/repos?tab=settings&repo=${encodeURIComponent(repo)}`;
@@ -58,6 +59,7 @@ function Base({ repo }: { repo: RepoHealth }) {
 }
 
 function RepoBox({ repo }: { repo: RepoHealth }) {
+  const admin = useAdmin();
   const failing = repo.base?.state === "failing";
   const idle = repo.goals.length === 0;
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -70,7 +72,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
             {repo.base && <BaseBadge repo={repo} link={false} />}
           </Group>
           <Group gap="md">
-            <Anchor component={Link} to={settingsOf(repo.repo)} size="sm">{repo.registered ? "Edit settings" : "Add its settings"}</Anchor>
+            <Anchor component={Link} to={admin ? settingsOf(repo.repo) : "/settings"} size="sm">{!admin ? "Set your own checks" : repo.registered ? "Edit settings" : "Add its settings"}</Anchor>
             <FixAction repo={repo} />
           </Group>
         </Group>
@@ -96,7 +98,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
             ) : (
               <>
                 <Text size="sm" c="dimmed">Muxxy does not know which check deploys this repo.</Text>
-                <div><Button component={Link} to={settingsOf(repo.repo)} size="compact-xs" variant="light">Pick the deploy check</Button></div>
+                <div><Button component={Link} to={admin ? settingsOf(repo.repo) : "/settings"} size="compact-xs" variant="light">Pick the deploy check</Button></div>
               </>
             )}
           </Stack>
@@ -171,24 +173,27 @@ function Settings() {
 
 export function ReposPage() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "settings" ? "settings" : "health";
+  // The registry's settings are a sysadmin's to read and change. A user sets their own checks for a repo on
+  // their Settings page, so they see the health of the repos here and no Settings tab.
+  const admin = useAdmin();
+  const tab = admin && params.get("tab") === "settings" ? "settings" : "health";
   return (
     <>
       <PageHeader
         title="Repos"
         // The Settings tab has its own Add repository, beside the list it adds to: one button, not two.
-        actions={tab === "health" ? <Button component={Link} to="/repos?tab=settings&add=1" variant="default" leftSection={<IconPlus size={16} />}>Add repository</Button> : undefined}
+        actions={admin && tab === "health" ? <Button component={Link} to="/repos?tab=settings&add=1" variant="default" leftSection={<IconPlus size={16} />}>Add repository</Button> : undefined}
       />
       <Tabs value={tab} onChange={(value) => setParams(value === "settings" ? { tab: "settings" } : {})} keepMounted={false}>
         <Tabs.List mb="lg">
           <Tabs.Tab value="health">Health</Tabs.Tab>
-          <Tabs.Tab value="settings">Settings</Tabs.Tab>
+          {admin && <Tabs.Tab value="settings">Settings</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="health">
           <Text size="sm" c="dimmed" mb="sm">{SAYS_HEALTH}</Text>
           <Health />
         </Tabs.Panel>
-        <Tabs.Panel value="settings"><Settings /></Tabs.Panel>
+        {admin && <Tabs.Panel value="settings"><Settings /></Tabs.Panel>}
       </Tabs>
     </>
   );
