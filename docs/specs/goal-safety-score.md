@@ -16,13 +16,17 @@ adds a refusal to `POST /v1/goals/{id}/approve`, is outside this goal.
 ## What we want
 
 - **The score** as `docs/specs/goal-safety.md` says under "The score": one structured call for each saved plan
-  version, on `planning.safety.model`, kept with the version, its cost recorded as `goal_safety_scored`, and
+  version, on the "Score a goal's safety" job's model, kept with the version, its cost recorded as `goal_safety_scored`, and
   tried again at the next sweep when it cannot be made.
 - **The prompts** from that file's "The prompts", word for word: the system prompt, the prompt's layout between
   its markers, and the answer's schema. A test compares the system prompt in the code with the one in that
   file, so the two cannot differ.
 - **The settings** in Configuration, Planning, as "What an admin sets" says: score goals, ask at, block at, and
-  the model picked from the models the Gateway lists. The settings refuse a block threshold below the ask threshold.
+  the thresholds. The settings refuse a block threshold below the ask threshold.
+- **The model** is a job on the AI models page, "Score a goal's safety", like every other model Muxxy uses
+  (`src/meta_harness/config/ai_models.py`, `docs/specs/ai-models.md`): a list tried in order, picked from the
+  allowed models, shipped as Claude Haiku 4.5, then GPT-6 Luna. The gateway tries the second when the first
+  cannot be used. Planning's settings name no model.
 - **The badge** beside the goal's status, as "What the operator sees" says: Safe, Check, Unsafe or Not scored,
   with the reasons on hover, and the reasons in the plan's decision box above its buttons when the badge is not
   Safe. The plan's read (`GET /v1/goals/{id}/plan`) serves the score, the reasons and the badge's word, so the
@@ -52,6 +56,6 @@ console/src/features/performance, tests/planner/test_goal_safety.py
   Nothing here holds a plan.
 - A console test: the badge for each state, the reasons on hover, and the reasons in the decision box above
   its buttons for a plan that is not Safe.
-- A console test: the settings pick the model from the list, refuse a block threshold below the ask
-  threshold, and save.
+- A console test: the settings refuse a block threshold below the ask threshold, and save.
+- A test: the AI models page lists "Score a goal's safety", and the scoring call names its job.
 - `uv run pytest -q tests/planner tests/events` and `npm test` in `console/` pass.

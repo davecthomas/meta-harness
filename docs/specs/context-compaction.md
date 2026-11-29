@@ -28,9 +28,11 @@ When a call still fails for length, the run compacts and repeats that call once.
 
 ### A cheaper model writes the summary
 
-The cheapest tier's model writes the summary, through the HTTP Gateway, inside the run's own spend limit. Its cost counts against the run like any other call.
+A cheap model writes the summary, through the HTTP Gateway, inside the run's own spend limit. Its cost counts against the run like any other call.
 
-When that call fails, the run's own model writes the summary, so a run never stops because the cheaper model was unavailable.
+The summarizing model is a job on the AI models page, "Summarize a long run", like every other model Muxxy uses (`src/meta_harness/config/ai_models.py`, `docs/specs/ai-models.md`). It is a list tried in order, picked from the allowed models, and ships as Claude Haiku 4.5, then GPT-6 Luna. The gateway tries the second when the first cannot be used, as it does for the other jobs of single calls.
+
+When every summarizing model fails, the run's own model writes the summary, so a run never stops because a cheaper model was unavailable.
 
 ### What a summary always holds
 
@@ -72,7 +74,7 @@ A run that compacts more than the profile's limit ends. Its task fails with a re
 
 ## Constraints
 
-- Code names no model: limits and the summarizing tier live in `config/`.
+- Code names no model: limits live in `config/`, and the summarizing model is a job on AI models.
 - The service checks every new setting at startup.
 - A change to what the run service's workflow runs goes behind a patch, with a recorded history.
 - An event type's schema never changes once merged: a compaction's new fields are a new version of the event.
