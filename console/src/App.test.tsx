@@ -109,7 +109,7 @@ test("without a session the console shows Google sign-in, and signing in opens t
 test.each([
   [["operator", "admin"], true],
   [["operator"], false],
-])("roles %j: the Admin menu shows only to an admin", async (roles, shown) => {
+])("roles %j: the Sysadmin menu shows only to a sysadmin", async (roles, shown) => {
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me") return respond({ identity: "operator@example.com", roles });
     if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
@@ -120,7 +120,7 @@ test.each([
 
   expect(await screen.findByRole("heading", { name: "Goals" })).toBeTruthy();
   // The admin pages share one entry at the bottom of the pane: a click opens them in a menu.
-  const menu = screen.queryByRole("button", { name: "Admin" });
+  const menu = screen.queryByRole("button", { name: "Sysadmin" });
   expect(!!menu).toBe(shown);
   if (menu) {
     fireEvent.click(menu);

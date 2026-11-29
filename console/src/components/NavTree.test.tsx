@@ -88,16 +88,16 @@ test("a list that could not be read says why and what to do", async () => {
 });
 
 test("the admin pages are one entry that opens a menu on a click, highlighted while one of them shows", async () => {
-  const items = [{ label: "Users", to: "/admin/users", icon: IconUsers }];
+  const items = [{ label: "Users", to: "/sysadmin/users", icon: IconUsers }];
   const { unmount } = show(<AdminMenu items={items} />, "/goals");
   expect(screen.queryByRole("menuitem", { name: "Users" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Admin" }).hasAttribute("data-active")).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Admin" }));
-  expect((await screen.findByRole("menuitem", { name: "Users" })).getAttribute("href")).toBe("/admin/users");
+  expect(screen.getByRole("button", { name: "Sysadmin" }).hasAttribute("data-active")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Sysadmin" }));
+  expect((await screen.findByRole("menuitem", { name: "Users" })).getAttribute("href")).toBe("/sysadmin/users");
   unmount();
 
-  show(<AdminMenu items={items} />, "/admin/users");
-  expect(screen.getByRole("button", { name: "Admin" }).hasAttribute("data-active")).toBe(true);
+  show(<AdminMenu items={items} />, "/sysadmin/users");
+  expect(screen.getByRole("button", { name: "Sysadmin" }).hasAttribute("data-active")).toBe(true);
 });
 
 test("the pane shows the first few of a long list and links to the page that has them all", async () => {

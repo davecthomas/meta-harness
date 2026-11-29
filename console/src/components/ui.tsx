@@ -89,7 +89,7 @@ export function ErrorAlert({ error, remedy }: { error: string | null; remedy?: R
               <Button size="compact-sm" variant="white" color="red" onClick={() => window.location.reload()}>Reload to try again</Button>
               {admin ? (
                 <Text size="xs">
-                  If it fails again, <Anchor component={Link} to={`/admin/logs?q=${encodeURIComponent(error.slice(0, 60))}&minutes=60`} size="xs">Admin, Logs</Anchor>{" "}
+                  If it fails again, <Anchor component={Link} to={`/sysadmin/logs?q=${encodeURIComponent(error.slice(0, 60))}&minutes=60`} size="xs">Sysadmin, Logs</Anchor>{" "}
                   has the warning that names it.
                 </Text>
               ) : (

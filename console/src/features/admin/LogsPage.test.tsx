@@ -23,7 +23,7 @@ test("the Logs page reads entries with its filters and opens the whole entry", a
   });
   render(
     <MantineProvider theme={theme}>
-      <MemoryRouter initialEntries={["/admin/logs?q=t-1&minutes=1440"]}>
+      <MemoryRouter initialEntries={["/sysadmin/logs?q=t-1&minutes=1440"]}>
         <LogsPage />
       </MemoryRouter>
     </MantineProvider>,

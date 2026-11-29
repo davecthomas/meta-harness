@@ -8,7 +8,7 @@ from meta_harness.edge.directory import Directory
 from meta_harness.edge.app import create_app
 
 
-def _edge(tmp_path, identity="dave@example.com", operators=("dave@example.com",), admins=()):
+def _edge(tmp_path, identity="dave@example.com", operators=("dave@example.com",), admins=(), sysadmins=None):
     seen: list[httpx.Request] = []
 
     def upstream(request: httpx.Request) -> httpx.Response:
@@ -25,6 +25,7 @@ def _edge(tmp_path, identity="dave@example.com", operators=("dave@example.com",)
         service_key="svc-key",
         transport=httpx.MockTransport(upstream),
         admins=set(admins),
+        sysadmins=set(sysadmins) if sysadmins is not None else None,
     )
     return TestClient(app), seen
 
@@ -73,7 +74,7 @@ def test_an_identity_outside_the_access_list_gets_403(tmp_path):
 
 def test_me_names_the_operator_and_with_no_admin_list_every_operator_is_an_admin(tmp_path):
     client, _ = _edge(tmp_path)
-    assert client.get("/v1/me").json() == {"identity": "dave@example.com", "roles": ["operator", "admin"]}
+    assert client.get("/v1/me").json() == {"identity": "dave@example.com", "roles": ["operator", "admin", "sysadmin"]}
 
 
 OPERATORS = ("dave@example.com", "ann@example.com")
@@ -109,7 +110,7 @@ def test_an_admin_changes_configuration_and_reads_what_is_deployed(tmp_path, mon
     monkeypatch.setenv("K_REVISION", "mh-edge-00042-abc")
     client, seen = _edge(tmp_path, identity="dave@example.com", operators=OPERATORS, admins=("dave@example.com",))
 
-    assert client.get("/v1/me").json()["roles"] == ["operator", "admin"]
+    assert client.get("/v1/me").json()["roles"] == ["operator", "admin", "sysadmin"]
     assert client.put("/v1/config/tiers", json={}).status_code == 200
     deployed = client.get("/v1/admin/deploys").json()
     assert (deployed["commit"], deployed["revision"]) == ("4a286e3", "mh-edge-00042-abc")
@@ -537,3 +538,28 @@ def test_a_session_lasts_36_hours_and_the_console_says_so() -> None:
     assert edge.SESSION_SECONDS == 36 * 3600
     screen = (Path(__file__).parents[1] / "console/src/features/auth/SignIn.tsx").read_text()
     assert f"Sessions last {edge.SESSION_SECONDS // 3600} hours." in screen
+
+
+def test_the_sysadmin_console_is_for_the_accounts_the_deployment_names_and_no_other_admin(tmp_path):
+    """MH_SYSADMINS is set by the deployment: nobody becomes a sysadmin from inside the console."""
+    both = ("dave@example.com", "ann@example.com")
+    dave, seen = _edge(tmp_path, identity="dave@example.com", operators=both, sysadmins=("dave@example.com",))
+    assert dave.get("/v1/me").json()["roles"] == ["operator", "admin", "sysadmin"]
+    assert dave.get("/v1/sysadmin/users").json()["path"] == "/v1/sysadmin/users"
+    assert seen[-1].headers["X-MH-Role"] == "admin"
+
+    # Ann is an admin by the first access list (no admin list: every operator), and not one the deployment names.
+    (tmp_path / "ann").mkdir()
+    ann, reached = _edge(tmp_path / "ann", identity="ann@example.com", operators=both, sysadmins=("dave@example.com",))
+    assert ann.get("/v1/me").json()["roles"] == ["operator"]
+    for path in ("/v1/sysadmin/users", "/v1/admin/users"):
+        refused = ann.get(path)
+        assert refused.status_code == 403 and "is not an admin" in refused.json()["detail"]
+    assert ann.put("/v1/config/repos", json={}).status_code == 403
+    assert not [r for r in reached if r.url.path.startswith(("/v1/sysadmin", "/v1/admin", "/v1/config"))]
+
+
+def test_with_no_sysadmin_list_the_users_roles_decide_as_before(tmp_path):
+    client, _ = _edge(tmp_path, admins=("dave@example.com",))
+    assert client.get("/v1/me").json()["roles"] == ["operator", "admin", "sysadmin"]
+    assert client.get("/v1/sysadmin/users").status_code == 200

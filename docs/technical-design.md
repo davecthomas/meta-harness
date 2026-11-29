@@ -2846,6 +2846,16 @@ goal. A console user's goal acts on GitHub as them: creating one needs their
 own GitHub connection, and each repo it names must be one their account can
 push to. The repo registry alone opens no repo to a console user.
 
+The sysadmin console is at `/sysadmin` (`console/src/features/admin`, `planner/sysadmin.py`). It holds
+user statistics and the pages only the person who runs the deployment may open: users, deploys, logs, the
+audit record, reviewers and Google Cloud costs. A sysadmin is a user with the `admin` role who is also one of
+`MH_SYSADMINS`, which the release stack sets to the platform's admins. With the list empty, the users' roles
+decide. The edge refuses everyone else every `/v1/admin` and `/v1/sysadmin` path and every write to
+configuration and the kill switch. `GET /v1/sysadmin/users` answers each user with their last sign-in, how
+many goals and tasks they have, what their work has spent, which providers they have a key for and their
+GitHub login. It answers counts and never a goal or a task. The pages were once under `/admin`, and those
+addresses lead to the same page under `/sysadmin`.
+
 Each user's own model provider keys pay for the model calls made for their work
 (`user_keys.py`, `planner/user_keys_api.py`, `docs/specs/multi-user.md`). A user
 sets up to three keys in Settings, one for each of Anthropic, OpenAI and Google.

@@ -32,7 +32,7 @@ test("a failed task says why at the top, names each run that did not finish, and
   expect(alert.textContent).toContain("(fix) on harness:a/b:c: ended ERROR (spend_limit)");
   expect(alert.textContent).not.toContain("ended FINISHED");
   expect(screen.getByRole("link", { name: "Run 7" }).getAttribute("href")).toBe("/tasks/t-1?run=t-1%3Arun-7");
-  expect(screen.getByRole("link", { name: /Warnings and errors/ }).getAttribute("href")).toBe("/admin/logs?q=t-1&minutes=1440");
+  expect(screen.getByRole("link", { name: /Warnings and errors/ }).getAttribute("href")).toBe("/sysadmin/logs?q=t-1&minutes=1440");
 });
 
 test("the remedy line is not both extra small and dimmed", () => {

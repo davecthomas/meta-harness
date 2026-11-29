@@ -21,7 +21,7 @@ test("a failure says what to do: try again, and where to read why", () => {
   show(<ErrorAlert error="GitHub answered 502" />);
   expect(screen.getByText("GitHub answered 502")).toBeTruthy();
   expect(screen.getByText("Reload to try again")).toBeTruthy();
-  expect((screen.getByText("Admin, Logs") as HTMLAnchorElement).getAttribute("href")).toContain("/admin/logs?q=GitHub");
+  expect((screen.getByText("Sysadmin, Logs") as HTMLAnchorElement).getAttribute("href")).toContain("/sysadmin/logs?q=GitHub");
 });
 
 test("someone who is not an admin is told who can read the logs, not sent to a page that refuses them", () => {

@@ -211,7 +211,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       );
     // A service's setting that fell back to its default: the logs name it, the value and how to fix it.
     case "fix_setting":
-      return <Button size="xs" variant="default" component={Link} to="/admin/logs">Open the logs</Button>;
+      return <Button size="xs" variant="default" component={Link} to="/sysadmin/logs">Open the logs</Button>;
     default: {
       const url = need.ref ? issueUrl(need.ref) : null;
       const open = url ? (

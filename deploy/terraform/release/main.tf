@@ -166,10 +166,12 @@ resource "google_cloud_run_v2_service" "edge" {
           MH_CONSOLE_OPERATORS = join(",", local.platform.operators)
           # try(): a release applied against a platform state from before the output reads no admins.
           MH_CONSOLE_ADMINS = join(",", try(local.platform.admins, []))
-          MH_COMMIT         = var.commit
-          MH_PROJECT        = local.project
-          MH_REGION         = local.region
-          MH_ZONE           = local.platform.zone
+          # The only accounts that may be the sysadmin, whatever a user's role says: the deployment's admins.
+          MH_SYSADMINS = join(",", try(local.platform.admins, []))
+          MH_COMMIT    = var.commit
+          MH_PROJECT   = local.project
+          MH_REGION    = local.region
+          MH_ZONE      = local.platform.zone
         }
         content {
           name  = env.key

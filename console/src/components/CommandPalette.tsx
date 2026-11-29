@@ -58,7 +58,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
             { group: "Pages", label: "Configuration", run: go("/config") },
             { group: "Pages", label: "Repositories", run: go("/config?kind=repos") },
             { group: "Pages", label: "Issue trackers", run: go("/config?kind=trackers") },
-            { group: "Pages", label: "Logs", run: go("/admin/logs") },
+            { group: "Pages", label: "Logs", run: go("/sysadmin/logs") },
           ] as Command[])
         : []),
       { group: "Actions", label: "New goal", run: go("/goals/new") },
