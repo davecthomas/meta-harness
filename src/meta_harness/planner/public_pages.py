@@ -34,7 +34,7 @@ Muxxy is invite-only: you can sign in only after an administrator invites you.
 ## What Muxxy keeps
 
 - **Your Google account's email address and first name**, which Google sends when you sign in. Muxxy also keeps when you last signed in.
-- **What you write in Muxxy**: goals, plans, answers and settings. Muxxy also keeps the work it does for them, such as tasks, pull requests and their costs.
+- **What you write in Muxxy**: goals, plans, answers and settings. Muxxy also keeps the tasks and pull requests it makes for them, and what they cost.
 - **Model provider keys you add.** Muxxy puts each key in a secret store. Its database keeps only the last four characters, so you can tell your keys apart.
 - **Your GitHub sign-in**, if you connect GitHub. Muxxy encrypts the token before storing it, and decrypts it only to make a call for you.
 - **A session cookie** that keeps you signed in. Muxxy uses no advertising or analytics cookies.
@@ -56,7 +56,7 @@ Muxxy keeps each user's goals and work apart from other users'. Administrators m
 
 ## Removing your data
 
-You can remove your model keys and disconnect GitHub in Settings at any time. To remove your account or the rest of your data, ask the administrator who invited you.
+You can remove your model keys and disconnect GitHub in Settings. To remove your account or the rest of your data, ask the administrator who invited you.
 """
 
 TERMS = """# Terms of service
@@ -65,13 +65,13 @@ By signing in to Muxxy, you agree to these terms.
 
 ## Access
 
-Muxxy is invite-only. An administrator invites you, and can change your role or remove your access at any time.
+Muxxy is invite-only. An administrator invites you, and can change your role or remove your access.
 
 ## Your work and your accounts
 
 - You are responsible for the goals you give Muxxy and for the repositories and trackers you connect. Muxxy works in them as you, with the access your GitHub account has.
 - Review what Muxxy changes. AI models write its code and pull requests, and they can be wrong.
-- A model provider bills you for the calls made with your own keys. Muxxy stops a goal at its spending limit, and you set that limit.
+- A model provider bills you for the calls made with your own keys. You can give each goal a budget, and you choose whether Muxxy stops the goal when it is spent or only warns you.
 - The code Muxxy writes in your repositories is yours, under your repositories' own terms.
 
 ## Acceptable use
@@ -80,7 +80,7 @@ Don't use Muxxy to break the law, to harm others, or to get around the limits of
 
 ## The software
 
-Muxxy's source code is open, under the [Apache License 2.0](https://github.com/davecthomas/meta-harness/blob/main/LICENSE). The service comes as it is, without warranty, and may change or stop.
+Muxxy's source code is open, under the [Apache License 2.0](https://github.com/davecthomas/meta-harness/blob/main/LICENSE). The service has no warranty, and may change or stop.
 
 ## Privacy
 
