@@ -81,7 +81,7 @@ ASKED_FIRST = {
     "retry": ("retry it", "retry"),
     "retry_stronger": ("retry it with a stronger model", "retry_stronger"),
     "fix_again": ("give its review one more set of fix rounds on a stronger model", "retry_stronger"),
-    "start_over": ("close its pull request and start it over from the current main branch", "start_over"),
+    "start_over": ("close its pull request and start it over from the current default branch", "start_over"),
 }
 
 
@@ -462,7 +462,7 @@ def _parked(facts: Facts) -> Decision:
         # The review passed: what is left is the conflict, which a fresh set of fix rounds resolves first. A
         # goal that merges by itself has it merged once a review is clean again; any other gets it back ready.
         passed = (
-            "its review passed, and only a conflict with the main branch kept it from merging"
+            "its review passed, and only a conflict with the default branch kept it from merging"
             if facts.mergeable in ("conflict", "unknown")
             else "its last review passed the commit its pull request is at, and it has not merged"
         )
@@ -495,18 +495,18 @@ def _parked(facts: Facts) -> Decision:
             return Decision(
                 "supervisor",
                 "review_unresolved_conflict",
-                "its review ended without passing, and its pull request conflicts with the main branch",
+                "its review ended without passing, and its pull request conflicts with the default branch",
                 action="review",
             )
         if facts.goal in SWEPT and facts.start_over_left:
             return _start_over(
                 "review_unresolved_conflict",
-                "its pull request conflicts with the main branch, and the fix runs did not resolve the conflict",
+                "its pull request conflicts with the default branch, and the fix runs did not resolve the conflict",
             )
         return Decision(
             "operator",
             "review_unresolved_conflict",
-            "its review ended without passing, and its pull request conflicts with the main branch",
+            "its review ended without passing, and its pull request conflicts with the default branch",
             ask="Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes.",
         )
     if facts.status == "review_unresolved" and facts.goal in SWEPT and facts.start_over_left:
@@ -541,9 +541,7 @@ def _parked(facts: Facts) -> Decision:
 def _start_over(situation: str, why: str) -> Decision:
     """The last step the supervisor takes by itself for a task parked at a pull request that is going nowhere:
     start it over on the base as it is now, once (remedies/start_over.py)."""
-    return Decision(
-        "supervisor", situation, f"{why}, so it is started over from the current main branch", action="start_over"
-    )
+    return Decision("supervisor", situation, why, action="start_over")
 
 
 def _to_merge(facts: Facts) -> Decision:
@@ -589,7 +587,7 @@ def _to_merge(facts: Facts) -> Decision:
             )
         return Decision("supervisor", "merge_due", f"its pull request can merge now{at}", action="merge")
     what = {
-        "conflict": ("merge_conflict", "its pull request conflicts with the main branch", "merge"),
+        "conflict": ("merge_conflict", "its pull request conflicts with the default branch", "merge"),
         "checks_failed": ("merge_checks_failed", "its pull request's checks failed after its review", "review"),
     }[how]
     if not facts.drives_left and how == "conflict" and facts.start_over_left:

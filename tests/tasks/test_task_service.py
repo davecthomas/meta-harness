@@ -907,7 +907,7 @@ def test_the_supervisor_starts_a_parked_task_over_with_its_tries_and_spend_count
     body = started.json()
     assert (body["status"], body["resume"], body["resume_by"], body["drives"]) == ("queued", "restart", "supervisor", 0)
     assert Decimal(body["spent_carried_usd"]) == 0
-    assert body["status_reason"].endswith("so the Task Manager started it over on the current base (once)")
+    assert body["status_reason"].endswith("so the Task Manager started it over from the current default branch (once)")
     assert ("task_driven", "restart") in [(e[0], e[1].get("action")) for e in events.events]
 
 
@@ -1045,7 +1045,7 @@ def test_a_task_with_a_pull_request_is_started_over_and_one_without_is_told_to_r
     assert restarted.status_code == 202
     body = restarted.json()
     assert (body["status"], body["resume"], body["retries"]) == ("queued", "restart", 1)
-    assert body["status_reason"] == "ops started it over on the current base"
+    assert body["status_reason"] == "ops started it over from the current default branch"
 
     bare = api.post("/v1/tasks", json=_task(external_ref="github:o/r#901"), headers=_as(CALLER_KEY)).json()
     api.post(f"/v1/tasks/{bare['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))

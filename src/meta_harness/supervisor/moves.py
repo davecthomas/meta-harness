@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 MOVES = {
     "merge": "Merge the pull request: its review passed.",
     "resolve_and_merge": (
-        "Resolve the conflict with the main branch in a fix run, then run its checks and a review, and merge once "
+        "Resolve the conflict with the default branch in a fix run, then run its checks and a review, and merge once "
         "the review passes."
     ),
     "retry_stronger": "Run the review and its fixes again, with a stronger model writing the fixes.",
@@ -29,7 +29,7 @@ MOVES = {
     "open_pull_request": "Open the pull request on the code host, to approve it or lift a rule only a person can.",
     "open_goal": "Open the task's goal, to resume it or approve its plan.",
     "start_over": (
-        "Close the pull request, delete its branch, and run the task again from the current main branch, with a "
+        "Close the pull request, delete its branch, and run the task again from the current default branch, with a "
         "new pull request."
     ),
     "cancel": "Cancel the task. Its pull request stays open on the code host.",

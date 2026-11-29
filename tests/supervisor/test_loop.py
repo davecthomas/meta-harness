@@ -398,7 +398,11 @@ async def test_an_unresolved_task_behind_a_conflict_is_started_over_once_then_is
         row = conn.execute(
             "SELECT remedy, did, next FROM supervisor.remedy WHERE task_id = %s", (task["id"],)
         ).fetchone()
-    assert row[0] == "start_over" and "started it over on the current base" in row[1] and "I will ask you" in row[2]
+    assert (
+        row[0] == "start_over"
+        and "started it over from the current default branch" in row[1]
+        and "I will ask you" in row[2]
+    )
 
     # The fresh run did not come clean either, and conflicts again: that was the one start-over.
     task.update(status="review_unresolved", drives=3)

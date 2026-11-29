@@ -58,7 +58,7 @@ export function TaskActions({ task, status, merged, onChanged, onError }: {
         <ConfirmButton
           label="Merge"
           title="Merge this pull request?"
-          says={`${describe("merge", task)} A merge to the repository's main branch cannot be undone from here.`}
+          says={`${describe("merge", task)} A merge to the repository's default branch cannot be undone from here.`}
           color="teal"
           variant="light"
           leftSection={<IconGitMerge size={16} />}

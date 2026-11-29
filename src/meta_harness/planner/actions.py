@@ -161,6 +161,10 @@ def plan_decision(
         return {"state": "none", "says": "This goal has no plan.", "buttons": []}
     tasks = len(plan.get("drafts") or [])
     if goal["status"] != "planning":
+        # A goal canceled or paused while it was planning never had its plan approved, and the page said it had.
+        if goal["status"] in ("canceled", "paused") and not goal.get("plan_approved_at"):
+            ended = "was canceled" if goal["status"] == "canceled" else "has not started"
+            return {"state": "approved", "says": f"This plan was not approved: the goal {ended}.", "buttons": []}
         added = f" Its {_count(tasks, 'task')} {'is' if tasks == 1 else 'are'} now part of the goal." if tasks else ""
         return {"state": "approved", "says": f"This plan is approved.{added}", "buttons": []}
     if drafting:
@@ -330,7 +334,7 @@ def base_said(base: dict) -> str:
     count = len(base.get("checks") or [])
     name = str(base.get("repo") or "The repo").rsplit("/", 1)[-1]
     return (
-        f"{name}'s main branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "
+        f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "
         "task changes it. Muxxy tells each task which checks fail, and you can start one task to fix them."
     )
 
@@ -444,7 +448,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     name = (task or {}).get("name") or (task or {}).get("title") or (link or {}).get("title") or "A task"
     action = need["action"]
     if action == "fix_base":
-        return need.get("what") or "The repo's main branch fails its checks in the sandbox."
+        return need.get("what") or "The repo's default branch fails its checks in the sandbox."
     if action == "accept_fix":
         return "The planner drafted a fix for gaps in this goal's plan. Accepting it makes a new plan version."
     if action == "approve_plan":

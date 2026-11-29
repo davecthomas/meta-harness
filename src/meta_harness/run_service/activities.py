@@ -1550,7 +1550,7 @@ async def post_review(request: PostReviewRequest) -> str:
         + (
             [
                 "",
-                f"{len(follow)} of the findings are follow-ups, so they do not hold the merge: the main branch is "
+                f"{len(follow)} of the findings are follow-ups, so they do not hold the merge: the default branch is "
                 "better with this pull request than without it. Each is worth its own issue.",
             ]
             if follow

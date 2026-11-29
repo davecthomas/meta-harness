@@ -56,7 +56,7 @@ class Merge(Drive):
 
 class Review(Drive):
     id = "review"
-    did = "sent it back through its review loop"
+    did = "sent it back for another review"
     next = "its checks and review run again, and a fix run settles what they find"
 
 

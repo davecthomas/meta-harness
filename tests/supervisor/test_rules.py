@@ -193,7 +193,9 @@ def test_a_pull_request_going_nowhere_is_started_over_on_the_current_base_once_b
     )
     over = decide(conflicted)
     assert (over.owner, over.action, over.situation) == ("supervisor", "start_over", "review_unresolved_conflict")
-    assert "started over from the current main branch" in over.reason
+    # The reason says why. What the Task Manager then does is added once, where the task's status is written:
+    # the two together once read "so it is started over…, so the Task Manager started it over…".
+    assert "conflicts with the default branch" in over.reason and "started over" not in over.reason
     # A review that never came clean, with its fix rounds and its stronger model used: the same last step.
     spent = Facts("review_unresolved", pull="open", goal="active", mergeable="clean", start_over_left=True)
     assert decide(spent).action == "start_over"

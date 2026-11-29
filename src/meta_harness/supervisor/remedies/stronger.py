@@ -36,5 +36,5 @@ class RetryStronger(Stronger):
 class FixAgain(Stronger):
     id = "fix_again"
     action = "review"
-    did = "sent it back through its review loop, its fixes on the complex tier"
+    did = "sent it back for another review, its fixes on the complex tier"
     next = "if the review still has findings after these fix rounds, I will ask you"

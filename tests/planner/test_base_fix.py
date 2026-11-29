@@ -93,7 +93,7 @@ def test_a_goal_that_asks_lists_the_failing_base_and_starts_nothing_until_told(w
     [need] = _needs(tasks, goal)
     name = repo.rsplit("/", 1)[-1]
     assert need["asks"] == "Fix the base branch"
-    assert need["what"].startswith(f"{name}'s main branch fails 1 check in the sandbox")
+    assert need["what"].startswith(f"{name}'s default branch fails 1 check in the sandbox")
     started = client.post(f"/v1/goals/{goal['id']}/base-fix", headers=OPERATOR)
     assert started.status_code == 200, started.text
     [ref] = started.json()["started"]

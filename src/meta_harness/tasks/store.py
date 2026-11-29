@@ -515,7 +515,7 @@ def requeue(
         resume = action if action in ("merge", "restart") else ("review" if row["pr_url"] else None)
         what = {
             "merge": "asked for its pull request's merge",
-            "restart": "started it over on the current base",
+            "restart": "started it over from the current default branch",
             "retry": "retried it",
         }[action]
         if complexity:
@@ -573,9 +573,9 @@ def drive(
             raise TaskError(f"the Task Manager has already sent the task back {row['drives']} times")
         what = {
             "merge": "asked for its merge",
-            "review": "sent it back through its review loop",
+            "review": "sent it back for another review",
             "retry": "retried it",
-            "restart": "started it over on the current base",
+            "restart": "started it over from the current default branch",
         }[action]
         # A retried task resumes at its pull request when it has one, and starts over when it has none.
         resume = action if action != "retry" else ("review" if row["pr_url"] else None)
