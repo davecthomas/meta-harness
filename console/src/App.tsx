@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useWorkStream } from "./features/goals/goalSync";
 import { NavLink as RouterLink, Route, Routes, useLocation } from "react-router-dom";
 import {
@@ -125,11 +125,16 @@ export function App() {
   const location = useLocation();
   const { setColorScheme } = useMantineColorScheme();
 
-  // A signed-in user's saved appearance applies wherever they sign in.
+  // A signed-in user's saved appearance applies wherever they sign in: once for each person who signs in.
+  // setColorScheme is not a dependency: Mantine makes a new one each time the theme changes, so the effect
+  // ran again on every toggle, read the settings before the toggle's save had landed, and put the old theme
+  // back. The toggle took two presses.
+  const applyScheme = useRef(setColorScheme);
+  applyScheme.current = setColorScheme;
   useEffect(() => {
     if (!who) return;
-    api.settings().then((s) => setColorScheme(s.appearance === "system" ? "auto" : s.appearance), () => undefined);
-  }, [who, setColorScheme]);
+    api.settings().then((s) => applyScheme.current(s.appearance === "system" ? "auto" : s.appearance), () => undefined);
+  }, [who]);
 
   useEffect(() => {
     api.me().then(

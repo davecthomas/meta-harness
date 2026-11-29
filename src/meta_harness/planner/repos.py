@@ -9,6 +9,8 @@ an operator edits in the console, seeded from that file.
 
 import json
 import os
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -60,6 +62,18 @@ def _parse(loaded: dict) -> dict[str, Repo]:
 
 def get(name: str) -> Repo | None:
     return registry().get(name.lower())
+
+
+# A check whose name says it deploys: "deploy", "deploy to Google Cloud", "Deploy production".
+DEPLOYS = re.compile(r"\bdeploy", re.IGNORECASE)
+
+
+def found_deploy_check(names: Iterable[str]) -> str:
+    """The check among these that deploys the repo, found by its name, for a repo whose settings name none:
+    the one check whose name says it deploys. "" when none does, or more than one does, since Muxxy would only
+    be guessing which of them says a change is live."""
+    deploying = sorted({name for name in names if DEPLOYS.search(name)})
+    return deploying[0] if len(deploying) == 1 else ""
 
 
 def settings(name: str) -> Repo:

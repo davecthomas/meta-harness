@@ -156,3 +156,56 @@ def test_a_failing_base_says_whether_its_fix_is_asked_about_or_under_way(world, 
     fix = _health(client, red)[red]["fix"]
     assert (fix["asked"], fix["ref"], fix["open"]) == (False, started[0], True)
     assert client.get("/v1/repos/health", headers=OPERATOR).json()["failing"] >= 1
+
+
+def test_a_repo_that_names_no_deploy_job_shows_the_one_its_github_checks_name_as_a_deploy(world, named, monkeypatch):  # noqa: F811
+    client, _, _, _ = world
+    red, green = named
+
+    async def check_details(repo, ref):
+        if repo == red:
+            return [{"name": "tests", "seconds": 300}, {"name": "deploy to Google Cloud", "seconds": 240}]
+        return [{"name": "tests", "seconds": 300}]
+
+    monkeypatch.setattr(code_host, "check_details", check_details)
+    _feature(client, repos=[red], statement="Add CSV export")
+
+    found = _health(client, red, green)
+
+    assert (found[red]["deploy_check"], found[red]["deploy_check_found"]) == ("deploy to Google Cloud", True)
+    # A repo whose settings name its deploy job keeps it, and it was not found but set.
+    assert (found[green]["deploy_check"], found[green]["deploy_check_found"]) == ("deploy", False)
+
+
+def test_the_last_deploy_is_read_from_the_default_branchs_checks_whoever_merged(world, named, monkeypatch):  # noqa: F811
+    """No Muxxy task merged here, as when a person merges: the box still says what last deployed."""
+    client, _, _, _ = world
+    red, green = named
+
+    async def check_details(repo, ref):
+        deploy = {"name": "deploy to Google Cloud", "seconds": 240, "status": "completed", "conclusion": "success",
+                  "started_at": "2026-11-29T16:16:00Z", "completed_at": "2026-11-29T16:20:00Z", "url": "https://run/1"}  # fmt: skip
+        return (
+            [{"name": "tests", "seconds": 300, "status": "completed", "conclusion": "success"}, deploy]
+            if repo == red
+            else []
+        )
+
+    async def head_commit(repo):
+        return {"sha": "8eab9b4c0ffee", "title": "fix/plain-text: every screen says what it shows (#773)"}
+
+    monkeypatch.setattr(code_host, "check_details", check_details)
+    monkeypatch.setattr(code_host, "head_commit", head_commit)
+    _feature(client, repos=[red], statement="Add CSV export")
+
+    found = _health(client, red, green)
+
+    assert found[red]["deployed"] == {
+        "check": "deploy to Google Cloud",
+        "state": "passed",
+        "at": "2026-11-29T16:20:00Z",
+        "url": "https://run/1",
+        "sha": "8eab9b4c0ffee",
+        "title": "fix/plain-text: every screen says what it shows (#773)",
+    }
+    assert found[green]["deployed"] is None, "its deploy job did not run on the newest commit"

@@ -40,6 +40,23 @@ export interface Both {
 }
 
 // The key numbers, from GET /v1/performance, for the tasks whose last run finished in the days asked.
+// One big Performance figure over time (GET /v1/performance/series): each bucket's value, the range's own, and
+// the trend line through the buckets. A bucket with no task has null: a gap in the line.
+export interface MetricSeries {
+  average?: (number | null)[];
+  median?: (number | null)[];
+  rate?: (number | null)[];
+  count: number[];
+  overall: { average?: number | null; median?: number | null; rate?: number | null; count?: number; of?: number };
+  trend: { slope: number; intercept: number } | null;
+}
+
+export interface PerformanceSeries {
+  bucket: "day" | "week";
+  buckets: string[];
+  metrics: Record<string, MetricSeries>;
+}
+
 export interface Performance {
   since: string;
   until: string;
@@ -97,6 +114,7 @@ export interface GoalCosts {
 // The performance feature's calls; src/api.ts spreads them into `api`.
 export const performanceApi = {
   performance: (span: { from: string; to: string }) => call<Performance>("/v1/performance" + query(span)),
+  performanceSeries: (span: { from: string; to: string; bucket: "day" | "week" }) => call<PerformanceSeries>("/v1/performance/series" + query(span)),
   goalCosts: (span: { from: string; to: string }) => call<GoalCosts>("/v1/costs/goals" + query(span)),
   costs: (params: CostQuery) => call<Costs>("/v1/costs" + query(params)),
 };

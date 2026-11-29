@@ -7,6 +7,8 @@ export interface RepoHealth {
   registered: boolean;
   default_checks: string[];
   deploy_check: string;
+  // True when no setting names the deploy job and Muxxy found it among the default branch's GitHub checks.
+  deploy_check_found?: boolean;
   base: {
     state: "passing" | "failing";
     commit: string;
@@ -24,6 +26,8 @@ export interface RepoHealth {
   tasks: number;
   pulls: number;
   live: { task_id: string; title: string; at: string; deploy_check: string } | null;
+  // The deploy job's run on the default branch's newest commit, whoever merged it: what last went live.
+  deployed?: { check: string; state: "passed" | "failed" | "running"; at: string; url: string; sha: string; title: string } | null;
   // How many of its security alerts were filed as issues.
   alerts?: number;
 }

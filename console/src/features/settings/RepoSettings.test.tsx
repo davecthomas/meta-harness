@@ -52,7 +52,7 @@ test("a repo shows the registry's checks as the default, and a user picks their 
   expect(section.textContent).toContain("make test, the default");
   await waitFor(() => expect(section.textContent).toContain("deploy, the default"));
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Deploy check of o/App" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Deploy job of o/App" }));
   fireEvent.click(await screen.findByRole("option", { name: "ship", hidden: true }));
   await waitFor(() => expect(saved).toHaveLength(1));
   // Kept by the repo's name in lower case, as the registry reads names.

@@ -22,7 +22,6 @@ export function GoalHistory() {
   return (
     <>
       {error && <TreeNote error>{readFailed("the goals", error)}</TreeNote>}
-      {current.length === 0 && <TreeNote>No open goals.</TreeNote>}
       {current.slice(0, SHOWN).map((g) => <GoalItem key={g.id} goal={g} />)}
       {current.length > SHOWN && <MoreLink to="/goals?show=open">All {current.length} open goals</MoreLink>}
       {past.length > 0 && (
@@ -85,7 +84,6 @@ function GoalTasks({ goalId }: { goalId: string }) {
   return (
     <>
       {error && <TreeNote error>{readFailed("its tasks", error)}</TreeNote>}
-      {tasks.length === 0 && <TreeNote>No tasks yet.</TreeNote>}
       {live.map(leaf)}
       {done.length > 0 && <PastGroup label={`Finished (${done.length})`}>{done.map(leaf)}</PastGroup>}
     </>

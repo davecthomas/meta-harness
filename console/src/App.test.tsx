@@ -249,3 +249,31 @@ test("the left menu hides for more room on the page, by its button or the shortc
   expect(await screen.findByRole("button", { name: "Hide the menu" })).toBeTruthy();
   expect(window.localStorage.getItem("mh:menu-hidden")).toBe("0");
 });
+
+test("one press of the theme toggle changes the theme, and the saved theme does not put the old one back", async () => {
+  // The settings answer with the theme saved before the press until the press's save lands, as a slow save
+  // does: the toggle once read that answer back and undid itself.
+  let saved = "dark";
+  let saves = 0;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me") return respond({ identity: "operator@example.com" });
+    if (url === "/v1/me/settings" && init?.method === "PUT") {
+      saves += 1;
+      const next = JSON.parse(String(init.body)).appearance;
+      return new Promise((resolve) => setTimeout(() => resolve(respond({ appearance: (saved = next) })), 200)).then((r) => r as Response);
+    }
+    if (url === "/v1/me/settings") return respond({ appearance: saved, planner: { repos: [] } });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  renderAt("/goals");
+  await screen.findByRole("heading", { name: "Goals" });
+  const scheme = () => document.documentElement.getAttribute("data-mantine-color-scheme");
+  await vi.waitFor(() => expect(scheme()).toBe("dark"));
+
+  fireEvent.click(screen.getByRole("button", { name: "Toggle theme" }));
+
+  await vi.waitFor(() => expect(saves).toBe(1));
+  await new Promise((r) => setTimeout(r, 400));
+  expect(scheme()).toBe("light");
+});

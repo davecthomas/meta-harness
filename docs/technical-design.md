@@ -1127,13 +1127,19 @@ Repos have a page of their own in the console (`console/src/features/repos`,
 goal or a registry entry, a failing base first: how its base stands and where
 that was said, the fix for a failing one, how long its checks usually take,
 each check re-run for failing by chance in the last seven days, the goals and
-running tasks there, the last change its deploy check said was live, and its
+running tasks there, its last deploy, and its
 settings. It reads what is already recorded, and asks the code host only for
-the checks' usual times, kept ten minutes. The page's Settings tab is the
+the checks on the default branch's newest commit and that commit, kept ten
+minutes. The last deploy comes from them: the deploy job's run on that commit,
+whoever merged it, with whether it passed, when, and its log. The deploy job
+is the one the repo's settings name, else the one check whose name says it
+deploys (`repos.found_deploy_check`). It once counted only the merges a Muxxy
+task made and then watched, so a repo whose changes people merged showed no
+deploy at all. The page's Settings tab is the
 repositories' configuration, moved from Configuration with its review, save
 and history; `/config?kind=repos` opens it. The sidebar's entry counts the
-repos whose base fails. One marker, "Base passes" or "Base fails N checks",
-reads the same health beside a goal's repos and under New goal's repo picker.
+repos whose base fails. One marker, "Checks pass on the default branch" or
+"N checks fail on the default branch", reads the same health beside a goal's repos and under New goal's repo picker.
 
 A review is told which changed lines no test runs. This repo's checks report
 them on each pull request as one comment, found by its first line
@@ -4837,13 +4843,18 @@ The code, its routes and its events keep `supervisor`.
 
 The Performance page (`console/src/features/performance`, at `/performance`;
 it was named Costs, and `/costs` still leads to it with its filters) shows
-what the work costs. Its filters come first, and everything under them follows
-the time in view. Then the key numbers, large, each as a median and
+what the work's model calls cost. It opens on the last 7 days. Its filters come
+first, and everything under them follows the time in view. Then the key
+numbers, large, each as a median and
 an average for the tasks whose last run finished in the range
 (`GET /v1/performance`, `tasks/performance.py`): the dollar-hours per
 successfully completed task, the tries to green, the cost per task, per pull
 request and per goal, and the share of merged tasks that were green on the
-first try. A try is a task's own run or a fix run, counted until it merged; a
+first try. Pressing one opens a chart of it over the time in view, a day at a
+time, or a week at a time over five weeks (`GET /v1/performance/series`,
+`performance.series`). The chart shows each day's average and median, the
+range's own average and median as flat lines, and a trend line through the
+days. A day with no task is a gap in the line, not a zero. A try is a task's own run or a fix run, counted until it merged; a
 review run checks the work and is not one. Beside the dollar-hours figure is
 Muxxy's rank on it among measured harness and model pairs
 (`tasks/leaderboard.py`, `config/dollar_hours_ranking.json`, which holds a
@@ -4876,16 +4887,16 @@ own Σ(D × H). Then come figures for the chosen range. They are the
 total, the daily average, the change from the same number of days before, and
 a month at the current trend. The change has no percentage when less than $1
 was spent then, since a change from almost nothing means nothing. The controls
-start with the cost category: All costs, AI (what model calls cost) or Cloud
-(the Google Cloud bill). Each category has its own breakdowns and filters. All
-breaks down by category. AI breaks down by model, run type, goal, repository,
+are for the AI costs. The Google Cloud bill is the deployment's and no user's
+work, so its charts are on the sysadmin's Google Cloud page instead, from the
+same view (`CostExplorer`, fixed to one category). AI breaks down by model, run type, goal, repository,
 operator, label or pull request outcome. The run types are task runs, reviews,
 fixes and planning. A label is one of the labels of the issue a task worked
 on, and a task with several shares its cost evenly among them. The outcomes
 are merged, closed without merging, still open and no pull request. AI has
 filters for model, run type, goal, repository, label and pull request outcome.
 So what merged work cost and what abandoned work cost are one choice each.
-Cloud breaks down by the service billed, with a filter for it. A filter with a
+The Google Cloud page breaks the bill down by the service billed, with a filter for it. A filter with a
 value always shows, so it can be cleared, and its choices are never narrowed
 by its own value. Under them is cost per day, week or month as stacked
 columns, one segment per value of the chosen breakdown. The trend line runs

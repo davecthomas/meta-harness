@@ -72,7 +72,7 @@ test("each repo shows its checks on the main branch, what last went live and its
   expect(goals.getAllByRole("row").length).toBeGreaterThan(0);
   expect(red.getByText("2 tasks running, 1 open pull request")).toBeTruthy();
   expect(red.getByRole("link", { name: "Open the fix task" }).getAttribute("href")).toBe("/tasks/t-fix");
-  expect(red.getByRole("link", { name: "Pick the deploy check" }).getAttribute("href")).toBe("/repos?tab=settings&repo=acme%2Fapi");
+  expect(red.getByRole("link", { name: "Name the deploy job" }).getAttribute("href")).toBe("/repos?tab=settings&repo=acme%2Fapi");
 
   const green = within(screen.getByTestId("repo-health-acme/web"));
   expect(green.getByTestId("repo-base").textContent).toBe("Checks pass on the default branch");
@@ -85,7 +85,9 @@ test("each repo shows its checks on the main branch, what last went live and its
   // No pill that reads as a fault or a button: a line that says why there is no result and what makes one.
   expect(idle.queryByText("Not checked yet")).toBeNull();
   expect(idle.getByTestId("repo-unchecked-acme/idle").textContent).toBe("The checks have not run on the newest commit yet. Muxxy runs them when the next task starts in this repo.");
-  expect(idle.getByText("No open goal uses this repo.")).toBeTruthy();
+  // A repo no open goal uses has no goals section: no line that only says the list is empty.
+  expect(idle.queryByText("Open goals in this repo")).toBeNull();
+  expect(idle.queryByText("No open goal uses this repo.")).toBeNull();
 });
 
 test("the sidebar counts the failing repos, and the marker beside a repo reads the same health", async () => {
@@ -148,4 +150,15 @@ test("a user who is not a sysadmin sees each repo's health and their own way to 
   expect(box.getByRole("link", { name: "Set your own checks" }).getAttribute("href")).toBe("/settings");
   expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
   expect(screen.queryByRole("link", { name: /Add repository/ })).toBeNull();
+});
+
+test("the last deploy is the deploy job's newest run on the default branch, whoever merged", async () => {
+  serve([{ ...GREEN, live: null, deployed: { check: "deploy to Google Cloud", state: "passed", at: "2026-11-29T16:20:00Z", url: "https://github.com/acme/web/actions/runs/1", sha: "8eab9b4c0", title: "fix/plain-text: every screen says what it shows (#773)" } }]);
+  show();
+  const box = within(await screen.findByTestId("repo-health-acme/web"));
+  expect(box.getByText("Last deploy")).toBeTruthy();
+  expect(box.getByText("fix/plain-text: every screen says what it shows (#773)")).toBeTruthy();
+  expect(box.getByText(/^Deployed, /)).toBeTruthy();
+  expect(box.getByRole("link", { name: "Deploy log" }).getAttribute("href")).toBe("https://github.com/acme/web/actions/runs/1");
+  expect(box.queryByText(/cannot tell when a change goes live/)).toBeNull();
 });

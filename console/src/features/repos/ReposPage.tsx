@@ -87,32 +87,42 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
             {repo.reruns.map((r) => <Text key={r.check} size="xs" c="dimmed">{r.check} was run again {count(r.times, "time", "times")} this week</Text>)}
           </Stack>
           <Stack gap={2}>
-            <Label>Last change that went live</Label>
-            {repo.live ? (
+            <Label>Last deploy</Label>
+            {repo.deployed ? (
+              // The newest commit on the default branch and how its deploy job ended, whoever merged it.
+              <>
+                <Text size="sm" lineClamp={2}>{repo.deployed.title || repo.deployed.sha.slice(0, 7)}</Text>
+                <Text size="xs" c={repo.deployed.state === "failed" ? "red" : "dimmed"}>
+                  {repo.deployed.state === "passed" ? "Deployed" : repo.deployed.state === "failed" ? "The deploy failed" : "Deploying now"}
+                  {repo.deployed.at ? `, ${when(repo.deployed.at)}` : ""}
+                  {repo.deployed.url && <> · <Anchor href={repo.deployed.url} target="_blank" rel="noreferrer" size="xs">Deploy log</Anchor></>}
+                </Text>
+              </>
+            ) : repo.live ? (
               <>
                 <Anchor component={Link} to={`/tasks/${repo.live.task_id}`} size="sm" lineClamp={2}>{repo.live.title || repo.live.task_id}</Anchor>
                 {repo.live.at && <Text size="xs" c="dimmed">{when(repo.live.at)}</Text>}
               </>
             ) : repo.deploy_check ? (
-              <Text size="sm" c="dimmed">Nothing from Muxxy has gone live here yet</Text>
+              <Text size="sm" c="dimmed">The deploy job has not run on the newest commit yet.</Text>
             ) : (
+              // Muxxy looks for a GitHub job whose name says it deploys. Without one it cannot tell when a merged
+              // change is live, and the person who knows the repo names it.
               <>
-                <Text size="sm" c="dimmed">Muxxy does not know which check deploys this repo.</Text>
-                <div><Button component={Link} to={admin ? settingsOf(repo.repo) : "/settings"} size="compact-xs" variant="light">Pick the deploy check</Button></div>
+                <Text size="sm" c="dimmed">None of this repo&apos;s GitHub jobs is named as a deploy, so Muxxy cannot tell when a change goes live.</Text>
+                <div><Button component={Link} to={admin ? settingsOf(repo.repo) : "/settings"} size="compact-xs" variant="light">Name the deploy job</Button></div>
               </>
             )}
           </Stack>
         </SimpleGrid>
         {/* The open goals in the repo, as a list of goals: each with its status, and a whole row to press. A
             clamp of links under "Work here" said neither what they were nor how each stood. */}
+        {!idle && (
         <Stack gap={4} data-testid={`repo-goals-${repo.repo}`}>
           <Group justify="space-between" gap="xs">
             <Label>Open goals in this repo</Label>
-            {!idle && <Text size="xs" c="dimmed">{count(repo.tasks, "task", "tasks")} running, {count(repo.pulls, "open pull request", "open pull requests")}</Text>}
+            <Text size="xs" c="dimmed">{count(repo.tasks, "task", "tasks")} running, {count(repo.pulls, "open pull request", "open pull requests")}</Text>
           </Group>
-          {idle ? (
-            <Text size="sm" c="dimmed">No open goal uses this repo.</Text>
-          ) : (
             <Table withTableBorder={false} verticalSpacing={6} highlightOnHover>
               <Table.Tbody>
                 {repo.goals.map((g) => (
@@ -123,12 +133,12 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
                 ))}
               </Table.Tbody>
             </Table>
-          )}
         </Stack>
+        )}
         {repo.registered && (
           <Group gap="lg" wrap="wrap" pt="xs" style={{ borderTop: "1px solid var(--mantine-color-default-border)" }}>
             <Text size="xs" c="dimmed">Checks Muxxy runs: <Text span ff="monospace" inherit>{repo.default_checks.join(", ") || "none"}</Text></Text>
-            <Text size="xs" c="dimmed">Deploy check: {repo.deploy_check || "none"}</Text>
+            <Text size="xs" c="dimmed">Deploy job: {repo.deploy_check || "none"}{repo.deploy_check_found ? ", found by its name" : ""}</Text>
             {!!repo.alerts && (
               <Anchor href={`https://github.com/${repo.repo}/security`} target="_blank" rel="noreferrer" size="xs">
                 {count(repo.alerts, "security alert", "security alerts")} filed as issues

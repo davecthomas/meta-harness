@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Tooltip, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core";
+import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core";
+import { IconInfoCircle } from "@tabler/icons-react";
 import { issueUrl } from "../api";
 import { SIGNED_OUT } from "../client";
 import { statusWords } from "./status";
@@ -146,13 +147,28 @@ export function DataTable(props: { head: string[]; children: ReactNode; minWidth
 }
 
 // Label and value pairs, two columns wide on a large screen.
-export function Facts({ items }: { items: [string, ReactNode][] }) {
+// A row's label, its value, and an optional note on what the setting is for: an "i" beside the label shows it on
+// hover or focus.
+export function Facts({ items }: { items: ([string, ReactNode] | [string, ReactNode, string])[] }) {
   return (
     <Table variant="vertical" withTableBorder layout="fixed">
       <Table.Tbody>
-        {items.map(([label, value]) => (
+        {items.map(([label, value, info]) => (
           <Table.Tr key={label}>
-            <Table.Th w={180}>{label}</Table.Th>
+            <Table.Th w={180}>
+              {info ? (
+                <Group gap={6} wrap="nowrap" component="span">
+                  <span>{label}</span>
+                  <Tooltip label={info} multiline maw={340} withArrow>
+                    <ActionIcon variant="transparent" color="gray" size="xs" aria-label={`What ${label} is`}>
+                      <IconInfoCircle size={15} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+              ) : (
+                label
+              )}
+            </Table.Th>
             <Table.Td style={{ overflowWrap: "anywhere" }}>{value}</Table.Td>
           </Table.Tr>
         ))}

@@ -1197,9 +1197,10 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
 
 
 def _live(repo: str, result: ChecksResult) -> dict[str, Any]:
-    """What a merge commit's checks say about the repo's deploy, for a repo that names the check that says a
-    merge is live (its registry entry's deploy_check): the check's name, and whether it passed. Nothing for a
-    repo that names none, or while that check has not ended (docs/specs/work-with-repo-ci.md)."""
+    """What a merge commit's checks say about the repo's deploy: the check that says a merge is live, and whether
+    it passed. The check is the one the repo's settings name, else the one check whose name says it deploys
+    (repos.found_deploy_check). Nothing when there is none, or while that check has not ended
+    (docs/specs/work-with-repo-ci.md)."""
     from meta_harness.planner import repos
 
     try:
@@ -1207,6 +1208,8 @@ def _live(repo: str, result: ChecksResult) -> dict[str, Any]:
     except Exception as err:  # noqa: BLE001 - with no registry to read, the checks are said as they were before
         activity.logger.warning("the repo registry could not be read for %s's deploy check: %s", repo, err)
         return {}
+    # A repo whose settings name no deploy check: the merge's own check whose name says it deploys, when one does.
+    named = named or repos.found_deploy_check([*result.passed, *(check.name for check in result.failed)])
     if not named or result.state not in ("passed", "failed"):
         return {}
     failed = {check.name for check in result.failed}

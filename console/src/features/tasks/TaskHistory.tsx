@@ -22,7 +22,6 @@ export function TaskHistory() {
   return (
     <>
       {error && <TreeNote error>{readFailed("the tasks", error)}</TreeNote>}
-      {rows.length === 0 && <TreeNote>No tasks are running or waiting for a person.</TreeNote>}
       {rows.slice(0, SHOWN).map((t) => <LeafItem key={t.id} label={taskName(t)} title={t.title} to={`/tasks/${t.id}`} status={shownStatus(t)} />)}
       {rows.length > SHOWN && <MoreLink to="/tasks">All {rows.length} in progress</MoreLink>}
       <PastGroup label="Past tasks">
@@ -44,7 +43,6 @@ function PastTasks() {
   return (
     <>
       {error && <TreeNote error>{readFailed("the past tasks", error)}</TreeNote>}
-      {found.items.length === 0 && <TreeNote>No finished tasks.</TreeNote>}
       {found.items.map((t) => <LeafItem key={t.id} label={taskName(t)} title={t.title} to={`/tasks/${t.id}`} status={shownStatus(t)} />)}
       {found.items.length < found.total && (
         <Button variant="subtle" size="compact-xs" ml="sm" onClick={() => setPages(pages + 1)}>

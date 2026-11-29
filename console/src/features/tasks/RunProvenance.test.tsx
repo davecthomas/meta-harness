@@ -53,7 +53,8 @@ test("the task page lists each run and links the task that made this one", () =>
   expect(screen.getAllByTestId("candidate-name")[1].getAttribute("title")).toBe("harness:pi-review/openai-responses:gpt-6-sol");
 });
 
-test("a task with no recorded provenance says so", () => {
+test("a task with no recorded run shows nothing here", () => {
   render(<MantineProvider theme={theme}><MemoryRouter><RunProvenance events={[]} /></MemoryRouter></MantineProvider>);
-  expect(screen.getByText(/No run has started yet/)).toBeTruthy();
+  expect(screen.queryByTestId("run-provenance")).toBeNull();
+  expect(screen.queryByText(/No run has started yet/)).toBeNull();
 });

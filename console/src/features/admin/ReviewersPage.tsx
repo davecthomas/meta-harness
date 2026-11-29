@@ -38,8 +38,8 @@ export function ReviewersPage() {
   return (
     <>
       <PageHeader
-        title="Reviewers"
-        description="These are the reviewers set up for pull requests, and what happened to the problems each one found."
+        title="Reviewer findings"
+        description="The problems each reviewer model found in pull requests, and what happened to them."
         actions={<Button component={Link} to="/config?kind=task_policy" size="xs">Change reviewers</Button>}
       />
       <SegmentedControl mb="md" size="xs" value={days} onChange={setDays} data={RANGES} />

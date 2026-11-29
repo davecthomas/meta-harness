@@ -59,7 +59,7 @@ export function originText(origin: RunOrigin): string {
 
 export function RunProvenance({ events }: { events: MhEvent[] }) {
   const origins = provenanceOf(events);
-  if (!origins.length) return <Text size="sm" c="dimmed">No run has started yet.</Text>;
+  if (!origins.length) return null;
   const parent = origins.find((o) => o.parentTaskId)?.parentTaskId;
   return (
     <Stack gap={4} data-testid="run-provenance">

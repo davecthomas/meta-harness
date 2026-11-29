@@ -91,3 +91,41 @@ def test_a_range_with_no_finished_task_has_no_numbers_to_show():
 
     assert found["tasks"] == 0 and found["cost_per_task"] == {"average": None, "median": None, "count": 0}
     assert found["dollar_hours_per_completed_task"]["average"] is None
+
+
+def test_each_figure_over_time_is_a_value_a_day_with_the_ranges_own_and_a_trend():
+    day = 24.0
+    recorded = _events(
+        # Three days ago: a $2 task. Two days ago: nothing. Yesterday: a $4 task and a $6 task.
+        *_run("t-1", "r-1", "standard", "2.00", 3 * day + 1, 3 * day),
+        *_run("t-2", "r-2", "standard", "4.00", 1 * day + 2, 1 * day + 1),
+        *_run("t-3", "r-3", "standard", "6.00", 1 * day + 4, 1 * day + 3),
+    )
+    since = datetime(2026, 11, 21, tzinfo=timezone.utc)
+
+    found = performance.series(recorded, {}, since, since + timedelta(days=4), {}, "day")
+
+    assert found["buckets"] == ["2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"]
+    cost = found["metrics"]["cost_per_task"]
+    # A day with no task is a gap, not a zero: it says nothing about what a task costs.
+    assert cost["average"] == [2.0, None, 5.0, None] and cost["count"] == [1, 0, 2, 0]
+    assert cost["median"] == [2.0, None, 5.0, None]
+    assert cost["overall"] == {"average": 4.0, "median": 4.0, "count": 3}
+    # Through (0, 2) and (2, 5): rising 1.5 a day.
+    assert cost["trend"] == {"slope": 1.5, "intercept": 2.0}
+    assert set(found["metrics"]) == set(performance.CHARTED)
+    assert found["metrics"]["first_try_green"]["rate"] == [None, None, None, None], "nothing merged"
+
+
+def test_a_trend_needs_two_values_and_a_week_bucket_groups_seven_days():
+    assert performance.trend([None, 3.0, None]) is None
+    assert performance.trend([1.0, 1.0, 1.0]) == {"slope": 0.0, "intercept": 1.0}
+    since = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    weeks = performance.series([], {}, since, since + timedelta(days=14), {}, "week")
+    assert weeks["buckets"] == ["2026-11-01", "2026-11-08"]
+    try:
+        performance.series([], {}, since, since + timedelta(days=1), {}, "hour")
+    except ValueError as err:
+        assert "hour" in str(err)
+    else:
+        raise AssertionError("an hour bucket is refused")

@@ -17,7 +17,7 @@ function DeployCheck({ repo, value, fallback, onCommit }: { repo: string; value:
     setUnread(null);
     api.repoChecks(repo).then((found) => setChecks(found.checks ?? []), (err) => setUnread(err instanceof Error ? err.message : String(err)));
   }, [repo]);
-  const shared = { label: `Deploy check of ${repo}`, empty: fallback ? `${fallback}, the default` : "None, the default", showSaved: true };
+  const shared = { label: `Deploy job of ${repo}`, empty: fallback ? `${fallback}, the default` : "None, the default", showSaved: true };
   if (checks === null) {
     return (
       <Stack gap={2}>
@@ -70,7 +70,7 @@ export function RepoSettings({ settings, repos, defaults, save }: {
               onCommit={(v) => set({ default_checks: v.length ? v : null })}
             />,
           ],
-          ["Deploy check", <DeployCheck repo={repo} value={mine.deploy_check} fallback={listed.deploy_check} onCommit={(v) => set({ deploy_check: v })} />],
+          ["Deploy job", <DeployCheck repo={repo} value={mine.deploy_check} fallback={listed.deploy_check} onCommit={(v) => set({ deploy_check: v })} />],
         ]}
       />
     </Paper>

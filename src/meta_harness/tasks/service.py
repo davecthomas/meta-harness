@@ -679,6 +679,34 @@ def create_app(
             "leaderboard": leaderboard.board(mine["average"], numbers["tasks"]),
         }
 
+    @app.get("/v1/performance/series")
+    def performance_series(
+        first: date = Query(alias="from"),
+        last: date = Query(alias="to"),
+        bucket: str = Query("day", pattern="^(day|week)$"),
+        who: Caller = Depends(caller),
+    ) -> dict:
+        """Each big Performance figure over a range, a day or a week at a time, for a chart: each bucket's
+        average and median, the range's own, and a trend line (tasks/performance.py, series). The tasks are the
+        same as GET /v1/performance takes for the range."""
+        if first > last or (last - first).days > 365:
+            raise HTTPException(status_code=422, detail="give a span of 1 to 366 days, from on or before to")
+        since = datetime.combine(first, datetime.min.time(), timezone.utc)
+        until = datetime.combine(last + timedelta(days=1), datetime.min.time(), timezone.utc)
+        try:
+            recorded = reviewers.read_all(events.read, performance.EVENT_TYPES)
+        except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
+            raise HTTPException(
+                status_code=502, detail=f"could not read the run events: {err}. Reload to try again"
+            ) from err
+        ids = sorted({e["task_id"] for e in recorded if e.get("task_id")})
+        with app.state.pool.connection() as conn:
+            # A console user's figures are of their own goals' tasks only.
+            mine = store.seen(conn, ids)
+            recorded = [e for e in recorded if e.get("task_id") in mine]
+            goals, types = store.goals_of(conn, sorted(mine))
+        return performance.series(recorded, goals, since, until, types, bucket)
+
     @app.get("/v1/reviewers")
     def reviewers_table(days: int = Query(30, ge=1, le=365), who: Caller = Depends(caller)) -> dict:
         """How each reviewer's findings turned out over the last `days`: rounds, findings, fixed, not fixed,
