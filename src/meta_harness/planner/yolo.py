@@ -60,6 +60,15 @@ def claim(goal_id: str, action: str, version: int) -> bool:
     return made.rowcount == 1
 
 
+def unclaim(goal_id: str, action: str, version: int) -> None:
+    """Gives a step back, so the next pass takes it again."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "DELETE FROM planner.yolo_step WHERE goal_id = %s AND action = %s AND plan_version = %s",
+            (goal_id, action, version),
+        )
+
+
 def stopped(goal: dict, decision: dict) -> str:
     """Why a yolo goal's plan waits for its owner, as a sentence; "" when it does not, or the goal is not yolo."""
     if goal.get("autonomy") != YOLO or not decision.get("buttons"):
@@ -100,6 +109,12 @@ async def step(
     try:
         await press(goal["id"], action, who)
     except Exception as err:  # noqa: BLE001 - logged; the plan stays the owner's to act on
+        # Refused for something that passes (an approval already running, which may have been left by a
+        # stopped planner): the step is not used up, and the next pass takes it again.
+        if getattr(err, "status_code", None) == 409 and "being approved already" in str(getattr(err, "detail", err)):
+            unclaim(goal["id"], action, int(plan["version"]))
+            log.warning("goal %s: YOLO waits for the approval already running; it tries again next pass", goal["id"])
+            return ""
         log.error(
             "goal %s: YOLO could not take %s on version %s of its plan: %s: %s. The plan waits for its owner, "
             "who can press the same button on the Plan page",
