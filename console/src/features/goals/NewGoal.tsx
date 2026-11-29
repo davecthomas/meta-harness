@@ -45,7 +45,7 @@ import { SpecField, type GoalSpec } from "./SpecField";
 import { specName, useSpecDraft } from "./SpecDraft";
 import { PARALLEL_HELP } from "./parallel";
 import { ConnectButton } from "../github/GitHubConnect";
-import { AUTONOMY, AutonomyPicker, type Autonomy } from "./autonomy";
+import { AUTONOMY, AutonomyPicker, mergesItself, type Autonomy } from "./autonomy";
 
 // A new goal, one decision at a time (docs/specs/new-goal-progressive.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -409,7 +409,7 @@ export function NewGoal() {
       const sameProject = !project || mineFor[tracker]?.project === project;
       if (mine && (mine.planner.autonomy !== autonomy || !sameRepos || !sameProject)) {
         const trackerKept = sameProject ? mineFor : { ...mineFor, [tracker]: { ...(mineFor[tracker] ?? {}), project } };
-        const kept = { ...mine, planner: { ...mine.planner, autonomy, auto_merge: autonomy === "full", repos: chosen, tracker_settings: trackerKept } };
+        const kept = { ...mine, planner: { ...mine.planner, autonomy, auto_merge: mergesItself(autonomy), repos: chosen, tracker_settings: trackerKept } };
         void api.saveSettings(kept).then((s) => (saved.current = s), () => undefined);
       }
       return goal.id;

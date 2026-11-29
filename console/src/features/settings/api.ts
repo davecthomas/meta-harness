@@ -2,7 +2,7 @@ import { call } from "../../client";
 
 // The signed-in user's own settings, from GET /v1/me/settings.
 export interface UserSettings {
-  planner: { repos: string[]; modality: "fix" | "feature" | "new-system"; latitude: number | null; max_usd: string | null; auto_merge: boolean; autonomy?: "ask" | "standard" | "full" | null; tracker_settings?: Record<string, Record<string, string>> };
+  planner: { repos: string[]; modality: "fix" | "feature" | "new-system"; latitude: number | null; max_usd: string | null; auto_merge: boolean; autonomy?: "ask" | "standard" | "full" | "yolo" | null; tracker_settings?: Record<string, Record<string, string>> };
   // This user's own values for settings the sysadmin gives a default for. null: the default.
   overrides: {
     voice: { tone: "casual" | "balanced" | "formal" | null; detail: "low" | "medium" | "high" | null };
@@ -24,6 +24,8 @@ export interface SettingDefaults {
   planning: { max_usd?: string; max_unasked_usd?: string };
   max_task_usd: string;
   // Each kind of task with the models that run it by default, and every model a user may pick for one.
+  // The levels of autonomy the sysadmin offers, least to most.
+  autonomy_modes?: ("ask" | "standard" | "full" | "yolo")[];
   tiers?: { name: string; models: string[] }[];
   models?: string[];
   // The registry's checks and deploy check for each repo it lists, by name in lower case.

@@ -1,4 +1,5 @@
 import { Alert, Stack, Text } from "@mantine/core";
+import { AUTONOMY, forgetOfferedModes, type Autonomy } from "../goals/autonomy";
 import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
 import { isChanged, type Path } from "./staging";
@@ -75,6 +76,24 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, profiles, models
             />
             <Text size="sm" c="dimmed">{ceilingLine(maxSandboxes)}</Text>
           </Stack>,
+        ],
+        [
+          "Modes users may pick",
+          <InlineField
+            kind="checkboxes"
+            label="Modes users may pick"
+            // With none named, every level but YOLO is offered (config/kinds.py, DEFAULT_AUTONOMY_MODES).
+            value={Array.isArray(doc.autonomy_modes) && doc.autonomy_modes.length ? doc.autonomy_modes : ["ask", "standard", "full"]}
+            data={(Object.keys(AUTONOMY) as Autonomy[]).map((value) => ({ value, label: `${AUTONOMY[value].label}. ${AUTONOMY[value].says}` }))}
+            changed={changed(s, ["autonomy_modes"])}
+            reasons={s.reasons("autonomy_modes")}
+            readOnly={s.readOnly}
+            onCommit={(v) => {
+              if (!v.length) return "Offer at least one mode";
+              forgetOfferedModes();
+              s.stage(["autonomy_modes"], (Object.keys(AUTONOMY) as Autonomy[]).filter((m) => v.includes(m)));
+            }}
+          />,
         ],
         [
           "Budget policy",

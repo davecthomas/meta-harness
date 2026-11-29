@@ -205,6 +205,22 @@ def sandbox_ceiling() -> int | None:
     return int(raw)
 
 
+# How much a goal does without asking, least to most (the planner's store.AUTONOMY), and the levels a user
+# may pick when the task policy names none. yolo is left out until the sysadmin allows it: a yolo goal
+# approves its own plan, so nobody reads the plan before it spends.
+AUTONOMY_MODES = ("ask", "standard", "full", "yolo")
+DEFAULT_AUTONOMY_MODES = ("ask", "standard", "full")
+
+
+def autonomy_modes(document: dict[str, Any]) -> list[str]:
+    """The levels a user may pick for a goal, least to most: the task policy's `autonomy_modes`, or the
+    default. A list that cannot be used answers the default: check_task_policy refuses it at save."""
+    named = document.get("autonomy_modes")
+    if not isinstance(named, list) or not named or any(mode not in AUTONOMY_MODES for mode in named):
+        return list(DEFAULT_AUTONOMY_MODES)
+    return [mode for mode in AUTONOMY_MODES if mode in named]
+
+
 # What a budget does across the deployment. block: a goal's budget and a task's spend limit stop work, as each
 # says. track: nothing is held, refused or ended for either; spend is still recorded and shown against them.
 BUDGET_POLICIES = ("block", "track")
@@ -300,6 +316,14 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
     hold = review.get("hold_minutes")
     if hold is not None and (isinstance(hold, bool) or not isinstance(hold, int) or hold < 0):
         reasons.append("review.hold_minutes must be a whole number of minutes, 0 or more (0: fix runs start at once)")
+    modes = document.get("autonomy_modes")
+    if modes is not None and (
+        not isinstance(modes, list) or not modes or any(mode not in AUTONOMY_MODES for mode in modes)
+    ):
+        reasons.append(
+            f"autonomy_modes must be a list of one or more of {', '.join(AUTONOMY_MODES)}: the levels a user "
+            "may pick for a goal"
+        )
     budget = document.get("budget_policy")
     if budget is not None and budget not in BUDGET_POLICIES:
         reasons.append(

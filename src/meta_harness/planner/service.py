@@ -56,6 +56,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness import acting, auth, db, github_user, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
 from meta_harness.config import api as config_api
+from meta_harness.config import kinds
 from meta_harness.config import store as config_store
 from meta_harness.config.kinds import ConfigError, sandbox_ceiling
 from meta_harness.github_app import GitHubApps
@@ -102,6 +103,7 @@ from meta_harness.planner import (
     unstick_api,
     sysadmin,
     user_keys_api,
+    yolo,
     planning_spend,
     users,
     splits,
@@ -167,7 +169,7 @@ class GoalIn(BaseModel):
     auto_merge: bool = False
     # How much is done without asking: ask, standard or full (store.AUTONOMY). Left out: full when auto_merge
     # is on, else standard.
-    autonomy: Literal["ask", "standard", "full"] | None = None
+    autonomy: Literal["ask", "standard", "full", "yolo"] | None = None
     # Whether a second model reviews the goal's plans before the operator approves them (plan_review.py). Left
     # out: yes for a goal whose autonomy is ask.
     adversarial_review: bool | None = None
@@ -237,7 +239,7 @@ class GoalPatch(BaseModel):
     repos: list[str] | None = Field(default=None, min_length=1)
     auto_merge: bool | None = None
     # How much is done without asking: ask, standard or full (store.AUTONOMY). full turns auto_merge on.
-    autonomy: Literal["ask", "standard", "full"] | None = None
+    autonomy: Literal["ask", "standard", "full", "yolo"] | None = None
     priority: int | None = None
     # Sent as null: the goal's budget is the most one goal may spend (the task policy's max_goal_usd).
     max_usd: Decimal | None = Field(default=None, gt=0)
@@ -594,6 +596,11 @@ def create_app(
                 await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan)
                 await suggest(goal)
                 await review(goal)
+                # A yolo goal takes its plan's recommended step itself (planner/yolo.py).
+                if goal.get("autonomy") == yolo.YOLO:
+                    fresh = await asyncio.to_thread(load, goal["id"])
+                    seen = await asyncio.to_thread(app.state.plan_shown, fresh)
+                    await yolo.step(fresh, seen["plan"], seen["decision"], app.state.press_plan, events)
 
             await each(await listed(planning_goals, "plans"), collect, "collecting of its plan")
             await update_goals()
@@ -1196,6 +1203,8 @@ def create_app(
                 "max_unasked_usd": f"{planning_spend.limit(planning_document):.2f}",
             },
             "max_task_usd": f"{ceiling:.2f}",
+            # The levels of autonomy the sysadmin offers, least to most: the only ones a goal may take.
+            "autonomy_modes": kinds.autonomy_modes(policy),
             # Each kind of task with the models that run it, and every model a user may pick for one.
             "tiers": [
                 {"name": name, "models": models}
@@ -1480,8 +1489,21 @@ def create_app(
             body.tracker_settings = under
         return f"{spec.name or splits.short(issue.ref) + ': ' + issue.title}"[:200], issue.body[: specs.MAX_CHARS]
 
+    def mode_allowed(mode: str | None) -> None:
+        """Refuses a level of autonomy the sysadmin does not offer (the task policy's autonomy_modes)."""
+        offered = kinds.autonomy_modes(config_store.current_document("task_policy"))
+        if mode is not None and mode not in offered:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"{mode} is not a level this deployment offers. Pick one of {', '.join(offered)}, or have a "
+                    "sysadmin allow it under Configuration, Task policy"
+                ),
+            )
+
     @app.post("/v1/goals", status_code=201)
     async def create(body: GoalIn, who: str = Depends(operator)) -> dict:
+        mode_allowed(body.autonomy)
         names = await goal_repos(body.repos, who)
         # A console user's own keys pay for their goal's model calls: with none set, the goal could not run.
         if owners.asking() is not None and await asyncio.to_thread(user_keys_api.standing, who) == user_keys_api.NONE:
@@ -1526,7 +1548,7 @@ def create_app(
         fields = {
             **body.model_dump(exclude={"refs", "autonomy", "spec", "adversarial_review"}),
             # full is auto_merge on, whichever of the two the caller sent.
-            "auto_merge": body.auto_merge if body.autonomy is None else body.autonomy == "full",
+            "auto_merge": body.auto_merge if body.autonomy is None else body.autonomy in store.MERGES_ITSELF,
             "tracker": scheme,
             "tracker_settings": body.tracker_settings or None,
             # Planned before any task runs: a goal that plans its issues from its description always, and one
@@ -1536,8 +1558,8 @@ def create_app(
         try:
             with app.state.pool.connection() as conn:
                 goal = store.create(conn, who, store.NewGoal(**{**fields, "repos": names}))
-                if body.autonomy == "ask":
-                    goal, _ = store.update(conn, goal["id"], autonomy="ask")
+                if body.autonomy in ("ask", "yolo"):
+                    goal, _ = store.update(conn, goal["id"], autonomy=body.autonomy)
                 held = store.add_refs(conn, goal["id"], pairs)
                 if loaded is not None:
                     specs.save(conn, goal["id"], loaded[0], loaded[1], who)
@@ -1873,6 +1895,7 @@ def create_app(
                 fields[clearable] = getattr(body, clearable)
         if "max_parallel" in fields and (why := parallel_reason(body.max_parallel)):
             raise HTTPException(status_code=422, detail=why)
+        mode_allowed(fields.get("autonomy"))
         try:
             # A bad budget is the request's fault (422), not a clash with the goal's state.
             store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))

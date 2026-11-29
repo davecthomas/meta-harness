@@ -3112,7 +3112,7 @@ capacity by priority.
 | `latitude` | 0 to 1: how far the planner may go beyond what the goal names. The modality's default when unset |
 | `success_criteria` | Checks the planner evaluates to decide the goal is met. Each is a command against a repo, an issue query such as "no open issues with the label", or a check name. A goal that names none is met when every issue it holds is closed and none of its tasks is queued, blocked or running |
 | `auto_merge` | Whether a pull request whose review comes back clean merges without an operator. The modality's default when unset |
-| `autonomy` | How much is done for the goal's tasks without asking: `ask`, `standard` or `full`. The console names them Chill, Standard and Assertive, as a car's driving profiles are named, on New goal, the goal's page and Settings alike (`console/src/features/goals/autonomy.tsx`); hovering a level says what it does. With `ask`, the supervisor asks before each of its own actions (a merge, a send-back, a retry, a stronger model): the task is the operator's, the ask says what the supervisor would do, and that action is the first button. Housekeeping is done either way: recovering a task with no workflow, a wait, ending a task whose pull request ended. With `standard`, the supervisor takes those actions itself, and a clean pull request waits for the operator. `full` is `standard` with `auto_merge` on. The two fields say one thing between them: setting `autonomy` sets `auto_merge`, and a caller that sets only `auto_merge` moves the goal between `standard` and `full`. A goal from before the setting reads as `full` when its `auto_merge` is on, else `standard`. The goal's page edits it as one choice of three, each saying what it does |
+| `autonomy` | How much is done for the goal without asking: `ask`, `standard`, `full` or `yolo`. The console names them Chill, Standard, Assertive and YOLO, as a car's driving profiles are named, on New goal, the goal's page and Settings alike (`console/src/features/goals/autonomy.tsx`); hovering a level says what it does. With `ask`, the supervisor asks before each of its own actions (a merge, a send-back, a retry, a stronger model): the task is the operator's, the ask says what the supervisor would do, and that action is the first button. Housekeeping is done either way: recovering a task with no workflow, a wait, ending a task whose pull request ended. With `standard`, the supervisor takes those actions itself, and a clean pull request waits for the operator. `full` is `standard` with `auto_merge` on. `yolo` is `full`, and the planner also takes the plan's recommended step itself (YOLO, below). A goal takes only a level the sysadmin offers, the task policy's `autonomy_modes`. With none named it is `ask`, `standard` and `full`, so YOLO is off until a sysadmin allows it. The two fields say one thing between them: setting `autonomy` sets `auto_merge`, and a caller that sets only `auto_merge` moves the goal between `standard` and `full`. A goal from before the setting reads as `full` when its `auto_merge` is on, else `standard`. The goal's page edits it as one choice of three, each saying what it does |
 | `max_usd`, `priority` | One budget and one priority for all the goal's tasks, review and fix runs included |
 | `budget_mode` | What the budget does when the goal's runs have spent it: `block`, the only value taken, stops the goal at its blocking line. `warn` is refused (422). A goal saved with it before budgets became hard caps is read as `block` |
 | `budget_overage_percent` | How far past its budget a `block` goal may go before it stops: a whole number, 0 or more, 10 by default. The goal blocks at `max_usd × (1 + overage / 100)`, and between the budget and that line it runs on, over budget. 0 blocks at the budget exactly. Ignored in `warn` mode |
@@ -4410,10 +4410,22 @@ account, or the App. Another operator with a connection can take the goal over
 (`POST /v1/goals/{id}/act-as-me`, recorded as `goal_acts_as_changed`), when
 they can push to each of its repos.
 
+**YOLO** (`planner/yolo.py`). A goal at `yolo` has its plan acted on with nobody asked. The Plan page shows
+one decision with its buttons, the recommended one first (`actions.plan_decision`). Each pass of the planner's
+loop, for a `yolo` goal in planning, presses the first button as the goal's owner, through the function the
+button's route runs, so every check a press meets still applies. The planner approves the plan, accepts its
+own fix, and plans again when the plan cannot be approved. It takes a step once for a version of the plan
+(`planner.yolo_step`) and records it as a `plan_step_taken` event.
+
+It stops in three places. A budget: a spend limit is a hard cap, so raising one is the owner's. Serious
+problems a review found: the planner goes back for them twice, and then the plan waits with them shown. YOLO
+never approves a plan with one open. A plan that still cannot be approved after two planning runs. The decision
+then opens with why it stopped, and its buttons are the owner's to press.
+
 **Adversarial plan review** (`planner/plan_review.py`). A goal can have its
 plans reviewed by a second model before the operator approves them
 (`goal.adversarial_review`). It is on by default for a goal whose autonomy is
-`ask`, and `PUT /v1/goals/{id}/plan/review-setting` changes it. Once such a
+`ask` or `yolo`, and `PUT /v1/goals/{id}/plan/review-setting` changes it. Once such a
 goal's plan settles, with no planning run in flight and nothing stopping its
 approval, the planner starts a review. The reviewer is the first of the
 planning configuration's `adversarial_review.reviewers`, else of the task
