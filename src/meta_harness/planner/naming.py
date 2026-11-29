@@ -94,7 +94,9 @@ async def write(
     }
     async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
         try:
-            response = await http.post(f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}"})
+            response = await http.post(
+                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "report"}
+            )
         except httpx.HTTPError as err:
             raise NamingError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:

@@ -10,6 +10,7 @@ made for their work uses the keys they have now.
 """
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -117,6 +118,55 @@ def _forget(email: str, provider: str) -> bool:
         return gone.rowcount == 1
 
 
+def providers_of(email: str) -> list[str] | None:
+    """The providers a payer has a key for, or None when the deployment's keys pay for their work."""
+    return sorted(held(email)) if standing(email) == PROFILE else None
+
+
+# Each job profile this process has registered, by id, as the document it sent: one is sent again only when
+# the job's models or the user's keys change.
+_registered: dict[str, str] = {}
+# The gateway's transport for a job profile's registration, for tests.
+job_transport: httpx.BaseTransport | None = None
+
+
+def job_profile(email: str, job: str) -> str | None:
+    """A payer's profile for one job, registered with the HTTP Gateway: their keys, and the job's models in
+    order, so the gateway tries the next when the one a call asks for cannot be used (an outage, a rate
+    limit, used-up quota, a rejected key). None when the job has no second model they have a key for, or the
+    profile could not be registered: the call then runs on its first model, as it did before."""
+    from meta_harness.config import ai_models
+    from meta_harness.run_service import routing
+
+    models = ai_models.call_models(job) or []
+    mine = sorted(held(email))
+    usable = [m for m in models if routing.provider_of(m.partition(":")[0]) in (None, *mine)]
+    if len(usable) < 2:
+        return None
+    found, document = user_keys.job_id(email, job), user_keys.profile(email, mine, usable)
+    sent = json.dumps(document, sort_keys=True)
+    if _registered.get(found) == sent:
+        return found
+    url, key = os.environ.get("GATEWAY_URL", "").rstrip("/"), os.environ.get("GATEWAY_API_KEY", "")
+    try:
+        with httpx.Client(timeout=30.0, transport=retrying.transport(job_transport)) as client:
+            answer = client.put(
+                f"{url}/v1/model-profiles/{found}", json=document, headers={"Authorization": f"Bearer {key}"}
+            )
+        answer.raise_for_status()
+    except httpx.HTTPError as err:
+        log.error(
+            "planner: the %s profile of %s could not be registered with the gateway (%s), so the call has no "
+            "second model this time. It is tried again at the next call",
+            job,
+            email,
+            err,
+        )
+        return None
+    _registered[found] = sent
+    return found
+
+
 async def register(email: str, transport: httpx.AsyncBaseTransport | None = None) -> str | None:
     """Registers the user's model profile with the HTTP Gateway, from the keys they have set now. Returns the
     profile's hash, or None when the user has no key and so no profile. Registering the same profile again
@@ -200,7 +250,15 @@ def register_routes(
             ) from err
         # providers: the ones the owner has a key for. A model of any other provider cannot run for them.
         providers = sorted(await asyncio.to_thread(held, owner))
-        return {"owner": owner, "profile_id": user_keys.user_id(owner), "models": models, "providers": providers}
+        # The run service's own model calls for the task (the writing pass), by job.
+        jobs = {"clean_up": await asyncio.to_thread(job_profile, owner, "clean_up")}
+        return {
+            "owner": owner,
+            "profile_id": user_keys.user_id(owner),
+            "models": models,
+            "providers": providers,
+            "job_profiles": {job: found for job, found in jobs.items() if found},
+        }
 
     def shown(email: str) -> dict:
         mine = held(email)

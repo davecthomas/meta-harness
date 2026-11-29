@@ -48,6 +48,7 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from meta_harness import fallback, outbound
@@ -670,6 +671,12 @@ def create_app(
             app.state.pool.close()
 
     app = FastAPI(title="meta-harness planner", lifespan=lifespan)
+
+    @app.exception_handler(user_keys.NoKeys)
+    async def no_keys(request: Request, err: user_keys.NoKeys) -> JSONResponse:
+        """A model call for someone with no model key: what to do, in place of a bare server error."""
+        return JSONResponse(status_code=409, content={"detail": str(err)})
+
     app.state.supervised = None
     # What each goal's latest sweep, follow-up or plan collecting could not do: {goal_id: {at, errors}}.
     app.state.sweeps = {}
@@ -2189,7 +2196,7 @@ def create_app(
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()
-    user_keys.install(user_keys_api.resolve)
+    user_keys.install(user_keys_api.resolve, user_keys_api.job_profile, user_keys_api.providers_of)
     user_keys_api.register_routes(app, operator, events, gateway_transport, tasks=tasks, load=load)
     app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)
     overview.register(app, operator, app.state.overview)

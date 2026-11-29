@@ -280,7 +280,108 @@ def test_the_run_service_is_told_whose_profile_pays_for_a_task(keys):
         "profile_id": user_keys.user_id(ana),
         "models": {},
         "providers": ["anthropic"],
+        # Her profile for each job with a second model she can use: none here, with one key.
+        "job_profiles": {},
     }, "her profile, and what the router needs: her own models, and the providers she has a key for"
     assert user_keys.user_id(ana) in gateway.profiles
     assert client.get("/v1/payer?task_id=t-2", headers=service).json() == {"owner": None, "profile_id": None}
     assert client.get("/v1/payer?task_id=t-1", headers=_as(ana)).status_code == 403, "not a console user's to ask"
+
+
+# --- A job's second model ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def jobs(keys, monkeypatch):
+    """The keys fixture with a job's models named, and the gateway's profile route for a job profile."""
+    from meta_harness.config import ai_models
+
+    client, gateway, events, store = keys
+    named = {"report": ["claude:claude-haiku-5-5", "openai-responses:gpt-5.6-luna", "google-gemini:gemini-3-flash"]}
+    monkeypatch.setattr(ai_models, "call_models", lambda job: named.get(job))
+    monkeypatch.setattr(user_keys_api, "job_transport", httpx.MockTransport(gateway))
+    user_keys_api._registered.clear()
+    yield client, gateway, named
+    user_keys_api._registered.clear()
+
+
+def test_a_job_profile_holds_the_jobs_models_the_user_has_a_key_for_in_order(jobs):
+    client, gateway, _ = jobs
+    ana = _user("ana")
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+    client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(ana))
+
+    found = user_keys_api.job_profile(ana, "report")
+
+    assert found == f"{user_keys.user_id(ana)}.report"
+    sent = gateway.profiles[found]
+    # The Google model is left out: they gave no Google key.
+    assert sent["completions"] == {"fallbacks": ["claude:claude-haiku-5-5", "openai-responses:gpt-5.6-luna"]}
+    assert set(sent["providers"]) == {"anthropic", "openai"}
+
+
+def test_a_job_profile_is_sent_once_and_again_when_the_models_change(jobs):
+    client, gateway, named = jobs
+    ana = _user("ana")
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+    client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(ana))
+    found = user_keys_api.job_profile(ana, "report")
+
+    gateway.profiles.clear()
+    assert user_keys_api.job_profile(ana, "report") == found
+    assert found not in gateway.profiles, "the same profile is not sent twice"
+
+    named["report"] = ["openai-responses:gpt-5.6-luna", "claude:claude-haiku-5-5"]
+    assert user_keys_api.job_profile(ana, "report") == found
+    assert gateway.profiles[found]["completions"]["fallbacks"][0] == "openai-responses:gpt-5.6-luna"
+
+
+def test_a_job_with_one_model_the_user_can_use_has_no_profile_of_its_own(jobs):
+    client, gateway, _ = jobs
+    ana = _user("ana")
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+
+    assert user_keys_api.job_profile(ana, "report") is None, "one usable model: nothing to try second"
+    assert user_keys_api.job_profile(ana, "size") is None, "a job with no models named"
+    assert not [name for name in gateway.profiles if name.endswith(".report")]
+
+
+def test_a_job_profile_the_gateway_refuses_leaves_the_call_on_its_first_model(jobs, caplog):
+    client, gateway, _ = jobs
+    ana = _user("ana")
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+    client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(ana))
+    gateway.refuse = "no"
+
+    assert user_keys_api.job_profile(ana, "report") is None
+    assert "could not be registered" in caplog.text
+    gateway.refuse = None
+    assert user_keys_api.job_profile(ana, "report") is not None, "tried again at the next call"
+
+
+def test_a_jobs_first_model_is_the_first_the_payer_has_a_key_for(jobs, monkeypatch):
+    from meta_harness.config import ai_models
+
+    client, _, _ = jobs
+    ana, root = _user("ana"), _user("root")
+    client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(ana))
+    # monkeypatched call_models answers the same list; usable_models filters it for whoever pays.
+    with user_keys.paying_for(ana):
+        assert ai_models.first_model("report") == "openai-responses:gpt-5.6-luna"
+        assert ai_models.with_model("report", {"max_response_tokens": 5}) == {
+            "max_response_tokens": 5,
+            "engine": "openai-responses",
+            "model": "gpt-5.6-luna",
+        }
+    # Nobody pays: the deployment's keys, and the first model as named.
+    assert ai_models.first_model("report") == "claude:claude-haiku-5-5"
+    assert ai_models.first_model("size", "claude:x") == "claude:x", "a job with no models keeps the caller's"
+    assert root
+
+
+def test_a_google_model_needs_a_google_key():
+    from meta_harness.run_service import routing
+
+    assert routing.provider_of("google-gemini") == "google"
+    assert routing.provider_of("claude") == "anthropic" and routing.provider_of("openai-responses") == "openai"
+    assert routing.provider_of("jev") is None

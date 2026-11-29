@@ -586,7 +586,7 @@ async def _written(kind: str, texts: list[str], task_id: str, **extra: Any) -> l
     pays = await _who_pays(task_id)
     owner = str((pays or {}).get("owner") or "")
     if owner:
-        user_keys.told(owner, (pays or {}).get("profile_id"))
+        user_keys.told(owner, (pays or {}).get("profile_id"), (pays or {}).get("job_profiles"))
     with user_keys.paying_for(owner or None):
         checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))
     payload = writing.record(kind, outbound.writing_outcomes(checked), **extra)

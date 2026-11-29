@@ -291,7 +291,7 @@ async def size_issue(
                 response = await http.post(
                     f"{url}/v1/structured",
                     json={**body, "max_response_tokens": limit},
-                    headers={"Authorization": f"Bearer {key}"},
+                    headers={"Authorization": f"Bearer {key}", "X-MH-Job": "size"},
                 )
             except httpx.HTTPError as err:
                 raise SizingError(f"the HTTP Gateway is unreachable: {err}") from err

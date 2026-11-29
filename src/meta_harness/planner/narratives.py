@@ -32,6 +32,7 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query
 
+from meta_harness.config import ai_models
 from meta_harness import db, outbound, owners
 from meta_harness.events.client import stable_event_id
 from meta_harness.outbound import rules as writing_rules
@@ -96,6 +97,8 @@ def settings() -> dict[str, Any]:
     if not config.get("model"):
         drafter = drafting.settings()
         config["model"] = f"{drafter['engine']}:{drafter['model']}"
+    # The first of the job's models the payer has a key for (config/ai_models.py).
+    config["model"] = ai_models.first_model("report", config["model"])
     return config
 
 

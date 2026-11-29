@@ -1,8 +1,8 @@
 # AI models: one page for every model Muxxy uses
 
-Status: steps 1 to 3 exist. The AI models tab holds the allowed models and every job's list, and the
-services read their models from it. The reviews, the classifiers and the coding tiers take several models;
-each other job takes one until its fallback exists (steps 4 and 5). Step 6 is not started.
+Status: steps 1 to 4 exist. The AI models tab holds the allowed models and every job's list, the services
+read their models from it, and a job of single calls tries its next model through the gateway. Plan a goal
+takes one model until step 5. Step 6 is not started.
 
 ## Why
 
