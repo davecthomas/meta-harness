@@ -105,7 +105,8 @@ A user has up to three keys, one for each provider: Anthropic, OpenAI and Google
 The planner's own calls for a goal (titles, sizing, updates, narratives, the Overview's answers) name the
 owner's list in the same way, so the owner's keys pay for them.
 
-A user with no key for any provider cannot start a goal: New goal sends them to Settings. A key the provider
+A user with no key for any provider cannot start a goal: New goal sends them to Settings. An admin is the
+exception: with no key of their own, the deployment's keys pay for their work. A key the provider
 rejects stops the task with the provider's reason and a button that opens Settings.
 
 ## The gateway and the library
@@ -211,7 +212,8 @@ whether the group's maximum is too low.
 3. Owners: the columns, giving existing work an owner, `may_see` on every route. The planner's part is
    built: goals, plans, what needs the user, the Overview and narratives. So is the task service's (tasks,
    Performance and the reviewers table) and the event service's (reads and the live stream).
-4. Model keys: Settings, Secret Manager, the model list, grants that name a profile.
+4. Model keys: Settings, Secret Manager, the model list, grants that name a profile. Built. An admin with
+   no key of their own uses the deployment's keys, so the deployment keeps running as users add theirs.
 5. The sysadmin console.
 6. Fair share in the scheduler.
 7. The worker group, Cloud SQL and Temporal.

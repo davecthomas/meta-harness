@@ -211,6 +211,11 @@ umask 077
   echo "GATEWAY_API_KEY=$gateway_key"
   echo "GATEWAY_URL=http://127.0.0.1:8080"
   echo "HTTP_REDIS_URL=redis://127.0.0.1:6379/0"
+  # Each user's own model keys (docs/specs/multi-user.md): the planner writes a user's key to Secret Manager,
+  # and the gateway reads it from there for a call that names that user's profile. Both read these.
+  echo "MH_USER_KEYS=gcp:$PROJECT"
+  echo "HTTP_SECRET_BACKEND=gcp"
+  echo "HTTP_SECRET_GCP_PROJECT=$PROJECT"
   echo "TEMPORAL_ADDRESS=127.0.0.1:7233"
   # AI_MODELS_CONFIG is not shared. The worker's models.json holds the router's harness candidates, which
   # only the classify-only router can read; the HTTP Gateway reads its own config/models.json. Each unit

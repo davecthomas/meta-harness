@@ -1,0 +1,280 @@
+"""A user's own model provider keys (docs/specs/multi-user.md): set, see and remove them. Never a key back."""
+
+import json
+import uuid
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from meta_harness import user_keys
+from meta_harness.planner import user_keys_api
+from meta_harness.planner.service import create_app
+
+from .test_planner import Events, FakeTasks, FakeTracker, _no_title, migrated, registry  # noqa: F401
+
+pytestmark = pytest.mark.db
+KEY = "sk-ant-" + "a1B2" * 10 + "WXYZ"
+
+
+def _as(user: str) -> dict:
+    return {"Authorization": "Bearer svc", "X-MH-Actor": user}
+
+
+def _user(name: str) -> str:
+    return f"{name}-{uuid.uuid4().hex[:6]}@example.com"
+
+
+class Gateway:
+    """The HTTP Gateway's profile route: records each profile registered, and can be told to refuse."""
+
+    def __init__(self) -> None:
+        self.profiles: dict[str, dict] = {}
+        self.refuse: str | None = None
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer gateway-key"
+        if self.refuse:
+            return httpx.Response(424, json={"error": self.refuse})
+        self.profiles[request.url.path.rsplit("/", 1)[1]] = json.loads(request.content)
+        return httpx.Response(200, json={"content_hash": "abc123"})
+
+
+@pytest.fixture
+def keys(tmp_path, monkeypatch):
+    """The planner with users' keys kept as files, and a gateway that records the profiles it is sent."""
+    monkeypatch.setenv(user_keys.SETTING, f"file:{tmp_path}")
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gateway-key")
+    gateway, events, tasks = Gateway(), Events(), FakeTasks()
+    app = create_app(
+        events,
+        FakeTracker(),
+        tasks,
+        operator_keys={},
+        service_keys={"svc": "console"},
+        sweep_seconds=0,
+        titler=_no_title,
+        gateway_transport=httpx.MockTransport(gateway),
+    )
+    with TestClient(app) as client:
+        client.fake_tasks = tasks
+        yield client, gateway, events, tmp_path
+    user_keys.install(None)
+    user_keys_api._standing.clear()
+
+
+def test_a_key_id_is_the_users_own_and_holds_none_of_their_address():
+    ana, bo = "Ana@Example.com", "bo@example.com"
+    assert user_keys.credential_ref(ana, "anthropic") == user_keys.credential_ref("ana@example.com", "anthropic")
+    assert user_keys.credential_ref(ana, "anthropic") != user_keys.credential_ref(bo, "anthropic")
+    ref = user_keys.credential_ref(ana, "openai")
+    assert ref.endswith("-openai") and "ana" not in ref and "@" not in ref
+    with pytest.raises(user_keys.KeyError_):
+        user_keys.credential_ref(ana, "mistral")
+
+
+def test_a_user_sets_a_key_and_reads_back_only_that_it_is_set(keys):
+    client, gateway, events, store = keys
+    ana = _user("ana")
+
+    before = client.get("/v1/me/keys", headers=_as(ana)).json()
+    assert before["enabled"] is True and [k["set"] for k in before["keys"]] == [False, False, False]
+
+    saved = client.put("/v1/me/keys/anthropic", json={"key": f"  {KEY}\n"}, headers=_as(ana))
+
+    assert saved.status_code == 200, saved.text
+    mine = {k["provider"]: k for k in saved.json()["keys"]}
+    assert mine["anthropic"]["set"] is True and mine["anthropic"]["hint"] == "WXYZ" and not mine["openai"]["set"]
+    assert KEY not in saved.text, "the key is never sent back"
+    ref = user_keys.credential_ref(ana, "anthropic")
+    assert (store / "meta-harness" / ref).read_text() == KEY, "stored trimmed, where the gateway reads it"
+    assert gateway.profiles[user_keys.user_id(ana)] == {"providers": {"anthropic": {"credential_ref": ref}}}
+    assert ("user_key_set", {"provider": "anthropic"}) in events.events
+    assert KEY not in json.dumps(events.events), "nor is it in an event"
+
+
+def test_one_users_keys_are_not_anothers(keys):
+    client, gateway, _, _ = keys
+    ana, bo = _user("ana"), _user("bo")
+    client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(ana))
+
+    theirs = client.get("/v1/me/keys", headers=_as(bo)).json()
+
+    assert [k["set"] for k in theirs["keys"]] == [False, False, False]
+    assert user_keys.user_id(bo) not in gateway.profiles
+
+
+def test_removing_a_key_takes_it_out_of_the_store_and_the_profile(keys):
+    client, gateway, events, store = keys
+    ana = _user("ana")
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+    client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(ana))
+
+    gone = client.delete("/v1/me/keys/anthropic", headers=_as(ana))
+
+    assert gone.status_code == 200 and not {k["provider"]: k for k in gone.json()["keys"]}["anthropic"]["set"]
+    assert not (store / "meta-harness" / user_keys.credential_ref(ana, "anthropic")).exists()
+    assert list(gateway.profiles[user_keys.user_id(ana)]["providers"]) == ["openai"]
+    assert ("user_key_removed", {"provider": "anthropic"}) in events.events
+    assert client.delete("/v1/me/keys/anthropic", headers=_as(ana)).status_code == 200, "already removed"
+
+
+def test_a_bad_key_an_unknown_provider_and_a_gateway_that_refuses_each_say_what_to_do(keys):
+    client, gateway, _, _ = keys
+    ana = _user("ana")
+
+    short = client.put("/v1/me/keys/anthropic", json={"key": "sk with spaces"}, headers=_as(ana))
+    assert short.status_code == 422 and "paste the whole key" in short.json()["detail"]
+    unknown = client.put("/v1/me/keys/mistral", json={"key": KEY}, headers=_as(ana))
+    assert unknown.status_code == 404 and "Use one of anthropic, openai, google" in unknown.json()["detail"]
+
+    gateway.refuse = "credential_rejected"
+    refused = client.put("/v1/me/keys/google", json={"key": KEY}, headers=_as(ana))
+    assert refused.status_code == 502
+    assert "the key is saved" in refused.json()["detail"] and "credential_rejected" in refused.json()["detail"]
+
+
+def test_with_users_keys_off_nothing_is_stored_and_the_refusal_names_the_setting(tmp_path, monkeypatch):
+    monkeypatch.delenv(user_keys.SETTING, raising=False)
+    app = create_app(
+        Events(), FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    with TestClient(app) as client:
+        ana = _user("ana")
+        assert client.get("/v1/me/keys", headers=_as(ana)).json()["enabled"] is False
+        refused = client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+        assert refused.status_code == 409 and user_keys.SETTING in refused.json()["detail"]
+
+
+def test_a_setting_that_is_none_of_its_values_stops_the_service(monkeypatch):
+    monkeypatch.setenv(user_keys.SETTING, "yes")
+    with pytest.raises(RuntimeError, match="Set it to off, gcp:<project> or file:<directory>"):
+        user_keys.backend()
+
+
+def test_a_key_goes_to_secret_manager_as_a_secret_named_for_the_gateway_to_read(monkeypatch):
+    monkeypatch.setenv(user_keys.SETTING, "gcp:my-project")
+    asked: list[tuple[str, str, dict]] = []
+
+    def cloud(request: httpx.Request) -> httpx.Response:
+        if "metadata.google.internal" in str(request.url):
+            return httpx.Response(200, json={"access_token": "tok"})
+        asked.append((request.method, str(request.url), json.loads(request.content or b"{}")))
+        assert request.headers["Authorization"] == "Bearer tok"
+        return httpx.Response(409 if request.url.path.endswith("/secrets") else 200, json={})
+
+    ref = user_keys.store("ana@example.com", "anthropic", KEY, httpx.MockTransport(cloud))
+
+    name = f"aiapi-meta-harness--{ref}"
+    assert asked[0][:2] == (
+        "POST",
+        f"https://secretmanager.googleapis.com/v1/projects/my-project/secrets?secretId={name}",
+    )
+    assert asked[1][1] == f"https://secretmanager.googleapis.com/v1/projects/my-project/secrets/{name}:addVersion"
+    import base64
+
+    assert base64.b64decode(asked[1][2]["payload"]["data"]).decode() == KEY
+
+
+def test_profile_registration_is_skipped_for_a_user_with_no_key(keys):
+    import asyncio
+
+    _, gateway, _, _ = keys
+    assert asyncio.run(user_keys_api.register(_user("nobody"), httpx.MockTransport(gateway))) is None
+    assert gateway.profiles == {}
+
+
+# --- Whose keys pay ------------------------------------------------------------------------------------
+
+
+def _admin(email: str) -> None:
+    from meta_harness import db
+
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, 'admin', 'active', 'test') "
+            "ON CONFLICT (email) DO UPDATE SET role = 'admin', status = 'active'",
+            (email,),
+        )
+
+
+def test_a_users_own_keys_pay_an_admin_with_none_uses_the_deployments_and_anyone_else_is_refused(keys):
+    client, _, _, _ = keys
+    ana, admin, bo = _user("ana"), _user("admin"), _user("bo")
+    _admin(admin)
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+
+    assert user_keys_api.standing(ana) == "profile" and user_keys_api.resolve(ana) == user_keys.user_id(ana)
+    assert user_keys_api.standing(admin) == "deployment" and user_keys_api.resolve(admin) is None
+    assert user_keys_api.standing(None) == "deployment", "the deployment's own work"
+    with pytest.raises(user_keys.NoKeys, match="Add a model key in Settings"):
+        user_keys_api.resolve(bo)
+    shown = client.get("/v1/me/keys", headers=_as(admin)).json()
+    assert shown["deployment_keys"] is True
+    assert client.get("/v1/me/keys", headers=_as(ana)).json()["deployment_keys"] is False
+
+
+def test_a_model_call_to_the_gateway_names_the_payers_profile_and_no_other_call_does(keys):
+    """Every HTTP client passes one place, so no caller names a profile itself."""
+    from meta_harness import owners
+
+    client, _, _, _ = keys
+    ana = _user("ana")
+    client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(ana))
+
+    def stamped(url: str, token: str = "gateway-key") -> str | None:
+        request = httpx.Request("POST", url, headers={"Authorization": f"Bearer {token}"})
+        user_keys.stamp(request)
+        return request.headers.get(user_keys.PROFILE_HEADER)
+
+    with user_keys.paying_for(ana):
+        assert stamped("http://gateway.test/v1/structured") == user_keys.user_id(ana)
+        assert stamped("http://gateway.test/v1/conversations/turn") == user_keys.user_id(ana)
+        assert stamped("http://gateway.test/v1/embeddings") is None, "a call the gateway takes no profile on"
+        assert stamped("http://elsewhere.test/v1/structured") is None, "not the gateway"
+        assert stamped("http://gateway.test/v1/structured", token="a-runs-grant-key") is None, "the grant names it"
+    assert stamped("http://gateway.test/v1/structured") is None, "nobody to pay: the deployment's own work"
+    with owners.acting_as(ana):
+        assert stamped("http://gateway.test/v1/structured") == user_keys.user_id(ana), "a console user pays"
+    with user_keys.paying_for(_user("bo")), pytest.raises(user_keys.NoKeys):
+        stamped("http://gateway.test/v1/structured")
+
+
+def test_a_user_with_no_key_cannot_start_a_goal_and_is_told_where_to_add_one(keys):
+    from .test_planner import REPO, _label
+
+    client, _, _, _ = keys
+    bo, ana = _user("bo"), _user("ana")
+    body = {"statement": "Add exports.", "repos": [REPO], "label": _label(), "start": False}
+
+    refused = client.post("/v1/goals", json=body, headers=_as(bo))
+    assert refused.status_code == 409
+    assert (
+        "add a model key first" in refused.json()["detail"] and "Settings, under Model keys" in refused.json()["detail"]
+    )
+
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+    assert client.post("/v1/goals", json={**body, "label": _label()}, headers=_as(ana)).status_code == 201
+
+
+def test_the_run_service_is_told_whose_profile_pays_for_a_task(keys):
+    from .test_planner import REPO, _label
+
+    client, gateway, _, _ = keys
+    ana = _user("ana")
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana))
+    body = {"statement": "Add exports.", "repos": [REPO], "label": _label(), "start": False}
+    goal = client.post("/v1/goals", json=body, headers=_as(ana)).json()
+    service = {"Authorization": "Bearer svc"}
+
+    # A task of her goal: her profile, registered with the gateway as the run service asks.
+    gateway.profiles.clear()
+    fake = client.fake_tasks
+    fake.tasks["t-1"] = {"id": "t-1", "goal_id": goal["id"]}
+    fake.tasks["t-2"] = {"id": "t-2", "goal_id": None}
+    told = client.get("/v1/payer?task_id=t-1", headers=service).json()
+    assert told == {"owner": ana, "profile_id": user_keys.user_id(ana)} and user_keys.user_id(ana) in gateway.profiles
+    assert client.get("/v1/payer?task_id=t-2", headers=service).json() == {"owner": None, "profile_id": None}
+    assert client.get("/v1/payer?task_id=t-1", headers=_as(ana)).status_code == 403, "not a console user's to ask"

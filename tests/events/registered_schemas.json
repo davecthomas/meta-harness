@@ -2322,5 +2322,29 @@
       "to"
     ],
     "type": "object"
+  },
+  "user_key_set v1": {
+    "additionalProperties": true,
+    "properties": {
+      "provider": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "provider"
+    ],
+    "type": "object"
+  },
+  "user_key_removed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "provider": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "provider"
+    ],
+    "type": "object"
   }
 }

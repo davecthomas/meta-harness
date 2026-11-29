@@ -1,0 +1,279 @@
+"""A user's own model provider keys: see which are set, set one, and remove one.
+
+    GET    /v1/me/keys                 whether users' keys are on, and for each provider whether the caller's is set
+    PUT    /v1/me/keys/{provider}      set the caller's key for a provider: {key}
+    DELETE /v1/me/keys/{provider}      remove it
+
+A key goes straight to the secret store (meta_harness.user_keys) and is never returned, logged or put in an
+event. After a change the caller's model profile is registered with the HTTP Gateway again, so the next call
+made for their work uses the keys they have now.
+"""
+
+import asyncio
+import logging
+import os
+import time
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException
+from psycopg.rows import dict_row
+from pydantic import BaseModel, Field
+
+from meta_harness import db, owners, retrying, user_keys
+
+log = logging.getLogger("meta_harness.planner")
+
+
+class KeyIn(BaseModel):
+    key: str = Field(min_length=1, max_length=500)
+
+
+class ProfileError(RuntimeError):
+    """A user's model profile could not be registered with the gateway. The message says what to do."""
+
+
+def held(email: str) -> dict[str, dict[str, Any]]:
+    """The keys a user has set, by provider: {hint, set_at, credential_ref}."""
+    with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT provider, credential_ref, hint, set_at FROM planner.user_key WHERE email = %s",
+            (email.strip().lower(),),
+        )
+        return {
+            row["provider"]: {
+                "hint": row["hint"],
+                "set_at": row["set_at"].isoformat(),
+                "credential_ref": row["credential_ref"],
+            }
+            for row in cur.fetchall()
+        }
+
+
+# How a user's model calls are paid for.
+PROFILE, DEPLOYMENT, NONE = "profile", "deployment", "none"
+ADD_A_KEY = "Add a model key in Settings, under Model keys, then try again"
+# How long a user's standing is remembered, so a burst of model calls does not ask the database for each.
+HELD_SECONDS = 30.0
+_standing: dict[str, tuple[float, str]] = {}
+
+
+def _is_admin(email: str) -> bool:
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM planner.console_user WHERE email = %s AND role = 'admin' AND status <> 'deprovisioned'",
+            (email.strip().lower(),),
+        ).fetchone()
+    return row is not None
+
+
+def standing(email: str | None) -> str:
+    """How model calls for this user's work are paid for:
+
+    - `profile`: with their own keys, through their model profile.
+    - `deployment`: with the deployment's keys. That is every call while users' keys are off, the deployment's
+      own work (no user), and an admin who has set no key: the deployment's keys are the admin's to use.
+    - `none`: they have set no key, and nothing may be called for them until they do.
+    """
+    if not user_keys.enabled() or not email or not email.strip():
+        return DEPLOYMENT
+    who = email.strip().lower()
+    kept = _standing.get(who)
+    if kept and time.monotonic() - kept[0] < HELD_SECONDS:
+        return kept[1]
+    found = PROFILE if held(who) else DEPLOYMENT if _is_admin(who) else NONE
+    _standing[who] = (time.monotonic(), found)
+    return found
+
+
+def resolve(email: str) -> str | None:
+    """A payer's profile id for a model call (user_keys.stamp), or None when the deployment's keys pay.
+
+    Raises:
+        user_keys.NoKeys: They have set no key.
+    """
+    found = standing(email)
+    if found == NONE:
+        raise user_keys.NoKeys(f"{email} has set no model key, so no model can be called for their work. {ADD_A_KEY}")
+    return user_keys.user_id(email) if found == PROFILE else None
+
+
+def _record(email: str, provider: str, ref: str, hint: str) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.user_key (email, provider, credential_ref, hint) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (email, provider) DO UPDATE SET credential_ref = EXCLUDED.credential_ref, "
+            "hint = EXCLUDED.hint, set_at = now()",
+            (email.strip().lower(), provider, ref, hint),
+        )
+
+
+def _forget(email: str, provider: str) -> bool:
+    with db.connect(autocommit=True) as conn:
+        gone = conn.execute(
+            "DELETE FROM planner.user_key WHERE email = %s AND provider = %s", (email.strip().lower(), provider)
+        )
+        return gone.rowcount == 1
+
+
+async def register(email: str, transport: httpx.AsyncBaseTransport | None = None) -> str | None:
+    """Registers the user's model profile with the HTTP Gateway, from the keys they have set now. Returns the
+    profile's hash, or None when the user has no key and so no profile. Registering the same profile again
+    changes nothing at the gateway.
+
+    Raises:
+        ProfileError: The gateway is not set up, could not be reached, or refused the profile.
+    """
+    providers = sorted(held(email))
+    if not providers:
+        return None
+    url, key = os.environ.get("GATEWAY_URL", "").rstrip("/"), os.environ.get("GATEWAY_API_KEY", "")
+    if not url or not key:
+        raise ProfileError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
+    document = user_keys.profile(email, providers)
+    try:
+        async with httpx.AsyncClient(timeout=30.0, transport=retrying.async_transport(transport)) as client:
+            answer = await client.put(
+                f"{url}/v1/model-profiles/{user_keys.user_id(email)}",
+                json=document,
+                headers={"Authorization": f"Bearer {key}"},
+            )
+    except httpx.HTTPError as err:
+        raise ProfileError(f"the HTTP Gateway could not be reached ({type(err).__name__}). Try again") from err
+    if answer.status_code != 200:
+        try:
+            said = answer.json()
+        except ValueError:
+            said = {}
+        why = str(said.get("detail") or said.get("error") or answer.text)[:300]
+        raise ProfileError(f"the HTTP Gateway refused the keys ({answer.status_code}): {why}")
+    return str(answer.json().get("content_hash") or "")
+
+
+def register_routes(
+    app: FastAPI,
+    operator: Callable[..., str],
+    events: Any,
+    transport: httpx.AsyncBaseTransport | None = None,
+    store_transport: httpx.BaseTransport | None = None,
+    tasks: Any = None,
+    load: Callable[[str], dict] | None = None,
+) -> None:
+    """Adds the routes. transport: the gateway's, for tests. store_transport: the secret store's, for tests.
+    tasks and load: the task client and the goal reader, for the run service's question of who pays."""
+
+    @app.get("/v1/payer")
+    async def payer(task_id: str, who: str = Depends(operator)) -> dict:
+        """Whose keys pay for a task's runs, for the run service as it asks the gateway for a run's grant:
+        `{owner, profile_id}`. profile_id is the owner's model profile, registered with the gateway just now,
+        or null when the deployment's keys pay (a task of no goal, an admin with no key of their own, or
+        users' keys turned off). 409 when the goal's owner has set no key, with what to do."""
+        if owners.asking() is not None:
+            raise HTTPException(status_code=403, detail="only a control-plane service may ask this")
+        if tasks is None or load is None:
+            return {"owner": None, "profile_id": None}
+        try:
+            task = await asyncio.to_thread(tasks.get, task_id)
+        except Exception as err:  # noqa: BLE001 - the task service is the caller's 502
+            raise HTTPException(
+                status_code=502, detail=f"the task could not be read: {type(err).__name__}: {err}. Try again"
+            ) from err
+        if not task.get("goal_id"):
+            return {"owner": None, "profile_id": None}
+        owner = owners.owner_of(await asyncio.to_thread(load, task["goal_id"]))
+        found = await asyncio.to_thread(standing, owner)
+        if found == NONE:
+            raise HTTPException(
+                status_code=409,
+                detail=f"the goal's owner, {owner}, has set no model key, so the run cannot call a model. {ADD_A_KEY}",
+            )
+        if found == DEPLOYMENT:
+            return {"owner": owner, "profile_id": None}
+        try:
+            await register(owner, transport)
+        except ProfileError as err:
+            raise HTTPException(
+                status_code=502, detail=f"{owner}'s keys could not be given to the gateway: {err}"
+            ) from err
+        return {"owner": owner, "profile_id": user_keys.user_id(owner)}
+
+    def shown(email: str) -> dict:
+        mine = held(email)
+        _standing.pop(email.strip().lower(), None)
+        return {
+            "enabled": user_keys.enabled(),
+            # An admin with no key of their own: the deployment's keys pay for their work.
+            "deployment_keys": standing(email) == DEPLOYMENT and user_keys.enabled(),
+            "keys": [
+                {
+                    "provider": provider,
+                    "name": user_keys.NAMES[provider],
+                    "set": provider in mine,
+                    "hint": mine.get(provider, {}).get("hint", ""),
+                    "set_at": mine.get(provider, {}).get("set_at"),
+                }
+                for provider in user_keys.PROVIDERS
+            ],
+        }
+
+    def known(provider: str) -> str:
+        if provider not in user_keys.PROVIDERS:
+            raise HTTPException(
+                status_code=404, detail=f"{provider} is not a provider. Use one of {', '.join(user_keys.PROVIDERS)}"
+            )
+        return provider
+
+    def on() -> None:
+        if not user_keys.enabled():
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "users' own model keys are not turned on in this deployment, and every run uses the "
+                    f"deployment's keys. An admin sets {user_keys.SETTING}, then deploys"
+                ),
+            )
+
+    @app.get("/v1/me/keys")
+    def my_keys(who: str = Depends(operator)) -> dict:
+        """Whether users' own keys are on, and which of the caller's are set. Never a key."""
+        return shown(who)
+
+    @app.put("/v1/me/keys/{provider}")
+    async def set_key(provider: str, body: KeyIn, who: str = Depends(operator)) -> dict:
+        """Store the caller's key for a provider, replacing any they had."""
+        known(provider)
+        on()
+        try:
+            key = user_keys.check(body.key)
+            ref = user_keys.store(who, provider, key, store_transport)
+        except user_keys.KeyError_ as err:
+            raise HTTPException(status_code=422, detail=str(err)) from err
+        _record(who, provider, ref, user_keys.hint(key))
+        events.emit("user_key_set", {"provider": provider}, actor=who)
+        try:
+            await register(who, transport)
+        except ProfileError as err:
+            # The key is stored. The gateway reads it at the next call, which registers the profile again.
+            log.error("planner: %s's model profile could not be registered after a key change: %s", who, err)
+            raise HTTPException(
+                status_code=502, detail=f"the key is saved, and the HTTP Gateway could not check it yet: {err}"
+            ) from err
+        return shown(who)
+
+    @app.delete("/v1/me/keys/{provider}")
+    async def remove_key(provider: str, who: str = Depends(operator)) -> dict:
+        """Remove the caller's key for a provider. Removing one that is not set changes nothing."""
+        known(provider)
+        on()
+        try:
+            user_keys.remove(who, provider, store_transport)
+        except user_keys.KeyError_ as err:
+            raise HTTPException(status_code=502, detail=str(err)) from err
+        if _forget(who, provider):
+            events.emit("user_key_removed", {"provider": provider}, actor=who)
+        try:
+            await register(who, transport)
+        except ProfileError as err:
+            log.error("planner: %s's model profile could not be registered after a key change: %s", who, err)
+        return shown(who)

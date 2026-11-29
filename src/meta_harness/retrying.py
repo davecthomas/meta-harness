@@ -30,6 +30,8 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
+from meta_harness import user_keys
+
 log = logging.getLogger("meta_harness.retrying")
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
@@ -156,6 +158,7 @@ class RetryTransport(httpx.BaseTransport):
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         request.read()
+        user_keys.stamp(request)
         tries = _Tries(request, self.policy, self.safe)
         while True:
             tries.attempt += 1
@@ -185,6 +188,7 @@ class AsyncRetryTransport(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         await request.aread()
+        user_keys.stamp(request)
         tries = _Tries(request, self.policy, self.safe)
         while True:
             tries.attempt += 1

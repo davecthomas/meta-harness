@@ -758,9 +758,35 @@ async def _release(tag: str, run_id: str, ref: str) -> None:
     )
 
 
+async def _payer(task_id: str) -> str | None:
+    """The model profile of the user whose keys pay for this task's runs, as the planner answers it, or None
+    when the deployment's keys pay: a task of no goal, an admin with no key of their own, or users' keys
+    turned off (docs/specs/multi-user.md). With no planner key set, as in a run service on its own, nobody is
+    asked and the deployment's keys pay."""
+    from meta_harness.planner.client import GoalsClient
+    from meta_harness.tasks.client import TaskApiError
+
+    from meta_harness import user_keys
+
+    key = os.environ.get("MH_SERVICE_KEY", "")
+    if not user_keys.enabled() or not task_id or not key:
+        return None
+    try:
+        answer = await asyncio.to_thread(lambda: GoalsClient(api_key=key).payer(task_id))
+    except TaskApiError as err:
+        if err.status == 409:
+            # The goal's owner has set no model key: another try meets the same answer.
+            raise ApplicationError(err.detail, type="NoModelKey", non_retryable=True) from err
+        raise ApplicationError(
+            f"could not ask the planner whose keys pay for task {task_id}: {err}", type="PlannerUnavailable"
+        ) from err
+    return answer.get("profile_id")
+
+
 async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> str:
     """Asks the HTTP Gateway for the run's grant and returns its key."""
     profile = request.candidate.profile
+    payer = await _payer(request.task_id)
     try:
         grant = await run_grants.issue(
             run_id=request.run_id,
@@ -770,6 +796,7 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
             ttl_seconds=int(profile["max_minutes"]) * 60 + GRANT_GRACE_SECONDS,
             workflow_id=workflow_id,
             tags={"profile": request.candidate.profile_name},
+            profile_id=payer,
         )
     except run_grants.RunGrantError as err:
         # A refusal is the request's fault and retrying repeats it. No answer, or a 503, may pass.
