@@ -20,8 +20,6 @@ function show(document: Record<string, any> = DOC, reasons: string[] = []) {
   render(
     <MantineProvider theme={theme}>
       <PlanningView
-        profiles={["pi-plan", "pi-plan-deep"]}
-        models={["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"]}
         staging={{
           document,
           original: document,
@@ -34,10 +32,10 @@ function show(document: Record<string, any> = DOC, reasons: string[] = []) {
   return staged;
 }
 
-test("the planning tab says who the planner is, which goals are planned and where new tasks go", () => {
+test("the planning tab says which goals are planned and where new tasks go, and names no model", () => {
   show();
-  expect(screen.getByText("pi-plan")).toBeTruthy();
-  expect(screen.getByText("claude:claude-opus-5-5")).toBeTruthy();
+  // The planner's model is under AI models.
+  expect(screen.queryByText("claude:claude-opus-5-5")).toBeNull();
   expect(screen.getByText("Every goal")).toBeTruthy();
   expect(screen.getByText(/No task starts until you approve the goal's plan/)).toBeTruthy();
   // Left out of the document, the planner is casual and shares little detail.
@@ -48,7 +46,7 @@ test("the planning tab says who the planner is, which goals are planned and wher
   expect(screen.getByText("Added to the goal's issue tracker")).toBeTruthy();
 });
 
-test("each setting is changed in place: the planner's model, where new tasks go, the spend limit", () => {
+test("each setting is changed in place: where new tasks go, the spend limit", () => {
   const staged = show();
 
   fireEvent.click(screen.getByRole("switch", { name: "A plan's new tasks go to the issue tracker" }));
@@ -62,10 +60,8 @@ test("each setting is changed in place: the planner's model, where new tasks go,
 });
 
 test("a refused save's reason shows on the setting it is about", () => {
-  const reason = "candidate names the harness profile pi-lean, which has no create_issue tool: a planning run records its plan with it. Pick a planning profile, or add the tool to this one";
-  show({ ...DOC, candidate: "harness:pi-lean/claude:claude-opus-5-5", goals: "from_description" }, [reason, "max_usd must be an amount above 0: the most a planning task may spend"]);
+  show({ ...DOC, goals: "from_description" }, ["max_usd must be an amount above 0: the most a planning task may spend"]);
 
-  expect(screen.getByText(reason)).toBeTruthy();
   expect(screen.getByText(/max_usd must be an amount above 0/)).toBeTruthy();
   expect(screen.getByText(/runs them without a plan/)).toBeTruthy();
   expect(reasonTarget("planning", DOC, "goals must be one of all, from_description")).toBe("goals");

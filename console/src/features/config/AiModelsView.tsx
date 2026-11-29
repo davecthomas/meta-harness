@@ -1,147 +1,160 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Button, Center, Code, Group, Loader, Stack, Table, Text } from "@mantine/core";
-import { IconPencil } from "@tabler/icons-react";
+import { ActionIcon, Badge, Button, Code, Group, MultiSelect, Stack, Text, Tooltip } from "@mantine/core";
+import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
-import { ErrorAlert } from "../../components/ui";
+import { InlineField } from "../../components/InlineField";
+import { Facts, SectionTitle } from "../../components/ui";
 import type { AiModelJob, AiModelsPage } from "./api";
+import type { ClassifierList } from "./ClassifierFields";
+import { changed, Reasons, type Staging } from "./ConfigViews";
+import { move } from "./staging";
+import { TiersView } from "./TiersView";
 
-// A model as `<engine>:<model>`; an engine alone runs its own default model.
-function ModelName({ name }: { name: string }) {
-  const [engine, ...rest] = name.split(":");
-  const model = rest.join(":");
-  return (
-    <Group gap={6} wrap="nowrap">
-      <Code>{model || engine}</Code>
-      <Text size="xs" c="dimmed">{model ? engine : "its default model"}</Text>
-    </Group>
-  );
+// With the value itself first when the list does not name it, so a select can show what the document holds.
+function withValue(options: string[], value: string): string[] {
+  return !value || options.includes(value) ? options : [value, ...options];
 }
 
-// A job's models, numbered from the one tried first.
-function Tried({ models, profile }: { models: string[]; profile?: string }) {
-  if (!models.length) return <Text size="sm" c="red">None set</Text>;
+// One job's models, numbered from the one tried first, each picked from the allowed models; and the harness
+// profile of a job that runs in a sandbox.
+function JobModels({ job, staging: s, options, profiles }: { job: AiModelJob; staging: Staging; options: string[]; profiles: string[] }) {
+  const mine: { models?: string[]; profile?: string } = s.document.jobs?.[job.key] ?? {};
+  const models = mine.models ?? [];
+  const was: string[] = s.original.jobs?.[job.key]?.models ?? [];
+  const set = (next: string[]) => s.stage(["jobs", job.key, "models"], next);
+  const full = !job.many && models.length >= 1;
   return (
-    <Stack gap={4}>
-      {models.map((model, i) => (
-        <Group key={`${i}-${model}`} gap="sm" wrap="nowrap" align="center">
-          <Text size="sm" fw={600} w={18} ta="right">{i + 1}.</Text>
-          <ModelName name={model} />
-        </Group>
-      ))}
-      {profile && <Text size="xs" c="dimmed">Runs on the {profile} profile</Text>}
+    <Stack gap={6} data-testid={`job-${job.key}`}>
+      {models.map((model, i) => {
+        const where = `model ${i + 1} of ${job.name}`;
+        return (
+          <Group key={i} gap="sm" wrap="nowrap" align="center">
+            <Text size="sm" fw={600} w={18} ta="right">{i + 1}.</Text>
+            <InlineField
+              kind="select"
+              searchable
+              label={`Model ${i + 1} of ${job.name}`}
+              value={model || null}
+              // A model another row of this job has is not offered: a job tries each model once.
+              data={withValue(options.filter((o) => o === model || !models.includes(o)), model)}
+              display={model ? <Code>{model}</Code> : undefined}
+              empty="pick a model"
+              changed={was[i] !== model}
+              readOnly={s.readOnly}
+              onCommit={(v) => set(models.map((m, j) => (j === i ? v ?? "" : m)))}
+            />
+            {!s.readOnly && (
+              <Group gap={4} wrap="nowrap">
+                {job.many && (
+                  <>
+                    <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0} aria-label={`Move ${where} up`} onClick={() => set(move(models, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
+                    <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === models.length - 1} aria-label={`Move ${where} down`} onClick={() => set(move(models, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
+                  </>
+                )}
+                <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={models.length === 1 && !job.optional} aria-label={`Remove ${where}`} onClick={() => set(models.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
+              </Group>
+            )}
+          </Group>
+        );
+      })}
+      {!models.length && <Text size="sm" c={job.optional ? "dimmed" : "red"}>{job.optional ? "None: this job is off" : "None set"}</Text>}
+      <Group gap="md" wrap="wrap" align="center">
+        {!s.readOnly && !full && (
+          <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} aria-label={`Add a model to ${job.name}`} onClick={() => set([...models, ""])}>
+            Add a model
+          </Button>
+        )}
+        {!job.fallback && <Badge variant="light" color="gray">No fallback</Badge>}
+        {job.tool && (
+          <Group gap={6} wrap="nowrap">
+            <Text size="xs" c="dimmed">Runs on</Text>
+            <InlineField
+              kind="select"
+              label={`Profile of ${job.name}`}
+              value={mine.profile || null}
+              data={withValue(profiles, mine.profile ?? "")}
+              display={mine.profile ? <Badge variant="dot" tt="none">{mine.profile}</Badge> : undefined}
+              empty="pick a profile"
+              changed={changed(s, ["jobs", job.key, "profile"])}
+              readOnly={s.readOnly}
+              onCommit={(v) => s.stage(["jobs", job.key, "profile"], v ?? "")}
+            />
+          </Group>
+        )}
+      </Group>
     </Stack>
   );
 }
 
-function pairs(candidates: unknown[]): { profile: string; models: string[] } {
-  const split = candidates.map((c) => String(c).replace(/^harness:/, "").split("/", 2));
-  const profiles = [...new Set(split.map(([profile]) => profile))];
-  return { profile: profiles.join(", "), models: split.map(([, model]) => model ?? "") };
-}
-
-interface Row {
-  key: string;
-  name: string;
-  does: string;
-  models: ReactNode;
-  edit: ReactNode;
-}
-
-// Every model Muxxy uses, one row for each job, with where each is changed today.
-export function AiModelsView({ open }: { open: (kind: string) => void }) {
+// Every model Muxxy uses: the models this deployment may use, then one list for each job, numbered from the
+// model tried first. profileTools: each harness profile's tools, for the profiles a sandbox job can run on.
+// models: the models a coding, planning or review run can use; classifiers: the classifier engines.
+export function AiModelsView({ staging: s, profileTools, models, classifiers }: { staging: Staging; profileTools: Record<string, string[]>; models: string[]; classifiers?: ClassifierList }) {
   const [page, setPage] = useState<AiModelsPage | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [embedding, setEmbedding] = useState<string[]>([]);
+  const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
-    api.aiModels().then(setPage, (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.aiModels().then(setPage, (err) => setFailed(err instanceof Error ? err.message : String(err)));
+    api.embeddingModelNames().then(setEmbedding, () => setEmbedding([]));
   }, []);
 
-  if (error) return <ErrorAlert error={error} />;
-  if (!page) return <Center h={200}><Loader /></Center>;
-
-  const editIn = (where: string) =>
-    where === "file" ? (
-      <Text size="xs" c="dimmed">config/planner.json</Text>
-    ) : (
-      <Button size="xs" variant="default" leftSection={<IconPencil size={14} />} onClick={() => open(where)}>
-        Edit
-      </Button>
-    );
-
-  const router = page.document.router ?? {};
-  const classifier = router.classifier ?? {};
-  const classifiers = [
-    [classifier.engine, classifier.model].filter(Boolean).join(":"),
-    ...((classifier.fallbacks ?? []) as { engine?: string; model?: string }[]).map((f) => [f.engine, f.model].filter(Boolean).join(":")),
-  ].filter(Boolean);
-
-  const rows: Row[] = [
-    {
-      key: "classify",
-      name: "Choose a task's tier",
-      does: "Reads a task and says how hard it is",
-      models: <Tried models={classifiers} />,
-      edit: editIn("tiers"),
-    },
-    ...((router.tiers ?? []) as { name: string; models?: unknown[] }[]).map((tier) => {
-      const { profile, models } = pairs(tier.models ?? []);
-      return {
-        key: `code-${tier.name}`,
-        name: `Write code, ${tier.name} tier`,
-        does: tier.name === router.default_tier ? "Does a task's work. The tier a task gets when no classifier answers" : "Does a task's work",
-        models: <Tried models={models} profile={profile} />,
-        edit: editIn("tiers"),
-      };
-    }),
-    ...page.jobs.map((job: AiModelJob) => {
-      const doc = page.document.jobs[job.key] ?? { models: [] };
-      const differ = new Set((doc.set_by ?? []).map((s) => s.model).filter(Boolean)).size > 1;
-      return {
-        key: job.key,
-        name: job.name,
-        does: job.does,
-        models: (
-          <Stack gap={6}>
-            <Tried models={doc.models} profile={doc.profile} />
-            {!job.fallback && <Badge variant="light" color="gray" w="fit-content">No fallback: two embedding models' numbers cannot be compared</Badge>}
-            {differ && (
-              <Stack gap={2} data-testid={`differ-${job.key}`}>
-                <Text size="xs" c="orange">These settings name different models today:</Text>
-                {(doc.set_by ?? []).map((s) => (
-                  <Text key={s.setting} size="xs" c="dimmed">{s.setting}: {s.model || "none"}</Text>
-                ))}
-              </Stack>
-            )}
-          </Stack>
-        ),
-        edit: editIn(job.edited_in),
-      };
-    }),
-  ];
+  const allowed: string[] = s.document.allowed ?? [];
+  const permitted = new Set(allowed);
+  const known = page?.known ?? [];
+  const profiles = Object.keys(profileTools);
+  // The router's own staging: its fields are the document's `router` section.
+  const router: Staging = {
+    document: s.document.router ?? {},
+    original: s.original.router ?? {},
+    stage: (path, value) => s.stage(["router", ...path], value),
+    reasons: s.reasons,
+    readOnly: s.readOnly,
+  };
+  // The classifier engines and models that are allowed: an engine alone, or an engine with a model.
+  const allowedClassifiers: ClassifierList | undefined = classifiers && {
+    ...classifiers,
+    engines:
+      classifiers.engines?.flatMap((e) => {
+        const offered = e.models.filter((m) => permitted.has(`${e.engine}:${m}`));
+        return e.engine === "none" || permitted.has(e.engine) || offered.length ? [{ ...e, models: offered }] : [];
+      }) ?? null,
+  };
 
   return (
-    <Table.ScrollContainer minWidth={720} type="native">
-      <Table withTableBorder verticalSpacing="sm" data-testid="ai-models">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th w="30%">Job</Table.Th>
-            <Table.Th>Models, in the order tried</Table.Th>
-            <Table.Th w={150}>Changed in</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {rows.map((row) => (
-            <Table.Tr key={row.key} data-testid={`job-${row.key}`}>
-              <Table.Td>
-                <Text fw={600} size="sm">{row.name}</Text>
-                <Text size="xs" c="dimmed">{row.does}</Text>
-              </Table.Td>
-              <Table.Td>{row.models}</Table.Td>
-              <Table.Td>{row.edit}</Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-    </Table.ScrollContainer>
+    <Stack gap="lg">
+      <div>
+        <SectionTitle>Allowed models</SectionTitle>
+        <MultiSelect
+          aria-label="Allowed models"
+          data={[...new Set([...known, ...allowed])]}
+          value={allowed}
+          onChange={(next) => s.stage(["allowed"], next)}
+          searchable
+          readOnly={s.readOnly}
+          placeholder={s.readOnly ? undefined : "Add a model"}
+          nothingFoundMessage="No model by that name"
+          maw={860}
+        />
+        {failed && <Text size="sm" c="dimmed" mt={4}>The models could not be listed ({failed}). Reload the page to try again.</Text>}
+        <Reasons reasons={s.reasons("allowed")} />
+      </div>
+      <div>
+        <SectionTitle>Models for each job</SectionTitle>
+        <TiersView staging={router} profiles={profiles} models={models.filter((m) => permitted.has(m))} classifiers={allowedClassifiers} />
+      </div>
+      <Facts
+        items={(page?.jobs ?? []).map((job): [string, ReactNode, string] => [
+          job.name,
+          <JobModels
+            job={job}
+            staging={s}
+            options={(job.fallback ? models : embedding).filter((m) => permitted.has(m))}
+            profiles={profiles.filter((name) => !job.tool || (profileTools[name] ?? []).includes(job.tool))}
+          />,
+          job.does,
+        ])}
+      />
+    </Stack>
   );
 }

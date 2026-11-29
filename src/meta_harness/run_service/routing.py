@@ -128,7 +128,9 @@ def router(models: dict[str, list[str]] | None = None) -> AiRouteClassifier:
         from meta_harness import overrides
         from meta_harness.config import store
 
-        version, document = store.active_document("tiers")
+        # The router is the models document's (config/ai_models.py), which every job's models are read from.
+        version, held = store.active_document("ai_models")
+        document = held.get("router") or {}
         if models:
             document = overrides.tiers(document, {"models": models})
         return _versioned_router(version, json.dumps(document, sort_keys=True))

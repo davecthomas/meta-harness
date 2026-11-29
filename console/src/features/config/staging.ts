@@ -113,6 +113,11 @@ function fieldOf(rest: string, fields: string[]): string | null {
 // "max_parallel", "reviewers", "max_rounds"). A reason about a tier, profile or repo as a whole targets
 // "tier:<name>", "profile:<name>" or "repo:<name>". null: no value in the view is about it, so it shows above the view.
 export function reasonTarget(kind: ConfigKind, document: Record<string, any>, reason: string): string | null {
+  // AI models: a reason about the router is placed as the tiers' were; one about the allowed models goes there.
+  if (kind === "ai_models") {
+    if (reason.startsWith("allowed") || reason.includes("the allowed models")) return "allowed";
+    return reasonTarget("tiers", document.router ?? {}, reason);
+  }
   if (kind === "tiers") {
     const tier = (document.tiers ?? []).find((t: any) => reason.startsWith(`tier ${t.name} `) || reason.startsWith(`tier ${t.name}:`));
     if (tier) {
@@ -229,7 +234,17 @@ export function shapeProblems(kind: ConfigKind, document: Record<string, any>): 
       else each(name, item);
     }
   };
-  if (kind === "tiers") {
+  if (kind === "ai_models") {
+    optional(document.allowed, isStrings, "allowed must be a list of models");
+    if (!isObject(document.router)) problems.push("router must be an object");
+    else problems.push(...shapeProblems("tiers", document.router).map((problem) => `router.${problem}`));
+    if (!isObject(document.jobs)) problems.push("jobs must be an object of named entries");
+    else
+      for (const [name, job] of Object.entries(document.jobs)) {
+        if (!isObject(job)) problems.push(`jobs.${name} must be an object`);
+        else optional(job.models, isStrings, `jobs.${name}.models must be a list of models`);
+      }
+  } else if (kind === "tiers") {
     optional(document.classifier, isObject, "classifier must be an object");
     if (document.tiers !== undefined && !Array.isArray(document.tiers)) problems.push("tiers must be a list");
     (Array.isArray(document.tiers) ? document.tiers : []).forEach((tier: unknown, i: number) => {

@@ -188,7 +188,11 @@ async def draft(
     # Here, not at the top: updates reads this module to tell a split issue apart.
     from meta_harness.planner import updates
 
-    model = updates.settings()["model"]
+    from meta_harness.config import ai_models
+
+    # Writing an issue's parts is the "Write goals and issues" job; files name no model for it, so a
+    # deployment that reads files uses the status update model.
+    model = next(iter(ai_models.call_models("write") or []), "") or updates.settings()["model"]
     engine, _, name = model.partition(":")
     url = os.environ.get("GATEWAY_URL", "").rstrip("/")
     key = os.environ.get("GATEWAY_API_KEY", "")

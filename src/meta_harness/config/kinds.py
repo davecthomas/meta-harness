@@ -66,6 +66,8 @@ class Kind:
     seed: Callable[[], dict[str, Any]]
     # Problems with a document, given the other kinds' active documents.
     check: Callable[[dict[str, Any], dict[str, dict[str, Any]]], list[str]]
+    # Where the first version came from, as its note says.
+    seeded_from: str = "from the deployment's file"
 
 
 def _models_path() -> str:
@@ -461,8 +463,10 @@ def check_profiles(document: dict[str, Any], others: dict[str, dict[str, Any]]) 
                 reasons.append(f"{name}: no skill named {', '.join(missing)}; import it on the Skills page first")
             if "read" not in (profile.get("tools") or []):
                 reasons.append(f"{name}: a profile with skills needs the read tool, which is how a run opens one")
-    # A profile the active tiers still name cannot go.
-    tiers = others.get("tiers") or {}
+    # A profile a tier or a job still names cannot go. They are the models document's where it exists, and
+    # the tiers document's before it.
+    models = others.get("ai_models") or {}
+    tiers = models.get("router") or others.get("tiers") or {}
     for tier in tiers.get("tiers", []):
         for model in tier.get("models", []):
             name = str(model).removeprefix("harness:").split("/", 1)[0]
@@ -470,6 +474,12 @@ def check_profiles(document: dict[str, Any], others: dict[str, dict[str, Any]]) 
                 reasons.append(
                     f"tier {tier.get('name')} still uses the profile {name}. Change the tier first, then remove the profile"
                 )
+    for key, job in (models.get("jobs") or {}).items():
+        name = str((job or {}).get("profile") or "")
+        if name and name not in profiles:
+            reasons.append(
+                f"{key} still runs on the profile {name}. Change it under AI models first, then remove the profile"
+            )
     return reasons
 
 
@@ -494,7 +504,27 @@ def check_repos(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
     return reasons
 
 
+def _seed_models() -> dict[str, Any]:
+    from meta_harness.config import ai_models
+
+    return ai_models.seed()
+
+
+def _check_models(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    from meta_harness.config import ai_models
+
+    return ai_models.check(document, others)
+
+
 KINDS: dict[str, Kind] = {
+    "ai_models": Kind(
+        "ai_models",
+        "AI models",
+        "Every model Muxxy uses, by job, and the models it may use.",
+        _seed_models,
+        _check_models,
+        "from the models each service was reading",
+    ),
     "tiers": Kind(
         "tiers",
         "Router tiers",

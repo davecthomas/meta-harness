@@ -355,9 +355,10 @@ Configuration is a set of versioned JSON documents, edited in the operator
 console's Configuration view. Every value a kind's view shows edits in place,
 and each edit is staged rather than saved. The staged changes are reviewed
 together as a diff against the active version, with a note, before they are
-checked and stored as one version. The JSON stays as Advanced. The built kinds
-are `tiers` (the ai-api-unified router's `router` section), `profiles` (the
-harness profiles) and `repos` (the repo registry). The `config` component,
+checked and stored as one version. The JSON stays as Advanced. The kinds
+include `ai_models` (every model, with the ai-api-unified router's `router`
+section), `profiles` (the harness profiles) and `repos` (the repo registry).
+The `tiers` kind is where the router came from, and no service reads it now. The `config` component,
 `src/meta_harness/config/`, keeps every version of each in its
 `config.config_version` table and the active one in `config.active`. The
 planner process serves its API for every kind, until the run service has an
@@ -513,7 +514,7 @@ then Claude Haiku (`docs/specs/classifier-fallback.md`). A save refuses a
 fallback on the same provider as one before it, since one outage would stop
 both. A fallback whose key is missing is left out with a warning. Jev reads
 `TYPESAFE_API_KEY`, a deployment key: the classifier routes every user's tasks.
-The sysadmin edits the order under Configuration, Router tiers, in one
+The sysadmin edits the order under Configuration, AI models, in one
 list numbered from the classifier tried first.
 
 The shipped tiers are `standard` and `complex`. The task policy and the
@@ -5098,16 +5099,34 @@ cannot change stay read-only.
   of that field alone, one `goal_changed` record. There is no Edit goal
   dialog.
 
-- Configuration opens on AI models: every model Muxxy uses, one row for each
-  job, numbered from the one tried first (`GET /v1/config/ai-models`,
-  `config/ai_models.py`). The coding tiers and the classifiers come from the
-  router; the other jobs from where their services read them, the planning
-  configuration, the task policy and `config/planner.json`. A job whose
-  settings name different models lists each. Each row's Edit opens the tab
-  where its models are changed; a model kept in `config/planner.json` names
-  the file. See `docs/specs/ai-models.md`.
+- Configuration opens on AI models, the `ai_models` kind
+  (`config/ai_models.py`, `docs/specs/ai-models.md`): every model Muxxy uses.
+  Its document holds `allowed`, the models this deployment may use; `router`,
+  the classifiers and the coding tiers; and `jobs`, one list for each other
+  job, numbered from the model tried first. The jobs are plan a goal, review
+  a plan, review a pull request, size an issue, write goals and issues,
+  report on work, clean up text and find similar goals. A job that runs in a
+  sandbox also names its harness profile, picked from the profiles that have
+  the tool the job needs. Every model field offers the allowed models only.
+  A save is refused when a job names a model outside the allowed list, when
+  the library does not know an allowed model, or when a job that needs a
+  model has none. The reviews take several models. Each other job takes one:
+  its service calls the first and has no second to try. Find similar goals
+  takes one for good, since two embedding models' numbers cannot be compared.
+  Size an issue may have none, which turns sizing off.
 
-- Configuration: every value in a kind's view edits in place. Router tiers:
+  Where services read configuration from the database, they read every model
+  from this document. `store.current_document` puts its models into the
+  tiers, planning and task policy documents as a service reads them
+  (`ai_models.overlay`), and the jobs whose other settings are in
+  `config/planner.json` take their model from it (`ai_models.with_model`).
+  The first version is made from the models those documents and the file
+  named, so nothing changes when it appears. Their own model fields are
+  unread from then on. A deployment that reads files reads the files.
+  Splitting an issue and judging a plan's gaps are part of Write goals and
+  issues; before, they used the status update model.
+
+- Configuration: every value in a kind's view edits in place. AI models:
   each tier's name, description, thinking and candidates (added, removed and
   reordered). Also the classifier, the default tier and what happens when a
   tier is used up. Renaming a tier updates the default tier too, as one
@@ -5118,7 +5137,7 @@ cannot change stay read-only.
   (`GET /v1/config/images`), and empty is the default image. A profile is
   added or removed from the table. Repo registry: each repo's tracker and
   default acceptance checks. Task policy: max parallel (with the VM's
-  ceiling), fix rounds and the reviewer pairs. Each pair is a harness profile
+  ceiling) and fix rounds. The reviewers are under AI models. Each is a harness profile
   and a model picked from what the configuration has, as a tier's candidate
   is. Pairs are added, reordered and removed in place
   (`config/ReviewersField.tsx`), and the last one cannot be removed. An edit

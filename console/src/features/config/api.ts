@@ -1,6 +1,6 @@
 import { call, query } from "../../client";
 
-export type ConfigKind = "tiers" | "profiles" | "repos" | "trackers" | "skills" | "planning" | "task_policy";
+export type ConfigKind = "ai_models" | "tiers" | "profiles" | "repos" | "trackers" | "skills" | "planning" | "task_policy";
 
 // A skill as the skills configuration keeps it: what it is for, where it came from, and its files.
 export interface SkillEntry {
@@ -34,7 +34,7 @@ export interface ConfigVersion {
   document: Record<string, any>;
   edited_by: string;
   note: string | null;
-  origin: "seed" | "edit" | "rollback";
+  origin: "seed" | "edit" | "rollback" | "shipped";
   rolled_back_from: number | null;
   created_at: string;
 }
@@ -45,24 +45,24 @@ export interface ClassifierEngine {
   models: string[];
 }
 
-// A job that calls a model, as the AI models page lists it. edited_in: the configuration tab its models are
-// changed on today, or "file" for config/planner.json.
+// A job that calls a model, as the AI models page lists it. tool: the tool its harness profile must have, ""
+// for a job of single calls. fallback: false when a second model cannot follow the first. optional: true when
+// the job may have no model, which turns it off.
 export interface AiModelJob {
   key: string;
   name: string;
   does: string;
-  edited_in: string;
+  tool: string;
   fallback: boolean;
+  optional: boolean;
+  // Whether the job's service tries a second model after the first: a job that does not takes one model.
+  many: boolean;
 }
 
-// Every model Muxxy uses: the router (the classifiers and the coding tiers) and each other job's models, in the
-// order tried. set_by: each setting that names a job's model today, when several do.
+// What the AI models page needs beside its document: the jobs, and every model the allowed list is picked from.
 export interface AiModelsPage {
-  document: {
-    router: Record<string, any>;
-    jobs: Record<string, { models: string[]; profile?: string; set_by?: { setting: string; model: string }[] }>;
-  };
   jobs: AiModelJob[];
+  known: string[];
 }
 
 // The config feature's calls; src/api.ts spreads them into `api`.
@@ -80,6 +80,8 @@ export const configApi = {
   configImagePrograms: (image?: string) =>
     call<{ image: string; programs: string[] }>(`/v1/config/images/programs${query({ image })}`),
   aiModels: () => call<AiModelsPage>("/v1/config/ai-models"),
+  embeddingModelNames: () =>
+    call<{ models: { name: string }[] }>("/v1/config/embedding-models").then((r) => r.models.map((m) => m.name)),
   configClassifiers: () => call<{ engines?: ClassifierEngine[] }>("/v1/config/classifiers").then((r) => r?.engines ?? []),
   // Read a skill from a git repository or from its files, to look at before it is staged. Saves nothing.
   readSkill: (from: { url?: string; ref?: string; path?: string; files?: Record<string, string> }) =>
