@@ -516,3 +516,14 @@ async def test_a_parent_github_refuses_leaves_the_new_issue_standing_alone(key_f
     assert (made.ref, made.parent) == ("github:o/r#8", None), "the task exists either way"
     alone = await tracker.create_issue("o/r", title, body, ["mh:g"])
     assert alone.parent is None and len(service.sent("POST", "/repos/o/r/issues/7/sub_issues")) == 1
+
+
+async def test_a_github_epic_carries_its_goals_label_and_muxxys(key_file):
+    created = {**GITHUB_ISSUE, "id": 9002, "number": 9, "title": "Export"}
+    tracker, service = github(key_file, {("POST", "/repos/o/r/issues"): httpx.Response(201, json=created)})
+    title, body = await _github_text("Export", "Let users export their data.")
+
+    made = await tracker.create_epic("o/r", title, body, ["mh:g"])
+
+    [sent] = service.sent("POST", "/repos/o/r/issues")
+    assert made.ref == "github:o/r#9" and sent["labels"] == ["mh:g", "bot"]

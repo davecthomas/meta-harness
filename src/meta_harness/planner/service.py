@@ -199,7 +199,7 @@ class GoalIn(BaseModel):
     # False: save the goal paused and never started; resume starts it.
     start: bool = True
     # A specification to plan the goal from, for work that has no issues yet (specs.py): its planning task
-    # breaks it down into tasks, which are created under one epic when the plan is approved.
+    # breaks it down into tasks, which are created under one epic unless create_epic is off.
     spec: SpecIn | None = None
     # Whether approving its plan makes an epic, with the plan's tasks under it (epics.py). Left out: only for a
     # goal with a specification. A goal that names a parent makes none.

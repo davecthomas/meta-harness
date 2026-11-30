@@ -6,7 +6,7 @@ A goal is usually planned over issues someone wrote. This is for work that has n
 product requirements document, a design document or the like when creating the goal, and the planning task
 reads it as the source for what to build. It decomposes all of it into tasks sized for one pull request each,
 and the plan is reviewed and approved as any other. On approval the plan's tasks are created under one epic
-that stands for the whole (planning.approve).
+that stands for the whole, unless the goal turned that off (epics.py).
 
 The specification is text: Markdown or plain. It is kept as loaded, one per goal. It is written by whoever
 creates the goal, a signed-in operator, and is still data in the planning prompt, not instructions to the

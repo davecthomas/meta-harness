@@ -161,6 +161,18 @@ def _created(jira: Jira) -> list[dict]:
     return [body["fields"] for method, path, body in jira.asked if (method, path) == ("POST", "/rest/api/2/issue")]
 
 
+async def test_an_epic_is_created_with_its_goals_label_and_muxxys():
+    jira = Jira(
+        {("POST", "/rest/api/2/issue"): {"key": "VL-9"}, ("GET", "/rest/api/2/issue/VL-9"): issue("VL-9", "Export")}
+    )
+
+    made = await tracker(jira).create_epic("o/r", "Export", "Body.", ["mh"])
+
+    [fields] = _created(jira)
+    assert made.ref == "jira:VL-9" and fields["issuetype"] == {"name": "Epic"}
+    assert fields["labels"] == ["mh", "ai:muxxy"], "a search for the goal's label finds the epic too"
+
+
 async def test_an_issue_is_created_under_its_parent_and_read_with_it():
     jira = Jira(
         {
