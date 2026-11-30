@@ -1,12 +1,17 @@
-// What Help says, section by section, in reading order on its one page: why the meta-harness exists, the rules
-// it follows and what a goal is come first. The rules are the design's (docs/technical-design.md, Goal seeking); a topic says only
-// what the meta-harness does today, and a rule not fully built is named as such.
+// What Help says, topic by topic, in reading order on its one page: what Muxxy does, then setting it up, then
+// each thing a person does with it, in the order they do it. The topics for the sysadmin come last and say so.
+// A topic says only what the code does today, and names each button, field and page as the screen does. A
+// change to one of those, or to what Muxxy does, updates its topic here.
+//
+// A string may hold `code` and links: [words](#slug) to another topic, [words](/path) to a page of the console.
+// HelpPage.test.tsx fails a link that leads nowhere.
 
 export type Block =
+  | { kind: "heading"; text: string }
   | { kind: "text"; text: string }
   | { kind: "steps"; items: string[] }
-  | { kind: "terms"; items: [string, string][] }
-  | { kind: "note"; text: string };
+  | { kind: "list"; items: string[] }
+  | { kind: "terms"; items: [string, string][] };
 
 export interface Topic {
   slug: string;
@@ -14,88 +19,618 @@ export interface Topic {
   blocks: Block[];
 }
 
+// The topics Help once had under another name, each with the topic that covers it now: an old link opens there.
+export const MOVED: Record<string, string> = {
+  why: "how-it-works",
+  "first-principles": "how-it-works",
+  "the-goal": "how-it-works",
+  "who-is-talking": "how-it-works",
+};
+
 export const TOPICS: Topic[] = [
   {
-    slug: "why",
-    title: "Why",
+    slug: "how-it-works",
+    title: "What Muxxy does",
     blocks: [
-      { kind: "text", text: "Most code changes spend much of their time waiting. A pull request conflicts with main and sits. A check fails for a reason unrelated to the change. A review asks for one more fix, then another. Each stop waits for a person to deal with it." },
-      { kind: "text", text: "Muxxy handles many of those stops itself. You say what you want done, and it writes the code, reviews it and fixes what the review finds. It merges the result when you let the goal merge by itself. It comes to you when a decision is yours to make." },
-    ],
-  },
-  {
-    slug: "first-principles",
-    title: "First principles",
-    blocks: [
+      { kind: "text", text: "You give Muxxy a goal, such as \"Add CSV export to the reports page\". Muxxy turns it into pull requests in your repositories." },
+      { kind: "heading", text: "From an idea to a merged pull request" },
       {
         kind: "steps",
         items: [
-          "The goal is merged work that makes main better. A task that has stopped is a fault in the system, and each stop has an owner and a next step.",
-          "A pull request merges when main is better with it than without it. Quality comes from many small merged changes, each built on the last.",
-          "Progress stays done. A review that passed a commit stands for that commit, and a retry continues from the task's open pull request.",
-          "It takes the clear next step without asking. That includes resolving a conflict and rerunning a flaky check.",
-          "It does not repeat a failing step without limit. It sends a task back at most three times, and changes the step where it can.",
-          "It asks you only for a decision or a permission that is yours to give.",
-          "It shows every decision, with what it saw and the reason for it.",
-          "You can always decide differently. The recommended action is one of several you can take.",
-          "Every goal has a budget and every task a spend limit. A goal stops at its budget plus its overage, 10% unless you change it.",
-          "What it shows you helps you decide, and is as short as the decision allows.",
-          "It works with each repo's own checks and deploy. It reads what they already say before it runs anything itself. A change is done when the repo's own deploy says it is live.",
+          "You [create a goal](#new-goal): what you want, and the repositories to change.",
+          "A planner splits the goal into tasks, and you [read, change and approve the plan](#plans). At the YOLO level, Muxxy approves it. If the sysadmin turns off planning for existing issues, they start without a plan.",
+          "For each task, an agent works in a sandbox and opens a pull request. A task that depends on an issue starts after that issue closes.",
+          "The repository's checks run, and [a different model reviews the change](#reviews).",
+          "Fix runs correct failed checks and the problems the review found. Then the checks and the review run again.",
+          "You merge the pull request. At the Assertive and YOLO [levels](#autonomy), Muxxy merges it.",
+          "The goal is met when its issues are closed and its tasks have finished.",
         ],
       },
-    ],
-  },
-  {
-    slug: "the-goal",
-    title: "The goal",
-    blocks: [
-      { kind: "text", text: "A goal is what you want done, in your words, with the repos it touches and, if you want one, a budget. \"Add CSV export to the reports page\" is a goal." },
-      { kind: "text", text: "The Goal Planner turns a goal into tasks. Each task is one change, small enough to review, and each ends as a merged pull request. The goal is met when all its issues are closed." },
-      { kind: "text", text: "When a task stops, Muxxy works out what would get it merged." },
-    ],
-  },
-  {
-    slug: "who-is-talking",
-    title: "Who is talking",
-    blocks: [
-      { kind: "text", text: "The Goal Planner and the Task Manager talk to you. Each has its own mark and color, shown beside what it says." },
+      { kind: "heading", text: "Words you will see" },
       {
         kind: "terms",
         items: [
-          ["The Goal Planner", "decides what tasks a goal needs and the order they run in. It speaks on a goal's page."],
-          ["The Task Manager", "gets each task merged. It acts when a task stops, and asks you when it must. It speaks on a task's page."],
+          ["Goal", "What you want done. You can open your own goals and their tasks. Other users' goals stay hidden from you."],
+          ["Issue", "The record of one piece of work, kept in GitHub, Jira or Muxxy."],
+          ["Task", "Muxxy's work on one issue. Planning a goal and reviewing a plan are tasks too."],
+          ["Run", "One session of an agent on a task, to write, review or fix code. A task can have several."],
+          ["Goal Planner", "It plans goals, and it speaks to you on the goal's page."],
+          ["Task Manager", "It acts when a task stops, and it speaks to you on the task's page."],
         ],
       },
     ],
   },
   {
-    slug: "stuck-tasks",
-    title: "How a stuck task gets moving",
+    slug: "set-up",
+    title: "Set up your account",
     blocks: [
-      { kind: "text", text: "For a task that has stopped, the Task Manager takes the first action in this list that applies:" },
       {
         kind: "steps",
         items: [
-          "Merge it, when a review and its checks have passed.",
-          "Clear what blocks the merge, such as a conflict with main.",
-          "Fix what the review found.",
-          "Try again with a stronger model, once.",
-          "Ask you.",
+          "Ask the sysadmin to invite the email address of your Google account. They send you the link to Muxxy.",
+          "Open the link and sign in with that Google account. A sign-in lasts 36 hours.",
+          "Press your initials at the top right and choose [Settings](/settings).",
+          "Under GitHub, press Connect GitHub and approve it on GitHub.",
+          "Under Model keys, paste a key and press Save.",
+          "Press New goal in the left menu. [Create a goal](#new-goal) explains each step.",
         ],
       },
-      { kind: "text", text: "It sends a task back at most three times by itself. After that the task is yours." },
-      { kind: "text", text: "Its panel at the top of the task's page then says what happened and what it tried. Under that are the actions that remain, as buttons. The first button is the recommended one." },
-      { kind: "text", text: "Each button does the whole job. Resolve the conflict and merge starts a fix run for the conflict, then merges once a review is clean." },
-      { kind: "text", text: "The order depends on how the pull request stands now, such as whether it conflicts with main." },
+      { kind: "text", text: "Until you have done these and created a goal, the [Overview](/) lists them under Getting started." },
+      { kind: "heading", text: "GitHub" },
+      { kind: "text", text: "Your goals use your GitHub access to copy code, push changes and open pull requests. They can change any repository your account can push to, except archived ones." },
+      { kind: "text", text: "You can limit this to some of your accounts and organizations. Pick them under Accounts and organizations Muxxy uses, or leave it empty to use them all." },
+      { kind: "text", text: "If connecting GitHub is turned off, the GitHub section says so, and you skip that step. Goals then use the Muxxy GitHub App, in the repositories the sysadmin has added." },
+      { kind: "heading", text: "Model keys" },
+      { kind: "text", text: "You can save a key for each of Anthropic, OpenAI and Google. You need at least one to create a goal. Each model needs a key for its provider, so ask the sysadmin which providers Muxxy uses." },
+      { kind: "text", text: "After you save a key, Settings shows its last four characters. Press Replace to change it, or Remove to delete it." },
+      { kind: "text", text: "Skip the key if you are a sysadmin who wants to use the deployment's keys. Skip it too if Settings has no Model keys section: the deployment's keys then pay for everyone." },
+      { kind: "heading", text: "Issue tracker" },
+      { kind: "text", text: "The sysadmin connects Jira once, for everyone. For GitHub issues, your goals use your GitHub connection. [Where issues come from](#issues) compares the choices." },
+    ],
+  },
+  {
+    slug: "issues",
+    title: "Where issues come from",
+    blocks: [
+      { kind: "text", text: "Each goal uses one issue tracker. You choose it when you create the goal, and it stays the same after that." },
+      {
+        kind: "terms",
+        items: [
+          ["GitHub Issues", "The issues are in the goal's repositories. A pull request closes its issue when it merges to the default branch."],
+          ["Jira", "The issues are in one Jira project, which you pick for each goal from the projects the sysadmin lists. As a task progresses, Muxxy updates its issue's status. It also adds comments and a link to the pull request."],
+          ["None: no issue tracking", "The tasks exist only in Muxxy, and the pull requests are the only record outside it. You can choose this for a goal that starts from a spec file or your own description."],
+        ],
+      },
+      { kind: "heading", text: "What to put in an issue" },
+      { kind: "text", text: "Muxxy reads the issue's text. It also looks for these optional parts. When a Jira goal has several repositories, each issue must name its repository." },
+      {
+        kind: "terms",
+        items: [
+          ["`## Acceptance checks`", "A heading with a list under it: one command in each item. They show that the work is done. If an issue has none, its task uses the repository's default checks."],
+          ["`Paths:`", "The files and folders to change, with commas between them. If two tasks' paths overlap in a repository, one waits. It starts after the other opens its pull request or stops."],
+          ["`Depends on:`", "The issues that must close first, such as `#12` or `PROJ-12`. In Jira, Muxxy also reads \"is blocked by\" links."],
+          ["`Spend limit:`", "The task's own limit, such as `Spend limit: $5`. It replaces the limit for the issue's size."],
+          ["`Repo:`", "For Jira, the repository to change, as `owner/name`. You can use a `repo:owner/name` label in its place."],
+        ],
+      },
+      { kind: "heading", text: "Issue size" },
+      { kind: "text", text: "When issue sizing is on, Muxxy sizes each issue as small, medium or large before its task starts. It holds a large issue because the work is too big for one pull request. Issues in an approved plan, and parts of a split issue, can start." },
+      { kind: "text", text: "Muxxy tries once by default to split a held issue into smaller ones. If that fails, press Split to do it yourself, or Run anyway to keep it as one task." },
+    ],
+  },
+  {
+    slug: "new-goal",
+    title: "Create a goal",
+    blocks: [
+      { kind: "text", text: "Press [New goal](/goals/new) in the left menu. Each step opens when you finish the one before it. To change an earlier answer, press the pencil beside it." },
+      { kind: "heading", text: "Step 1: What does the goal start from?" },
+      {
+        kind: "terms",
+        items: [
+          ["Issues that already exist", "Muxxy works on open issues in GitHub or Jira."],
+          ["A spec or an epic", "A planner splits a document, an epic or an issue into tasks."],
+          ["I'll describe it", "A planner splits your description into tasks."],
+        ],
+      },
+      { kind: "heading", text: "Step 2: Which repositories and issue tracker?" },
+      {
+        kind: "steps",
+        items: [
+          "Choose one or more repositories.",
+          "If you can choose between [issue trackers](#issues), pick one. For issues that already exist, pick the tracker they are in.",
+          "For Jira, choose the Jira project.",
+          "Press Continue.",
+        ],
+      },
+      { kind: "heading", text: "Step 3: Issues, spec or description" },
+      { kind: "text", text: "The question in this step depends on step 1. After you answer it, press Continue." },
+      {
+        kind: "terms",
+        items: [
+          ["Which issues?", "Choose a label, press Pick issues, or do both. An issue that another open goal has stays with that goal. Muxxy writes the goal's title and description as soon as you pick issues. It does the same when you choose a label with open issues your goal can take."],
+          ["Which spec?", "Choose A file in the repo, An epic or issue, or Upload a file. A file is Markdown or plain text, with up to 200,000 characters. Use an epic or issue if its description is the spec. As soon as you choose the spec, Muxxy writes the goal's title and description."],
+          ["What should it do?", "Write what you want under Description. Muxxy writes the title after you press Continue."],
+        ],
+      },
+      { kind: "text", text: "For existing Jira issues, you can turn on Take issues assigned to Muxxy. The goal then also takes the project's open issues that are assigned to Muxxy's Jira account." },
+      { kind: "text", text: "For any existing issues, you can choose an Assignee for those with nobody assigned when their task starts. If it is empty, Muxxy assigns you when it can match your email address in the tracker." },
+      { kind: "heading", text: "Step 4: How should it run?" },
+      {
+        kind: "terms",
+        items: [
+          ["Description", "For issues or a spec, read what Muxxy wrote here and edit it. After you edit it, Muxxy keeps your text if you change your choice in step 3. For your own description, go back to step 3 to edit it."],
+          ["How much Muxxy does without asking", "Choose a [level](#autonomy)."],
+          ["Adversarial plan review", "A second model [looks for problems in the plan](#plans). It starts on for Chill and off for the other levels. You see it when the goal will have a plan."],
+          ["Budget", "This is optional. [Budgets and spending](#spend-limits) says what happens when it is empty."],
+          ["More", "Priority orders your own goals: one with a higher number starts its tasks first. Parallel tasks can lower how many of the goal's tasks run at once. If you set a budget, you can change Allowed overage. If a spec or description goal has an issue tracker, you can choose a Label for its new issues."],
+        ],
+      },
+      { kind: "text", text: "With only Take issues assigned to Muxxy, the description is written when you press Continue. It says that the goal runs those issues." },
+      { kind: "text", text: "To change the title, press the pencil beside it at the top of the page. Improve with AI adds detail to the description. Undo brings back your earlier text." },
+      { kind: "text", text: "If similar goals are turned on, Muxxy may show open goals of yours that look like this one. If it asks whether one is the same work, choose an answer to continue." },
+      { kind: "heading", text: "Save the goal" },
+      {
+        kind: "terms",
+        items: [
+          ["Save and plan", "Starts the planner. [The plan](#plans) then appears on the goal's page."],
+          ["Save and start", "Starts work on existing issues without a plan. You see this button if the sysadmin has turned off planning for them."],
+          ["Save", "Stores the goal. Press Start on its page when you are ready."],
+        ],
+      },
+      { kind: "text", text: "Your next goal starts with the same repositories, Jira project and level." },
+    ],
+  },
+  {
+    slug: "autonomy",
+    title: "How much Muxxy does without asking",
+    blocks: [
+      { kind: "text", text: "Choose a level in New goal. You can change it later in the settings on the goal's page. The sysadmin chooses which levels you can pick, and YOLO appears only after they add it." },
+      {
+        kind: "terms",
+        items: [
+          ["Chill", "You approve the plan and merge every pull request. The Task Manager asks before it retries a task, sends it back to review or starts it over. Muxxy also asks before it starts a task to fix the default branch's checks. Planning, the usual review fixes and splitting large issues run without asking. So does one raise of a task's [spend limit](#spend-limits)."],
+          ["Standard", "You approve the plan and merge each pull request. Muxxy retries tasks, fixes what reviews find, and resolves conflicts it meets during review."],
+          ["Assertive", "You approve the plan. Muxxy does everything in Standard, and it merges a pull request once its checks and review pass."],
+          ["YOLO", "Muxxy does everything in Assertive, and it approves the plan even with open questions. It also accepts the planner's suggested fixes, and it plans again when the plan can't be approved."],
+        ],
+      },
+      { kind: "heading", text: "What stops work at every level" },
+      {
+        kind: "list",
+        items: [
+          "A goal with a budget reaches the budget plus its allowed overage, unless the [budget policy](#spend-limits) is Track spend only.",
+          "A task needs more than its spend limit, and the Task Manager can't raise it.",
+          "A pull request changes a file under `.github/` or `deploy/`. Read the change, then press Merge on the task's page.",
+          "GitHub needs something only a person can give, such as an approval that a branch rule requires.",
+          "A task has used its automatic fixes and retries.",
+          "A goal's label brings in a GitHub issue from someone who isn't an owner, member or collaborator. Read it, then press Run anyway. An issue you pick by hand can start.",
+          "A sysadmin presses Stop everything.",
+        ],
+      },
+      { kind: "text", text: "YOLO asks the planner up to two times to fix serious problems still open after a plan review. Then it waits for you. It also waits if the plan still can't be approved after YOLO has asked for two more planning runs." },
+    ],
+  },
+  {
+    slug: "plans",
+    title: "Read and approve a plan",
+    blocks: [
+      { kind: "text", text: "The plan appears on the goal's page when the planner finishes. Tasks that change code wait until it is approved." },
+      {
+        kind: "steps",
+        items: [
+          "Read the box at the top. When the plan is ready, it says how many new tasks there are. Once each one has a size, the page also adds up their spend limits.",
+          "Answer the questions under Read these before you decide, if there are any.",
+          "Read the tasks. Each stage waits for tasks in earlier stages. Press Show details to see a task's description and acceptance checks.",
+          "If the goal already has issues, check the choice for each: Run as it is, Split or Leave out.",
+          "For GitHub Issues or Jira, choose whether the new tasks become issues there. Turn the switch off to keep them only in Muxxy.",
+          "Press Approve and start.",
+        ],
+      },
+      { kind: "heading", text: "Open questions" },
+      { kind: "text", text: "Some questions come with answers. The first one keeps the plan as it is. If you pick another, the planner writes the plan again, and the page shows the most that run may spend." },
+      { kind: "text", text: "For other questions, press Fine as planned to keep the plan. To change it, press Change it, write what you want, and press Send to the planner. All fine as planned settles every question." },
+      { kind: "text", text: "You can approve a plan while questions are open." },
+      { kind: "heading", text: "Change a plan" },
+      {
+        kind: "list",
+        items: [
+          "To change tasks yourself, use Edit, Remove or Add a task. Then press Save as version, which shows the next version number. This cancels a plan review that is running.",
+          "To ask for a new plan, press Plan again and say what to change. If planning stopped at a limit, the button says Carry on planning.",
+          "To change an approved plan, press Plan again on the goal's page. Running tasks continue, and other tasks wait until you approve the new plan.",
+        ],
+      },
+      { kind: "text", text: "After you approve the plan, an issue that joins through the goal's label waits. Press Run anyway to add it, or plan again. An issue you pick with Add issues counts as approved." },
+      { kind: "heading", text: "Adversarial review" },
+      { kind: "text", text: "A model from a different family than the planner's first model looks for problems in the plan. It does this when the plan can be approved. If it finds serious problems, the planner revises the plan and the reviewer checks it again. With the default settings, this can add three paid runs: a review, a revision and a second review." },
+      { kind: "text", text: "Let the review finish, or press Approve now to skip the rest of it. If serious problems are still open after the review, you can:" },
+      {
+        kind: "list",
+        items: [
+          "Press Fix it, or Fix all if there are several. The planner then uses another paid run to fix them.",
+          "Press Not a problem beside one. To dismiss them all, press None of these is a problem.",
+          "Press the approve button, which says how many are still open.",
+        ],
+      },
+      { kind: "text", text: "Review this goal's plans turns the review on or off for the goal. To get one review, press Review this plan." },
+      { kind: "text", text: "When the review is off, the planner can suggest a fix for a plan. Press Accept the fix or Keep the plan as it is. The sysadmin can turn these suggestions off." },
+    ],
+  },
+  {
+    slug: "follow-work",
+    title: "Follow the work",
+    blocks: [
+      {
+        kind: "terms",
+        items: [
+          ["Overview", "A report on your goals, the list of what needs you, and the number of goals and tasks under way. You can also see reviews in progress, recent pull requests and today's spending. To ask about your goals and tasks, type a question and press Ask."],
+          ["Goals", "Your goals and their costs. Choose Open, Met, Ended or All."],
+          ["Tasks", "Your tasks. Choose List for a table. Auto and the numbered views, such as 4 up, show each task's output as it works."],
+        ],
+      },
+      { kind: "heading", text: "What needs you" },
+      { kind: "text", text: "The inbox at the top of each page counts what is waiting for you. The [Overview](/) has the same list under Needs you. Each item about a goal or task has a button that acts on it or opens it." },
+      { kind: "text", text: "For notices while Muxxy is open in your browser, turn on Browser notifications when something needs me in [Settings](/settings)." },
+      { kind: "heading", text: "A goal's page" },
+      { kind: "text", text: "The Goal Planner says how the goal is going. Issues and tasks has Board, Graph and Table views. Press Show and edit settings to change the goal's settings." },
+      {
+        kind: "terms",
+        items: [
+          ["Check for new issues now", "Looks for new issues at once. An active goal also looks for them by itself."],
+          ["Add issues", "Adds issues you pick."],
+          ["Pause", "Stops new tasks from starting. Running tasks continue. Press Resume to start new tasks again."],
+          ["Cancel goal", "Cancels tasks that have not started and stops those that are running. Open pull requests stay open. If you approved a plan, you can also close the open issues it created. To start the goal again, press Reopen goal."],
+        ],
+      },
+      { kind: "text", text: "When a goal ends, Next steps may suggest what to do next." },
+      { kind: "heading", text: "A task's page" },
+      { kind: "text", text: "Timeline shows the task's steps in the columns Waiting, Run, Pull request, Review and Outcome. If the task returns to an earlier column, a new row starts. Press a step to see more." },
+      { kind: "text", text: "Terminal shows the agent's output, and Spend shows what the task cost. A task with a pull request also has Changes, Checks and Reviews." },
+      { kind: "text", text: "While a task is running, you can message the agent under Steer the run. Send reaches it at its next turn. Send when the agent stops reaches it when it would otherwise stop. Stop after this turn ends the run." },
+      { kind: "heading", text: "Task statuses" },
+      {
+        kind: "terms",
+        items: [
+          ["Queued", "It starts when Muxxy can run it. Its page says what it waits for."],
+          ["Blocked", "It starts after the issues it depends on close."],
+          ["Working", "Muxxy has started it, and it has no pull request yet. It may be waiting for an answer from you."],
+          ["In review", "Its pull request is open, and Muxxy is checking, reviewing, fixing or merging it. It may be waiting for an answer from you."],
+          ["Ready to merge", "Its pull request is ready for the merge step. If no model could review it, its page says so. Review it yourself before you merge it."],
+          ["Review unresolved", "Its pull request is open, and the review loop ended before it passed. Its page says why and what comes next."],
+          ["Done", "Its work is finished. Its pull request merged, its change was already in the code, or it finished planning."],
+          ["Failed", "It stopped before it finished, or a check failed or did not finish after the merge. Its page says why."],
+          ["Canceled", "A person stopped it, its goal or issue ended, or its pull request closed without merging."],
+        ],
+      },
+    ],
+  },
+  {
+    slug: "reviews",
+    title: "Reviews, fixes and merging",
+    blocks: [
+      {
+        kind: "steps",
+        items: [
+          "Before each review, Muxxy brings the newest code from the default branch into the pull request. If there is a conflict, a fix run resolves it.",
+          "Muxxy waits for the pull request's checks. If GitHub Actions jobs fail, it runs them again once by default. If a check still fails, a fix run starts.",
+          "A model other than the one that wrote the change reviews it. The review appears on the pull request.",
+          "A fix run works on the problems that must be fixed. Findings marked as follow-ups can stay open when the pull request merges.",
+          "Muxxy repeats these steps until the review passes or the fix rounds run out. The default is three rounds. Conflict fixes have a separate count with the same limit.",
+        ],
+      },
+      { kind: "text", text: "If the rounds run out, the Task Manager [chooses the next step](#stuck-tasks)." },
+      { kind: "heading", text: "Review a change yourself" },
+      {
+        kind: "steps",
+        items: [
+          "While an agent is reviewing, open the task and press Take over this review. The agent still finishes its review.",
+          "Clear each finding you disagree with. To write one of your own, press Add a finding.",
+          "To send the findings to a fix run, press Submit: changes needed. If there is nothing to fix, press Submit: no change needed.",
+        ],
+      },
+      { kind: "text", text: "To use the agent's result, press Give the review back to the agent." },
+      { kind: "text", text: "To comment on code, open Changes, press a line, write your comment and press Post comment." },
+      { kind: "text", text: "The sysadmin can set a wait before fix runs. During it, open Reviews and dismiss any wrong findings. To end the wait, press Send to fix now." },
+      { kind: "heading", text: "Merge a pull request" },
+      { kind: "text", text: "At Chill and Standard, a pull request that passed shows Ready to merge. Press Merge on the task's page, or merge it on GitHub. At Assertive and YOLO, Muxxy merges it. [Some changes still need you](#autonomy)." },
+      { kind: "text", text: "Before it merges, Muxxy waits for the default branch's checks to pass, for up to 60 minutes by default. If they have failed or are still running after that, the pull request stays open." },
+      { kind: "text", text: "If the pull request has a conflict, its page may offer Resolve the conflict and merge. Muxxy resolves the conflict, then runs the checks and a new review before it merges." },
+      { kind: "text", text: "After Muxxy merges, it waits up to two hours for the checks on the merge, including any deploy. If a failed check gives details, a fix run starts. Its changes go into a new pull request with its own checks and review. The goal's level decides who merges it." },
     ],
   },
   {
     slug: "spend-limits",
-    title: "Spend limits",
+    title: "Budgets and spending",
     blocks: [
-      { kind: "text", text: "You can set a spend limit on a task and a budget on a goal. A goal stops at its budget plus its overage, 10% unless you change it." },
-      { kind: "text", text: "A task that reaches its limit may get one raise from the Task Manager, to at most twice the limit. After that it stops and asks you. You can raise the limit from its page and the task continues." },
+      { kind: "text", text: "The sysadmin's budget policy decides whether budgets and task spend limits stop work. The first two sections apply when it is Stop at budgets and spend limits, the default." },
+      { kind: "heading", text: "A goal's budget" },
+      { kind: "text", text: "A budget covers the goal's planning, coding, review and fix runs. Smaller model calls, such as those that write titles and reports, cost extra outside the budget." },
+      {
+        kind: "terms",
+        items: [
+          ["Empty budget", "The goal has no total limit. Each task has its own spend limit. Retry or a start-over can give a task a new limit, so the goal's total can keep growing."],
+          ["With a budget", "The goal stops at its budget plus Allowed overage, which starts at 10%. A $50 budget with 10% overage stops at $55. Set the overage to 0 to stop at the budget."],
+          ["The highest limit", "A goal with a budget can spend at most $100, including overage, unless the sysadmin changes that amount."],
+        ],
+      },
+      { kind: "text", text: "At its limit, the goal starts no new tasks. Its running tasks wait before their next run. To continue, press Raise budget on the goal's page. A waiting task checks the budget at least every five minutes. If it still needs more after a day, it stops." },
+      { kind: "heading", text: "A task's spend limit" },
+      { kind: "text", text: "The sysadmin can set a default limit for each task size, and you can set your own in [Settings](/settings). An issue can also name its own limit with a [Spend limit line](#issues). A task without a limit gets $10. One task can spend at most $100 per try, unless the sysadmin changes that amount." },
+      { kind: "text", text: "When a task needs more for its next run, the Task Manager can raise its limit once by default. The new limit is at most twice the old one and within the goal's budget, if it has one. If that isn't enough, the task waits for you. On its page you can:" },
+      {
+        kind: "list",
+        items: [
+          "Press the Add button, which shows how much the next run needs.",
+          "Enter another amount and press Raise the limit and carry on.",
+          "Press End the task. Its open pull request stays open.",
+        ],
+      },
+      { kind: "text", text: "If you do nothing for a day, the task stops. If its next run needs more than one task may spend, press End the task. At every level but Chill, the Task Manager does this for you in an active goal." },
+      { kind: "heading", text: "Planning limits" },
+      { kind: "text", text: "When budgets stop work, each planning run has its own spend limit. Planner spending without asking limits the total for runs the planner starts by itself. Once their spending reaches the limit, no more of them start. That total starts again when you ask for planning. In [Settings](/settings), you can set your own limits up to the sysadmin's." },
+      { kind: "heading", text: "Track spend only" },
+      { kind: "text", text: "With this policy, Muxxy records spending and lets goals pass their budgets. Each new task, including planning, may spend up to the most one task may spend. Running tasks keep their limits. Planner spending without asking still limits when more runs can start." },
+      { kind: "heading", text: "Whose keys pay" },
+      { kind: "text", text: "Your keys pay for your goals' planning, coding, review and fix runs. They also pay to write titles, descriptions and reports. The deployment pays to compare similar goals and to choose which kind of coding model a task needs." },
+      { kind: "text", text: "If a sysadmin has no key of their own, the deployment's keys pay for their work. If users' own keys are turned off, the deployment's keys pay for everyone." },
+    ],
+  },
+  {
+    slug: "stuck-tasks",
+    title: "When something goes wrong",
+    blocks: [
+      { kind: "heading", text: "What the Task Manager does" },
+      { kind: "text", text: "By default, the Task Manager checks every open task each minute. These are its usual next steps in an active goal. The sysadmin can change or turn off some of them." },
+      {
+        kind: "terms",
+        items: [
+          ["An outage, rate limit or restart stopped a task", "For a failed task, it waits 5 minutes before the first retry. Later retries wait 30 minutes, then 2 hours. It can send a stopped review back on the same schedule."],
+          ["The agent could not finish", "It retries the task once with a stronger model. If the strongest model reaches its turn or time limit before it opens a pull request, Muxxy can split the issue once."],
+          ["The review still finds problems", "It can run one more set of fix rounds with a stronger model. If that fails, it can start the task over once. It closes the pull request and starts from the latest code."],
+          ["The review passed, but a conflict stopped the review loop", "At Assertive and YOLO, it resolves the conflict and continues toward the merge. At Standard, it resolves the conflict and reviews the pull request again."],
+          ["A task needs more than its spend limit", "It can [raise the limit](#spend-limits) once."],
+        ],
+      },
+      { kind: "text", text: "It can send a task back three times. Merges that are ready and retries after Muxxy restarts are extra. Starting over or pressing Retry begins a new count. A failure more than 24 hours old waits for you." },
+      { kind: "text", text: "At Chill, the Task Manager asks before these steps, except for raising the limit. Muxxy can still split the issue without asking." },
+      { kind: "text", text: "When a task needs you, the Task Manager's panel says why. If it shows choices, the first is recommended. On the goal's page, the Get tasks moving button shows how many tasks it can help. Before it starts, it lists the step for each one." },
+      { kind: "heading", text: "Creating or planning a goal" },
+      {
+        kind: "terms",
+        items: [
+          ["You need a model key", "Press Open Settings and save a key under Model keys. Then create the goal again."],
+          ["You need to connect GitHub", "Press Connect GitHub, then create the goal again."],
+          ["A repository is missing or refused", "Check that your GitHub account can push to it. In [Settings](/settings), check Accounts and organizations Muxxy uses. If connecting GitHub is off, ask the sysadmin to add the repository."],
+          ["Issues that already exist is unavailable", "Ask the sysadmin to set up an issue tracker. You can still start from a spec file or a description."],
+          ["No issue to plan", "Add an issue, or put the goal's label on one. Then press Start."],
+          ["The plan can't be approved", "Read the reason in the plan. Edit the tasks, or press Plan again."],
+        ],
+      },
+      { kind: "heading", text: "An issue or task that has not started" },
+      {
+        kind: "terms",
+        items: [
+          ["The issue is too large", "Press Split, or press Run anyway to keep it as one task."],
+          ["The issue is incomplete", "It waits if Don't start incomplete issues is on. Add what is missing, or press Run anyway. If the setting is off, its card shows what is missing. A sized issue can start this way. If issue sizing is off, the issue still needs acceptance checks or default checks."],
+          ["The issue names no repository", "For Jira, add the [repository line or label](#issues)."],
+          ["The issue needs you to read it", "Read it, including its raw text, then press Run anyway. If its author edits it later, it waits again."],
+          ["The issue is a copy", "Remove the copy from the goal. If you need both, press Run anyway."],
+          ["The issue names a file under `.github/workflows/`", "A person must change that file. If the rest of the work can be done without it, remove the file from `Paths:`."],
+          ["The issue joined after the plan was approved", "Press Run anyway or Plan again."],
+          ["A task is Queued", "It may be waiting for another task to finish. If its goal is paused, press Resume on the goal's page. If the goal is out of budget, press Raise budget."],
+          ["A task is Blocked", "Its page shows the issues it waits for. If one of their tasks has stopped, open that task."],
+        ],
+      },
+      { kind: "heading", text: "A task that stopped" },
+      {
+        kind: "terms",
+        items: [
+          ["No model can use your keys", "Add a key for a provider named in the message. You can also pick another coding model in [Settings](/settings). Then retry the task."],
+          ["GitHub no longer accepts your connection", "Press Reconnect GitHub in [Settings](/settings), then retry the task."],
+          ["The task changed no files", "A second model checks whether the change is already in the code. If it is, the task is Done. If more work is needed, say in the issue what to change. Then press Retry."],
+          ["Review unresolved", "Open Reviews to read the findings. Then use a choice in the Task Manager's panel, if it offers one. It may offer Retry with a stronger model, Merge as it is or Start over on main. Merge as it is leaves the last findings unfixed."],
+          ["GitHub won't merge the pull request", "Open the pull request and give what GitHub asks for, such as an approval. Then press Merge on the task's page."],
+          ["A check failed or timed out after the merge", "Open the pull request on GitHub and follow its merge commit to the check. Fix the cause or wait for the check to finish. Then press Retry on the task's page. If its current pull request has merged, the task is Done."],
+        ],
+      },
+      { kind: "heading", text: "Signing in and work that is stopped" },
+      {
+        kind: "terms",
+        items: [
+          ["This account may not open the console", "Ask an admin to invite your Google account. To use another account, press Sign out and use another account."],
+          ["Your session ended", "Sign in again to go back to the page you were on."],
+          ["Kill switch is on", "Ask a sysadmin to lift it. Queued tasks then start as there is room. Retry the coding tasks it stopped. If it stopped planning, use Plan again."],
+          ["A deploy is in progress", "Wait for it to finish. Running tasks finish, and new tasks start after the deploy."],
+        ],
+      },
+    ],
+  },
+  {
+    slug: "repos",
+    title: "Repos",
+    blocks: [
+      { kind: "text", text: "[Repos](/repos) lists repositories the sysadmin added and those your open goals use. The left menu says how many have failing checks on their default branch. The Health tab shows:" },
+      {
+        kind: "list",
+        items: [
+          "Whether the default branch's checks pass, if Muxxy has a result.",
+          "How long the checks usually take, if Muxxy knows.",
+          "The last deploy, if Muxxy can tell.",
+          "Your open goals there, with their running tasks and open pull requests.",
+        ],
+      },
+      { kind: "text", text: "When Muxxy finds failing checks on the default branch, it tells each task which ones. Outside Chill, the active goal that found them can start one task to fix them. At Chill, press Fix it on the goal's page to start it." },
+      { kind: "heading", text: "Checks and deploy job" },
+      { kind: "text", text: "A task uses the repository's checks when its issue names none. The deploy job shows when a merged change is live. If nobody names one, Muxxy looks for the one check with a deploy name." },
+      { kind: "text", text: "To set your own for your goals, open [Settings](/settings) and find Repo settings. Choose a repository, then set Checks to run and Deploy job. A regular user can also press Set your own checks on Repos." },
+      { kind: "text", text: "On Repos, the sysadmin uses the Settings tab to set the defaults for everyone." },
+    ],
+  },
+  {
+    slug: "performance",
+    title: "Performance",
+    blocks: [
+      { kind: "text", text: "[Performance](/performance) shows what model calls cost for your goals. It opens on the last 7 days. You can change the dates, choose a breakdown and filter the costs." },
+      { kind: "text", text: "It shows the total, daily average and change from the days before. It also shows a month's cost at the current trend, a chart, a breakdown and the most expensive tasks." },
+      { kind: "text", text: "A sysadmin sees costs for every goal and what each goal's cost is made of. They also see these figures for tasks in their own goals and tasks with no goal:" },
+      {
+        kind: "terms",
+        items: [
+          ["Dollar-hours per successful task", "Each run's cost times its length, added up and divided by how much of the work succeeded. Lower is better. The leaderboard compares this number with other coding tools and models."],
+          ["Tries until merged", "The first run and each fix run. Review runs are left out."],
+          ["Merged on the first try", "The share of merged tasks that needed no fix run."],
+          ["Cost per task, pull request and goal", "The median and average of each."],
+        ],
+      },
+    ],
+  },
+  {
+    slug: "settings",
+    title: "Your settings",
+    blocks: [
+      { kind: "text", text: "Press your initials at the top right and choose [Settings](/settings). A new model key needs Save. Other settings save when you finish each change." },
+      {
+        kind: "terms",
+        items: [
+          ["GitHub", "[Connect, reconnect or disconnect](#set-up) your account. If you disconnect, a goal that uses it stops when it next needs GitHub."],
+          ["Model keys", "[Add, replace or remove](#set-up) your keys."],
+          ["New goal defaults", "The Jira project, repositories, budget and level a new goal starts with. You see the Jira project when Jira is set up."],
+          ["Planner, spend limits and models", "How the planner writes to you, your [spend limits](#spend-limits), and the coding models for each kind of task. Choose models from those in the sysadmin's coding jobs."],
+          ["Repo settings", "Your own [checks and deploy job](#repos) for each repository."],
+          ["Appearance and notifications", "Light, dark or your system's colors, and browser notifications."],
+        ],
+      },
+      { kind: "text", text: "Outside a text field, press `?` to see the keyboard shortcuts. Press `⌘K` or `Ctrl+K` to search or go to a page." },
+    ],
+  },
+  {
+    slug: "sysadmin-set-up",
+    title: "For the sysadmin: set up Muxxy",
+    blocks: [
+      { kind: "text", text: "For the pages below, press Sysadmin at the bottom of the left menu. Repos has its own entry in the left menu." },
+      {
+        kind: "steps",
+        items: [
+          "On the Settings tab of [Repos](/repos?tab=settings), press Add repository. Choose one where the Muxxy GitHub App is installed, add its default checks and [save the change](#sysadmin-configuration). This is optional when users connect their own GitHub accounts.",
+          "In Configuration, open [Issue trackers](/config?kind=trackers) and choose the default for new goals. To use Jira, add its site, the projects Muxxy may use and a default project.",
+          "Check the [AI models](#sysadmin-models).",
+          "In Configuration, set the limits and levels under [Task policy](/config?kind=task_policy).",
+          "[Invite users](#sysadmin-users).",
+        ],
+      },
+      { kind: "text", text: "Everyone's goals use one Jira account. Add `MH_JIRA_EMAIL` and `MH_JIRA_TOKEN` as deployment secrets, then deploy." },
+      { kind: "text", text: "Users can save their own keys when `MH_USER_KEYS` names where to store them. To let users connect GitHub, the deployment needs `MH_GITHUB_OAUTH_CLIENT_ID`, `MH_GITHUB_OAUTH_CLIENT_SECRET` and `MH_GITHUB_TOKEN_KEY`." },
+    ],
+  },
+  {
+    slug: "sysadmin-users",
+    title: "For the sysadmin: users and invitations",
+    blocks: [
+      {
+        kind: "steps",
+        items: [
+          "Open [Users](/sysadmin/users) from the Sysadmin menu.",
+          "Check that the person's email domain is under Only allow invites to these email domains. If it isn't, add it and press Save.",
+          "Enter their email address under Invite a user, choose a role and press Invite.",
+          "Press Email invite on their row.",
+          "Press Copy and open Gmail, or Copy and open my mail app. Paste the email into the draft and send it.",
+        ],
+      },
+      { kind: "text", text: "To change the invitation, open the Invite email tab. Press Save to use your text for the next invite." },
+      {
+        kind: "terms",
+        items: [
+          ["Regular user", "Creates and runs their own goals."],
+          ["Admin", "Can also open the sysadmin pages, save configuration and use the kill switch. When `MH_SYSADMINS` is set, it must list their account too."],
+          ["End access", "The person can no longer use Muxxy. It also pauses their goals that are planning or active, and removes their model keys and GitHub connection. Before someone first signs in, the button is Remove. Muxxy asks you to confirm."],
+        ],
+      },
+      { kind: "text", text: "The last Admin keeps that role and their access. To let someone back in, press Invite again." },
+      { kind: "text", text: "[User statistics](/sysadmin) shows each user's last sign-in, goals, tasks, spending, keys and GitHub connection. It also shows how many sandboxes are in use." },
+      { kind: "text", text: "To see Muxxy as a regular user, press your initials and choose View as a regular user. To return, press Back to sysadmin view." },
+    ],
+  },
+  {
+    slug: "sysadmin-models",
+    title: "For the sysadmin: AI models",
+    blocks: [
+      { kind: "text", text: "Open [AI models](/config?kind=ai_models) in Configuration. [Save a change](#sysadmin-configuration) explains how to review and save what you edit." },
+      {
+        kind: "terms",
+        items: [
+          ["Allowed models", "The models you can use for jobs."],
+          ["Models for each job", "The coding models for each kind of task, and the classifier that chooses the kind. Below them are the models for planning, reviews and other jobs."],
+        ],
+      },
+      { kind: "text", text: "Models are listed in the order Muxxy tries them. For jobs with several models, it can use the next one when a model can't be used. For Review a plan, it picks one model. Find similar goals also uses one." },
+      { kind: "text", text: "For Review a pull request, list at least two models. Muxxy skips the one that wrote the change. For Review a plan, include a model from a different family than the planner's first model." },
+      { kind: "text", text: "Each user who pays with their own keys needs keys for the providers you choose." },
+    ],
+  },
+  {
+    slug: "sysadmin-configuration",
+    title: "For the sysadmin: the rest of Configuration",
+    blocks: [
+      {
+        kind: "terms",
+        items: [
+          ["Harness profiles", "An agent's tools, skills, limits, computer resources, allowed commands and image."],
+          ["Issue trackers", "The trackers that goals can use, and the default for new goals."],
+          ["Skills", "Instructions for a kind of work. After you import a skill, add it to a harness profile."],
+          ["Planning", "Which goals get a plan, where its new tasks go, how the planner writes, and its spend limits. It also controls updates, suggested fixes and similar goals."],
+          ["Task policy", "How many tasks run at once, and the levels and budget policy. It also controls text checks, credential redaction, fix rounds and automatic steps. Wait before a fix run lets people dismiss findings first."],
+        ],
+      },
+      { kind: "text", text: "Repository defaults are on the Settings tab of [Repos](/repos?tab=settings)." },
+      { kind: "heading", text: "Save a change" },
+      {
+        kind: "steps",
+        items: [
+          "Edit the values.",
+          "Press Review and save.",
+          "Read the changes, then press Save as version, which shows the new version number.",
+        ],
+      },
+      { kind: "text", text: "To use an earlier version, find it in the history and press Make active. Then press Make active again to confirm. Running tasks keep most of the settings they started with. A new limit on parallel tasks applies when Muxxy next starts tasks." },
+      { kind: "text", text: "These Task policy settings are under Advanced: JSON:" },
+      {
+        kind: "terms",
+        items: [
+          ["`max_goal_usd`", "The most a goal with a budget may spend."],
+          ["`max_task_usd`", "The most one task may spend per try."],
+          ["`max_usd_by_size`", "The default spend limits for small, medium and large tasks."],
+          ["`merge_wait_minutes`", "How many minutes Muxxy waits for the default branch's checks before it merges."],
+        ],
+      },
+      { kind: "text", text: "`max_goal_usd` and `max_task_usd` are $100 if you leave them out. Each can be set up to $1,000." },
+    ],
+  },
+  {
+    slug: "sysadmin-operations",
+    title: "For the sysadmin: logs, audit and the kill switch",
+    blocks: [
+      { kind: "heading", text: "Kill switch" },
+      {
+        kind: "steps",
+        items: [
+          "At the top of any page, press Stop everything. You see it while a task is running, or when Muxxy can't read the kill switch.",
+          "Add a reason if you want, then press Stop everything again. Running tasks stop, and no new task starts. Open pull requests stay open.",
+          "When work can continue, press Lift kill switch at the top of the page. Press Lift the kill switch to confirm.",
+        ],
+      },
+      { kind: "text", text: "Queued tasks then start as there is room. Retry the coding tasks that were stopped. For planning that was stopped, use Plan again on the goal's page." },
+      { kind: "heading", text: "Sysadmin pages" },
+      {
+        kind: "terms",
+        items: [
+          ["[Logs](/sysadmin/logs)", "Up to 500 entries from Muxxy's services, with the newest first. Choose a service, severity or time, or search for text. Turn on Follow to keep the list up to date."],
+          ["[Audit](/sysadmin/audit)", "Changes by people shows configuration saves, kill switch changes, invitations, role changes and ended access. Decisions by AI shows how tasks were assigned to models, reviewed and helped when stuck. It covers your goals and tasks with no goal."],
+          ["[Deploys](/sysadmin/deploys)", "The version and commit that are running, and a link to the deploy runs."],
+          ["[Reviewer findings](/sysadmin/reviewers)", "The number of problems each review model found, and how many were fixed, not fixed, dismissed or not checked again. To choose other reviewers, open [AI models](/config?kind=ai_models)."],
+          ["[Google Cloud](/sysadmin/cloud)", "Links to where Muxxy runs, and its cloud costs."],
+          ["[Privacy and terms](/sysadmin/pages)", "The public privacy policy and terms of service. Edit the text, check Preview and press Save to publish it. To bring back the original, press Use Muxxy's own text."],
+        ],
+      },
+      { kind: "text", text: "Needs you also lists errors and important warnings from the last day. It also lists a setting Muxxy replaced with its default because it couldn't use the value. Open Logs and search for the words in the message." },
     ],
   },
 ];
-

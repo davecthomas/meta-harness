@@ -4969,13 +4969,21 @@ repo, time, harness profile, model, routing tier, task type and state. Built
 today: the Overview, Goals and New goal, the Goal page, Tasks with its
 terminal tiles, the Task page with its live run, and Configuration. Help
 (`console/src/features/help`, at `/help`) is at the foot of the left pane,
-above the Admin menu. It is one page, with every section in reading order and
-a line of links to each at its top. The sections are Why, First principles,
-The goal, Who is talking, How a stuck task gets moving and Spend limits. A
-section can be linked to (`/help#spend-limits`). An address from when each had
-a page of its own (`/help/<section>`) opens the page there. New goal is the
-entry just above Goals. The text is fixed, in `topics.ts`, and follows Goal
-seeking. It says only what the meta-harness does today. The supervisor is the
+above the Sysadmin menu. It is one page, with a link to each topic at its top.
+The topics follow the order a new user needs them: what Muxxy does, setting up
+an account, where issues come from and creating a goal. Autonomy levels, plans,
+following the work, reviews and merging, budgets, what to do when something
+goes wrong, Repos, Performance and Settings come next. The sysadmin's topics
+are last. Everyone can read them, and each title says they are for the
+sysadmin. A topic can link to another topic or to a page of the console. A
+topic can be linked to (`/help#spend-limits`). An address from when each had
+a page of its own (`/help/<topic>`) opens the page there. A topic's earlier
+name opens the topic that covers it now (`MOVED` in `topics.ts`). New goal is
+the entry just above Goals. The text is fixed, in `topics.ts`. It says only
+what the code does today, in the words on the screen. A change to either
+updates its topic. `HelpPage.test.tsx` fails a link between topics, from a
+topic to a page or from the console into Help that leads nowhere. The
+supervisor is the
 Task Manager wherever the console or a status reason names it to a person.
 The code, its routes and its events keep `supervisor`.
 
