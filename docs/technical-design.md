@@ -3965,15 +3965,20 @@ applies:
    the tracker's people. It names a person of the goal's own tracker, so it
    applies only to an issue there. A task a plan keeps in the meta-harness
    goes to the owner.
-2. The goal's owner (`goal.created_by`), when the tracker knows a person with
-   that email: the one person `people(repo)` lists with it for the issue's
-   own repo, as the id or as a label ending in `(email)`. A tracker without
-   `people` is asked for `choices("assignee")`. On the own tracker the email
-   is the id.
+2. The goal's owner (`owners.owner_of`), as the owner said who they are in
+   that tracker (`assignees.account_of`). In Jira that is the account they
+   saved in Settings (`tracker_settings.jira.assignee`). On GitHub it is the
+   login they connected. On the own tracker it is the email they sign in
+   with. An email picks no one: many Jira people show none.
 3. Nobody. The issue is left unassigned and the planner logs why.
 
-The answer is kept for ten minutes for each goal, tracker and repo, so the
-tracker's people are listed once for many issues.
+It is worked out for each issue, so an account saved now is used for the next
+one.
+
+**The user's own account.** Settings, New goal defaults, has a Jira account
+field. The user picks themselves from the people of their Jira project. The
+one person with their email is suggested (`assignees.suggested`), and saved
+only when they press Use this account.
 
 **When.**
 - An issue created from a plan (approve, `planning.py`) or a split
@@ -4009,8 +4014,8 @@ on the first issue, with the action that opens it.
 
 | Tracker | Who can be assigned | Matched by |
 | --- | --- | --- |
-| GitHub | The repo's assignable users (`GET /repos/{owner}/{repo}/assignees`). A goal with several repos assigns each issue from its own repo's list | Login for the setting. Email for the owner, only where GitHub shows it; otherwise nobody |
-| Jira | The assignable users of the goal's project (`GET /user/assignable/search?project={key}`) | Account id or display name for the setting, email for the owner |
+| GitHub | The repo's assignable users (`GET /repos/{owner}/{repo}/assignees`). A goal with several repos assigns each issue from its own repo's list | Login for the setting. The login they connected for the owner |
+| Jira | The assignable users of the goal's project (`GET /user/assignable/search?project={key}`) | Account id or display name for the setting. The account saved in Settings for the owner |
 | Own tracker (`mh`) | The console's users, the people who sign in to the console | Email for both |
 
 **New `Tracker` calls** (`trackers/base.py`, each adapter implementing them,
@@ -4020,8 +4025,7 @@ on the first issue, with the action that opens it.
   GitHub lists the repo's assignable logins. Jira lists the account ids of
   the bound goal's project, with the display name and the email where Jira
   shows it, and none when no project is bound. The own tracker lists the
-  console users who may sign in, by email, for any repo. The planner
-  matches the goal's owner among them.
+  console users who may sign in, by email, for any repo.
 - Built: `choices("assignee", scope)` offers those people for the goal
   setting. GitHub takes the scope's `repos` (comma-separated) and lists the
   logins every one of them can assign. Jira takes `project`. It serves the
@@ -4038,17 +4042,24 @@ on the first issue, with the action that opens it.
 **The goal setting.** `assignee` is a `choice` setting every tracker declares
 in its `SPEC` `goal_settings`, read from `GET
 /v1/trackers/{scheme}/choices/assignee`, which calls the adapter's
-`choices`. The New goal form shows it as a pick from that list, empty by
-default, and never as free text. It passes the goal's project and repos as
-the scope, and waits for a project on a tracker that asks for one. When the
+`choices`. For `assignee` the answer also has `mine`, who the asker is in
+that tracker, and `suggested`. The New goal form shows it as a pick from that
+list (`NewGoalAssignee`), and takes a typed value only when the list cannot
+be read. It starts as `mine` when the list has it. When it does not, the
+field stays empty and says why. With no account it links to Settings. It
+passes the goal's project and repos as the scope, and waits for a project on
+a tracker that asks for one. A change of tracker, project or repos clears it
+at once, so no one from the old list is saved. Emptied, it means the owner.
+The saved account is not one of `goal_defaults`, so saving a goal does not
+put back a person the user emptied. When the
 goal is saved, each tracker's `check_goal` checks the setting's form
 (`base.check_assignee`): empty, or one line in the tracker's own form. That
 is a GitHub login, any Jira account id or display name, or an email on the
 own tracker. Whether the tracker knows the person is for `assign` to say. A
 goal's tracker settings are fixed when it is created, so so is this one. The
 goal's page shows the person named as the tracker lists them
-(`AssigneeField`), marks one the tracker no longer lists, and says when none
-is named. It shows, among what needs the operator, each person the tracker
+(`AssigneeField`), marks one the tracker no longer lists, and says the
+issues go to the owner when none is named. It shows, among what needs the operator, each person the tracker
 refused to assign (see "On the goal's page" above).
 
 An issue is one task, by its ref, so what the task was made from can fall

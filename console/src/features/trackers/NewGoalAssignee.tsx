@@ -8,7 +8,7 @@ import { ChoiceField } from "./GoalTrackerFields";
 // project or these repos has them, and they can pick someone else or empty it. Emptied, the goal's owner gets
 // the issues. A new list (another project, other repos) starts it again, so it never keeps a person of the old
 // one.
-export function AssigneeField(props: {
+export function NewGoalAssignee(props: {
   scheme: string;
   title: string;
   label: string;

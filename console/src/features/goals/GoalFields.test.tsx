@@ -214,7 +214,15 @@ test("an assignee the tracker no longer lists is marked, and one it cannot list 
 
   // None named: no list is asked for.
   renderGoal(goal());
-  expect(await screen.findByText(/^None\. Issues are assigned to the goal's owner/)).toBeTruthy();
+  expect(await screen.findByText("The goal's owner, once they connect GitHub.")).toBeTruthy();
+});
+
+test.each([
+  ["jira", /^The goal's owner, once they choose their jira account in Settings\.$/i],
+  ["mh", /^The goal's owner\.$/],
+])("a %s goal that names no assignee says its issues go to the owner, and what that takes", async (tracker, said) => {
+  renderGoal(goal("active", { tracker, tracker_settings: {} }));
+  expect(await screen.findByText(said)).toBeTruthy();
 });
 
 test("a Jira goal's parent is named as the project's epics list it", async () => {
@@ -250,7 +258,7 @@ test("a parent that is no longer an open epic is marked, one that cannot be read
 test("a GitHub goal shows no parent setting", async () => {
   renderGoal(goal("active", { tracker: "github" }));
 
-  expect(await screen.findByText(/^None\. Issues are assigned to the goal's owner/)).toBeTruthy();
+  expect(await screen.findByText("The goal's owner, once they connect GitHub.")).toBeTruthy();
   expect(screen.queryByText("Parent")).toBeNull();
   expect(screen.queryByTestId("goal-parent")).toBeNull();
   expect(trackerAsks.filter((url) => url.includes("/choices/parent"))).toEqual([]);

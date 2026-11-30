@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { AccountChoice } from "../settings/TrackerDefaults";
-import { AssigneeField } from "./AssigneeField";
+import { NewGoalAssignee } from "./NewGoalAssignee";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -28,7 +28,7 @@ function Form({ start = "" }: { start?: string }) {
   const [project, setProject] = useState("AAA");
   return (
     <>
-      <AssigneeField scheme="jira" title="Jira" label="Assignee" help="" value={value} onChange={setValue} scope={{ project }} />
+      <NewGoalAssignee scheme="jira" title="Jira" label="Assignee" help="" value={value} onChange={setValue} scope={{ project }} />
       <button onClick={() => { setProject("BBB"); setValue(""); }}>Other project</button>
       <p data-testid="saved">{value}</p>
     </>

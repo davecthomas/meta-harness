@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NativeSelect, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { api, type Tracker, type TrackerChoices } from "../../api";
-import { AssigneeField } from "./AssigneeField";
+import { NewGoalAssignee } from "./NewGoalAssignee";
 
 // The New goal form's part about where the goal's issues are: which tracker, when more than one is set up, and
 // what that tracker asks of a goal, drawn from what its adapter says it needs (Jira: the project). A goal uses
@@ -61,7 +61,7 @@ export function GoalTrackerFields(props: {
       )}
       {shown.map((setting) =>
         setting.name === "assignee" ? (
-          <AssigneeField
+          <NewGoalAssignee
             key={`${chosen!.scheme}:${setting.name}`}
             scheme={chosen!.scheme}
             title={chosen!.title}

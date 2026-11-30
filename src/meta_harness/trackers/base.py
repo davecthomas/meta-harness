@@ -297,7 +297,7 @@ class MakesEpics(Protocol):
 
 
 class ListsPeople(Protocol):
-    """A tracker that lists who can be assigned each repo's issues. A caller looks for `people` first."""
+    """A tracker that lists who can be assigned each repo's issues."""
 
     async def people(self, repo: str) -> list[dict[str, str]]:
         """The people the repo's issues can be assigned to, for the bound goal: each as the id `assign` takes
