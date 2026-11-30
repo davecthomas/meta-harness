@@ -7,9 +7,10 @@ import { feature as repos } from "./repos";
 import { feature as performance } from "./performance";
 import { feature as config } from "./config";
 import { feature as admin } from "./admin";
+import { feature as setup } from "./setup";
 import { feature as settings } from "./settings";
 import { feature as github } from "./github";
 import { feature as help } from "./help";
 import type { Feature } from "./types";
 
-export const FEATURES: Feature[] = [overview, goals, plan, tasks, repos, performance, config, admin, settings, github, help];
+export const FEATURES: Feature[] = [overview, goals, plan, tasks, repos, performance, config, admin, setup, settings, github, help];
