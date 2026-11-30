@@ -371,7 +371,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return
-    if any(task["id"] not in left for task in unfinished):
+    if any(task["id"] not in left or task["status"] not in aside.STOPPED for task in unfinished):
         return
     # The label may have picked up an issue since the sweep listed it: look once more before closing the goal.
     for repo in goal["repos"] if goal["label"] else []:

@@ -86,3 +86,9 @@ def test_a_large_issue_is_split_first_then_run_and_is_never_set_aside(monkeypatc
     assert aside.runs_anyway(YOLO, "a", large)
     for held in (large, gaps):
         assert not aside.runs_anyway({"autonomy": "standard"}, "a", held)
+
+
+async def test_a_set_aside_task_that_is_at_work_again_keeps_the_goal_open(store):  # noqa: F811
+    store["links"] = [{"ref": "a", "state": "closed"}, _link("b", set_aside="why", task_id="t-1")]
+    result, _ = await _check(_goal(), tasks=Tasks([{"id": "t-1", "status": "queued"}]))
+    assert not result.met

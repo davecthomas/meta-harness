@@ -23,6 +23,9 @@ from meta_harness.supervisor.rules import SET_ASIDE
 # Part of the reason of each hold that only access lifts (sweep.py). It is asked for at once, at every level.
 ACCESS = "Muxxy may not change a workflow file"
 EVENT = "issue_set_aside"
+# A task in one of these has stopped. In any other it is at work, whatever the Task Manager last said of it: a
+# retry queues it before the next pass looks.
+STOPPED = ("failed", "review_unresolved", "ready", "blocked")
 # How the reason of a hold for an issue's size starts (sizing.hold_reason). Such an issue is split, then run.
 LARGE = "sized large"
 
@@ -38,7 +41,8 @@ def why(link: dict[str, Any], task: dict[str, Any] | None, goal: dict[str, Any])
         return None
     if link.get("task_id"):
         standing = (task or {}).get("standing") or {}
-        return standing["reason"] if standing.get("situation") == SET_ASIDE else None
+        stopped = (task or {}).get("status") in STOPPED
+        return standing["reason"] if stopped and standing.get("situation") == SET_ASIDE else None
     held = link.get("held_reason") or link.get("refused_reason")
     return None if not held or ACCESS in held or held.startswith(LARGE) else held
 
@@ -54,8 +58,9 @@ def runs_anyway(goal: dict[str, Any], ref: str, held: str) -> bool:
 
 
 def nothing_done(links: list[dict[str, Any]]) -> bool:
-    """Whether the goal has set something aside and got nothing done: then its owner is asked after all."""
-    return any(link.get("set_aside") for link in links) and not any(link["state"] == "closed" for link in links)
+    """Whether everything the goal has is set aside and none of it was done: then its owner is asked after all."""
+    working = [link for link in links if not splits.is_replaced(link)]
+    return bool(working) and all(link["state"] == "open" and link.get("set_aside") for link in working)
 
 
 def note(goal: dict[str, Any], links: list[dict[str, Any]], tasks: list[dict[str, Any]], events: Any) -> list[dict]:
@@ -67,10 +72,15 @@ def note(goal: dict[str, Any], links: list[dict[str, Any]], tasks: list[dict[str
         reason = why(link, by_id.get(link.get("task_id") or ""), goal)
         if reason != link.get("set_aside"):
             with db.connect(autocommit=True) as conn:
-                conn.execute(
-                    "UPDATE planner.issue_link SET set_aside = %s WHERE ref = %s AND goal_id = %s",
-                    (reason, link["ref"], goal["id"]),
+                wrote = conn.execute(
+                    # Only over what was read: a person may have taken the issue back since (aside_api.py).
+                    "UPDATE planner.issue_link SET set_aside = %s WHERE ref = %s AND goal_id = %s "
+                    "AND set_aside IS NOT DISTINCT FROM %s::text AND task_id IS NOT DISTINCT FROM %s::text",
+                    (reason, link["ref"], goal["id"], link.get("set_aside"), link.get("task_id")),
                 )
+            if wrote.rowcount != 1:
+                kept.append(link)
+                continue
             if reason and not link.get("set_aside"):
                 events.emit(
                     EVENT,

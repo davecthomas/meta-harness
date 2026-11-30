@@ -9,7 +9,7 @@ they do. A task's or an issue's own state overrides the pick (`STATE_ACTIONS`).
 This module reads only what it is given: it calls nothing outside it.
 """
 
-from meta_harness.planner import ready, splits, yolo
+from meta_harness.planner import aside, ready, splits, yolo
 from meta_harness.run_service.shared import NO_REVIEWER
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
@@ -313,10 +313,18 @@ def for_goal(
         wanted.append({"what": "", "ref": "", "action": "approve_plan"})
     by_id = {task["id"]: task for task in tasks}
     held = []
+    # What the goal set aside is asked about only when it got nothing done (aside.py).
+    asks_all = goal["status"] == "active" and aside.nothing_done(links)
     for link in links:
         if link.get("state") != "open" or splits.is_replaced(link):
             continue
         task = by_id.get(link.get("task_id") or "")
+        if link.get("set_aside"):
+            if asks_all and task is not None:
+                wanted.append({"what": "", "ref": link["ref"], "action": "open_task"})
+            elif asks_all:
+                held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
+            continue
         if task is None:
             if (link.get("held_reason") or link.get("refused_reason")) and not _split_already(link):
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})

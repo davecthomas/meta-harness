@@ -67,6 +67,7 @@ from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness.planner import (
     acts_as_api,
     activity,
+    aside_api,
     assignees,
     auto_split,
     base_fix,
@@ -2277,6 +2278,7 @@ def create_app(
     sizing_api.register(app, operator, load, events, tracker, sweep_one, tasks=tasks, sizer=size_now)
     ready_api.register(app, operator, load, events, plan_one, sweep_one)
     unstick_api.register(app, operator, load, tasks)
+    aside_api.register(app, operator, load, move, tasks, events, sweep_one)
     specs.register(app, operator, load)
     cancel_issues.register(app, operator, load, tracker, tasks)
     spec_files.register(app, operator, readable, apps)
