@@ -78,6 +78,9 @@ export function BoardChart({ board }: { board: Board }) {
           </div>
           <div style={{ width: 52, flex: "none" }} />
         </Group>
+        <Text size="xs" c="dimmed" data-testid="board-scale-note" style={{ marginLeft: 222 }}>
+          Logarithmic scale
+        </Text>
       </Stack>
     </Card>
   );
