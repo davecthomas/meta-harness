@@ -151,8 +151,12 @@ async def main() -> int:
         )
         reached = []
         for port in guarded_ports():
-            # 7 is "could not connect" and 28 a timeout: the firewall drops the connection, so curl times out.
-            code, out = await _exec(box.name, "curl", "-s", "-o", "/dev/null", "-m", "4", f"http://{host}:{port}/")
+            # --noproxy: the sandbox's http_proxy would send this to the egress proxy, whose refusal is an answer
+            # (curl exit 0), and the check would say nothing about the direct way. 7 is "could not connect" and
+            # 28 a timeout: the firewall drops the connection, so curl times out.
+            code, out = await _exec(
+                box.name, "curl", "-s", "-o", "/dev/null", "-m", "4", "--noproxy", "*", f"http://{host}:{port}/"
+            )
             if code not in (7, 28):
                 reached.append(f"{port} (curl exit {code})")
         report(
