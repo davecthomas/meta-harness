@@ -113,8 +113,8 @@ UNFINISHED_TASK_STATUSES = ["queued", "blocked", "running", "taken_over", "ready
 PR_WATCHED_STATUSES = ["ready", "review_unresolved"]
 # The goals no sweep covers, which a follow-up looks at instead, and how often.
 FOLLOWED_UP_STATUSES = ["met", "canceled", "paused", "stalled"]
-# Where a repo's workflow files are: a change to one is pushed by a person, never by the meta-harness's App.
-WORKFLOW_FILES = ".github/workflows/"
+# Where a repo's workflow files are: GitHub takes a push that changes one only from access that allows it.
+WORKFLOW_FILES = f"{code_host.WORKFLOWS_DIR}/"
 FOLLOW_UP_SECONDS = 3600.0
 
 log = logging.getLogger("meta_harness.planner")
@@ -535,14 +535,18 @@ async def _take_in_one(
     # A part may have been seen before its split was recorded, and kept as one that waits.
     if (part or not issue.awaits_status) and (existing or {}).get("awaits_status"):
         await asyncio.to_thread(_set_status, issue.ref, goal["id"], None, None)
-    # An issue that changes a workflow file is a person's: the code host refuses a push of one from the
-    # meta-harness's App, on purpose, so the task would run to the end and fail at the push. No answer lifts
-    # this hold, since none makes the push go through.
-    if workflow_files := [p for p in issue.paths if p.strip().removeprefix("./").startswith(WORKFLOW_FILES)]:
+    # An issue that changes a workflow file runs only where the goal's access may push one: without it the task
+    # would run to the end and fail at the push. No answer lifts this hold. The access it names does, at the next
+    # sweep. A person still approves the change itself before it is pushed (tasks/workflow_changes.py).
+    workflow_files = [p for p in issue.paths if p.strip().removeprefix("./").startswith(WORKFLOW_FILES)]
+    try:
+        refused = await code_host.why_no_workflows(issue.repo) if workflow_files else ""
+    except code_host.CodeHostError as err:
+        refused = f"its access could not be read ({err}). Muxxy asks again at the next sweep"
+    if refused:
         reason = (
-            f"it changes {', '.join(workflow_files[:3])}, and Muxxy may not change a workflow file: "
-            "the code host refuses that push from its App. A person makes this change. Remove the issue from "
-            "the goal, or take the workflow file out of its Paths if the rest stands without it"
+            f"it changes {', '.join(workflow_files[:3])}, and Muxxy may not change a workflow file: {refused}. "
+            "Or take the workflow file out of its Paths if the rest stands without it"
         )
         if not existing:
             await asyncio.to_thread(

@@ -6,6 +6,7 @@ import uuid
 
 import httpx
 
+from meta_harness.run_service import code_host
 from meta_harness import retrying
 import pytest
 
@@ -962,10 +963,18 @@ def test_an_outsiders_issue_changed_after_an_operator_read_it_waits_to_be_read_a
     assert "then use Run anyway" in held
 
 
-def test_an_issue_that_changes_a_workflow_file_is_held_for_a_person_and_no_answer_runs_it(world):
-    """On 2026-11-22 two tasks ran to the end and failed at the push: the code host refuses a workflow file
-    pushed by the meta-harness's App, on purpose. So the issue is held before any run, and says who does it."""
+def test_an_issue_that_changes_a_workflow_file_is_held_until_its_goals_access_may_push_one(world, monkeypatch):
+    """On 2026-11-22 two tasks ran to the end and failed at the push: GitHub refuses a workflow file pushed
+    without that permission. So the issue is held before any run, and says what gives it."""
     client, events, tracker, tasks, sizer = world
+    access = {"why": "dave's GitHub connection was made without that permission. Press Reconnect GitHub in Settings"}
+
+    async def why(repo):
+        if isinstance(access["why"], Exception):
+            raise access["why"]
+        return access["why"]
+
+    monkeypatch.setattr(code_host, "why_no_workflows", why)
     goal = _goal(client)
     body = f"Stop cancelling main's checks.\n\nPaths: .github/workflows/deploy.yml, tests/test_deploy.py\n\n{CHECKS}"
     ref = tracker.add(REPO, _number(), body=body, labels=[goal["label"]])
@@ -976,7 +985,7 @@ def test_an_issue_that_changes_a_workflow_file_is_held_for_a_person_and_no_answe
     assert swept["held"] == [ref] and _task(tasks, ref) is None and sizer.calls == []
     held = _shown(client, goal)[ref]["held_reason"]
     assert held.startswith("it changes .github/workflows/deploy.yml, and Muxxy may not change a workflow file")
-    assert "A person makes this change" in held and "Remove the issue from the goal" in held
+    assert "Press Reconnect GitHub in Settings" in held
 
     # Run anyway does not lift it: nothing an operator answers makes the push go through.
     client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": ref}, headers=OPERATOR)
@@ -984,12 +993,23 @@ def test_an_issue_that_changes_a_workflow_file_is_held_for_a_person_and_no_answe
     assert _task(tasks, ref) is None
     assert "may not change a workflow file" in (_shown(client, goal)[ref]["held_reason"] or "")
 
+    # Access that cannot be read is not taken to allow it.
+    access["why"] = code_host.CodeHostError("GitHub is down")
+    _sweep(client, goal)
+    assert _task(tasks, ref) is None
+    assert "asks again at the next sweep" in _shown(client, goal)[ref]["held_reason"]
+
     # An issue beside the workflows directory runs as before.
     near = f"Tidy the issue template.\n\nPaths: .github/ISSUE_TEMPLATE/bug.md\n\n{CHECKS}"
     other = tracker.add(REPO, _number(), body=near, labels=[goal["label"]])
     tracker.issues[other].author_association = "OWNER"
     _sweep(client, goal)
     assert _task(tasks, other) is not None
+
+    # Once its access may push one, the next sweep runs it.
+    access["why"] = ""
+    _sweep(client, goal)
+    assert _task(tasks, ref) is not None
 
 
 def test_a_copy_of_an_issue_the_goal_already_has_is_held_naming_the_first_and_makes_no_task(world):

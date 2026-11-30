@@ -32,7 +32,7 @@ class GitHub(httpx.AsyncBaseTransport):
                     200,
                     json={"error": "bad_verification_code", "error_description": "The code is incorrect or expired."},
                 )
-            return httpx.Response(200, json={"access_token": "gho_secret_token", "scope": "repo"})
+            return httpx.Response(200, json={"access_token": "gho_secret_token", "scope": "repo,workflow"})
         if request.url.path == "/user":
             assert request.headers["authorization"] == "Bearer gho_secret_token"
             return httpx.Response(200, json={"login": "octo-dave"})
@@ -80,7 +80,7 @@ def test_an_operator_connects_github_once_and_the_token_is_stored_encrypted(worl
     assert started.status_code == 200
     url = httpx.URL(started.json()["url"])
     assert str(url).startswith(github_user.AUTHORIZE) and url.params["client_id"] == "cid"
-    assert url.params["scope"] == "repo" and len(url.params["state"]) >= 32
+    assert url.params["scope"] == "repo workflow" and len(url.params["state"]) >= 32
     assert "shh" not in str(url), "the app's secret never goes to the browser"
 
     finished = client.post(
@@ -89,12 +89,13 @@ def test_an_operator_connects_github_once_and_the_token_is_stored_encrypted(worl
 
     assert finished.status_code == 200, finished.text
     shown = finished.json()
-    assert shown["connected"] is True and shown["login"] == "octo-dave" and shown["scopes"] == "repo"
+    assert shown["connected"] is True and shown["login"] == "octo-dave" and shown["scopes"] == "repo,workflow"
+    assert shown["workflows"] is True
     assert "gho_secret_token" not in finished.text, "the token is never sent to the console"
     row = github_api.row_of("dave")
     assert row["token"] != "gho_secret_token" and "gho_" not in row["token"], "it is stored encrypted"
     assert github_api.token_of("dave") == "gho_secret_token" and row["nonce"] is None
-    assert ("github_connected", {"login": "octo-dave", "scopes": "repo"}) in events.events
+    assert ("github_connected", {"login": "octo-dave", "scopes": "repo,workflow"}) in events.events
     assert "gho_secret_token" not in str(events.events), "and never put in an event"
     # The same return used again is refused: its state was used.
     again = client.post(
@@ -414,3 +415,20 @@ def test_a_new_goal_default_repo_may_be_one_the_operator_can_push_to(reaching):
         "/v1/me/settings", json={**mine, "planner": {**mine["planner"], "repos": ["ACME/api"]}}, headers=OPERATOR
     )
     assert saved.status_code == 200 and saved.json()["planner"]["repos"] == ["acme/api"]
+
+
+@pytest.mark.parametrize(
+    ("scopes", "may"),
+    [
+        ("repo,workflow", True),
+        ("repo workflow", True),
+        ("repo, workflow", True),
+        ("repo", False),
+        ("", False),
+        ("repo,read:workflow_x", False),
+    ],
+)
+def test_only_a_connection_github_gave_the_workflow_scope_may_change_workflow_files(scopes, may):
+    from meta_harness import github_user
+
+    assert github_user.may_change_workflows(scopes) is may

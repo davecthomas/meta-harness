@@ -55,7 +55,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
-from meta_harness import charter, outbound
+from meta_harness import charter, db, outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
     base_repair,
@@ -73,6 +73,7 @@ from meta_harness.run_service import (
     writing,
 )
 from meta_harness.run_service.prompt_activities import loop_template
+from meta_harness.tasks import workflow_changes
 from meta_harness.run_service.shared import (
     DeliverRequest,
     INLINE_TEMPLATE,
@@ -456,6 +457,25 @@ async def publish(request: PublishRequest) -> PublishResult:
         )
         return await asyncio.to_thread(provenance_headers.apply, workspace, created, context)
 
+    async def approved(change: code_host.WorkflowChange) -> bool:
+        """Whether a person approved exactly this change. The change is kept for them to read when not."""
+        if len(change.diff) > workflow_changes.MAX_DIFF_CHARS:
+            raise code_host.CodeHostError(
+                f"the change to {', '.join(change.files)} is too long for a person to approve "
+                f"({len(change.diff):,} characters, and the most is {workflow_changes.MAX_DIFF_CHARS:,}). Nothing "
+                "was pushed. Split the issue, or make the change by hand",
+                retryable=False,
+            )
+
+        def ask() -> bool:
+            with db.connect(autocommit=True) as conn:
+                if workflow_changes.approved(conn, request.task_id, change.digest):
+                    return True
+                workflow_changes.keep(conn, request.task_id, change.digest, request.run_id, change.files, change.diff)
+                return False
+
+        return await asyncio.to_thread(ask)
+
     message = _commit_message(request)
     try:
         published = await code_host.publish(
@@ -468,6 +488,11 @@ async def publish(request: PublishRequest) -> PublishResult:
             commit_message=message,
             pr_record=sandbox.task_dir_for(ref) / "pull-request.md",
             headers=headers,
+            approved=approved if request.can_wait and request.task_id else None,
+        )
+    except code_host.ApprovalNeeded as err:
+        return PublishResult(
+            branch="", base="", commit="", files=err.change.files, pr_url="", created=False, approval=err.change.digest
         )
     except code_host.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err

@@ -215,3 +215,12 @@ def test_a_task_the_kill_switch_stopped_needs_the_operator_with_or_without_a_goa
     assert need["action"] == "open_task" and need["task_id"] == "t-1"
     assert need["what"] == "Add export: the kill switch stopped it. Retry it to continue."
     assert actions.for_task({**task, "stopped_by_switch": False}) == []
+
+
+def test_a_workflow_change_that_waits_is_said_and_opens_the_task():
+    task = {"id": "t-1", "title": "Retry the download", "status": "running", "waiting_on": "workflow_change"}
+
+    (need,) = actions.for_task(task)
+
+    assert (need["action"], need["asks"]) == ("open_task", "Approve a workflow change")
+    assert need["what"].startswith("Retry the download changed a workflow file. Nothing is pushed until you")

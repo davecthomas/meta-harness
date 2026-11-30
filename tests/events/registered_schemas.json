@@ -2548,5 +2548,36 @@
       "reason"
     ],
     "additionalProperties": true
+  },
+  "workflow_change_held v1": {
+    "additionalProperties": true,
+    "properties": {
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "reason"
+    ],
+    "type": "object"
+  },
+  "workflow_change_approved v1": {
+    "additionalProperties": true,
+    "properties": {
+      "digest": {
+        "type": "string"
+      },
+      "files": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "digest",
+      "files"
+    ],
+    "type": "object"
   }
 }

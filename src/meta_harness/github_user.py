@@ -26,8 +26,10 @@ API = "https://api.github.com"
 AUTHORIZE = "https://github.com/login/oauth/authorize"
 EXCHANGE = "https://github.com/login/oauth/access_token"
 # What a connection may do: read and push to the repos the operator can, and read and write their issues and
-# pull requests. GitHub has no narrower scope that reaches private repos.
-SCOPE = "repo"
+# pull requests. GitHub has no narrower scope that reaches private repos. `workflow` lets a push change a
+# workflow file, which a person approves first (tasks/workflow_changes.py).
+WORKFLOW_SCOPE = "workflow"
+SCOPE = f"repo {WORKFLOW_SCOPE}"
 ENV = ("MH_GITHUB_OAUTH_CLIENT_ID", "MH_GITHUB_OAUTH_CLIENT_SECRET", "MH_GITHUB_TOKEN_KEY")
 
 
@@ -45,6 +47,12 @@ class Settings:
     client_id: str
     client_secret: str
     token_key: str
+
+
+def may_change_workflows(scopes: str) -> bool:
+    """Whether a connection GitHub gave these scopes may push a change to a workflow file. GitHub lists them
+    with commas. A connection made before the scope was asked for has to be made again."""
+    return WORKFLOW_SCOPE in scopes.replace(",", " ").split()
 
 
 def settings() -> Settings | None:

@@ -98,6 +98,12 @@ export function GitHubSection() {
             </Group>
             <Button size="xs" variant="default" color="red" loading={busy} onClick={() => void disconnect()}>Disconnect</Button>
           </Group>
+          {found.workflows === false && (
+            <Group gap="sm">
+              <Text size="sm">To let Muxxy change workflow files, reconnect GitHub. You approve each change before it is pushed.</Text>
+              <ConnectButton label="Reconnect GitHub" />
+            </Group>
+          )}
           <Owners chosen={found.owners} onSaved={setFound} />
         </Stack>
       )}

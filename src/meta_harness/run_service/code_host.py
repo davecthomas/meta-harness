@@ -30,6 +30,7 @@ pull request says `Closes owner/name#number`.
 """
 
 import asyncio
+import hashlib
 import os
 import re
 
@@ -106,15 +107,79 @@ class Published:
     stamped: list[str] = field(default_factory=list)
 
 
+# Why a push of a workflow file was refused when the access Muxxy has says it may make one.
+NO_WORKFLOWS_HERE = "GitHub refused it. Press Reconnect GitHub in Settings, or check the GitHub App's permissions"
+
+
+async def why_no_workflows(repo: str) -> str:
+    """Why a goal's access may not push a change to the repo's workflow files, and what to do about it. "" when
+    it may. A goal acts as its operator, or as the GitHub App when it has none (acting.py).
+
+    Raises:
+        CodeHostError: GitHub could not be asked.
+    """
+    if is_local(repo):
+        return ""
+    if who := acting.current():
+        if await asyncio.to_thread(acting.may_change_workflows, who):
+            return ""
+        return f"{who}'s GitHub connection was made without that permission. Press Reconnect GitHub in Settings"
+    try:
+        if await apps().may(repo, "workflows"):
+            return ""
+    except GitHubAppError as err:
+        raise CodeHostError(str(err), retryable=err.retryable) from err
+    return "the GitHub App is not allowed to. Give it Workflows: read and write on GitHub, and accept it for the repo"
+
+
+async def workflow_change(git_dir: Path, workspace: Path, base: str, commit: str) -> "WorkflowChange | None":
+    """The branch's whole change to the repo's workflow files, from where it left the base; None for none.
+
+    git is asked for the directory, so a file name it would print quoted is still found. The digest is made of
+    the files' modes and contents as git stores them. The text shown is never left out as binary: a
+    `.gitattributes` in the run's own workspace could ask for that, and hide the change it is approved by.
+    """
+    span, where = f"{base}...{commit}", f":(top,literal){WORKFLOWS_DIR}"
+    raw = await _git(git_dir, workspace, "diff", "--raw", "--no-abbrev", "--no-renames", span, "--", where)
+    if not raw:
+        return None
+    shown = ("--text", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color")
+    return WorkflowChange(
+        digest=hashlib.sha256(raw.encode()).hexdigest(),
+        files=[line.split("\t", 1)[1] for line in raw.splitlines()],
+        diff=await _git(git_dir, workspace, "diff", *shown, span, "--", where),
+    )
+
+
 @cache
 def apps() -> GitHubApps:
     """One GitHubApps per process, so its installation tokens are cached across activities."""
     return GitHubApps()
 
 
-# What the code host answers a push that changes a workflow file, from an App without the workflows permission,
-# which the meta-harness's App is never given.
-WORKFLOW_PUSH_REFUSED = "without `workflows` permission"
+# Where a repo's workflow files are. GitHub runs a changed one as soon as it is pushed, with the repo's secrets.
+WORKFLOWS_DIR = ".github/workflows"
+# What GitHub answers a push that changes one: from an App without the permission, and from a person's
+# connection without the scope.
+WORKFLOW_PUSH_REFUSED = re.compile(r"without `workflows?` (permission|scope)")
+
+
+@dataclass
+class WorkflowChange:
+    """A change to a repo's workflow files. digest names the files' paths, modes and contents exactly."""
+
+    digest: str
+    files: list[str]
+    diff: str
+
+
+class ApprovalNeeded(Exception):
+    """A push changes workflow files, and nobody has approved that change. Nothing was pushed."""
+
+    def __init__(self, change: WorkflowChange) -> None:
+        super().__init__(f"{', '.join(change.files)} changed, and nobody has approved it")
+        self.change = change
+
 
 # Written into a clone's git directory once the clone, its checkout and its merge are done. The sandbox mounts
 # that directory read-only, so only the host writes it.
@@ -329,8 +394,16 @@ async def publish(
     commit_message: str,
     pr_record: Path,
     headers: Callable[[list[str]], Awaitable[list[str]]] | None = None,
+    approved: Callable[[WorkflowChange], Awaitable[bool]] | None = None,
 ) -> Published | None:
     """Commits whatever pi changed onto a new branch, pushes it, and opens the pull request.
+
+    A branch that changes a workflow file is pushed only when `approved` says a person approved exactly that
+    change, read from the commit about to be pushed. With no `approved` there is nobody to ask, and it is
+    refused. A local repo runs no workflows, so nothing is asked.
+
+    Raises:
+        ApprovalNeeded: It changes workflow files and nobody has approved the change. Nothing was pushed.
 
     Returns None when pi changed nothing. A retried attempt finds the branch
     and the pull request the earlier attempt made, and makes neither again.
@@ -381,17 +454,35 @@ async def publish(
         return None
     commit = await _git(git_dir, workspace, "rev-parse", "HEAD")
     refuse_unlisted_local(repo)
-    env = None if is_local(repo) else git_auth_env(await _token(repo, WRITE_CODE))
+    permissions = WRITE_CODE
+    change = None if is_local(repo) else await workflow_change(git_dir, workspace, f"origin/{base}", commit)
+    if change is not None:
+        if approved is None:
+            raise CodeHostError(
+                f"the run changed {', '.join(change.files)}, and a person must approve a change to a workflow file "
+                "before it is pushed. This run has nobody to ask, so nothing was pushed. Make the change by hand",
+                retryable=False,
+            )
+        if why := await why_no_workflows(repo):
+            # Said before anyone is asked: approving a change that cannot be pushed helps nobody.
+            raise CodeHostError(
+                f"the run changed {', '.join(change.files)}, and Muxxy may not change a workflow file: {why}. "
+                "Then retry the task",
+                retryable=False,
+            )
+        if not await approved(change):
+            raise ApprovalNeeded(change)
+        permissions = {**WRITE_CODE, "workflows": "write"}
+    env = None if is_local(repo) else git_auth_env(await _token(repo, permissions))
     try:
         await _git(git_dir, workspace, "push", "--quiet", "--force-with-lease", "origin", f"{branch}:{branch}", env=env)
     except CodeHostError as err:
-        if WORKFLOW_PUSH_REFUSED not in str(err):
+        if not WORKFLOW_PUSH_REFUSED.search(str(err)):
             raise
-        changed = ", ".join(f for f in files if f.startswith(".github/workflows/")) or "a workflow file"
+        changed = ", ".join(change.files) if change else "a workflow file"
         raise CodeHostError(
-            f"the run changed {changed}, and Muxxy may not change a workflow file: the code host "
-            "refuses that push from its App. A person makes this change. Cancel the task, and take the "
-            "workflow file out of the issue's Paths if the rest stands without it",
+            f"the run changed {changed}, and Muxxy may not change a workflow file: {NO_WORKFLOWS_HERE}. Then retry "
+            "the task",
             retryable=False,
         ) from err
     if is_local(repo):

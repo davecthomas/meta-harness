@@ -280,6 +280,7 @@ export function standing(issue: IssueProgress, column: Column, byRef: Map<string
   const open = issue.depends_on.filter((d) => byRef.has(d) && byRef.get(d)!.state !== "closed");
   if (column === "attention") {
     if (issue.refused_reason) return "Needs you: not started, see why above";
+    if (issue.task_waiting_on === "workflow_change") return "Needs you: approve its workflow change";
     if (issue.task_waiting_on) return "Needs you: paused for budget";
     if (issue.task_status === "failed") return "Needs you: failed, retry it";
     if (issue.task_status === "review_unresolved") return "Needs you: review unresolved";

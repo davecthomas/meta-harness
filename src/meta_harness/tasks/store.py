@@ -462,9 +462,9 @@ def _jsonable(row: dict) -> dict:
 # How an operator message reaches a running task: at its next turn, when it would stop, or stop it after this turn.
 # budget is the operator's answer to a task held for budget: its own endpoint queues it, not the messages one.
 # review is an operator's word on a review that waits for them: a finding dismissed, or go on to the fix now.
-MESSAGE_KINDS = ("next_turn", "after_stop", "stop", "choose", "budget", "review")
+MESSAGE_KINDS = ("next_turn", "after_stop", "stop", "choose", "budget", "review", "workflow")
 # What a running task may be waiting on an operator for.
-WAITING_ON = ("budget", "review", "operator_review")
+WAITING_ON = ("budget", "review", "operator_review", "workflow_change")
 # The most attempts a task makes at once.
 MAX_ATTEMPTS = 4
 

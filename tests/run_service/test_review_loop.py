@@ -100,6 +100,9 @@ class Script:
     merge_checks: list[str] = field(default_factory=list)
     # A fix run after a merge changes no file, so its publish opens no pull request.
     fix_changes_nothing: bool = False
+    # What each publish answers first, in order: the digest of a workflow change nobody approved yet, or "" to
+    # push. None left: it pushes.
+    approvals: list[str] = field(default_factory=list)
     # The task's own run changes no file, so there is no pull request at all.
     run_changes_nothing: bool = False
     # How long a merge waits for the base's own checks (0: it does not look), and how they stand each time it
@@ -198,6 +201,10 @@ class Script:
         @activity.defn(name="publish")
         async def publish(request: PublishRequest) -> PublishResult:
             self.publish_requests.append(request)
+            if digest := self.approvals.pop(0) if self.approvals else "":
+                assert request.can_wait, "only a workflow that can wait is told so"
+                files = [".github/workflows/ci.yml"]
+                return PublishResult("", "", "", files, pr_url="", created=False, approval=digest)
             commit = "c0" if self.publishes == 0 else (self.fix_commits.pop(0) if self.fix_commits else "c-new")
             self.publishes += 1
             if (self.fix_changes_nothing and self.publishes > 1) or self.run_changes_nothing:

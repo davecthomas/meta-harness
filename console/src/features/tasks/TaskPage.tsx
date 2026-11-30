@@ -9,6 +9,7 @@ import { Checks, useChecks } from "./Checks";
 import { Reviews } from "./Reviews";
 import { SpendReport } from "./SpendReport";
 import { BudgetHold } from "./BudgetHold";
+import { WorkflowApproval } from "./WorkflowApproval";
 import { WaitingToStart } from "./WaitingToStart";
 import { ReviewBanner } from "./reviewing";
 import { OperatorReview } from "./OperatorReview";
@@ -208,7 +209,7 @@ export function TaskPage() {
     setFacts((f) => fold(f, e));
     // A hold for budget, or its answer, changes what the task waits on: read the task again.
     // So does a new reason the scheduler holds it for.
-    if (["budget_hold", "budget_decision", "review_hold", "review_proceeded", "task_held", "operator_review_claimed", "operator_review_released", "operator_review_submitted"].includes(e.event_type)) void api.task(taskId).then(setTask, () => undefined);
+    if (["workflow_change_held", "workflow_change_approved", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "task_held", "operator_review_claimed", "operator_review_released", "operator_review_submitted"].includes(e.event_type)) void api.task(taskId).then(setTask, () => undefined);
     // A dismissal, or a reviewer's judgment, shows on its finding: read the rounds again.
     if (["finding_dismissed", "finding_resolved", "review_hold"].includes(e.event_type)) void api.reviews(taskId).then(setRounds, () => undefined);
     if (e.event_type === "task_status_changed") setTask((t) => (t ? { ...t, status: e.payload.to, status_reason: e.payload.reason ?? null } : t));
@@ -343,6 +344,7 @@ export function TaskPage() {
       <ReviewBanner task={{ ...task, status }} events={events} onChanged={setTask} />
       <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} onChanged={setTask} />
       <BudgetHold task={{ ...task, status }} onAnswered={setTask} />
+      <WorkflowApproval task={{ ...task, status }} onChanged={setTask} />
       <WaitingToStart task={{ ...task, status }} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />
       <ShepherdPanel task={task} status={status} onChanged={() => void api.task(taskId).then(setTask, () => undefined)}>
         {TITLES[status] && <TaskFailure task={task} status={status} events={events} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />}

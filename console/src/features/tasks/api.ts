@@ -25,6 +25,9 @@ export interface ReviewRound {
   next: { kind: "fix" | "merged" | "reviewed_again" | "waiting" | "ended" | "under_way"; run_id?: string | null; attempt?: number; reason?: string | null };
 }
 
+// A change to a repo's workflow files that waits for approval. digest names it exactly; diff is all of it.
+export interface WorkflowChange { digest: string; files: string[]; diff: string }
+
 // A task's pull request: the files it changes with their patches, from GET /v1/pulls/{task_id}/diff.
 export interface PullDiff {
   repo: string;
@@ -178,6 +181,10 @@ export const tasksApi = {
   // Asks for the task's pull request to be merged through the merge queue.
   mergeTask: (id: string) => call<Task>(`/v1/tasks/${id}/merge`, { method: "POST" }),
   // An operator's answer to a task held for budget: raise (with a new limit, or none to look again) or end.
+  // The change to the repo's workflow files a task's push waits with, and the approval of exactly that change.
+  workflowChange: (id: string) => call<WorkflowChange>(`/v1/tasks/${id}/workflow-change`),
+  approveWorkflowChange: (id: string, digest: string) =>
+    call<Task>(`/v1/tasks/${id}/workflow-change/approve`, { method: "POST", body: JSON.stringify({ digest }) }),
   decideBudget: (id: string, action: "raise" | "end", max_usd?: number) =>
     call<Task>(`/v1/tasks/${id}/budget`, { method: "POST", body: JSON.stringify({ action, ...(max_usd ? { max_usd } : {}) }) }),
   cancelTask: (id: string) =>

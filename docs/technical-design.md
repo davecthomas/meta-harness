@@ -170,7 +170,8 @@ nothing. They are kept as rules so the same stop does not come back.
 - **A canceled goal asks for nothing.** Its running tasks stop, and none of
   its tasks is listed as needing the operator.
 - **Work the meta-harness cannot do is said before it is tried.** An issue
-  that changes a workflow file is held as a person's when it is taken in.
+  that changes a workflow file is held when it is taken in, unless its goal's
+  access may push one.
 - **Work that is already there closes its task.** A run that changes nothing
   used to fail, and the task went round its retries for work the base branch
   already had. Now another model reads the base branch and says whether the
@@ -1088,12 +1089,41 @@ identity, whose answer the deploy job checks is a version before using it, and
 on the VM as `mh`, not root. A workflow runs with the repo's secrets, and a deploy
 applies its Terraform as the project's owner and its scripts as root on the
 VM. The task ends `ready`, naming the paths, and an operator's Merge takes it
-through. A workflow file is further off still: the code host refuses a push
-of one from the meta-harness's App, which is never given that permission. So
-an issue whose `Paths:` name a file under `.github/workflows/` is held when
-the sweep takes it in, as a person's change, and no answer lifts that hold.
-A run that changes one anyway ends its task at the push with the same words,
-as a failure the supervisor never retries.
+through.
+
+A change to a file under `.github/workflows/` also waits before it is pushed.
+GitHub runs a changed workflow as soon as its branch is pushed, with the
+repo's secrets, before any review. So a person approves the change first, at
+every level. The push itself checks this (`code_host.publish`), so nothing
+else in the meta-harness can let one through.
+
+- **What is approved.** Git compares the commit about to be pushed with where
+  it left the base. The digest covers the changed files' paths, modes and
+  contents, before and after. A later run that changes them again has another
+  digest, and asks again. Git is asked for the directory, so a name it prints
+  in quotes is still found. The change is always shown as text: a
+  `.gitattributes` in the run's workspace could otherwise hide it as binary.
+  Characters that hide or reorder text are written out. A change over 100,000
+  characters is refused, since nobody would read it all.
+- **Who approves.** A person signed in to the console who can see the task. An
+  API key or a service's own work cannot. Their approval names the digest they
+  were shown, and is refused when the change is another one by then
+  (`tasks.workflow_change`, `workflow_change_approved`).
+- **The wait.** The push answers that it needs approval, and the task holds,
+  marked `waiting_on: workflow_change`. The approval only tells the workflow
+  to push again. After a day the task fails, with nothing pushed. A workflow
+  from before the `workflow-approval` patch is refused the push. So is a run
+  outside the Task API, which has nobody to ask.
+- **The access.** Connecting GitHub asks for `workflow` with `repo`, and a
+  connection made before that must be made again. A goal with no operator
+  needs Workflows: read and write on the GitHub App. A push that changes no
+  workflow file asks the App for no more than before. Without the access, an
+  issue whose `Paths:` name a workflow file is held when the sweep takes it
+  in, with how to give it (`code_host.why_no_workflows`). Access that cannot
+  be read counts as none. A run that changes a workflow file without it fails
+  before anyone is asked, and the supervisor does not retry it.
+
+A pull request that changes one is still merged only when an operator asks.
 
 A goal builds a task for every issue it takes in, so it must tell two issues
 that are the same work (`planner/copies.py`). Each issue's link keeps a hash
@@ -3173,6 +3203,7 @@ credential.
 | GET, POST | `/v1/goals/{id}/unstick` | Planner | Get the goal's stuck tasks moving in one action (`planner/unstick_api.py`). Each task that waits on a person takes the first move the supervisor ranked for it, through the Task API under the operator's name: merge, resolve the conflict and merge, retry, retry with a stronger model, or start over. A task held for its own spend limit is raised to what its next run needs, or ended when that is more than one task may spend. GET answers what it would do with nothing done, `{moves, left}`; POST does it and answers `{done, failed, left}`. A task is left, with why, when its first move is one only a person makes, or it waits on its goal's budget. Ending a task and merging one with its findings unfixed are never taken here. The goal's page offers it as one button, "Get N tasks moving", whose dialog names each task and its step first | built |
 | POST | `/v1/goals/{id}/sweep` | Planner | Sweep an active goal's label now, rather than at the next interval; a goal stopped by its budget may be swept too | built |
 | POST | `/v1/goals/{id}/complete`, `/reopen` | Planner | Set an `active`, `paused` or `stalled` goal `met` by hand, or move a `met` or `canceled` goal back to `active`, which sweeps its label at once | built |
+| GET, POST | `/v1/tasks/{id}/workflow-change`, `/approve` | Task service | The change to the repo's workflow files a task's push waits with (`waiting_on: workflow_change`): its `digest`, `files` and whole `diff`. 404 when none waits. Approving takes the `digest` that was shown. 403 unless a person signed in to the console asks. 409 when the task does not wait, or waits with another change. Records `workflow_change_approved` | built |
 | GET | `/v1/goals/{id}/issues` | Planner | Each of the goal's issues with its `title` (as its last sweep read it; null before one has). Its sizing: `size`, `size_reasons`, `missing`, `split`, its `paths` and `checks_named`, null and empty for an issue not sized. Why it is held (`held_reason`) and what it was split into (`split_into`). Its task's status, what the task waits on (`task_waiting_on`), pull request URL, pull request state (`open`, `merged` or `closed`) and checks. The checks are the newest recorded head commit's `passed`, or `failed` with the failed check names. They are `pending` while an open pull request has none recorded. `summary_source` says whose words its description's opening summary is: `run`, or `recorded` or `files` for a fallback the meta-harness wrote. It is null when none was recorded. `fix_summaries_written` is how many fix rounds' summaries the meta-harness wrote. The goal's board shows the two apart: a badge for the opening summary's source, and one for those fix rounds. The task's facts come from the Task API and the `pull_request_*` events on it. With them comes the goal's status (`goal_status`). For a goal no sweep covers, `states_checked_at` says when its open issues' states were last read from the tracker, at most a minute old. For such a goal `states_complete` says whether every one could be read. `GET /v1/goals/{id}` reads them the same way | built |
 | GET, PUT | `/v1/goals/{id}/plan` | Planner | GET: the goal's newest plan version. With it, `planning_asked_at`: when planning was last asked for (`goal.plan_asked_at`), kept after the planner is done. The plan page tells the wait from it: how long the planner has been planning, then how long the plan took and how long it has waited for approval. It has `version`, `drafts`, its decisions on the goal's issues in `items`, those `issues`, its `summary` and `gaps`, the answers offered for a gap (`gap_choices`), `invalid` reasons, and `source` planned or edited. `created` is the issue each draft became, and `tracked` where an approval put them. PUT takes `drafts` and, when given, `items`, the planning task still drafting if one is (`planning_task_id`), and the label its issues carry. PUT: an operator's edited `drafts`, saved as the next version, valid or not. Only for a goal in `planning` with no planning task in flight | built |
 | POST | `/v1/goals/{id}/approve`, `/replan` | Planner | Approve: apply the newest plan, settling each decision on the goal's issues. It creates its new tasks' issues, in dependency order, with the goal's label, holds them for the goal, and makes it `active`. `track` (default true) says whether the new tasks become issues in the goal's tracker or are kept in the meta-harness. Each draft's body goes through the writing pass before it becomes an issue. An invalid plan is refused (409) with its reasons. A refusal by GitHub (502, with GitHub's reason) leaves the goal in `planning`. Approving again goes on from the next draft, making none twice. One approval runs at a time: it holds a claim on the goal (`approving_at`), and a second approval while it stands is refused (409), since an approval outlasts a browser's wait and each further press used to create every issue again. A planner that starts lets go of every claim it finds (`plans.end_orphaned_approvals`): only one planner runs, so a claim found at start was held by a planner that stopped, and the plan's read then says why it stopped and that approving again finishes it. A YOLO step refused because an approval is running is not used up: the next pass takes it again. The plan's read says `approving` while one runs, with `plan.created` growing as each task exists, and `approve_error` with why the last one stopped. The console follows that count instead of waiting on the answer, and offers no approval while the planning task is still drafting. A running approval renews its claim every minute, so one that runs long is never joined; a claim 15 minutes old with no renewal is taken for dead. Replan, with an optional `note`: start a new planning task, given the note and the plan it replaces. Approving a phase is planned | built |
@@ -4560,7 +4591,7 @@ not apply itself.
 connect their own GitHub account to the console, once, from Settings. The
 console asks the planner to start a sign-in (`POST /v1/github/connect`) and
 sends the browser to GitHub's own sign-in and consent page, for the
-deployment's OAuth app with the `repo` scope. GitHub sends the browser back to
+deployment's OAuth app with the `repo` and `workflow` scopes. GitHub sends the browser back to
 `/github/connected` with a code and the one-time state the planner made for
 that operator. The console posts both with its own session
 (`POST /v1/github/connection`), so the connection belongs to whoever is

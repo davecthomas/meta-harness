@@ -91,6 +91,20 @@ test("a sign-in GitHub refused, or the service refused, says why and offers to c
   expect((await screen.findByRole("alert")).textContent).toContain("was not started from your console session");
 });
 
+test("a connection made before Muxxy asked to change workflow files offers to reconnect, and a newer one does not", async () => {
+  let workflows = false;
+  vi.stubGlobal("fetch", (url: string) => (String(url).includes("/v1/repos/reachable") ? json(REACH) : json({ ...CONNECTION, state: "connected", connected: true, login: "octo-dave", workflows })));
+  show(<GitHubSection />);
+  expect(await screen.findByRole("button", { name: "Reconnect GitHub" })).toBeTruthy();
+  expect(screen.getByTestId("github-section").textContent).toContain("You approve each change before it is pushed");
+  cleanup();
+
+  workflows = true;
+  show(<GitHubSection />);
+  await screen.findByText("octo-dave");
+  expect(screen.queryByRole("button", { name: "Reconnect GitHub" })).toBeNull();
+});
+
 test("picking accounts saves them, and the count follows", async () => {
   const sent: string[] = [];
   let owners: string[] = [];

@@ -207,6 +207,8 @@ BASE_HEALTH_POLL_MINUTES = 1
 # How long a task held for budget waits for an operator before it ends as it would have. It holds its repo-area
 # lock and its place in the parallel limit while it waits.
 BUDGET_HOLD = timedelta(hours=24)
+# How long a push waits for a person to approve its change to a workflow file. The task keeps its place meanwhile.
+APPROVAL_HOLD = timedelta(hours=24)
 # How often a task held for its goal's budget looks again, so raising the goal's budget lets its tasks go on.
 BUDGET_RECHECK = timedelta(minutes=5)
 # The least a run is started with. A run given less ends on its spend limit before it can do anything.
@@ -237,6 +239,9 @@ class RunTask:
         self._chosen: int | None = None
         # An operator's answer to a budget hold: "raise", "raise:<new spend limit>" or "end".
         self._budget_answer: str | None = None
+        # Whether an operator approved a change to a workflow file since the push was last tried. Only a word to
+        # try again: the push itself reads whether that exact change was approved.
+        self._workflow_approved = False
         # Set once a budget hold ended with no more budget: the task then ends, and never holds again.
         self._budget_ended = False
         self._task_type = ""
@@ -259,6 +264,9 @@ class RunTask:
             return
         if message.when == "budget":
             self._budget_answer = message.text
+            return
+        if message.when == "workflow":
+            self._workflow_approved = True
             return
         if message.when == "review":
             # An operator review: "claim:<who>", "release", "verdict:<json>". Any other word is for a held review.
@@ -842,8 +850,7 @@ class RunTask:
     ) -> PublishResult:
         info = workflow.info()
         workflow.logger.info("%s: publishing run %s to %s", info.workflow_id, harness.run_id, prepared.repo)
-        published = await workflow.execute_activity(
-            publish,
+        published = await self._push(
             PublishRequest(
                 run_id=harness.run_id,
                 repo=prepared.repo,
@@ -857,13 +864,40 @@ class RunTask:
                 fix_round=fix_round,
                 provenance=self._provenance.get(harness.run_id),
                 goal_id=self._goal_id,
-            ),
-            start_to_close_timeout=PUBLISH_TIMEOUT,
-            retry_policy=PUBLISH_RETRY,
+            )
         )
         if published.pr_url:
             workflow.logger.info("%s: pull request %s", info.workflow_id, published.pr_url)
         return published
+
+    async def _push(self, request: PublishRequest) -> PublishResult:
+        """Publishes a run. When it changed a workflow file, the task waits for a person to approve that change,
+        at every level, and then publishes again: the push itself checks the approval (code_host.publish), so a
+        word that came early, or for another change, only asks again. Nobody's approval within a day ends the
+        task. Behind a patch: a workflow from before it is refused such a push, as it always was."""
+        request.can_wait = bool(self._task_id) and workflow.patched("workflow-approval")
+        started, held = workflow.now(), False
+        while True:
+            self._workflow_approved = False
+            published = await workflow.execute_activity(
+                publish, request, start_to_close_timeout=PUBLISH_TIMEOUT, retry_policy=PUBLISH_RETRY
+            )
+            if not published.approval:
+                if held:
+                    await self._hold(False, "its workflow change was approved and pushed", "workflow_change")
+                return published
+            names = ", ".join(published.files)
+            waiting = f"it changed {names}, and nothing is pushed until you approve that change"
+            await self._hold(True, waiting, "workflow_change")
+            held = True
+            workflow.logger.info("%s: waits for %s to be approved", self._where(), names)
+            left = APPROVAL_HOLD - (workflow.now() - started)
+            try:
+                await workflow.wait_condition(lambda: self._workflow_approved, timeout=max(left, timedelta(0)))
+            except asyncio.TimeoutError:
+                ended = f"nobody approved its change to {names} within a day, so nothing was pushed"
+                await self._hold(False, ended, "workflow_change")
+                raise ApplicationError(ended, type="NotApproved", non_retryable=True) from None
 
     async def _resume(
         self, request: RunTaskInput, prepared: PreparedRun, limit: Decimal
@@ -1255,8 +1289,7 @@ class RunTask:
                     "merge_checks_failed",
                     f"{reason}; {names} failed on the merge commit, and its fix did not finish: {detail}",
                 )
-            published = await workflow.execute_activity(
-                publish,
+            published = await self._push(
                 PublishRequest(
                     run_id=harness.run_id,
                     repo=loop.prepared.repo,
@@ -1274,9 +1307,7 @@ class RunTask:
                     task_id=self._task_id,
                     provenance=self._provenance.get(harness.run_id),
                     goal_id=self._goal_id,
-                ),
-                start_to_close_timeout=PUBLISH_TIMEOUT,
-                retry_policy=PUBLISH_RETRY,
+                )
             )
             if not published.pr_url:
                 if told:

@@ -196,6 +196,9 @@ class PublishRequest:
     provenance: dict[str, Any] | None = None
     # The task's goal, whose provenance setting outranks the configuration's for the files the run created.
     goal_id: str = ""
+    # Whether the caller can wait for a person to approve a change to a workflow file. One that cannot, such as a
+    # workflow from before they were asked, is refused: it would read the missing pull request as no change.
+    can_wait: bool = False
 
 
 @dataclass
@@ -210,6 +213,8 @@ class PublishResult:
     created: bool
     # What the pull request's description says it came from (provenance.payload). None when there is none.
     provenance: dict[str, Any] | None = None
+    # Nothing was pushed: a person must first approve the change to these workflow files (files). Its digest.
+    approval: str = ""
 
 
 @dataclass
