@@ -375,7 +375,7 @@ def create_app(
                 log.error("goal %s: its follow-ups could not be filed: %s: %s", goal["id"], type(err).__name__, err)
             # A base branch one of the goal's tasks found failing gets its one fix task, or is asked about.
             try:
-                await base_fix.look(goal, tracker, events, result.errors)
+                await base_fix.look(goal, tracker, events, result.errors, tasks)
             except Exception as err:  # noqa: BLE001 - logged; the next sweep looks again
                 log.error(
                     "goal %s: its failing base could not be looked at: %s: %s", goal["id"], type(err).__name__, err

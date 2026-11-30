@@ -426,3 +426,27 @@ def test_a_task_the_kill_switch_stopped_is_the_operators_to_retry():
         assert stopped.moves[0] == "retry"
     for pull, goal in (("merged", "active"), ("closed", "active"), ("none", "canceled"), ("none", "met")):
         assert decide(Facts("canceled", pull=pull, goal=goal, stopped_by_switch=True)).owner == "planner"
+
+
+def test_nothing_merges_onto_a_base_that_is_not_healthy_and_nobody_is_asked():
+    for base in ("running", "rerunning", "failed", "unknown"):
+        for facts in (
+            _ready("clean", base=base),
+            # The Task Manager asked for this commit's merge before: the base refused it, not the code host.
+            _ready("clean", base=base, head="c1"),
+        ):
+            waits = decide(facts)
+            assert (waits.owner, waits.situation, waits.action) == ("supervisor", "base_waiting", "wait")
+            assert "default branch" in waits.reason
+    assert decide(_ready("clean", base="healthy")).action == "merge"
+
+
+@pytest.mark.parametrize("autonomy", ["ask", "standard"])
+def test_a_merge_that_was_asked_for_is_seen_through_once_the_base_passes(autonomy):
+    """Its goal does not merge by itself, and nobody is asked a second time."""
+    asked = dataclasses.replace(_ready("clean"), auto_merge=False, merge_asked=True, autonomy=autonomy)
+    assert decide(dataclasses.replace(asked, base="failed")).action == "wait"
+    merges = decide(asked)
+    assert (merges.owner, merges.action) == ("supervisor", "merge")
+    never_asked = decide(dataclasses.replace(asked, merge_asked=False))
+    assert (never_asked.owner, never_asked.action) == ("operator", "")

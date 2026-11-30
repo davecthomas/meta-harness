@@ -94,6 +94,7 @@ with workflow.unsafe.imports_passed_through():
         route,
         run_harness,
         base_health,
+        repair_base,
         post_comment,
         wait_checks,
         wait_merge_checks,
@@ -119,6 +120,7 @@ with workflow.unsafe.imports_passed_through():
         ALREADY_DONE_REASON,
         Attempt,
         BaseHealthRequest,
+        BaseRepairRequest,
         BaseRequest,
         CommentRequest,
         DeliverRequest,
@@ -129,6 +131,7 @@ with workflow.unsafe.imports_passed_through():
         ref_for,
         MergeRequest,
         NO_REVIEWER,
+        WAITS_FOR_BASE,
         MergeResult,
         PostReviewRequest,
         AttemptRecord,
@@ -1438,6 +1441,8 @@ class RunTask:
         A fix for a check that failed after the task's own merge does not wait: it is what repairs the base.
         Behind a patch: a workflow from before it merges without looking.
         """
+        if workflow.patched("base-repair"):
+            return await self._wait_for_repair(loop, clean)
         if loop.merge_wait_minutes <= 0 or loop.merge_fix or not workflow.patched("merge-base-health"):
             return ""
         base = loop.published.base
@@ -1460,6 +1465,45 @@ class RunTask:
                 )
             if not told and self._task_id:
                 told = True
+                await self._task_status("running", f"{clean}; waiting to merge: {what} {how}", loop.published.pr_url)
+                workflow.logger.info("%s: waiting to merge: %s %s", workflow.info().workflow_id, what, how)
+            await workflow.sleep(timedelta(minutes=BASE_HEALTH_POLL_MINUTES))
+            waited += BASE_HEALTH_POLL_MINUTES
+
+    async def _wait_for_repair(self, loop: "_Loop", clean: str) -> str:
+        """Reads the base before every merge, a resumed one too, while Muxxy repairs a failing one
+        (base_repair.py). Returns "" once its checks have passed, or why the merge waits without this task.
+
+        The task waits here only while checks run, and only for the policy's minutes: it holds a place among
+        the tasks that run at once, and the task that fixes the base needs one. After that it ends ready, and
+        the Task Manager asks for its merge once the base passes."""
+        if loop.merge_fix:
+            return ""
+        base = loop.published.base
+        waited, told = 0, ""
+        while True:
+            found = await workflow.execute_activity(
+                repair_base,
+                BaseRepairRequest(
+                    repo=loop.prepared.repo,
+                    base=base,
+                    task_id=self._task_id,
+                    goal_id=self._goal_id,
+                    issue=self._origin.issue if self._origin else "",
+                ),
+                start_to_close_timeout=CODE_HOST_TIMEOUT,
+                retry_policy=CODE_HOST_RETRY,
+            )
+            if found.state == "healthy":
+                return ""
+            what = f"{base}'s checks at {found.sha[:12]} ({', '.join(found.checks)})"
+            if found.state == "failed":
+                return f"{WAITS_FOR_BASE}: {what} failed, and rerunning them did not repair it"
+            how = "failed and are being rerun" if found.state == "rerunning" else "are still running"
+            if waited >= found.wait_minutes:
+                return f"{WAITS_FOR_BASE}: {what} {how} after {found.wait_minutes} minutes"
+            if how != told and self._task_id:
+                told = how
                 await self._task_status("running", f"{clean}; waiting to merge: {what} {how}", loop.published.pr_url)
                 workflow.logger.info("%s: waiting to merge: %s %s", workflow.info().workflow_id, what, how)
             await workflow.sleep(timedelta(minutes=BASE_HEALTH_POLL_MINUTES))

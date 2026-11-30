@@ -106,8 +106,9 @@ export type NeedAction =
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "fix_base" | "choose_issues";
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
 // changes: a fix's changes as a count for each kind. fixes: why the fix was drafted, each gap with what settles it.
+// rerun, link: for fix_base, whether its failed checks can be run again, and the page of the first one.
 // search: for fix_problem, the words the Logs page looks for to show the problem.
-export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string };
+export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -199,20 +200,38 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <ChooseIssues goalId={goalId} onDone={onDone} />;
     case "raise_budget":
       return <Button size="xs" variant="default" onClick={send(OPEN_SETTINGS)}>Raise the budget</Button>;
-    // A base branch that fails its checks: one press starts the task that fixes it.
+    // A base branch that fails its checks: run them again when they are the code host's, or start the task
+    // that fixes it.
     case "fix_base":
       return (
-        <Button
-          size="xs"
-          color="teal"
-          leftSection={<IconCheck size={14} />}
-          onClick={async () => {
-            await api.fixBase(goalId);
-            onDone();
-          }}
-        >
-          Fix it
-        </Button>
+        <Group gap="xs">
+          {need.rerun && (
+            <Button
+              size="xs"
+              color="teal"
+              leftSection={<IconRefresh size={14} />}
+              onClick={async () => {
+                await api.rerunBase(goalId);
+                onDone();
+              }}
+            >
+              Rerun checks
+            </Button>
+          )}
+          <Button
+            size="xs"
+            color="teal"
+            variant={need.rerun ? "default" : "filled"}
+            leftSection={<IconCheck size={14} />}
+            onClick={async () => {
+              await api.fixBase(goalId);
+              onDone();
+            }}
+          >
+            Fix it
+          </Button>
+          {need.link && <Button size="xs" variant="default" component="a" href={need.link} target="_blank" rel="noreferrer">Open the check</Button>}
+        </Group>
       );
     // A service's setting that fell back to its default: the logs name it, the value and how to fix it.
     case "fix_setting":

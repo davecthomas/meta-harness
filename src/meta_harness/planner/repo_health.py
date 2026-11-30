@@ -20,6 +20,7 @@ from fastapi import Depends, FastAPI
 
 from meta_harness import db
 from meta_harness.planner import base_fix, repos, store
+from meta_harness.run_service import base_repair
 
 log = logging.getLogger("meta_harness.planner")
 # The goals whose repos are listed: every one that is not over.
@@ -65,6 +66,22 @@ def bases(events: Any) -> dict[str, dict]:
         if not base["failing"]:
             base["goal_id"] = ""
     return found
+
+
+def _with_host(base: dict | None, kept: dict | None) -> dict | None:
+    """The base with the code host's own checks that fail there after a rerun, which hold every merge."""
+    if kept is None or kept["state"] != base_repair.FAILED:
+        return base
+    names = [str(check["name"]) for check in kept["checks"]]
+    had = base or {"checks": [], "failing": [], "goal_id": ""}
+    return {
+        **had,
+        "state": "failing",
+        "commit": kept["commit_sha"],
+        "checks": [*had["checks"], *({"command": name, "passed": False, "on": "code_host"} for name in names)],
+        "failing": [*had["failing"], *names],
+        "goal_id": kept["goal_id"] or had["goal_id"],
+    }
 
 
 def reruns(events: Any, repo_of: Callable[[str], str], now: datetime | None = None) -> dict[str, dict[str, int]]:
@@ -122,6 +139,9 @@ def _fix(repo: str) -> dict | None:
         return None
     if not row["ref"]:
         return {"asked": True, "goal_id": row["goal_id"], "ref": "", "task_id": "", "open": True}
+    if row["why"]:
+        # Its fix task did not repair it: its goal's operator is asked what to do next.
+        return {"asked": True, "goal_id": row["goal_id"], "ref": row["ref"], "task_id": "", "open": True}
     with db.connect(autocommit=True) as conn:
         link = conn.execute("SELECT task_id, state FROM planner.issue_link WHERE ref = %s", (row["ref"],)).fetchone()
     return {
@@ -184,7 +204,7 @@ def gather(
     for key in sorted({*work, *registered}):
         entry = registered.get(key)
         name = entry.name if entry else work[key]["name"]
-        base = based.get(key)
+        base = _with_host(based.get(key), base_repair.current(key))
         times = usual.get(key) or {}
         found.append(
             {

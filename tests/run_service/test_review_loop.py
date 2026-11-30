@@ -19,6 +19,9 @@ from meta_harness.run_service.base_checks import BaseChecksRequest, BaseChecksRe
 from meta_harness.run_service.shared import (
     BaseHealth,
     BaseHealthRequest,
+    BaseRepair,
+    BaseRepairRequest,
+    WAITS_FOR_BASE,
     BaseRequest,
     Candidate,
     ChecksRequest,
@@ -108,7 +111,7 @@ class Script:
     # How many times the worker stops under the first run before it is left to finish.
     worker_restarts: int = 0
     base: list[str] = field(default_factory=list)
-    base_asked: list[BaseHealthRequest] = field(default_factory=list)
+    base_asked: list[BaseRepairRequest] = field(default_factory=list)
     # The follow-ups each review after the first is found to have, in order (finding indexes). None left: none.
     follow_ups: list[list[int]] = field(default_factory=list)
     follow_ups_asked: list[FollowUpsRequest] = field(default_factory=list)
@@ -249,6 +252,15 @@ class Script:
             state = self.base.pop(0) if self.base else "healthy"
             return BaseHealth(state=state, sha="b0b0b0b0b0b0", checks=[] if state == "healthy" else ["deploy"])
 
+        @activity.defn(name="repair_base")
+        async def repair_base(request: BaseRepairRequest) -> BaseRepair:
+            # A policy of 0 minutes is read by the activity itself, which then does not look.
+            if self.merge_wait_minutes <= 0:
+                return BaseRepair("healthy")
+            self.base_asked.append(request)
+            state = self.base.pop(0) if self.base else "healthy"
+            return BaseRepair(state, "b0b0b0b0b0b0", [] if state == "healthy" else ["deploy"], self.merge_wait_minutes)
+
         @activity.defn(name="loop_prompt")
         async def loop_prompt(request: LoopPromptRequest) -> str:
             self.prompts.append(request)
@@ -318,6 +330,7 @@ class Script:
             wait_checks,
             wait_merge_checks,
             base_health,
+            repair_base,
             post_comment,
             review_policy,
             loop_prompt,
@@ -652,14 +665,34 @@ async def test_a_merge_waits_until_the_bases_own_checks_have_passed(env):
     assert len(script.merge_requests) == 1, "it merged once, after the base was healthy"
 
 
-async def test_a_base_that_stays_broken_leaves_the_pull_request_open_for_an_operator(env):
-    script = Script(verdicts=[CLEAN], auto_merge=True, merge_wait_minutes=2, base=["failed"] * 5)
+async def test_a_merge_waits_through_a_rerun_of_the_bases_checks_and_nobody_is_asked(env):
+    script = Script(
+        verdicts=[CLEAN], auto_merge=True, merge_wait_minutes=30, base=["rerunning", "rerunning", "healthy"]
+    )
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "merged" and len(script.base_asked) == 3 and len(script.merge_requests) == 1
+
+
+async def test_a_base_that_reruns_did_not_repair_ends_the_wait_at_once(env):
+    """The task holds a place among those that run at once, and the task that fixes the base needs one."""
+    script = Script(verdicts=[CLEAN], auto_merge=True, merge_wait_minutes=30, base=["rerunning", "failed"])
 
     result = await _run(env, script, goal_id="g-1")
 
     assert result.outcome == "clean" and not script.merge_requests, "nothing merges onto a broken base"
-    assert "main's checks at b0b0b0b0b0b0 (deploy) have failed after 2 minutes" in result.outcome_reason
-    assert "merge it once they pass" in result.outcome_reason
+    assert len(script.base_asked) == 2, "it does not wait out the 30 minutes"
+    assert f"{WAITS_FOR_BASE}: main's checks at b0b0b0b0b0b0 (deploy) failed" in result.outcome_reason
+
+
+async def test_a_wait_for_checks_that_do_not_end_gives_the_tasks_place_up(env):
+    script = Script(verdicts=[CLEAN], auto_merge=True, merge_wait_minutes=2, base=["rerunning"] * 5)
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "clean" and not script.merge_requests
+    assert WAITS_FOR_BASE in result.outcome_reason and "are being rerun after 2 minutes" in result.outcome_reason
 
 
 async def test_a_fix_for_the_bases_own_failed_check_merges_without_waiting_for_the_base(env):

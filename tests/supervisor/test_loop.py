@@ -8,7 +8,9 @@ import dataclasses
 
 import pytest
 
-from meta_harness.run_service.shared import NO_REVIEWER
+from meta_harness.run_service import activities
+from meta_harness.run_service.base_repair import Base
+from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
 from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
 from meta_harness.run_service.code_host import CheckRun, PullRequest
@@ -118,6 +120,15 @@ class Host:
         # For an open pull request: what the code host says of a merge, and its head's checks.
         self.raw: dict[int, dict] = {}
         self.checks: dict[int, list] = {}
+        # How the repo's base stands, and the tasks it was looked at for. An exception: it cannot be asked about.
+        self.base: str | Exception = "healthy"
+        self.looked: list[str] = []
+
+    async def look_at_base(self, repo, base, task_id, goal_id):
+        self.looked.append(task_id)
+        if isinstance(self.base, Exception):
+            raise self.base
+        return Base(self.base, "b0")
 
     async def pull_request(self, repo, number):
         return {"head": {"sha": f"head-{number}"}, **self.raw[number]}
@@ -132,8 +143,9 @@ class Host:
 
 
 @pytest.fixture
-def world():
+def world(monkeypatch):
     tasks, events, workflows, host = Tasks(), Events(), Workflows(), Host()
+    monkeypatch.setattr(activities, "look_at_base", host.look_at_base)
     return Supervisor(tasks, events, workflows, host), tasks, events, workflows, host
 
 
@@ -378,6 +390,40 @@ async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit
     refused = _standing(task["id"])
     assert (refused["owner"], refused["situation"]) == ("operator", "merge_refused")
     assert "refused the merge when the Task Manager asked" in refused["reason"]
+
+
+async def test_parked_merges_wait_for_one_look_at_a_failing_base_and_happen_once_it_passes(world):
+    supervisor, tasks, _, _, host = world
+    goal_id, url = _auto_merge_goal(), f"https://github.com/{REPO}/pull"
+    why = f"review round 1 came back clean; {WAITS_FOR_BASE}: main's checks at b0 (ci) failed"
+    auto = tasks.add("ready", pr_url=f"{url}/61", goal_id=goal_id, status_reason=why, resume="merge")
+    # Asked for by a person, in a goal that does not merge by itself.
+    by_hand = _goal("active")
+    asked = tasks.add("ready", pr_url=f"{url}/62", goal_id=by_hand, status_reason=why, resume="merge")
+    never = tasks.add("ready", pr_url=f"{url}/63", goal_id=by_hand, status_reason="review round 1 came back clean")
+    host.pulls = {61: "open", 62: "open", 63: "open"}
+    host.raw = {n: {"mergeable": True, "mergeable_state": "clean"} for n in host.pulls}
+    host.checks = {n: [CheckRun("ci", "completed", "success", "")] for n in host.pulls}
+
+    host.base = "failed"
+    await supervisor.pass_once()
+    assert tasks.driven == [] and len(host.looked) == 1, "one look at the base serves every task that waits"
+    assert {_standing(t["id"])["situation"] for t in (auto, asked)} == {"base_waiting"}
+    assert _standing(never["id"])["owner"] == "operator"
+
+    supervisor._bases.clear()
+    host.base = RuntimeError("GitHub is down")
+    await supervisor.pass_once(datetime.now(UTC) + timedelta(hours=30))
+    assert tasks.driven == [], "a base that cannot be read is not taken to pass, however long it lasts"
+    assert _standing(auto["id"])["owner"] == "supervisor"
+
+    supervisor._bases.clear()
+    host.base = "healthy"
+    await supervisor.pass_once()
+    assert {(task_id, action) for task_id, action, _, _ in tasks.driven} == {
+        (auto["id"], "merge"),
+        (asked["id"], "merge"),
+    }
 
 
 async def test_a_mergeable_pull_request_no_model_reviewed_is_never_merged_by_the_task_manager(world):

@@ -465,6 +465,34 @@ class BaseHealth:
     checks: list[str] = field(default_factory=list)
 
 
+# How the reason starts of a merge that waits for the base branch's own checks. The task then holds no place, and
+# the Task Manager sees the merge through once they pass, whoever asked for it.
+WAITS_FOR_BASE = "its merge waits for the default branch"
+
+
+@dataclass
+class BaseRepairRequest:
+    """The base branch a task is about to merge into. issue: the task's own issue, since the task that repairs
+    the base merges while the base still fails."""
+
+    repo: str
+    base: str
+    task_id: str = ""
+    goal_id: str = ""
+    issue: str = ""
+
+
+@dataclass
+class BaseRepair:
+    """How the base stands for a merge: healthy, running, rerunning or failed (base_repair.py), with the commit
+    and its checks. wait_minutes: how long a merge waits for them before its task gives up its place."""
+
+    state: str
+    sha: str = ""
+    checks: list[str] = field(default_factory=list)
+    wait_minutes: int = 0
+
+
 @dataclass
 class PostReviewRequest:
     task_id: str

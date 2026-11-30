@@ -336,7 +336,8 @@ def for_goal(
         found.insert(0, {**choose, "task_id": "", "pr_url": ""})
     # A base branch that fails its checks, which this goal's operator is asked to have fixed (base_fix.py).
     found += [
-        {"what": base_said(base), "ref": "", "action": "fix_base", "task_id": "", "pr_url": ""} for base in bases or []
+        {"what": base_said(base), "ref": "", "action": "fix_base", "task_id": "", "pr_url": "", **_host_facts(base)}
+        for base in bases or []
     ]
     by_ref = {link["ref"]: link for link in links}
     return [
@@ -365,10 +366,24 @@ def statuses_said(links: list[dict], goal: dict, plan: dict | None) -> str:
     return f"{found} {ask}."
 
 
+def _host_facts(base: dict) -> dict:
+    """For a base that fails the code host's checks: that they can be rerun, and the first one's page."""
+    host = [check for check in base.get("checks") or [] if check.get("host")]
+    urls = [check["url"] for check in host if check.get("url")]
+    return {"rerun": bool(urls), "link": urls[0] if urls else ""} if host else {}
+
+
 def base_said(base: dict) -> str:
     """One sentence on a failing base the operator is asked about (planner.base_fix's row)."""
     count = len(base.get("checks") or [])
     name = str(base.get("repo") or "The repo").rsplit("/", 1)[-1]
+    host = [str(check["command"]) for check in base.get("checks") or [] if check.get("host")]
+    if host:
+        why = f" Muxxy could not repair it: {base['why']}." if base.get("why") else ""
+        return (
+            f"{name}'s default branch fails {_count(len(host), 'GitHub check')} ({', '.join(host)}), and rerunning "
+            f"did not help.{why} Nothing merges there until they pass. Rerun them, or start a task to fix them."
+        )
     return (
         f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "
         "task changes it. Muxxy tells each task which checks fail, and you can start one task to fix them."

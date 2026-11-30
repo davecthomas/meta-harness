@@ -201,7 +201,11 @@ def _run_id(workflow_id: str) -> str:
 @activity.defn
 async def known_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
     """What is kept for the repo's standing checks at its base's newest commit. Nothing to check, and nothing
-    missing, for a repo with no standing checks."""
+    missing, for a repo with no standing checks.
+
+    It also looks at the code host's own checks on the base, so a failing one is being repaired from a task's
+    first run on, long before its merge (base_repair.py)."""
+    await _repair(request)
     commands, held_as = await _checks_for(request)
     if not commands:
         return BaseChecksResult()
@@ -217,6 +221,20 @@ async def known_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
         await asyncio.to_thread(_keep_as_passed, request, commit, commands, held_as)
         known = await asyncio.to_thread(kept, held_as, commit, commands)
     return known
+
+
+async def _repair(request: BaseChecksRequest) -> None:
+    """Takes the next step for a base whose own checks fail. A base that cannot be asked about holds no task:
+    its merge looks again."""
+    from meta_harness.run_service import activities
+
+    if code_host.is_local(request.repo):
+        return
+    try:
+        if await asyncio.to_thread(activities.merge_wait_minutes) > 0:
+            await activities.look_at_base(request.repo, "HEAD", request.task_id, request.goal_id)
+    except Exception as err:  # noqa: BLE001 - the task runs either way
+        activity.logger.warning("base checks: %s's own checks could not be looked at: %s", request.repo, err)
 
 
 # A check run's conclusions that say nothing failed.
