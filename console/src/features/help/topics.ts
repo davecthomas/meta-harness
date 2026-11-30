@@ -72,10 +72,11 @@ export const TOPICS: Topic[] = [
           "Press your initials at the top right and choose [Settings](/settings).",
           "Under GitHub, press Connect GitHub and approve it on GitHub.",
           "Under Model keys, paste a key and press Save.",
+          "If Muxxy uses Jira, choose your Jira project and your Jira account under New goal defaults.",
           "Press New goal in the left menu. [Create a goal](#new-goal) explains each step.",
         ],
       },
-      { kind: "text", text: "Until you have done these and created a goal, the [Overview](/) lists them under Getting started." },
+      { kind: "text", text: "Until you have connected GitHub, saved a key and created a goal, the [Overview](/) lists what is left under Getting started." },
       { kind: "heading", text: "GitHub" },
       { kind: "text", text: "Your goals use your GitHub access to copy code, push changes and open pull requests. They can change any repository your account can push to, except archived ones." },
       { kind: "text", text: "You can limit this to some of your accounts and organizations. Pick them under Accounts and organizations Muxxy uses, or leave it empty to use them all." },
@@ -86,6 +87,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "Skip the key if you are a sysadmin who wants to use the deployment's keys. Skip it too if Settings has no Model keys section: the deployment's keys then pay for everyone." },
       { kind: "heading", text: "Issue tracker" },
       { kind: "text", text: "The sysadmin connects Jira once, for everyone. For GitHub issues, your goals use your GitHub connection. [Where issues come from](#issues) compares the choices." },
+      { kind: "text", text: "Your Jira account is who your goals' issues are assigned to. If one person in your Jira project has your email, Settings suggests them. Press Use this account to save it, or pick yourself from the list." },
     ],
   },
   {
@@ -101,6 +103,18 @@ export const TOPICS: Topic[] = [
           ["None: no issue tracking", "The tasks exist only in Muxxy, and the pull requests are the only record outside it. You can choose this for a goal that starts from a spec file or your own description."],
         ],
       },
+      { kind: "heading", text: "Issues that aren't ready" },
+      { kind: "text", text: "The sysadmin can choose the status a Jira project's issues need before Muxxy works on them, such as Ready for Development. If any of a goal's issues are in another status, Muxxy asks you about those issues. When every issue is ready, it asks nothing." },
+      {
+        kind: "steps",
+        items: [
+          "Press Choose issues under Needs you, on the goal's page or on its plan page.",
+          "Check the issues to include anyway. The others are left out.",
+          "Press the Include or Leave out button. If the goal was waiting to be planned, planning starts.",
+        ],
+      },
+      { kind: "text", text: "The goal's page lists the issues that aren't ready, so you can include one later. The goal can finish without the ones you leave out. YOLO leaves them all out without asking." },
+      { kind: "text", text: "Issues you pick by hand, issues in an approved plan and parts of a split issue can start in any status. When Muxxy creates an issue in the project, it moves the issue to the status. Each new task in a plan then needs acceptance checks, `Paths:` and a result a test can prove before the plan can be approved." },
       { kind: "heading", text: "What to put in an issue" },
       { kind: "text", text: "Muxxy reads the issue's text. It also looks for these optional parts. When a Jira goal has several repositories, each issue must name its repository." },
       {
@@ -153,7 +167,9 @@ export const TOPICS: Topic[] = [
         ],
       },
       { kind: "text", text: "For existing Jira issues, you can turn on Take issues assigned to Muxxy. The goal then also takes the project's open issues that are assigned to Muxxy's Jira account." },
-      { kind: "text", text: "For any existing issues, you can choose an Assignee for those with nobody assigned when their task starts. If it is empty, Muxxy assigns you when it can match your email address in the tracker." },
+      { kind: "text", text: "For any existing issues, Assignee is who gets those with nobody assigned when their task starts. It starts as you: your Jira account from [Settings](/settings), your GitHub login, or your sign-in email when there is no tracker. You can pick someone else for this goal." },
+      { kind: "text", text: "If Assignee is empty, the issues go to your own account. If you haven't chosen a Jira account or connected GitHub, they stay unassigned. If the tracker can't assign you in this project or these repositories, the field stays empty and says why." },
+      { kind: "text", text: "For a Jira goal from a spec or your own description, keep Create an epic for this goal, and add child work items turned on. When you approve the plan, Muxxy creates one epic with the goal's label and puts every new Jira issue under it. When the goal is met, Muxxy moves the epic to Done. If you use an existing epic as the spec, the new issues go under that one." },
       { kind: "heading", text: "Step 4: How should it run?" },
       {
         kind: "terms",
@@ -262,7 +278,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Overview", "A report on your goals, the list of what needs you, and the number of goals and tasks under way. You can also see reviews in progress, recent pull requests and today's spending. To ask about your goals and tasks, type a question and press Ask."],
+          ["Overview", "A report on your goals, the list of what needs you, and the number of goals and tasks under way. You can also see reviews in progress and today's spending. To ask about your goals and tasks, type a question and press Ask."],
           ["Goals", "Your goals and their costs. Choose Open, Met, Ended or All."],
           ["Tasks", "Your tasks. Choose List for a table. Auto and the numbered views, such as 4 up, show each task's output as it works."],
         ],
@@ -401,7 +417,9 @@ export const TOPICS: Topic[] = [
           ["You need to connect GitHub", "Press Connect GitHub, then create the goal again."],
           ["A repository is missing or refused", "Check that your GitHub account can push to it. In [Settings](/settings), check Accounts and organizations Muxxy uses. If connecting GitHub is off, ask the sysadmin to add the repository."],
           ["Issues that already exist is unavailable", "Ask the sysadmin to set up an issue tracker. You can still start from a spec file or a description."],
-          ["No issue to plan", "Add an issue, or put the goal's label on one. Then press Start."],
+          ["Planning waits for your choice", "Some issues [aren't ready](#issues). Press Choose issues."],
+          ["No issue to plan", "Add an issue, or put the goal's label on one. Then press Start. If its issues [aren't ready](#issues), include one or change its status in Jira."],
+          ["A new task lacks checks, paths or a result", "Edit the task to add what is missing, or press Plan again."],
           ["The plan can't be approved", "Read the reason in the plan. Edit the tasks, or press Plan again."],
         ],
       },
@@ -413,6 +431,9 @@ export const TOPICS: Topic[] = [
           ["The issue is incomplete", "It waits if Don't start incomplete issues is on. Add what is missing, or press Run anyway. If the setting is off, its card shows what is missing. A sized issue can start this way. If issue sizing is off, the issue still needs acceptance checks or default checks."],
           ["The issue names no repository", "For Jira, add the [repository line or label](#issues)."],
           ["The issue needs you to read it", "Read it, including its raw text, then press Run anyway. If its author edits it later, it waits again."],
+          ["The issue isn't ready", "Press Choose issues to include it, or move it in Jira to the status its project needs."],
+          ["An issue was not moved to the status its project needs", "The goal's work continues. Move the issue in Jira, or ask the sysadmin to choose another Pick-up status."],
+          ["An issue was not assigned", "Give that account access to the project or repository, or choose another account in [Settings](/settings)."],
           ["The issue is a copy", "Remove the copy from the goal. If you need both, press Run anyway."],
           ["The issue names a file under `.github/workflows/`", "A person must change that file. If the rest of the work can be done without it, remove the file from `Paths:`."],
           ["The issue joined after the plan was approved", "Press Run anyway or Plan again."],
@@ -448,7 +469,7 @@ export const TOPICS: Topic[] = [
     slug: "repos",
     title: "Repos",
     blocks: [
-      { kind: "text", text: "[Repos](/repos) lists repositories the sysadmin added and those your open goals use. The left menu says how many have failing checks on their default branch. The Health tab shows:" },
+      { kind: "text", text: "[Repos](/repos) lists repositories the sysadmin added and those your open goals use. The left menu says how many have failing checks on their default branch. Press a tab under Repos there to open it. The Health tab shows:" },
       {
         kind: "list",
         items: [
@@ -459,6 +480,9 @@ export const TOPICS: Topic[] = [
         ],
       },
       { kind: "text", text: "When Muxxy finds failing checks on the default branch, it tells each task which ones. Outside Chill, the active goal that found them can start one task to fix them. At Chill, press Fix it on the goal's page to start it." },
+      { kind: "heading", text: "Activity" },
+      { kind: "text", text: "The [Activity](/repos?tab=activity) tab shows Muxxy's pull requests from tasks created in the last 91 days, in repositories the sysadmin added. Each repository has its own box, and the one with the latest contribution is first. A contribution is when one of its pull requests is opened, gets a fix, merges or closes." },
+      { kind: "text", text: "Each square is a pull request, with the oldest first. Its color shows its state. Point to a square for details, or press it to open its task." },
       { kind: "heading", text: "Checks and deploy job" },
       { kind: "text", text: "A task uses the repository's checks when its issue names none. The deploy job shows when a merged change is live. If nobody names one, Muxxy looks for the one check with a deploy name." },
       { kind: "text", text: "To set your own for your goals, open [Settings](/settings) and find Repo settings. Choose a repository, then set Checks to run and Deploy job. A regular user can also press Set your own checks on Repos." },
@@ -493,7 +517,7 @@ export const TOPICS: Topic[] = [
         items: [
           ["GitHub", "[Connect, reconnect or disconnect](#set-up) your account. If you disconnect, a goal that uses it stops when it next needs GitHub."],
           ["Model keys", "[Add, replace or remove](#set-up) your keys."],
-          ["New goal defaults", "The Jira project, repositories, budget and level a new goal starts with. You see the Jira project when Jira is set up."],
+          ["New goal defaults", "Your Jira project and Jira account, and the repositories, budget and level a new goal starts with. You see the Jira fields when Jira is set up."],
           ["Planner, spend limits and models", "How the planner writes to you, your [spend limits](#spend-limits), and the coding models for each kind of task. Choose models from those in the sysadmin's coding jobs."],
           ["Repo settings", "Your own [checks and deploy job](#repos) for each repository."],
           ["Appearance and notifications", "Light, dark or your system's colors, and browser notifications."],
@@ -511,7 +535,7 @@ export const TOPICS: Topic[] = [
         kind: "steps",
         items: [
           "On the Settings tab of [Repos](/repos?tab=settings), press Add repository. Choose one where the Muxxy GitHub App is installed, add its default checks and [save the change](#sysadmin-configuration). This is optional when users connect their own GitHub accounts.",
-          "In Configuration, open [Issue trackers](/config?kind=trackers) and choose the default for new goals. To use Jira, add its site, the projects Muxxy may use and a default project.",
+          "In Configuration, open [Issue trackers](/config?kind=trackers) and choose the default for new goals. To use Jira, add its site, the projects Muxxy may use and a default project. To limit which issues Muxxy works on, choose each project's Pick-up status.",
           "Check the [AI models](#sysadmin-models).",
           "In Configuration, set the limits and levels under [Task policy](/config?kind=task_policy).",
           "[Invite users](#sysadmin-users).",
@@ -574,7 +598,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Harness profiles", "An agent's tools, skills, limits, computer resources, allowed commands and image."],
-          ["Issue trackers", "The trackers that goals can use, and the default for new goals."],
+          ["Issue trackers", "The trackers that goals can use, and the default for new goals. Each Jira project has its own issue type, status names and Pick-up status. With no Pick-up status, Muxxy works on [issues in any open status](#issues)."],
           ["Skills", "Instructions for a kind of work. After you import a skill, add it to a harness profile."],
           ["Planning", "Which goals get a plan, where its new tasks go, how the planner writes, and its spend limits. It also controls updates, suggested fixes and similar goals."],
           ["Task policy", "How many tasks run at once, and the levels and budget policy. It also controls text checks, credential redaction, fix rounds and automatic steps. Wait before a fix run lets people dismiss findings first."],
