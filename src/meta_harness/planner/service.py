@@ -16,7 +16,7 @@
     GET, POST  /v1/admin/users                the console's users: invite, set a role, deprovision (users.py)
     GET        /v1/costs                      costs over time, by source, goal, model and more (costs/api.py)
     GET, PUT   /v1/me/settings                the signed-in user's own settings
-    GET        /v1/activity                   every pull request opened lately, by state, for the Overview's row
+    GET        /v1/activity                   every pull request opened lately, by repo, for the Repos page's Activity
     GET        /v1/overview/report            the planner's report on all running goals (overview.py)
     POST       /v1/overview/ask               answer the operator's question about the work from the same record
     GET        /health
@@ -2019,9 +2019,13 @@ def create_app(
 
     @app.get("/v1/activity")
     def pull_request_activity(days: int = Query(91, ge=1, le=366), who: str = Depends(operator)) -> dict:
-        """Every pull request the meta-harness opened in the last days, by state, for the Overview's row."""
+        """Every pull request the meta-harness opened in the last days, and their repos by latest contribution,
+        for the Repos page's Activity tab. Only repos in the registry are shown."""
         try:
-            return activity.activity(cost_facts.every_task(tasks), events, days)
+            # Only the repos in Muxxy's registry (Repos, Settings): a task's repo may be one that was since
+            # removed from it, or one a user reached with their own GitHub connection.
+            listed = [t for t in cost_facts.every_task(tasks) if repos.get(str(t.get("repo") or ""))]
+            return activity.activity(listed, events, days)
         except TaskApiError as err:
             raise HTTPException(
                 status_code=502, detail=f"could not read the tasks: {err}. Reload the page to try again"

@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { App, HEADER_HEIGHT, LOGO_HEIGHT } from "./App";
+import { forgetRepoHealth } from "./features/repos/health";
 import { theme } from "./theme";
 
 function respond(body: unknown, status = 200) {
@@ -132,6 +133,55 @@ test.each([
   }
   // One place for each thing: repositories are under Configuration, and the kill switch is in the header.
   expect(items.includes("Repositories") || items.includes("Kill switch")).toBe(false);
+});
+
+test.each([
+  [["operator", "admin"], ["/repos", "/repos?tab=activity", "/repos?tab=settings"]],
+  [["operator"], ["/repos", "/repos?tab=activity"]],
+])("roles %j: Repos opens in the pane to its page's tabs, with the open one marked", async (roles, addresses) => {
+  forgetRepoHealth();
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return respond({ identity: "operator@example.com", roles });
+    if (url.startsWith("/v1/activity")) return respond({ days: 91, total: 0, left_out: 0, repos: [], prs: [] });
+    if (url.startsWith("/v1/repos/health")) return respond({ repos: [{ repo: "o/r", base: { state: "failing", commit: "4c1e9d0", failing: ["npm test"], checks: [] }, default_checks: [], goals: [], reruns: [] }], failing: 1 });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+
+  renderAt("/repos?tab=activity");
+
+  expect(await screen.findByTestId("no-repo-activity")).toBeTruthy();
+  const pane = () => Array.from(document.querySelectorAll<HTMLAnchorElement>('nav a[href^="/repos"]'));
+  // The first is Repos itself.
+  const leaves = () => pane().slice(1);
+  const current = () => leaves().filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent);
+  expect(leaves().map((a) => a.getAttribute("href"))).toEqual(addresses);
+  expect(current()).toEqual(["Activity"]);
+  expect((await screen.findByTestId("repos-failing")).textContent).toBe("1 failing");
+
+  fireEvent.click(leaves()[0]);
+  expect(await screen.findByTestId("repo-health-o/r")).toBeTruthy();
+  expect(current()).toEqual(["Health"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Close Repos" }));
+  expect(leaves()).toEqual([]);
+});
+
+test("the Overview neither shows nor reads the pull requests", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["operator"] });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+
+  renderAt("/");
+
+  expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+  await vi.waitFor(() => expect(asked.some((url) => url.startsWith("/v1/events"))).toBe(true));
+  expect(asked.filter((url) => url.startsWith("/v1/activity"))).toEqual([]);
+  expect(screen.queryByRole("heading", { name: "Pull requests" })).toBeNull();
 });
 
 test("the footer ends a signed-in page with the version and the deployed commit, linked, and the header has neither", async () => {

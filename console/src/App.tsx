@@ -123,7 +123,7 @@ export function App() {
   const toggleMenu = useCallback(() => setHidden((was) => keepHidden(!was)), []);
   // The key by its place on the keyboard, so the shortcut works whatever character a layout puts there.
   useHotkeys([["mod+backslash", toggleMenu, { usePhysicalKeys: true }]]);
-  // The pane's lists that are closed: Goals and Tasks start open.
+  // The pane's lists that are closed: Goals, Tasks and Repos start open.
   const [shut, setShut] = useState<Record<string, boolean>>({});
   const location = useLocation();
   const { setColorScheme } = useMantineColorScheme();
@@ -182,7 +182,8 @@ export function App() {
   }, []);
 
 
-  useEffect(close, [location.pathname, close]);
+  // On a phone, following a link closes the menu: a tab's link changes only the address's query.
+  useEffect(close, [location.pathname, location.search, close]);
   // One stream of everything that changes the work, for every page, while someone is signed in.
   useWorkStream(who !== null);
 
@@ -224,11 +225,12 @@ export function App() {
                   to={item.to}
                   active={location.pathname === item.to}
                   leftSection={<item.icon size={18} stroke={1.6} />}
+                  rightSection={item.badge && <item.badge />}
                   opened={!shut[item.to]}
                   onToggle={() => setShut({ ...shut, [item.to]: !shut[item.to] })}
                   bold
                 >
-                  <item.history />
+                  <AdminProvider value={admin}><item.history /></AdminProvider>
                 </TreeItem>
               ) : (
                 <NavLink

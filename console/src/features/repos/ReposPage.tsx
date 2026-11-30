@@ -2,17 +2,19 @@ import { useCallback, useEffect, useState } from "react";
 import { useAdmin } from "../../components/Role";
 import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, type ConfigSummary, type RepoHealth } from "../../api";
 import { ErrorAlert, PageHeader, StatusBadge, when } from "../../components/ui";
 import { KindPanel } from "../config/ConfigPage";
 import { span } from "../tasks/path";
+import { Activity } from "./Activity";
 import { BaseBadge } from "./RepoMarker";
 import { useReposHealth } from "./health";
+import { useRepoTabs } from "./tabs";
 
 // Everything about the repos Muxxy works in, in one place: how each one's own checks and deploy stand (Health),
-// and the settings Muxxy keeps for it (Settings). Goals stay the unit of work, and this page starts none. It
-// shows no code and lists no pull requests: the code host does both, and every name here links there.
+// the pull requests Muxxy opened in each (Activity), and the settings Muxxy keeps for it (Settings). Goals stay
+// the unit of work, and this page starts none. The code host shows the code, and every repo's name links there.
 
 const Label = ({ children }: { children: string }) => (
   <Text size="xs" fw={600} c="dimmed" tt="uppercase">{children}</Text>
@@ -182,11 +184,9 @@ function Settings() {
 }
 
 export function ReposPage() {
-  const [params, setParams] = useSearchParams();
-  // The registry's settings are a sysadmin's to read and change. A user sets their own checks for a repo on
-  // their Settings page, so they see the health of the repos here and no Settings tab.
+  const navigate = useNavigate();
   const admin = useAdmin();
-  const tab = admin && params.get("tab") === "settings" ? "settings" : "health";
+  const { tabs, tab: { value: tab } } = useRepoTabs();
   return (
     <>
       <PageHeader
@@ -194,15 +194,15 @@ export function ReposPage() {
         // The Settings tab has its own Add repository, beside the list it adds to: one button, not two.
         actions={admin && tab === "health" ? <Button component={Link} to="/repos?tab=settings&add=1" variant="default" leftSection={<IconPlus size={16} />}>Add repository</Button> : undefined}
       />
-      <Tabs value={tab} onChange={(value) => setParams(value === "settings" ? { tab: "settings" } : {})} keepMounted={false}>
+      <Tabs value={tab} onChange={(value) => navigate(tabs.find((t) => t.value === value)?.to ?? "/repos")} keepMounted={false}>
         <Tabs.List mb="lg">
-          <Tabs.Tab value="health">Health</Tabs.Tab>
-          {admin && <Tabs.Tab value="settings">Settings</Tabs.Tab>}
+          {tabs.map((t) => <Tabs.Tab key={t.value} value={t.value}>{t.label}</Tabs.Tab>)}
         </Tabs.List>
         <Tabs.Panel value="health">
           <Text size="sm" c="dimmed" mb="sm">{SAYS_HEALTH}</Text>
           <Health />
         </Tabs.Panel>
+        <Tabs.Panel value="activity"><Activity /></Tabs.Panel>
         {admin && <Tabs.Panel value="settings"><Settings /></Tabs.Panel>}
       </Tabs>
     </>

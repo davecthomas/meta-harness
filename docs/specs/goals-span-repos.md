@@ -182,7 +182,7 @@ spec replaces that decision.
 | Sizing a split | `goals/sizing.tsx` | "Each issue is created in <repo>" | Unchanged |
 | Goals list | `goals/GoalsPage.tsx` | A Repos column | A goal with none yet shows "Chosen by the plan" |
 | Tracker settings on a goal | `trackers/GoalTrackerFields.tsx` | The goal's repos scope the lists that depend on repos (GitHub's assignable people) | With no repos yet, such a list says it is available once the operator approves the plan, and takes a typed value |
-| Tasks list, task page, tiles, pull request rows | `tasks/TasksPage.tsx`, `tasks/TaskPage.tsx`, `components/TileGrid.tsx`, `overview/PullRequestsRow.tsx` | Show the task's repo | Unchanged. The task page adds the repos the task could read |
+| Tasks list, task page, tiles, pull request rows | `tasks/TasksPage.tsx`, `tasks/TaskPage.tsx`, `components/TileGrid.tsx`, `repos/Activity.tsx` | Show the task's repo | Unchanged. The task page adds the repos the task could read |
 | Task remedies and diagnosis | `tasks/Remedies.tsx`, `tasks/diagnosis.ts` | "No checks" links to Configuration, Repositories; the diagnosis speaks of "its repo's registry entry" | The link stays, to Repo defaults. The diagnosis says "add checks to the issue, or default checks for the repo" |
 | Skill import | `config/SkillsView.tsx` | The Repository picker lists only registered repos | Lists the admin's reachable repos |
 | Settings | `settings/SettingsPage.tsx` | "Repositories": the operator's default repos for New goal, with "an admin adds one under Configuration, Repositories" when the registry is empty | That field and its text go. A new GitHub section shows the connected login, the orgs it covers, Connect, Reconnect and Disconnect |

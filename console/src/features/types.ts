@@ -6,7 +6,8 @@ export interface Feature {
   routes: { path: string; element: ReactElement; admin?: boolean }[];
   // section: the navigation group; the Admin entries share one menu at the bottom of the pane, and Help sits
   // just above it. admin: shown only
-  // to admins. history: what the entry opens to in the pane, such as every goal, current and past.
+  // to admins. history: what the entry opens to in the pane, such as every goal, current and past, or the
+  // page's tabs.
   nav: {
     section: "Operate" | "Admin" | "Help";
     label: string;

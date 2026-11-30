@@ -1,4 +1,4 @@
-import { call } from "../../client";
+import { call, query } from "../../client";
 
 // One repo's health, from GET /v1/repos/health: how its base stands, how long its checks usually take and which
 // were re-run for failing by chance, the work there, what went live last, and its settings.
@@ -38,6 +38,39 @@ export interface ReposHealth {
   failing: number;
 }
 
+// A pull request on the Activity tab: the one a task opened, with its review and fix runs.
+export interface PullRequestCell {
+  task_id: string;
+  latest_run_id: string | null;
+  title: string;
+  repo: string;
+  pr_url: string;
+  opened_at: string;
+  state: "in_review" | "waiting" | "blocked" | "left_open" | "merged" | "closed";
+  state_at: string;
+  fix_rounds: number;
+}
+
+// A repo on the Activity tab. contributed_at: when one of its pull requests was last opened, fixed, merged or
+// closed. left_out: how many of its older pull requests prs leaves out.
+export interface RepoActivity {
+  repo: string;
+  contributed_at: string;
+  total: number;
+  left_out: number;
+}
+
+// GET /v1/activity: the pull requests of the last days, oldest first, each repo's newest few hundred, and
+// their repos, the most recent contribution first.
+export interface PullRequests {
+  days: number;
+  total: number;
+  left_out: number;
+  repos: RepoActivity[];
+  prs: PullRequestCell[];
+}
+
 export const reposApi = {
+  pullRequests: (days = 91) => call<PullRequests>("/v1/activity" + query({ days })),
   reposHealth: () => call<ReposHealth>("/v1/repos/health"),
 };
