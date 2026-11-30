@@ -101,7 +101,8 @@ judged against these rules.
    merge of what passed the merge test.
 5. **A failing step is not repeated without limit.** The Task Manager sends a
    task back at most three times. Where it can it changes the step: a
-   stronger model first, then a person.
+   stronger model first, then a person. At Assertive and YOLO the work is set
+   aside in place of asking a person.
 6. **A person is asked only for a decision or a permission that is theirs to
    give.** The ask says what happened in two lines. It offers actions ordered
    by expected outcome, best first. Each action is a button that does the
@@ -139,7 +140,47 @@ taken. When it is a person's to take, it is the one recommended:
 3. Fix the findings that fail the merge test.
 4. Try again with a stronger model, once.
 5. Close it, when other merged work already covers it.
-6. Ask a person, with the actions that remain as buttons, best first.
+6. Ask a person, with the actions that remain as buttons, best first. At
+   Assertive and YOLO, set it aside, finish the rest, and list it in the
+   goal's report with a button to try it again.
+
+### What a goal goes on without
+
+Assertive and YOLO are the goal's owner asking not to be asked. What would
+wait for a person's decision there is set aside (`planner/aside.py`), and the
+goal finishes the rest.
+
+- **A task** the supervisor has tried every step on. Its standing is
+  `set_aside`, under the planner, with why and its moves (`SETS_ASIDE` in
+  `supervisor/rules.py`). A task blocked behind one is set aside too.
+- **An issue held for a person's decision**, such as a copy, an outsider's
+  issue, or one that joined after the plan was approved. An issue missing
+  parts runs as it is. A large one is split by the planner first. It runs
+  whole when that fails.
+- **Part of a plan** (YOLO, `planner/sound.py`). Once the planner's fixes are
+  used, the tasks and issues its open serious problems name are left out, with
+  all that waits on them. An issue's split is left out whole. The rest is the
+  plan's next version. That version is approved, or stopped by the budget, as
+  any other. A problem that names no part is about the whole plan, which then
+  waits for its owner.
+- **A default branch** whose second fix, on the strongest tier, did not work.
+
+Each sweep keeps why on the issue's link (`set_aside`, `issue_set_aside`), and
+clears it when the work goes on. A task counts as set aside only while its
+status says it has stopped, since a retry queues it before its standing
+changes. The goal is met once everything else is done. Its epic stays open
+while a set-aside issue is open. The report and the goal's page list each one
+with why. Try again (`POST /v1/goals/{id}/set-aside/retry`) reopens a met goal
+and starts that work. If it is refused, everything is put back.
+
+A goal that got nothing done is never met, whatever it set aside. It stays
+open, and its owner is asked.
+
+These still go to a person at every level: the goal's budget, the kill
+switch, a goal that is not running, a review a person took over, and access
+only a person can give. That access is a GitHub connection, an approval the
+code host requires, or a model able to review. Assertive still has a person
+approve the plan.
 
 ### Friction rules
 
@@ -1005,7 +1046,8 @@ The dismissals are posted as a comment on the pull request, and recorded as
 `finding_dismissed`. The hold and the operator's end of the wait are
 `review_hold` and `review_proceeded`. A review no one answers goes to its fix
 run with every finding when the wait ends. With `hold_minutes` 0, as it is
-unless an operator sets it, findings go straight to the fix run.
+unless an operator sets it, findings go straight to the fix run. At Assertive
+and YOLO they do whatever it is set to (behind the `no-review-hold` patch).
 
 A task short of budget holds and asks before it ends (#188, behind the
 `budget-hold` patch). Before every run, the first included, the workflow works
@@ -1358,8 +1400,11 @@ step.
    base (below).
 3. **Ask.** When the fix task cannot be started, or ended with the same checks
    still failing, the goal's operator is asked, with Rerun checks and Fix it.
-   A fix that did not work is never started again unasked: a check that
-   always fails would otherwise cost a fix for every commit.
+   At Assertive and YOLO one more fix task runs first, on the strongest
+   tier. If that does not work, the goal's report says so, with the same
+   buttons. No further fix is started unasked, since a check that always fails
+   would otherwise cost a fix for every commit. A fix task that was set aside
+   no longer keeps another from starting.
 
 A task whose merge an earlier version left waiting is `ready`, its reason
 holding `WAITS_FOR_BASE`. The supervisor asks for that merge at once when its
@@ -2791,6 +2836,12 @@ does not wait out a day in a running place with other tasks blocked behind it,
 and the task goes on from where it ends. A goal that asks first leaves that
 to the operator, whose panel says the limit cannot be raised and why.
 
+At Assertive and YOLO the goal's own budget, when it has one, bounds the
+raise. It may be more than twice the limit, and made again, while the budget
+has room. The most one task may spend still holds. When the task's own limit
+cannot be raised far enough, the supervisor ends the hold
+(`budget_hold_ended`). A hold for the goal's budget stays its owner's.
+
 A task parked at a pull request that is going nowhere has one more step the
 supervisor takes by itself: it is started over on the current base
 (`remedies/start_over.py`). Its pull request is closed, its branch deleted,
@@ -2927,7 +2978,7 @@ walks every remedy `decide` can name and fails one with no module.
 | `fix_again` | A review its fix rounds did not settle, on a swept goal, when its last review was not clean | Sends it back through its review loop with `complexity: high`: a fresh set of fix rounds, on the complex tier | The task policy's `remedies.fix_again` (1) |
 | `auto_split` (planner) | An open issue of an active goal the sweep held as too large, that no one split, ran anyway or made a task of. Also an open issue whose task failed at its run's turn or time limit on the strongest tier, with no pull request: the work is larger than one run (`failures.out_of_run`) | After the sweep, drafts the parts (`splits.draft`) and splits it as the Split button would (`split_issue.py`). An issue whose task failed that way is claimed by its task's id, and its task is closed once the parts exist, with the reason naming them. While the planner may still split it, the supervisor's standing names the planner as its owner (`failed_too_large`), so no operator is asked. Keyed in the ledger by the issue's `ref`. A try that fails counts, so it stops at its limit. A held issue then keeps its Split and Run anyway, and a failed task is offered Retry and Cancel | The task policy's `remedies.auto_split` (1) |
 | `rerun_checks` (run service) | A pull request's head commit whose checks ended with a failed GitHub Actions job (`wait_checks`) | Re-runs the failed jobs of each such workflow run (`POST .../actions/runs/{id}/rerun-failed-jobs`, the GitHub App's Actions write permission) and waits on. One that passes counts as passed, and one that fails again goes to its fix run. Stateless: a workflow run already past its attempts is not re-run. On the base, only its newest commit is re-run (`base_repair.py`), since a re-run of an older one could deploy old code | The task policy's `remedies.rerun_checks` (1), counted by the workflow run's own attempt |
-| `raise_limit` | A running task held at its own spend limit (`budget_request` for `task`). Its next run needs at most twice that limit, and its goal's budget has room for the raise | Raises the task's spend limit to what the run needs, as an operator's Raise would. A goal's budget is never raised by a remedy | The task policy's `remedies.raise_limit` (1) |
+| `raise_limit` | A running task held at its own spend limit (`budget_request` for `task`). Its next run needs at most twice that limit, and its goal's budget has room for the raise | Raises the task's spend limit to what the run needs, as an operator's Raise would. A goal's budget is never raised by a remedy | The task policy's `remedies.raise_limit` (1). At Assertive and YOLO, the goal's budget when it has one, unless the setting is 0 |
 
 A remedy with a setting in the task policy's `remedies` counts its tries in
 the ledger. The setting is 0 to 3 tries: 0 turns the remedy off, and it is 1
@@ -3258,6 +3309,8 @@ credential.
 | GET, PUT | `/v1/goals/{id}/plan` | Planner | GET: the goal's newest plan version. With it, `planning_asked_at`: when planning was last asked for (`goal.plan_asked_at`), kept after the planner is done. The plan page tells the wait from it: how long the planner has been planning, then how long the plan took and how long it has waited for approval. It has `version`, `drafts`, its decisions on the goal's issues in `items`, those `issues`, its `summary` and `gaps`, the answers offered for a gap (`gap_choices`), `invalid` reasons, and `source` planned or edited. `created` is the issue each draft became, and `tracked` where an approval put them. PUT takes `drafts` and, when given, `items`, the planning task still drafting if one is (`planning_task_id`), and the label its issues carry. PUT: an operator's edited `drafts`, saved as the next version, valid or not. Only for a goal in `planning` with no planning task in flight | built |
 | POST | `/v1/goals/{id}/approve`, `/replan` | Planner | Approve: apply the newest plan, settling each decision on the goal's issues. It creates its new tasks' issues, in dependency order, with the goal's label, holds them for the goal, and makes it `active`. `track` (default true) says whether the new tasks become issues in the goal's tracker or are kept in the meta-harness. Each draft's body goes through the writing pass before it becomes an issue. An invalid plan is refused (409) with its reasons. A refusal by GitHub (502, with GitHub's reason) leaves the goal in `planning`. Approving again goes on from the next draft, making none twice. One approval runs at a time: it holds a claim on the goal (`approving_at`), and a second approval while it stands is refused (409), since an approval outlasts a browser's wait and each further press used to create every issue again. A planner that starts lets go of every claim it finds (`plans.end_orphaned_approvals`): only one planner runs, so a claim found at start was held by a planner that stopped, and the plan's read then says why it stopped and that approving again finishes it. A YOLO step refused because an approval is running is not used up: the next pass takes it again. The plan's read says `approving` while one runs, with `plan.created` growing as each task exists, and `approve_error` with why the last one stopped. The console follows that count instead of waiting on the answer, and offers no approval while the planning task is still drafting. A running approval renews its claim every minute, so one that runs long is never joined; a claim 15 minutes old with no renewal is taken for dead. Replan, with an optional `note`: start a new planning task, given the note and the plan it replaces. Approving a phase is planned | built |
 | POST | `/v1/goals/{id}/plan/gaps/dismiss` | Planner | An operator accepts one of the plan's open questions as the plan has it: `{"version", "gap"}`. The plan's page offers it as "Fine as planned", one press with no typing. Beside it, "Change it" opens an answer field and plans again with the answer. A gap with `gap_choices` shows each answer as a button instead. The first settles the gap as planned. Any other plans again with that answer, and "Something else" opens the field. The gap leaves that version's `gaps` in place, so a reload leaves it out and `glance.open_questions` counts only the rest. The version's `dismissed_gaps` keeps each one with who dismissed it and when (`gap`, `by`, `at`). A suggested fix whose every change is for a dismissed gap is dismissed in the same transaction; one that also settles another gap stays. 409 for a goal not in `planning` or a version that is not the newest; 404 for a gap the version does not hold. Records `plan_gap_dismissed` | built |
+| POST | `/v1/goals/{id}/set-aside/retry` | Planner | Work again on an issue the goal set aside (`planner/aside_api.py`). A met goal is reopened. 409 says why nothing was started |
+| GET | `/v1/goals/{id}/left-out` | Planner | What the goal goes on without beside its issues: the parts of its plan left out, and the default branches not repaired |
 | POST | `/v1/goals/{id}/base-fix` | Planner | Start the fix task for each failing base this goal's operator was asked about (`planner/base_fix.py`). Answers `{goal_id, started}`, the refs of the issues made. 409 when none waits: the task was started already, or the base passes again. 502 with the tracker's reason when it refuses the issue. Records `base_fix_started` | built |
 | POST | `/v1/goals/{id}/base-rerun` | Planner | Rerun the code host's failed checks on each failing base this goal's operator was asked about, however often they ran (`run_service/base_repair.py`). Answers `{goal_id, rerun}`, the checks by repo. 409 when none waits, the base has a newer commit, or GitHub refuses. 502 when GitHub cannot be reached | built |
 | POST, DELETE | `/v1/goals/{id}/issues`, `/v1/goals/{id}/issues/{ref}` | Planner | Add issues to the goal by ref, or remove one from it, with or without a task. A ref another goal holds is refused, naming that goal. Removing an issue cancels its task when the task has not ended, and answers `{dropped, task_canceled}`. A task with a pull request open is refused (409) unless `force=true`, which cancels the task and leaves the pull request open. The goal keeps the ref marked `dropped`, so its label never sweeps the issue back in. Adding it back by ref clears the mark, and another goal may take it meanwhile | built |
@@ -4699,8 +4752,9 @@ own fix, and plans again when the plan cannot be approved. It takes a step once 
 (`planner.yolo_step`) and records it as a `plan_step_taken` event.
 
 It stops in three places. A budget: a spend limit is a hard cap, so raising one is the owner's. Serious
-problems a review found: the planner goes back for them twice, and then the plan waits with them shown. YOLO
-never approves a plan with one open. A plan that still cannot be approved after two planning runs. The decision
+problems a review found: the planner goes back for them twice. Then the sound part of the plan becomes its next
+version (`planner/sound.py`, "What a goal goes on without"). With no sound part, the plan waits with the
+problems shown. YOLO never approves a plan with one open. A plan that still cannot be approved after two planning runs. The decision
 then opens with why it stopped, and its buttons are the owner's to press.
 
 **Adversarial plan review** (`planner/plan_review.py`). A goal can have its
