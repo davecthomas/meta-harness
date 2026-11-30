@@ -364,6 +364,8 @@ async def test_a_runs_workspace_diff_counts_changed_and_new_files_against_its_cl
     (workspace / "app.py").write_text("a\nB\nc\n")
     (workspace / "new.py").write_text("x\n")
 
+    index_before = (git_dir / "index").read_bytes()
+
     diff = await code_host.workspace_diff("t-1", "t-1:run-2")
 
     assert sorted((f["path"], f["additions"], f["deletions"]) for f in diff["files"]) == [
@@ -371,6 +373,8 @@ async def test_a_runs_workspace_diff_counts_changed_and_new_files_against_its_cl
         ("new.py", 1, 0),
     ]
     assert "+B" in diff["patch"] and diff["missing"] is False
+    # Reading a run's work writes nothing there: the planner's user may read the run's directories only.
+    assert (git_dir / "index").read_bytes() == index_before
     assert (await code_host.workspace_diff("t-1", "t-1:run-9"))["missing"] is True
 
 
