@@ -212,7 +212,7 @@ function ChoiceSetting(props: { staging: Staging; tracker: Tracker; setting: Tra
         what={what}
         where={where}
         value={typeof props.value === "string" ? props.value : ""}
-        empty={setting.required ? "Not set yet" : "The default"}
+        empty={setting.required ? "Not set yet" : setting.empty || "The default"}
         changed={changed(s, props.path)}
         readOnly={s.readOnly}
         known={known}

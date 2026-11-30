@@ -182,6 +182,13 @@ class OwnTracker:
         """Every issue here is the meta-harness's own: there is nothing to tell apart."""
         return None
 
+    async def ready_status(self) -> str:
+        """Any open issue will do: this tracker has no status but open and closed."""
+        return ""
+
+    async def make_ready(self, ref: str) -> bool:
+        return False
+
     async def close_unplanned(self, ref: str) -> bool:
         """The meta-harness's own issues have no status for work that will not be done: the issue is closed."""
         row = await asyncio.to_thread(self._one, ref)

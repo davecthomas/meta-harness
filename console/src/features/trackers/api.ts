@@ -15,6 +15,8 @@ export interface TrackerSetting {
   settings?: TrackerSetting[];
   entry?: string;
   of?: string;
+  // What the form shows for an optional setting left empty; "The default" when it says nothing.
+  empty?: string;
 }
 
 // A tracker the meta-harness supports, from GET /v1/trackers.

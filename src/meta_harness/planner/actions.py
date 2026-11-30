@@ -9,7 +9,7 @@ they do. A task's or an issue's own state overrides the pick (`STATE_ACTIONS`).
 This module reads only what it is given: it calls nothing outside it.
 """
 
-from meta_harness.planner import splits
+from meta_harness.planner import ready, splits, yolo
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
@@ -140,6 +140,7 @@ def plan_decision(
     planning_usd: object = None,
     review: dict | None = None,
     review_usd: object = None,
+    choosing: bool = False,
 ) -> dict:
     """The plan's state and the one thing it asks of the operator now, from the goal's records: what the Plan
     page's decision bar says, in two sentences at most, and its buttons, the recommended one first.
@@ -151,6 +152,8 @@ def plan_decision(
     glance: the plan's figures (plan_view.glance). planning_usd: the spend limit of one planning run. review:
     the plan's adversarial review (plan_review.current), when it has one. review_usd: the spend limit of one
     review, named on the button that runs another after a canceled one.
+
+    choosing: planning waits for the goal's owner to choose issues (ready.py).
 
     While a review runs the decision has a link (Approve now): a way through that is not the recommended
     course. The console draws it as a plain button beside the others, never the filled one."""
@@ -166,6 +169,13 @@ def plan_decision(
     if plan is None:
         if drafting:
             return {"state": "drafting", "says": "The planner task is writing the plan.", "buttons": []}
+        if choosing:
+            # The Plan page draws the goal's own button for this (choose_issues) beside the sentence.
+            return {
+                "state": "choosing",
+                "says": "Some issues aren't ready. Planning starts after you choose which of them to include.",
+                "buttons": [],
+            }
         return {"state": "none", "says": "This goal has no plan.", "buttons": []}
     tasks = len(plan.get("drafts") or [])
     if goal["status"] != "planning":
@@ -317,6 +327,12 @@ def for_goal(
     # without it. The fix is decided first, and the approval is offered on the version that follows.
     if any(need["action"] == "accept_fix" for need in found):
         found = [need for need in found if need["action"] != "approve_plan"]
+    # Issues in another status than their project asks for: one question for them all (ready.py). A yolo goal
+    # goes on without them and asks nobody.
+    undecided = ready.undecided(links) if goal.get("autonomy") != yolo.YOLO else []
+    if undecided:
+        choose = {"what": statuses_said(undecided, goal, plan), "ref": "", "action": "choose_issues"}
+        found.insert(0, {**choose, "task_id": "", "pr_url": ""})
     # A base branch that fails its checks, which this goal's operator is asked to have fixed (base_fix.py).
     found += [
         {"what": base_said(base), "ref": "", "action": "fix_base", "task_id": "", "pr_url": ""} for base in bases or []
@@ -335,6 +351,17 @@ def for_goal(
         }
         for need in found[:most]
     ]
+
+
+def statuses_said(links: list[dict], goal: dict, plan: dict | None) -> str:
+    """One sentence or two on the issues that wait for a status, from their links (ready.undecided)."""
+    needs = sorted({str(link["awaits_status"]) for link in links})
+    one = len(links) == 1
+    found = f"{_count(len(links), 'issue')} {'is' if one else 'are'}n't in {' or '.join(needs)}."
+    ask = "Choose whether to include it anyway" if one else "Choose which of them to include anyway"
+    if goal["status"] == "planning" and plan is None and not goal.get("plan_task_id"):
+        return f"{found} {ask}. Planning starts after you choose."
+    return f"{found} {ask}."
 
 
 def base_said(base: dict) -> str:
@@ -449,6 +476,8 @@ ASKS = {
     "raise_budget": "Raise the budget",
     "review": "Review the changes",
     "open_issue": "Open the issue",
+    # Issues in another status than their project asks for: the goal's owner includes them or leaves them out.
+    "choose_issues": "Decide on issues that aren't ready",
     "open_task": "Open the task",
     # A setting with a safe default that was set badly, so its service runs on the default (fallback.py).
     "fix_setting": "Fix a setting",
@@ -487,6 +516,11 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     that lists goals shows it, so "the fix" or "the plan" is never a button with nothing to say which."""
     name = (task or {}).get("name") or (task or {}).get("title") or (link or {}).get("title") or "A task"
     action = need["action"]
+    if action == "choose_issues":
+        return (
+            need.get("what")
+            or "Some issues aren't in the status their project needs. Choose which of them to include anyway."
+        )
     if action == "fix_base":
         return need.get("what") or "The repo's default branch fails its checks in the sandbox."
     if action == "accept_fix":

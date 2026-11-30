@@ -651,6 +651,19 @@ REGISTRY: list[EventType] = [
             ["ref", "goal_id"],
         ),
     ),
+    # What the goal's owner chose for issues in another status than their project asks for (planner/ready.py).
+    EventType(
+        "issue_statuses_chosen",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "included": {"type": "array", "items": {"type": "string"}},
+                "left_out": {"type": "array", "items": {"type": "string"}},
+            },
+            ["goal_id", "included", "left_out"],
+        ),
+    ),
     EventType(
         "issue_split",
         1,
@@ -774,6 +787,16 @@ REGISTRY: list[EventType] = [
                 "todo": {"type": "string"},
             },
             ["goal_id", "ref", "person", "reason", "todo"],
+        ),
+    ),
+    # An issue the planner created that its tracker would not move to its project's pick-up status, and why,
+    # which says what to do (planner/ready.py).
+    EventType(
+        "issue_not_ready",
+        1,
+        _object(
+            {"goal_id": {"type": "string"}, "ref": {"type": "string"}, "reason": {"type": "string"}},
+            ["goal_id", "ref", "reason"],
         ),
     ),
     # A feature goal's plan: a planning task asked for, a plan version saved, and the plan approved

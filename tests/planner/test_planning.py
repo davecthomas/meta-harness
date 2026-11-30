@@ -452,6 +452,12 @@ class GitHubIssues(WritingTracker):
     scheme = "github"
     writes_progress = False
 
+    async def ready_status(self) -> str:
+        return ""
+
+    async def make_ready(self, ref: str) -> bool:
+        return False
+
     def bound(self, source):
         return self
 

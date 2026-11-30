@@ -6,6 +6,7 @@ import { ErrorAlert, PageHeader, SectionTitle, when } from "../../components/ui"
 import { ApprovedPlan, GoalPlan } from "../goals/GoalPlan";
 import { APPROVE_PLAN, FixFacts, PLAN_CHANGED, REPLAN } from "../goals/PlannerUpdates";
 import { EVENT_BY_DO } from "../goals/needActions";
+import { ChooseIssues } from "../goals/NotReady";
 import { reloadNeeds } from "../overview/needsYou";
 import { OWN, trackerTitle } from "../trackers/refs";
 import { useGoalChanged, useGoalStream } from "../goals/goalSync";
@@ -18,6 +19,7 @@ import { useGoalChanged, useGoalStream } from "../goals/goalSync";
 // What each state of a plan is called on its chip.
 const STATE_NAMES: Record<PlanAsk["state"], string> = {
   none: "No plan",
+  choosing: "Waiting for your choice",
   drafting: "Drafting",
   improving: "Being revised",
   fix_waiting: "A fix is waiting",
@@ -26,7 +28,7 @@ const STATE_NAMES: Record<PlanAsk["state"], string> = {
   ready: "Ready to approve",
   approved: "Approved",
 };
-const STATE_COLORS: Partial<Record<PlanAsk["state"], string>> = { ready: "teal", approved: "teal", cannot_approve: "red", incomplete: "yellow", fix_waiting: "yellow" };
+const STATE_COLORS: Partial<Record<PlanAsk["state"], string>> = { ready: "teal", approved: "teal", cannot_approve: "red", incomplete: "yellow", fix_waiting: "yellow", choosing: "yellow" };
 
 // What a review's state is called beside its title.
 const REVIEW_STATES: Record<string, { label: string; color: string }> = {
@@ -48,7 +50,7 @@ const dollars = (amount: string | null | undefined): string => {
 // The one thing the plan asks now, in a sentence or two, beside the buttons that answer it: the first is the
 // recommended one. The service decides what it says and offers; this draws it. It stays in view as the page
 // scrolls, so the decision is never more than a glance away.
-export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices }: { decision: PlanAsk; onAct: (action: PlanAsk["buttons"][number]["action"]) => void; busy: boolean; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string) => void; onDismissGap?: (gap: string) => void; onDismissAllGaps?: (gaps: string[]) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
+export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices, choose }: { decision: PlanAsk; choose?: ReactNode; onAct: (action: PlanAsk["buttons"][number]["action"]) => void; busy: boolean; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string) => void; onDismissGap?: (gap: string) => void; onDismissAllGaps?: (gaps: string[]) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
   const working = decision.state === "drafting" || decision.state === "improving";
   const weigh = decision.buttons.length > 0 ? gaps : [];
   const weighFirst = weigh.length > 0 || !!extra;
@@ -61,6 +63,7 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
       ))}
       {/* A way through that is not the recommended course: a button like the others, never the filled one. */}
       {decision.link && <Button variant="default" disabled={busy} onClick={() => onAct(decision.link!.action)}>{decision.link.label}</Button>}
+      {decision.state === "choosing" && choose}
     </Group>
   );
   // In a row, the sentence takes the room the buttons leave. In a column, a flex basis would be a height: the
@@ -631,7 +634,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   return (
     <Stack gap="xs" mb="md" data-testid="plan-body">
       <ErrorAlert error={error} />
-      {decision && <DecisionBar decision={decision} onAct={(action) => void act(action)} busy={busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => () => api.dismissPlanGap(goalId, version, g)), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
+      {decision && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={(action) => void act(action)} busy={busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => () => api.dismissPlanGap(goalId, version, g)), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
       {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(dollars(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.

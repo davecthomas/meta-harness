@@ -72,6 +72,12 @@ class Issue:
     # The ref of the issue this one sits under in the tracker (Jira: its parent, such as an epic). None when it
     # has none or the tracker has no such thing.
     parent: str | None = None
+    # The issue's status by the tracker's own name for it (Jira: Draft, Ready for Development). Empty where the
+    # tracker has none but open and closed.
+    status: str = ""
+    # The status the issue needs before a goal takes it in, when it is in another. Empty when it is in that
+    # status, or its project asks for none.
+    awaits_status: str = ""
 
 
 @dataclass(frozen=True)
@@ -164,6 +170,16 @@ class Tracker(Protocol):
         """Closes the issue as work that will not be done, in the tracker's own way of saying so: not planned on
         GitHub, a "Won't Do" status in Jira. Returns whether the issue changed: False when it was closed
         already. Raises TrackerError when the tracker has no such move for the issue, saying what to do."""
+        ...
+
+    async def ready_status(self) -> str:
+        """The status an issue needs before the bound goal takes it in, by the tracker's own name for it. ""
+        when any open issue will do."""
+        ...
+
+    async def make_ready(self, ref: str) -> bool:
+        """Moves the issue to that status. Returns whether it moved: False when none is asked for, or the issue
+        is in it already. Raises TrackerError when the tracker has no such move, saying what to do."""
         ...
 
     async def link_pull_request(self, ref: str, pr_url: str, title: str) -> None:
@@ -277,6 +293,8 @@ class Setting:
     settings: list["Setting"] = field(default_factory=list)
     entry: str = ""
     of: str = ""
+    # What the form shows for an optional setting left empty: "The default" unless it says otherwise.
+    empty: str = ""
 
 
 # The goal setting that names who the goal's issues are assigned to, one of the people the tracker's

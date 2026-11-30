@@ -101,6 +101,8 @@ CATEGORY = {TODO: "new", IN_PROGRESS: "indeterminate", IN_REVIEW: "indeterminate
 
 # The issue type of an epic in a Jira project that names no other (its `epic_type` in the trackers configuration).
 EPIC_TYPE = "Epic"
+# A project's setting: the status an issue needs before a goal takes it in.
+PICKUP = "pickup_status"
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,10 @@ class Site:
     def statuses_of(self, project: str) -> dict[str, str]:
         """The project's own names for our statuses."""
         return dict((self.projects.get(project) or {}).get("statuses") or self.statuses)
+
+    def pickup_status_of(self, project: str) -> str:
+        """The status an issue of the project needs before a goal takes it in: empty when any open one will do."""
+        return str((self.projects.get(project) or {}).get(PICKUP) or "").strip()
 
 
 class Connections:
@@ -291,7 +297,7 @@ class JiraTracker:
                 setting,
                 value,
                 ", ".join(names),
-                "move to it" if setting == "statuses" else "be created",
+                "be created" if setting == "issue_type" else "move to it",
             )
 
     def _project(self) -> str:
@@ -358,7 +364,9 @@ class JiraTracker:
         fields = data["fields"]
         body = markdown(fields.get("description") or "")
         labels = list(fields.get("labels") or [])
+        status = str((fields.get("status") or {}).get("name") or "")
         done = ((fields.get("status") or {}).get("statusCategory") or {}).get("key") == "done"
+        wanted = self.site().pickup_status_of(data["key"].rsplit("-", 1)[0])
         return Issue(
             ref=ref_for(data["key"]),
             # Empty with no goal to say, or when a goal with several repos has an issue that names none.
@@ -374,6 +382,8 @@ class JiraTracker:
             paths=issue_paths(body),
             author=(fields.get("reporter") or {}).get("displayName") or "",
             parent=ref_for(key) if (key := (fields.get("parent") or {}).get("key")) else None,
+            status=status,
+            awaits_status=wanted if not done and wanted.lower() != status.strip().lower() else "",
         )
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
@@ -574,6 +584,43 @@ class JiraTracker:
         self._open.clear()
         return True
 
+    async def ready_status(self) -> str:
+        """The goal's project's pick-up status; "" when it asks for none."""
+        return self._site().pickup_status_of(self._project())
+
+    async def make_ready(self, ref: str) -> bool:
+        """Moves an issue to its project's pick-up status, so a goal can take it in. Returns whether it moved:
+        False when the project asks for no status, or the issue is in it already.
+
+        Raises:
+            TrackerError: The issue's workflow has no move to that status from where it is.
+        """
+        key = parse_ref(ref)
+        project = key.rsplit("-", 1)[0]
+        wanted = self._site().pickup_status_of(project)
+        if not wanted:
+            return False
+        await self._check_name(project, PICKUP, wanted)
+        now = (await self._call("GET", f"/issue/{key}", params={"fields": "status"}))["fields"]["status"]
+        if str(now.get("name") or "").strip().lower() == wanted.lower():
+            return False
+        moves = (await self._call("GET", f"/issue/{key}/transitions")).get("transitions") or []
+        chosen = [m for m in moves if str((m.get("to") or {}).get("name") or "").strip().lower() == wanted.lower()]
+        if not chosen:
+            can = ", ".join(sorted((m.get("to") or {}).get("name", "?") for m in moves)) or "nowhere"
+            raise TrackerError(
+                f"{key} is {now.get('name')!r} and its workflow has no move to {wanted!r}, the project's pick-up "
+                f"status, from there (it can go to: {can}). Move the issue in Jira, or choose another pick-up "
+                "status under Configuration, Issue trackers, Jira, in the issue's project.",
+                retryable=False,
+            )
+        await self.mark(ref)
+        await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})
+        # What was read before holds the old status.
+        self._open.clear()
+        self._assigned = None
+        return True
+
     async def close_unplanned(self, ref: str) -> bool:
         """Moves the issue to its workflow's status for work that will not be done, by the usual names for one
         (WONT_DO). An issue already in a done status stays.
@@ -705,7 +752,7 @@ class JiraTracker:
         - `projects`: every project of the site the Jira account sees, by name, for the list of those the
           meta-harness works in.
         - `project`: the listed projects, for a goal to name one; every project while none is listed.
-        - `issue_type` and `statuses`, with scope's `project`: that project's own issue types (but the sub-task
+        - `issue_type`, `statuses` and `pickup_status`, with scope's `project`: that project's own issue types (but the sub-task
           ones, which need a parent) and the status names of its workflows. A workflow belongs to a project, so
           another project's statuses move none of its issues, and they are not offered. Empty with no project.
         - `assignee`, with scope's `project`: the people that project's issues can be assigned to, by account
@@ -718,7 +765,7 @@ class JiraTracker:
             return await self._people(project) if PROJECT.match(project) else []
         if setting == PARENT:
             return await self._parents(project) if PROJECT.match(project) else []
-        if setting in ("statuses", "issue_type"):
+        if setting in ("statuses", PICKUP, "issue_type"):
             if not PROJECT.match(project):
                 return []
             # Each of the project's issue types, with the statuses of that type's workflow.
@@ -785,6 +832,8 @@ def _check_names(where: str, spec: dict[str, Any]) -> list[str]:
         k not in STATUSES or not isinstance(v, str) or not v.strip() for k, v in statuses.items()
     ):
         reasons.append(f"{where}statuses names the project's status for any of {', '.join(STATUSES)}")
+    if PICKUP in spec and (not isinstance(spec[PICKUP], str) or not spec[PICKUP].strip()):
+        reasons.append(f"{where}{PICKUP} is the name of one of the project's statuses, or is left out")
     return reasons
 
 
@@ -885,6 +934,13 @@ SPEC = Supported(
                     "Status names",
                     kind="statuses",
                     help="This project's name for each status, where its workflow uses different names.",
+                ),
+                Setting(
+                    PICKUP,
+                    "Pick-up status",
+                    kind="choice",
+                    empty="Any open issue",
+                    help="The status an issue needs before Muxxy picks it up.",
                 ),
             ],
         ),

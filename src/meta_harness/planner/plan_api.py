@@ -28,6 +28,7 @@ from meta_harness.planner import (
     plan_view,
     planning,
     plans,
+    ready,
     yolo,
     specs,
     store,
@@ -139,10 +140,12 @@ def register(
     issues_of: Callable[[dict], Any],
     plan_again: Callable[[str, str], Any],
     sizer: Any = None,
+    complete_of: Any = None,
 ) -> None:
     """Adds the plan routes. activate(goal_id, who) makes a planning goal active and sweeps it. issues_of(goal)
     reads the issues the goal has that no task has started on, for its planning task to plan over.
-    plan_again(goal_id, who) sends a planned goal that is under way back to planning."""
+    plan_again(goal_id, who) sends a planned goal that is under way back to planning. complete_of(goal) says whether its new issues must
+    be complete (ready.py)."""
     enrich.register(app, operator, load, events)
     # The collectings a read started and did not wait out, kept so they are not dropped half done.
     pending: set[asyncio.Task] = set()
@@ -208,6 +211,7 @@ def register(
                     _planning_usd(),
                     review,
                     _review_usd(),
+                    choosing=plan is None and goal["status"] == "planning" and ready.waits_for_choice(goal["id"]),
                 ),
             ),
             # The plan's figures for a glance, and what it changes about the version it is compared with.
@@ -246,7 +250,9 @@ def register(
         for it and then says the planner is still working: the collecting goes on, and the page asks again."""
         goal = load(goal_id)
         if goal["status"] == "planning" and goal.get("plan_task_id"):
-            collecting = asyncio.create_task(planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of))
+            collecting = asyncio.create_task(
+                planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of)
+            )
             pending.add(collecting)
             collecting.add_done_callback(_collected)
             await asyncio.wait({collecting}, timeout=PLAN_WAIT_SECONDS)

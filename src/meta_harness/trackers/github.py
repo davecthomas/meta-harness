@@ -255,6 +255,13 @@ class GitHubTracker:
         await self._call(repo, WRITE_ISSUES, "PATCH", f"/repos/{repo}/issues/{number}", json=change)
         return True
 
+    async def ready_status(self) -> str:
+        """Any open issue will do: this tracker has no status but open and closed."""
+        return ""
+
+    async def make_ready(self, ref: str) -> bool:
+        return False
+
     async def close_unplanned(self, ref: str) -> bool:
         """Closes the issue as not planned, GitHub's own reason for work that will not be done."""
         repo, number = parse_ref(ref)

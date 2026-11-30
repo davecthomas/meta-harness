@@ -91,6 +91,8 @@ from meta_harness.planner import (
     planning,
     plans,
     progress,
+    ready,
+    ready_api,
     repos,
     settings,
     sizing,
@@ -415,9 +417,18 @@ def create_app(
             await title_one(goal)
 
     async def issues_to_plan(goal: dict) -> list:
+        """The issues a goal's planning task plans over (issues_found), without those that wait for a status.
+
+        Raises:
+            TrackerError: The goal's tracker could not be read.
+        """
+        return (await issues_found(goal))[0]
+
+    async def issues_found(goal: dict) -> tuple[list, list]:
         """The issues a goal already has, for its planning task to plan over: its label's open issues, those
         assigned to the meta-harness when it asked for them, and those picked for it by ref. Each once, and none
-        that another open goal holds. Empty for a goal that plans its issues from its description.
+        that another open goal holds. Empty for a goal that plans its issues from its description. And beside
+        them, the ones left out of planning for their status (ready.py).
 
         Raises:
             TrackerError: The goal's tracker could not be read.
@@ -448,21 +459,40 @@ def create_app(
         approved = {link["ref"]: link for link in links if link.get("picked") or link.get("run_anyway")}
         # And it still says what it said then: one its author changed since waits to be read again.
         read = {ref for ref, link in approved.items() if ref in found and await still_as_read(found[ref], link)}
-        return [
+        mine = {link["ref"]: link for link in links}
+        parts = {ref for link in links for ref in link.get("split_into") or []}
+        open_issues = [
+            i
+            for i in found.values()
+            if i.state == "open" and i.ref not in under_way and holders.get(i.ref, goal["id"]) == goal["id"]
+        ]
+        waiting = [i for i in open_issues if ready.waits(i, mine.get(i.ref), i.ref in parts)]
+        left_out = {i.ref for i in waiting}
+        planned = [
             # Anyone may open an issue, and the planning agent reads these as its instructions' material. So an
             # issue from someone with no write access reaches it by its title alone until an operator has read it,
             # as it reaches no task before then.
             i if i.ref in read or not outside_author(i) else dataclasses.replace(i, body=planning.WITHHELD)
-            for i in found.values()
-            if i.state == "open" and i.ref not in under_way and holders.get(i.ref, goal["id"]) == goal["id"]
+            for i in open_issues
+            if i.ref not in left_out
         ]
+        return planned, waiting
+
+    async def must_be_complete(goal: dict) -> bool:
+        """Whether the goal's project asks for a status, so each issue Muxxy creates there must be complete."""
+        return bool(await ready.asked_for(goal_tracker(tracker, goal)))
 
     async def plan_one(goal: dict, who: str) -> bool:
         """Start a planning goal's planning task, over the issues the goal already has. A failure is logged:
-        Replan on its page starts it again. A goal that plans over issues that exist, and has none open yet, is
+        Replan on its page starts it again. While issues wait for a status and the goal's owner has chosen
+        nothing for them, it waits for that choice: they are asked once, before the run is paid for. A yolo goal
+        asks nobody, and plans the rest. A goal that plans over issues that exist, and has none open yet, is
         not planned: a planning run would spend on nothing. It goes back to not started, and False comes back."""
         try:
-            issues = await issues_to_plan(goal)
+            issues, waiting = await issues_found(goal)
+            undecided = await asyncio.to_thread(ready.record, goal, waiting)
+            if undecided and goal.get("autonomy") != yolo.YOLO:
+                return True
             from_text = goal["modality"] in store.PLANNED_MODALITIES or await asyncio.to_thread(specs.of, goal["id"])
             if not issues and not from_text and not goal.get("plan_approved_at"):
                 await asyncio.to_thread(move_with, goal["id"], who, "paused", {"planning"})
@@ -618,7 +648,15 @@ def create_app(
 
             # A planning goal's ended planning task becomes its plan.
             async def collect(goal: dict) -> None:
-                await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan)
+                # One that waits for its owner to choose issues is looked at again: their statuses, or the
+                # goal's autonomy, may have changed since.
+                if await asyncio.to_thread(ready.waits_for_choice, goal["id"]):
+                    if await asyncio.to_thread(ready_api.waits_to_plan, goal):
+                        await plan_one(goal, owners.owner_of(goal) or "planner")
+                        return
+                await planning.collect(
+                    goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete
+                )
                 await suggest(goal)
                 await review(goal)
                 # A yolo goal takes its plan's recommended step itself (planner/yolo.py).
@@ -2200,7 +2238,19 @@ def create_app(
         goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"active", "stalled"})
         return goal
 
-    plan_api.register(app, operator, load, events, tracker, tasks, activate, issues_to_plan, plan_again, sizer=size)
+    plan_api.register(
+        app,
+        operator,
+        load,
+        events,
+        tracker,
+        tasks,
+        activate,
+        issues_to_plan,
+        plan_again,
+        sizer=size,
+        complete_of=must_be_complete,
+    )
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
     repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy)
@@ -2211,6 +2261,7 @@ def create_app(
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.
     size_now = sizer or functools.partial(sizing.size_issue, policy=retrying.DEFAULT)
     sizing_api.register(app, operator, load, events, tracker, sweep_one, tasks=tasks, sizer=size_now)
+    ready_api.register(app, operator, load, events, plan_one, sweep_one)
     unstick_api.register(app, operator, load, tasks)
     specs.register(app, operator, load)
     cancel_issues.register(app, operator, load, tracker, tasks)

@@ -33,7 +33,7 @@ from psycopg.types.json import Jsonb
 from meta_harness.config import ai_models
 from meta_harness import db, outbound, retrying
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import assignees, drafting, planning, plans, splits, store, voice
+from meta_harness.planner import assignees, drafting, planning, plans, ready, splits, store, voice
 from meta_harness.planner.actions import ACTIONS, STATE_ACTIONS, actionable  # noqa: F401 - the names an update's callers use
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
@@ -360,6 +360,8 @@ def digest(found: dict[str, Any]) -> str:
     if found.get("not_assigned"):
         # Only when there are some, so a goal with none keeps the digest it had.
         key["not_assigned"] = sorted([i["ref"], i["person"]] for i in found["not_assigned"])
+    if found.get("not_moved"):
+        key["not_moved"] = sorted(i["ref"] for i in found["not_moved"])
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -511,6 +513,9 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     # The issues the tracker would not assign to the person the goal names (assignees.py).
     if unassigned := await asyncio.to_thread(assignees.not_assigned, events, goal["id"], links):
         found["not_assigned"] = unassigned
+    # The issues Muxxy created that could not be moved to the status their project asks for (ready.py).
+    if unmoved := await asyncio.to_thread(ready.not_moved, events, goal["id"], links):
+        found["not_moved"] = unmoved
     state = digest(found)
     return links, plan, suggestion, tasks_of_goal, before, found, state
 
@@ -569,6 +574,7 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
         raise UpdateError("the model wrote an empty update")
     written.needs_you = actionable(written.needs_you, goal, links, tasks_of_goal, suggestion, plan)
     written.needs_you += assignees.needs(found.get("not_assigned"), written.needs_you)
+    written.needs_you += ready.needs(found.get("not_moved"), written.needs_you)
     passed = await _checked(written)
     saved = await asyncio.to_thread(_save, goal["id"], state, written, (plan or {}).get("version"))
     payload = {"goal_id": goal["id"], "number": saved["number"], "model": written.model, "usd_cost": written.usd_cost}

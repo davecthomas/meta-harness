@@ -74,6 +74,13 @@ class WithOwn:
         tracker = self._told(ref)
         return await tracker.set_status(ref, status) if tracker else False
 
+    async def ready_status(self) -> str:
+        return await self.primary.ready_status()
+
+    async def make_ready(self, ref: str) -> bool:
+        # What lets a goal take the issue in, not its progress: made whatever the tracker shows by itself.
+        return await self._of(ref).make_ready(ref)
+
     async def close_unplanned(self, ref: str) -> bool:
         # The operator's own decision on the issue, not its progress: made whatever the tracker shows by itself.
         return await self._of(ref).close_unplanned(ref)
@@ -180,6 +187,12 @@ class Trackers:
 
     async def set_status(self, ref: str, status: str) -> bool:
         return await self.for_ref(ref).set_status(ref, status)
+
+    async def ready_status(self) -> str:
+        return await self.named(self.default(), "the default").ready_status()
+
+    async def make_ready(self, ref: str) -> bool:
+        return await self.for_ref(ref).make_ready(ref)
 
     async def close_unplanned(self, ref: str) -> bool:
         return await self.for_ref(ref).close_unplanned(ref)

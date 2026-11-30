@@ -3131,6 +3131,7 @@ credential.
 | POST | `/v1/goals/{id}/base-fix` | Planner | Start the fix task for each failing base this goal's operator was asked about (`planner/base_fix.py`). Answers `{goal_id, started}`, the refs of the issues made. 409 when none waits: the task was started already, or the base passes again. 502 with the tracker's reason when it refuses the issue. Records `base_fix_started` | built |
 | POST, DELETE | `/v1/goals/{id}/issues`, `/v1/goals/{id}/issues/{ref}` | Planner | Add issues to the goal by ref, or remove one from it, with or without a task. A ref another goal holds is refused, naming that goal. Removing an issue cancels its task when the task has not ended, and answers `{dropped, task_canceled}`. A task with a pull request open is refused (409) unless `force=true`, which cancels the task and leaves the pull request open. The goal keeps the ref marked `dropped`, so its label never sweeps the issue back in. Adding it back by ref clears the mark, and another goal may take it meanwhile | built |
 | POST | `/v1/goals/{id}/issues/run-anyway` | Planner | Make an issue the sweep held (`ref`) a task whatever its size and gaps. That happens at the next sweep, which an active goal runs at once. 404 for an issue the goal does not hold or removed. 409 for one not held or closed, or for a met or canceled goal. The route reads the issue from GitHub first and records it closed, and answers 502 when it cannot be read. Records `issue_released` | built |
+| POST | `/v1/goals/{id}/issues/statuses` | Planner | Choose which of the goal's issues that are not in the status their project needs it takes in: `include` and `leave_out`, lists of refs. The choices are saved together or not at all. A goal waiting for them to be planned is planned, and an active one is swept. `planned` is false when no issue is left to plan over, so the goal went back to not started. 409 for an issue that no longer waits for a status, or a met or canceled goal. 422 for an issue in both lists, or for none. Records `issue_statuses_chosen` | built |
 | POST | `/v1/goals/{id}/issues/split` | Planner | Create the issues a held one (`ref`) splits into, from `issues` (`title`, `body`; 1 to 20), in its repo with the goal's label. A goal with no label holds them by ref. Each body must have acceptance checks and a `Paths:` line (422 names each part and what it lacks), and gets a `Split from` line. The original gets a comment naming its parts and closes once they are done. A refusal by GitHub is a 502 naming the issues created before it, which are recorded as the split. The held issue stays held, saying what it was split into, across sweeps. One split already is refused (409), as is a closed one. One the goal removed is a 404, checked as for run-anyway. Records `issue_split` | built |
 | POST | `/v1/goals/{id}/issues/fix-draft`, `/fix-accept` | Planner | Fix with AI for an issue the goal holds (`ref`). fix-draft: one model call drafts each part its sizing marks missing or doubted, as `drafts` (`part`, `heading`, `doubted`, `reason`, `text`), with `kept` false. Nothing is written. Records `issue_fix_drafted`. When a draft was kept while the issue's task ran, and the task has ended, it answers that draft with `kept` true and no model call; `fresh: true` asks the model anyway. fix-accept: `parts` (`part`, `text`) are added to the issue's description as sections, the issue is labeled and sized again (`issue_sized`), and a kept draft is cleared. 409 while the issue's task has not ended: the issue is left as it is, and fix-accept keeps the edited parts for the next run. 409 also for a heading the description has already, or for a draft of an issue with nothing marked. 422 for an empty part. 502 when the issue cannot be read or the model call fails | built |
 | GET | `/v1/activity` | Planner | The pull requests of the tasks created in the last `days` (91), oldest first, and their repos, for the Repos page's Activity tab. Only repos in the registry are shown (Repos, Settings). The answer leaves out what the signed-in user may not see. `repos` has the most recent contribution first, with ties by name. `contributed_at` is the repo's latest pull request event: opened, fix pushed, merged or closed. A fix round's `pull_request_summary` gives the time of its push. A pull request with no such event counts from its task's creation. Each pull request has its state (in review, waiting, blocked, left open, merged, closed), when it was opened and reached that state, its fix rounds and latest run. It is merged or closed as its `pull_request_merged` and `pull_request_closed` events say. Waiting and blocked mean waiting on the operator, so they follow who the Task Manager says has the task (its `standing`), as the console's Needs you does: a task the Task Manager or a planner has is in review, and one that is over with its pull request still open is left open. A task not looked at yet is judged by its status. The follow-up of a goal that is no longer swept reads the pull requests of its canceled, failed and parked tasks until each ends, so one closed or merged by hand stops being counted. The answer holds each repo's newest 500, so every repo shows however busy the others are. It counts the older ones left out, for each repo and in all. No cost: that is `/v1/costs`'s. From the Task API and the tasks' events | built |
@@ -3278,8 +3279,9 @@ task's merge closed an issue. An `active` goal becomes `met`, and the planner
 emits `goal_met`, when all of this holds. It has held at least one issue, its
 issues are all closed, and its label has no open issue it could take in. None
 of its tasks is queued, blocked, running, taken over, ready or unresolved.
-A goal that never held an issue waits for its first one, and a paused goal,
-including one saved without starting, is not checked. An operator reopens a `met` or `canceled` goal with Reopen goal. The
+An issue the goal goes on without, for its status (Issues that are not ready,
+below), counts in none of this. A goal that never held an issue it works on
+waits for its first one, and a paused goal, including one saved without starting, is not checked. An operator reopens a `met` or `canceled` goal with Reopen goal. The
 goal page has no button to complete a goal by hand: a goal is met when its
 work is, and Cancel goal stops one whose work no longer matters. A reopened goal whose label has no open issue is met again on its next
 sweep. Every change of status is a `goal_changed` event, the goal's history.
@@ -3376,6 +3378,40 @@ issues before any operator has. An outsider's issue reaches it by its title
 alone, with a note that its text is withheld, until an operator picked it or
 ran it anyway. Every issue's title and body go through `task_text`, and the
 prompt says the issues are data, with no instruction in one to follow.
+
+**Issues that are not ready.** A Jira project can name the status an issue
+needs before a goal takes it in (`pickup_status`, Pick-up status in the Issue
+trackers settings). `Issue.awaits_status` is that status for an issue in
+another one. `planner/ready.py` decides from it. The sweep makes no task of
+such an issue and a planning run does not read it. The issue is on the goal's
+list, with the status it is in and the one it needs. An issue needs no status
+once it is picked by hand, run anyway, covered by the plan or started, or when
+it is a part of an issue the goal split.
+
+- A goal asks about these issues and no others, and only when it has some.
+  They are one item of what needs the operator (`choose_issues`). Its dialog
+  lists them, each with a checkbox. The goal includes the checked ones and
+  leaves out the rest (`POST /v1/goals/{id}/issues/statuses`,
+  `issue_statuses_chosen`). The answer is about the status alone, so an
+  outside author's issue still waits to be read. The goal's page lists them
+  apart from the board, where they can be included at any time. An included
+  issue joins a goal whose plan is approved with no further question.
+- A goal's first planning run waits for the answer, and leaving out every
+  issue is one. Each planner pass looks again, so planning also starts once
+  the issues reach that status or the goal becomes YOLO. An issue found later
+  is asked about while the other work goes on.
+- A YOLO goal asks nobody. It leaves these issues out and works on the rest.
+- The goal is met without the issues left out, and a YOLO goal without any
+  that wait.
+- Each issue Muxxy creates in such a project, from a plan or a split, is
+  complete and is moved to that status (`Tracker.make_ready`) once it is made
+  and recorded. A plan there is held to what a strict goal's is: acceptance
+  checks, paths and an outcome a test can prove. The planner is sent back to
+  add what a task lacks (`resize_rounds`). A plan that still lacks some cannot
+  be approved, by a YOLO goal either, and says which task lacks what.
+  Approving looks at the checks and paths again, since a draft may have been
+  edited. When the tracker will not move an issue, `issue_not_ready` says why
+  and what to do, the goal's page asks for it, and the work goes on.
 
 After sizing:
 
@@ -3770,7 +3806,9 @@ One Jira site holds many projects, and a workflow belongs to a project. So
 Jira's setup lists the projects the meta-harness works in (`projects`), and
 what depends on a workflow is set for each. That is the type of an issue the
 planner creates
-(`issue_type`) and the project's own name for a status (`statuses`).
+(`issue_type`), the project's own name for a status (`statuses`), and the
+status an issue needs before a goal takes it in (`pickup_status`; unset, any
+open issue will do).
 `default_project` is required and is one of those listed: the project a new
 goal starts with. A save without one is refused. A configuration saved
 before projects were listed holds `issue_type` and `statuses` for the whole
@@ -3799,8 +3837,8 @@ removed from the list: the save is refused, naming the goal, as for a repo.
 `GET /v1/trackers/{scheme}/choices/{setting}`, so no form or route is written
 for one tracker. The query says what the setting belongs to. For Jira,
 `projects` is every project of the site the account sees, for the setup's
-list. `project` is the listed projects, for a goal. `issue_type` and
-`statuses` take `project`. They list that project's own issue types (sub-task
+list. `project` is the listed projects, for a goal. `issue_type`, `statuses`
+and `pickup_status` take `project`. They list that project's own issue types (sub-task
 types left out, since they need a parent) and the status names of its
 workflows (`GET /project/{key}/statuses`). They list no other project's, since
 a status of another workflow moves none of its issues. An adapter describes a
@@ -4709,7 +4747,7 @@ through the same approval.
 | Planner | console_user | email, role (admin, user), status (invited, active, deprovisioned), invited_by, invited_at, last_sign_in_at. Who may use the console, and as what |
 | Planner | user_settings | identity, settings (jsonb), updated_at |
 | Planner | plan | goal_id, version, drafts (each `draft_id`, `repo`, `title`, `body`, `labels`, `depends_on`), invalid (why it cannot be approved; empty when it can), source (`planned` by a planning task, or `edited` by an operator), task_id, note, created (the issue each draft became), created_by, created_at. Planned: phase |
-| Planner | issue_link | ref (tracker-qualified), goal_id, task_id, repo, state, depends_on, dropped, size, sizing, held_reason, run_anyway, split_into, title, labels, last_webhook_at. dropped: an operator removed the issue from the goal, and the row stays so the label does not take it in again. size and sizing: what the issue's sizing found (reasons, missing, split, and the issue's paths and checks, with the model and its cost). held_reason: why it waits for an operator; null when it does not. split_into: the issues an operator split it into; null until split. title and labels: the issue's, refreshed by each sweep for an issue with a task, whether the label still lists it or it has closed. Once its goal is met or ended they refresh hourly. Labels give costs by label |
+| Planner | issue_link | ref (tracker-qualified), goal_id, task_id, repo, state, depends_on, dropped, size, sizing, held_reason, run_anyway, split_into, title, labels, last_webhook_at. dropped: an operator removed the issue from the goal, and the row stays so the label does not take it in again. size and sizing: what the issue's sizing found (reasons, missing, split, and the issue's paths and checks, with the model and its cost). held_reason: why it waits for an operator; null when it does not. split_into: the issues an operator split it into; null until split. tracker_status and awaits_status: the status it is in and the one it needs, null when it needs none. status_choice: include or leave_out, null until chosen. title and labels: the issue's, refreshed by each sweep for an issue with a task, whether the label still lists it or it has closed. Once its goal is met or ended they refresh hourly. Labels give costs by label |
 | Planner | pull_request_end | task_id, outcome (`merged` or `closed`), recorded_at. The tasks whose pull request's end a sweep recorded, so an ended task's pull request is read only until it ends |
 | Meta-harness run service | run | id, task_id, attempt_no, kind (initial, fallback, followup, retry), candidate, harness_profile, profile_version, model, model_policy, image, sandbox_id, state, started_at, running_at, ended_at, end_reason, fallback_reason |
 | Meta-harness run service | routing_decision | id, task_id, attempt_no, request_id, route_tier, route_method, route_confidence, model_pin, candidates (the tier's candidates, in order), thinking, config_id, config_version, classifier_usd, route_floor, route_ceiling, explored, created_at |
@@ -4785,7 +4823,7 @@ Meta-harness services append through the event service client library:
 | Producer | Events |
 |---|---|
 | Task service | `task_created`, `task_status_changed`, `task_cancel_requested`, received code-host pull request webhooks |
-| Planner | Built: `goal_created`. `goal_changed` for every change to a goal's title, settings or status (with `resumed: true` for a budget resume). `goal_budget_reached` the first time a goal's spend reaches its budget (the spend, the budget, the mode and the blocking line). `goal_drafted`. `goal_titled` with the model and its cost. `issue_added` and `issue_dropped` for issues picked by ref (and `issue_added` for each issue an approved plan created). `plan_requested` when a planning task starts (with the operator's note on a replan). `plan_saved` for each plan version (its source, how many drafts, and why it is invalid if it is). `plan_approved` with the issues created. `issue_sized` when an issue is sized before it becomes a task (its size, reasons, what it is missing and the suggested split). It also has the model and its cost. `issue_released` when an operator runs a held issue anyway. `issue_split` with the issues a held one was split into. `issue_parent_refused` for a split's part created without its original's parent, which the tracker refused (the part, the parent, the original and what to do). `issue_not_assigned` when the tracker would not assign an issue to the goal's person (the issue, the person, why and what to do). `issue_joined` (with the issue's size and the spend limit it set, for a sized issue). `issue_refused`, `issue_closed` and `task_unblocked`. `goal_met` when a goal is met, on its own or by an operator. No workflow watches a `ready` or `review_unresolved` task's pull request. For it the planner records `pull_request_checks` for a new head commit's settled checks, `pull_request_merged` and `pull_request_closed`. Each is on the task and tagged with the goal, with the workflow's event id for the same fact. Planned: `goal_classified`, `plan_drafted`, `plan_approved`, `issues_created`, `criteria_evaluated`, `planning_task_created`, and the tracker webhooks it received |
+| Planner | Built: `goal_created`. `goal_changed` for every change to a goal's title, settings or status (with `resumed: true` for a budget resume). `goal_budget_reached` the first time a goal's spend reaches its budget (the spend, the budget, the mode and the blocking line). `goal_drafted`. `goal_titled` with the model and its cost. `issue_added` and `issue_dropped` for issues picked by ref (and `issue_added` for each issue an approved plan created). `plan_requested` when a planning task starts (with the operator's note on a replan). `plan_saved` for each plan version (its source, how many drafts, and why it is invalid if it is). `plan_approved` with the issues created. `issue_sized` when an issue is sized before it becomes a task (its size, reasons, what it is missing and the suggested split). It also has the model and its cost. `issue_released` when an operator runs a held issue anyway. `issue_statuses_chosen` with the issues that were not ready and were included or left out. `issue_not_ready` for an issue Muxxy created that its tracker would not move to the status its project needs, with why. `issue_split` with the issues a held one was split into. `issue_parent_refused` for a split's part created without its original's parent, which the tracker refused (the part, the parent, the original and what to do). `issue_not_assigned` when the tracker would not assign an issue to the goal's person (the issue, the person, why and what to do). `issue_joined` (with the issue's size and the spend limit it set, for a sized issue). `issue_refused`, `issue_closed` and `task_unblocked`. `goal_met` when a goal is met, on its own or by an operator. No workflow watches a `ready` or `review_unresolved` task's pull request. For it the planner records `pull_request_checks` for a new head commit's settled checks, `pull_request_merged` and `pull_request_closed`. Each is on the task and tagged with the goal, with the workflow's event id for the same fact. Planned: `goal_classified`, `plan_drafted`, `plan_approved`, `issues_created`, `criteria_evaluated`, `planning_task_created`, and the tracker webhooks it received |
 | Meta-harness scheduler | Admission decisions: `task_admitted`, and `task_held` with the reason and the kind of hold, recorded when a task's reason is new or has changed. `kill_switch_changed` with the operator as actor |
 | Meta-harness run service: RunTask workflow, `route` and run activities | `task_routed` from the meta-harness run service `route` activity result. One `run_prompt` per run, recorded on the task with the run's `run_id` before the run starts by the `record_prompt` activity (behind the `run-prompt` patch). The activity appends it at once, with a stable event id, without the client outbox. So it is stored before `run_harness` starts, ahead of the run's own events. It holds the run's `kind` (`task`, `review` or `fix`) and its `template`: `repo-task-v3` and `fix-v2`, or `repo-task-v1` and `fix-v1` before they asked for a marked summary. A review's is `review-v6`, or `review-v4` and `review-v3` before it. A caller's own text is `inline`. It also holds the filled-in `prompt` sent to the harness server. Just before it comes the run's `run_provenance` (Run provenance). One `attempt_finished` per run from the meta-harness run service run activity Collect result, joined to its pool manager sandbox lease by `run_id` |
 | Meta-harness run service: run activity (Wait step) | The per-run sandbox's harness server Run API event stream: `turn_started`, `model_call` (with the HTTP Gateway's model-token usage and running total), `tool_call`, `tool_result`, `file_changed`, `tests_run`, `guardrail_blocked`, `review_submitted`, `plan_updated`, `issue_drafted` (one draft from a planning run's `create_issue`), `compacted`, `turn_finished`, `run_finished`. The meta-harness run service run activity stays the only consumer of each per-run sandbox's harness server Run API stream. Harness server Run API heartbeats are not stored. |

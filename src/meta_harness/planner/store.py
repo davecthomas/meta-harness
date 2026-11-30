@@ -58,7 +58,10 @@ LINK_COLUMNS = (
     "replied, "
     # When an approved plan, or an operator after it, took the issue into the goal, and what the plan says it
     # waits on beside what its own text names.
-    "planned_at, plan_depends_on"
+    "planned_at, plan_depends_on, "
+    # The status the issue is in and the one it needs first, while it waits for one, and what the goal's owner
+    # chose for it (ready.py).
+    "tracker_status, awaits_status, status_choice"
 )
 
 
@@ -598,6 +601,35 @@ def set_link_held(conn: psycopg.Connection, ref: str, reason: str | None) -> Non
             "WHERE ref = %s AND split_into IS NULL",
             (reason, reason, ref),
         )
+
+
+def set_link_status(conn: psycopg.Connection, ref: str, goal_id: str, status: str | None, awaits: str | None) -> None:
+    """Record the status the goal's issue is in and the one it waits for, or with None that it waits for none.
+    Then a choice to leave it out goes too, since it is in that status now. A choice to include it stays."""
+    conn.execute(
+        "UPDATE planner.issue_link SET tracker_status = %s, awaits_status = %s, "
+        "status_choice = CASE WHEN %s::text IS NULL THEN NULLIF(status_choice, 'leave_out') ELSE status_choice END "
+        "WHERE ref = %s AND goal_id = %s",
+        (status, awaits, awaits, ref, goal_id),
+    )
+
+
+def choose_statuses(conn: psycopg.Connection, goal_id: str, choices: dict[str, str]) -> None:
+    """Record what the goal's owner chose for issues that wait for a status: include or leave_out, by ref. All
+    of them or none.
+
+    Raises:
+        GoalError: One of them does not wait for a status in this goal now.
+    """
+    with conn.transaction():
+        for ref, choice in choices.items():
+            changed = conn.execute(
+                "UPDATE planner.issue_link SET status_choice = %s WHERE ref = %s AND goal_id = %s "
+                "AND awaits_status IS NOT NULL AND task_id IS NULL AND state = 'open' AND NOT dropped",
+                (choice, ref, goal_id),
+            )
+            if changed.rowcount != 1:
+                raise GoalError(f"{ref} no longer waits for a status in this goal. Reload the page and choose again")
 
 
 def release_for_task(conn: psycopg.Connection, ref: str, goal_id: str, linked: bool = False) -> str:
