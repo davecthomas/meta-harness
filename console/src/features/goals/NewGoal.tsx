@@ -128,7 +128,8 @@ export function NewGoal() {
     setParams(kept);
   }
   // The furthest panel answered: a panel before it shows its answer, one after it is not reached yet.
-  const [reached, setReached] = useState(1);
+  // An address that names the source and the second panel (from new user setup) has answered the first.
+  const [reached, setReached] = useState(source && step === 2 ? 2 : 1);
 
   const [repos, setRepos] = useState<string[]>([]);
   // Whether the registered repos have been read: only then does "none" mean there are none.
@@ -685,6 +686,7 @@ export function NewGoal() {
                   untracked={untracked}
                   parentAsked={parentAsked}
                   parent={parent}
+                  starts={params.get("spec") === "issue" ? "issue" : "repo"}
                   open
                   onParent={(ref) => {
                     const { parent: _gone, ...rest } = trackerSettings;

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Group, Text } from "@mantine/core";
 import { IconEye } from "@tabler/icons-react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 
 // A sysadmin can see the console as a regular user does: the admin menus and pages go, and the edge and the
@@ -37,6 +38,8 @@ export function ViewAsBanner() {
     <Group h={VIEW_BANNER_HEIGHT} px="md" gap="md" justify="center" wrap="nowrap" bg="orange.7" data-testid="view-as-banner" role="status">
       <IconEye size={18} color="white" aria-hidden />
       <Text size="sm" fw={600} c="white" truncate>{error ?? "You are viewing Muxxy as a regular user."}</Text>
+      {/* At its first step, whatever this account has set up already. */}
+      <Button size="compact-sm" variant="white" color="dark" component={Link} to="/setup?step=1">New user setup</Button>
       <Button size="compact-sm" variant="white" color="dark" loading={busy} onClick={() => void back()}>Back to sysadmin view</Button>
     </Group>
   );

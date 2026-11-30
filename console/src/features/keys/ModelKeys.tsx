@@ -9,6 +9,8 @@ export interface ModelKey {
   provider: string;
   name: string;
   set: boolean;
+  // Whether a model Muxxy uses for this user's work needs a key from this provider.
+  needed?: boolean;
   hint: string;
   set_at: string | null;
 }
@@ -32,7 +34,8 @@ const say = (err: unknown): string => (err instanceof Error ? err.message : Stri
 // The signed-in user's own model provider keys, on their Settings page: one for each provider, set or removed
 // here. Their keys pay for every model call made for their work. A saved key is never shown again: the field
 // empties and the row says which key is set by its last four characters.
-export function ModelKeysSection() {
+// embedded: in new user setup, which has its own title and words. onChanged: a key was saved or removed.
+export function ModelKeysSection({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
   const [found, setFound] = useState<ModelKeys | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState<Record<string, string>>({});
@@ -49,6 +52,7 @@ export function ModelKeysSection() {
     setError(null);
     try {
       setFound(await action());
+      onChanged?.();
       setTyped((now) => ({ ...now, [provider]: "" }));
       // Saved or removed: the row goes back to showing how the key stands.
       setEditing((now) => ({ ...now, [provider]: false }));
@@ -61,13 +65,17 @@ export function ModelKeysSection() {
 
   const ownKey = (found?.keys ?? []).some((key) => key.set);
   return (
-    <Paper p="md" withBorder maw={720} mb="lg" data-testid="model-keys">
-      <Title order={4} mb="sm">Model keys</Title>
-      <Text size="sm" c="dimmed" mb="md">
-        {found?.deployment_keys && !ownKey
-          ? "Your work uses the deployment's keys. You can add a key of your own, and it will pay for your work instead."
-          : "Your keys pay for every model call made for your work."}
-      </Text>
+    <Paper p={embedded ? 0 : "md"} withBorder={!embedded} maw={720} mb={embedded ? 0 : "lg"} data-testid="model-keys">
+      {!embedded && (
+        <>
+          <Title order={4} mb="sm">Model keys</Title>
+          <Text size="sm" c="dimmed" mb="md">
+            {found?.deployment_keys && !ownKey
+              ? "Your work uses the deployment's keys. You can add a key of your own, and it will pay for your work instead."
+              : "Your keys pay for your goals' planning, coding and reviews."}
+          </Text>
+        </>
+      )}
       <ErrorAlert error={error} />
       <Stack gap="sm">
         {(found?.keys ?? []).map((key) => {
@@ -112,7 +120,7 @@ export function ModelKeysSection() {
                   label={
                     <Group gap={6} component="span">
                       {key.name}
-                      {!key.set && !found?.deployment_keys && <StateLabel state="warn">Not set</StateLabel>}
+                      {!key.set && !found?.deployment_keys && (key.needed === false ? <Text span size="xs" c="dimmed">Optional</Text> : <StateLabel state="warn">Not set</StateLabel>)}
                     </Group>
                   }
                   aria-label={`${key.name} API key`}

@@ -6,11 +6,10 @@ import { api } from "../../api";
 import { call } from "../../client";
 import { useAdmin } from "../../components/Role";
 import { SubTitle } from "../../components/ui";
+import { SetupReminder } from "../setup/Reminder";
 
-// What a new deployment, and each new user, needs before any work runs, in order, each step ticked once it is
-// done and linking to where it is done. A sysadmin sees the deployment's steps and their own. A user sees
-// only their own: connect GitHub, add a model key, create a goal. Nothing told an invited user those came
-// first, and New goal refused them with "add a model key first". It shows on the Overview until every step is done, then never again. Nothing else in the
+// What a new deployment needs before any work runs, in order, each step ticked once it is done and linking to
+// where it is done. A sysadmin sees the deployment's steps and their own. It shows on the Overview until every step is done, then never again. Nothing else in the
 // console says the order: a goal needs a repository, a repository needs the GitHub App, and an issue needs
 // the goal's label.
 
@@ -22,12 +21,14 @@ interface Step {
   says: string;
   to: string;
   button: string;
-  // Only an admin can do it; anyone else is told to ask one.
-  admin?: boolean;
 }
 
 export function GettingStarted() {
-  const admin = useAdmin();
+  // A user has their own setup, a step at a time (features/setup). This list is the sysadmin's.
+  return useAdmin() ? <DeploymentSteps /> : <SetupReminder />;
+}
+
+function DeploymentSteps() {
   const [steps, setSteps] = useState<Step[] | null>(null);
   useEffect(() => {
     // Read once, and only to decide whether to show: a failure leaves the checklist out, since each page it
@@ -72,7 +73,6 @@ export function GettingStarted() {
             says: "Add each repository your goals will change. You choose from the repositories the GitHub App is installed on.",
             to: "/config?kind=repos",
             button: "Add a repository",
-            admin: true,
           },
           {
             key: "tracker",
@@ -83,7 +83,6 @@ export function GettingStarted() {
               : "Muxxy reads a goal's issues from an issue tracker. GitHub Issues works with no setup. Jira needs its site address and a sign-in.",
             to: "/config?kind=trackers",
             button: "Open issue trackers",
-            admin: true,
           },
           ...own,
           {
@@ -103,13 +102,11 @@ export function GettingStarted() {
             button: "Open goals",
           },
         ];
-        // A user who is not an admin has their own steps only. The deployment's are a sysadmin's, and a list
-        // that opened with two steps a user could not take told them to ask someone and wait.
-        setSteps(admin ? all : all.filter((step) => !step.admin && step.key !== "issue"));
+        setSteps(all);
       },
       () => setSteps(null),
     );
-  }, [admin]);
+  }, []);
 
   if (!steps || steps.every((s) => s.done)) return null;
   const next = steps.find((s) => !s.done)!;
