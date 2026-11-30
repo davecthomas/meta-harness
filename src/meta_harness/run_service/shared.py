@@ -386,6 +386,8 @@ class ChecksResult:
     failed: list[FailedCheck] = field(default_factory=list)
     # The names of the checks that passed, so a review of this commit need not run them again.
     passed: list[str] = field(default_factory=list)
+    # A merge commit's failed checks that the merge did not break, so they are not this task's to fix.
+    inherited: list[str] = field(default_factory=list)
 
 
 # How a task ends when its run changed nothing because the base branch already has the work: its outcome, and

@@ -243,6 +243,10 @@ async def test_a_failure_judged_on_a_commit_another_task_merged_is_that_tasks_to
     async def newest(name, base, sha):
         return "c2"
 
+    async def parent_of(name, sha):
+        return {"c1": "c0", "c2": "c1"}.get(sha, "")
+
+    monkeypatch.setattr(code_host, "parent_of", parent_of)
     monkeypatch.setattr(code_host, "newest_containing", newest)
     request = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-9")
 
@@ -252,6 +256,33 @@ async def test_a_failure_judged_on_a_commit_another_task_merged_is_that_tasks_to
     base_repair.watch(repo, "main", "c2", "t-other", "")
     theirs = await ActivityEnvironment().run(activities.wait_merge_checks, request)
     assert theirs.state == "passed" and theirs.failed == []
+
+
+async def test_a_check_a_merge_broke_stays_that_tasks_when_another_task_merges_after_it(host, repo, monkeypatch):
+    """Two tasks merge back to back and the first broke a check. Each once took the failure for the other's."""
+    _merge_world(host, monkeypatch)
+    host.checks("success", sha="c0")
+    host.checks("failure", sha="c1")
+    host.head = "c2"
+    host.checks("failure")
+    base_repair.watch(repo, "main", "c2", "t-second", "")
+
+    async def newest(name, base, sha):
+        return "c2"
+
+    async def parent_of(name, sha):
+        return {"c1": "c0", "c2": "c1"}.get(sha, "")
+
+    monkeypatch.setattr(code_host, "parent_of", parent_of)
+    monkeypatch.setattr(code_host, "newest_containing", newest)
+
+    first = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-first")
+    broke = await ActivityEnvironment().run(activities.wait_merge_checks, first)
+    assert broke.state == "failed" and [check.name for check in broke.failed] == ["check-0"], "it broke it"
+
+    second = MergeChecksRequest(repo=repo, merge_sha="c2", base="main", task_id="t-second")
+    after = await ActivityEnvironment().run(activities.wait_merge_checks, second)
+    assert after.state == "passed" and after.failed == [], "the task that merged after it inherited the failure"
 
 
 async def test_a_tasks_own_merge_reruns_a_failed_job_before_any_fix_run(host, repo, monkeypatch):

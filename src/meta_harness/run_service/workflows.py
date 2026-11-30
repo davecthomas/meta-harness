@@ -1248,6 +1248,9 @@ class RunTask:
                 )
             if checks.state in ("passed", "none"):
                 found = "passed" if checks.state == "passed" else "none ran"
+                if checks.inherited:
+                    # Said, so a merge whose deploy the base had already broken is not read as live.
+                    found = f"passed, but for {', '.join(checks.inherited)}, which this merge did not break"
                 return "merged", f"{reason}; the merge commit's checks: {found}"
             if checks.state == "pending":
                 return (

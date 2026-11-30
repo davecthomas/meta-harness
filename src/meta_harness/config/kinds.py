@@ -391,7 +391,9 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
                     )
     wait = document.get("merge_wait_minutes")
     if wait is not None and (isinstance(wait, bool) or not isinstance(wait, int) or wait < 0):
-        reasons.append("merge_wait_minutes must be a whole number of minutes, 0 or more (0: the default branch is not repaired)")
+        reasons.append(
+            "merge_wait_minutes must be a whole number of minutes, 0 or more (0: the default branch is not repaired)"
+        )
     reasons += check_size_limits(document.get("max_usd_by_size"), task_ceiling)
     if others is not None:
         profiles = (others.get("profiles") or {}).get("profiles", {})

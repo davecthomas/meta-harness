@@ -1272,7 +1272,7 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
                 failed = await _failed_checks(request.repo, runs)
                 inherited = await _not_this_merges(request, failed) if failed and repairs else []
                 failed = [check for check in failed if check.name not in inherited]
-                result = ChecksResult(state="failed" if failed else "passed", failed=failed)
+                result = ChecksResult(state="failed" if failed else "passed", failed=failed, inherited=inherited)
                 break
         if not runs and waited >= NO_CHECKS_SECONDS:
             result = ChecksResult(state="none")
@@ -1334,26 +1334,30 @@ def _live(repo: str, result: ChecksResult) -> dict[str, Any]:
 
 
 async def _not_this_merges(request: MergeChecksRequest, failed: list[FailedCheck]) -> list[str]:
-    """The failed checks that are the base's own and not this merge's, so no fix run of this task is spent on
-    them. Merges do not wait for one another, so a merge commit can show a failure it did not cause:
+    """The failed checks that are not this merge's to fix, so no fix run of this task is spent on them. Merges
+    do not wait for one another, so a merge commit can show a failure it did not cause. Each failure has one
+    owner, decided in this order:
 
-    - one that had already failed on the commit before the merge;
-    - one judged on a newer commit that another task merged (_merge_runs): that task's to fix.
+    - It had already failed on the commit before the merge: the base's own repair has it (base_repair.py).
+    - It failed on the merge commit itself: this task's. The task that merges next sees it as the first case.
+    - It failed only on a newer commit that judged it (_merge_runs), as a deploy canceled here does. It is the
+      task's that merged that commit, and this task's when no other task did.
 
-    Either way the base's one repair has it (base_repair.py), and the base is looked at so that it starts. When
-    it cannot be told, every failure is this merge's, as it was."""
+    The base is looked at so that its repair starts. When it cannot be told, every failure is this merge's, as
+    it was."""
     names = {check.name for check in failed}
+
+    def failures(runs: list[code_host.CheckRun]) -> set[str]:
+        return {r.name for r in runs if r.status == "completed" and r.conclusion not in base_repair.HEALTHY_CONCLUSIONS}
+
     try:
+        before = await code_host.parent_of(request.repo, request.merge_sha)
+        found = names & failures(await code_host.check_runs(request.repo, before) if before else [])
         newest = await code_host.newest_containing(request.repo, request.base, request.merge_sha)
         if newest and newest != request.merge_sha:
             theirs = await asyncio.to_thread(base_repair.merged_by, request.repo, newest)
-            found = names if theirs and theirs != request.task_id else set()
-        else:
-            before = await code_host.parent_of(request.repo, request.merge_sha)
-            runs = await code_host.check_runs(request.repo, before) if before else []
-            found = names & {
-                r.name for r in runs if r.status == "completed" and r.conclusion not in base_repair.HEALTHY_CONCLUSIONS
-            }
+            if theirs and theirs != request.task_id:
+                found |= names - failures(await code_host.check_runs(request.repo, request.merge_sha))
         if found:
             await look_at_base(request.repo, request.base, request.task_id, "")
     except Exception as err:  # noqa: BLE001 - the failures then go to this task's fix run, as before

@@ -1334,11 +1334,18 @@ base and nothing repairs it.
 What a task's merge broke is that task's to fix (`base_repair.watch`), so no
 second fix starts until it is over. Its failed jobs are rerun before its fix
 run, while its commit is the base's newest. Merges do not wait for each
-other, so a merge commit can show a failure its task did not cause. A check is
-not the task's to fix when it had already failed on the commit before the
-merge. Nor is it when it failed on a newer commit that another task merged.
-Both are left to the base's repair or to that other task. `merge_checks`
-lists them as `inherited`, and a deploy among them is not live. When whose
+other, so a merge commit can show a failure its task did not cause. Each
+failed check has one owner:
+
+- It had already failed on the commit before the merge: the base's own repair.
+- It failed on the merge commit and not before: the task that merged it,
+  whatever merged after it.
+- It failed only on a newer commit that judged it, as a deploy canceled on
+  the merge commit does: the task that merged the newer commit, when another
+  task did.
+
+`merge_checks` lists the checks that are not the task's as `inherited`, and
+the task's reason names them. A deploy among them is not live. When whose
 failure it is cannot be told, the task fixes it, as before.
 
 The merge commit's message
