@@ -18,6 +18,7 @@ from meta_harness import db, outbound
 from meta_harness.planner import splits
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import provenance, writing
+from meta_harness.tasks import reviews
 from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger("meta_harness.planner")
@@ -49,10 +50,11 @@ def left(events: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
         return "", []
     posted = [e for e in ordered if e["event_type"] == "pull_request_reviewed"]
     submitted = [e for e in ordered if e["event_type"] == "review_submitted"]
-    if not posted or len(submitted) < len(posted):
+    own = reviews.submissions(posted, submitted)[-1] if posted else None
+    if own is None:
         return str((merged["payload"] or {}).get("pr_url") or ""), []
     numbers = (posted[-1]["payload"] or {}).get("follow_ups") or []
-    findings = (submitted[len(posted) - 1]["payload"] or {}).get("findings") or []
+    findings = (own["payload"] or {}).get("findings") or []
     kept = [findings[n - 1] for n in numbers if 0 < n <= len(findings)]
     return str((merged["payload"] or {}).get("pr_url") or ""), kept
 

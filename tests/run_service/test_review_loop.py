@@ -16,6 +16,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from meta_harness.run_service.base_checks import BaseChecksRequest, BaseChecksResult, FailedBaseCheck
+from meta_harness.run_service.security_review import judged
 from meta_harness.run_service.shared import (
     BaseHealth,
     BaseHealthRequest,
@@ -44,6 +45,9 @@ from meta_harness.run_service.shared import (
     RouteRequest,
     RouteResult,
     RunTaskInput,
+    SecurityRequest,
+    SecurityResult,
+    SecurityVerdict,
 )
 from meta_harness.run_service.workflows import RunTask
 
@@ -105,6 +109,12 @@ class Script:
     approvals: list[str] = field(default_factory=list)
     # The task's own run changes no file, so there is no pull request at all.
     run_changes_nothing: bool = False
+    # Each security review, in order: what is answered with no run, or the verdict its run ends with (a list
+    # with the verdict, or None for a run with none). None left: the goal's level asks a person.
+    security: list[SecurityResult | list] = field(default_factory=list)
+    security_verdict: dict | None = None
+    security_asked: list[SecurityRequest] = field(default_factory=list)
+    security_kept: list[SecurityVerdict] = field(default_factory=list)
     # How long a merge waits for the base's own checks (0: it does not look), and how they stand each time it
     # looks: healthy, running or failed. None left: healthy.
     merge_wait_minutes: int = 0
@@ -176,6 +186,8 @@ class Script:
             review = None
             if request.prompt in ("review", "already_done"):
                 review = self.verdicts.pop(0)
+            if request.prompt == "security":
+                review = self.security_verdict
             return HarnessResult(
                 attempt=1,
                 run_id=request.run_id,
@@ -204,7 +216,7 @@ class Script:
             if digest := self.approvals.pop(0) if self.approvals else "":
                 assert request.can_wait, "only a workflow that can wait is told so"
                 files = [".github/workflows/ci.yml"]
-                return PublishResult("", "", "", files, pr_url="", created=False, approval=digest)
+                return PublishResult(BRANCH, "main", "", files, pr_url="", created=False, approval=digest)
             commit = "c0" if self.publishes == 0 else (self.fix_commits.pop(0) if self.fix_commits else "c-new")
             self.publishes += 1
             if (self.fix_changes_nothing and self.publishes > 1) or self.run_changes_nothing:
@@ -302,6 +314,21 @@ class Script:
                 same_diff=bool(same),
             )
 
+        @activity.defn(name="security_prompt")
+        async def security_prompt(request: SecurityRequest) -> SecurityResult:
+            self.security_asked.append(request)
+            answer = self.security.pop(0) if self.security else SecurityResult(asked=False)
+            if isinstance(answer, SecurityResult):
+                return answer
+            self.security_verdict = answer[0]
+            return SecurityResult(asked=True, subject=f"s-{request.subject or request.head_sha}", prompt="security")
+
+        @activity.defn(name="keep_security_review")
+        async def keep_security_review(request: SecurityVerdict) -> SecurityResult:
+            self.security_kept.append(request)
+            found = judged(request.review, request.reviewer)
+            return SecurityResult(True, found.passed, found.summary, found.findings, subject=request.subject)
+
         @activity.defn(name="bring_base")
         async def bring_base(request: BaseRequest) -> MergeResult:
             self.bases_asked.append(request)
@@ -338,6 +365,8 @@ class Script:
             wait_merge_checks,
             base_health,
             repair_base,
+            security_prompt,
+            keep_security_review,
             post_comment,
             review_policy,
             loop_prompt,

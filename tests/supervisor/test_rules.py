@@ -163,10 +163,19 @@ def test_a_ready_task_of_a_goal_that_merges_by_itself_is_seen_through_its_merge(
     assert blocked.owner == "operator" and "approval" in blocked.ask
 
 
-def test_a_ready_task_held_for_an_operator_is_never_sent_to_merge_by_the_supervisor():
-    """Its pull request changes files that run with the control plane's authority: only a person merges it."""
+def test_a_held_merge_is_asked_for_again_where_the_goal_merges_by_itself_once_per_commit():
+    """Asking for it has another model review it for security. Held at that commit all the same, it is a
+    person's."""
+    held = dataclasses.replace(_ready("clean", held_for_operator=True), auto_merge=True)
+    assert (decide(held).owner, decide(held).action) == ("supervisor", "merge")
+    again = decide(dataclasses.replace(held, merge_refused_at_head=True))
+    assert (again.owner, again.situation) == ("operator", "merge_held")
+
+
+def test_a_ready_task_held_for_an_operator_is_a_persons_where_a_person_merges():
+    """Its pull request changes files that run with the control plane's authority."""
     for how in ("clean", "conflict", "checks_failed", "checks_pending"):
-        held = decide(_ready(how, held_for_operator=True))
+        held = decide(dataclasses.replace(_ready(how, held_for_operator=True), auto_merge=False))
         assert (held.owner, held.situation, held.action) == ("operator", "merge_held", "")
         assert "Merge on the task's page" in held.ask
     from meta_harness.supervisor import moves

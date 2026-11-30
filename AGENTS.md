@@ -76,8 +76,10 @@ and what is planned.
 - Only the control plane writes to a code host. Nothing in a per-run sandbox
   may hold a code-host credential or write where the host will run it. A
   change to a workflow file is pushed only by `code_host.publish`, and only
-  once a person has approved exactly that change
-  (`src/meta_harness/tasks/workflow_changes.py`).
+  once exactly that change has passed: a person's approval
+  (`src/meta_harness/tasks/workflow_changes.py`), or at Assertive and YOLO a
+  security review by a model other than the author
+  (`src/meta_harness/run_service/security_review.py`).
 - Keep `docs/technical-design.md` true to the code: a change that alters a
   documented behavior updates the design in the same pull request.
 - A pull request sets no version. The version of a commit is worked out

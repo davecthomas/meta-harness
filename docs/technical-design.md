@@ -1084,19 +1084,21 @@ so a change made while the task runs applies. It squash-merges with `sha` set
 to the reviewed head commit. A commit that landed after the review goes back
 to the checks and a new review. A pull request that changes a file under
 `.github/` or `deploy/`, or `src/meta_harness/versioning.py`, is never merged
-on a review alone, whatever `auto_merge` says. The deploy runs that one file
+on that review alone. At Chill and Standard a person merges it. At Assertive
+and YOLO a security review by another model has to pass it first (below). The deploy runs that one file
 of `src/` to name the version: in a job of its own with no Google Cloud
 identity, whose answer the deploy job checks is a version before using it, and
 on the VM as `mh`, not root. A workflow runs with the repo's secrets, and a deploy
 applies its Terraform as the project's owner and its scripts as root on the
-VM. The task ends `ready`, naming the paths, and an operator's Merge takes it
-through.
+VM. Where a person merges it, the task ends `ready`, naming the paths, and an
+operator's Merge takes it through.
 
 A change to a file under `.github/workflows/` also waits before it is pushed.
 GitHub runs a changed workflow as soon as its branch is pushed, with the
-repo's secrets, before any review. So a person approves the change first, at
-every level. The push itself checks this (`code_host.publish`), so nothing
-else in the meta-harness can let one through.
+repo's secrets, before any review. So the change is passed first: by a person
+at Chill and Standard, and by a security review at Assertive and YOLO. The push
+itself checks this (`code_host.publish`), so nothing else in the meta-harness
+can let one through.
 
 - **What is approved.** Git compares the commit about to be pushed with where
   it left the base. The digest covers the changed files' paths, modes and
@@ -1106,7 +1108,7 @@ else in the meta-harness can let one through.
   `.gitattributes` in the run's workspace could otherwise hide it as binary.
   Characters that hide or reorder text are written out. A change over 100,000
   characters is refused, since nobody would read it all.
-- **Who approves.** A person signed in to the console who can see the task. An
+- **Who approves, at Chill and Standard.** A person signed in to the console who can see the task. An
   API key or a service's own work cannot. Their approval names the digest they
   were shown, and is refused when the change is another one by then
   (`tasks.workflow_change`, `workflow_change_approved`).
@@ -1123,6 +1125,40 @@ else in the meta-harness can let one through.
   in, with how to give it (`code_host.why_no_workflows`). Access that cannot
   be read counts as none. A run that changes a workflow file without it fails
   before anyone is asked, and the supervisor does not retry it.
+
+At Assertive and YOLO the goal's owner has asked not to be asked, so a model
+other than the author reviews these changes for security
+(`run_service/security_review.py`, behind the `security-review` patch). It
+reviews a workflow change before its push, and a pull request that changes the
+paths above before its merge.
+
+- **A capped run.** It is a review run on a reviewer pair from the task policy
+  (prompt `security-v1`), so the task's spend limit and its goal's budget hold.
+  It works on the repo's default branch. An `AGENTS.md` the author changed
+  cannot instruct it.
+- **What it reads.** The change is in its prompt, between markers that are made
+  new each time. No line is dropped, and characters that hide or reorder text
+  are written out. For a workflow change it is the change the push kept. For a
+  pull request it is the whole change, since a deploy file can run any other
+  file. Files under the paths above come first and are always whole. Another
+  file that GitHub does not show, or that does not fit, is named. The change
+  does not pass when a file with authority uses one that is not shown.
+- **What a verdict covers.** A pass is a clean verdict with no finding. It is
+  kept for one task and one digest (`tasks.security_review`,
+  `security_reviewed`), and the first verdict for a digest stands. A pull
+  request's digest is of every changed file's name and contents, so it stands
+  when the base comes in and changes none of them. The push and the merge each
+  work out the digest and read the goal's level themselves. The merge reads the
+  pull request's head before and after its files, and GitHub merges only that
+  head.
+- **A change that does not pass** goes to a fix run, within the task's fix
+  rounds. Before a push no branch has the work, so the fix run's clone takes it
+  from the last run's git directory, uncommitted. Its commit takes the rejected
+  one's place, and what did not pass is never pushed. A merge keeps its parents.
+- **No verdict is no pass.** Before a push the task fails, and says why. Before
+  a merge the round ends `review_unresolved`, which the supervisor takes on.
+  Neither waits for a person. The supervisor asks once per commit for a merge
+  an earlier version held. One that is held again is an operator's.
 
 A pull request that changes one is still merged only when an operator asks.
 
@@ -2737,8 +2773,9 @@ it. It is asked once per head commit, or again after a wait when the refusal
 was only a required check still running; refused at the same commit for
 anything else, the task is an operator's (`merge_refused`). So is one whose
 merge is held because its pull request changes `.github/` or `deploy/`
-(`merge_held`): the supervisor never asks for that merge. Nor does it for a
-pull request no model could review (`merge_unreviewed`), at any level: that
+(`merge_held`). Where the goal merges by itself, the supervisor asks for that
+merge once per commit, and a security review runs first. A pull request no
+model could review is an operator's at every level (`merge_unreviewed`): that
 task is ready too, its reason starts with `NO_REVIEWER`, and a person reviews
 and merges it. The supervisor sends
 one task back at most three times between an operator's retries (`drives`).
@@ -4936,7 +4973,7 @@ Meta-harness services append through the event service client library:
 | Meta-harness scheduler | Admission decisions: `task_admitted`, and `task_held` with the reason and the kind of hold, recorded when a task's reason is new or has changed. `kill_switch_changed` with the operator as actor |
 | Meta-harness run service: RunTask workflow, `route` and run activities | `task_routed` from the meta-harness run service `route` activity result. One `run_prompt` per run, recorded on the task with the run's `run_id` before the run starts by the `record_prompt` activity (behind the `run-prompt` patch). The activity appends it at once, with a stable event id, without the client outbox. So it is stored before `run_harness` starts, ahead of the run's own events. It holds the run's `kind` (`task`, `review` or `fix`) and its `template`: `repo-task-v3` and `fix-v2`, or `repo-task-v1` and `fix-v1` before they asked for a marked summary. A review's is `review-v6`, or `review-v4` and `review-v3` before it. A caller's own text is `inline`. It also holds the filled-in `prompt` sent to the harness server. Just before it comes the run's `run_provenance` (Run provenance). One `attempt_finished` per run from the meta-harness run service run activity Collect result, joined to its pool manager sandbox lease by `run_id` |
 | Meta-harness run service: run activity (Wait step) | The per-run sandbox's harness server Run API event stream: `turn_started`, `model_call` (with the HTTP Gateway's model-token usage and running total), `tool_call`, `tool_result`, `file_changed`, `tests_run`, `guardrail_blocked`, `review_submitted`, `plan_updated`, `issue_drafted` (one draft from a planning run's `create_issue`), `compacted`, `turn_finished`, `run_finished`. The meta-harness run service run activity stays the only consumer of each per-run sandbox's harness server Run API stream. Harness server Run API heartbeats are not stored. |
-| Meta-harness run service: RunTask Temporal workflow | Built: `pull_request_opened`. `pull_request_checks` for each head commit's checks. `pull_request_reviewed` for each review round (round, verdict, reviewer, reviewed head SHA, review URL). Rounds are numbered over the task's life, so a resumed task's, or a merge fix's, follow the ones it had, behind the `resumed-rounds` patch. `writing_checked` for the writing pass on each pull request description, review and comment it posts (the planner records it for a plan's issues). `pull_request_summary` for the summary each pull request description and fix round holds (fix round, source `run`, `recorded` or `files`, heading, text). `pull_request_merged`. `merge_checks` for the merge commit's checks (merge SHA, state, failed check names, fix round). The task service records `budget_hold` (the reason) when a running task starts waiting on an operator for budget. It records `budget_decision` (`raise` with the new limit, or `end`) for the answer. A review run's findings are in its `review_submitted` harness event. Planned: `pull_request_closed` while the workflow watches the pull request, `review_started`, `task_taken_over`, `task_handed_back` and `takeover_closed` with the operator as actor, and `operator_review_claimed`, `operator_review_submitted` and `operator_review_released` with the operator as actor |
+| Meta-harness run service: RunTask Temporal workflow | Built: `pull_request_opened`. `pull_request_checks` for each head commit's checks. `pull_request_reviewed` for each review round (round, verdict, reviewer, reviewed head SHA, review URL). Rounds are numbered over the task's life, so a resumed task's, or a merge fix's, follow the ones it had, behind the `resumed-rounds` patch. `writing_checked` for the writing pass on each pull request description, review and comment it posts (the planner records it for a plan's issues). `pull_request_summary` for the summary each pull request description and fix round holds (fix round, source `run`, `recorded` or `files`, heading, text). `security_reviewed` for each security review (what it covers, whether it passed, summary, number of findings, reviewer, run). `pull_request_merged`. `merge_checks` for the merge commit's checks (merge SHA, state, failed check names, fix round). The task service records `budget_hold` (the reason) when a running task starts waiting on an operator for budget. It records `budget_decision` (`raise` with the new limit, or `end`) for the answer. A review run's findings are in its `review_submitted` harness event. Planned: `pull_request_closed` while the workflow watches the pull request, `review_started`, `task_taken_over`, `task_handed_back` and `takeover_closed` with the operator as actor, and `operator_review_claimed`, `operator_review_submitted` and `operator_review_released` with the operator as actor |
 | Pool manager | `lease_granted` (with `session_state`), `lease_released`, `session_saved`, `session_restored`, `sticky_handoff`, `sandbox_recycled`. The pool manager lease record names the per-run sandbox for each run. |
 | Harness analyzer | `proposal_opened`, and operator approvals and rejections of harness analyzer proposals as audit events with the actor |
 | Configuration, in the planner process | `config_changed` for every configuration version an operator saves, approves or rolls back, with the actor |
@@ -5452,6 +5489,7 @@ and for how long, from the same steps.
 | A run: Task run, Fix run | `run_prompt`, `run_finished`, `attempt_finished` | Its candidate, how it ended, its length, cost and turns. A run that did not finish is red, with why |
 | Pull request opened, Checks | `pull_request_opened`, `pull_request_checks`, `pull_request_summary` | The pull request's number and files changed. Whose words its description's summary is, as a note on the run that wrote it. The checks' result, the failed ones by name, and how long they took |
 | A review round | the review run's events and `pull_request_reviewed` | Its round, verdict and number of findings, its reviewer, length and cost |
+| Security review | the review run's events and `security_reviewed` | Whether it passed or how many problems it found, its reviewer, length and cost |
 | Merged, Merge commit's checks | `pull_request_merged`, `merge_checks` | The merge commit, and its checks' result |
 | Where it rests: Ready to merge, Review unresolved, Taken over | a status change to one of them | Why, how long it has rested, and what the supervisor asks of the operator |
 | Its end: Closed, Failed, Canceled | a status change to one of them | Why |

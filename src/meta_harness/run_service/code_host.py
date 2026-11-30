@@ -176,9 +176,11 @@ class WorkflowChange:
 class ApprovalNeeded(Exception):
     """A push changes workflow files, and nobody has approved that change. Nothing was pushed."""
 
-    def __init__(self, change: WorkflowChange) -> None:
+    def __init__(self, change: WorkflowChange, branch: str = "", base: str = "") -> None:
         super().__init__(f"{', '.join(change.files)} changed, and nobody has approved it")
         self.change = change
+        # Where the commit that was not pushed is, and what it left: a fix run goes on from it.
+        self.branch, self.base = branch, base
 
 
 # Written into a clone's git directory once the clone, its checkout and its merge are done. The sandbox mounts
@@ -326,11 +328,22 @@ def acceptance_checks(body: str) -> list[str]:
 
 
 async def clone(
-    repo: str, workspace: Path, git_dir: Path, branch: str = "", merge_base: str = "", merge_message: str = ""
+    repo: str,
+    workspace: Path,
+    git_dir: Path,
+    branch: str = "",
+    merge_base: str = "",
+    merge_message: str = "",
+    onto: tuple[Path, str] | None = None,
 ) -> str:
     """Clones repo into workspace, unless an earlier attempt did, and checks out branch, else the default
     branch. Returns the branch checked out. merge_message, with merge_base, is the message of the merge
     commit a clean merge makes, with its provenance; empty leaves git's own.
+
+    onto: another run's git directory, and the branch its commit that was not pushed is on. The clone gets that
+    commit's work uncommitted, on the commit before it. So the next commit takes its place, and what a review
+    did not pass is never pushed, not even as history. When it was a merge, the next commit is that merge. No
+    agent can write that directory, so it holds only what the control plane committed.
 
     The repository's git directory goes to git_dir, outside the workspace
     (`git clone --separate-git-dir`). The per-run sandbox mounts the
@@ -358,6 +371,14 @@ async def clone(
     if branch:
         # A review or fix run works on the pull request's branch; the clone has it as origin/<branch>.
         await _git(git_dir, workspace, "checkout", "--quiet", "-B", branch, f"origin/{branch}")
+    if onto:
+        source, kept = onto
+        await _git(git_dir, workspace, "fetch", "--quiet", "--no-tags", str(source), f"refs/heads/{kept}")
+        await _git(git_dir, workspace, "checkout", "--quiet", "-B", kept, "FETCH_HEAD")
+        parents = (await _git(git_dir, workspace, "rev-parse", "HEAD^@")).split()
+        await _git(git_dir, workspace, "reset", "--quiet", "--soft", parents[0])
+        if len(parents) > 1:
+            (git_dir / "MERGE_HEAD").write_text("".join(f"{parent}\n" for parent in parents[1:]))
     if merge_base:
         # A conflict fix: merge the base in here, on the host. A clean merge commits; a conflict leaves its
         # markers and MERGE_HEAD, so the run resolves them and the publish's commit completes the merge.
@@ -381,6 +402,11 @@ async def clone(
     current = await _git(git_dir, workspace, "rev-parse", "--abbrev-ref", "HEAD")
     (git_dir / CLONE_DONE).write_text("")
     return current
+
+
+async def branch_at(workspace: Path, git_dir: Path) -> str:
+    """The branch a run's workspace is on."""
+    return await _git(git_dir, workspace, "rev-parse", "--abbrev-ref", "HEAD")
 
 
 async def publish(
@@ -471,7 +497,7 @@ async def publish(
                 retryable=False,
             )
         if not await approved(change):
-            raise ApprovalNeeded(change)
+            raise ApprovalNeeded(change, branch, base)
         permissions = {**WRITE_CODE, "workflows": "write"}
     env = None if is_local(repo) else git_auth_env(await _token(repo, permissions))
     try:
@@ -948,6 +974,8 @@ async def pull_request_files(repo: str, number: int) -> list[dict]:
                 # A renamed file's old path: a change that moves a file out of a path still changed that path.
                 "previous_path": f.get("previous_filename"),
                 "status": f.get("status", "modified"),
+                # The file's contents, as git names them.
+                "sha": f.get("sha"),
                 "additions": f.get("additions", 0),
                 "deletions": f.get("deletions", 0),
                 "patch": f.get("patch"),

@@ -2579,5 +2579,38 @@
       "files"
     ],
     "type": "object"
+  },
+  "security_reviewed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "findings": {
+        "type": "integer"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "passed": {
+        "type": "boolean"
+      },
+      "reviewer": {
+        "type": "string"
+      },
+      "run_id": {
+        "type": "string"
+      },
+      "subject": {
+        "type": "string"
+      },
+      "summary": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "subject",
+      "passed",
+      "reviewer",
+      "run_id"
+    ],
+    "type": "object"
   }
 }

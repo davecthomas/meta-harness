@@ -100,7 +100,7 @@ export function GitHubSection() {
           </Group>
           {found.workflows === false && (
             <Group gap="sm">
-              <Text size="sm">To let Muxxy change workflow files, reconnect GitHub. You approve each change before it is pushed.</Text>
+              <Text size="sm">To let Muxxy change workflow files, reconnect GitHub. Each change is checked before it is pushed: by you at Chill and Standard, and by another model at Assertive and YOLO.</Text>
               <ConnectButton label="Reconnect GitHub" />
             </Group>
           )}

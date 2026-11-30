@@ -95,6 +95,29 @@ SCENARIOS = {
         "approvals": ["d1"],
         "approve": True,
     },
+    # After the security-review patch: another model fails a workflow change, a fix run goes on from it, the
+    # review passes the new one, and it is pushed and merged.
+    "patched-security-review": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "approvals": ["d1", "d2"],
+        "security": [
+            [{"verdict": "changes", "summary": "It leaks.", "findings": [{"path": "ci.yml", "body": "A secret."}]}],
+            [CLEAN],
+        ],
+    },
+    # And before the merge of a pull request: failed, fixed, and passed at the new commit.
+    "patched-security-review-merge": {
+        "verdicts": [CLEAN, CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "fix_commits": ["c1"],
+        "security": [
+            [{"verdict": "changes", "summary": "It leaks.", "findings": [{"path": "deploy/a", "body": "A secret."}]}],
+            [CLEAN],
+        ],
+    },
     # After the base-repair patch: the merge waits through a rerun of the base's failed checks, then merges.
     "patched-base-repair": {
         "verdicts": [CLEAN],

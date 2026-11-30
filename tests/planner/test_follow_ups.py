@@ -34,6 +34,13 @@ def test_the_follow_ups_are_the_ones_the_last_review_left_on_a_pull_request_that
     assert follow_ups.left(_events([2, 3], merged=False)) == ("", []), "nothing is filed for an unmerged one"
 
 
+def test_a_security_reviews_verdict_is_no_rounds_whenever_it_came():
+    """It is submitted the same way. Counting the submissions once gave each round another's findings."""
+    other = {"event_type": "review_submitted", "payload": {"findings": [{"path": "ci.yml", "body": "A secret."}]}}
+    for at in (0.5, 2.5, 4.5):
+        assert follow_ups.left([*_events([2, 3]), {**other, "position": at}]) == (PR, [FINDINGS[1], FINDINGS[2]])
+
+
 def test_the_issue_says_where_the_findings_came_from_and_names_each_ones_file_and_line():
     assert follow_ups.body(PR, [FINDINGS[1], FINDINGS[2]]) == (
         f"The review of {PR} left these findings as follow-ups. They did not block its merge.\n\n"

@@ -2,8 +2,9 @@
 
 Each round posts its review (`pull_request_reviewed`: round, verdict,
 reviewer, reviewed commit, review URL) after the review run submitted it
-(the harness's `review_submitted`: verdict, summary, findings). The two
-pair up in order. What came next is read from what the workflow recorded
+(the harness's `review_submitted`: verdict, summary, findings). A round's is
+the last one submitted before it was posted: other runs submit verdicts too,
+such as a security review (run_service/security_review.py). What came next is read from what the workflow recorded
 after the round: a fix run, the merge, or the task's end.
 
 Each finding has an id, its round and its number in that round's list
@@ -31,6 +32,18 @@ def outcome(dismissed: dict, judged: dict, round_no: int, n: int) -> str | None:
     return judged.get((round_no, n))
 
 
+def submissions(posted: list[dict[str, Any]], submitted: list[dict[str, Any]]) -> list[dict[str, Any] | None]:
+    """Each posted round's own submitted review, in the order the rounds are given: the last one submitted
+    after the round before it was posted and before it was. None for a round with none there."""
+    found: dict[int, dict[str, Any] | None] = {}
+    since = 0
+    for position in sorted(e["position"] for e in posted):
+        between = [e for e in submitted if since <= e["position"] < position]
+        found[position] = max(between, key=lambda e: e["position"]) if between else None
+        since = position
+    return [found[e["position"]] for e in posted]
+
+
 def rounds(task: dict[str, Any], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The task's review rounds, oldest first, each with what came next."""
     ordered = sorted(events, key=lambda e: e["position"])
@@ -54,9 +67,9 @@ def rounds(task: dict[str, Any], events: list[dict[str, Any]]) -> list[dict[str,
             payload = event["payload"] or {}
             judged[(payload.get("round"), payload.get("finding"))] = payload.get("outcome")
     shown = []
-    for index, review in enumerate(posted):
-        body = (submitted[index]["payload"] if index < len(submitted) else {}) or {}
-        run_id = submitted[index].get("run_id") if index < len(submitted) else None
+    for index, (review, own) in enumerate(zip(posted, submissions(posted, submitted))):
+        body = (own or {}).get("payload") or {}
+        run_id = (own or {}).get("run_id")
         # What a round led to is what happened before the next round, not anything later in the task.
         until = posted[index + 1]["position"] if index + 1 < len(posted) else None
         after = [e for e in ordered if e["position"] > review["position"] and (until is None or e["position"] < until)]
