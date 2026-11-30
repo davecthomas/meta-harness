@@ -188,6 +188,24 @@ REGISTRY: list[EventType] = [
     EventType("operator_review_claimed", 1, _object({}, [])),
     # A task's push waits for a person to approve its change to a workflow file (tasks/workflow_changes.py), and
     # that person's approval of exactly that change. The actor of the approval is the person.
+    # A model other than the author's read a change for its security, where the goal's level asks no person
+    # (run_service/security_review.py). subject is the workflow change's digest, or a digest of the pull request's whole change.
+    EventType(
+        "security_reviewed",
+        1,
+        _object(
+            {
+                "subject": {"type": "string"},
+                "passed": {"type": "boolean"},
+                "summary": {"type": "string"},
+                "findings": {"type": "integer"},
+                "goal_id": {"type": "string"},
+                "reviewer": {"type": "string"},
+                "run_id": {"type": "string"},
+            },
+            ["subject", "passed", "reviewer", "run_id"],
+        ),
+    ),
     EventType("workflow_change_held", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     EventType(
         "workflow_change_approved",

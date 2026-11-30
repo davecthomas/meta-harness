@@ -95,6 +95,8 @@ with workflow.unsafe.imports_passed_through():
         run_harness,
         base_health,
         repair_base,
+        security_prompt,
+        keep_security_review,
         post_comment,
         wait_checks,
         wait_merge_checks,
@@ -110,6 +112,7 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness.run_service.budget_activities import BudgetHold, budget_hold, goal_budget
     from meta_harness.run_service.prompt_activities import RunPromptRecord, loop_template, record_prompt
     from meta_harness.run_service import run_provenance
+    from meta_harness.run_service.security_review import TEMPLATE as SECURITY_TEMPLATE
     from meta_harness.run_service.resume_activities import resume_state
     from meta_harness.run_service.restart_activities import RestartRequest, close_for_restart
     from meta_harness.money import usd
@@ -121,6 +124,9 @@ with workflow.unsafe.imports_passed_through():
         Attempt,
         BaseHealthRequest,
         BaseRepairRequest,
+        SecurityRequest,
+        SecurityResult,
+        SecurityVerdict,
         BaseRequest,
         CommentRequest,
         DeliverRequest,
@@ -218,6 +224,12 @@ CODE_HOST_TIMEOUT = timedelta(minutes=2)
 BASE_CHECKS_TIMEOUT = timedelta(hours=2)
 BASE_CHECKS_HEARTBEAT = timedelta(minutes=2)
 CODE_HOST_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=5)
+# What a fix run is asked when a security review did not pass a pull request, above the review's findings.
+SECURITY_ASKS = (
+    "A security review did not pass this pull request's change to files that run with the control plane's own "
+    "access once merged, so it was not merged. Fix each finding. If the task does not need a change to those "
+    "files, take it out."
+)
 
 
 @workflow.defn
@@ -708,7 +720,15 @@ class RunTask:
                 outcome="planned",
                 outcome_reason="the planning run finished, and the planner reads its drafts into the goal's plan",
             )
-        published = await self._publish(prepared, harness, candidate, spent) if prepared.repo else None
+        published = None
+        if prepared.repo:
+            # What a fix run needs, should a security review not pass a workflow change of this run: the task's
+            # spend and runs. No pull request yet.
+            thinking = route_result.thinking if route_result is not None and not prepared.pinned else None
+            none = PublishResult(branch="", base="", commit="", files=[], pr_url="", created=False)
+            first = _Loop(request, prepared, candidate, none, limit, spent, attempts, thinking)
+            published = await self._publish(prepared, harness, candidate, spent, fixer=first)
+            limit, spent = first.limit, first.spent
         if published is not None and not published.pr_url:
             nothing = f"run {attempt} finished, but pi changed nothing in {prepared.repo}"
             # A run changes nothing when it could not do the work, and also when the base branch has the work
@@ -846,7 +866,13 @@ class RunTask:
         return result
 
     async def _publish(
-        self, prepared: PreparedRun, harness: HarnessResult, candidate: Candidate, spent: Decimal, fix_round: int = 0
+        self,
+        prepared: PreparedRun,
+        harness: HarnessResult,
+        candidate: Candidate,
+        spent: Decimal,
+        fix_round: int = 0,
+        fixer: "_Loop | None" = None,
     ) -> PublishResult:
         info = workflow.info()
         workflow.logger.info("%s: publishing run %s to %s", info.workflow_id, harness.run_id, prepared.repo)
@@ -864,19 +890,25 @@ class RunTask:
                 fix_round=fix_round,
                 provenance=self._provenance.get(harness.run_id),
                 goal_id=self._goal_id,
-            )
+            ),
+            fixer,
         )
         if published.pr_url:
             workflow.logger.info("%s: pull request %s", info.workflow_id, published.pr_url)
         return published
 
-    async def _push(self, request: PublishRequest) -> PublishResult:
-        """Publishes a run. When it changed a workflow file, the task waits for a person to approve that change,
-        at every level, and then publishes again: the push itself checks the approval (code_host.publish), so a
-        word that came early, or for another change, only asks again. Nobody's approval within a day ends the
-        task. Behind a patch: a workflow from before it is refused such a push, as it always was."""
+    async def _push(self, request: PublishRequest, fixer: "_Loop | None" = None) -> PublishResult:
+        """Publishes a run. When it changed a workflow file, nothing is pushed until that exact change is passed:
+        by a person, or, at Assertive and YOLO, by another model's security review (_security). The task then
+        publishes again, and the push itself checks who passed it (code_host.publish), so a word that came
+        early, or for another change, only asks again. A change the review does not pass goes to a fix run,
+        within the task's fix rounds (fixer carries the task's spend and runs), and the task ends when none is
+        left. Where a person is asked, nobody's approval within a day ends the task. Behind patches: a workflow from before
+        `workflow-approval` is refused such a push, and one from before `security-review` asks a person."""
         request.can_wait = bool(self._task_id) and workflow.patched("workflow-approval")
         started, held = workflow.now(), False
+        # The change a review passed, and how many fix runs a review's findings have had.
+        passed, rounds = "", 0
         while True:
             self._workflow_approved = False
             published = await workflow.execute_activity(
@@ -887,6 +919,30 @@ class RunTask:
                     await self._hold(False, "its workflow change was approved and pushed", "workflow_change")
                 return published
             names = ", ".join(published.files)
+            reviews = fixer is not None and request.can_wait and not held and published.approval != passed
+            if reviews and workflow.patched("security-review"):
+                checking = f"another model is checking its change to {names} for security before it is pushed"
+                await self._task_status("running", checking, fixer.published.pr_url)
+                checked = await self._security(fixer, published.approval)
+                if checked.asked and checked.passed:
+                    # The push reads the verdict itself. A change it still refuses is then a person's.
+                    passed = published.approval
+                    continue
+                if checked.asked:
+                    # Nobody is asked at this level. What is not passed is fixed, or the task ends and says why.
+                    ended = f"its security review gave no verdict: {checked.why}"
+                    if not checked.why:
+                        ended = f"a security review did not pass it: {checked.summary}"
+                        if rounds < await self._fix_rounds(fixer):
+                            rounds += 1
+                            fixed = await self._security_fix(fixer, request.run_id, published, checked, rounds)
+                            if fixed:
+                                request.run_id, request.provenance = fixed, self._provenance.get(fixed)
+                                continue
+                            ended += ". Its fix run did not finish"
+                    raise ApplicationError(
+                        f"it changed {names}, and {ended}. Nothing was pushed", type="NotApproved", non_retryable=True
+                    )
             waiting = f"it changed {names}, and nothing is pushed until you approve that change"
             await self._hold(True, waiting, "workflow_change")
             held = True
@@ -898,6 +954,103 @@ class RunTask:
                 ended = f"nobody approved its change to {names} within a day, so nothing was pushed"
                 await self._hold(False, ended, "workflow_change")
                 raise ApplicationError(ended, type="NotApproved", non_retryable=True) from None
+
+    async def _security(self, loop: "_Loop", subject: str = "", pr_url: str = "") -> SecurityResult:
+        """Another model's security review of a change, when the goal's level leaves it to one: a workflow
+        change by its digest, or, with pr_url, the pull request at the loop's head. It is a review run, so the
+        task's spend limit holds, and it runs on the default branch, which the change's author cannot have
+        changed. A review that gives no verdict is no pass: it comes back with why."""
+        try:
+            check = await workflow.execute_activity(
+                security_prompt,
+                SecurityRequest(
+                    task_id=self._task_id,
+                    goal_id=loop.request.goal_id or self._goal_id,
+                    repo=loop.prepared.repo,
+                    title=loop.prepared.title,
+                    description=loop.prepared.description,
+                    subject=subject,
+                    pr_url=pr_url,
+                    head_sha=loop.head if pr_url else "",
+                ),
+                start_to_close_timeout=CODE_HOST_TIMEOUT,
+                retry_policy=CODE_HOST_RETRY,
+            )
+            if not check.prompt:
+                return check
+            policy = await workflow.execute_activity(
+                review_policy,
+                f"{loop.author.engine}:{loop.author.model}",
+                start_to_close_timeout=RECORD_TIMEOUT,
+                retry_policy=PREPARE_RETRY,
+            )
+            why = "no other model can review it. A sysadmin can add one under AI models, Review a pull request"
+            for reviewer in policy.reviewers:
+                if loop.left() <= 0 and not self._holds():
+                    return SecurityResult(asked=True, why=f"the task spent its {usd(loop.limit)} spend limit")
+                harness, detail = await self._loop_run(
+                    loop, check.prompt, reviewer, "review", thinking=None, branch="", template=SECURITY_TEMPLATE
+                )
+                if harness is not None and harness.review:
+                    return await workflow.execute_activity(
+                        keep_security_review,
+                        SecurityVerdict(
+                            task_id=self._task_id,
+                            goal_id=loop.request.goal_id or self._goal_id,
+                            subject=check.subject,
+                            reviewer=reviewer.label,
+                            run_id=harness.run_id,
+                            review=harness.review,
+                        ),
+                        start_to_close_timeout=RECORD_TIMEOUT,
+                        retry_policy=RECORD_RETRY,
+                    )
+                why = f"{reviewer.label} gave no verdict: {detail or 'it ended without one'}"
+            return SecurityResult(asked=True, why=why)
+        except ActivityError as err:
+            if isinstance(err.cause, CancelledError):
+                raise
+            workflow.logger.warning("%s: the security review failed: %s", self._where(), err.cause or err)
+            return SecurityResult(asked=True, why=str(err.cause or err)[:300])
+
+    async def _fix_rounds(self, loop: "_Loop") -> int:
+        """How many fix runs the task policy allows."""
+        policy = await workflow.execute_activity(
+            review_policy,
+            f"{loop.author.engine}:{loop.author.model}",
+            start_to_close_timeout=RECORD_TIMEOUT,
+            retry_policy=PREPARE_RETRY,
+        )
+        return policy.max_rounds
+
+    async def _security_fix(
+        self, loop: "_Loop", from_run: str, published: PublishResult, checked: SecurityResult, round_no: int
+    ) -> str:
+        """A fix run for what a security review found in a workflow change that was not pushed. It goes on from
+        the commit the last run left on this machine (from_run), since no branch on the code host has it.
+        Returns the fix run's id, or "" when it did not finish."""
+        names = ", ".join(published.files)
+        if loop.left() <= 0 and not self._holds():
+            return ""
+        fix = loop.prompt_request(
+            "fix",
+            findings=list(checked.findings),
+            summary=(
+                f"A security review did not pass this branch's change to {names}, so nothing was pushed. The "
+                "work so far is in /workspace and is not committed: `git diff HEAD` shows it. "
+                f"{checked.summary} Fix each finding. If the task does not need a change to those files, take "
+                "it out."
+            ),
+            round_no=round_no,
+        )
+        fix.branch, fix.base = published.branch or fix.branch, published.base or fix.base
+        fixing = f"fixing what the security review found in its change to {names}"
+        await self._task_status("running", fixing, loop.published.pr_url)
+        prompt = await self._loop_prompt(fix)
+        harness, _ = await self._loop_run(loop, prompt, loop.author, "fix", loop.thinking, branch="", from_run=from_run)
+        if harness is None or harness.status != "FINISHED":
+            return ""
+        return harness.run_id
 
     async def _resume(
         self, request: RunTaskInput, prepared: PreparedRun, limit: Decimal
@@ -1040,6 +1193,8 @@ class RunTask:
                 if stopped:
                     return "review_unresolved", stopped
             while True:
+                # Why a security review kept this round's clean pull request from merging, when one did.
+                insecure = ""
                 if base_first and not standing:
                     brought = await workflow.execute_activity(
                         bring_base,
@@ -1087,11 +1242,15 @@ class RunTask:
                         loop.head = merged.head_sha
                         standing = self._still_clean(merged, clean, loop)
                         continue
-                    if merged.state != "conflict":
+                    if merged.state not in ("conflict", "insecure"):
                         loop.merge_sha = merged.merge_sha if merged.state == "merged" else ""
                         return ("merged" if merged.state == "merged" else "clean"), merged.detail
-                    clean_blocked = clean
-                    fix = loop.prompt_request("fix", conflict=True)
+                    if merged.state == "insecure":
+                        insecure = merged.detail
+                        fix = loop.prompt_request("fix", findings=list(merged.findings), summary=SECURITY_ASKS)
+                    else:
+                        clean_blocked = clean
+                        fix = loop.prompt_request("fix", conflict=True)
                 else:
                     if not policy.reviewers:
                         why = "; ".join(policy.unresolved) or "every reviewer pair is the model that wrote it"
@@ -1176,11 +1335,15 @@ class RunTask:
                             loop.head = merged.head_sha
                             standing = self._still_clean(merged, clean, loop)
                             continue
-                        if merged.state != "conflict":
+                        if merged.state not in ("conflict", "insecure"):
                             loop.merge_sha = merged.merge_sha if merged.state == "merged" else ""
                             return ("merged" if merged.state == "merged" else "clean"), merged.detail
-                        clean_blocked = clean
-                        fix = loop.prompt_request("fix", conflict=True)
+                        if merged.state == "insecure":
+                            insecure = merged.detail
+                            fix = loop.prompt_request("fix", findings=list(merged.findings), summary=SECURITY_ASKS)
+                        else:
+                            clean_blocked = clean
+                            fix = loop.prompt_request("fix", conflict=True)
                     else:
                         clean_blocked = ""
                         previous = {**review, "findings": findings}
@@ -1195,6 +1358,11 @@ class RunTask:
                     resolves += 1
                 else:
                     if fixes >= policy.max_rounds:
+                        if insecure:
+                            return "review_unresolved", (
+                                f"{insecure}. No fix round was left for it: the loop used its "
+                                f"{policy.max_rounds} fix rounds"
+                            )
                         if clean_blocked:
                             return "review_unresolved", (
                                 f"{clean_blocked}, but the pull request conflicts with its base. No fix round was "
@@ -1310,7 +1478,8 @@ class RunTask:
                     task_id=self._task_id,
                     provenance=self._provenance.get(harness.run_id),
                     goal_id=self._goal_id,
-                )
+                ),
+                loop,
             )
             if not published.pr_url:
                 if told:
@@ -1605,6 +1774,21 @@ class RunTask:
             return MergeResult(state="ready", detail=f"{clean}; {why}, so it waits for an operator")
         if held := await self._wait_for_base(loop, clean):
             return MergeResult(state="blocked", detail=f"{clean}; {held}")
+        # A pull request that changes what runs with the control plane's own access: at Assertive and YOLO
+        # another model reviews that change for security, where a person merged it before. An operator's own
+        # merge needs none. Behind a patch: a workflow from before it holds such a merge for an operator.
+        by_operator = asked_for and loop.request.resume_by == "operator"
+        unchecked = ""
+        if self._task_id and not by_operator and workflow.patched("security-review"):
+            checked = await self._security(loop, pr_url=loop.published.pr_url)
+            if checked.asked and not checked.passed and not checked.why:
+                return MergeResult(
+                    state="insecure",
+                    head_sha=loop.head,
+                    detail=f"{clean}, and a security review did not pass it: {checked.summary}",
+                    findings=list(checked.findings),
+                )
+            unchecked = checked.why if checked.asked else ""
         merged = await workflow.execute_activity(
             merge_pr,
             MergeRequest(
@@ -1616,7 +1800,8 @@ class RunTask:
                 head_sha=loop.head,
                 kind=version_kind(loop.request.task_type) if loop.merge_fix is False else "fix",
                 asked_for=asked_for,
-                by_operator=asked_for and loop.request.resume_by == "operator",
+                by_operator=by_operator,
+                goal_id=loop.request.goal_id,
             ),
             start_to_close_timeout=CODE_HOST_TIMEOUT,
             retry_policy=CODE_HOST_RETRY,
@@ -1635,6 +1820,8 @@ class RunTask:
             merged.detail = f"{clean}; merged as {merged.merge_sha[:12]}"
         elif merged.state == "blocked" and merged.detail.startswith(HELD_FOR_OPERATOR):
             merged.detail = f"{clean}; {merged.detail}"
+            if unchecked:
+                merged.detail += f" Its security review could not run: {unchecked}"
         elif merged.state == "blocked":
             merged.detail = f"{clean}; GitHub would not merge it: {merged.detail}"
         return merged
@@ -1660,7 +1847,9 @@ class RunTask:
             await self._task_status("running", resolved, loop.published.pr_url)
         if harness is None or harness.status != "FINISHED":
             return f"fix round {round_no} on {loop.author.label} did not finish: {detail}"
-        republished = await self._publish(loop.prepared, harness, loop.author, loop.spent, fix_round=round_no)
+        republished = await self._publish(
+            loop.prepared, harness, loop.author, loop.spent, fix_round=round_no, fixer=loop
+        )
         if not republished.pr_url or republished.commit == loop.head:
             return f"fix round {round_no} changed nothing"
         loop.head = republished.commit
@@ -1676,12 +1865,14 @@ class RunTask:
         merge_base: str = "",
         branch: str | None = None,
         template: str = "",
+        from_run: str = "",
     ) -> tuple[HarnessResult | None, str]:
         """A review or fix run on the pull request's branch, or on branch when given ("": the repo's default
-        branch), recorded as the task's next attempt. template: the prompt's, when it is not its kind's own."""
+        branch), recorded as the task's next attempt. template: the prompt's, when it is not its kind's own.
+        from_run: the run whose unpushed commit it goes on from."""
         while True:
             harness, detail = await self._one_loop_run(
-                loop, prompt, candidate, kind, thinking, merge_base, branch, template
+                loop, prompt, candidate, kind, thinking, merge_base, branch, template, from_run
             )
             # A run that stopped at its spend limit left its work unfinished: ask for more and run it again.
             if not (_out_of_budget(harness) and self._holds()):
@@ -1697,6 +1888,7 @@ class RunTask:
         merge_base: str,
         branch: str | None,
         template: str = "",
+        from_run: str = "",
     ) -> tuple[HarnessResult | None, str]:
         """One review or fix run, once the task and its goal have the budget for it."""
         info = workflow.info()
@@ -1720,6 +1912,7 @@ class RunTask:
             kind=kind,
             template=template or loop_template(kind),
             follows=loop.attempts[-1].run_id if loop.attempts else "",
+            from_run=from_run,
         )
         loop.spent += run_spent
         loop.attempts.append(
@@ -1806,6 +1999,7 @@ class RunTask:
         template: str = "",
         tier: str | None = None,
         follows: str = "",
+        from_run: str = "",
     ) -> tuple[HarnessResult | None, str, str, Decimal]:
         """One run on one candidate. Returns the result, the decision, why, and what the run spent.
 
@@ -1838,6 +2032,7 @@ class RunTask:
                         thinking=thinking,
                         branch=branch,
                         merge_base=merge_base,
+                        from_run=from_run,
                     ),
                     start_to_close_timeout=harness_timeout(candidate),
                     heartbeat_timeout=HARNESS_HEARTBEAT_TIMEOUT,

@@ -25,7 +25,9 @@ def plainly(diff: str) -> str:
     """The change with each character that shows as nothing, or reorders what is shown, written out: text can
     otherwise read as one thing and run as another."""
     return "".join(
-        c if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cs") else f"\\u{{{ord(c):x}}}"
+        c
+        if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cs", "Zl", "Zp")
+        else f"\\u{{{ord(c):x}}}"
         for c in diff
     )
 
@@ -46,6 +48,14 @@ def approved(conn: psycopg.Connection, task_id: str, digest: str) -> bool:
         (task_id, digest),
     ).fetchone()
     return bool(row and row[0])
+
+
+def diff_of(conn: psycopg.Connection, task_id: str, digest: str) -> str:
+    """The whole change kept under this digest; "" for none."""
+    row = conn.execute(
+        "SELECT diff FROM tasks.workflow_change WHERE task_id = %s AND digest = %s", (task_id, digest)
+    ).fetchone()
+    return str(row[0]) if row else ""
 
 
 def waiting(conn: psycopg.Connection, task_id: str) -> dict[str, Any] | None:

@@ -168,6 +168,8 @@ class HarnessRequest:
     # For a fix run on a merge conflict: the base branch the host merges into the clone first, leaving
     # the conflict markers for the run to resolve.
     merge_base: str = ""
+    # For a fix run on work that was never pushed: the run whose commit it goes on from.
+    from_run: str = ""
 
 
 @dataclass
@@ -472,6 +474,47 @@ class BaseHealth:
     checks: list[str] = field(default_factory=list)
 
 
+@dataclass
+class SecurityRequest:
+    """A change another model is to review for its security: a workflow change by its digest (subject), or,
+    with pr_url, the pull request at head_sha."""
+
+    task_id: str
+    goal_id: str
+    repo: str
+    title: str
+    description: str
+    subject: str = ""
+    pr_url: str = ""
+    head_sha: str = ""
+
+
+@dataclass
+class SecurityResult:
+    """asked: the goal's level leaves the change to the review, so no person is asked. With prompt, a review
+    run is needed, and its verdict is kept for subject. why: there can be no verdict, which is no pass."""
+
+    asked: bool
+    passed: bool = False
+    summary: str = ""
+    findings: list[dict[str, Any]] = field(default_factory=list)
+    why: str = ""
+    subject: str = ""
+    prompt: str = ""
+
+
+@dataclass
+class SecurityVerdict:
+    """A security review run's verdict (submit_review's), to keep for exactly the subject its prompt showed."""
+
+    task_id: str
+    goal_id: str
+    subject: str
+    reviewer: str
+    run_id: str
+    review: dict[str, Any]
+
+
 # How the reason starts of a merge that waits for the base branch's own checks. The task then holds no place, and
 # the Task Manager sees the merge through once they pass, whoever asked for it.
 WAITS_FOR_BASE = "its merge waits for the default branch"
@@ -543,8 +586,11 @@ class MergeRequest:
     # the goal's auto_merge is not asked again.
     asked_for: bool = False
     # An operator asked for it. Only that lifts the hold on a pull request that changes a path only an operator
-    # merges (activities.OPERATOR_MERGE_PATHS): the supervisor's merge never does.
+    # merges (activities.OPERATOR_MERGE_PATHS), or a security review's pass at Assertive and YOLO: the
+    # supervisor's merge never does.
     by_operator: bool = False
+    # The task's goal, whose level says whether a security review may stand in for the operator.
+    goal_id: str = ""
 
 
 @dataclass
@@ -560,7 +606,8 @@ class BaseRequest:
 
 @dataclass
 class MergeResult:
-    """merged, head_changed (a commit landed after the review), conflict, or blocked (GitHub refused)."""
+    """merged, head_changed (a commit landed after the review), conflict, blocked (GitHub refused), or insecure
+    (a security review did not pass it, and nothing was merged)."""
 
     state: str
     merge_sha: str = ""
@@ -570,6 +617,8 @@ class MergeResult:
     # With head_changed: the pull request's own diff against its base is what it was at the reviewed head,
     # as when the base was brought in and touched none of its files. The clean review still stands.
     same_diff: bool = False
+    # With insecure: what a security review found in the pull request, for a fix run.
+    findings: list[dict] = field(default_factory=list)
 
 
 @dataclass

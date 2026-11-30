@@ -69,6 +69,7 @@ from meta_harness.run_service import (
     run_grants,
     run_provenance,
     sandbox,
+    security_review,
     summaries,
     writing,
 )
@@ -86,6 +87,9 @@ from meta_harness.run_service.shared import (
     BaseHealthRequest,
     BaseRepair,
     BaseRepairRequest,
+    SecurityRequest,
+    SecurityResult,
+    SecurityVerdict,
     CommentRequest,
     MergeChecksRequest,
     MergeRequest,
@@ -321,6 +325,9 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 request.branch,
                 request.merge_base,
                 provenance.commit_message(f"Merge origin/{request.merge_base}", signed) if request.merge_base else "",
+                (sandbox.git_dir_for(ref, request.from_run), await _branch_of(ref, request.from_run))
+                if request.from_run
+                else None,
             ),
         )
     profile = request.candidate.profile
@@ -458,7 +465,8 @@ async def publish(request: PublishRequest) -> PublishResult:
         return await asyncio.to_thread(provenance_headers.apply, workspace, created, context)
 
     async def approved(change: code_host.WorkflowChange) -> bool:
-        """Whether a person approved exactly this change. The change is kept for them to read when not."""
+        """Whether a person approved exactly this change, or, at a level that asks nobody, a security review
+        passed it. The change is kept to be read when not."""
         if len(change.diff) > workflow_changes.MAX_DIFF_CHARS:
             raise code_host.CodeHostError(
                 f"the change to {', '.join(change.files)} is too long for a person to approve "
@@ -474,7 +482,7 @@ async def publish(request: PublishRequest) -> PublishResult:
                 workflow_changes.keep(conn, request.task_id, change.digest, request.run_id, change.files, change.diff)
                 return False
 
-        return await asyncio.to_thread(ask)
+        return await asyncio.to_thread(ask) or await review_passed(request.task_id, request.goal_id, change.digest)
 
     message = _commit_message(request)
     try:
@@ -492,7 +500,13 @@ async def publish(request: PublishRequest) -> PublishResult:
         )
     except code_host.ApprovalNeeded as err:
         return PublishResult(
-            branch="", base="", commit="", files=err.change.files, pr_url="", created=False, approval=err.change.digest
+            branch=err.branch,
+            base=err.base,
+            commit="",
+            files=err.change.files,
+            pr_url="",
+            created=False,
+            approval=err.change.digest,
         )
     except code_host.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
@@ -768,7 +782,14 @@ async def cleanup_run(run_id: str) -> CleanupResult:
 
 
 async def _clone(
-    tag: str, repo: str, workspace: Path, git_dir: Path, branch: str = "", merge_base: str = "", merge_message: str = ""
+    tag: str,
+    repo: str,
+    workspace: Path,
+    git_dir: Path,
+    branch: str = "",
+    merge_base: str = "",
+    merge_message: str = "",
+    onto: tuple[Path, str] | None = None,
 ) -> None:
     """The repo task's clone, made on this machine before the per-run sandbox starts.
 
@@ -777,7 +798,7 @@ async def _clone(
     """
     existed = git_dir.is_dir()
     try:
-        checked_out = await code_host.clone(repo, workspace, git_dir, branch, merge_base, merge_message)
+        checked_out = await code_host.clone(repo, workspace, git_dir, branch, merge_base, merge_message, onto)
     except code_host.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if not existed:
@@ -1877,6 +1898,126 @@ def _finding_line(finding: dict) -> str:
     return f"`{where}`: {finding['body']}" if where else finding["body"]
 
 
+async def _branch_of(ref: str, run_id: str) -> str:
+    """The branch a run's work was committed to."""
+    try:
+        return await code_host.branch_at(sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id))
+    except code_host.CodeHostError as err:
+        raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
+
+
+async def leaves_it_to_review(goal_id: str) -> bool:
+    """Whether the goal's level leaves what a person would approve to a security review: Assertive and YOLO,
+    read when it is needed, so a change of level applies at once. Never for a task of no goal."""
+    from meta_harness.planner.client import GoalsClient
+    from meta_harness.planner.store import MERGES_ITSELF
+
+    if not goal_id:
+        return False
+    key = os.environ.get("MH_SERVICE_KEY", "")
+    if not key:
+        raise ApplicationError("set MH_SERVICE_KEY in the worker's environment", type="HarnessConfigError")
+    try:
+        goal = await asyncio.to_thread(lambda: GoalsClient(api_key=key).get(goal_id))
+    except Exception as err:  # noqa: BLE001 - an unreachable planner is retried by the activity's policy
+        raise ApplicationError(
+            f"could not read goal {goal_id} from the planner: {err}", type="PlannerUnavailable"
+        ) from err
+    return goal.get("autonomy") in MERGES_ITSELF
+
+
+def _reviewed(task_id: str, subject: str) -> security_review.Verdict | None:
+    with db.connect(autocommit=True) as conn:
+        return security_review.kept(conn, task_id, subject)
+
+
+async def review_passed(task_id: str, goal_id: str, subject: str) -> bool:
+    """Whether a security review passed exactly this subject, for a task whose goal's level leaves it to one
+    now. The push and the merge ask this themselves, so nothing the workflow is told lets either through."""
+    if not task_id or not await leaves_it_to_review(goal_id):
+        return False
+    verdict = await asyncio.to_thread(_reviewed, task_id, subject)
+    return bool(verdict and verdict.passed)
+
+
+async def _pull_change(repo: str, number: int, head_sha: str) -> tuple[str, str]:
+    """The pull request's whole change at exactly this commit, as security_review.pull_change gives it. Its
+    commit is read before and after its files, so the files are that commit's.
+
+    Raises:
+        ReviewError: It is at another commit, or its change cannot be read whole.
+    """
+    before = (await code_host.read_pull_request(repo, number)).head_sha
+    files = await code_host.pull_request_files(repo, number)
+    after = (await code_host.read_pull_request(repo, number)).head_sha
+    if not before == after == head_sha:
+        raise security_review.ReviewError("the pull request has another commit now")
+    return security_review.pull_change(files, OPERATOR_MERGE_PATHS)
+
+
+@activity.defn
+async def security_prompt(request: SecurityRequest) -> SecurityResult:
+    """What a security review of the change needs: the verdict it already has, or the prompt for a review run.
+    Not asked when the goal's level leaves the change to a person, or when a pull request changes nothing that
+    runs with the control plane's access."""
+    if code_host.is_local(request.repo) or not await leaves_it_to_review(request.goal_id):
+        return SecurityResult(asked=False)
+    subject = request.subject
+    try:
+        if request.pr_url:
+            repo, number = code_host.pr_number(request.pr_url)
+            if not await operator_merge_paths(repo, number):
+                return SecurityResult(asked=False)
+            subject, change = await _pull_change(repo, number, request.head_sha)
+        else:
+
+            def read() -> str:
+                with db.connect(autocommit=True) as conn:
+                    return workflow_changes.diff_of(conn, request.task_id, subject)
+
+            change = await asyncio.to_thread(read)
+        if verdict := await asyncio.to_thread(_reviewed, request.task_id, subject):
+            return SecurityResult(True, verdict.passed, verdict.summary, verdict.findings, subject=subject)
+        text = security_review.prompt(PROMPTS_DIR, request.repo, request.title, request.description, change)
+    except code_host.CodeHostError as err:
+        if err.retryable:
+            raise ApplicationError(str(err), type="CodeHostError") from err
+        return SecurityResult(asked=True, why=str(err))
+    except security_review.ReviewError as err:
+        activity.logger.warning("security review of %s: %s", request.task_id, err)
+        return SecurityResult(asked=True, why=str(err))
+    return SecurityResult(asked=True, subject=subject, prompt=text)
+
+
+@activity.defn
+async def keep_security_review(request: SecurityVerdict) -> SecurityResult:
+    """Keeps a security review run's verdict and records it on the task's timeline. Returns the one that
+    stands: the first for its subject."""
+    verdict = security_review.judged(request.review, request.reviewer)
+
+    def keep() -> security_review.Verdict:
+        with db.connect(autocommit=True) as conn:
+            security_review.keep(conn, request.task_id, request.subject, verdict)
+            return security_review.kept(conn, request.task_id, request.subject) or verdict
+
+    stands = await asyncio.to_thread(keep)
+    events.emit(
+        "security_reviewed",
+        {
+            "subject": request.subject,
+            "passed": stands.passed,
+            "summary": stands.summary,
+            "findings": len(stands.findings),
+            "goal_id": request.goal_id,
+            "reviewer": stands.reviewer,
+            "run_id": request.run_id,
+        },
+        task_id=request.task_id,
+        event_id=events.stable_id(request.task_id, "security_reviewed", request.subject),
+    )
+    return SecurityResult(True, stands.passed, stands.summary, stands.findings, subject=request.subject)
+
+
 @activity.defn
 async def goal_auto_merge(goal_id: str) -> bool:
     """Whether the goal merges its clean pull requests, read when the merge is due, so a change applies at once."""
@@ -1896,8 +2037,9 @@ async def goal_auto_merge(goal_id: str) -> bool:
 
 # Paths whose changes run with the control plane's own authority once merged: CI workflows run with the repo's
 # secrets, and a deploy applies its Terraform as the project's owner and its scripts as root on the VM. A pull
-# request that changes one is never merged on a model's review alone: an operator asks for the merge. The
-# supervisor's merge of an auto-merge goal's ready task does not count as one.
+# request that changes one is never merged on its review alone. At Chill and Standard an operator asks for the
+# merge, and the supervisor's merge does not count as one. At Assertive and YOLO a security review by another
+# model has to pass the commit first (security_review.py).
 # versioning.py is among them: the deploy and the VM's boot script run it to name the version.
 OPERATOR_MERGE_PATHS = (".github/", "deploy/", "src/meta_harness/versioning.py")
 HELD_FOR_OPERATOR = "held for an operator"
@@ -1908,6 +2050,19 @@ async def operator_merge_paths(repo: str, number: int) -> list[str]:
     files = await code_host.pull_request_files(repo, number)
     paths = {p for f in files for p in (f.get("path"), f.get("previous_path")) if p}
     return sorted(p for p in paths if p.startswith(OPERATOR_MERGE_PATHS))
+
+
+async def _pull_passed(request: MergeRequest, repo: str, number: int) -> bool:
+    """Whether a security review passed the pull request's whole change, read again here at the commit to be
+    merged. GitHub merges only that commit."""
+    if not request.task_id or not await leaves_it_to_review(request.goal_id):
+        return False
+    try:
+        subject, _ = await _pull_change(repo, number, request.head_sha)
+    except security_review.ReviewError as err:
+        activity.logger.warning("merge_pr: %s cannot be matched to a security review: %s", request.pr_url, err)
+        return False
+    return await review_passed(request.task_id, request.goal_id, subject)
 
 
 # How long a merge waits for another merge on its repo before the activity tries again.
@@ -1957,7 +2112,8 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                 state, sha, head, detail = await code_host.merge_local(request.repo, request.base, request.head_sha)
             else:
                 repo, number = code_host.pr_number(request.pr_url)
-                if not request.by_operator and (held := await operator_merge_paths(repo, number)):
+                held = [] if request.by_operator else await operator_merge_paths(repo, number)
+                if held and not await _pull_passed(request, repo, number):
                     shown = ", ".join(held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
                     return MergeResult(
                         state="blocked",
