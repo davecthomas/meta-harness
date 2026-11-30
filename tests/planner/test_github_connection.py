@@ -72,7 +72,7 @@ PAT = {"Authorization": "Bearer pat-key"}
 def test_an_operator_connects_github_once_and_the_token_is_stored_encrypted(world, configured):
     client, events, github = world
     assert client.get("/v1/github/connection", headers=OPERATOR).json() == {
-        "enabled": True, "why_off": None, "state": "none", "connected": False, "login": None, "scopes": "", "connected_at": None, "owners": [],
+        "enabled": True, "why_off": None, "state": "none", "connected": False, "login": None, "scopes": "", "workflows": False, "connected_at": None, "owners": [],
     }  # fmt: skip
 
     started = client.post("/v1/github/connect", headers=OPERATOR)
