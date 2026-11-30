@@ -86,7 +86,8 @@ judged against these rules.
    is a defect of the system. Each stop has an owner and a next step.
 2. **A pull request merges when main is better with it than without it**. That
    means it does the core of its task and its checks pass. It also breaks
-   nothing that worked and opens no security hole. A finding that does not
+   nothing that worked and opens no security hole. The base's own failing
+   checks are not part of that test: they are separate work. A finding that does not
    fail that test is a follow-up: it is posted on the pull request and does
    not hold the merge. Once the pull request merges, its follow-ups are filed
    as one issue for a later pull request. Quality comes from many pull requests layered on each
@@ -1260,8 +1261,8 @@ event.
 The code host's own checks that fail on the base after a rerun are fixed the
 same way. The issue quotes each failed job's log line by line, so no line of
 it reads as a heading, a command or a setting of the issue. It has no
-acceptance checks of its own: those checks run on its pull request. These
-checks hold every goal's merges. When the goal that found them has ended, the
+acceptance checks of its own: those checks run on its pull request. When
+the goal that found them has ended, the
 next active goal with that repo takes them. Once they pass, the row is
 deleted, so a later failure is fixed as a new one. `planner.base_fix.why` says
 why a repair did not work.
@@ -1296,21 +1297,22 @@ passed. So now:
   and it merges, or ends `ready` when its goal does not merge by itself. When
   the event cannot be read, the pull request is reviewed.
 
-Nothing merges onto a broken base (#202). Before a merge, the workflow reads
-the checks on the base branch's newest commit (`base_health`). While one has
-failed, or one still runs, the pull request is not merged. The task waits, its
-status reason saying which checks at which commit, and looks again every
-minute. A check canceled because a later merge replaced its run is no failure.
-When they pass, it merges. A merge that is resumed, by an operator or the
-supervisor, reads the base too. So merges follow one another at the pace of
-the base's checks, its deploy included. Workflows from before the
-`base-repair` patch wait as they did (`merge-base-health`).
+A merge never waits for the base's own checks. A pull request merges when main
+is better with it than without it. Its own checks and review passed, and the
+merge takes in the base first. The base's own failure is separate work. A
+merge looks at the base only to start its repair (`repair_base`), and goes on
+whatever it finds. Merges once waited for the base. A tool download failed by
+chance, and a YOLO goal then waited an hour to merge a two-file change that
+had passed its own checks. A workflow started before this keeps its steps and
+merges the next time it asks, if it waits under the `base-repair` patch. One
+from before that patch waits as it did (`merge-base-health`).
 
-A failing base is repaired once for every task that waits on it
+A failing base is repaired once, whoever finds it
 (`run_service/base_repair.py`). Whoever looks takes the next step: a merge
-(`repair_base`), a task's first run (`known_base_checks`), the supervisor for
-a parked task, and the goal's sweep. One row for each commit
-(`run_service.base_repair`) keeps two of them from taking the same step.
+(`repair_base`), a task's first run (`known_base_checks`), a task waiting on
+its own merge's checks, and the goal's sweep while the base fails. One row for
+each commit (`run_service.base_repair`) keeps two of them from taking the same
+step.
 
 1. **Rerun.** The failed GitHub Actions jobs run again, up to the task
    policy's `remedies.rerun_checks`. Only the base's newest commit is rerun,
@@ -1323,19 +1325,23 @@ a parked task, and the goal's sweep. One row for each commit
    A fix that did not work is never started again unasked: a check that
    always fails would otherwise cost a fix for every commit.
 
-A waiting task holds a place among the tasks that run at once, and the fix
-task needs one. So a task waits only while checks run or rerun, for the task
-policy's `merge_wait_minutes` at most. The default is 60, and 0 merges without
-looking and repairs nothing. Then, or at once when the base stays failed, it
-ends `ready`, its reason starting with `WAITS_FOR_BASE`. The supervisor holds
-its merge (`base_waiting`) and asks for it once the base passes. It does so
-for a goal that merges by itself, and for a merge that was asked for. A base
-that cannot be read is not taken to pass. The fix task's own pull request does
-not wait, and neither does a fix for a check that failed after the task's own
-merge. Both repair the base. What a task's merge broke is that task's to fix
-(`base_repair.watch`), so no second fix starts until it is over. Its failed
-jobs are rerun before its fix run, while its commit is the base's newest. The
-merge commit's message
+A task whose merge an earlier version left waiting is `ready`, its reason
+holding `WAITS_FOR_BASE`. The supervisor asks for that merge at once when its
+goal merges by itself, or when the merge was asked for. The task policy's
+`merge_wait_minutes` no longer makes a merge wait. At 0, nothing looks at the
+base and nothing repairs it.
+
+What a task's merge broke is that task's to fix (`base_repair.watch`), so no
+second fix starts until it is over. Its failed jobs are rerun before its fix
+run, while its commit is the base's newest. Merges do not wait for each
+other, so a merge commit can show a failure its task did not cause. A check is
+not the task's to fix when it had already failed on the commit before the
+merge. Nor is it when it failed on a newer commit that another task merged.
+Both are left to the base's repair or to that other task. `merge_checks`
+lists them as `inherited`, and a deploy among them is not live. When whose
+failure it is cannot be told, the task fixes it, as before.
+
+The merge commit's message
 has a `Version:` line saying what kind of change the task was, from its type.
 The line is `feature` for a feature task, `none` for a docs or test task,
 `fix` for any other.

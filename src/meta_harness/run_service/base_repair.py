@@ -1,8 +1,9 @@
 """A base branch whose own checks fail on the code host is repaired: rerun first, then fixed, then asked about.
 
-Nothing merges onto a failing base, and once nothing repaired one either: a download that failed by chance held
-every merge until someone reran it by hand. So whoever looks at the base before a merge (the task's workflow,
-the Task Manager for a parked task, a task's first run, and the goal's sweep while it fails) calls `look`:
+Once nothing repaired one: a download that failed by chance held every merge until someone reran it by hand.
+A failing base holds no merge now. A pull request merges when main is better with it than without it, and the
+base's own failure is separate work. So whoever looks at the base (a merge, a task's first run, a task waiting
+on its own merge's checks, and the goal's sweep while it fails) calls `look`:
 
     healthy     every check on the base's newest commit passed, or it runs none
     running     a check has not finished
@@ -68,6 +69,15 @@ def watch(repo: str, base: str, sha: str, task_id: str, goal_id: str) -> None:
             "SET task_id = EXCLUDED.task_id, goal_id = EXCLUDED.goal_id",
             (repo.lower(), sha, base, task_id, goal_id),
         )
+
+
+def merged_by(repo: str, sha: str) -> str:
+    """The task that merged the commit, as `watch` recorded it; "" when no task did."""
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT task_id FROM run_service.base_repair WHERE repo = %s AND commit_sha = %s", (repo.lower(), sha)
+        ).fetchone()
+    return str(row[0]) if row else ""
 
 
 def current(repo: str) -> dict[str, Any] | None:

@@ -36,7 +36,6 @@ from typing import Any, Protocol
 from meta_harness import acting, db, owners, user_keys
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness.run_service import code_host
-from meta_harness.run_service import activities as run_activities
 from meta_harness.run_service.activities import HELD_FOR_OPERATOR
 from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
 from meta_harness.run_service.code_host import CodeHostError
@@ -140,8 +139,6 @@ class Supervisor:
         self.host = host or code_host
         self._pulls: dict[str, tuple[float, Any]] = {}
         self._mergeable: dict[str, tuple[float, str]] = {}
-        # Each repo's base as it was last looked at: every task parked on it reads one look.
-        self._bases: dict[str, tuple[float, str]] = {}
 
     async def pass_once(self, now: datetime | None = None) -> PassResult:
         """Look at every open task once. Raises only when the tasks cannot be listed at all."""
@@ -217,7 +214,6 @@ class Supervisor:
         may_merge = status == "ready" and ((auto_merge and goal["status"] in SWEPT) or merge_asked)
         if pull_state == "open" and (may_merge or status == "review_unresolved"):
             how = await self._how_mergeable(task, pull)
-        base = await self._base(task, pull) if may_merge and how == "clean" else "healthy"
         seen = Reviews()
         if pull_state == "open":
             seen = await asyncio.to_thread(reviews_seen, self.events, task["id"])
@@ -241,7 +237,6 @@ class Supervisor:
                 admitted=admitted,
                 auto_merge=auto_merge,
                 merge_asked=merge_asked,
-                base=base,
                 autonomy=str((goal or {}).get("autonomy") or "standard"),
                 mergeable=how,
                 # A retry after the worker's own restart is not one of the task's tries, so it always has one.
@@ -361,27 +356,6 @@ class Supervisor:
                 return "unknown", None
             self._pulls[task["id"]] = (time.monotonic(), pull)
         return ("open" if pull.state in ("open", "draft") else pull.state), pull
-
-    async def _base(self, task: dict, pull: Any) -> str:
-        """How the base stands for a parked task whose merge is due, after taking the next step to repair a
-        failing one: with every task parked, nothing else would. Read at most once every MERGEABLE_SECONDS for
-        a repo. One that cannot be asked about is unknown, and the merge waits."""
-        repo = pull.repo
-        try:
-            if await asyncio.to_thread(run_activities.merge_wait_minutes) <= 0:
-                return "healthy"
-            ref = str(task.get("external_ref") or "")
-            if await asyncio.to_thread(run_activities.repairs_base, repo, ref):
-                return "healthy"
-            cached = self._bases.get(repo)
-            if cached and time.monotonic() - cached[0] < MERGEABLE_SECONDS:
-                return cached[1]
-            found = await run_activities.look_at_base(repo, "HEAD", task["id"], task.get("goal_id") or "")
-        except Exception as err:  # noqa: BLE001 - the merge waits, and the next pass asks again
-            log.warning("task %s: %s's base could not be looked at: %s", task["id"], repo, err)
-            return "unknown"
-        self._bases[repo] = (time.monotonic(), found.state)
-        return found.state
 
     async def _how_mergeable(self, task: dict, pull: Any) -> str:
         """How the task's open pull request stands for a merge (pulls.MERGEABLE), read at most once every

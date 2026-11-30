@@ -382,7 +382,7 @@ def base_said(base: dict) -> str:
         why = f" Muxxy could not repair it: {base['why']}." if base.get("why") else ""
         return (
             f"{name}'s default branch fails {_count(len(host), 'GitHub check')} ({', '.join(host)}), and rerunning "
-            f"did not help.{why} Nothing merges there until they pass. Rerun them, or start a task to fix them."
+            f"did not help.{why} Rerun them, or start a task to fix them."
         )
     return (
         f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "

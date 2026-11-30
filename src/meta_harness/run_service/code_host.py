@@ -1017,6 +1017,13 @@ async def comment(repo: str, number: int, body: str, provenance: Provenance | No
 MERGE = {"contents": "write", "pull_requests": "write"}
 
 
+async def parent_of(repo: str, sha: str) -> str:
+    """The commit before this one on its branch: its first parent. "" for a commit with none."""
+    commit = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/commits/{sha}") or {}
+    parents = commit.get("parents") or []
+    return str(parents[0].get("sha", "")) if parents else ""
+
+
 async def newest_containing(repo: str, base: str, sha: str) -> str | None:
     """The newest commit on base, when it contains sha; None when base does not hold sha."""
     head = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/commits/{base}") or {}

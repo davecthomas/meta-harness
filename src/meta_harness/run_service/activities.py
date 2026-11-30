@@ -1247,6 +1247,7 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
     details = activity.info().heartbeat_details
     waited = int(details[0]) if details else 0
     result = ChecksResult(state="none") if code_host.is_local(request.repo) else None
+    inherited: list[str] = []
     repairs = result is None and bool(request.task_id) and await asyncio.to_thread(merge_wait_minutes) > 0
     if repairs:
         try:
@@ -1269,6 +1270,8 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
                 pending = unpassed
             else:
                 failed = await _failed_checks(request.repo, runs)
+                inherited = await _not_this_merges(request, failed) if failed and repairs else []
+                failed = [check for check in failed if check.name not in inherited]
                 result = ChecksResult(state="failed" if failed else "passed", failed=failed)
                 break
         if not runs and waited >= NO_CHECKS_SECONDS:
@@ -1286,6 +1289,11 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
 
         with user_keys.paying_for(((await _who_pays(request.task_id)) or {}).get("owner")):
             live = await asyncio.to_thread(_live, request.repo, result)
+        if inherited:
+            # The base's own failures, which this merge did not cause. A deploy among them means it is not live.
+            live = {**live, "inherited": inherited}
+            if live.get("deploy_check") in inherited:
+                live["live"] = False
         events.emit(
             "merge_checks",
             {
@@ -1323,6 +1331,35 @@ def _live(repo: str, result: ChecksResult) -> dict[str, Any]:
         # Another check failed: whether the deploy ran is the checks' to say, one by one.
         return {"deploy_check": named}
     return {"deploy_check": named, "live": named not in failed}
+
+
+async def _not_this_merges(request: MergeChecksRequest, failed: list[FailedCheck]) -> list[str]:
+    """The failed checks that are the base's own and not this merge's, so no fix run of this task is spent on
+    them. Merges do not wait for one another, so a merge commit can show a failure it did not cause:
+
+    - one that had already failed on the commit before the merge;
+    - one judged on a newer commit that another task merged (_merge_runs): that task's to fix.
+
+    Either way the base's one repair has it (base_repair.py), and the base is looked at so that it starts. When
+    it cannot be told, every failure is this merge's, as it was."""
+    names = {check.name for check in failed}
+    try:
+        newest = await code_host.newest_containing(request.repo, request.base, request.merge_sha)
+        if newest and newest != request.merge_sha:
+            theirs = await asyncio.to_thread(base_repair.merged_by, request.repo, newest)
+            found = names if theirs and theirs != request.task_id else set()
+        else:
+            before = await code_host.parent_of(request.repo, request.merge_sha)
+            runs = await code_host.check_runs(request.repo, before) if before else []
+            found = names & {
+                r.name for r in runs if r.status == "completed" and r.conclusion not in base_repair.HEALTHY_CONCLUSIONS
+            }
+        if found:
+            await look_at_base(request.repo, request.base, request.task_id, "")
+    except Exception as err:  # noqa: BLE001 - the failures then go to this task's fix run, as before
+        activity.logger.warning("wait_merge_checks: whose failure it is could not be told: %s", err)
+        return []
+    return sorted(found)
 
 
 async def _rerunning_merge(request: MergeChecksRequest) -> bool:
@@ -1436,18 +1473,10 @@ async def base_health(request: BaseHealthRequest) -> BaseHealth:
 
 
 def merge_wait_minutes() -> int:
-    """How long a merge waits for the base's checks before its task gives up its place. 0: merges do not look at
-    the base, and nothing repairs it."""
+    """The task policy's merge_wait_minutes. No merge waits for the base now. Above 0, a base whose checks fail
+    is repaired. 0: nothing looks at the base."""
     wait = routing.task_policy().get("merge_wait_minutes")
     return MERGE_WAIT_MINUTES if wait is None else int(wait)
-
-
-def repairs_base(repo: str, issue: str) -> bool:
-    """Whether the issue is the one that repairs the repo's base: its task merges while the base still fails."""
-    from meta_harness.planner import base_fix
-
-    row = base_fix.row_of(repo) if issue else None
-    return bool(row) and row["ref"] == issue
 
 
 async def look_at_base(repo: str, base: str, task_id: str, goal_id: str) -> base_repair.Base:
@@ -1462,17 +1491,19 @@ async def look_at_base(repo: str, base: str, task_id: str, goal_id: str) -> base
 
 @activity.defn
 async def repair_base(request: BaseRepairRequest) -> BaseRepair:
-    """How the base stands for this task's merge, after taking the next step to repair a failing one."""
-    wait = await asyncio.to_thread(merge_wait_minutes)
-    if wait <= 0 or code_host.is_local(request.repo):
-        return BaseRepair("healthy")
-    if await asyncio.to_thread(repairs_base, request.repo, request.issue):
+    """Takes the next step to repair a base whose checks fail, and holds no merge for it.
+
+    A pull request merges when main is better with it than without it (first principle 2): its own checks and
+    review passed on the current base, and the base's own failure is separate work with its own fix
+    (base_repair.py). So the answer is always healthy. A workflow waits only on an answer that is not, which an
+    earlier version of this activity gave."""
+    if code_host.is_local(request.repo) or await asyncio.to_thread(merge_wait_minutes) <= 0:
         return BaseRepair("healthy")
     try:
-        found = await look_at_base(request.repo, request.base, request.task_id, request.goal_id)
-    except code_host.CodeHostError as err:
-        raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
-    return BaseRepair(found.state, found.sha, found.checks, wait)
+        await look_at_base(request.repo, request.base, request.task_id, request.goal_id)
+    except Exception as err:  # noqa: BLE001 - the merge goes on; the next look repairs it
+        activity.logger.warning("repair_base: %s's checks could not be looked at: %s", request.repo, err)
+    return BaseRepair("healthy")
 
 
 def _closing() -> str:

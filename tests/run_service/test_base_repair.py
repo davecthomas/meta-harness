@@ -161,25 +161,97 @@ async def test_an_operator_can_rerun_what_stands_however_often_it_ran(host, repo
     assert base_repair.current(repo)["state"] == "failed", "a refused rerun leaves the failure standing"
 
 
-async def test_the_task_that_repairs_the_base_merges_while_it_fails_and_no_other_does(host, repo, monkeypatch):
-    host.checks("failure", run=None)
-    wait = {"minutes": 30}
+async def test_a_merge_starts_the_repair_of_a_failing_base_and_does_not_wait_for_it(host, repo, monkeypatch):
+    """A pull request merges when main is better with it than without it: main's own checks hold no merge."""
+    wait = {"minutes": 60}
     monkeypatch.setattr(activities, "merge_wait_minutes", lambda: wait["minutes"])
-    with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.base_fix (repo, commit_sha, goal_id, ref) VALUES (%s, 'c1', 'g-1', 'mh:fix')",
-            (repo.lower(),),
-        )
     run = ActivityEnvironment().run
-    try:
-        assert (await run(activities.repair_base, BaseRepairRequest(repo, "main", issue="mh:other"))).state == "failed"
-        assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "failed"
-        assert (await run(activities.repair_base, BaseRepairRequest(repo, "main", issue="mh:fix"))).state == "healthy"
-        wait["minutes"] = 0
-        assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "healthy"
-    finally:
-        with db.connect(autocommit=True) as conn:
-            conn.execute("DELETE FROM planner.base_fix WHERE repo = %s", (repo.lower(),))
+    host.checks("failure")
+
+    assert (await run(activities.repair_base, BaseRepairRequest(repo, "main", task_id="", goal_id="g-1"))).state == (
+        "healthy"
+    )
+    assert host.reran == [7] and base_repair.current(repo)["state"] == "rerunning", "the repair started"
+
+    host.refuses, host.head = True, "c2"
+    host.checks("failure", run=None)
+    assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "healthy"
+    assert base_repair.current(repo)["state"] == "failed", "a base that stays failed holds no merge either"
+
+    async def down(name, branch):
+        raise CodeHostError("GitHub is down")
+
+    monkeypatch.setattr(code_host, "branch_head", down)
+    assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "healthy"
+    wait["minutes"] = 0
+    assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "healthy"
+
+
+def _merge_world(host, monkeypatch):
+    """A task waiting on its own merge's checks, with what it recorded and what the event said."""
+    said: list[dict] = []
+
+    async def record(*args):
+        return None
+
+    async def nobody(task_id):
+        return None
+
+    monkeypatch.setattr(activities, "_record_rerun", record)
+    monkeypatch.setattr(activities, "_who_pays", nobody)
+    monkeypatch.setattr(activities, "merge_wait_minutes", lambda: 60)
+    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: said.append(payload))
+    monkeypatch.setattr(base_repair, "most_reruns", lambda: 0)
+    return said
+
+
+async def test_a_check_that_already_failed_before_the_merge_is_not_the_tasks_to_fix(host, repo, monkeypatch):
+    said = _merge_world(host, monkeypatch)
+    parents = {"c1": "c0"}
+
+    async def parent_of(name, sha):
+        return parents.get(sha, "")
+
+    async def newest(name, base, sha):
+        return host.head
+
+    monkeypatch.setattr(code_host, "parent_of", parent_of)
+    monkeypatch.setattr(code_host, "newest_containing", newest)
+    monkeypatch.setattr(activities, "_live", lambda name, result: {"deploy_check": "check-0", "live": True})
+    host.checks("failure", "success", sha="c0")
+    host.checks("failure", "failure")
+    request = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-9")
+
+    result = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+
+    assert result.state == "failed" and [check.name for check in result.failed] == ["check-1"]
+    assert said[-1]["inherited"] == ["check-0"] and said[-1]["live"] is False, "the deploy it inherited is not live"
+    assert base_repair.current(repo)["state"] == "failed", "the base's own repair has the rest"
+
+    host.checks("failure", "success")
+    said.clear()
+    passed = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+    assert passed.state == "passed" and passed.failed == [] and said[-1]["inherited"] == ["check-0"]
+
+
+async def test_a_failure_judged_on_a_commit_another_task_merged_is_that_tasks_to_fix(host, repo, monkeypatch):
+    _merge_world(host, monkeypatch)
+    host.checks("cancelled", sha="c1")
+    host.head = "c2"
+    host.checks("failure")
+
+    async def newest(name, base, sha):
+        return "c2"
+
+    monkeypatch.setattr(code_host, "newest_containing", newest)
+    request = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-9")
+
+    mine = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+    assert mine.state == "failed", "nobody else merged that commit, so it is this task's"
+
+    base_repair.watch(repo, "main", "c2", "t-other", "")
+    theirs = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+    assert theirs.state == "passed" and theirs.failed == []
 
 
 async def test_a_tasks_own_merge_reruns_a_failed_job_before_any_fix_run(host, repo, monkeypatch):

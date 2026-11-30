@@ -105,12 +105,9 @@ class Facts:
     # Whether no model could review the task's pull request: a task is ready then too, and nothing merges
     # unreviewed but by a person.
     unreviewed: bool = False
-    # Whether this task's merge was asked for and waits for the base: it is seen through whatever its goal's
-    # auto_merge says, as the ask was.
+    # Whether this task's merge was asked for and ended waiting for the base, as merges once did: it is seen
+    # through whatever its goal's auto_merge says, as the ask was.
     merge_asked: bool = False
-    # How the base branch stands for a task whose merge the supervisor sees through: healthy, running,
-    # rerunning or failed (run_service/base_repair.py), or unknown when it could not be asked about.
-    base: str = "healthy"
     # Whether the kill switch stopped this coding task: only a person starts it again.
     stopped_by_switch: bool = False
     # For a parked task with an open pull request: how the pull request stands for a merge.
@@ -584,16 +581,6 @@ def _start_over(situation: str, why: str) -> Decision:
     return Decision("supervisor", situation, why, action="start_over")
 
 
-# Why a pull request that could merge waits for the base, by how the base stands.
-BASE_SAID = {
-    "running": "the default branch's checks are still running, so the merge waits for them",
-    "rerunning": "the default branch's checks failed and are being rerun, so the merge waits for them",
-    "failed": "the default branch's checks fail and rerunning them did not help. The merge waits until they pass, "
-    "and then happens by itself",
-    "unknown": "the default branch's checks could not be read, so the merge waits until they can",
-}
-
-
 def _to_merge(facts: Facts) -> Decision:
     """A ready task of a goal that merges by itself: its workflow ended without merging, so the supervisor
     sees the merge through. It asks for the merge when the code host would take it, sends a conflict or a
@@ -627,10 +614,6 @@ def _to_merge(facts: Facts) -> Decision:
         # are for work that failed, and on a busy base they are soon used up by the base moving under it. So it
         # is asked for whatever the count says, once per commit: refused at this commit already, it is a
         # person's.
-        if facts.base != "healthy":
-            # Nothing merges onto a failing base. The base is repaired once for every task that waits for it,
-            # and what a person must do about it is the repo's need, not each task's (planner/base_fix.py).
-            return Decision("supervisor", "base_waiting", BASE_SAID[facts.base], action="wait")
         at = f" at {facts.head[:12]}" if facts.head else ""
         if facts.merge_refused_at_head:
             return Decision(
