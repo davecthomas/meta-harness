@@ -701,6 +701,24 @@ tools under another uid, which this makes unnecessary. The egress check of
 the zero-cost end-to-end check reads `/proc/1/mem`, `/proc/1/maps` and
 `/proc/1/environ` from inside a sandbox and fails if one opens.
 
+A sandbox has no route off its run's internal network, but that network's
+gateway address is the VM itself, where the HTTP Gateway and the control-plane
+services listen on every interface. `deploy/vm/host-firewall.sh`, run at every
+boot and deploy before any service starts, drops a new connection to those ports
+that arrives on a Docker bridge addressed to that bridge's own address. The
+egress proxy still reaches the gateway, at the main bridge's address from its
+own network. The egress check tries each port from inside a sandbox, and fails
+if one connects.
+
+A sandbox reaches github.com and the npm registry, to clone and install. It
+reaches them through HTTPS tunnels, so the proxy sees the host and port and not
+the request: it cannot refuse a `git push` or an `npm publish` while allowing
+a clone or an install. Muxxy accepts this risk. A push or a publish needs a token,
+and nothing in a sandbox holds a code-host or registry credential. And what a
+push could carry out, the code under work, already goes to the model providers
+on every turn. Refusing them would mean decrypting the sandbox's HTTPS at the
+proxy, which needs a certificate authority installed in every sandbox.
+
 The RunTask workflow's Temporal history records every attempt, tier candidate
 and decision. The operator console and the harness analyzer read each run's
 `attempt_finished` from the event service. A goal's spend is summed from
