@@ -1019,9 +1019,16 @@ def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(ap
         events.emit("attempt_finished", {"tier": tier, "spent_usd": usd}, task_id=task_id, run_id=run)
     events.emit("pull_request_merged", {"pr_url": "https://github.com/o/r/pull/1"}, task_id="t-a")
 
+    # A pull request in a repo that is not in Muxxy's registry is not shown.
+    tasks.tasks["t-out"] = {
+        **base, "id": "t-out", "repo": "someone/unlisted", "title": "Elsewhere", "status": "ready",
+        "pr_url": "https://github.com/someone/unlisted/pull/1",
+    }  # fmt: skip
+
     shown = api.get("/v1/activity", headers=OPERATOR).json()
 
     by_task = {p["task_id"]: p for p in shown["prs"]}
+    assert "t-out" not in by_task
     assert {"t-a", "t-b"} <= set(by_task) and "t-c" not in by_task, "a task with no pull request is not a cell"
     assert (by_task["t-a"]["state"], by_task["t-a"]["fix_rounds"], by_task["t-a"]["latest_run_id"]) == (
         "merged",

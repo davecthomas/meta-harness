@@ -95,7 +95,7 @@ test("it says it is loading, then that there are no pull requests and when a rep
 
   answer(json(NONE));
   expect((await screen.findByTestId("no-repo-activity")).textContent).toBe(
-    "No pull requests in the last 91 daysA repository shows here once Muxxy opens a pull request in it.",
+    "No pull requests in the last 91 daysA repository in Settings shows here once Muxxy opens a pull request in it.",
   );
   expect(screen.queryByLabelText("Loading the pull requests")).toBeNull();
 });

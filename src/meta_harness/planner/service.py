@@ -2020,9 +2020,12 @@ def create_app(
     @app.get("/v1/activity")
     def pull_request_activity(days: int = Query(91, ge=1, le=366), who: str = Depends(operator)) -> dict:
         """Every pull request the meta-harness opened in the last days, and their repos by latest contribution,
-        for the Repos page's Activity tab."""
+        for the Repos page's Activity tab. Only repos in the registry are shown."""
         try:
-            return activity.activity(cost_facts.every_task(tasks), events, days)
+            # Only the repos in Muxxy's registry (Repos, Settings): a task's repo may be one that was since
+            # removed from it, or one a user reached with their own GitHub connection.
+            listed = [t for t in cost_facts.every_task(tasks) if repos.get(str(t.get("repo") or ""))]
+            return activity.activity(listed, events, days)
         except TaskApiError as err:
             raise HTTPException(
                 status_code=502, detail=f"could not read the tasks: {err}. Reload the page to try again"

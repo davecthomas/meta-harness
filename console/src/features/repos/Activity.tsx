@@ -107,7 +107,7 @@ export function Activity() {
       {found?.repos.length === 0 && (
         <Paper withBorder p="lg" radius="md" data-testid="no-repo-activity">
           <Text fw={600}>No pull requests in the last {found.days} days</Text>
-          <Text size="sm" c="dimmed">A repository shows here once Muxxy opens a pull request in it.</Text>
+          <Text size="sm" c="dimmed">A repository in Settings shows here once Muxxy opens a pull request in it.</Text>
         </Paper>
       )}
       <Stack gap="md">
