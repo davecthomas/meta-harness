@@ -45,7 +45,7 @@ from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
 from meta_harness.supervisor.remedies.raise_limit import over_ceiling, raise_to
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.run_service import routing
-from meta_harness.supervisor.rules import OPEN_STATUSES, SWEPT, Decision, Facts, decide
+from meta_harness.supervisor.rules import OPEN_STATUSES, SET_ASIDE, SWEPT, Decision, Facts, decide
 from meta_harness.tasks.store import MAX_DRIVES
 from meta_harness.tasks.client import TaskApiError, TaskClient
 
@@ -157,7 +157,7 @@ class Supervisor:
                 earlier = before.get(task["id"])
                 # A wait goes stale once it has lasted WAIT_LONGEST, and stays stale while it is still a wait.
                 stale = earlier is not None and (
-                    earlier.situation == "merge_wait_stale"
+                    earlier.situation in ("merge_wait_stale", SET_ASIDE)
                     or (earlier.situation == "merge_waiting" and now - earlier.since >= WAIT_LONGEST)
                 )
                 facts, pull = await self._facts(task, goal, task["id"] in admitted, stale, now)
@@ -477,7 +477,9 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
             other = by_id.get(held["task_id"])
             was = before.get(held["task_id"])
             ended = other and other["status"] in ("failed", "canceled", "review_unresolved")
-            if ended and was and was.owner == "operator":
+            if ended and was and (was.owner == "operator" or was.situation == SET_ASIDE):
+                return "stuck", name
+            if other and other["status"] in ("blocked", "ready") and was and was.situation == SET_ASIDE:
                 return "stuck", name
     return ("unheld", unheld) if unheld else ("open", "")
 

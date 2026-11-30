@@ -453,3 +453,53 @@ def test_a_workflow_change_waits_for_its_operator_at_every_level(autonomy):
     held = decide(facts)
     assert (held.owner, held.situation, held.action) == ("operator", "workflow_change", "")
     assert "Approve and push" in held.ask
+
+
+STUCK = (
+    Facts("failed", goal="active"),
+    Facts("failed", goal="active", failure="transient", drives_left=False),
+    Facts("failed", goal="active", failure="transient", failed_long_ago=True),
+    Facts("review_unresolved", pull="open", goal="active"),
+    Facts("review_unresolved", pull="open", goal="active", mergeable="conflict", drives_left=False),
+    Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="conflict", drives_left=False),
+    Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="clean", merge_refused_at_head=True),
+    Facts("blocked", goal="active", dependency="stuck", blocker="o/r#7"),
+    Facts("blocked", goal="active", dependency="unheld", blocker="o/r#7"),
+)
+
+
+@pytest.mark.parametrize("facts", STUCK)
+def test_a_stuck_task_is_set_aside_where_nobody_is_asked_and_a_persons_where_one_is(facts):
+    for autonomy in ("full", "yolo"):
+        aside = decide(dataclasses.replace(facts, autonomy=autonomy))
+        assert (aside.owner, aside.situation, aside.ask, aside.action) == ("planner", "set_aside", "", "")
+    asked = decide(dataclasses.replace(facts, autonomy="standard"))
+    assert asked.owner == "operator" and asked.ask
+    assert (aside.reason, aside.moves) == (asked.reason, asked.moves), "it says why, and its owner may still act"
+    paused = decide(dataclasses.replace(facts, autonomy="yolo", goal="paused"))
+    assert paused.situation != "set_aside", "only a goal that is running goes on without it"
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        Facts("running", "running", goal="active", waiting_on="budget"),
+        Facts("running", "running", goal="active", waiting_on="operator_review"),
+        Facts("canceled", goal="active", stopped_by_switch=True),
+        Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="blocked"),
+        Facts("ready", pull="open", goal="active", auto_merge=True, unreviewed=True),
+        Facts("queued", goal="planning"),
+    ],
+    ids=["budget", "a person's review", "kill switch", "an approval GitHub wants", "no reviewer", "plan"],
+)
+def test_what_only_a_person_can_give_still_waits_for_one_at_every_level(facts):
+    for autonomy in ("standard", "full", "yolo"):
+        assert decide(dataclasses.replace(facts, autonomy=autonomy)).owner == "operator"
+
+
+def test_every_step_is_tried_before_a_task_is_set_aside():
+    failed = Facts("failed", goal="active", autonomy="yolo")
+    assert decide(dataclasses.replace(failed, stronger_left=True)).action == "retry_stronger"
+    unresolved = Facts("review_unresolved", pull="open", goal="active", autonomy="yolo", start_over_left=True)
+    assert decide(dataclasses.replace(unresolved, fix_again_left=True)).action == "fix_again"
+    assert decide(unresolved).action == "start_over"
