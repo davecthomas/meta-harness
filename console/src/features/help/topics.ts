@@ -481,7 +481,7 @@ export const TOPICS: Topic[] = [
       },
       { kind: "text", text: "When Muxxy finds failing checks on the default branch, it tells each task which ones. Outside Chill, the active goal that found them can start one task to fix them. At Chill, press Fix it on the goal's page to start it." },
       { kind: "heading", text: "Activity" },
-      { kind: "text", text: "The [Activity](/repos?tab=activity) tab shows Muxxy's pull requests from tasks created in the last 91 days, in repositories the sysadmin added. Each repository has its own box, and the one with the latest contribution is first. A contribution is when one of its pull requests is opened, gets a fix, merges or closes." },
+      { kind: "text", text: "Under GitHub activity from Muxxy, the [Activity](/repos?tab=activity) tab shows Muxxy's pull requests from tasks created in the last 91 days, in repositories the sysadmin added. Each repository has its own box, and the one with the latest contribution is first. A contribution is when one of its pull requests is opened, gets a fix, merges or closes." },
       { kind: "text", text: "Each square is a pull request, with the oldest first. Its color shows its state. Point to a square for details, or press it to open its task." },
       { kind: "heading", text: "Checks and deploy job" },
       { kind: "text", text: "A task uses the repository's checks when its issue names none. The deploy job shows when a merged change is live. If nobody names one, Muxxy looks for the one check with a deploy name." },
