@@ -16,6 +16,35 @@ from .test_review_loop import CLEAN, REPO, Script, _run, env  # noqa: F401 - env
 CHECKS = ["uv sync", "uv run pytest -q"]
 
 
+@pytest.fixture(autouse=True)
+def looked(monkeypatch):
+    """The looks at the base's own checks on the code host, which none of these tests is about."""
+    asked: list[tuple] = []
+
+    async def look_at_base(*args):
+        asked.append(args)
+        raise RuntimeError("the code host is down")
+
+    monkeypatch.setattr(activities, "look_at_base", look_at_base)
+    monkeypatch.setattr(activities, "merge_wait_minutes", lambda: 60)
+    return asked
+
+
+async def test_a_tasks_first_run_starts_repairing_a_failing_base_and_waits_on_nothing(looked, monkeypatch):
+    monkeypatch.setattr(base_checks, "_checks_for", lambda request: _none())
+
+    known = await ActivityEnvironment().run(base_checks.known_base_checks, _asked("owner/repo", "t-1"))
+
+    assert looked == [("owner/repo", "HEAD", "t-1", "g-1")] and known.failing == [], "a host that is down holds nothing"
+    monkeypatch.setattr(activities, "merge_wait_minutes", lambda: 0)
+    await ActivityEnvironment().run(base_checks.known_base_checks, _asked("owner/repo", "t-1"))
+    assert len(looked) == 1, "a policy that does not look at the base repairs none"
+
+
+async def _none() -> tuple[list[str], str]:
+    return [], ""
+
+
 @pytest.fixture
 def base(conn, monkeypatch):
     """A repo with two standing checks, whose second fails in the sandbox, and a record of what was run."""

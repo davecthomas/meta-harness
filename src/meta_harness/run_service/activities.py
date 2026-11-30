@@ -58,6 +58,7 @@ from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import charter, outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
+    base_repair,
     code_host,
     events,
     harness_client,
@@ -82,6 +83,8 @@ from meta_harness.run_service.shared import (
     LoopPromptRequest,
     BaseHealth,
     BaseHealthRequest,
+    BaseRepair,
+    BaseRepairRequest,
     CommentRequest,
     MergeChecksRequest,
     MergeRequest,
@@ -1087,35 +1090,44 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
             )
             continue
         rerun += [r.name for r in failed if r.actions_run == run_id]
-    if rerun and request.task_id:
-        names = ", ".join(rerun)
-        record = {
-            "task_id": request.task_id,
-            "goal_id": None,
-            "situation": "checks_failed",
-            "remedy": "rerun_checks",
-            "try": 1,
-            "of": most,
-            "outcome": "started",
-            "because": f"{names} failed on {request.head_sha[:7]}",
-            "did": f"re-ran the failed jobs of {names}, in case they failed by chance",
-            "next": "if they fail again, a fix run takes them on",
-            "error": None,
-        }
-        try:
-            from meta_harness.supervisor import ledger
-
-            await asyncio.to_thread(ledger.write, record)
-        except Exception as err:  # noqa: BLE001 - the re-run stands; only its record is missing
-            activity.logger.warning("wait_checks: could not record the re-run: %s", err)
-        payload = {k: record[k] for k in ("situation", "remedy", "try", "outcome", "because", "did", "next")}
-        events.emit(
-            "remedy_applied",
-            {**payload, "of": most},
-            task_id=request.task_id,
-            event_id=events.stable_id(request.task_id, "rerun_checks", request.head_sha),
-        )
+    if rerun:
+        next_step = "if they fail again, a fix run takes them on"
+        await _record_rerun(request.task_id, request.head_sha, rerun, most, "checks_failed", next_step)
     return rerun
+
+
+async def _record_rerun(task_id: str, sha: str, names: list[str], most: int, situation: str, next_step: str) -> None:
+    """One rerun of failed checks in the ledger and on the task's timeline. A record that cannot be written is
+    logged: the rerun stands."""
+    if not task_id:
+        return
+    said = ", ".join(names)
+    record = {
+        "task_id": task_id,
+        "goal_id": None,
+        "situation": situation,
+        "remedy": "rerun_checks",
+        "try": 1,
+        "of": most,
+        "outcome": "started",
+        "because": f"{said} failed on {sha[:7]}",
+        "did": f"re-ran the failed jobs of {said}, in case they failed by chance",
+        "next": next_step,
+        "error": None,
+    }
+    try:
+        from meta_harness.supervisor import ledger
+
+        await asyncio.to_thread(ledger.write, record)
+    except Exception as err:  # noqa: BLE001 - the re-run stands; only its record is missing
+        activity.logger.warning("could not record the re-run of %s: %s", said, err)
+    payload = {k: record[k] for k in ("situation", "remedy", "try", "outcome", "because", "did", "next")}
+    events.emit(
+        "remedy_applied",
+        {**payload, "of": most},
+        task_id=task_id,
+        event_id=events.stable_id(task_id, "rerun_checks", sha),
+    )
 
 
 async def _suites_pending(request: ChecksRequest) -> bool:
@@ -1210,6 +1222,15 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
     details = activity.info().heartbeat_details
     waited = int(details[0]) if details else 0
     result = ChecksResult(state="none") if code_host.is_local(request.repo) else None
+    repairs = result is None and bool(request.task_id) and await asyncio.to_thread(merge_wait_minutes) > 0
+    if repairs:
+        try:
+            # Before its checks end: what they find is this task's to fix, so nothing else starts on it.
+            await asyncio.to_thread(
+                base_repair.watch, request.repo, request.base, request.merge_sha, request.task_id, ""
+            )
+        except Exception as err:  # noqa: BLE001 - the checks are waited on either way
+            activity.logger.warning("wait_merge_checks: could not record the merge: %s", err)
     while result is None:
         try:
             runs = await _merge_runs(request)
@@ -1217,9 +1238,14 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
         pending = [r.name for r in runs if r.status != "completed"]
         if runs and not pending:
-            failed = await _failed_checks(request.repo, runs)
-            result = ChecksResult(state="failed" if failed else "passed", failed=failed)
-            break
+            unpassed = [r.name for r in runs if r.conclusion not in PASSING_CONCLUSIONS]
+            # A job that failed by chance is run again before a fix run is paid for.
+            if unpassed and repairs and await _rerunning_merge(request):
+                pending = unpassed
+            else:
+                failed = await _failed_checks(request.repo, runs)
+                result = ChecksResult(state="failed" if failed else "passed", failed=failed)
+                break
         if not runs and waited >= NO_CHECKS_SECONDS:
             result = ChecksResult(state="none")
             break
@@ -1274,6 +1300,20 @@ def _live(repo: str, result: ChecksResult) -> dict[str, Any]:
     return {"deploy_check": named, "live": named not in failed}
 
 
+async def _rerunning_merge(request: MergeChecksRequest) -> bool:
+    """Whether the merge commit's failed jobs are being run again, after starting that when it is due. Only
+    while it is the base's newest commit: an older one's deploy is never run again over a newer one's. When it
+    cannot be told, the failure stands."""
+    try:
+        if await code_host.branch_head(request.repo, request.base) != request.merge_sha:
+            return False
+        found = await look_at_base(request.repo, request.base, request.task_id, "")
+    except Exception as err:  # noqa: BLE001 - the failure then goes to a fix run, as it did before
+        activity.logger.warning("wait_merge_checks: the base could not be looked at: %s", err)
+        return False
+    return found.sha == request.merge_sha and found.state in (base_repair.RUNNING, base_repair.RERUNNING)
+
+
 async def _merge_runs(request: MergeChecksRequest) -> list[code_host.CheckRun]:
     """The merge commit's checks, with each one that did not pass swapped for the same check on the base's newest
     commit that holds the merge, when there is a newer one.
@@ -1319,13 +1359,11 @@ async def review_policy(author_model: str) -> ReviewPolicy:
         # By model, not engine: one model reached through two engines is still the author.
         if candidate.model != author_model.partition(":")[2]:
             reviewers.append(candidate)
-    document = routing.task_policy()
-    wait = document.get("merge_wait_minutes")
     return ReviewPolicy(
         reviewers=reviewers,
         max_rounds=int(policy["max_rounds"]),
         unresolved=unresolved,
-        merge_wait_minutes=MERGE_WAIT_MINUTES if wait is None else int(wait),
+        merge_wait_minutes=merge_wait_minutes(),
         hold_minutes=int(policy.get("hold_minutes") or 0),
     )
 
@@ -1370,6 +1408,46 @@ async def base_health(request: BaseHealthRequest) -> BaseHealth:
         return BaseHealth(state="failed", sha=sha, checks=failed)
     running = sorted({r.name for r in runs if r.status != "completed"})
     return BaseHealth(state="running" if running else "healthy", sha=sha, checks=running)
+
+
+def merge_wait_minutes() -> int:
+    """How long a merge waits for the base's checks before its task gives up its place. 0: merges do not look at
+    the base, and nothing repairs it."""
+    wait = routing.task_policy().get("merge_wait_minutes")
+    return MERGE_WAIT_MINUTES if wait is None else int(wait)
+
+
+def repairs_base(repo: str, issue: str) -> bool:
+    """Whether the issue is the one that repairs the repo's base: its task merges while the base still fails."""
+    from meta_harness.planner import base_fix
+
+    row = base_fix.row_of(repo) if issue else None
+    return bool(row) and row["ref"] == issue
+
+
+async def look_at_base(repo: str, base: str, task_id: str, goal_id: str) -> base_repair.Base:
+    """base_repair.look for a task: a rerun it starts goes on the task's timeline."""
+    found = await base_repair.look(repo, base, goal_id)
+    if found.reran:
+        most = await asyncio.to_thread(base_repair.most_reruns)
+        next_step = "if they fail again, one task is started to fix the default branch"
+        await _record_rerun(task_id, found.sha, found.reran, most, "base_failed", next_step)
+    return found
+
+
+@activity.defn
+async def repair_base(request: BaseRepairRequest) -> BaseRepair:
+    """How the base stands for this task's merge, after taking the next step to repair a failing one."""
+    wait = await asyncio.to_thread(merge_wait_minutes)
+    if wait <= 0 or code_host.is_local(request.repo):
+        return BaseRepair("healthy")
+    if await asyncio.to_thread(repairs_base, request.repo, request.issue):
+        return BaseRepair("healthy")
+    try:
+        found = await look_at_base(request.repo, request.base, request.task_id, request.goal_id)
+    except code_host.CodeHostError as err:
+        raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
+    return BaseRepair(found.state, found.sha, found.checks, wait)
 
 
 def _closing() -> str:

@@ -87,6 +87,14 @@ SCENARIOS = {
         "auto_merge": True,
         "merge_checks": ["silent"],
     },
+    # After the base-repair patch: the merge waits through a rerun of the base's failed checks, then merges.
+    "patched-base-repair": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "merge_wait_minutes": 30,
+        "base": ["rerunning", "healthy"],
+    },
     # After the budget-hold patch: each run of a goal's task first reads the goal's budget.
     "patched-budget-hold-merged": {"verdicts": [CLEAN], "goal_id": "g-1", "auto_merge": True},
     # After the plan-task patch: a goal's planning task ends closed after its run, with no publish and no review.

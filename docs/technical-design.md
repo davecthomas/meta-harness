@@ -1227,6 +1227,15 @@ at a time, whichever goal made it, and a commit is fixed once. A base that
 passes again is no longer asked about. Each start is a `base_fix_started`
 event.
 
+The code host's own checks that fail on the base after a rerun are fixed the
+same way. The issue quotes each failed job's log line by line, so no line of
+it reads as a heading, a command or a setting of the issue. It has no
+acceptance checks of its own: those checks run on its pull request. These
+checks hold every goal's merges. When the goal that found them has ended, the
+next active goal with that repo takes them. Once they pass, the row is
+deleted, so a later failure is fixed as a new one. `planner.base_fix.why` says
+why a repair did not work.
+
 A task's own acceptance checks are not run on the base: one that names what
 the task builds fails there by design. A repo with no `default_checks` is not
 checked. A base that cannot be asked about holds no task.
@@ -1262,14 +1271,41 @@ the checks on the base branch's newest commit (`base_health`). While one has
 failed, or one still runs, the pull request is not merged. The task waits, its
 status reason saying which checks at which commit, and looks again every
 minute. A check canceled because a later merge replaced its run is no failure.
-When they pass, it merges. When they have not passed after the task policy's
-`merge_wait_minutes`, the task ends `ready` with the reason. Its pull request
-stays open for an operator to merge once the base is repaired. The wait is 60
-minutes when the policy does not say, and 0 merges without looking. A fix for
-a check that failed after the task's own merge does not wait, since it is what
-repairs the base. So merges follow one another at the pace of the base's
-checks, its deploy included. A failed deploy holds every later merge until the
-base passes. Behind the `merge-base-health` patch. The merge commit's message
+When they pass, it merges. A merge that is resumed, by an operator or the
+supervisor, reads the base too. So merges follow one another at the pace of
+the base's checks, its deploy included. Workflows from before the
+`base-repair` patch wait as they did (`merge-base-health`).
+
+A failing base is repaired once for every task that waits on it
+(`run_service/base_repair.py`). Whoever looks takes the next step: a merge
+(`repair_base`), a task's first run (`known_base_checks`), the supervisor for
+a parked task, and the goal's sweep. One row for each commit
+(`run_service.base_repair`) keeps two of them from taking the same step.
+
+1. **Rerun.** The failed GitHub Actions jobs run again, up to the task
+   policy's `remedies.rerun_checks`. Only the base's newest commit is rerun,
+   and it is read again right before the rerun. A failed job may be a deploy,
+   and one rerun on an older commit would put old code over new.
+2. **Fix.** When they fail again, or are no Actions jobs, one task fixes the
+   base (below).
+3. **Ask.** When the fix task cannot be started, or ended with the same checks
+   still failing, the goal's operator is asked, with Rerun checks and Fix it.
+   A fix that did not work is never started again unasked: a check that
+   always fails would otherwise cost a fix for every commit.
+
+A waiting task holds a place among the tasks that run at once, and the fix
+task needs one. So a task waits only while checks run or rerun, for the task
+policy's `merge_wait_minutes` at most. The default is 60, and 0 merges without
+looking and repairs nothing. Then, or at once when the base stays failed, it
+ends `ready`, its reason starting with `WAITS_FOR_BASE`. The supervisor holds
+its merge (`base_waiting`) and asks for it once the base passes. It does so
+for a goal that merges by itself, and for a merge that was asked for. A base
+that cannot be read is not taken to pass. The fix task's own pull request does
+not wait, and neither does a fix for a check that failed after the task's own
+merge. Both repair the base. What a task's merge broke is that task's to fix
+(`base_repair.watch`), so no second fix starts until it is over. Its failed
+jobs are rerun before its fix run, while its commit is the base's newest. The
+merge commit's message
 has a `Version:` line saying what kind of change the task was, from its type.
 The line is `feature` for a feature task, `none` for a docs or test task,
 `fix` for any other.
@@ -2810,7 +2846,7 @@ walks every remedy `decide` can name and fails one with no module.
 | `retry_stronger` | A task that failed on its own account (it could not finish the work), whose last route was below the complex tier | Runs it again with `complexity: high`, so its route is the complex tier: a stronger model and the careful profile | The task policy's `remedies.retry_stronger` (1) |
 | `fix_again` | A review its fix rounds did not settle, on a swept goal, when its last review was not clean | Sends it back through its review loop with `complexity: high`: a fresh set of fix rounds, on the complex tier | The task policy's `remedies.fix_again` (1) |
 | `auto_split` (planner) | An open issue of an active goal the sweep held as too large, that no one split, ran anyway or made a task of. Also an open issue whose task failed at its run's turn or time limit on the strongest tier, with no pull request: the work is larger than one run (`failures.out_of_run`) | After the sweep, drafts the parts (`splits.draft`) and splits it as the Split button would (`split_issue.py`). An issue whose task failed that way is claimed by its task's id, and its task is closed once the parts exist, with the reason naming them. While the planner may still split it, the supervisor's standing names the planner as its owner (`failed_too_large`), so no operator is asked. Keyed in the ledger by the issue's `ref`. A try that fails counts, so it stops at its limit. A held issue then keeps its Split and Run anyway, and a failed task is offered Retry and Cancel | The task policy's `remedies.auto_split` (1) |
-| `rerun_checks` (run service) | A pull request's head commit whose checks ended with a failed GitHub Actions job (`wait_checks`) | Re-runs the failed jobs of each such workflow run (`POST .../actions/runs/{id}/rerun-failed-jobs`, the GitHub App's Actions write permission) and waits on. One that passes counts as passed, and one that fails again goes to its fix run. Stateless: a workflow run already past its attempts is not re-run. Never on a merge commit, where a re-run could deploy an old commit | The task policy's `remedies.rerun_checks` (1), counted by the workflow run's own attempt |
+| `rerun_checks` (run service) | A pull request's head commit whose checks ended with a failed GitHub Actions job (`wait_checks`) | Re-runs the failed jobs of each such workflow run (`POST .../actions/runs/{id}/rerun-failed-jobs`, the GitHub App's Actions write permission) and waits on. One that passes counts as passed, and one that fails again goes to its fix run. Stateless: a workflow run already past its attempts is not re-run. On the base, only its newest commit is re-run (`base_repair.py`), since a re-run of an older one could deploy old code | The task policy's `remedies.rerun_checks` (1), counted by the workflow run's own attempt |
 | `raise_limit` | A running task held at its own spend limit (`budget_request` for `task`). Its next run needs at most twice that limit, and its goal's budget has room for the raise | Raises the task's spend limit to what the run needs, as an operator's Raise would. A goal's budget is never raised by a remedy | The task policy's `remedies.raise_limit` (1) |
 
 A remedy with a setting in the task policy's `remedies` counts its tries in
@@ -3142,6 +3178,7 @@ credential.
 | POST | `/v1/goals/{id}/approve`, `/replan` | Planner | Approve: apply the newest plan, settling each decision on the goal's issues. It creates its new tasks' issues, in dependency order, with the goal's label, holds them for the goal, and makes it `active`. `track` (default true) says whether the new tasks become issues in the goal's tracker or are kept in the meta-harness. Each draft's body goes through the writing pass before it becomes an issue. An invalid plan is refused (409) with its reasons. A refusal by GitHub (502, with GitHub's reason) leaves the goal in `planning`. Approving again goes on from the next draft, making none twice. One approval runs at a time: it holds a claim on the goal (`approving_at`), and a second approval while it stands is refused (409), since an approval outlasts a browser's wait and each further press used to create every issue again. A planner that starts lets go of every claim it finds (`plans.end_orphaned_approvals`): only one planner runs, so a claim found at start was held by a planner that stopped, and the plan's read then says why it stopped and that approving again finishes it. A YOLO step refused because an approval is running is not used up: the next pass takes it again. The plan's read says `approving` while one runs, with `plan.created` growing as each task exists, and `approve_error` with why the last one stopped. The console follows that count instead of waiting on the answer, and offers no approval while the planning task is still drafting. A running approval renews its claim every minute, so one that runs long is never joined; a claim 15 minutes old with no renewal is taken for dead. Replan, with an optional `note`: start a new planning task, given the note and the plan it replaces. Approving a phase is planned | built |
 | POST | `/v1/goals/{id}/plan/gaps/dismiss` | Planner | An operator accepts one of the plan's open questions as the plan has it: `{"version", "gap"}`. The plan's page offers it as "Fine as planned", one press with no typing. Beside it, "Change it" opens an answer field and plans again with the answer. A gap with `gap_choices` shows each answer as a button instead. The first settles the gap as planned. Any other plans again with that answer, and "Something else" opens the field. The gap leaves that version's `gaps` in place, so a reload leaves it out and `glance.open_questions` counts only the rest. The version's `dismissed_gaps` keeps each one with who dismissed it and when (`gap`, `by`, `at`). A suggested fix whose every change is for a dismissed gap is dismissed in the same transaction; one that also settles another gap stays. 409 for a goal not in `planning` or a version that is not the newest; 404 for a gap the version does not hold. Records `plan_gap_dismissed` | built |
 | POST | `/v1/goals/{id}/base-fix` | Planner | Start the fix task for each failing base this goal's operator was asked about (`planner/base_fix.py`). Answers `{goal_id, started}`, the refs of the issues made. 409 when none waits: the task was started already, or the base passes again. 502 with the tracker's reason when it refuses the issue. Records `base_fix_started` | built |
+| POST | `/v1/goals/{id}/base-rerun` | Planner | Rerun the code host's failed checks on each failing base this goal's operator was asked about, however often they ran (`run_service/base_repair.py`). Answers `{goal_id, rerun}`, the checks by repo. 409 when none waits, the base has a newer commit, or GitHub refuses. 502 when GitHub cannot be reached | built |
 | POST, DELETE | `/v1/goals/{id}/issues`, `/v1/goals/{id}/issues/{ref}` | Planner | Add issues to the goal by ref, or remove one from it, with or without a task. A ref another goal holds is refused, naming that goal. Removing an issue cancels its task when the task has not ended, and answers `{dropped, task_canceled}`. A task with a pull request open is refused (409) unless `force=true`, which cancels the task and leaves the pull request open. The goal keeps the ref marked `dropped`, so its label never sweeps the issue back in. Adding it back by ref clears the mark, and another goal may take it meanwhile | built |
 | POST | `/v1/goals/{id}/issues/run-anyway` | Planner | Make an issue the sweep held (`ref`) a task whatever its size and gaps. That happens at the next sweep, which an active goal runs at once. 404 for an issue the goal does not hold or removed. 409 for one not held or closed, or for a met or canceled goal. The route reads the issue from GitHub first and records it closed, and answers 502 when it cannot be read. Records `issue_released` | built |
 | POST | `/v1/goals/{id}/issues/statuses` | Planner | Choose which of the goal's issues that are not in the status their project needs it takes in: `include` and `leave_out`, lists of refs. The choices are saved together or not at all. A goal waiting for them to be planned is planned, and an active one is swept. `planned` is false when no issue is left to plan over, so the goal went back to not started. 409 for an issue that no longer waits for a status, or a met or canceled goal. 422 for an issue in both lists, or for none. Records `issue_statuses_chosen` | built |

@@ -28,6 +28,7 @@ from meta_harness import logs
 from meta_harness.logs import JournalFormatter
 from meta_harness.run_service.activities import (
     base_health,
+    repair_base,
     post_comment,
     deliver_message,
     cleanup_run,
@@ -149,6 +150,7 @@ async def main() -> None:
             goal_budget,
             budget_hold,
             base_health,
+            repair_base,
             bring_base,
             known_base_checks,
             run_base_checks,

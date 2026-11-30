@@ -190,6 +190,21 @@ test("a base branch that fails its checks is offered as Fix it, which starts its
   await waitFor(() => expect(calls.some((c) => c.url === "/v1/goals/g-2/base-fix" && c.init?.method === "POST")).toBe(true));
 });
 
+test("GitHub's failed checks on the default branch can be rerun or fixed, with a link to the check", async () => {
+  const needing = { ...report, needs_you: [{ goal_id: "g-2", goal: "Keep tasks through compaction", what: "Main fails.", why: "" }] };
+  const link = "https://github.com/o/r/actions/runs/7";
+  needs.current = [
+    { key: "fix_base:g-2", asks: "Fix the default branch", title: "", since: "", goal: "Keep tasks through compaction", what: "r's default branch fails 1 GitHub check (tests).", ref: "", action: "fix_base", task_id: "", pr_url: "", goal_id: "g-2", label: "mh:g-2", rerun: true, link },
+  ];
+  const calls = renderPanel((url) => (url.endsWith("/base-rerun") ? json({ goal_id: "g-2", rerun: { "o/r": ["tests"] } }) : json({ report: needing, written: true })));
+
+  const [step] = await screen.findAllByTestId("report-action");
+  expect(within(step).getByRole("link", { name: "Open the check" }).getAttribute("href")).toBe(link);
+  expect(within(step).getByRole("button", { name: "Fix it" })).toBeTruthy();
+  fireEvent.click(within(step).getByRole("button", { name: "Rerun checks" }));
+  await waitFor(() => expect(calls.some((c) => c.url === "/v1/goals/g-2/base-rerun" && c.init?.method === "POST")).toBe(true));
+});
+
 test("an answer carries the buttons for what it suggests, each beside the goal it is about", async () => {
   const actions = [
     { what: "", ref: "", action: "open_goal", says: "plan", task_id: "", pr_url: "", goal_id: "g-2", label: "mh:g-2", goal: "Keep tasks through compaction" },

@@ -105,6 +105,12 @@ class Facts:
     # Whether no model could review the task's pull request: a task is ready then too, and nothing merges
     # unreviewed but by a person.
     unreviewed: bool = False
+    # Whether this task's merge was asked for and waits for the base: it is seen through whatever its goal's
+    # auto_merge says, as the ask was.
+    merge_asked: bool = False
+    # How the base branch stands for a task whose merge the supervisor sees through: healthy, running,
+    # rerunning or failed (run_service/base_repair.py), or unknown when it could not be asked about.
+    base: str = "healthy"
     # Whether the kill switch stopped this coding task: only a person starts it again.
     stopped_by_switch: bool = False
     # For a parked task with an open pull request: how the pull request stands for a merge.
@@ -175,7 +181,9 @@ def decide(facts: Facts) -> Decision:
     """Who has the task, what the supervisor does when it is the supervisor, and what an operator is offered
     when it is an operator's."""
     decision = _decide(facts)
-    if facts.autonomy == "ask" and decision.owner == "supervisor" and decision.action in ASKED_FIRST:
+    asked_already = facts.merge_asked and decision.action == "merge"
+    asks = facts.autonomy == "ask" and not asked_already
+    if asks and decision.owner == "supervisor" and decision.action in ASKED_FIRST:
         # The goal asks before each of the supervisor's own actions: the action it would take is offered to
         # the operator as the first button, with the others that apply.
         does, first = ASKED_FIRST[decision.action]
@@ -550,7 +558,7 @@ def _parked(facts: Facts) -> Decision:
             ask="Review the change on the pull request, then press Merge on the task's page. A sysadmin can add "
             "another model under AI models, Review a pull request.",
         )
-    if facts.auto_merge and facts.goal in SWEPT:
+    if (facts.auto_merge and facts.goal in SWEPT) or (facts.merge_asked and facts.goal in RUNNABLE):
         return _to_merge(facts)
     return Decision(
         "operator",
@@ -566,6 +574,16 @@ def _start_over(situation: str, why: str) -> Decision:
     """The last step the supervisor takes by itself for a task parked at a pull request that is going nowhere:
     start it over on the base as it is now, once (remedies/start_over.py)."""
     return Decision("supervisor", situation, why, action="start_over")
+
+
+# Why a pull request that could merge waits for the base, by how the base stands.
+BASE_SAID = {
+    "running": "the default branch's checks are still running, so the merge waits for them",
+    "rerunning": "the default branch's checks failed and are being rerun, so the merge waits for them",
+    "failed": "the default branch's checks fail and rerunning them did not help. The merge waits until they pass, "
+    "and then happens by itself",
+    "unknown": "the default branch's checks could not be read, so the merge waits until they can",
+}
 
 
 def _to_merge(facts: Facts) -> Decision:
@@ -601,6 +619,10 @@ def _to_merge(facts: Facts) -> Decision:
         # are for work that failed, and on a busy base they are soon used up by the base moving under it. So it
         # is asked for whatever the count says, once per commit: refused at this commit already, it is a
         # person's.
+        if facts.base != "healthy":
+            # Nothing merges onto a failing base. The base is repaired once for every task that waits for it,
+            # and what a person must do about it is the repo's need, not each task's (planner/base_fix.py).
+            return Decision("supervisor", "base_waiting", BASE_SAID[facts.base], action="wait")
         at = f" at {facts.head[:12]}" if facts.head else ""
         if facts.merge_refused_at_head:
             return Decision(

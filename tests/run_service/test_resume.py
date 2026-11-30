@@ -12,7 +12,14 @@ from temporalio.activity import _Definition
 from temporalio.worker import Worker
 
 from meta_harness.run_service.resume_activities import ResumeState, author_of
-from meta_harness.run_service.shared import Attempt, PublishResult, RunTaskInput, TaskSpec, TaskStatusRequest
+from meta_harness.run_service.shared import (
+    WAITS_FOR_BASE,
+    Attempt,
+    PublishResult,
+    RunTaskInput,
+    TaskSpec,
+    TaskStatusRequest,
+)
 from meta_harness.run_service.workflows import RunTask
 
 from .test_replay import HISTORIES, _public, _task_activities
@@ -346,3 +353,24 @@ def test_the_author_is_the_pair_of_the_last_finished_run_that_was_not_a_review_o
     monkeypatch.setattr(routing, "pinned", lambda pair: f"candidate for {pair}")
     assert author_of(EARLIER) == f"candidate for {AUTHOR.label}"
     assert author_of([a for a in EARLIER if a.tier != "standard"]) is None
+
+
+@pytest.mark.parametrize("who", ["operator", "supervisor"])
+async def test_a_resumed_merge_reads_the_base_whoever_asked_for_it(env, who):  # noqa: F811
+    """It once read nothing: the wait was set only by the review loop, so a merge asked for again went straight
+    onto a failing base."""
+    failing = Script(auto_merge=True, merge_wait_minutes=30, base=["failed"])
+
+    result, statuses = await _resume(env, failing, "merge", _open(), goal_id="g-1", resume_by=who)
+
+    assert result.outcome == "clean" and not failing.merge_requests
+    assert statuses[-1].status == "ready" and WAITS_FOR_BASE in statuses[-1].reason
+    assert failing.base_asked[0].goal_id == "g-1" and failing.base_asked[0].task_id == "t-1"
+
+
+async def test_a_resumed_merge_merges_once_the_base_passes(env):  # noqa: F811
+    script = Script(auto_merge=True, merge_wait_minutes=30, base=["rerunning", "healthy"])
+
+    result, _ = await _resume(env, script, "merge", _open(), goal_id="g-1")
+
+    assert result.outcome == "merged" and len(script.base_asked) == 2 and len(script.merge_requests) == 1
