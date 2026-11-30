@@ -248,3 +248,17 @@ test("a merge commit's checks say the change is live, or that the deploy failed,
   // Another check failed, and the deploy's own word is not known: said as the checks' state.
   expect(mergeChecksTitle({ state: "failed", failed: ["tests"], deploy_check: "deploy" })).toBe("Merge commit's checks failed");
 });
+
+test("a security review is its own step, and a pull request's round goes to its own review", () => {
+  const path = steps([
+    ev("run_prompt", { kind: "review", template: "security-v1" }, 0, { run_id: "t:run-2" }),
+    ev("security_reviewed", { passed: false, findings: 1, summary: "It leaks." }, 5, { run_id: "t:run-2" }),
+    ev("attempt_finished", { tier: "review", candidate: "harness:pi/b:m", decision: "finished", attempt: 2 }, 1, { run_id: "t:run-2" }),
+    ...run(3, "review", "review", 50, "0.19"),
+    REVIEWED(1, "clean", 0),
+  ]);
+  expect(path.map((s) => [s.title, s.kind, s.detail])).toEqual([
+    ["Security review", "run", "1 problem to fix"],
+    ["Review round 1", "review", "Clean"],
+  ]);
+});

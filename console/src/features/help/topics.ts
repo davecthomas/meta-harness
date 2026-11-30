@@ -77,7 +77,7 @@ export const TOPICS: Topic[] = [
       },
       { kind: "text", text: "To stop partway, press Finish later. For a regular user, the [Overview](/) then shows Finish setup and the next step. Press Continue setup to go on. You can change your connection, keys and defaults in [Settings](/settings). It lists only repositories the sysadmin added. To change your other default repositories, open [Set up Muxxy](/setup)." },
       { kind: "heading", text: "GitHub" },
-      { kind: "text", text: "Your goals use your GitHub access to copy code, push changes and open pull requests. They can change any repository your account can push to, except archived ones. You approve each change to a workflow file before it is pushed. If you connected before Muxxy asked for that access, press Reconnect GitHub in [Settings](/settings)." },
+      { kind: "text", text: "Your goals use your GitHub access to copy code, push changes and open pull requests. They can change any repository your account can push to, except archived ones. At Chill and Standard, you approve each change to a workflow file before it is pushed. At Assertive and YOLO, another model checks it for security. If you connected before Muxxy asked for that access, press Reconnect GitHub in [Settings](/settings)." },
       { kind: "text", text: "You can limit this to some of your accounts and organizations. Pick them under Accounts and organizations Muxxy uses, or leave it empty to use them all." },
       { kind: "text", text: "If connecting GitHub is turned off, the GitHub section says so, and you skip that step. Goals then use the Muxxy GitHub App, in the repositories the sysadmin has added." },
       { kind: "heading", text: "Model keys" },
@@ -209,14 +209,21 @@ export const TOPICS: Topic[] = [
           ["YOLO", "Muxxy does everything in Assertive, and it approves the plan even with open questions. It also accepts the planner's suggested fixes, and it plans again when the plan can't be approved."],
         ],
       },
+      { kind: "heading", text: "Changes to workflow and deploy files" },
+      { kind: "text", text: "A file under `.github/` or `deploy/` can run with your repository's secrets or your cloud access. These changes get a security check as well as the usual review." },
+      {
+        kind: "list",
+        items: [
+          "At Chill and Standard, you do the check. For a file under `.github/workflows/`, read the change on the task's page and press Approve and push. If nobody does within a day, the task fails. To merge a pull request that changes a file under `.github/` or `deploy/`, read it and press Merge.",
+          "At Assertive and YOLO, a model that didn't write the change does the check. If the change passes, Muxxy continues. If it finds a problem, a fix run starts, within the task's fix rounds. The check counts toward the task's spend limit.",
+        ],
+      },
       { kind: "heading", text: "What stops work at every level" },
       {
         kind: "list",
         items: [
           "A goal with a budget reaches the budget plus its allowed overage, unless the [budget policy](#spend-limits) is Track spend only.",
           "A task needs more than its spend limit, and the Task Manager can't raise it.",
-          "A pull request changes a file under `.github/` or `deploy/`. Read the change, then press Merge on the task's page.",
-          "A task changes a file under `.github/workflows/`. Nothing is pushed until you read the change on the task's page and press Approve and push. If nobody does within a day, the task fails.",
           "GitHub needs something only a person can give, such as an approval that a branch rule requires.",
           "A task has used its automatic fixes and retries.",
           "A goal's label brings in a GitHub issue from someone who isn't an owner, member or collaborator. Read it, then press Run anyway. An issue you pick by hand can start.",

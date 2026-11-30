@@ -96,7 +96,7 @@ test("a connection made before Muxxy asked to change workflow files offers to re
   vi.stubGlobal("fetch", (url: string) => (String(url).includes("/v1/repos/reachable") ? json(REACH) : json({ ...CONNECTION, state: "connected", connected: true, login: "octo-dave", workflows })));
   show(<GitHubSection />);
   expect(await screen.findByRole("button", { name: "Reconnect GitHub" })).toBeTruthy();
-  expect(screen.getByTestId("github-section").textContent).toContain("You approve each change before it is pushed");
+  expect(screen.getByTestId("github-section").textContent).toContain("Each change is checked before it is pushed");
   cleanup();
 
   workflows = true;

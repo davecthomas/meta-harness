@@ -52,6 +52,7 @@ export function describe(e: MhEvent): Line | null {
     case "pull_request_opened": return line("status", `pull request ${p.pr_url} opened. Waiting for the code host's checks: several minutes with nothing to print`);
     case "pull_request_checks": return line(p.state === "failed" ? "error" : "status", `checks ${p.state}${p.head_sha ? ` at ${String(p.head_sha).slice(0, 7)}` : ""}${(p.failed ?? []).length ? `: ${p.failed.join(", ")}` : ""}`);
     case "pull_request_reviewed": return line("status", `review round ${p.round}: ${p.verdict === "clean" ? "clean" : `${p.findings} finding${p.findings === 1 ? "" : "s"}, changes asked`}`);
+    case "security_reviewed": return line(p.passed ? "status" : "error", `security review ${p.passed ? "passed" : "did not pass"}: ${p.summary ?? ""}`);
     case "pull_request_merged": return line("status", `merged as ${String(p.merge_sha ?? "").slice(0, 7)}. Waiting for the merge commit's checks`);
     case "merge_checks": return line(p.state === "failed" ? "error" : "status", `merge commit's checks ${p.state}${(p.failed ?? []).length ? `: ${p.failed.join(", ")}` : ""}`);
     case "task_cancel_requested": return line("warn", `cancel requested: ${p.reason}`);

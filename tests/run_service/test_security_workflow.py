@@ -156,10 +156,13 @@ async def test_a_merge_out_of_fix_rounds_says_the_security_review_stopped_it(env
     assert "No fix round was left" in result.outcome_reason
 
 
-async def test_a_merge_with_no_verdict_is_left_to_the_merge_itself_to_hold(env):  # noqa: F811
+async def test_a_merge_with_no_verdict_merges_nothing_and_is_the_task_managers(env):  # noqa: F811
+    """It once went on to the merge, which held it for a person."""
     script = Script(verdicts=[CLEAN], auto_merge=True, security=[NO_VERDICT])
+    task = Task(env, script)
 
-    await _run(Task(env, script))
+    result = await _run(task)
 
-    assert len(script.merge_requests) == 1 and script.security_kept == [], "merge_pr finds no verdict and holds it"
+    assert result.outcome == "review_unresolved" and script.merge_requests == [] and script.security_kept == []
+    assert f"gave no verdict: {REVIEWER_B.label} gave no verdict" in result.outcome_reason and task.holds == []
     assert [r.candidate.label for r in script.runs if r.prompt == "security"] == [REVIEWER_A.label, REVIEWER_B.label]

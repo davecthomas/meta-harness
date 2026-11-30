@@ -226,8 +226,8 @@ BASE_CHECKS_HEARTBEAT = timedelta(minutes=2)
 CODE_HOST_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=5)
 # What a fix run is asked when a security review did not pass a pull request, above the review's findings.
 SECURITY_ASKS = (
-    "A security review did not pass this pull request's change to files that run with the control plane's own "
-    "access once merged, so it was not merged. Fix each finding. If the task does not need a change to those "
+    "A security review did not pass this pull request, so it was not merged. It changes files that run with "
+    "the control plane's own access once merged. Fix each finding. If the task does not need a change to those "
     "files, take it out."
 )
 
@@ -1114,8 +1114,10 @@ class RunTask:
                 outcome, reason = "merged", merged.detail
             elif merged.state == "blocked":
                 outcome, reason = "clean", merged.detail
+            elif merged.state == "unchecked":
+                outcome, reason = "review_unresolved", merged.detail
             else:
-                # The head moved, or it conflicts with its base: checks, review and fixes come first. A conflict
+                # The head moved, a security review did not pass it, or it conflicts with its base: checks, review and fixes come first. A conflict
                 # is resolved before anything else: a review of a head that cannot merge only finds more to fix,
                 # and the loop reaches the merge, and its conflict fix, only through a clean review.
                 loop.head = merged.head_sha or loop.head
@@ -1242,6 +1244,8 @@ class RunTask:
                         loop.head = merged.head_sha
                         standing = self._still_clean(merged, clean, loop)
                         continue
+                    if merged.state == "unchecked":
+                        return "review_unresolved", merged.detail
                     if merged.state not in ("conflict", "insecure"):
                         loop.merge_sha = merged.merge_sha if merged.state == "merged" else ""
                         return ("merged" if merged.state == "merged" else "clean"), merged.detail
@@ -1335,6 +1339,8 @@ class RunTask:
                             loop.head = merged.head_sha
                             standing = self._still_clean(merged, clean, loop)
                             continue
+                        if merged.state == "unchecked":
+                            return "review_unresolved", merged.detail
                         if merged.state not in ("conflict", "insecure"):
                             loop.merge_sha = merged.merge_sha if merged.state == "merged" else ""
                             return ("merged" if merged.state == "merged" else "clean"), merged.detail
@@ -1778,7 +1784,6 @@ class RunTask:
         # another model reviews that change for security, where a person merged it before. An operator's own
         # merge needs none. Behind a patch: a workflow from before it holds such a merge for an operator.
         by_operator = asked_for and loop.request.resume_by == "operator"
-        unchecked = ""
         if self._task_id and not by_operator and workflow.patched("security-review"):
             checked = await self._security(loop, pr_url=loop.published.pr_url)
             if checked.asked and not checked.passed and not checked.why:
@@ -1788,7 +1793,10 @@ class RunTask:
                     detail=f"{clean}, and a security review did not pass it: {checked.summary}",
                     findings=list(checked.findings),
                 )
-            unchecked = checked.why if checked.asked else ""
+            if checked.asked and not checked.passed:
+                # Nobody is asked at this level. The round ends unresolved, which the supervisor takes on.
+                why = f"{clean}, and its security review gave no verdict: {checked.why}"
+                return MergeResult(state="unchecked", head_sha=loop.head, detail=why)
         merged = await workflow.execute_activity(
             merge_pr,
             MergeRequest(
@@ -1820,8 +1828,6 @@ class RunTask:
             merged.detail = f"{clean}; merged as {merged.merge_sha[:12]}"
         elif merged.state == "blocked" and merged.detail.startswith(HELD_FOR_OPERATOR):
             merged.detail = f"{clean}; {merged.detail}"
-            if unchecked:
-                merged.detail += f" Its security review could not run: {unchecked}"
         elif merged.state == "blocked":
             merged.detail = f"{clean}; GitHub would not merge it: {merged.detail}"
         return merged

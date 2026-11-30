@@ -68,7 +68,7 @@ export const STEP_EVENTS = [
   "pull_request_opened", "pull_request_checks", "pull_request_reviewed", "pull_request_merged", "pull_request_closed",
   "merge_checks", "task_retried", "task_driven", "task_recovered", "task_standing", "task_held", "task_admitted",
   "task_unblocked", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "finding_dismissed",
-  "workflow_change_held", "workflow_change_approved",
+  "workflow_change_held", "workflow_change_approved", "security_reviewed",
   "operator_review_claimed", "operator_review_released", "operator_review_submitted", "operator_message", "attempt_chosen", "writing_checked",
   "provenance_added",
   "pull_request_summary",
@@ -86,6 +86,8 @@ const PARKED: Record<string, string> = {
 };
 const ENDS: Record<string, [string, Tone]> = { closed: ["Closed", "ok"], failed: ["Failed", "bad"], canceled: ["Canceled", "plain"] };
 const RUN_TITLES: Record<string, string> = { task: "Task run", fix: "Fix run", review: "Review" };
+// The template a security review's prompt is made from (the run service's `security_review.TEMPLATE`).
+const SECURITY_TEMPLATE = /^security-/;
 // How a conflict fix's prompt begins what it asks for (the run service's `_requested`), and what its step is called.
 export const CONFLICT_FIX = /The branch conflicts with origin\//;
 export const CONFLICT_FIX_TITLE = "Resolving the merge conflict";
@@ -291,6 +293,8 @@ export function steps(events: MhEvent[]): Step[] {
           const step = run(runId, time, String(p.kind ?? "task"));
           // A fix run asked to resolve a conflict with the base changes none of the work, and says so.
           if (p.kind === "fix" && CONFLICT_FIX.test(String(p.prompt ?? ""))) step.title = CONFLICT_FIX_TITLE;
+          // A review run too, and no round of the pull request's review.
+          if (SECURITY_TEMPLATE.test(String(p.template ?? ""))) Object.assign(step, { title: "Security review", kind: "run" });
         }
         break;
       case "run_finished": {
@@ -305,7 +309,7 @@ export function steps(events: MhEvent[]): Step[] {
         if (!runId) break;
         const step = run(runId, time);
         // A run from before prompts were recorded is known for what it was only by its tier.
-        if (p.tier === "review" && step.kind !== "review") Object.assign(step, { kind: "review", column: 3, title: RUN_TITLES.review, runKind: "review" });
+        if (p.tier === "review" && step.runKind !== "review") Object.assign(step, { kind: "review", column: 3, title: RUN_TITLES.review, runKind: "review" });
         if (p.tier === "fix" && step.runKind === "task") Object.assign(step, { title: RUN_TITLES.fix, runKind: "fix" });
         step.candidate = String(p.candidate ?? "");
         step.usd = Number(p.spent_usd) || step.usd;
@@ -351,6 +355,12 @@ export function steps(events: MhEvent[]): Step[] {
         note(`${who} approved the change to ${((p.files as string[]) ?? []).join(", ")}`);
         endWait(time);
         break;
+      case "security_reviewed": {
+        const step = runs.get(runId);
+        const found = Number(p.findings) || 0;
+        if (step) Object.assign(step, { tone: p.passed ? "ok" : "warn", detail: p.passed ? "Passed" : `${found} problem${found === 1 ? "" : "s"} to fix` });
+        break;
+      }
       case "operator_review_claimed":
         waitFor({ key: `p${e.position}`, column: 3, title: `Review taken by ${who}`, detail: "", tone: "warn", start: time });
         break;

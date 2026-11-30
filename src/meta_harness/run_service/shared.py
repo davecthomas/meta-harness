@@ -606,8 +606,8 @@ class BaseRequest:
 
 @dataclass
 class MergeResult:
-    """merged, head_changed (a commit landed after the review), conflict, blocked (GitHub refused), or insecure
-    (a security review did not pass it, and nothing was merged)."""
+    """merged, head_changed (a commit landed after the review), conflict, blocked (GitHub refused), insecure
+    (a security review did not pass it) or unchecked (that review gave no verdict). Neither of those merges."""
 
     state: str
     merge_sha: str = ""
