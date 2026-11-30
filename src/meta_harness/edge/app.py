@@ -283,12 +283,6 @@ def session_identity(token: str, key: str, scope: str = "session") -> str:
     return str(claims["sub"]) if claims.get("scope", "session") == scope else ""
 
 
-# Whether the console's content policy is enforced. While False the browser only reports what the policy would
-# refuse (Content-Security-Policy-Report-Only): a policy that is wrong breaks Google sign-in, so it is watched
-# on production first (VL-14396).
-ENFORCE_CONTENT_POLICY = False
-
-
 def content_policy(stream_base: str) -> str:
     """What the console's page may load and connect to: itself, Google's sign-in button, the Inter font, and
     the event stream's address. Mantine writes styles inline, so inline styles stay allowed; scripts do not."""
@@ -314,9 +308,11 @@ def page_headers(stream_base: str) -> dict[str, str]:
     """The headers the console's page is served with. No other site may frame it, the browser keeps to the
     declared content types, and another site is told the console's address only, never the page's path. Google's
     sign-in button reads that address, so the referrer is cut to the origin and not removed."""
-    name = "Content-Security-Policy" if ENFORCE_CONTENT_POLICY else "Content-Security-Policy-Report-Only"
     return {
-        name: content_policy(stream_base),
+        # A browser asks whether its copy of the page is current before it uses it. With no rule it can go on
+        # using an old copy, with that copy's policy, after a deploy.
+        "Cache-Control": "no-cache",
+        "Content-Security-Policy": content_policy(stream_base),
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "strict-origin-when-cross-origin",
