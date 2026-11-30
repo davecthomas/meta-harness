@@ -1,0 +1,83 @@
+import { useState } from "react";
+import { Alert, Anchor, Button, Group, Paper, Stack, Text } from "@mantine/core";
+import { Link } from "react-router-dom";
+import { api, issueUrl, refLabel, type IssueProgress } from "../../api";
+import { ConfirmButton } from "../../components/ConfirmButton";
+import { errorText } from "../../components/ReadFailed";
+import { reloadNeeds } from "../overview/needsYou";
+import { goalChanged } from "./goalSync";
+
+// A planner's reason as a sentence of its own.
+const sentence = (text: string): string => {
+  const said = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(said) ? said : `${said}.`;
+};
+
+function Item({ goalId, issue, met, canRetry, onChanged }: { goalId: string; issue: IssueProgress; met: boolean; canRetry: boolean; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const url = issueUrl(issue.ref);
+  const name = issue.title || refLabel(issue.ref);
+  const retry = async () => {
+    await api.retrySetAside(goalId, issue.ref);
+    void reloadNeeds();
+    goalChanged(goalId);
+    onChanged();
+  };
+  async function press() {
+    setBusy(true);
+    setError(null);
+    try {
+      await retry();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const button = { size: "xs", variant: "default", "aria-label": `Try ${name} again` } as const;
+  return (
+    <div>
+      <Group justify="space-between" wrap="nowrap" align="flex-start">
+        <div style={{ minWidth: 0 }}>
+          <Text size="sm" fw={500}>
+            {issue.task_id ? <Anchor component={Link} to={`/tasks/${issue.task_id}`} size="sm">{name}</Anchor> : name}{" "}
+            {url ? <Anchor href={url} target="_blank" rel="noreferrer" size="xs" ff="monospace">{refLabel(issue.ref)}</Anchor> : <Text span size="xs" ff="monospace">{refLabel(issue.ref)}</Text>}
+          </Text>
+          <Text size="sm">{sentence(issue.set_aside!)}</Text>
+        </div>
+        {canRetry && (issue.task_id ? (
+          <Button {...button} loading={busy} onClick={() => void press()}>Try again</Button>
+        ) : (
+          // It was held for a person to decide about, so why is read before it runs.
+          <ConfirmButton
+            {...button}
+            label="Try again"
+            title={`Run ${name}?`}
+            says={`${sentence(issue.set_aside!)} Running it starts an agent on the issue's text as it is now.${met ? " This reopens the goal." : ""}`}
+            confirm="Run it"
+            onConfirm={retry}
+          />
+        ))}
+      </Group>
+      {error && <Alert color="red" variant="light" mt="xs">{error}</Alert>}
+    </div>
+  );
+}
+
+// On the goal's page: what the goal goes on without, or ended without. Which issues those are is the planner's
+// to decide (planner/aside.py).
+export function SetAsideIssues({ goalId, issues, status, onChanged }: { goalId: string; issues: IssueProgress[]; status: string; onChanged: () => void }) {
+  const aside = issues.filter((i) => i.set_aside);
+  if (!aside.length) return null;
+  return (
+    <Paper withBorder p="md" radius="md" mb="md" data-testid="set-aside">
+      <Text fw={600} mb="xs">Set aside ({aside.length})</Text>
+      <Stack gap="sm">
+        {aside.map((issue) => (
+          <Item key={issue.ref} goalId={goalId} issue={issue} met={status === "met"} canRetry={status === "active" || status === "met"} onChanged={onChanged} />
+        ))}
+      </Stack>
+    </Paper>
+  );
+}

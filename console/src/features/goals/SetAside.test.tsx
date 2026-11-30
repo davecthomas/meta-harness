@@ -1,0 +1,67 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, expect, test, vi } from "vitest";
+import type { IssueProgress } from "../../api";
+import { theme } from "../../theme";
+import { failures } from "./GoalFailures";
+import { SetAsideIssues } from "./SetAside";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const issue = (ref: string, fields: Partial<IssueProgress>): IssueProgress =>
+  ({ ref, title: ref, repo: "o/r", state: "open", depends_on: [], refused_reason: null, task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null, ...fields }) as IssueProgress;
+const STUCK = issue("github:o/r#1", { title: "Stuck one", task_id: "t-1", task_status: "failed", set_aside: "every try failed" });
+const COPY = issue("github:o/r#2", { title: "Copied one", held_reason: "a copy", set_aside: "it is the same work as #1" });
+
+function serve(status = 200, body: unknown = { did: "retried it" }) {
+  const sent: { url: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") sent.push({ url, body: JSON.parse(String(init.body)) });
+    const post = init?.method === "POST";
+    return Promise.resolve(new Response(JSON.stringify(post ? body : { needs: [], goals: [], tasks: [], items: [] }), { status: post ? status : 200, headers: { "Content-Type": "application/json" } }));
+  });
+  return sent;
+}
+const show = (status: string, issues = [STUCK, COPY, issue("github:o/r#3", {})], onChanged = () => {}) =>
+  render(<MantineProvider theme={theme}><MemoryRouter><SetAsideIssues goalId="g-1" issues={issues} status={status} onChanged={onChanged} /></MemoryRouter></MantineProvider>);
+
+test("each issue set aside is listed with why, and a stopped task is tried again at once", async () => {
+  const sent = serve();
+  const changed = vi.fn();
+  show("met", undefined, changed);
+  expect(screen.getByText("Set aside (2)")).toBeTruthy();
+  expect(screen.getByText("Every try failed.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Stuck one" }).getAttribute("href")).toBe("/tasks/t-1");
+  fireEvent.click(screen.getByRole("button", { name: "Try Stuck one again" }));
+  await waitFor(() => expect(changed).toHaveBeenCalled());
+  expect(sent).toEqual([{ url: "/v1/goals/g-1/set-aside/retry", body: { ref: "github:o/r#1" } }]);
+});
+
+test("an issue held for a person says why before it runs, and that it reopens the goal", async () => {
+  const sent = serve();
+  show("met");
+  fireEvent.click(screen.getByRole("button", { name: "Try Copied one again" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/It is the same work as #1\..*This reopens the goal\./)).toBeTruthy();
+  expect(sent).toEqual([]);
+  fireEvent.click(dialog.getByRole("button", { name: "Run it" }));
+  await waitFor(() => expect(sent.length).toBe(1));
+});
+
+test("a refusal is shown, a paused goal offers no button, and a goal with nothing set aside shows nothing", async () => {
+  serve(409, { detail: "It waits on another issue." });
+  const { unmount } = show("active");
+  fireEvent.click(screen.getByRole("button", { name: "Try Stuck one again" }));
+  expect(await screen.findByText(/It waits on another issue\./)).toBeTruthy();
+  unmount();
+  const paused = show("paused");
+  expect(screen.queryByRole("button")).toBeNull();
+  paused.unmount();
+  show("active", [issue("github:o/r#3", {})]);
+  expect(screen.queryByTestId("set-aside")).toBeNull();
+});
+
+test("an issue set aside is not among the ones that need someone", () => {
+  expect(failures([STUCK, { ...STUCK, set_aside: null }])).toEqual([{ ...STUCK, set_aside: null }]);
+});

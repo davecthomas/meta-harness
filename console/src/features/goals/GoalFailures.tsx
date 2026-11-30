@@ -6,8 +6,9 @@ import { FailureGroups, groupFailures, type FailureGroup } from "../tasks/Failur
 const FAILED = ["failed", "review_unresolved"];
 
 // The goal's issues whose task failed, ended unresolved or is held for budget, or that the planner refused.
+// Not one the goal set aside: that asks nothing, and is listed by itself (SetAside.tsx).
 export function failures(issues: IssueProgress[]): IssueProgress[] {
-  return issues.filter((i) => i.refused_reason || i.task_waiting_on || (i.task_status !== null && FAILED.includes(i.task_status)));
+  return issues.filter((i) => !i.set_aside).filter((i) => i.refused_reason || i.task_waiting_on || (i.task_status !== null && FAILED.includes(i.task_status)));
 }
 
 // The goal's failed issues by what went wrong: those that failed the same way are one group.
