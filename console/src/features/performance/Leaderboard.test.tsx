@@ -57,6 +57,11 @@ test("the chart is logarithmic, so a figure a thousand times another still fits 
   expect(within(chart).getAllByRole("listitem")).toHaveLength(4);
   expect(within(chart).getByTestId("board-bar-muxxy").textContent).toContain("Muxxy");
   expect(chart.textContent).not.toContain("Lower is better");
+  // The note sits in the chart, outside the hidden tick row, right after it.
+  const note = within(chart).getByTestId("board-scale-note");
+  expect(note.textContent).toBe("Logarithmic scale");
+  expect(note.closest("[aria-hidden]")).toBeNull();
+  expect(note.previousElementSibling?.getAttribute("aria-hidden")).toBe("true");
 });
 
 test("with no figure to place, the rank says so and the board is still the measured pairs", () => {
