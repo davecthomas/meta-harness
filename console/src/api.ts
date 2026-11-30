@@ -18,7 +18,7 @@ export { ApiError, call, query };
 export * from "./features/admin/api";
 export * from "./features/config/api";
 export * from "./features/goals/api";
-export type { IssueSource, Tracker, TrackerSetting, Trackers } from "./features/trackers/api";
+export type { TrackerChoices, IssueSource, Tracker, TrackerSetting, Trackers } from "./features/trackers/api";
 export * from "./features/overview/api";
 export * from "./features/performance/api";
 export * from "./features/settings/api";

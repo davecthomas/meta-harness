@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Text } from "@mantine/core";
-import { api } from "../../api";
+import { Button, Group, Text } from "@mantine/core";
+import { api, type TrackerChoices } from "../../api";
 import { InlineField } from "../../components/InlineField";
 
 // What the signed-in user's new goals start with for a tracker, where it asks a choice of each goal: the Jira
@@ -41,4 +41,52 @@ export function TrackerChoice({ scheme, setting, label, value, fallback, onCommi
   const gone = value !== null && value !== "" && !choices.some((c) => c.value === value);
   const data = [...(gone ? [{ value: value as string, label: `${value} (no longer listed)` }] : []), ...choices];
   return <InlineField kind="select" label={label} value={value} data={data} clearable searchable empty={empty} placeholder="Pick one" showSaved onCommit={onCommit} />;
+}
+
+// Who the signed-in user is in a tracker, such as their Jira account: who their goals' issues are assigned to.
+// They pick it from the project's own people. The one person with their email is suggested, and saved only
+// when they press the button.
+export function AccountChoice({ scheme, title, project, value, onCommit }: { scheme: string; title: string; project: string; value: string | null; onCommit: (v: string | null) => Promise<string | null> }) {
+  const [found, setFound] = useState<TrackerChoices | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => {
+    let stale = false;
+    setFound(null);
+    setUnread(null);
+    if (!project) return;
+    api.trackerChoiceList(scheme, "assignee", { project }).then(
+      (now) => !stale && setFound(now),
+      (err) => !stale && setUnread(err instanceof Error ? err.message : String(err)),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [scheme, project]);
+  const label = `${title} account`;
+  if (!project) return <Text size="sm">Choose the {title} project first.</Text>;
+  if (unread) {
+    return (
+      <>
+        <InlineField kind="text" label={label} value={value} empty="Not chosen" showSaved onCommit={(v) => onCommit(v.trim() || null)} />
+        <Text size="xs" c="orange" data-testid={`account-unread-${scheme}`}>The list could not be read, so type your account ID exactly: {unread}</Text>
+      </>
+    );
+  }
+  if (!found) return <Text size="sm">Loading…</Text>;
+  const gone = !!value && !found.choices.some((c) => c.value === value);
+  const data = [...(gone ? [{ value: value as string, label: `${value} (can't be assigned issues in ${project})` }] : []), ...found.choices];
+  const suggested = value ? undefined : found.choices.find((c) => c.value === found.suggested);
+  return (
+    <>
+      <InlineField kind="select" label={label} value={value} data={data} clearable searchable empty="Not chosen" placeholder="Pick your account" showSaved onCommit={onCommit} />
+      {suggested && (
+        <Group gap="xs" mt={4} data-testid={`account-suggested-${scheme}`}>
+          <Text size="sm">{suggested.label}</Text>
+          <Button size="compact-sm" variant="default" onClick={() => void onCommit(suggested.value).then(setRefused)}>Use this account</Button>
+        </Group>
+      )}
+      {refused && <Text size="xs" c="red">{refused}</Text>}
+    </>
+  );
 }

@@ -1,6 +1,6 @@
 import { GitHubSection } from "../github/GitHubConnect";
 import { ModelKeysSection } from "../keys/ModelKeys";
-import { TrackerChoice, useTrackerDefaults } from "./TrackerDefaults";
+import { AccountChoice, TrackerChoice, useTrackerDefaults } from "./TrackerDefaults";
 import { RepoSettings } from "./RepoSettings";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Paper, Text, Title, useMantineColorScheme } from "@mantine/core";
@@ -126,6 +126,21 @@ export function SettingsPage() {
                   const { [t.setting]: _dropped, ...rest } = planner.tracker_settings?.[t.scheme] ?? {};
                   return savePlanner({ tracker_settings: { ...(planner.tracker_settings ?? {}), [t.scheme]: v ? { ...rest, [t.setting]: v } : rest } });
                 }}
+              />,
+            ]),
+            ...trackerDefaults.map((t): [string, ReactNode] => [
+              `${t.title} account`,
+              <AccountChoice
+                scheme={t.scheme}
+                title={t.title}
+                project={planner.tracker_settings?.[t.scheme]?.[t.setting] || t.fallback}
+                value={planner.tracker_settings?.[t.scheme]?.assignee ?? null}
+                onCommit={(v) =>
+                  save((now) => {
+                    const { assignee: _dropped, ...rest } = now.planner.tracker_settings?.[t.scheme] ?? {};
+                    return { ...now, planner: { ...now.planner, tracker_settings: { ...(now.planner.tracker_settings ?? {}), [t.scheme]: v ? { ...rest, assignee: v } : rest } } };
+                  })
+                }
               />,
             ]),
             ["Repositories", <InlineField kind="checkboxes" label="Repositories" value={planner.repos} data={repos} empty="No repositories yet. An admin adds one on the Repos page." showSaved onCommit={(v) => savePlanner({ repos: v })} />],

@@ -8,12 +8,15 @@ model and no GitHub is called.
 """
 
 import asyncio
+import contextlib
 import uuid
+from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness.planner import assignees, sizing, updates
+from meta_harness import db
+from meta_harness.planner import assignees, settings, sizing, updates
 from meta_harness.planner.service import create_app
 from meta_harness.trackers.base import unknown_person
 
@@ -81,7 +84,24 @@ def world(monkeypatch):
         sizer=sizer,
     )
     with TestClient(app) as client:
-        yield client, events, tracker, tasks
+        with _connected(OWNER, "dave-gh"):
+            yield client, events, tracker, tasks
+
+
+@contextlib.contextmanager
+def _connected(identity: str, login: str) -> Iterator[None]:
+    """The user has connected GitHub as login, until this ends."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.github_connection (identity, login, state) VALUES (%s, %s, 'connected') "
+            "ON CONFLICT (identity) DO UPDATE SET login = EXCLUDED.login",
+            (identity, login),
+        )
+    try:
+        yield
+    finally:
+        with db.connect(autocommit=True) as conn:
+            conn.execute("DELETE FROM planner.github_connection WHERE identity = %s", (identity,))
 
 
 def _payloads(events, event_type: str) -> list[dict]:
@@ -117,7 +137,7 @@ def test_a_plans_issues_are_assigned_to_the_goals_owner_as_they_are_created(worl
     assert approved.status_code == 200, approved.text
     refs = [issue.ref for issue in tracker.created]
     assert len(refs) == 2
-    assert tracker.assigned == {ref: "dave-gh" for ref in refs}, "the owner is found by email among the people"
+    assert tracker.assigned == {ref: "dave-gh" for ref in refs}, "the owner is the login they connected"
     assert _payloads(events, "issue_not_assigned") == []
 
 
@@ -195,19 +215,48 @@ def _facts() -> dict:
     return {"goal": {"status": "active"}, "plan": None, "issues": [], "unstuck": []}
 
 
-def test_who_is_worked_out_from_the_setting_then_the_owner_then_nobody():
-    tracker = AssigningTracker()
+def test_who_is_worked_out_from_the_setting_then_the_owners_own_account_then_nobody(world):
+    owner = f"pat-{uuid.uuid4().hex[:8]}@example.com"
 
-    def who(**goal) -> assignees.Who:
-        goal = {"id": f"g-{uuid.uuid4().hex[:8]}", "repos": [REPO], "created_by": OWNER, **goal}
-        return asyncio.run(assignees.person_for(goal, tracker, f"github:{REPO}#1", REPO))
+    def who(ref: str = f"github:{REPO}#1", **goal) -> assignees.Who:
+        return asyncio.run(
+            assignees.person_for({"id": "g-1", "repos": [REPO], "created_by": owner, "tracker": "github", **goal}, ref)
+        )
 
-    assert who(tracker="github", tracker_settings={"assignee": "ana"}) == assignees.Who("ana", "setting")
-    assert who(tracker="github") == assignees.Who("dave-gh", "owner")
-    # The setting names a person of the goal's own tracker: an issue kept in the meta-harness goes to the owner.
-    kept = {"id": f"g-{uuid.uuid4().hex[:8]}", "repos": [REPO], "created_by": OWNER, "tracker": "github"}
-    kept["tracker_settings"] = {"assignee": "ana"}
-    assert asyncio.run(assignees.person_for(kept, tracker, "mh:abc", REPO)) == assignees.Who(OWNER, "owner")
-    nobody = who(tracker="github", created_by="zed@example.com")
-    assert nobody.person == "" and "zed@example.com" in nobody.why
-    assert who(tracker="github", created_by="dave").person == "", "an owner with no email matches no one"
+    assert who(tracker_settings={"assignee": "ana"}) == assignees.Who("ana", "setting")
+    nobody = who()
+    assert nobody.person == "" and owner in nobody.why and "connected GitHub" in nobody.why
+    with _connected(owner, "pat-gh"):
+        assert who() == assignees.Who("pat-gh", "owner")
+        assert who(created_by="zed", owner=owner).person == "pat-gh", "the goal's recorded owner, not who made it"
+    # The setting names a person of the goal's own tracker: an issue kept in Muxxy goes to the owner.
+    assert who("mh:abc", tracker_settings={"assignee": "ana"}) == assignees.Who(owner, "owner")
+    assert who("mh:abc", created_by="zed").person == "", "an owner with no email is no console user"
+
+
+def test_a_jira_owner_is_the_account_they_saved_and_is_never_guessed_from_their_email(world):
+    owner = f"pat-{uuid.uuid4().hex[:8]}@example.com"
+    goal = {"id": "g-1", "repos": [REPO], "created_by": owner, "tracker": "jira", "tracker_settings": {"project": "AB"}}
+    nobody = asyncio.run(assignees.person_for(goal, "jira:AB-1"))
+    assert nobody.person == "" and "chosen their account for it in Settings" in nobody.why
+    with db.connect(autocommit=True) as conn:
+        mine = settings.UserSettings()
+        mine.planner.tracker_settings = {"jira": {"project": "AB", "assignee": "acc-pat"}}
+        settings.write(conn, owner, mine)
+    # At once: nothing is kept from before.
+    assert asyncio.run(assignees.person_for(goal, "jira:AB-1")) == assignees.Who("acc-pat", "owner")
+
+
+def test_only_the_one_person_with_the_users_email_is_suggested():
+    people = [{"value": "acc-pat", "label": "Pat (pat@example.com)"}, {"value": "acc-ana", "label": "Ana"}]
+    assert assignees.suggested(people, "Pat@Example.com") == "acc-pat"
+    assert assignees.suggested(people, "ana@example.com") == "" and assignees.suggested(people, "pat") == ""
+    twin = {"value": "acc-pat2", "label": "Pat Two (pat@example.com)"}
+    assert assignees.suggested([*people, twin], "pat@example.com") == ""
+
+
+def test_the_assignee_list_says_who_the_asker_is_and_whom_to_suggest(world):
+    client = world[0]
+    answer = client.get("/v1/trackers/github/choices/assignee", params={"repos": REPO}, headers=OPERATOR)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["mine"], answer.json()["suggested"]) == ("dave-gh", "dave-gh")

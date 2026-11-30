@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { TrackersView } from "./TrackersView";
 import { issueUrl, refLabel, setTrackers, trackerOf, trackerTitle } from "./refs";
@@ -301,7 +302,9 @@ test("the New goal form lists the people for the assignee setting, from the goal
   const changes: Record<string, string>[] = [];
   const fields = (tracker: string, settings: Record<string, string>, repos: string[]) => (
     <MantineProvider theme={theme}>
-      <GoalTrackerFields trackers={[github, jira]} tracker={tracker} onTracker={() => undefined} settings={settings} onSettings={(next) => changes.push(next)} repos={repos} />
+      <MemoryRouter>
+        <GoalTrackerFields trackers={[github, jira]} tracker={tracker} onTracker={() => undefined} settings={settings} onSettings={(next) => changes.push(next)} repos={repos} />
+      </MemoryRouter>
     </MantineProvider>
   );
   // The field's input: its label also names the dropdown's list.

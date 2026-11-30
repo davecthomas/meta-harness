@@ -969,10 +969,7 @@ SPEC = Supported(
             "assigned",
             "Take issues assigned to Muxxy",
             kind="switch",
-            help="Off: the goal works only on the issues that carry its label, the ones you pick, and the ones "
-            "its plan creates. On: it also works on every open issue in this project assigned, in Jira, to the "
-            "account Muxxy signs in as. Those need no label. Turn it on to hand work over from Jira by "
-            "assigning it. Leave it off for a goal planned from a description or a specification.",
+            help="Also work on this project's open issues assigned to Muxxy in Jira.",
         ),
         assignee_setting("the people the goal's project's issues can be assigned to"),
         Setting(

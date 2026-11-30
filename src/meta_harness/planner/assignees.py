@@ -3,8 +3,9 @@
 """Who the meta-harness assigns its issues to, and when (docs/technical-design.md, "Who an issue is assigned to").
 
 Who: the person the goal's tracker settings name (`assignee`), for an issue in the goal's own tracker; failing
-that, the goal's owner (`created_by`), when the tracker knows a person with that email; failing that, nobody.
-`person_for` is the one place that works this out.
+that, the goal's owner; failing that, nobody. The owner is who they said they are, never a guess: in Jira, the
+account they saved in their Settings; on GitHub, the login they connected; in the meta-harness's own tracker,
+the email they sign in with. `person_for` is the one place that works this out.
 
 When: an issue created from a plan or a split is assigned right after it is created (`assign_new`). An issue a
 goal takes in with no assignee is assigned when its task starts (`assign_started`); one that has an assignee
@@ -15,11 +16,12 @@ A person the tracker refuses never stops the work: the issue is still created, i
 needs the operator (`not_assigned`, `needs`).
 """
 
+import asyncio
 import logging
-import time
 from dataclasses import dataclass
 from typing import Any
 
+from meta_harness import db, owners
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers.base import ASSIGNEE, TrackerError, scheme_of
 
@@ -28,8 +30,6 @@ log = logging.getLogger("meta_harness.planner.assignees")
 EVENT = "issue_not_assigned"
 # The trackers a goal names by default, and the meta-harness's own, whose people are console users by email.
 DEFAULT_TRACKER, OWN = "github", "mh"
-# How long a worked-out person is kept before the tracker's people are listed again.
-KEEP_SECONDS = 600.0
 # A task in one of these has started and has not ended: its issue is assigned now, if it has no one.
 STARTED = ("running", "taken_over", "ready", "review_unresolved")
 # The most issue_not_assigned events the goal's page reads, newest first.
@@ -47,8 +47,6 @@ class Who:
     why: str = ""
 
 
-# Each goal's person by (goal id, tracker scheme, repo), with when it was worked out.
-_known: dict[tuple[str, str, str], tuple[float, Who]] = {}
 # The refs whose started task was looked at already: each is assigned, or reported, once per process.
 _started: set[str] = set()
 
@@ -57,10 +55,13 @@ def _goal_tracker(goal: dict) -> str:
     return str(goal.get("tracker") or DEFAULT_TRACKER)
 
 
-def _match(choices: list[dict[str, str]], email: str) -> str:
-    """The id of the one listed person with that email: the id itself (the own tracker), or a label that ends
-    with it in parentheses (Jira). "" when none or several are."""
+def suggested(choices: list[dict[str, str]], email: str) -> str:
+    """The id of the one listed person with that email, to suggest to the user it belongs to: the id itself
+    (the own tracker), or a label that ends with it in parentheses (Jira). "" when none or several are. It is
+    only ever suggested: a user says which account is theirs, since many show no email."""
     wanted = email.strip().lower()
+    if "@" not in wanted:
+        return ""
     found = {
         str(c.get("value") or "")
         for c in choices
@@ -71,62 +72,40 @@ def _match(choices: list[dict[str, str]], email: str) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
-async def _people(goal: dict, tracker: Any, repo: str) -> list[dict[str, str]]:
-    """The people the issue's own repo can assign (`people(repo)`), so a goal with several repos assigns each
-    issue from its repo's list. A tracker without that call is asked for the goal setting's `choices`.
+def account_of(identity: str, scheme: str) -> str:
+    """Who the user is in the tracker, as its `assign` takes them; "" when they have not said. GitHub's is the
+    login they connected, the own tracker's the email they sign in with, and any other's the account they saved
+    in their Settings."""
+    from meta_harness.planner import github_api, settings
 
-    Raises:
-        AttributeError: The tracker lists no people.
-    """
-    if hasattr(tracker, "people"):
-        return await tracker.people(repo) or []
-    settings = goal.get("tracker_settings") or {}
-    scope = {"repos": ",".join(goal.get("repos") or []), "repo": repo, "project": str(settings.get("project") or "")}
-    return await tracker.choices(ASSIGNEE, scope) or []
-
-
-async def _owner(goal: dict, tracker: Any, scheme: str, repo: str) -> Who:
-    owner = str(goal.get("created_by") or "").strip()
-    if "@" not in owner:
-        return Who("", why=f"the goal's owner {owner!r} is no email the tracker could match, and no assignee is named")
     if scheme == OWN:
-        # The own tracker's people are console users by email: the owner is one, or assign says not.
-        return Who(owner, "owner")
-    try:
-        people = await _people(goal, tracker, repo)
-    except AttributeError:
-        return Who("", why="the tracker lists no people to match the goal's owner against")
-    person = _match(people, owner)
-    if not person:
-        return Who("", why=f"no one the tracker can assign has the goal's owner's email, {owner}")
-    return Who(person, "owner")
+        return identity if "@" in identity else ""
+    if scheme == DEFAULT_TRACKER:
+        return str((github_api.row_of(identity) or {}).get("login") or "")
+    with db.connect(autocommit=True) as conn:
+        saved = settings.read(conn, identity).planner.tracker_settings.get(scheme) or {}
+    return str(saved.get(ASSIGNEE) or "").strip()
 
 
-async def person_for(goal: dict, tracker: Any, ref: str, repo: str) -> Who:
-    """Who the issue `ref` (in repo) is assigned to: the goal's `assignee` setting, for an issue in the goal's
-    own tracker; else the goal's owner, matched by email among the tracker's people; else nobody.
-
-    Raises:
-        TrackerError: The tracker's people could not be listed.
-    """
+async def person_for(goal: dict, ref: str) -> Who:
+    """Who the issue `ref` is assigned to: the goal's `assignee` setting, for an issue in the goal's own
+    tracker; else who the goal's owner is in that tracker (`account_of`); else nobody."""
     scheme = scheme_of(ref) or _goal_tracker(goal)
-    key = (str(goal["id"]), scheme, repo)
-    kept = _known.get(key)
-    if kept and time.monotonic() - kept[0] < KEEP_SECONDS:
-        return kept[1]
     named = str((goal.get("tracker_settings") or {}).get(ASSIGNEE) or "").strip()
     if named and scheme == _goal_tracker(goal):
-        who = Who(named, "setting")
-    else:
-        who = await _owner(goal, tracker, scheme, repo)
-    _known[key] = (time.monotonic(), who)
-    return who
+        return Who(named, "setting")
+    owner = owners.owner_of(goal)
+    account = await asyncio.to_thread(account_of, owner, scheme) if owner else ""
+    if account:
+        return Who(account, "owner")
+    where = "connected GitHub" if scheme == DEFAULT_TRACKER else "chosen their account for it in Settings"
+    return Who("", why=f"the goal's owner, {owner or 'no one'}, has not {where}, and no assignee is named")
 
 
 def _todo(who: Who, refused: bool) -> str:
     if not refused:
         return (
-            "The tracker could not be reached after its retries. Muxxy tries again when the issue's "
+            "Muxxy could not finish assigning it after its retries. It tries again when the issue's "
             f"task starts, or assign {who.person or 'someone'} in the tracker."
         )
     if who.source == "setting":
@@ -135,8 +114,8 @@ def _todo(who: Who, refused: bool) -> str:
             "assignee. Until then the goal's issues have no assignee."
         )
     return (
-        f"Add {who.person}, the goal's owner, to the tracker so they can be assigned, or start a new goal that "
-        "names an assignee. Until then the goal's issues have no assignee."
+        f"Add {who.person}, the account of the goal's owner, to the tracker's project or repo so it can be "
+        "assigned, or choose another one in Settings. Until then the goal's issues have no assignee."
     )
 
 
@@ -157,16 +136,14 @@ def report(
     )
 
 
-async def _assign(goal: dict, tracker: Any, ref: str, repo: str, events: Any, actor: str) -> bool | None:
+async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -> bool | None:
     """Assigns the issue to the goal's person. Returns whether it changed; None when the attempt failed in a
     way the next one may not (a transient error that outlasted its retries)."""
     try:
-        who = await person_for(goal, tracker, ref, repo)
-    except AttributeError:
-        return False
+        who = await person_for(goal, ref)
     except Exception as err:  # noqa: BLE001 - who is assigned never stops the work; the next start looks again
-        owner = Who(str(goal.get("created_by") or ""), "owner")
-        report(events, goal, ref, owner, f"the tracker's people could not be listed: {err}", False, actor)
+        owner = Who(owners.owner_of(goal), "owner")
+        report(events, goal, ref, owner, f"the goal's owner's own account could not be read: {err}", False, actor)
         return None
     if not who.person:
         log.info("goal %s: %s is assigned to no one: %s", goal["id"], ref, who.why)
@@ -184,10 +161,10 @@ async def _assign(goal: dict, tracker: Any, ref: str, repo: str, events: Any, ac
         return None
 
 
-async def assign_new(goal: dict, tracker: Any, ref: str, repo: str, events: Any, actor: str = "planner") -> bool:
+async def assign_new(goal: dict, tracker: Any, ref: str, events: Any, actor: str = "planner") -> bool:
     """Assigns an issue the meta-harness just created. Returns whether it was assigned. Never raises: a person
     the tracker refuses is reported (`report`), and the issue stays as created."""
-    return bool(await _assign(goal, tracker, ref, repo, events, actor))
+    return bool(await _assign(goal, tracker, ref, events, actor))
 
 
 def pending(links: list[dict]) -> list[dict]:
@@ -217,7 +194,7 @@ async def assign_started(
         except Exception as err:  # noqa: BLE001 - read again next sweep
             log.warning("goal %s: could not read who %s is assigned to: %s", goal["id"], ref, err)
             continue
-        done = await _assign(goal, tracker, ref, link.get("repo") or "", events, "planner")
+        done = await _assign(goal, tracker, ref, events, "planner")
         if done is None:
             continue
         _started.add(ref)
