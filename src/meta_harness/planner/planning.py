@@ -25,7 +25,7 @@ from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.planner import voice
 from meta_harness.trackers.base import TrackerError
-from meta_harness.planner import assignees, draft_sizes, planning_spend, plans, ready, specs, splits, store
+from meta_harness.planner import assignees, draft_sizes, epics, planning_spend, plans, ready, specs, splits, store
 from meta_harness.planner.drafting import PLANNER_CONFIG_PATH
 from meta_harness.planner.tracker import Issue, ref_for, task_text
 from meta_harness.run_service import provenance, writing
@@ -645,21 +645,21 @@ def issue_body(draft: dict[str, Any], created: dict[str, str]) -> str:
     return f"{body}\n\nDepends on: {', '.join(names)}\n" if names else f"{body}\n"
 
 
-async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, Any] | None) -> str:
-    """The ref of the epic that stands for a goal planned from a specification, created when the goal has none:
-    one issue for the broad work, which the plan's tasks are created under. "" for a goal with no
-    specification, and for a tracker that keeps no epics. The ref is saved in the goal's tracker settings as
-    its parent as soon as the epic exists, so an approval asked again makes no second one.
+async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, Any] | None, label: str) -> str:
+    """The ref of the epic made for the goal, when it asks for one (epics.wanted) and names no parent: one issue
+    for the broad work, which the plan's tasks are created under. "" when it does not, and for a tracker that
+    keeps no epics. The ref is saved as the goal's epic and its parent as soon as the epic exists, so an
+    approval asked again makes no second one.
 
-    The epic carries no goal label: the goal takes in what its label lists, and the epic is not a task."""
+    The epic carries the goal's label. No goal takes it in as a task (epics.without)."""
     create = getattr(writer, "create_epic", None)
-    if spec is None or create is None:
+    if not epics.wanted(goal, spec) or create is None:
         return ""
     where = getattr(writer, "scheme", "github")
     said = [
         goal["statement"].strip(),
         "",
-        f"Planned from the specification {spec['name']}, as {len(plan['drafts'])} "
+        f"Planned{' from the specification ' + spec['name'] if spec else ''}, as {len(plan['drafts'])} "
         f"task{'' if len(plan['drafts']) == 1 else 's'} under this issue.",
     ]
     if plan.get("summary"):
@@ -669,14 +669,11 @@ async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, A
     title = await outbound.for_tracker(
         goal.get("title") or goal["statement"][:80], where, outbound.TITLE, outbound.GENERATED
     )
-    epic = await create(sorted({d["repo"] for d in plan["drafts"]})[0], title, body)
+    repo = sorted({d["repo"] for d in plan["drafts"]})[0]
+    await writer.ensure_label(repo, label)
+    epic = await create(repo, title, body, [label])
     ref = epic.ref or ref_for(epic.repo, epic.number)
-
-    def keep() -> None:
-        with db.connect(autocommit=True) as conn:
-            store.set_parent(conn, goal["id"], ref)
-
-    await asyncio.to_thread(keep)
+    await asyncio.to_thread(epics.keep, goal["id"], ref)
     return ref
 
 
@@ -725,8 +722,8 @@ async def approve(
     # The issue the goal's tracker settings name to hold its plan's issues; only the goal's own tracker has it.
     parent = str((goal.get("tracker_settings") or {}).get("parent") or "").strip() if tracked else ""
     if tracked and not parent and plan["drafts"]:
-        # A goal planned from a specification gets one epic for the whole, and its tasks are created under it.
-        parent = await _epic(goal, plan, writer, who, spec)
+        # One epic for the whole, when the goal asks for it, with its tasks created under it.
+        parent = await _epic(goal, plan, writer, who, spec, label)
     under = {"parent": parent} if parent else {}
     created: dict[str, str] = dict(plan["created"])
     # Each new task that takes the place of an issue the plan split, and that issue: its body says where it came from.

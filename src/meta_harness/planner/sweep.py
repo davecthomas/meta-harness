@@ -92,6 +92,7 @@ from meta_harness.planner import (
     copies,
     cost_facts,
     covered,
+    epics,
     repos,
     sizing,
     ready,
@@ -196,7 +197,7 @@ async def sweep_goal(
             # the repo. It takes the issues an operator added by ref, and those assigned to the meta-harness
             # in the tracker when the goal asked for them.
             issues = await tracker.list_open(repo, goal["label"]) if goal["label"] else []
-            issues += await tracker.list_assigned(repo)
+            issues = await epics.without([*issues, *await tracker.list_assigned(repo)])
         except TrackerError as err:
             result.errors.append(f"{repo}: {err}")
             continue
@@ -256,6 +257,7 @@ async def follow_up_goal(
     result.told = await tracker_progress.write(goal, goal_tracker(tracker, goal), tasks, result.errors)
     result.errors.extend(await refresh_states(goal, tracker, events, result))
     await _watch_canceled_pull_requests(goal, tasks, events, host or code_host, result)
+    await epics.close(goal, tracker, result.errors)
     return result
 
 
@@ -357,7 +359,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     # The label may have picked up an issue since the sweep listed it: look once more before closing the goal.
     for repo in goal["repos"] if goal["label"] else []:
         try:
-            issues = await goal_tracker(tracker, goal).list_open(repo, goal["label"])
+            issues = await epics.without(await goal_tracker(tracker, goal).list_open(repo, goal["label"]))
         except TrackerError as err:
             result.errors.append(f"{repo}: {err}")
             return
@@ -389,6 +391,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     )
     goal["status"] = met["status"]
     result.met = True
+    await epics.close(goal, goal_tracker(tracker, goal), result.errors)
 
 
 async def _take_in_added(

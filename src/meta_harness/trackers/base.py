@@ -289,10 +289,10 @@ class MakesEpics(Protocol):
     """A tracker that can create the issue a goal's whole plan goes under. Not every one can, so a caller looks
     for `create_epic` first."""
 
-    async def create_epic(self, repo: str, title: str, body: str) -> Issue:
+    async def create_epic(self, repo: str, title: str, body: str, labels: list[str]) -> Issue:
         """Creates the one issue that stands for a goal's whole plan, which the plan's tasks are created
-        under: an epic where the tracker has them (Jira), else a plain issue. It carries no goal label, so no
-        goal takes it in as a task."""
+        under: an epic where the tracker has them (Jira), else a plain issue. It carries the labels, the
+        goal's among them. The planner never takes it in as a task (planner/epics.py)."""
         ...
 
 

@@ -126,7 +126,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
 // Plan a goal from a specification, for work that has no issues yet. Its three sources, the likeliest first: a
 // Markdown or text file in one of the goal's repos, an issue of the goal's tracker whose description is the
 // specification (a Jira epic), or a file loaded from this machine. The planner breaks it down into tasks sized
-// for one pull request each, and on approval they are created under one epic.
+// for one pull request each. New goal's checkbox says whether they are created under one epic.
 export function SpecField({ value, onChange, repos = [], tracker, project, asksProject = false, untracked = false, parentAsked = false, parent = "", onParent, open = false }: {
   value: GoalSpec | null;
   onChange: (spec: GoalSpec | null) => void;

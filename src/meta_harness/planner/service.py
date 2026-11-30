@@ -76,6 +76,7 @@ from meta_harness.planner import (
     cancel_issues,
     cost_facts,
     drafting,
+    epics,
     fix_issue,
     goal_costs,
     merge_checks,
@@ -198,8 +199,11 @@ class GoalIn(BaseModel):
     # False: save the goal paused and never started; resume starts it.
     start: bool = True
     # A specification to plan the goal from, for work that has no issues yet (specs.py): its planning task
-    # breaks it down into tasks, which are created under one epic when the plan is approved.
+    # breaks it down into tasks, which are created under one epic unless create_epic is off.
     spec: SpecIn | None = None
+    # Whether approving its plan makes an epic, with the plan's tasks under it (epics.py). Left out: only for a
+    # goal with a specification. A goal that names a parent makes none.
+    create_epic: bool | None = None
 
 
 class CancelIn(BaseModel):
@@ -438,7 +442,7 @@ def create_app(
         found: dict[str, Any] = {}
         for repo in goal["repos"]:
             listed = await source.list_open(repo, goal["label"]) if goal["label"] else []
-            for issue in [*listed, *await source.list_assigned(repo)]:
+            for issue in await epics.without([*listed, *await source.list_assigned(repo)]):
                 found.setdefault(issue.ref, issue)
 
         def held() -> tuple[list[dict], dict[str, str], set[str]]:
@@ -1046,7 +1050,8 @@ def create_app(
             found = await asyncio.gather(*(source.list_open(name, label) for name in names))
         except TrackerError as err:
             raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
-        return dict(zip(names, found, strict=True))
+        # Not the epics Muxxy made: none of them is work for a goal to pick.
+        return dict(zip(names, [await epics.without(issues) for issues in found], strict=True))
 
     # The configuration API, for every kind, until the run service has an HTTP API of its own.
     def in_use(kind: str, document: dict[str, Any]) -> list[str]:

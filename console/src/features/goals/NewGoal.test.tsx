@@ -408,3 +408,56 @@ test("the autonomy chosen last time is where a new goal starts, and this goal's 
   expect(created[0]).toMatchObject({ autonomy: "full" });
   await waitFor(() => expect(put[0]).toMatchObject({ planner: { autonomy: "full", auto_merge: true } }));
 });
+
+// A tracker whose goals can name a parent, as Jira's can, and its project.
+const PARENTS = {
+  default: "jira",
+  trackers: [{
+    ...BASE, scheme: "jira", title: "Jira", goal_defaults: { project: "ABC" },
+    goal_settings: [
+      { name: "project", label: "Project", kind: "choice", required: true, help: "" },
+      { name: "parent", label: "Parent", kind: "choice", required: false, help: "" },
+    ],
+  }],
+};
+const EPIC = "Create an epic for this goal, and add child work items";
+
+async function describeOn(trackers: unknown, created: Record<string, unknown>[]) {
+  stub(created, [], (url) => {
+    if (url === "/v1/trackers") return respond(trackers);
+    if (url.includes("/choices/")) return respond({ choices: [{ value: "ABC", label: "ABC" }] });
+    return null;
+  });
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+}
+
+test.each([[true], [false]])("a described goal on a tracker with parents asks for an epic, on by default, and sends the choice: %s", async (wanted) => {
+  const created: Record<string, unknown>[] = [];
+  await describeOn(PARENTS, created);
+  const box = screen.getByRole("checkbox", { name: EPIC }) as HTMLInputElement;
+  expect(box.checked).toBe(true);
+  if (!wanted) fireEvent.click(box);
+  await next(3);
+
+  await screen.findByRole("heading", { name: "Add a CSV export" });
+  if (wanted) expect(screen.getByTestId("creates-epic").textContent).toContain("creates an epic in ABC");
+  else expect(screen.queryByTestId("creates-epic")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+  await waitFor(() => expect(created.length).toBe(1));
+  expect(created[0].create_epic).toBe(wanted);
+});
+
+test("a tracker with no parents asks for no epic and sends no choice", async () => {
+  const created: Record<string, unknown>[] = [];
+  await describeOn(TRACKERS, created);
+  expect(screen.queryByRole("checkbox", { name: EPIC })).toBeNull();
+  await next(3);
+  await screen.findByRole("heading", { name: "Add a CSV export" });
+  fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+  await waitFor(() => expect(created.length).toBe(1));
+  expect(created[0]).not.toHaveProperty("create_epic");
+});
