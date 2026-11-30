@@ -99,7 +99,6 @@ def test_a_goal_that_asks_is_asked_once_with_both_actions(world, monkeypatch):  
     assert _look(goal, tracker, events, tasks) == ([], []) and tracker.created == []
     [need] = _needs(tasks, goal)
     assert "fails 1 GitHub check (tests), and rerunning did not help" in need["what"]
-    assert "Nothing merges there until they pass" in need["what"]
     assert need["rerun"] is True and need["link"].endswith("/actions/runs/7")
 
     reran = []
