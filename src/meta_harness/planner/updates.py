@@ -36,6 +36,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import assignees, drafting, planning, plans, ready, splits, store, voice
 from meta_harness.planner.actions import ACTIONS, STATE_ACTIONS, actionable  # noqa: F401 - the names an update's callers use
 from meta_harness.run_service import writing
+from meta_harness.run_service.shared import NO_REVIEWER
 from meta_harness.supervisor import ledger
 
 log = logging.getLogger("meta_harness.planner")
@@ -230,6 +231,8 @@ def stage(link: dict, task: dict | None, auto_merge: bool) -> str:
             )
         return "an agent is writing the change. Nothing is needed from the operator"
     if status == "ready":
+        if str(task.get("status_reason") or "").startswith(NO_REVIEWER):
+            return "no model could review its pull request. It waits on the operator to review and merge it"
         if auto_merge:
             return "its pull request passed review and merges itself. Nothing is needed from the operator"
         return "its pull request passed checks and review. It waits on the operator to merge it"

@@ -128,6 +128,7 @@ with workflow.unsafe.imports_passed_through():
         MergeChecksRequest,
         ref_for,
         MergeRequest,
+        NO_REVIEWER,
         MergeResult,
         PostReviewRequest,
         AttemptRecord,
@@ -1057,7 +1058,7 @@ class RunTask:
                 else:
                     if not policy.reviewers:
                         why = "; ".join(policy.unresolved) or "every reviewer pair is the model that wrote it"
-                        return "unreviewed", f"the pull request has no reviewer: {why}"
+                        return "unreviewed", f"{NO_REVIEWER}: {why}"
                     reviews += 1
                     review, reviewer, why = await self._review(
                         loop, policy.reviewers, reviews, previous, list(checks.passed)

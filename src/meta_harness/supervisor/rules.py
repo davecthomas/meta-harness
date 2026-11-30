@@ -102,6 +102,9 @@ class Facts:
     # Whether the task's merge is held for an operator: its pull request changes a path that runs with the
     # control plane's own authority once merged, which no review merges alone.
     held_for_operator: bool = False
+    # Whether no model could review the task's pull request: a task is ready then too, and nothing merges
+    # unreviewed but by a person.
+    unreviewed: bool = False
     # For a parked task with an open pull request: how the pull request stands for a merge.
     mergeable: str = "unknown"
     # Whether the supervisor may still send the task back by itself: it has not used up its tries.
@@ -525,6 +528,14 @@ def _parked(facts: Facts) -> Decision:
             "its review passed, and its pull request changes files that run with Muxxy's own access once merged. "
             "Only a person merges a change like that",
             ask="Read the change on the pull request, then press Merge on the task's page.",
+        )
+    if facts.unreviewed:
+        return Decision(
+            "operator",
+            "merge_unreviewed",
+            "no model could review its pull request, so a person decides whether it merges",
+            ask="Review the change on the pull request, then press Merge on the task's page. A sysadmin can add "
+            "another model under AI models, Review a pull request.",
         )
     if facts.auto_merge and facts.goal in SWEPT:
         return _to_merge(facts)

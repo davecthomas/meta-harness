@@ -4,6 +4,8 @@ import dataclasses
 import itertools
 from collections.abc import Iterator
 
+import pytest
+
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.rules import (
     ACTIONS,
@@ -170,6 +172,20 @@ def test_a_ready_task_held_for_an_operator_is_never_sent_to_merge_by_the_supervi
     from meta_harness.supervisor import moves
 
     assert moves.ranked("merge_held", _ready("clean", held_for_operator=True)) == ("open_pull_request", "merge")
+
+
+@pytest.mark.parametrize("autonomy", ["ask", "standard", "full", "yolo"])
+@pytest.mark.parametrize("how", MERGEABLE)
+def test_a_ready_task_no_model_reviewed_is_a_persons_to_merge_at_every_level(autonomy, how):
+    """It once merged by itself: every ready task was taken to have passed its review."""
+    from meta_harness.supervisor import moves
+
+    auto = autonomy in ("full", "yolo")
+    facts = dataclasses.replace(_ready(how, unreviewed=True, autonomy=autonomy), auto_merge=auto)
+    waits = decide(facts)
+    assert (waits.owner, waits.situation, waits.action) == ("operator", "merge_unreviewed", "")
+    assert "no model could review" in waits.reason and "Review the change" in waits.ask
+    assert moves.ranked(waits.situation, facts) == ("open_pull_request", "merge")
 
 
 def test_a_clean_pull_request_is_merged_whatever_the_tries_and_once_per_commit():
