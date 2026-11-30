@@ -283,6 +283,46 @@ def session_identity(token: str, key: str, scope: str = "session") -> str:
     return str(claims["sub"]) if claims.get("scope", "session") == scope else ""
 
 
+# Whether the console's content policy is enforced. While False the browser only reports what the policy would
+# refuse (Content-Security-Policy-Report-Only): a policy that is wrong breaks Google sign-in, so it is watched
+# on production first (VL-14396).
+ENFORCE_CONTENT_POLICY = False
+
+
+def content_policy(stream_base: str) -> str:
+    """What the console's page may load and connect to: itself, Google's sign-in button, the Inter font, and
+    the event stream's address. Mantine writes styles inline, so inline styles stay allowed; scripts do not."""
+    google = "https://accounts.google.com/gsi/"
+    return "; ".join(
+        [
+            "default-src 'self'",
+            f"script-src 'self' {google}client",
+            f"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com {google}style",
+            "font-src 'self' data: https://fonts.gstatic.com",
+            "img-src 'self' data: blob:",
+            f"connect-src 'self' {google}" + (f" {stream_base}" if stream_base else ""),
+            f"frame-src {google}",
+            "frame-ancestors 'none'",
+            "base-uri 'self'",
+            "form-action 'self'",
+            "object-src 'none'",
+        ]
+    )
+
+
+def page_headers(stream_base: str) -> dict[str, str]:
+    """The headers the console's page is served with. No other site may frame it, the browser keeps to the
+    declared content types, and another site is told the console's address only, never the page's path. Google's
+    sign-in button reads that address, so the referrer is cut to the origin and not removed."""
+    name = "Content-Security-Policy" if ENFORCE_CONTENT_POLICY else "Content-Security-Policy-Report-Only"
+    return {
+        name: content_policy(stream_base),
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+    }
+
+
 def new_ticket(who: str, key: str, now: float | None = None) -> str:
     issued = int(now if now is not None else time.time())
     claims = {"sub": who, "scope": "stream", "iat": issued, "exp": issued + TICKET_SECONDS}
@@ -743,10 +783,10 @@ def create_app(
     def console(path: str) -> Response:
         asset = (app_dir / path).resolve()
         if path and asset.is_file() and app_dir.resolve() in asset.parents:
-            return FileResponse(asset)
+            return FileResponse(asset, headers={"X-Content-Type-Options": "nosniff"})
         index = app_dir / "index.html"
         if not index.is_file():
             return JSONResponse({"detail": f"the console is not built: run make console ({index} is missing)"}, 503)
-        return FileResponse(index)
+        return FileResponse(index, headers=page_headers(stream_base))
 
     return app

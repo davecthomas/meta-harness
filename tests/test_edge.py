@@ -726,3 +726,44 @@ def test_the_first_name_in_a_google_token_is_read_and_a_token_without_one_gives_
     assert edge.first_name(jwt.encode({"email": "d@example.com", "given_name": " Dave "}, key)) == "Dave"
     assert edge.first_name(jwt.encode({"email": "d@example.com"}, key)) is None
     assert edge.first_name("not a token") is None
+
+
+def test_the_consoles_page_names_what_it_may_load_and_no_site_may_frame_it(tmp_path):
+    """VL-14396. The page and a deep link carry the same headers. The policy is reported and not enforced until
+    it has been watched on production: a wrong one breaks Google sign-in."""
+    from meta_harness.edge import app as edge
+
+    client, _, _ = _cloud_edge(tmp_path)
+    for path in ("/", "/goals/g-1"):
+        headers = client.get(path).headers
+        policy = headers["content-security-policy-report-only"]
+        assert "content-security-policy" not in headers and edge.ENFORCE_CONTENT_POLICY is False
+        rules = dict(rule.split(" ", 1) for rule in policy.split("; "))
+        assert rules["default-src"] == "'self'" and rules["frame-ancestors"] == "'none'"
+        assert rules["script-src"] == "'self' https://accounts.google.com/gsi/client", "no inline script, no eval"
+        assert "https://edge-123.us-central1.run.app" in rules["connect-src"].split(), "the event stream's address"
+        assert rules["frame-src"] == "https://accounts.google.com/gsi/", "Google's sign-in button"
+        assert rules["object-src"] == "'none'" and rules["base-uri"] == "'self'"
+        assert headers["x-content-type-options"] == "nosniff" and headers["x-frame-options"] == "DENY"
+        # Google's sign-in button reads the page's address from the referrer: the origin stays, the path goes.
+        assert headers["referrer-policy"] == "strict-origin-when-cross-origin"
+
+
+def test_the_policy_is_enforced_once_it_is_turned_on(tmp_path, monkeypatch):
+    from meta_harness.edge import app as edge
+
+    monkeypatch.setattr(edge, "ENFORCE_CONTENT_POLICY", True)
+    client, _, _ = _cloud_edge(tmp_path)
+    headers = client.get("/").headers
+    assert "content-security-policy" in headers and "content-security-policy-report-only" not in headers
+
+
+def test_a_console_file_is_served_as_its_declared_type_only(tmp_path):
+    client, _ = _edge(tmp_path)
+    assert client.get("/assets/app.js").headers["x-content-type-options"] == "nosniff"
+
+
+def test_with_no_stream_address_the_policy_names_none(tmp_path):
+    from meta_harness.edge.app import content_policy
+
+    assert "connect-src 'self' https://accounts.google.com/gsi/;" in content_policy("") + ";"
