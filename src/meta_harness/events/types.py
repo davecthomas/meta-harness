@@ -672,6 +672,15 @@ REGISTRY: list[EventType] = [
             ["ref", "goal_id", "size", "model", "usd_cost"],
         ),
     ),
+    # A goal that asks nobody goes on without the issue (planner/aside.py).
+    EventType(
+        "issue_set_aside",
+        1,
+        _object(
+            {"ref": {"type": "string"}, "goal_id": {"type": "string"}, "reason": {"type": "string"}},
+            ["ref", "goal_id", "reason"],
+        ),
+    ),
     EventType(
         "issue_released",
         1,

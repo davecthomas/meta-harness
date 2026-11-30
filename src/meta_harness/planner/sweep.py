@@ -88,6 +88,7 @@ from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import (
+    aside,
     budget_api,
     copies,
     cost_facts,
@@ -222,6 +223,7 @@ async def sweep_goal(
         # Telling a tracker done is what closed those issues, so their closing is recorded now, not a sweep
         # later: a goal whose last task just merged is met in this sweep.
         await _record_closed(goal, seen - set(result.told) - set(replaced), tracker, events, result)
+    await _note_set_aside(goal, tasks, events, result)
     if not result.errors:
         await _complete_if_met(goal, tracker, tasks, events, result)
     try:
@@ -337,23 +339,39 @@ async def cancel_goal_tasks(goal: dict, tasks: TaskClient, who: str) -> dict[str
 
 def issues_done(links: list[dict], goal: dict | None = None) -> bool:
     """Whether a goal's issues are all closed, a split one counting as closed once its parts are, whatever its
-    tracker could do with it. One the goal goes on without, for its status, is not counted (ready.set_aside).
-    A goal that never held an issue it works on waits for its first one."""
+    tracker could do with it. One the goal goes on without is not counted: for its status (ready.set_aside),
+    or set aside (aside.py). A goal that never held an issue it works on waits for its first one, and one that
+    got nothing done is not done, whatever it set aside."""
     by_ref = {link["ref"]: link for link in links}
-    counted = [link for link in links if not ready.set_aside(link, goal or {})]
+    counted = [link for link in links if not ready.set_aside(link, goal or {}) and not link.get("set_aside")]
     return bool(counted) and all(link["state"] == "closed" or splits.replaced_done(link, by_ref) for link in counted)
+
+
+async def _note_set_aside(goal: dict, tasks: TaskClient, events: Events, result: SweepResult) -> None:
+    """Keep what the goal goes on without, as its tasks and its holds stand now (aside.py)."""
+    links = await asyncio.to_thread(_links, goal["id"])
+    if goal["status"] != "active" or not (aside.asks_nobody(goal) or any(k.get("set_aside") for k in links)):
+        return
+    try:
+        found = await asyncio.to_thread(tasks.list, None, goal["id"], None)
+    except TaskApiError as err:
+        result.errors.append(f"{goal['id']}: {err}")
+        return
+    await asyncio.to_thread(aside.note, goal, links, found, events)
 
 
 async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult):
     """Move an active goal to met once every issue it holds is closed and none of its tasks has work left."""
-    if goal["status"] != "active" or not issues_done(await asyncio.to_thread(_links, goal["id"]), goal):
+    links = await asyncio.to_thread(_links, goal["id"])
+    if goal["status"] != "active" or not issues_done(links, goal):
         return
+    left = {link["task_id"] for link in links if link.get("set_aside") and link.get("task_id")}
     try:
-        unfinished = await asyncio.to_thread(tasks.list, UNFINISHED_TASK_STATUSES, goal["id"], 1)
+        unfinished = await asyncio.to_thread(tasks.list, UNFINISHED_TASK_STATUSES, goal["id"], None if left else 1)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return
-    if unfinished:
+    if any(task["id"] not in left for task in unfinished):
         return
     # The label may have picked up an issue since the sweep listed it: look once more before closing the goal.
     for repo in goal["repos"] if goal["label"] else []:
@@ -365,7 +383,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         for issue in issues:
             existing = await asyncio.to_thread(_link, issue.ref)
             mine = existing is not None and existing["goal_id"] == goal["id"]
-            if mine and existing is not None and ready.set_aside(existing, goal):
+            if mine and existing is not None and (ready.set_aside(existing, goal) or existing.get("set_aside")):
                 continue
             removed = existing is not None and bool(existing.get("dropped"))
             # An open issue this goal holds, or one it could take in, keeps it open. One an operator removed
@@ -381,9 +399,12 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         actor="planner",
         tags={"goal_id": goal["id"]},
     )
+    reason = "every issue it holds is closed and none of its tasks has work left"
+    if count := sum(1 for link in links if link.get("set_aside")):
+        reason = f"it finished what it could and set {count} issue{'s' if count != 1 else ''} aside"
     events.emit(
         "goal_met",
-        {"goal_id": goal["id"], "reason": "every issue it holds is closed and none of its tasks has work left"},
+        {"goal_id": goal["id"], "reason": reason},
         actor="planner",
         tags={"goal_id": goal["id"]},
         event_id=stable_event_id("goal_met", goal["id"], met["closed_at"]),

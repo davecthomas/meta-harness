@@ -54,7 +54,13 @@ def store(monkeypatch):
 
     monkeypatch.setattr(sweep, "_links", lambda goal_id: state["links"])
     monkeypatch.setattr(sweep, "_link", lambda ref: state["others"].get(ref))
+
+    async def close(goal, tracker, errors):
+        return False
+
     monkeypatch.setattr(sweep, "_complete", complete)
+    # It reads the database, which these tests run without.
+    monkeypatch.setattr(sweep.epics, "close", close)
     return state
 
 

@@ -62,7 +62,9 @@ LINK_COLUMNS = (
     "planned_at, plan_depends_on, "
     # The status the issue is in and the one it needs first, while it waits for one, and what the goal's owner
     # chose for it (ready.py).
-    "tracker_status, awaits_status, status_choice"
+    "tracker_status, awaits_status, status_choice, "
+    # Why the goal goes on without it (aside.py).
+    "set_aside"
 )
 
 

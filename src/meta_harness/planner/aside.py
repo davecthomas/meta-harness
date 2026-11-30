@@ -1,0 +1,67 @@
+"""What a goal that asks nobody goes on without.
+
+At Assertive and YOLO the goal's owner asked not to be asked. So what would wait for them is set aside: a task
+the Task Manager has tried every step on (supervisor/rules.py, SET_ASIDE), and an issue held for a person to
+decide about, such as a copy or an outsider's. The goal finishes the rest, and lists what it set aside, each
+with why. Nothing is lost: the issue stays open, and a person can act on it at any time, which takes it back.
+
+Access only a person can give is never set aside. They are told at once.
+
+A goal that got nothing done is not met, whatever it set aside: it stays open, and its owner is asked.
+"""
+
+from typing import Any
+
+from meta_harness import db
+from meta_harness.planner import splits
+from meta_harness.planner.store import MERGES_ITSELF, autonomy_of
+from meta_harness.supervisor.rules import SET_ASIDE
+
+# Part of the reason of each hold that only access lifts (sweep.py). It is asked for at once, at every level.
+ACCESS = "Muxxy may not change a workflow file"
+EVENT = "issue_set_aside"
+
+
+def asks_nobody(goal: dict[str, Any]) -> bool:
+    """Whether the goal's level leaves a person's decisions to the end of the goal."""
+    return autonomy_of(goal) in MERGES_ITSELF
+
+
+def why(link: dict[str, Any], task: dict[str, Any] | None, goal: dict[str, Any]) -> str | None:
+    """Why the goal goes on without the issue; None when it does not. task: the issue's, when it has one."""
+    if not asks_nobody(goal) or link["state"] != "open" or link.get("dropped") or splits.is_replaced(link):
+        return None
+    if link.get("task_id"):
+        standing = (task or {}).get("standing") or {}
+        return standing["reason"] if standing.get("situation") == SET_ASIDE else None
+    held = link.get("held_reason") or link.get("refused_reason")
+    return None if not held or ACCESS in held else held
+
+
+def nothing_done(links: list[dict[str, Any]]) -> bool:
+    """Whether the goal has set something aside and got nothing done: then its owner is asked after all."""
+    return any(link.get("set_aside") for link in links) and not any(link["state"] == "closed" for link in links)
+
+
+def note(goal: dict[str, Any], links: list[dict[str, Any]], tasks: list[dict[str, Any]], events: Any) -> list[dict]:
+    """Keeps why each of the goal's issues is set aside, as its task and its hold stand now, and records each
+    one newly set aside. Returns the links as they are kept."""
+    by_id = {task["id"]: task for task in tasks}
+    kept = []
+    for link in links:
+        reason = why(link, by_id.get(link.get("task_id") or ""), goal)
+        if reason != link.get("set_aside"):
+            with db.connect(autocommit=True) as conn:
+                conn.execute(
+                    "UPDATE planner.issue_link SET set_aside = %s WHERE ref = %s AND goal_id = %s",
+                    (reason, link["ref"], goal["id"]),
+                )
+            if reason and not link.get("set_aside"):
+                events.emit(
+                    EVENT,
+                    {"ref": link["ref"], "goal_id": goal["id"], "reason": reason},
+                    actor="planner",
+                    tags={"goal_id": goal["id"]},
+                )
+        kept.append({**link, "set_aside": reason})
+    return kept
