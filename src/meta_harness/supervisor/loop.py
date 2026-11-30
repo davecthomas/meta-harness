@@ -318,7 +318,7 @@ class Supervisor:
             routing.task_policy(), "raise_limit"
         )
 
-    def _remedies_left(self, task: dict) -> dict[str, bool]:
+    def _remedies_left(self, task: dict) -> dict[str, Any]:
         """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
         less those the ledger counts. A task whose last route was already the complex tier has no stronger
         model to try."""
