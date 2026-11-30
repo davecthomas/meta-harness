@@ -965,7 +965,7 @@ def test_a_repos_open_issues_are_browsed_by_label_text_and_page(api, parts):
     assert api.get("/v1/repos/o/unknown/issues", headers=OPERATOR).status_code == 404
 
 
-# --- The Overview's pull requests row --------------------------------------------------------------------
+# --- The Repos page's Activity tab -----------------------------------------------------------------------
 
 
 def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(api, parts):
@@ -1032,7 +1032,8 @@ def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(ap
     assert by_task["t-d"]["state"] == "waiting", "canceled, but its pull request is still open"
     assert by_task["t-e"]["state"] == "closed", "its pull request's end event says closed"
     assert "usd" not in by_task["t-a"], "what the work cost is the Performance page's"
-    assert set(shown) == {"days", "total", "left_out", "prs"}
+    assert set(shown) == {"days", "total", "left_out", "repos", "prs"}
+    assert [(r["repo"], r["total"], r["left_out"]) for r in shown["repos"]] == [(REPO, 4, 0)]
     assert api.get("/v1/activity", params={"days": 0}, headers=OPERATOR).status_code == 422
 
 

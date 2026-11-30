@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { StatusIcon } from "./StatusIcon";
-import { NavLink as RouterLink, useLocation } from "react-router-dom";
+import { Link, NavLink as RouterLink, useLocation } from "react-router-dom";
 import { ActionIcon, Anchor, Box, Collapse, Group, NavLink, Text } from "@mantine/core";
 import { IconChevronRight } from "@tabler/icons-react";
 
@@ -29,6 +29,7 @@ export function TreeItem(props: {
   to: string;
   active: boolean;
   leftSection?: ReactNode;
+  rightSection?: ReactNode;
   opened: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -43,6 +44,7 @@ export function TreeItem(props: {
           label={<Text size="sm" truncate fw={props.bold ? 600 : undefined}>{props.label}</Text>}
           title={props.label}
           leftSection={props.leftSection}
+          rightSection={props.rightSection}
           active={props.active}
           variant="light"
           style={{ ...ROUNDED, flex: 1, minWidth: 0 }}
@@ -82,6 +84,23 @@ export function LeafItem(props: { label: string; to: string; status: string; tit
       title={props.title ?? props.label}
       leftSection={<StatusDot status={props.status} />}
       active={path === props.to}
+      variant="light"
+      py={4}
+      style={ROUNDED}
+    />
+  );
+}
+
+// A leaf for one tab of a page. It is a plain link, since the router's NavLink compares paths alone: it would
+// mark every tab of the page as the current one, and they differ only in their query.
+export function PageItem(props: { label: string; to: string; active: boolean }) {
+  return (
+    <NavLink
+      component={Link}
+      to={props.to}
+      label={props.label}
+      active={props.active}
+      aria-current={props.active ? "page" : undefined}
       variant="light"
       py={4}
       style={ROUNDED}

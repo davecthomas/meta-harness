@@ -1,10 +1,10 @@
-"""Every pull request the meta-harness opened lately, by state, for the Overview's Pull requests row.
+"""Every pull request the meta-harness opened lately, by repo and state, for the Repos page's Activity tab.
 
 A pull request is the one a task opened, with its review and fix runs. Its
 facts come from their owners: the task's status, pull request URL and times
 from the Task API, and its fix rounds and runs from the events recorded on
 it. No query reads another component's tables. What the work cost is the
-Performance page's, from GET /v1/costs, not this row's.
+Performance page's, from GET /v1/costs.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -12,9 +12,11 @@ from typing import Any
 
 from meta_harness.planner.progress import EventReader
 
-# The row shows at most this many pull requests, the newest, and says how many it leaves out.
-ROW_LIMIT = 500
-EVENT_TYPES = ("attempt_finished", "pull_request_opened", "pull_request_merged", "pull_request_closed")
+# Each repo shows at most this many pull requests, its newest, and says how many it leaves out. The limit is
+# each repo's own: one limit for them all let a busy repo push a quiet one's pull requests off the page.
+REPO_LIMIT = 500
+END_TYPES = ("pull_request_merged", "pull_request_closed")
+EVENT_TYPES = ("attempt_finished", "pull_request_opened", "pull_request_summary", *END_TYPES)
 TASKS_PER_READ = 100
 EVENTS_PER_READ = 5000
 
@@ -68,20 +70,63 @@ def pr_state(task: dict, events: list[dict]) -> str:
     return state
 
 
+def contributed_at(opened_at: str, events: list[dict]) -> str:
+    """When a task last contributed to its repo: its pull request was opened, a fix was pushed to it, or it was
+    merged or closed, whichever came last.
+
+    The task's updated_at would not do: an edit of its budget or a claim of its review changes it too. A fix
+    round's pull_request_summary is recorded only once its fix is pushed."""
+    times = [opened_at]
+    for event in events:
+        fixed = event["event_type"] == "pull_request_summary" and event["payload"].get("fix_round")
+        if (fixed or event["event_type"] in ("pull_request_opened", *END_TYPES)) and event.get("time_utc"):
+            times.append(event["time_utc"])
+    return max(times, key=datetime.fromisoformat)
+
+
+def _by_repo(prs: list[dict], contributed: dict[str, str]) -> tuple[list[dict], list[dict]]:
+    """The repos, the most recent contribution first and then by name, and the pull requests they show.
+
+    prs is oldest first, and so are the ones shown. A repo's name is the same in any case, so all its pull
+    requests take the newest one's spelling, and the console finds them by it."""
+    grouped: dict[str, list[dict]] = {}
+    for pr in prs:
+        grouped.setdefault(pr["repo"].lower(), []).append(pr)
+    repos: list[dict] = []
+    shown: set[str] = set()
+    for mine in grouped.values():
+        name = mine[-1]["repo"]
+        for pr in mine:
+            pr["repo"] = name
+        shown.update(pr["task_id"] for pr in mine[-REPO_LIMIT:])
+        repos.append(
+            {
+                "repo": name,
+                "contributed_at": max((contributed[pr["task_id"]] for pr in mine), key=datetime.fromisoformat),
+                "total": len(mine),
+                "left_out": max(0, len(mine) - REPO_LIMIT),
+            }
+        )
+    repos.sort(key=lambda r: r["repo"].lower())
+    repos.sort(key=lambda r: datetime.fromisoformat(r["contributed_at"]), reverse=True)
+    return repos, [pr for pr in prs if pr["task_id"] in shown]
+
+
 def activity(tasks: list[dict], reader: EventReader, days: int, now: datetime | None = None) -> dict[str, Any]:
     """The pull requests of the tasks started in the last days, oldest first, each with its state and latest
-    run, so the Overview shows what waits on an operator and opens a pull request's latest run."""
+    run, and their repos, the most recent contribution first."""
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
     recent = [t for t in tasks if t.get("pr_url") and datetime.fromisoformat(t["created_at"]) >= since]
     events = _events(reader, [t["id"] for t in recent]) if recent else {}
     prs = []
+    contributed: dict[str, str] = {}
     for task in recent:
         mine = events.get(task["id"], [])
         attempts = [e for e in mine if e["event_type"] == "attempt_finished"]
         opened = next((e for e in mine if e["event_type"] == "pull_request_opened"), None)
-        ended = next(
-            (e for e in reversed(mine) if e["event_type"] in ("pull_request_merged", "pull_request_closed")), None
-        )
+        ended = next((e for e in reversed(mine) if e["event_type"] in END_TYPES), None)
+        opened_at = (opened or {}).get("time_utc") or task["created_at"]
+        contributed[task["id"]] = contributed_at(opened_at, mine)
         prs.append(
             {
                 "task_id": task["id"],
@@ -89,11 +134,12 @@ def activity(tasks: list[dict], reader: EventReader, days: int, now: datetime | 
                 "title": task["title"],
                 "repo": task["repo"],
                 "pr_url": task["pr_url"],
-                "opened_at": (opened or {}).get("time_utc") or task["created_at"],
+                "opened_at": opened_at,
                 "state": pr_state(task, mine),
                 "state_at": (ended or {}).get("time_utc") or task["updated_at"],
                 "fix_rounds": sum(1 for e in attempts if e["payload"].get("tier") == "fix"),
             }
         )
-    prs.sort(key=lambda p: p["opened_at"])
-    return {"days": days, "total": len(prs), "left_out": max(0, len(prs) - ROW_LIMIT), "prs": prs[-ROW_LIMIT:]}
+    prs.sort(key=lambda p: (datetime.fromisoformat(p["opened_at"]), p["task_id"]))
+    repos, shown = _by_repo(prs, contributed)
+    return {"days": days, "total": len(prs), "left_out": len(prs) - len(shown), "repos": repos, "prs": shown}

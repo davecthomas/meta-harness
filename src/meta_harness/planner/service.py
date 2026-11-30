@@ -16,7 +16,7 @@
     GET, POST  /v1/admin/users                the console's users: invite, set a role, deprovision (users.py)
     GET        /v1/costs                      costs over time, by source, goal, model and more (costs/api.py)
     GET, PUT   /v1/me/settings                the signed-in user's own settings
-    GET        /v1/activity                   every pull request opened lately, by state, for the Overview's row
+    GET        /v1/activity                   every pull request opened lately, by repo, for the Repos page's Activity
     GET        /v1/overview/report            the planner's report on all running goals (overview.py)
     POST       /v1/overview/ask               answer the operator's question about the work from the same record
     GET        /health
@@ -2019,7 +2019,8 @@ def create_app(
 
     @app.get("/v1/activity")
     def pull_request_activity(days: int = Query(91, ge=1, le=366), who: str = Depends(operator)) -> dict:
-        """Every pull request the meta-harness opened in the last days, by state, for the Overview's row."""
+        """Every pull request the meta-harness opened in the last days, and their repos by latest contribution,
+        for the Repos page's Activity tab."""
         try:
             return activity.activity(cost_facts.every_task(tasks), events, days)
         except TaskApiError as err:

@@ -1,27 +1,6 @@
 import type { Need } from "../goals/needActions";
 import { call, query } from "../../client";
 
-// A pull request on the Overview's Pull requests row: the one a task opened, with its review and fix runs.
-export interface PullRequestCell {
-  task_id: string;
-  latest_run_id: string | null;
-  title: string;
-  repo: string;
-  pr_url: string;
-  opened_at: string;
-  state: "in_review" | "waiting" | "blocked" | "left_open" | "merged" | "closed";
-  state_at: string;
-  fix_rounds: number;
-}
-
-// GET /v1/activity: every pull request of the last days, oldest first, the newest few hundred of them.
-export interface PullRequests {
-  days: number;
-  total: number;
-  left_out: number;
-  prs: PullRequestCell[];
-}
-
 // One line of the Overview report: a goal and what is said of it.
 export interface ReportItem {
   goal_id: string;
@@ -81,7 +60,6 @@ export interface SuggestedAction extends Omit<GoalAction, "action"> {
 
 // The overview feature's calls; src/api.ts spreads them into `api`.
 export const overviewApi = {
-  pullRequests: (days = 91) => call<PullRequests>("/v1/activity" + query({ days })),
   overviewReport: (since?: string | null) => call<WorkReportAnswer>("/v1/overview/report" + query({ since })),
   overviewAsk: (question: string, since?: string | null) =>
     call<WorkAnswer>("/v1/overview/ask", { method: "POST", body: JSON.stringify({ question, since: since ?? undefined }) }),

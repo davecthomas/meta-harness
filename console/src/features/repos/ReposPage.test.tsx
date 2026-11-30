@@ -113,6 +113,27 @@ test("Settings is a tab of the page, and Add repository opens it with its dialog
   expect(screen.getByTestId("where").textContent).toBe("/repos");
 });
 
+test.each([true, false])("Activity is a tab with its own address, for a sysadmin or anyone (sysadmin: %s)", async (admin) => {
+  vi.stubGlobal("fetch", (url: string) => {
+    const body = url.startsWith("/v1/activity") ? { days: 91, total: 0, left_out: 0, repos: [], prs: [] } : { repos: [GREEN], failing: 0 };
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/repos?tab=activity"]}>
+        <AdminProvider value={admin}><ReposPage /><Where /></AdminProvider>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(await screen.findByTestId("no-repo-activity")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByRole("tab", { name: "Health" }));
+  expect(await screen.findByTestId("repo-health-acme/web")).toBeTruthy();
+  expect(screen.getByTestId("where").textContent).toBe("/repos");
+  fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+  expect(screen.getByTestId("where").textContent).toBe("/repos?tab=activity");
+});
+
 test("with no repo it says when one shows here", async () => {
   serve([]);
   show();

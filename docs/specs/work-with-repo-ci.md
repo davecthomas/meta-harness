@@ -79,9 +79,10 @@ A repo's state has no home today. Its settings are under Admin, and nothing says
 mockup of what follows: https://claude.ai/artifact/66KSCSEhznifi7A8abdhN9 (private to the owner until shared).
 
 **A Repos page, in the sidebar after Tasks.** An operator reaches everything about a repo from it, since one
-who opens Repos expects that. It has two tabs:
+who opens Repos expects that. Its tabs are also under Repos in the sidebar:
 
 - **Health**, which it opens on: what follows.
+- **Activity**: each repo's pull requests as cells colored by state, with the repo last contributed to first.
 - **Settings**: the repositories' settings, the page that is Admin, Configuration, Repositories today, moved
   here whole with its review, save and history. The old address opens this tab. Someone who is not an admin
   reads the settings and cannot change them, as now.
@@ -94,7 +95,7 @@ a failing base first:
 
 ```
 Repos                                                                      [+ Add repository]
-[ Health ]  Settings                               3 repos with an open goal or settings here
+[ Health ]  Activity  Settings                     3 repos with an open goal or settings here
 
 +-----------------------------------------------------------------------------------------+
 | stagwell-machine/console-api   [! Base fails 3 checks]  Edit settings [Open the fix task] |
@@ -137,12 +138,13 @@ mark that differs in shape, and a link to the Repos page:
 - A goal's page: beside each of its repos.
 - A task's page: the last step of its path reads "Live" for a repo with a deploy check named.
 
-**What this page is not.** It shows no code and lists no pull requests: the code host does both, and every row
-links there. A repo has no page of its own and no action but its settings and the fix for its base.
+**Where the rest is.** The code host shows the code, and every repo's name links there. A pull request's cell
+on the Activity tab opens its task. A repo's actions are its settings and the fix for its base.
 
-**Served by** `GET /v1/repos/health`, from what the run service and the planner already record:
+**Served by** `GET /v1/activity` for the Activity tab. `GET /v1/repos/health` serves the Health tab, from what
+the run service and the planner already record:
 `base_check_ran`, the fix task for a failing base, `remedy_applied`, `merge_checks` and the goals' tasks.
-Reading the page asks the code host only for the checks' usual times, which Muxxy keeps ten minutes.
+Reading the Health tab asks the code host only for the checks' usual times, which Muxxy keeps ten minutes.
 
 ### Findings become work
 

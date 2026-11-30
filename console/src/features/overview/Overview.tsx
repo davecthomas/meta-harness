@@ -5,7 +5,6 @@ import { Link } from "react-router-dom";
 import { Badge, Button, Card, Group, Paper, SimpleGrid, Stack, Text } from "@mantine/core";
 import { VoiceMark } from "../../components/Voice";
 import { api, type MhEvent } from "../../api";
-import { PullRequestsRow } from "./PullRequestsRow";
 import { ReviewsInProgress } from "../tasks/reviewing";
 import { ResumeBudget, budgetStops, budgetWords, spentOf } from "../goals/budget";
 import { useInfinite } from "../../hooks";
@@ -95,7 +94,6 @@ export function Overview() {
       {items === null && !error && <Text size="sm" c="dimmed" mb="lg">Loading…</Text>}
 
       <ReviewsInProgress />
-      <PullRequestsRow />
       <TodaySpend />
     </>
   );
