@@ -49,7 +49,7 @@ def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[di
     with db.connect(autocommit=True) as conn:
         links = {link["task_id"]: link for link in store.links(conn, goal_id) if link.get("task_id")}
     found = []
-    for task in tasks.list(["failed"], goal_id, 200):
+    for task in tasks.list(["failed"], goal_id, None):
         link = links.get(task["id"])
         if (
             link

@@ -418,7 +418,7 @@ def gather(tasks: Any, events: Any, before: dict | None, since: datetime | None)
     for goal in running_goals():
         with db.connect(autocommit=True) as conn:
             links = store.links(conn, goal["id"])
-        of_goal = tasks.list(None, goal["id"], 500)
+        of_goal = tasks.list(None, goal["id"], None)
         update = next(iter(updates.latest(goal["id"], 1)), None)
         changes, read_to = _changes(events, of_goal, position)
         newest = max(newest, read_to)
@@ -484,7 +484,7 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
         except store.NotFound:
             goals.append({"goal_id": goal_id, "in_record": False})
             continue
-        of_goal = tasks.list(None, goal_id, 500)
+        of_goal = tasks.list(None, goal_id, None)
         goals.append(
             {
                 "goal_id": goal_id,

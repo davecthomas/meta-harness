@@ -190,7 +190,9 @@ def _goal_facts(goal: dict, tasks: Any, events: Any) -> dict[str, Any]:
     """What the planner's records say of the goal: the facts an update is written from (updates.facts)."""
     with db.connect(autocommit=True) as conn:
         links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
-    found = updates.facts(goal, links, tasks.list(None, goal["id"], 500), plan, None, ledger.read(None, goal["id"], 10))
+    found = updates.facts(
+        goal, links, tasks.list(None, goal["id"], None), plan, None, ledger.read(None, goal["id"], 10)
+    )
     if unassigned := assignees.not_assigned(events, goal["id"], links):
         found["not_assigned"] = unassigned
     return found

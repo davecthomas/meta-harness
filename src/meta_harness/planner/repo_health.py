@@ -146,7 +146,7 @@ def gather(
     work: dict[str, dict] = {}
     for goal in goals:
         try:
-            its_tasks = tasks.list(None, goal["id"], 500)
+            its_tasks = tasks.list(None, goal["id"], None)
         except Exception as err:  # noqa: BLE001 - one goal's tasks unread: its repos are still listed
             log.warning("repo health: could not list goal %s's tasks: %s", goal["id"], err)
             its_tasks = []

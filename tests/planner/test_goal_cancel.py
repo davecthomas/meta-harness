@@ -63,6 +63,21 @@ def _tasks_by_ref(tasks) -> dict[str, dict]:
     return {task["external_ref"]: task for task in tasks.tasks.values()}
 
 
+def test_canceling_a_goal_ends_every_task_of_a_goal_with_more_than_a_thousand():
+    import asyncio
+
+    from meta_harness.planner.sweep import cancel_goal_tasks
+
+    tasks = Tasks()
+    for n in range(1001):
+        tasks.create(external_ref=f"ref-{n}", goal_id="g-many", title=f"Task {n}")
+
+    done = asyncio.run(cancel_goal_tasks({"id": "g-many"}, tasks, "dave"))
+
+    assert len(done["canceled"]) == 1001 and done["errors"] == []
+    assert {task["status"] for task in tasks.tasks.values()} == {"canceled"}
+
+
 def test_canceling_a_goal_cancels_its_unstarted_tasks_and_leaves_one_with_a_pull_request(api, parts):
     _, tracker, tasks = parts
     label = _label()

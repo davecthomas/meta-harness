@@ -29,7 +29,6 @@ log = logging.getLogger("meta_harness.planner")
 
 # The goals that can need the operator: every one that is not over. A paused goal's work waits on its resume.
 OPEN = ("planning", "active", "stalled", "budget_exhausted")
-MAX_GOALS = 200
 # Every need of a goal, not the few a row on a page shows.
 ALL = 50
 
@@ -56,7 +55,7 @@ def by_id(goal_id: str, tasks: Any, most: int = ALL) -> tuple[dict, list[dict]]:
     """The goal, and what it needs now. tasks: the Task API client."""
     with db.connect(autocommit=True) as conn:
         goal = store.get(conn, goal_id)
-    return goal, of_goal(goal, tasks.list(None, goal_id, 500), most)
+    return goal, of_goal(goal, tasks.list(None, goal_id, None), most)
 
 
 def plan_waits(found: list[dict]) -> bool:
@@ -84,11 +83,11 @@ def gather(tasks: Any, events: Any = None) -> list[dict]:
     and left out; the rest are still listed."""
     found: list[dict] = []
     with db.connect(autocommit=True) as conn:
-        goals = store.list_goals(conn, list(OPEN))[:MAX_GOALS]
+        goals = store.list_goals(conn, list(OPEN))
     for goal in goals:
         title = goal.get("title") or (goal.get("statement") or "")[:120]
         try:
-            needs = of_goal(goal, tasks.list(None, goal["id"], 500))
+            needs = of_goal(goal, tasks.list(None, goal["id"], None))
         except Exception as err:  # noqa: BLE001 - one goal's trouble does not hide the others' needs
             log.warning("could not read what goal %s needs: %s: %s", goal["id"], type(err).__name__, err)
             continue

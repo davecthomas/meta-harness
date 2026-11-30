@@ -362,6 +362,47 @@ async def test_the_kill_switch_records_the_tasks_it_stops_and_a_failed_record_do
     assert happened[2:] == [("marked", running, 2)]
 
 
+async def test_a_long_queue_hides_no_running_task_from_the_kill_switch(repo):
+    from meta_harness.scheduler.admission import set_kill_switch
+
+    tasks = Tasks()
+    for n in range(1001):
+        tasks.add(f"{repo}-{n}", priority=5)
+    running = tasks.add(repo, status="running")
+    canceled = []
+
+    async def cancel(task_id):
+        canceled.append(task_id)
+
+    admission, _ = _admission(tasks)
+    admission.cancel = cancel
+    set_kill_switch(True, "test", "stop everything")
+    try:
+        await admission.pass_once()
+    finally:
+        set_kill_switch(False, "test", "lifted")
+    assert canceled == [running]
+
+
+async def test_a_task_behind_two_hundred_that_cannot_start_is_started(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g-paused"] = {"id": "g-paused", "status": "paused", "max_usd": None}
+    for n in range(200):
+        tasks.add(f"{repo}-{n}", priority=5, goal_id="g-paused")
+    last = tasks.add(repo)
+    admission, started = _admission(tasks, goals)
+    await admission.pass_once()
+    assert started == [last]
+
+
+def test_a_goals_spend_counts_every_task_it_has():
+    tasks = Tasks()
+    goal_id = f"g-{uuid.uuid4().hex[:8]}"
+    ids = [tasks.add("test/spend", status="closed", goal_id=goal_id) for _ in range(1001)]
+    admission, _ = _admission(tasks, events=Events({ids[0]: ["1.00"], ids[-1]: ["2.50"]}))
+    assert admission._goal_spend(goal_id)[0] == Decimal("3.50")
+
+
 async def test_a_cancel_request_stops_that_running_task(repo):
     tasks = Tasks()
     task_id = tasks.add(repo, status="running")

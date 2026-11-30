@@ -111,8 +111,6 @@ TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "d
 UNFINISHED_TASK_STATUSES = ["queued", "blocked", "running", "taken_over", "ready", "review_unresolved"]
 # A task in one of these left its pull request open with no workflow watching it: the sweep watches it.
 PR_WATCHED_STATUSES = ["ready", "review_unresolved"]
-# The most tasks one sweep watches per goal: the Task API's page limit.
-PR_WATCH_LIMIT = 1000
 # The goals no sweep covers, which a follow-up looks at instead, and how often.
 FOLLOWED_UP_STATUSES = ["met", "canceled", "paused", "stalled"]
 # Where a repo's workflow files are: a change to one is pushed by a person, never by the meta-harness's App.
@@ -309,9 +307,10 @@ async def cancel_goal_tasks(goal: dict, tasks: TaskClient, who: str) -> dict[str
     canceled, stopping, left (a pull request open), and errors for those the task service refused."""
     done: dict[str, list[str]] = {"canceled": [], "stopping": [], "left": [], "errors": []}
     try:
-        found = await asyncio.to_thread(
-            tasks.list, ["queued", "blocked", *LEFT_WITH_PULL_REQUEST], goal["id"], PR_WATCH_LIMIT
-        )
+        # Read whatever their status, and picked from after: a task that changed status between two pages of
+        # a list by status would move the rest, and one could be missed.
+        every = await asyncio.to_thread(tasks.list, None, goal["id"], None)
+        found = [task for task in every if task["status"] in ("queued", "blocked", *LEFT_WITH_PULL_REQUEST)]
     except TaskApiError as err:
         done["errors"].append(f"{goal['id']}: {err}")
         return done
@@ -856,7 +855,7 @@ async def _cancel_for_closed_issues(goal: dict, tasks: TaskClient, result: Sweep
     if not closed:
         return
     try:
-        unfinished = await asyncio.to_thread(tasks.list, UNSTARTED_OR_RUNNING, goal["id"], PR_WATCH_LIMIT)
+        unfinished = await asyncio.to_thread(tasks.list, UNSTARTED_OR_RUNNING, goal["id"], None)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return
@@ -903,7 +902,7 @@ async def _release_unblocked(goal: dict, tracker: Tracker, tasks: TaskClient, ev
 async def _watch_pull_requests(goal: dict, tasks: TaskClient, events: Events, host: CodeHost, result: SweepResult):
     """Record what became of each open pull request no workflow watches, and report its merge or close."""
     try:
-        waiting = await asyncio.to_thread(tasks.list, PR_WATCHED_STATUSES, goal["id"], PR_WATCH_LIMIT)
+        waiting = await asyncio.to_thread(tasks.list, PR_WATCHED_STATUSES, goal["id"], None)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return

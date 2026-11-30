@@ -1,0 +1,71 @@
+"""Every task and every event is read, however many pages they take."""
+
+from decimal import Decimal
+
+import httpx
+
+from meta_harness.events import pages
+from meta_harness.planner import planning_spend
+from meta_harness.tasks import client as task_client
+from meta_harness.tasks.client import TaskClient
+
+
+def _client(held: list[dict]) -> tuple[TaskClient, list[dict]]:
+    """A client of a Task API that holds these tasks and, like the real one, refuses a page over 1,000."""
+    asked: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        asked.append(params)
+        limit, offset = int(params["limit"]), int(params["offset"])
+        if limit > 1000:
+            return httpx.Response(422, json={"detail": "limit is at most 1000"})
+        return httpx.Response(200, json={"tasks": held[offset : offset + limit], "total": len(held)})
+
+    tasks = TaskClient(base_url="http://tasks.test", api_key="k")
+    tasks.http = httpx.Client(base_url="http://tasks.test", transport=httpx.MockTransport(answer))
+    return tasks, asked
+
+
+def test_a_list_with_no_limit_reads_every_page_and_one_with_a_limit_reads_one():
+    held = [{"id": f"t-{n}"} for n in range(2 * task_client.PAGE + 1)]
+    tasks, asked = _client(held)
+
+    assert tasks.list(["queued"], "g-1", None) == held
+    assert [a["offset"] for a in asked] == ["0", "1000", "2000"]
+    assert all(a["status"] == "queued" and a["goal_id"] == "g-1" for a in asked)
+    assert tasks.held_by("operator") == held and asked[-1]["has_it"] == "operator"
+
+    before = len(asked)
+    assert len(tasks.list(None, None, 5)) == 5 and len(asked) == before + 1
+
+
+def test_a_list_with_no_tasks_ends():
+    tasks, asked = _client([])
+    assert tasks.list(None, None, None) == [] and len(asked) == 1
+
+
+class Events:
+    """An event service that answers with one page at a time."""
+
+    def __init__(self, count: int) -> None:
+        self.events = [{"position": n, "payload": {"spent_usd": "0.01"}} for n in range(1, count + 1)]
+
+    def read(self, from_position: int, limit: int, **filters: str) -> dict:
+        assert filters == {"task_id": "t-new", "event_type": "attempt_finished"}
+        return {"events": [e for e in self.events if e["position"] > from_position][:limit]}
+
+
+def test_every_event_is_read_past_a_full_page():
+    for count in (0, pages.PAGE, pages.PAGE + 1):
+        events = Events(count)
+        found = pages.every(events.read, task_id="t-new", event_type="attempt_finished")
+        assert found == events.events
+
+
+def test_planning_counts_a_run_past_the_first_page_of_tasks_and_of_events():
+    others = [{"id": f"t-{n}", "task_type": "bug"} for n in range(task_client.PAGE)]
+    newest = {"id": "t-new", "task_type": "plan", "external_ref": "plan-fix:g-1:2", "created_at": "2026-11-30"}
+    tasks, _ = _client([*others, newest])
+
+    assert planning_spend.unasked("g-1", tasks, Events(pages.PAGE + 1)) == Decimal("50.01")

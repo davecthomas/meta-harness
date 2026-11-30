@@ -142,8 +142,6 @@ from meta_harness.tasks.client import TaskApiError, TaskClient
 
 log = logging.getLogger("meta_harness.planner")
 
-# The most tasks the issues view reads in one Task API page.
-TASKS_PAGE = 1000
 # The goals a timed sweep covers, whose record of their issues' states it keeps current.
 SWEPT_STATUSES = ("active", "budget_exhausted")
 # How long a read of the tracker for a goal no sweep covers stands, before its page reads it again.
@@ -1950,7 +1948,7 @@ def create_app(
             links = store.links(conn, goal_id)
         task_ids = [link["task_id"] for link in links if link["task_id"]]
         try:
-            found = tasks.list(None, goal_id, TASKS_PAGE) if task_ids else []
+            found = tasks.list(None, goal_id, None) if task_ids else []
             known = {task["id"] for task in found}
             for task_id in task_ids:
                 if task_id not in known:
@@ -1971,11 +1969,12 @@ def create_app(
     def goal_spend(goal_id: str, who: str = Depends(operator)) -> dict:
         """Where the goal's money went: each of its tasks with what its runs spent, in all and by kind of run
         (the task's own runs, reviews, fixes), most expensive first, and the goal's total against its budget."""
+        from meta_harness.events import pages
         from meta_harness.tasks import spend
 
         goal = load(goal_id)
         try:
-            found = tasks.list(None, goal_id, TASKS_PAGE)
+            found = tasks.list(None, goal_id, None)
         except TaskApiError as err:
             raise HTTPException(
                 status_code=502, detail=f"could not read the goal's tasks: {err}. Reload the page to try again"
@@ -1983,12 +1982,12 @@ def create_app(
         rows = []
         for task in found:
             try:
-                page = events.read(0, 5000, task_id=task["id"], event_type=",".join(spend.SPEND_EVENT_TYPES))
+                recorded = pages.every(events.read, task_id=task["id"], event_type=",".join(spend.SPEND_EVENT_TYPES))
             except Exception as err:  # noqa: BLE001 - an unreachable event service is the caller's 502
                 raise HTTPException(
                     status_code=502, detail=f"could not read the tasks' events: {err}. Reload the page to try again"
                 ) from err
-            runs = spend.runs(page["events"])
+            runs = spend.runs(recorded)
             rows.append(
                 {
                     "task_id": task["id"],

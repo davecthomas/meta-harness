@@ -18,6 +18,8 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from meta_harness.events import pages
+
 # What planning may spend on a goal without asking, when the planning configuration does not say.
 DEFAULT_MAX_UNASKED_USD = Decimal("12.00")
 # The task types that are planning.
@@ -54,13 +56,13 @@ def check(config: dict[str, Any]) -> list[str]:
 
 def unasked(goal_id: str, tasks: Any, events: Any) -> Decimal:
     """What the planner's own runs have spent on the goal since the last planning run an operator asked for."""
-    planning = [t for t in tasks.list(None, goal_id, 500) if t.get("task_type") in PLANNING_TYPES]
+    planning = [t for t in tasks.list(None, goal_id, None) if t.get("task_type") in PLANNING_TYPES]
     planning.sort(key=lambda t: str(t.get("created_at") or ""))
     since = max((i for i, t in enumerate(planning) if not is_unasked(t)), default=-1)
     spent = Decimal(0)
     for task in planning[since + 1 :]:
-        page = events.read(0, 5000, task_id=task["id"], event_type="attempt_finished")
-        spent += sum((Decimal(str((e.get("payload") or {}).get("spent_usd") or 0)) for e in page["events"]), Decimal(0))
+        ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
+        spent += sum((Decimal(str((e.get("payload") or {}).get("spent_usd") or 0)) for e in ended), Decimal(0))
     return spent
 
 
