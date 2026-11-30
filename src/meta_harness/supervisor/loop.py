@@ -226,6 +226,8 @@ class Supervisor:
                 cancel_requested=bool(task.get("cancel_requested")),
                 held_for_operator=HELD_FOR_OPERATOR in str(task.get("status_reason") or ""),
                 unreviewed=str(task.get("status_reason") or "").startswith(NO_REVIEWER),
+                # A planning task is taken up with Plan again, from its goal.
+                stopped_by_switch=bool(task.get("stopped_by_switch")) and task.get("task_type") != "plan",
                 head=pull.head_sha if pull is not None else "",
                 merge_refused_at_head=how == "clean"
                 and await asyncio.to_thread(_merge_refused_at, task, pull.head_sha if pull is not None else ""),

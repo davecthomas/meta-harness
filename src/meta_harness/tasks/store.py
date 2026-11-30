@@ -50,7 +50,8 @@ COLUMNS = (
     "id, caller, external_ref, repo, task_type, parent_task_id, goal_id, depends_on, priority, title, description, "
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
-    "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by"
+    "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
+    "stopped_by_switch"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
@@ -227,18 +228,26 @@ def renew(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> 
     one still open, ends the task when it has merged, and starts a new first run when it was closed unmerged.
 
     An issue is one task, by its ref. So an issue edited after its first task ended, or taken in by another
-    goal, would otherwise run again from the text it had the first time."""
+    goal, would otherwise run again from the text it had the first time.
+
+    A coding task the kill switch stopped is not renewed for the same goal: it stays stopped until a person
+    retries it. A planning task is, since Plan again may submit the same ref."""
     status = "blocked" if task.depends_on else "queued"
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT status, pr_url FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
+        cur.execute(
+            "SELECT status, pr_url, stopped_by_switch, task_type, goal_id FROM tasks.task WHERE id = %s FOR UPDATE",
+            (task_id,),
+        )
         row = cur.fetchone()
         if row is None or row["status"] not in RENEWABLE:
+            return None
+        if row["stopped_by_switch"] and row["task_type"] != "plan" and row["goal_id"] == task.goal_id:
             return None
         cur.execute(
             "UPDATE tasks.task SET status = %s, status_reason = %s, resume = %s, resume_by = NULL, "
             "retries = retries + 1, "
-            "cancel_requested = false, waiting_on = NULL, updated_at = now(), status_changed_at = now(), "
-            "spent_carried_usd = 0, drives = 0, title = %s, description = %s, acceptance_checks = %s, paths = %s, "
+            "cancel_requested = false, stopped_by_switch = false, waiting_on = NULL, updated_at = now(), "
+            "status_changed_at = now(), spent_carried_usd = 0, drives = 0, title = %s, description = %s, acceptance_checks = %s, paths = %s, "
             "goal_id = %s, repo = %s, task_type = %s, priority = %s, complexity = coalesce(%s, complexity), "
             "max_usd = coalesce(%s, max_usd), depends_on = %s "
             f"WHERE id = %s RETURNING {COLUMNS}",
@@ -398,6 +407,9 @@ def set_status(
         sets = ["status = %s", "status_reason = %s", "updated_at = now()"]
         if status != previous:
             sets.append("status_changed_at = now()")
+        if status not in ("running", "canceled"):
+            # It ended another way before the kill switch's stop reached it.
+            sets.append("stopped_by_switch = false")
         params: list[Any] = [status, reason]
         for name, value in fields.items():
             sets.append(f"{name} = %s")
@@ -419,6 +431,20 @@ def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple
             (task_id,),
         )
         return _jsonable(cur.fetchone()), task["status"]
+
+
+def mark_stopped_by_switch(conn: psycopg.Connection, task_id: str, retries: int) -> bool:
+    """Records that the kill switch stopped this try of the task, so nothing but a person starts it again.
+
+    retries: the try the scheduler stopped. A later try is another one, and is not marked. Nor is a task
+    someone had already asked to cancel: the switch is not what ended it. Returns whether it is marked."""
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "UPDATE tasks.task SET stopped_by_switch = true, updated_at = now() WHERE id = %s AND retries = %s "
+            "AND status IN ('running', 'canceled') AND NOT cancel_requested RETURNING id",
+            (task_id, retries),
+        )
+        return cur.fetchone() is not None
 
 
 def _jsonable(row: dict) -> dict:
@@ -522,7 +548,7 @@ def requeue(
             what += " with a stronger model"
         cur.execute(
             "UPDATE tasks.task SET status = 'queued', status_reason = %s, resume = %s, resume_by = 'operator', "
-            "retries = retries + 1, "
+            "retries = retries + 1, stopped_by_switch = false, "
             "cancel_requested = false, waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, complexity = coalesce(%s, complexity) "
             f"WHERE id = %s RETURNING {COLUMNS}",
@@ -610,14 +636,17 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
     """Ends the wait of a task that has no RunTask workflow behind it, which nothing else would end.
 
     The supervisor calls it for a `running` task, or a `queued` one the scheduler started, whose workflow
-    ended or never existed (why says which). A task asked to cancel is canceled: nothing is left to stop.
+    ended or never existed (why says which). A task asked to cancel, or that the kill switch stopped, is
+    canceled: nothing is left to stop.
     Otherwise it goes back to the queue for a new workflow, which resumes at its pull request when it has
     one and counts spent_usd, what its runs spent so far, against its spend limit. After MAX_RECOVERIES it
     fails instead, for an operator. Returns (task, previous status).
     """
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT status, pr_url, cancel_requested, recoveries FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,)
+            "SELECT status, pr_url, cancel_requested, stopped_by_switch, recoveries FROM tasks.task "
+            "WHERE id = %s FOR UPDATE",
+            (task_id,),
         )
         row = cur.fetchone()
         if row is None:
@@ -626,6 +655,8 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
             raise TaskError(f"a {row['status']} task has no workflow to recover")
         if row["cancel_requested"]:
             status, reason, resume = "canceled", f"it was asked to cancel, and {why}", None
+        elif row["stopped_by_switch"]:
+            status, reason, resume = "canceled", f"the kill switch stopped it, and {why}", None
         elif row["recoveries"] >= MAX_RECOVERIES:
             status, resume = "failed", None
             reason = (

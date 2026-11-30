@@ -105,6 +105,8 @@ class Facts:
     # Whether no model could review the task's pull request: a task is ready then too, and nothing merges
     # unreviewed but by a person.
     unreviewed: bool = False
+    # Whether the kill switch stopped this coding task: only a person starts it again.
+    stopped_by_switch: bool = False
     # For a parked task with an open pull request: how the pull request stands for a merge.
     mergeable: str = "unknown"
     # Whether the supervisor may still send the task back by itself: it has not used up its tries.
@@ -213,6 +215,17 @@ def _decide(facts: Facts) -> Decision:
                 "planner",
                 "canceled",
                 "the task and its goal were canceled, and its pull request stays open on the code host",
+            )
+        if (
+            facts.stopped_by_switch
+            and facts.goal not in ("canceled", "met")
+            and facts.pull in ("none", "open", "unknown")
+        ):
+            return Decision(
+                "operator",
+                "stopped_by_switch",
+                "the kill switch stopped it",
+                ask="Retry it to continue",
             )
         if facts.pull == "open":
             return Decision(

@@ -112,6 +112,10 @@ class TaskClient:
     def cancel(self, task_id: str, reason: str = "canceled through the Task API", actor: str | None = None) -> dict:
         return self._call("POST", f"/v1/tasks/{task_id}/cancel", actor=actor, json={"reason": reason})
 
+    def stopped_by_switch(self, task_id: str, retries: int) -> dict:
+        """Record that the kill switch stopped this try of the task. The scheduler's."""
+        return self._call("POST", f"/v1/tasks/{task_id}/stopped-by-switch", json={"retries": retries})
+
     def recover(self, task_id: str, why: str, spent_usd: str = "0") -> dict:
         """End the wait of a running or admitted task with no workflow behind it: back to the queue, canceled
         when it was asked to cancel, or failed after too many recoveries. The supervisor's."""

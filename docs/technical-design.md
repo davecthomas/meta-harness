@@ -836,7 +836,15 @@ From admission to close:
    Each appends the audit meta-harness domain event with the operator as
    actor. On its next admission pass the scheduler cancels the RunTask
    workflow of each task with a cancel request. While the kill switch is on,
-   it cancels the workflow of every running task and admits none. The kill
+   it cancels the workflow of every running task and admits none. It first
+   records on each of those tasks that the kill switch stopped it
+   (`stopped_by_switch`), unless a person had already asked to cancel it. A
+   record that cannot be saved within 5 seconds does not hold up the stop: the
+   next pass saves it. A coding task with that record stays stopped after the
+   switch is lifted. Its goal's sweep does not retake it, and `recover` cancels
+   it. Needs you lists it, and its page and Get tasks moving offer Retry. A
+   retry, a start-over, or another goal taking its issue clears the record.
+   Planning stopped this way is started with Plan again. The kill
    switch is global today; per-run and per-caller scopes are planned. The
    RunTask workflow cancels the meta-harness run service run activity. The
    activity calls the harness server Run API `POST /cancel` on the per-run
@@ -1915,6 +1923,7 @@ sequenceDiagram
         S->>EV: append kill_switch_changed (actor)
     end
     Note over S: next admission pass: tasks with a cancel request, or every running task while the kill switch is on
+    S->>TS: for the kill switch, record that it stopped the task
     S->>W: cancel the RunTask workflow
     W->>A: cancel the run activity
     A->>SB: POST /cancel (direct, per-lease harness server bearer token)
@@ -2622,7 +2631,7 @@ the pass acts:
 
 | Situation | Action |
 |---|---|
-| A `running` or `taken_over` task, or a `queued` one the scheduler started, whose workflow ended or does not exist | `recover` (`POST /v1/tasks/{id}/recover`): back to `queued`, to resume at its pull request when it has one. The scheduler starts a new workflow. A task asked to cancel is `canceled` instead. After three recoveries it fails, for an operator: something ends its workflows |
+| A `running` or `taken_over` task, or a `queued` one the scheduler started, whose workflow ended or does not exist | `recover` (`POST /v1/tasks/{id}/recover`): back to `queued`, to resume at its pull request when it has one. The scheduler starts a new workflow. A task asked to cancel, or that the kill switch stopped, is `canceled` instead. After three recoveries it fails, for an operator: something ends its workflows |
 | A `ready` or `review_unresolved` task whose pull request merged or closed, of a goal no sweep covers, or of no goal | Ended as a sweep would: `closed` or `canceled`, with the pull request's end recorded |
 | A `queued` or `blocked` task of a goal that was canceled or completed | Canceled, with the reason |
 | A `ready` task of an active goal with `auto_merge` on, whose pull request the code host would merge, or that conflicts with its base | `merge` (`POST /v1/tasks/{id}/drive`): back to `queued` to resume at the merge. The merge step resolves a conflict in a fix run before any review. Reviewed first, a head that cannot merge meets new findings each round. It may then never reach a clean review, and with it the conflict fix |
@@ -4081,7 +4090,8 @@ as it is. The sweep does this for an open issue whose task was canceled
 (`_retake`). That task goes back to work from what the issue says today.
 A task canceled because a person closed its pull request without merging is
 not taken up again: that was a no to the work, and Retry on its page takes it
-up when it is meant. A part an issue was split into is its plan's own work:
+up when it is meant. Nor is a coding task the kill switch stopped
+(`stopped_by_switch`), which waits for a person's Retry. A part an issue was split into is its plan's own work:
 a planned goal does not hold it as having joined after the plan.
 An issue held by a goal that has ended (met or canceled) is
 released for a new goal with its label to take

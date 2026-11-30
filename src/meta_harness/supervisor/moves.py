@@ -55,6 +55,8 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("open_pull_request", "merge")
     if situation == "merge_tries_used":
         return ("resolve_and_merge", "start_over", "cancel") if conflict else ("merge", "retry", "cancel")
+    if situation == "stopped_by_switch":
+        return ("retry", "open_pull_request") if facts.pull == "open" else ("retry",)
     if situation == "canceled_with_pull_request":
         return ("open_pull_request",)
     if situation == "goal_not_active" or (situation == "failed" and facts.failure == "transient"):

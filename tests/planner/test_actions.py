@@ -199,3 +199,19 @@ def test_a_merge_no_model_reviewed_says_so_and_never_says_it_passed_review():
     assert actions.said(need, {"id": "g-1", "status": "active"}, None, passed, None).endswith(
         "passed checks and review."
     )
+
+
+def test_a_task_the_kill_switch_stopped_needs_the_operator_with_or_without_a_goal():
+    standing = {
+        "owner": "operator",
+        "situation": "stopped_by_switch",
+        "reason": "the kill switch stopped it",
+        "ask": "Retry it to continue",
+    }
+    task = {"id": "t-1", "title": "Add export", "status": "canceled", "stopped_by_switch": True, "standing": standing}
+
+    (need,) = actions.for_task(task)
+
+    assert need["action"] == "open_task" and need["task_id"] == "t-1"
+    assert need["what"] == "Add export: the kill switch stopped it. Retry it to continue."
+    assert actions.for_task({**task, "stopped_by_switch": False}) == []

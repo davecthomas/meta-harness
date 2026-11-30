@@ -704,6 +704,10 @@ async def _retake(task_id: str, goal: dict, issue: Issue, tasks: TaskClient, res
         task = await asyncio.to_thread(tasks.get, task_id)
         if task["status"] != "canceled":
             return
+        if task.get("stopped_by_switch"):
+            # The kill switch stopped it, and lifting the switch is not a request to run it again. It waits for
+            # a person's Retry, which Needs you and Get tasks moving offer.
+            return
         if task.get("status_reason") == PULL_REQUEST_CLOSED_REASON:
             # A person closed its pull request without merging: that is a no to this work, not a task to run
             # again with a fresh spend limit. Retry on its page takes it up when they mean it to.
