@@ -3,6 +3,7 @@
 """Each adapter assigns an issue to a person its tracker knows, refuses one it does not, and lists the people a
 goal's `assignee` setting is picked from, against a fake HTTP service or a fake database."""
 
+import asyncio
 import json
 from datetime import datetime, timezone
 
@@ -11,6 +12,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from meta_harness.trackers import jira as jira_module
 from meta_harness.github_app import AppConfig, GitHubApps
 from meta_harness.trackers import GitHubTracker, OwnTracker, Source, TrackerError, Trackers, registry
 from meta_harness.trackers.jira import JiraTracker, Site
@@ -203,17 +205,18 @@ async def test_jira_refuses_a_person_it_cannot_assign_and_writes_nothing(person)
     assert service.writes() == []
 
 
-async def test_jira_lists_the_projects_assignable_users_a_page_at_a_time():
+async def test_jira_lists_the_projects_assignable_users_a_few_pages_at_a_time():
     first = [{"accountId": f"acc-{n:03}", "displayName": f"User {n:03}", "active": True} for n in range(99)] + [GONE]
     pages = {"0": first, "100": [ALICE, BOB]}
     tracker, service = jira(
-        {("GET", "/rest/api/2/user/assignable/search"): lambda query, body: pages[query["startAt"]]}
+        {("GET", "/rest/api/2/user/assignable/search"): lambda query, body: pages.get(query["startAt"], [])}
     )
 
     found = await tracker.choices("assignee", {"project": "VL"})
 
     asked = [query for _, p, query, _ in service.asked if p == "/rest/api/2/user/assignable/search"]
-    assert [(q["project"], q["startAt"]) for q in asked] == [("VL", "0"), ("VL", "100")]
+    assert asked[0]["startAt"] == "0" and {q["project"] for q in asked} == {"VL"}
+    assert sorted(int(q["startAt"]) for q in asked) == [0, 100, 200, 300, 400], "the rest of a batch comes back empty"
     assert found[:2] == [
         {"value": "acc-alice", "label": "Alice Ng (alice@example.com)"},
         {"value": "acc-bob", "label": "Bob Ray"},
@@ -403,6 +406,40 @@ async def test_github_lists_the_people_of_one_repo(key_file):
     with pytest.raises(TrackerError, match="is not a repo's owner/name") as refused:
         await tracker.people("not a repo")
     assert not refused.value.retryable
+
+
+async def test_jiras_people_are_kept_ten_minutes_for_every_copy_of_the_adapter(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(jira_module.time, "monotonic", lambda: now[0])
+    tracker, service = jira({("GET", "/rest/api/2/user/assignable/search"): [ALICE]})
+    bound = tracker.bound(Source(repos=("o/r",), settings={"project": "VL"}))
+
+    first = await tracker.choices("assignee", {"project": "VL"})
+    first[0]["label"] = "changed by a caller"
+    assert (await bound.people("o/r"))[0]["label"] == "Alice Ng (alice@example.com)", "what is kept is not shared"
+    assert len(service.asked) == 1
+    await tracker.choices("assignee", {"project": "OPS"})
+    assert len(service.asked) == 2, "each project has its own"
+    now[0] += 601
+    await tracker.choices("assignee", {"project": "VL"})
+    assert len(service.asked) == 3
+
+
+async def test_requests_for_jiras_people_at_the_same_time_share_one_read():
+    tracker, service = jira({("GET", "/rest/api/2/user/assignable/search"): [ALICE, BOB]})
+
+    found = await asyncio.gather(*(tracker.choices("assignee", {"project": "VL"}) for _ in range(5)))
+
+    assert len(service.asked) == 1 and all(people == found[0] for people in found)
+
+
+async def test_a_failed_read_of_jiras_people_is_reported_and_not_kept():
+    answers = [httpx.Response(403, json={"errorMessages": ["No"]}), [ALICE]]
+    tracker, _ = jira({("GET", "/rest/api/2/user/assignable/search"): lambda query, body: answers.pop(0)})
+
+    with pytest.raises(TrackerError, match="Jira refused"):
+        await tracker.choices("assignee", {"project": "VL"})
+    assert [p["value"] for p in await tracker.choices("assignee", {"project": "VL"})] == ["acc-alice"]
 
 
 async def test_jira_lists_the_people_of_the_bound_goals_project_and_none_without_one():

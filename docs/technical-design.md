@@ -4028,8 +4028,11 @@ on the first issue, with the action that opens it.
   console users who may sign in, by email, for any repo.
 - Built: `choices("assignee", scope)` offers those people for the goal
   setting. GitHub takes the scope's `repos` (comma-separated) and lists the
-  logins every one of them can assign. Jira takes `project`. It serves the
-  console's pick.
+  logins every one of them can assign. Jira takes `project`. Its people are
+  kept for ten minutes for each project, requests at the same time share one
+  read, and after a full first page the rest are read a few at a time. A
+  failed read is not kept. `assign` asks Jira about the person each time. It
+  serves the console's pick.
 - Built: `assign(ref, person)` sets the issue's assignee. It returns whether
   it changed anything, and changes nothing on an issue that has an assignee.
   A person the tracker cannot assign is a `TrackerError` that is not

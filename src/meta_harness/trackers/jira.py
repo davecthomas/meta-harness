@@ -36,6 +36,7 @@ import asyncio
 import logging
 import os
 import re
+import time
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -74,6 +75,9 @@ REF = re.compile(r"^jira:(?P<key>[A-Z][A-Z0-9_]+-\d+)$")
 PROJECT = re.compile(r"^[A-Z][A-Z0-9_]+$")
 FIELDS = ["summary", "description", "labels", "status", "updated", "reporter", "issuelinks", "parent"]
 PAGE = 100
+# How long a project's people are kept before they are read again, and how many of their pages are read at once.
+PEOPLE_SECONDS = 600.0
+PAGES_AT_ONCE = 4
 # The goal setting that names the issue a plan's issues are created under: one of `choices("parent")`, by ref.
 PARENT = "parent"
 TIMEOUT_SECONDS = 30.0
@@ -139,6 +143,12 @@ class Connections:
     def __init__(self) -> None:
         # What was checked against the site's lists, by project, setting and name: once for every copy.
         self.checked: set[tuple[str, str, str]] = set()
+        # Each project's people with when they were read, by site, account and project, and the lock its read
+        # holds, so requests at the same time share one. A lock belongs to its event loop.
+        self.people: dict[tuple[str, str, str], tuple[float, list[dict[str, str]]]] = {}
+        self.reading: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str, str], asyncio.Lock]] = (
+            weakref.WeakKeyDictionary()
+        )
         self.clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
             weakref.WeakKeyDictionary()
         )
@@ -703,20 +713,45 @@ class JiraTracker:
         return await self._people(project) if PROJECT.match(project) else []
 
     async def _people(self, project: str) -> list[dict[str, str]]:
-        """Every active person the project's issues can be assigned to, by account id, named as Jira shows them."""
+        """Every active person the project's issues can be assigned to, by account id, named as Jira shows them.
+        A project can have hundreds, so they are kept for PEOPLE_SECONDS, for every copy of this adapter. A
+        failed read is not kept."""
+        shared, key = self.connections, (self._site().site, self.email, project)
+
+        def kept() -> list[dict[str, str]] | None:
+            at, people = shared.people.get(key, (0.0, None))
+            fresh = people is not None and time.monotonic() - at < PEOPLE_SECONDS
+            return [dict(person) for person in people] if people is not None and fresh else None
+
+        if (found := kept()) is not None:
+            return found
+        locks = shared.reading.setdefault(asyncio.get_running_loop(), {})
+        async with locks.setdefault(key, asyncio.Lock()):
+            # Another request may have read them while this one waited.
+            if (found := kept()) is not None:
+                return found
+            shared.people[key] = (time.monotonic(), await self._read_people(project))
+        return [dict(person) for person in shared.people[key][1]]
+
+    async def _read_people(self, project: str) -> list[dict[str, str]]:
+        """The project's people as Jira has them now: the first page, and then, when that is full, the next
+        ones a few at a time."""
+
+        async def page(number: int) -> list[dict[str, Any]]:
+            ask = {"project": project, "startAt": number * PAGE, "maxResults": PAGE}
+            return await self._call("GET", "/user/assignable/search", params=ask) or []
+
+        pages = [await page(0)]
+        while len(pages[-1]) == PAGE:
+            # Pages past the end come back empty, so the last of a batch is full only when there may be more.
+            pages += await asyncio.gather(*(page(len(pages) + n) for n in range(PAGES_AT_ONCE)))
         people: dict[str, str] = {}
-        start = 0
-        while True:
-            ask = {"project": project, "startAt": start, "maxResults": PAGE}
-            page = await self._call("GET", "/user/assignable/search", params=ask) or []
-            for p in page:
-                if p.get("accountId") and p.get("active", True):
-                    name = str(p.get("displayName") or p["accountId"])
-                    people[p["accountId"]] = f"{name} ({p['emailAddress']})" if p.get("emailAddress") else name
-            start += len(page)
-            if len(page) < PAGE:
-                ordered = sorted(people.items(), key=lambda item: item[1].lower())
-                return [{"value": account, "label": label} for account, label in ordered]
+        for p in (person for each in pages for person in each):
+            if p.get("accountId") and p.get("active", True):
+                name = str(p.get("displayName") or p["accountId"])
+                people[p["accountId"]] = f"{name} ({p['emailAddress']})" if p.get("emailAddress") else name
+        ordered = sorted(people.items(), key=lambda item: item[1].lower())
+        return [{"value": account, "label": label} for account, label in ordered]
 
     async def _parents(self, project: str) -> list[dict[str, str]]:
         """The project's open issues of a type that can hold others (an epic, or a type above it), by ref, newest
