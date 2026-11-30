@@ -8,6 +8,7 @@ import dataclasses
 
 import pytest
 
+from meta_harness.run_service.shared import NO_REVIEWER
 from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
 from meta_harness.run_service.code_host import CheckRun, PullRequest
@@ -377,6 +378,27 @@ async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit
     refused = _standing(task["id"])
     assert (refused["owner"], refused["situation"]) == ("operator", "merge_refused")
     assert "refused the merge when the Task Manager asked" in refused["reason"]
+
+
+async def test_a_mergeable_pull_request_no_model_reviewed_is_never_merged_by_the_task_manager(world):
+    supervisor, tasks, _, _, host = world
+    goal_id, url = _auto_merge_goal(), f"https://github.com/{REPO}/pull"
+    # As the review loop words it: the only reviewer is the model that wrote the change.
+    why = f"{NO_REVIEWER}: every reviewer pair is the model that wrote it"
+    unreviewed = tasks.add("ready", pr_url=f"{url}/51", goal_id=goal_id, status_reason=why)
+    reviewed = tasks.add("ready", pr_url=f"{url}/52", goal_id=goal_id, status_reason="review round 1 came back clean")
+    host.pulls = {51: "open", 52: "open"}
+    host.raw = {n: {"mergeable": True, "mergeable_state": "clean"} for n in (51, 52)}
+    host.checks = {n: [CheckRun("ci", "completed", "success", "")] for n in (51, 52)}
+
+    for hours in (0, 2, 30):
+        supervisor.forget_reads(unreviewed["id"])
+        await supervisor.pass_once(datetime.now(UTC) + timedelta(hours=hours))
+
+    assert {task_id for task_id, _, _, _ in tasks.driven} == {reviewed["id"]}, "the same one, reviewed, merges"
+    standing = _standing(unreviewed["id"])
+    assert (standing["owner"], standing["situation"]) == ("operator", "merge_unreviewed")
+    assert "no model could review" in standing["reason"] and "press Merge" in standing["ask"]
 
 
 async def test_an_unresolved_task_behind_a_conflict_is_started_over_once_then_is_an_operators(world):

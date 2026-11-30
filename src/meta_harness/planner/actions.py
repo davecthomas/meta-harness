@@ -10,6 +10,7 @@ This module reads only what it is given: it calls nothing outside it.
 """
 
 from meta_harness.planner import ready, splits, yolo
+from meta_harness.run_service.shared import NO_REVIEWER
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
@@ -537,6 +538,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             return f"The goal is past its budget of ${goal.get('max_usd')} and keeps running."
         return f"The goal has spent its budget of ${goal.get('max_usd')}, so its work has stopped."
     if action == "merge":
+        if str((task or {}).get("status_reason") or "").startswith(NO_REVIEWER):
+            return f"{name}: no model could review its pull request. Review the change, then merge it."
         return f"{name}: its pull request passed checks and review."
     if action == "settle_review":
         return f"{name}: the review found problems that the fixes did not resolve."

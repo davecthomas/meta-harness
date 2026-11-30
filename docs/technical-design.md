@@ -2649,7 +2649,10 @@ it. It is asked once per head commit, or again after a wait when the refusal
 was only a required check still running; refused at the same commit for
 anything else, the task is an operator's (`merge_refused`). So is one whose
 merge is held because its pull request changes `.github/` or `deploy/`
-(`merge_held`): the supervisor never asks for that merge. The supervisor sends
+(`merge_held`): the supervisor never asks for that merge. Nor does it for a
+pull request no model could review (`merge_unreviewed`), at any level: that
+task is ready too, its reason starts with `NO_REVIEWER`, and a person reviews
+and merges it. The supervisor sends
 one task back at most three times between an operator's retries (`drives`).
 
 A task held for budget is raised by the supervisor once when the raise is

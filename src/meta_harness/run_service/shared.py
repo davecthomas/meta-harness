@@ -14,6 +14,9 @@ TEMPORAL_NAMESPACE = os.environ.get("TEMPORAL_NAMESPACE", "default")
 DEFAULT_TEMPLATE = "hello-v1"
 # The template name a run reports when the caller gave the task text itself.
 INLINE_TEMPLATE = "inline"
+# How the reason of a task whose pull request no model could review starts. The supervisor and the planner know
+# such a task by it, so it must stay as it is: tasks are waiting with it.
+NO_REVIEWER = "the pull request has no reviewer"
 # Most a task may spend on model calls across all its runs, in USD, when the task names no max_usd.
 # Each run's grant gets what is left. A standard-tier run on these repos costs a few dollars.
 DEFAULT_SPEND_LIMIT_USD = "10.00"

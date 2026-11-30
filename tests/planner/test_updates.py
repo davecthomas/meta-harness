@@ -307,6 +307,11 @@ def test_the_facts_say_where_each_task_stands_and_whether_it_waits_on_the_operat
     assert updates.stage(link, {"status": "running"}, False).startswith("an agent is writing the change")
     assert updates.stage(link, {"status": "ready"}, False).endswith("It waits on the operator to merge it")
     assert updates.stage(link, {"status": "ready"}, True).endswith("Nothing is needed from the operator")
+    # One no model could review is a person's to merge, even in a goal that merges by itself.
+    unreviewed = {"status": "ready", "status_reason": "the pull request has no reviewer: none is set"}
+    for auto_merge in (False, True):
+        said = updates.stage(link, unreviewed, auto_merge)
+        assert said == "no model could review its pull request. It waits on the operator to review and merge it"
     assert (
         updates.stage(link, {"status": "running", "waiting_on": "an answer"}, False)
         == "waits on the operator: an answer"

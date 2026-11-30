@@ -188,3 +188,14 @@ def test_a_plan_reads_as_approved_only_when_it_was():
     assert actions.plan_decision({"status": "paused", "plan_approved_at": "x"}, plan)["says"].startswith(
         "This plan is approved."
     )
+
+
+def test_a_merge_no_model_reviewed_says_so_and_never_says_it_passed_review():
+    need = {"action": "merge"}
+    task = {"title": "Export", "status": "ready", "status_reason": "the pull request has no reviewer: none is set"}
+    said = actions.said(need, {"id": "g-1", "status": "active"}, None, task, None)
+    assert said == "Export: no model could review its pull request. Review the change, then merge it."
+    passed = {**task, "status_reason": "review round 1 came back clean"}
+    assert actions.said(need, {"id": "g-1", "status": "active"}, None, passed, None).endswith(
+        "passed checks and review."
+    )
