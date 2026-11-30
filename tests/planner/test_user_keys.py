@@ -40,13 +40,30 @@ class Gateway:
         return httpx.Response(200, json={"content_hash": "abc123"})
 
 
+class Providers:
+    """The model providers: each request each was sent, and what it answers (200 unless told otherwise)."""
+
+    def __init__(self) -> None:
+        self.asked: list[httpx.Request] = []
+        self.answer: int | Exception = 200
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.asked.append(request)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        # As a provider may, the answer repeats part of the key.
+        return httpx.Response(self.answer, json={"error": f"Incorrect API key provided: {KEY}"})
+
+
 @pytest.fixture
 def keys(tmp_path, monkeypatch):
-    """The planner with users' keys kept as files, and a gateway that records the profiles it is sent."""
+    """The planner with users' keys kept as files, a gateway that records the profiles it is sent, and stand-ins
+    for the model providers."""
     monkeypatch.setenv(user_keys.SETTING, f"file:{tmp_path}")
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gateway-key")
     gateway, events, tasks = Gateway(), Events(), FakeTasks()
+    providers = Providers()
     app = create_app(
         events,
         FakeTracker(),
@@ -56,9 +73,11 @@ def keys(tmp_path, monkeypatch):
         sweep_seconds=0,
         titler=_no_title,
         gateway_transport=httpx.MockTransport(gateway),
+        provider_transport=httpx.MockTransport(providers),
     )
     with TestClient(app) as client:
         client.fake_tasks = tasks
+        client.providers = providers
         yield client, gateway, events, tmp_path
     user_keys.install(None)
     user_keys_api._standing.clear()
@@ -92,6 +111,86 @@ def test_a_user_sets_a_key_and_reads_back_only_that_it_is_set(keys):
     assert gateway.profiles[user_keys.user_id(ana)] == {"providers": {"anthropic": {"credential_ref": ref}}}
     assert ("user_key_set", {"provider": "anthropic"}) in events.events
     assert KEY not in json.dumps(events.events), "nor is it in an event"
+
+
+@pytest.mark.parametrize(
+    ("provider", "host", "header"),
+    [
+        ("anthropic", "api.anthropic.com", "x-api-key"),
+        ("openai", "api.openai.com", "authorization"),
+        ("google", "generativelanguage.googleapis.com", "x-goog-api-key"),
+    ],
+)
+def test_a_key_is_checked_with_its_own_provider_in_a_header_and_never_in_the_address(keys, provider, host, header):
+    client = keys[0]
+    assert client.put(f"/v1/me/keys/{provider}", json={"key": KEY}, headers=_as(_user("ana"))).status_code == 200
+    [asked] = client.providers.asked
+    assert (asked.method, asked.url.host) == ("GET", host)
+    assert KEY in asked.headers[header] and KEY not in str(asked.url)
+
+
+@pytest.mark.parametrize(
+    ("provider", "answer", "status", "said"),
+    [
+        ("anthropic", 401, 422, "Anthropic refused this key"),
+        ("anthropic", 403, 422, "Anthropic refused this key"),
+        ("openai", 401, 422, "OpenAI refused this key"),
+        ("google", 400, 422, "Google refused this key"),
+        ("anthropic", 404, 502, "Anthropic could not check the key"),
+        ("openai", httpx.ConnectError("down"), 502, "OpenAI could not be reached"),
+    ],
+)
+def test_a_key_refused_or_not_checked_is_not_saved_and_the_one_before_stays(
+    keys, monkeypatch, caplog, provider, answer, status, said
+):
+    async def at_once(_seconds: float) -> None:
+        return None
+
+    client, gateway, events, store = keys
+    ana = _user("ana")
+    assert client.put(f"/v1/me/keys/{provider}", json={"key": KEY}, headers=_as(ana)).status_code == 200
+    kept = store / "meta-harness" / user_keys.credential_ref(ana, provider)
+    recorded = len(events.events)
+    monkeypatch.setattr("asyncio.sleep", at_once)
+    client.providers.answer = answer
+    other = KEY.replace("WXYZ", "9999")
+
+    refused = client.put(f"/v1/me/keys/{provider}", json={"key": other}, headers=_as(ana))
+
+    assert refused.status_code == status and said in refused.json()["detail"]
+    assert "was not saved" in refused.json()["detail"]
+    assert kept.read_text() == KEY and len(events.events) == recorded, "the key before it is still theirs"
+    for text in (refused.text, caplog.text):
+        assert KEY not in text and other not in text, "neither the key nor the provider's answer is repeated"
+
+
+def test_an_openai_key_limited_to_model_calls_is_saved(keys):
+    client = keys[0]
+    client.providers.answer = 403
+    assert client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(_user("ana"))).status_code == 200
+
+
+def test_the_keys_needed_are_for_the_providers_the_configured_models_use(keys, monkeypatch):
+    from meta_harness.config import store as config_store
+
+    current = config_store.current_document
+    models = {
+        "router": {
+            "classifier": {"engine": "google-gemini", "model": "g"},
+            "tiers": [{"name": "standard", "models": ["harness:pi-lean/claude:c"]}],
+        },
+        "jobs": {"similar_goals": {"models": ["google-gemini:e"]}, "pr_review": {"models": ["openai-responses:o"]}},
+    }
+    monkeypatch.setattr(config_store, "current_document", lambda kind: models if kind == "ai_models" else current(kind))
+
+    def asked_for() -> list[str]:
+        shown = keys[0].get("/v1/me/keys", headers=_as(_user("ana"))).json()["keys"]
+        return [k["provider"] for k in shown if k["needed"]]
+
+    # The classifier and similar goals are the deployment's to pay for, so Google's key is not asked for.
+    assert asked_for() == ["anthropic", "openai"]
+    models["jobs"]["write"] = {"models": ["google-gemini:w"]}
+    assert asked_for() == ["anthropic", "openai", "google"]
 
 
 def test_one_users_keys_are_not_anothers(keys):

@@ -1,7 +1,8 @@
 """A user's own model provider keys: see which are set, set one, and remove one.
 
-    GET    /v1/me/keys                 whether users' keys are on, and for each provider whether the caller's is set
-    PUT    /v1/me/keys/{provider}      set the caller's key for a provider: {key}
+    GET    /v1/me/keys                 whether users' keys are on, and for each provider whether the caller's is
+                                       set, and whether the models Muxxy uses need one
+    PUT    /v1/me/keys/{provider}      check the caller's key with the provider, then set it: {key}
     DELETE /v1/me/keys/{provider}      remove it
 
 A key goes straight to the secret store (meta_harness.user_keys) and is never returned, logged or put in an
@@ -23,6 +24,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from meta_harness import db, overrides, owners, retrying, user_keys
+from meta_harness.planner import key_check
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -118,6 +120,31 @@ def _forget(email: str, provider: str) -> bool:
         return gone.rowcount == 1
 
 
+# The jobs the deployment's keys pay for, whoever the work is for.
+DEPLOYMENT_PAYS = ("similar_goals",)
+
+
+def needed() -> list[str]:
+    """The providers of the models the configured jobs and coding tiers use, for which a user's own keys pay.
+    A user needs a key for each: a change is reviewed by another model than the one that wrote it, so with one
+    of two keys it can be left with no model to review it. Empty when the models cannot be read."""
+    from meta_harness.config import ai_models
+    from meta_harness.config import store as config_store
+    from meta_harness.run_service import routing
+
+    try:
+        document = config_store.current_document("ai_models")
+        tiers = (document.get("router") or {}).get("tiers") or []
+        jobs = {name: job for name, job in (document.get("jobs") or {}).items() if name not in DEPLOYMENT_PAYS}
+        # Not the router's classifier: the deployment pays for it too.
+        models = ai_models.named({"router": {"tiers": tiers}, "jobs": jobs})
+    except Exception as err:  # noqa: BLE001 - the page then asks for no key by name; a goal still needs one
+        log.error("planner: the models that need a user's key could not be read: %s: %s", type(err).__name__, err)
+        return []
+    found = {routing.provider_of(model.partition(":")[0]) for model in models}
+    return [provider for provider in user_keys.PROVIDERS if provider in found]
+
+
 def providers_of(email: str) -> list[str] | None:
     """The providers a payer has a key for, or None when the deployment's keys pay for their work."""
     return sorted(held(email)) if standing(email) == PROFILE else None
@@ -209,8 +236,10 @@ def register_routes(
     store_transport: httpx.BaseTransport | None = None,
     tasks: Any = None,
     load: Callable[[str], dict] | None = None,
+    provider_transport: httpx.AsyncBaseTransport | None = None,
 ) -> None:
     """Adds the routes. transport: the gateway's, for tests. store_transport: the secret store's, for tests.
+    provider_transport: the model providers', for tests.
     tasks and load: the task client and the goal reader, for the run service's question of who pays."""
 
     @app.get("/v1/payer")
@@ -263,6 +292,7 @@ def register_routes(
     def shown(email: str) -> dict:
         mine = held(email)
         _standing.pop(email.strip().lower(), None)
+        uses = needed()
         return {
             "enabled": user_keys.enabled(),
             # An admin with no key of their own: the deployment's keys pay for their work.
@@ -272,6 +302,8 @@ def register_routes(
                     "provider": provider,
                     "name": user_keys.NAMES[provider],
                     "set": provider in mine,
+                    # Whether a model Muxxy uses for this user's work needs a key from this provider.
+                    "needed": provider in uses,
                     "hint": mine.get(provider, {}).get("hint", ""),
                     "set_at": mine.get(provider, {}).get("set_at"),
                 }
@@ -303,11 +335,18 @@ def register_routes(
 
     @app.put("/v1/me/keys/{provider}")
     async def set_key(provider: str, body: KeyIn, who: str = Depends(operator)) -> dict:
-        """Store the caller's key for a provider, replacing any they had."""
+        """Check the caller's key with its provider, then store it, replacing any they had. 422 when the provider
+        refuses it, and 502 when it cannot be checked: either way nothing is stored, and the key they had stays."""
         known(provider)
         on()
         try:
             key = user_keys.check(body.key)
+            await key_check.check(provider, key, provider_transport)
+        except (user_keys.KeyError_, key_check.Refused) as err:
+            raise HTTPException(status_code=422, detail=str(err)) from err
+        except key_check.Unchecked as err:
+            raise HTTPException(status_code=502, detail=str(err)) from err
+        try:
             ref = user_keys.store(who, provider, key, store_transport)
         except user_keys.KeyError_ as err:
             raise HTTPException(status_code=422, detail=str(err)) from err

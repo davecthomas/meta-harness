@@ -349,6 +349,7 @@ def create_app(
     # A test's stand-in for GitHub, for an operator's own connection (github_api.py).
     github_transport: Any = None,
     gateway_transport: Any = None,
+    provider_transport: Any = None,
     # What writes a narrative from its prompt: a test's stand-in for the model call.
     narrative_writer: Any = None,
     # What writes a goal's next steps from its prompt: a test's stand-in for the model call.
@@ -2317,7 +2318,9 @@ def create_app(
     # Where the image builder writes each image's programs: a bad value falls back, recorded, at startup.
     config_programs.directory()
     user_keys.install(user_keys_api.resolve, user_keys_api.job_profile, user_keys_api.providers_of)
-    user_keys_api.register_routes(app, operator, events, gateway_transport, tasks=tasks, load=load)
+    user_keys_api.register_routes(
+        app, operator, events, gateway_transport, tasks=tasks, load=load, provider_transport=provider_transport
+    )
     app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)
     overview.register(app, operator, app.state.overview)
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))
