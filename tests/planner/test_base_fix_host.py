@@ -119,7 +119,7 @@ def test_a_goal_that_asks_is_asked_once_with_both_actions(world, monkeypatch):  
 @pytest.mark.parametrize("sha", ["c1", "c2"])
 def test_a_fix_that_did_not_work_is_asked_about_and_never_started_again_unasked(world, sha):  # noqa: F811
     client, events, tracker, tasks = world
-    goal = _goal(client)
+    goal = _goal(client, "standard")
     _base("c1", goal_id=goal["id"])
     [ref] = _look(goal, tracker, events, tasks)[0]
     _close(ref)
@@ -135,6 +135,45 @@ def test_a_fix_that_did_not_work_is_asked_about_and_never_started_again_unasked(
     # Only the operator starts another.
     assert client.post(f"/v1/goals/{goal['id']}/base-fix", headers=OPERATOR).status_code == 200
     assert len(tracker.created) == 2 and _needs(tasks, goal) == []
+
+
+@pytest.mark.parametrize("ends", ["closed", "set aside"])
+@pytest.mark.parametrize("sha", ["c1", "c2"])
+def test_where_nobody_is_asked_one_stronger_fix_is_made_and_then_it_is_reported(world, sha, ends):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+
+    def over(ref: str) -> None:
+        with db.connect(autocommit=True) as conn:
+            change = "state = 'closed'" if ends == "closed" else "set_aside = 'every try failed'"
+            conn.execute(f"UPDATE planner.issue_link SET {change} WHERE ref = %s", (ref,))
+
+    def strongest(ref: str) -> bool:
+        with db.connect(autocommit=True) as conn:
+            return goal_store.second_base_fix(conn, ref)
+
+    _base("c1", goal_id=goal["id"])
+    [first] = _look(goal, tracker, events, tasks)[0]
+    assert not strongest(first)
+    over(first)
+    _base(sha)
+
+    [second] = _look(goal, tracker, events, tasks)[0]
+    assert second != first and strongest(second) and not strongest(first)
+    assert _look(goal, tracker, events, tasks) == ([], []), "one at a time"
+
+    over(second)
+    for _ in range(3):
+        assert _look(goal, tracker, events, tasks) == ([], []), "never a third"
+    assert len(tracker.created) == 2 and _needs(tasks, goal) == [], "nobody is asked"
+    reported = client.get(f"/v1/goals/{goal['id']}/left-out", headers=OPERATOR).json()["bases"]
+    assert [b["action"] for b in reported] == ["fix_base"]
+    assert f"its fix task ({second}) ended and the same checks still fail" in reported[0]["what"]
+    # Its button still works from there, once the goal has ended too: it reopens the goal, which has the fix.
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET status = 'met' WHERE id = %s", (goal["id"],))
+    assert client.post(f"/v1/goals/{goal['id']}/base-fix", headers=OPERATOR).status_code == 200
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
 
 
 def test_a_fix_that_worked_is_forgotten_so_a_later_failure_is_fixed_too(world):  # noqa: F811

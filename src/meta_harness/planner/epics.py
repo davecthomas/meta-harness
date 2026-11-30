@@ -42,7 +42,8 @@ async def without(issues: list[Issue]) -> list[Issue]:
 
 
 async def close(goal: dict[str, Any], tracker: Any, errors: list[str]) -> bool:
-    """Move a met goal's epic to done in its tracker, once. Returns whether that is settled now. A move that
+    """Move a met goal's epic to done in its tracker, once. An epic with an open issue the goal set aside is not
+    done, and stays open until that issue closes. Returns whether that is settled now. A move that
     fails is added to errors, and the goal's next follow-up tries again."""
     if goal.get("status") != "met":
         return False
@@ -50,7 +51,10 @@ async def close(goal: dict[str, Any], tracker: Any, errors: list[str]) -> bool:
     def open_epic() -> str:
         with db.connect(autocommit=True) as conn:
             row = conn.execute(
-                "SELECT epic_ref FROM planner.goal WHERE id = %s AND epic_closed_at IS NULL", (goal["id"],)
+                "SELECT epic_ref FROM planner.goal g WHERE id = %s AND epic_closed_at IS NULL AND NOT EXISTS ("
+                "SELECT 1 FROM planner.issue_link l WHERE l.goal_id = g.id AND l.set_aside IS NOT NULL "
+                "AND l.state = 'open' AND NOT l.dropped)",
+                (goal["id"],),
             ).fetchone()
         return str(row[0] or "") if row else ""
 

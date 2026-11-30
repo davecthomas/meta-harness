@@ -29,6 +29,7 @@ from meta_harness.planner import (
     planning,
     plans,
     ready,
+    sound,
     yolo,
     specs,
     store,
@@ -560,6 +561,25 @@ def register(
         await asyncio.to_thread(end)
         return await asyncio.to_thread(shown, load(goal_id))
 
+    def sound_part(goal_id: str, plan: dict) -> sound.Sound | None:
+        problems = [(f["tasks"], f["says"]) for f in plan_review.open_blocking(goal_id)]
+        return sound.part(plan, load(goal_id)["repos"], problems)
+
+    def keep_sound(goal_id: str, who: str) -> dict:
+        """Make the plan's sound part its next version. It is approved, or stopped by the budget, as any other."""
+        goal = planning_goal(goal_id)
+        with db.connect(autocommit=True) as conn:
+            plan = plans.latest(conn, goal_id)
+        found = sound_part(goal_id, plan) if plan else None
+        if found is None:
+            raise HTTPException(
+                status_code=409, detail="no part of the plan is free of its open problems. Fix them, or plan again"
+            )
+        with db.connect(autocommit=True) as conn:
+            sound.keep(conn, goal_id, found.left_out)
+        planning.edit(goal, found.drafts, who, events, found.items)
+        return shown(goal)
+
     async def press(goal_id: str, action: str, who: str) -> Any:
         """Does what a button of the plan's decision does, as `who`: the planner's own way to take a step for a
         yolo goal (planner/yolo.py). The same functions the routes run, so every check a press meets applies."""
@@ -573,7 +593,21 @@ def register(
             return await replan(goal_id, None, who)
         if action == "review_plan":
             return await review_again(goal_id, who)
+        if action == yolo.KEEP_SOUND:
+            return await asyncio.to_thread(keep_sound, goal_id, who)
         raise ValueError(f"{action} is not a step the planner takes for a goal")
 
+    @app.get("/v1/goals/{goal_id}/left-out")
+    def left_out(goal_id: str, who: str = Depends(operator)) -> dict:
+        """What the goal goes on without beside its issues: what YOLO left out of its plan, each with why
+        (sound.py), and each default branch whose repair did not work, as the action that repairs it."""
+        from meta_harness.planner import base_fix
+
+        goal = load(goal_id)
+        with db.connect(autocommit=True) as conn:
+            plan = sound.left_out(conn, goal_id)
+        return {"goal_id": goal_id, "plan": plan, "bases": actions.for_bases(base_fix.not_repaired(goal))}
+
     app.state.press_plan = press
+    app.state.plan_has_sound = lambda goal_id, plan: sound_part(goal_id, plan) is not None
     app.state.plan_shown = shown

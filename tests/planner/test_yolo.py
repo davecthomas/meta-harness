@@ -99,7 +99,28 @@ async def test_serious_problems_are_sent_back_twice_and_then_the_plan_waits_neve
     assert await yolo.step(goal, {"version": 2}, decision, press, events) == "fix_findings"
     assert await yolo.step(goal, {"version": 3}, decision, press, events) == ""
     assert [action for _, action, _ in press.calls] == ["fix_findings", "fix_findings"]
-    assert "serious problems are still open" in yolo.stopped(goal, decision)
+    assert "serious problems still open leave no part of it to go on with" in yolo.stopped(goal, decision)
+
+
+@db_test
+async def test_once_its_fixes_are_used_it_goes_on_with_the_sound_part_and_the_budget_still_stops_it():
+    goal, press, events = _goal(), Pressed(), Events()
+    fix = _decision("fix_findings", "approve_plan")
+    seen: list[int] = []
+
+    def has_sound(plan: dict) -> bool:
+        seen.append(plan["version"])
+        return True
+
+    async def step(version: int, decision: dict) -> str:
+        return await yolo.step(goal, {"version": version}, decision, press, events, has_sound)
+
+    assert [await step(1, fix), await step(2, fix)] == ["fix_findings", "fix_findings"] and seen == []
+    assert await step(3, fix) == yolo.KEEP_SOUND and seen == [3]
+    assert await step(3, fix) == "", "once for a version"
+    assert await step(4, _decision("raise_budget", "replan")) == "", "it saves the part, and approves nothing"
+    assert await step(5, _decision("approve_plan")) == "approve_plan"
+    assert "approve_plan" not in [action for _, action, _ in press.calls[:-1]]
 
 
 @db_test

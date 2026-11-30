@@ -120,6 +120,8 @@ class Script:
     merge_wait_minutes: int = 0
     # How long a review that asks for changes waits for an operator before its fix run; 0: no wait.
     hold_minutes: int = 0
+    # Whether the goal's level asks no person.
+    nobody: bool = False
     comments: list = field(default_factory=list)
     # How many times the worker stops under the first run before it is left to finish.
     worker_restarts: int = 0
@@ -314,6 +316,10 @@ class Script:
                 same_diff=bool(same),
             )
 
+        @activity.defn(name="asks_nobody")
+        async def asks_nobody(goal_id: str) -> bool:
+            return self.nobody
+
         @activity.defn(name="security_prompt")
         async def security_prompt(request: SecurityRequest) -> SecurityResult:
             self.security_asked.append(request)
@@ -365,6 +371,7 @@ class Script:
             wait_merge_checks,
             base_health,
             repair_base,
+            asks_nobody,
             security_prompt,
             keep_security_review,
             post_comment,

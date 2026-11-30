@@ -1,3 +1,4 @@
+import type { Need } from "./needActions";
 import { call, query } from "../../client";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Goal, IssueLink, Page } from "../../api";
@@ -219,8 +220,15 @@ export interface IssueProgress {
   awaits_status?: string | null;
   status_choice?: "include" | "leave_out" | null;
   waits_for_status?: boolean;
+  // Why the goal goes on without it, or ended without it (planner/aside.py).
+  set_aside?: string | null;
   // The issues an operator split it into: a split issue is not split again.
   split_into?: string[];
+}
+
+export interface LeftOut {
+  plan: { name: string; title: string; why: string }[];
+  bases: Need[];
 }
 
 export type IssueSize = "small" | "medium" | "large";
@@ -419,6 +427,11 @@ export const goalsApi = {
   // planned: false when the goal has no issue left to plan over, so it went back to not started.
   chooseStatuses: (id: string, include: string[], leave_out: string[]) =>
     call<{ planned: boolean }>(`/v1/goals/${id}/issues/statuses`, { method: "POST", body: JSON.stringify({ include, leave_out }) }),
+  // What the goal goes on without beside its issues: parts of its plan, and default branches not repaired.
+  leftOut: (id: string) => call<LeftOut>(`/v1/goals/${id}/left-out`),
+  // Work again on an issue the goal set aside. A met goal is reopened.
+  retrySetAside: (id: string, ref: string) =>
+    call<{ did: string; reopened: boolean }>(`/v1/goals/${id}/set-aside/retry`, { method: "POST", body: JSON.stringify({ ref }) }),
   runAnyway: (id: string, ref: string) =>
     call<{ goal_id: string; ref: string; run_anyway: boolean }>(`/v1/goals/${id}/issues/run-anyway`, {
       method: "POST",

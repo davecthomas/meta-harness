@@ -28,6 +28,8 @@ const OPENING: Record<TaskStanding["owner"], string> = {
 // A task nobody has: it was canceled, or its goal was. Its record names the planner, whose sweep closes what
 // is left of a goal, and saying the Goal Planner "has it" would read as work still going on.
 const OVER = "Nothing for you to do: this task is over.";
+// A task its goal goes on without (the supervisor's rules.SET_ASIDE). It keeps its moves.
+const SET_ASIDE = "I set this one aside. The goal goes on without it.";
 
 interface Move {
   label: string;
@@ -173,10 +175,11 @@ export function ShepherdPanel({ task, status, children, onChanged }: {
   if (!standing || status === "closed") return children ? <>{children}</> : null;
   const mine = standing.owner === "supervisor";
   const yours = standing.owner === "operator";
-  const moves = yours ? standing.moves ?? [] : [];
+  const aside = standing.situation === "set_aside";
+  const moves = yours || aside ? standing.moves ?? [] : [];
   return (
     <VoicePanel who="shepherd" note={`last checked ${when(standing.checked_at)}`} testId="shepherd-panel">
-      <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3}>{standing.over ? OVER : OPENING[standing.owner] ?? ""}</Text>
+      <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3}>{standing.over ? OVER : aside ? SET_ASIDE : OPENING[standing.owner] ?? ""}</Text>
       <Text size="sm" mt={2}>
         {sentence(standing.owner === "workflow" && task.status_reason ? task.status_reason : standing.reason)}
         {standing.saw ? ` ${sentence(standing.saw)}` : ""}
@@ -185,7 +188,7 @@ export function ShepherdPanel({ task, status, children, onChanged }: {
         {mine && standing.last_error && ` My last try failed: ${standing.last_error}`}
       </Text>
       {yours && !moves.length && standing.ask && <Text size="sm" mt={2}><Text span fw={600}>What to do:</Text> {standing.ask}</Text>}
-      {yours && <Moves task={task} moves={moves} onChanged={onChanged} />}
+      {(yours || aside) && <Moves task={task} moves={moves} onChanged={onChanged} />}
       {(yours || mine) && <Text size="xs" c="dimmed" mt={6}>It has been this way since {when(standing.since)}. <Anchor component={Link} to="/help#stuck-tasks" size="xs">How I decide</Anchor></Text>}
       {children && <div style={{ marginTop: 12 }}>{children}</div>}
     </VoicePanel>

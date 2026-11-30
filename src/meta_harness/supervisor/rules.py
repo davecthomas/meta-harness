@@ -29,6 +29,30 @@ OWNERS = ("workflow", "scheduler", "planner", "supervisor", "operator")
 OVER = ("canceled", "failed_goal_ended", "goal_ended")
 
 
+# A task of a goal that asks nobody, which a person would otherwise be asked about: every step Muxxy takes by
+# itself has been tried. The goal goes on without it, and lists it when it ends. It keeps its moves, so its
+# owner can act on it at any time.
+SET_ASIDE = "set_aside"
+# What is set aside. Anything else that ends at a person still does, at every level: a budget, the kill
+# switch, a goal that is not running, a review a person took, and what only a person can give, such as an
+# approval the code host wants or a key for a reviewing model.
+SETS_ASIDE = (
+    "failed",
+    "failed_long_ago",
+    "failed_retries_used",
+    "review_unresolved",
+    "review_unresolved_conflict",
+    "review_clean_conflict",
+    "merge_held",
+    "merge_refused",
+    "merge_wait_stale",
+    "merge_tries_used",
+    "blocked_on_stuck",
+    "blocked_on_unheld",
+)
+ASKS_NOBODY = ("full", "yolo")
+
+
 def over(owner: str, situation: str) -> bool:
     """Whether a task's standing says it is over: nobody has it, and nothing more is done for it."""
     return owner == "planner" and situation in OVER
@@ -145,6 +169,8 @@ class Facts:
     # For a task held at its own spend limit: its next run needs more than one task may spend, so no raise
     # can lift the hold.
     over_ceiling: bool = False
+    # Whether a task held for budget is held for its own spend limit, not its goal's budget.
+    own_limit: bool = False
     # For a task parked at its pull request: how many reviews it has had, how many of them passed, and how
     # many findings the last one left open (its pull_request_reviewed events).
     reviews: int = 0
@@ -197,6 +223,13 @@ def decide(facts: Facts) -> Decision:
             saw=moves.account(facts),
         )
     offered = moves.ranked(decision.situation, facts) if decision.owner == "operator" else ()
+    if (
+        decision.owner == "operator"
+        and decision.situation in SETS_ASIDE
+        and facts.autonomy in ASKS_NOBODY
+        and facts.goal == "active"
+    ):
+        decision = replace(decision, owner="planner", situation=SET_ASIDE, ask="")
     return replace(decision, moves=offered, saw=moves.account(facts))
 
 
@@ -332,6 +365,15 @@ def _running(facts: Facts) -> Decision:
             "its next run needs more than any one task may spend, so raising its limit cannot help",
             action="end_hold",
         )
+    if facts.waiting_on == "budget" and facts.own_limit and facts.goal in SWEPT and facts.autonomy in ASKS_NOBODY:
+        # Its own limit, which the Task Manager may not raise further. Waiting a day for a person only holds
+        # a running place: it ends where it stands, and its next step is taken from there.
+        return Decision(
+            "supervisor",
+            "budget_hold_ended",
+            "it reached its spend limit, and the Task Manager may not raise it further",
+            action="end_hold",
+        )
     if facts.waiting_on == "budget" and facts.over_ceiling:
         return Decision(
             "operator",
@@ -410,7 +452,7 @@ def _blocked(facts: Facts) -> Decision:
         return Decision(
             "operator",
             "blocked_on_stuck",
-            f"it waits on {facts.blocker or 'an issue'}, whose task has stopped and needs a person",
+            f"it waits on {facts.blocker or 'an issue'}, whose task has stopped",
             ask="Open that issue's task and retry or fix it: this one is queued once that issue closes.",
         )
     if facts.goal in SWEPT and facts.dependency == "unheld":

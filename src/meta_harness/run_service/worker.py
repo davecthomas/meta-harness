@@ -29,6 +29,7 @@ from meta_harness.logs import JournalFormatter
 from meta_harness.run_service.activities import (
     base_health,
     repair_base,
+    asks_nobody,
     security_prompt,
     keep_security_review,
     post_comment,
@@ -153,6 +154,7 @@ async def main() -> None:
             budget_hold,
             base_health,
             repair_base,
+            asks_nobody,
             security_prompt,
             keep_security_review,
             bring_base,

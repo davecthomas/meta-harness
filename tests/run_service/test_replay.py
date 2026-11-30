@@ -95,6 +95,22 @@ SCENARIOS = {
         "approvals": ["d1"],
         "approve": True,
     },
+    # After the no-review-hold patch: the policy's review wait is skipped where nobody is asked, and not where
+    # a person is.
+    "patched-no-review-hold": {
+        "verdicts": [CHANGES, CLEAN],
+        "fix_commits": ["c1"],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "hold_minutes": 30,
+        "nobody": True,
+    },
+    "patched-review-hold-asks": {
+        "verdicts": [CHANGES, CLEAN],
+        "fix_commits": ["c1"],
+        "goal_id": "g-1",
+        "hold_minutes": 30,
+    },
     # After the security-review patch: another model fails a workflow change, a fix run goes on from it, the
     # review passes the new one, and it is pushed and merged.
     "patched-security-review": {

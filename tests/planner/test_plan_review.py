@@ -205,6 +205,34 @@ def test_what_the_review_leaves_open_is_the_operators_to_fix_approve_or_dismiss(
     assert client.post(f"/v1/goals/{goal['id']}/plan/review/fix", headers=OPERATOR).status_code == 409
 
 
+def test_the_sound_part_becomes_the_next_version_with_no_problem_open_and_no_new_review(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _feature(client, autonomy="ask")
+    _planned(client, events, tasks, goal, [draft("store"), draft("api", ("store",)), draft("docs")])
+    first = _review(client, tasks, events, goal)
+    risk = {"path": "store", "blocking": True, "body": "[risk] It drops a column. Change: Keep it."}
+    _ends(client, tasks, events, goal, first, {"verdict": "changes", "summary": "", "findings": [risk]})
+    _planned(client, events, tasks, goal, [draft("store"), draft("api", ("store",)), draft("docs")])
+    second = _review(client, tasks, events, goal)
+    still = {"verdict": "changes", "summary": "", "findings": [], "previous": [{"id": "r1-1", "fixed": False}]}
+    _ends(client, tasks, events, goal, second, still)
+    before = _plan(client, goal)
+    assert before["decision"]["buttons"][0]["action"] == "fix_findings"
+    assert client.app.state.plan_has_sound(goal["id"], before["plan"]) is True
+
+    client.portal.call(client.app.state.press_plan, goal["id"], "keep_sound", "dave")
+
+    after = _plan(client, goal)
+    assert [d["draft_id"] for d in after["plan"]["drafts"]] == ["docs"]
+    assert after["plan"]["version"] == before["plan"]["version"] + 1 and not after["plan"]["invalid"]
+    assert after["status"] == "planning", "approving it is the next step's, after its budget is looked at"
+    assert after["decision"]["buttons"][0]["action"] == "approve_plan"
+    assert _review(client, tasks, events, goal) is None, "its review was paid for"
+    left = client.get(f"/v1/goals/{goal['id']}/left-out", headers=OPERATOR).json()["plan"]
+    assert sorted(each["name"] for each in left) == ["api", "store"]
+    assert next(each["why"] for each in left if each["name"] == "store") == "It drops a column."
+
+
 def test_a_review_that_ends_with_nothing_recorded_is_never_a_clean_one(world):  # noqa: F811
     client, events, _, tasks = world
     goal = _feature(client, autonomy="ask")

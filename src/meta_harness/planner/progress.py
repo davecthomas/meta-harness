@@ -148,6 +148,8 @@ def _sizing_view(link: dict) -> dict[str, Any]:
         "tracker_status": link.get("tracker_status"),
         "awaits_status": link.get("awaits_status"),
         "status_choice": link.get("status_choice"),
+        # Why the goal goes on without it (aside.py), while it is still open.
+        "set_aside": link.get("set_aside") if link.get("state") == "open" else None,
         # Whether it stays where it is for its status, as the last look at it found.
         "waits_for_status": ready.waiting(link),
         # The issues an operator split it into; empty until it is split, and a split issue is not split again.

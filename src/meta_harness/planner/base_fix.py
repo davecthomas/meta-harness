@@ -9,10 +9,11 @@ the repo (docs/specs/base-checks.md):
     POST /v1/goals/{id}/base-rerun  run the code host's failed checks on the base again
 
 The code host's own checks on the base are repaired the same way, once rerunning them did not help
-(run_service/base_repair.py). Nothing merges onto a base that fails those, so a repair that does not work is
+(run_service/base_repair.py). Merges go on meanwhile. A repair that does not work is
 said: when the fix task cannot be started, or ended with the same checks still failing, the goal's operator is
-asked, with both actions. A fix that did not work is never started again unasked. A commit that a task merged
-is that task's to fix, until the task ends.
+asked, with both actions. A goal that asks nobody (aside.py) first starts one more fix task, on the strongest
+tier. When that fails too it is reported, with the same actions. A commit that a task merged is that task's to
+fix, until the task ends.
 
 Who starts it follows the goal's autonomy. A goal that asks before it acts lists the failing base in what
 needs its operator, with a button that starts the task. Any other goal starts it at its next sweep. One fix
@@ -28,7 +29,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import acting, db, outbound
-from meta_harness.planner import store
+from meta_harness.planner import aside, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
 from meta_harness.run_service.code_host import CodeHostError
@@ -74,7 +75,7 @@ SWEPT = ("active", "budget_exhausted")
 
 
 def on_host(row: dict) -> bool:
-    """Whether what fails there includes the code host's own checks, which hold every merge."""
+    """Whether what fails there includes the code host's own checks."""
     return any(check.get("host") for check in row.get("checks") or [])
 
 
@@ -146,9 +147,12 @@ def _active(goal_id: str) -> bool:
 
 
 def _open(ref: str) -> bool:
-    """Whether the fix task's issue is still open: its work is not done."""
+    """Whether the fix task's issue is still worked on. One its goal set aside is not (aside.py): it would
+    otherwise keep every later fix for the repo from starting."""
     with db.connect(autocommit=True) as conn:
-        row = conn.execute("SELECT state FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()
+        row = conn.execute(
+            "SELECT state FROM planner.issue_link WHERE ref = %s AND set_aside IS NULL", (ref,)
+        ).fetchone()
     return bool(row) and row[0] == "open"
 
 
@@ -158,7 +162,7 @@ def _note(found: dict) -> None:
         conn.execute(
             "INSERT INTO planner.base_fix (repo, commit_sha, goal_id, checks) VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (repo) DO UPDATE SET commit_sha = EXCLUDED.commit_sha, goal_id = EXCLUDED.goal_id, "
-            "checks = EXCLUDED.checks, ref = NULL, found_at = now(), started_at = NULL, why = '' "
+            "checks = EXCLUDED.checks, ref = NULL, found_at = now(), started_at = NULL, why = '', strong = false "
             "WHERE base_fix.commit_sha <> EXCLUDED.commit_sha OR base_fix.checks <> EXCLUDED.checks",
             (found["repo"].lower(), found["commit"], found["goal_id"], Jsonb(found["checks"])),
         )
@@ -184,6 +188,33 @@ def _say_why(repo: str, why: str, found: dict | None = None) -> None:
                 "UPDATE planner.base_fix SET commit_sha = %s, checks = %s WHERE repo = %s",
                 (found["commit"], Jsonb(found["checks"]), repo.lower()),
             )
+
+
+def _claim_strong(repo: str, goal_id: str) -> bool:
+    """Takes the one second try at this failure, for the goal that has it. False when it was taken."""
+    with db.connect(autocommit=True) as conn:
+        taken = conn.execute(
+            "UPDATE planner.base_fix SET strong = true WHERE repo = %s AND goal_id = %s AND NOT strong",
+            (repo.lower(), goal_id),
+        )
+    return taken.rowcount == 1
+
+
+def _give_back_strong(repo: str) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.base_fix SET strong = false WHERE repo = %s", (repo.lower(),))
+
+
+def needs_asking(goal: dict) -> list[dict]:
+    """The failing bases the goal's operator is asked about now. A goal that asks nobody reports a repair that
+    did not work (not_repaired). One whose fix task cannot be started is asked about at every level."""
+    rows = asked(goal["id"])
+    return [row for row in rows if not row["ref"]] if aside.asks_nobody(goal) else rows
+
+
+def not_repaired(goal: dict) -> list[dict]:
+    """The failing bases a goal that asks nobody goes on with: both its fix tasks ended, and they still fail."""
+    return [row for row in asked(goal["id"]) if row["ref"]] if aside.asks_nobody(goal) else []
 
 
 def _take_over(repo: str, held_by: str, goal_id: str) -> None:
@@ -305,6 +336,13 @@ async def look(goal: dict, tracker: Any, events: Any, errors: list[str], tasks: 
                 await asyncio.to_thread(_say_why, repo, why, still[repo])
                 if row["goal_id"] != goal["id"] and not await asyncio.to_thread(_active, row["goal_id"]):
                     await asyncio.to_thread(_take_over, repo, row["goal_id"], goal["id"])
+                if aside.asks_nobody(goal) and await asyncio.to_thread(_claim_strong, repo, goal["id"]):
+                    again = await asyncio.to_thread(row_of, repo)
+                    try:
+                        started.append(await start(goal, again or row, tracker, events, "planner"))
+                    except (TrackerError, ValueError) as err:
+                        errors.append(f"{repo}: its second fix task could not be started: {err}")
+                        await asyncio.to_thread(_give_back_strong, repo)
             continue
         # What the code host says fails there was not what the row was kept for, even on the same commit.
         new_on_host = bool(row) and on_host(base) and not _same_checks(row, base)
@@ -315,7 +353,7 @@ async def look(goal: dict, tracker: Any, events: Any, errors: list[str], tasks: 
                 await asyncio.to_thread(_take_over, repo, row["goal_id"], goal["id"])
                 row = await asyncio.to_thread(row_of, repo)
         if row is None or row["commit_sha"] != base["commit"] or new_on_host:
-            # The goal whose task found it takes it. The code host's checks hold every goal's merges, so one
+            # The goal whose task found it takes it. The code host's checks are every goal's concern, so one
             # found by no goal, or by one that has ended, is taken by the first that sweeps.
             theirs = base["goal_id"] != goal["id"]
             if theirs and (not on_host(base) or await asyncio.to_thread(_active, base["goal_id"])):
@@ -376,6 +414,20 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
                 status_code=502,
                 detail=f"the task to fix the default branch could not be started: {err}. Press Fix it again",
             ) from err
+        if goal["status"] == "met":
+            # Its report offers this. Reopened only now that it has the open issue, so no sweep meets it again
+            # before the work starts.
+            def reopen() -> dict:
+                with db.connect(autocommit=True) as conn:
+                    return store.update(conn, goal_id, only_if="met", status="active")[1]
+
+            if await asyncio.to_thread(reopen):
+                events.emit(
+                    "goal_changed",
+                    {"goal_id": goal_id, "changes": {"status": {"from": "met", "to": "active"}}},
+                    actor=who,
+                    tags={"goal_id": goal_id},
+                )
         return {"goal_id": goal_id, "started": refs}
 
     @app.post("/v1/goals/{goal_id}/base-rerun")

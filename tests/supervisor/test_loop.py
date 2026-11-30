@@ -376,7 +376,7 @@ async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit
     await supervisor.pass_once(datetime.now(UTC) + timedelta(hours=8))
     assert len(tasks.driven) == 2
     refused = _standing(task["id"])
-    assert (refused["owner"], refused["situation"]) == ("operator", "merge_refused")
+    assert (refused["owner"], refused["situation"]) == ("planner", "set_aside")
     assert "refused the merge when the Task Manager asked" in refused["reason"]
 
 
@@ -424,7 +424,7 @@ async def test_a_mergeable_pull_request_no_model_reviewed_is_never_merged_by_the
     assert "no model could review" in standing["reason"] and "press Merge" in standing["ask"]
 
 
-async def test_an_unresolved_task_behind_a_conflict_is_started_over_once_then_is_an_operators(world):
+async def test_an_unresolved_task_behind_a_conflict_is_started_over_once_then_set_aside(world):
     supervisor, tasks, _, _, host = world
     task = tasks.add(
         "review_unresolved",
@@ -455,10 +455,10 @@ async def test_an_unresolved_task_behind_a_conflict_is_started_over_once_then_is
     await supervisor.pass_once(datetime.now(UTC) + timedelta(hours=8))
     assert len(tasks.driven) == 1
     stuck = _standing(task["id"])
-    assert (stuck["owner"], stuck["situation"]) == ("operator", "review_unresolved_conflict")
+    assert (stuck["owner"], stuck["situation"]) == ("planner", "set_aside")
 
 
-async def test_checks_that_never_report_are_an_operators_after_a_day(world):
+async def test_checks_that_never_report_are_set_aside_after_a_day(world):
     supervisor, tasks, _, _, host = world
     task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/31", goal_id=_auto_merge_goal())
     host.pulls, host.raw = {31: "open"}, {31: {"mergeable": True, "mergeable_state": "blocked"}}
@@ -469,9 +469,9 @@ async def test_checks_that_never_report_are_an_operators_after_a_day(world):
     await supervisor.pass_once(start + timedelta(hours=25))
 
     found = _standing(task["id"])
-    assert (found["owner"], found["situation"]) == ("operator", "merge_wait_stale")
+    assert (found["owner"], found["situation"]) == ("planner", "set_aside")
     await supervisor.pass_once(start + timedelta(hours=26))
-    assert _standing(task["id"])["situation"] == "merge_wait_stale", "it stays an operator's while it still waits"
+    assert _standing(task["id"])["situation"] == "set_aside", "it stays set aside while it still waits"
 
 
 async def test_a_task_that_failed_in_an_outage_is_retried_after_a_wait_and_one_that_failed_itself_is_not(world):
@@ -533,6 +533,23 @@ async def test_a_blocked_task_says_which_issue_is_in_its_way(world):
     unheld = _standing(lone["id"])
     assert unheld["situation"] == "blocked_on_unheld" and str(n + 99) in unheld["reason"]
     assert _standing(behind_moving["id"])["owner"] == "planner", "the issue it waits on is being worked"
+
+
+async def test_tasks_behind_one_that_is_set_aside_are_set_aside_too_however_long_the_chain(world):
+    """Nobody has a set-aside task, so what waits on it would otherwise wait for good, and its goal with it."""
+    supervisor, tasks, _, _, _ = world
+    goal_id = _auto_merge_goal()
+    n = uuid.uuid4().int % 10**12
+    refs = [f"github:{REPO}#{n + i}" for i in range(3)]
+    made = [tasks.add("failed", goal_id=goal_id, external_ref=refs[0], status_reason="pi changed nothing")]
+    made += [tasks.add("blocked", goal_id=goal_id, external_ref=ref) for ref in refs[1:]]
+    with db.connect(autocommit=True) as conn:
+        for i, (ref, task) in enumerate(zip(refs, made)):
+            goal_store.save_link(conn, ref, goal_id, REPO, "open", refs[max(i - 1, 0) : i], task["id"])
+    for _ in range(3):
+        await supervisor.pass_once()
+    for task in made:
+        assert _standing(task["id"])["situation"] == "set_aside", task["external_ref"]
 
 
 async def test_a_retry_after_the_workers_own_restart_is_not_one_of_the_tasks_tries(world):

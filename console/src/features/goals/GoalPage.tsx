@@ -32,6 +32,7 @@ import { AUTONOMY } from "./autonomy";
 import { ActsAs } from "./ActsAs";
 import { AssigneeField, AutonomyEdit, DescriptionField, LabelEdit, ParallelEdit, ParentField, PriorityEdit, ReposEdit, TitleField } from "./GoalFields";
 import { NotReadyIssues } from "./NotReady";
+import { SetAsideIssues } from "./SetAside";
 import { HeldActions, StrictIssuesEdit } from "./sizing";
 import { ProvenanceEdit, provenanceSummary, type ProvenanceGoal } from "./provenanceHeaders";
 import { useEventStream, useInfinite } from "../../hooks";
@@ -227,7 +228,7 @@ export function GoalPage() {
   // Cards move as the goal's tasks record events: one reload of the progress per burst of events.
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // The issues the goal works on: one that is not ready is listed apart, and is not counted as left to do.
-  const working = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status), [progress]);
+  const working = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status && !i.set_aside), [progress]);
   const taskIds = useMemo(() => (progress ?? []).flatMap((i) => (i.task_id ? [i.task_id] : [])), [progress]);
   useEventStream(taskIds, from, (e) => {
     if (e.event_type === "turn_started" || e.event_type === "tool_call" || e.event_type === "tool_result") return;
@@ -528,6 +529,7 @@ export function GoalPage() {
       {open && <UnstickGoal goalId={goal.id} watch={Object.values(tasks).map((t) => `${t.id}:${t.status}:${t.waiting_on ?? ""}`).join(",")} onChanged={() => void Promise.all([load(), loadProgress()])} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} ended={!open} onChanged={() => void Promise.all([load(), loadProgress()])} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => void Promise.all([load(), loadProgress()])} />}
+      {progress && <SetAsideIssues goalId={goal.id} issues={progress} status={goal.status} onChanged={() => void Promise.all([load(), loadProgress()])} />}
       {working.length > 0 && <GoalProgress issues={working} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => setSpending(true)} />}
       <GoalSpend goalId={goal.id} goalName={goalTitle(goal)} opened={spending} onClose={() => setSpending(false)} />
       <ListBox count={issues.length}>

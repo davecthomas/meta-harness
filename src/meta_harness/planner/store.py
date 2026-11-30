@@ -62,7 +62,9 @@ LINK_COLUMNS = (
     "planned_at, plan_depends_on, "
     # The status the issue is in and the one it needs first, while it waits for one, and what the goal's owner
     # chose for it (ready.py).
-    "tracker_status, awaits_status, status_choice"
+    "tracker_status, awaits_status, status_choice, "
+    # Why the goal goes on without it (aside.py).
+    "set_aside"
 )
 
 
@@ -723,6 +725,12 @@ def record_split(conn: psycopg.Connection, ref: str, created: list[str], reason:
             )
         else:
             conn.execute("UPDATE planner.issue_link SET split_into = NULL WHERE ref = %s", (ref,))
+
+
+def second_base_fix(conn: psycopg.Connection, ref: str) -> bool:
+    """Whether the issue is the second fix for a failing base."""
+    found = conn.execute("SELECT 1 FROM planner.base_fix WHERE ref = %s AND strong", (ref,)).fetchone()
+    return found is not None
 
 
 def split_part(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:

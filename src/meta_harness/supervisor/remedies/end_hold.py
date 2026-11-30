@@ -2,7 +2,8 @@
 
 A task held for its own spend limit, whose next run needs more than the task policy lets one task spend, has
 no raise coming: the ceiling is a hard cap. Left alone it waits a day, holding a place among the running tasks
-and every task that depends on it. So the supervisor answers the hold with "end", as an operator's End the
+and every task that depends on it. Where its goal asks nobody, so does a hold for its own limit that raise_limit
+may not lift. So the supervisor answers the hold with "end", as an operator's End the
 task does. The task ends where it stood, usually with its pull request open, and from there the rules for a
 parked task apply: a stronger model's fix rounds, or a start-over on the current base.
 """
@@ -19,6 +20,6 @@ class EndHold(Remedy):
         await asyncio.to_thread(ctx.supervisor.tasks.budget, ctx.task["id"], "end", None, "supervisor")
         return Outcome(
             "started",
-            "ended its wait for budget: its next run needs more than one task may spend",
+            "ended its wait for budget: its spend limit cannot be raised enough for its next run",
             "it ends where it stands, and I take its next step from there",
         )
