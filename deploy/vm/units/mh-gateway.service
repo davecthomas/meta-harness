@@ -7,6 +7,10 @@ Wants=redis-server.service
 User=mh-svc
 WorkingDirectory=/opt/ai-api-unified-http
 EnvironmentFile=/etc/meta-harness/env
+# Where the gateway writes: its cost log, and the artifacts it keeps. Both default to its checkout, which
+# mh-svc may not write.
+Environment=HTTP_COST_LOG_PATH=/var/lib/meta-harness/gateway/cost-events.jsonl
+Environment=HTTP_ARTIFACT_DIR=/var/lib/meta-harness/gateway/artifacts
 # The gateway reads its own config/models.json (relative to WorkingDirectory). It must never get the
 # worker's AI_MODELS_CONFIG: that file's router names `harness` candidates, and the gateway's completions
 # factory refuses them ("Unsupported COMPLETIONS engine: 'harness'") on the first model call.

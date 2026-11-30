@@ -711,3 +711,15 @@ def test_the_planner_reads_an_images_programs_from_the_file_the_image_builder_wr
     assert "ExecStartPost=/opt/meta-harness/.venv/bin/python -m meta_harness.config.programs" in images
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
     assert 'echo "MH_IMAGE_PROGRAMS_DIR=$STATE/programs"' in boot and '"$STATE/programs"' in boot
+
+
+def test_the_gateway_writes_its_cost_log_and_artifacts_where_its_user_may_write():
+    """Both default to the gateway's checkout, which mh-svc may not write: each call's cost then failed to write.
+    The paths are in the unit, since an update restarts the gateway only when its unit or its code changed."""
+    unit = (UNITS / "mh-gateway.service").read_text().splitlines()
+    assert "Environment=HTTP_COST_LOG_PATH=/var/lib/meta-harness/gateway/cost-events.jsonl" in unit
+    assert "Environment=HTTP_ARTIFACT_DIR=/var/lib/meta-harness/gateway/artifacts" in unit
+    boot = (ROOT / "deploy/vm/boot.sh").read_text()
+    made = boot.index('install -d -o mh-svc -g mh -m 750 "$STATE/gateway"')
+    assert boot.index("useradd --system --create-home --shell /usr/sbin/nologin mh-svc") < made, "its owner exists"
+    assert made < boot.index('log "systemd units"'), "the directory is there before the gateway restarts"
