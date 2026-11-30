@@ -44,6 +44,9 @@ class Tasks:
     def get(self, task_id):
         return self.tasks[task_id]
 
+    def stopped_by_switch(self, task_id, retries):
+        self.tasks[task_id]["stopped_by_switch"] = True
+
 
 class Goals:
     def __init__(self):
@@ -321,6 +324,42 @@ async def test_the_kill_switch_admits_nothing_and_stops_running_tasks(repo):
     assert started == []
     assert canceled == [running]
     assert queued not in result.started
+
+
+async def test_the_kill_switch_records_the_tasks_it_stops_and_a_failed_record_does_not_hold_up_the_stop(repo):
+    from meta_harness.scheduler.admission import set_kill_switch
+
+    tasks = Tasks()
+    running, asked = tasks.add(repo, status="running"), tasks.add(f"{repo}-2", status="running")
+    tasks.tasks[running]["retries"] = 2
+    tasks.tasks[asked]["cancel_requested"] = True
+    happened, down = [], True
+
+    def stopped_by_switch(task_id, retries):
+        if down:
+            raise RuntimeError("the task service is down")
+        happened.append(("marked", task_id, retries))
+
+    async def cancel(task_id):
+        happened.append(("canceled", task_id))
+
+    tasks.stopped_by_switch = stopped_by_switch
+    admission, _ = _admission(tasks)
+    admission.cancel = cancel
+    set_kill_switch(True, "test", "stop everything")
+    try:
+        await admission.pass_once()
+    finally:
+        set_kill_switch(False, "test", "lifted")
+    assert sorted(happened) == sorted([("canceled", running), ("canceled", asked)])
+
+    # The switch is lifted and the task has ended: what stopped it is still recorded, once, for the try it stopped.
+    down = False
+    tasks.tasks[running]["status"] = tasks.tasks[asked]["status"] = "canceled"
+    tasks.tasks[asked]["cancel_requested"] = False
+    await admission.pass_once()
+    await admission.pass_once()
+    assert happened[2:] == [("marked", running, 2)]
 
 
 async def test_a_cancel_request_stops_that_running_task(repo):

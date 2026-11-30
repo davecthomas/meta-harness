@@ -131,6 +131,11 @@ class RecoverIn(BaseModel):
     spent_usd: Decimal = Field(default=Decimal(0), ge=0)
 
 
+class StoppedIn(BaseModel):
+    # The try of the task the kill switch stopped: a later one is not marked.
+    retries: int = Field(ge=0)
+
+
 class DriveIn(BaseModel):
     # merge: ask for the pull request's merge. review: send it back through checks, review and fixes.
     # restart: close the pull request and run the task fresh from the current base.
@@ -798,6 +803,13 @@ def create_app(
             actor=who.actor,
         )
         return task
+
+    @app.post("/v1/tasks/{task_id}/stopped-by-switch")
+    def stopped_by_switch(task_id: str, body: StoppedIn, who: Caller = Depends(service_only)) -> dict:
+        """The scheduler's record that the kill switch stopped this try of the task. Answers whether the task
+        is marked: one that has moved on, or that someone had asked to cancel, is not."""
+        with app.state.pool.connection() as conn:
+            return {"marked": store.mark_stopped_by_switch(conn, task_id, body.retries)}
 
     @app.post("/v1/tasks/{task_id}/drive", status_code=202)
     def drive(task_id: str, body: DriveIn, who: Caller = Depends(service_only)) -> dict:

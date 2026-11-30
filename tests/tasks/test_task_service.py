@@ -1141,3 +1141,50 @@ def test_the_performance_numbers_are_read_from_the_run_events_of_the_days_asked(
     assert found["tasks"] >= 1 and found["merged"] >= 1
     assert found["cost_per_task"]["count"] >= 1 and found["dollar_hours_per_completed_task"]["median"] is not None
     assert api.get("/v1/performance", params={"days": 0}, headers=_as(CALLER_KEY)).status_code == 422
+
+
+def test_a_task_the_kill_switch_stopped_stays_stopped_until_a_person_retries_it(api):
+    made = {**_task(), "goal_id": "g-switch"}
+    task = api.post("/v1/tasks", json=made, headers=_as(SERVICE_KEY)).json()
+
+    def to(status: str) -> dict:
+        return api.post(f"/v1/tasks/{task['id']}/status", json={"status": status}, headers=_as(SERVICE_KEY)).json()
+
+    def mark(retries: int, key: str = SERVICE_KEY):
+        return api.post(f"/v1/tasks/{task['id']}/stopped-by-switch", json={"retries": retries}, headers=_as(key))
+
+    to("running")
+    assert mark(0, CALLER_KEY).status_code == 403
+    assert mark(1).json() == {"marked": False}, "another try is not the one the switch stopped"
+    assert mark(0).json() == {"marked": True}
+    # Its workflow ended without saying so: the Task Manager ends the task, and does not start it again.
+    ended = api.post(f"/v1/tasks/{task['id']}/recover", json={"why": "its workflow ended"}, headers=_as(SERVICE_KEY))
+    assert ended.json()["status"] == "canceled" and ended.json()["stopped_by_switch"]
+
+    again = api.post("/v1/tasks", json=made, headers=_as(SERVICE_KEY)).json()
+    assert again["id"] == task["id"] and again["status"] == "canceled", "its goal cannot take it up again"
+
+    retried = api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(SERVICE_KEY)).json()
+    assert retried["status"] == "queued" and not retried["stopped_by_switch"]
+    assert mark(0).json() == {"marked": False}, "a record that comes late does not stop the retry"
+
+    # A task that ended another way before the stop reached it is not one the switch stopped.
+    to("running")
+    assert mark(1).json() == {"marked": True}
+    assert not to("failed")["stopped_by_switch"]
+
+
+def test_a_task_someone_canceled_is_not_recorded_as_the_kill_switchs_and_a_stopped_plan_can_run_again(api):
+    for task_type, asked in (("bug", True), ("plan", False)):
+        made = {**_task(), "task_type": task_type, "goal_id": "g-switch"}
+        task = api.post("/v1/tasks", json=made, headers=_as(SERVICE_KEY)).json()
+        status = f"/v1/tasks/{task['id']}/status"
+        api.post(status, json={"status": "running"}, headers=_as(SERVICE_KEY))
+        if asked:
+            api.post(f"/v1/tasks/{task['id']}/cancel", json={"reason": "not needed"}, headers=_as(SERVICE_KEY))
+        marked = api.post(
+            f"/v1/tasks/{task['id']}/stopped-by-switch", json={"retries": 0}, headers=_as(SERVICE_KEY)
+        ).json()
+        assert marked == {"marked": not asked}
+        api.post(status, json={"status": "canceled"}, headers=_as(SERVICE_KEY))
+        assert api.post("/v1/tasks", json=made, headers=_as(SERVICE_KEY)).json()["status"] == "queued"

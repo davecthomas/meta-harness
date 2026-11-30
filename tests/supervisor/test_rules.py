@@ -417,3 +417,12 @@ def test_a_task_held_at_its_own_spend_limit_is_raised_once_within_bounds_then_it
     held = Facts("running", workflow="running", goal="active", waiting_on="budget")
     assert decide(dataclasses.replace(held, raise_left=True)).action == "raise_limit"
     assert decide(held).owner == "operator", "past the bounds, or once raised, an operator decides"
+
+
+def test_a_task_the_kill_switch_stopped_is_the_operators_to_retry():
+    for pull in ("none", "open", "unknown"):
+        stopped = decide(Facts("canceled", pull=pull, goal="active", stopped_by_switch=True))
+        assert (stopped.owner, stopped.situation, stopped.action) == ("operator", "stopped_by_switch", "")
+        assert stopped.moves[0] == "retry"
+    for pull, goal in (("merged", "active"), ("closed", "active"), ("none", "canceled"), ("none", "met")):
+        assert decide(Facts("canceled", pull=pull, goal=goal, stopped_by_switch=True)).owner == "planner"

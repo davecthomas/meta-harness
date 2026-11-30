@@ -391,7 +391,8 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
 def for_task(task: dict) -> list[dict]:
     """What a task of no goal needs from the operator now: one action, or none. A goal's tasks are in
     `for_goal`, which this follows."""
-    if task.get("status") in ("closed", "canceled") or not waits_on_operator(task):
+    ended = task.get("status") == "closed" or (task.get("status") == "canceled" and not task.get("stopped_by_switch"))
+    if ended or not waits_on_operator(task):
         return []
     ref = task.get("external_ref") or f"task:{task['id']}"
     alone = {"id": "", "status": "active", "label": ""}

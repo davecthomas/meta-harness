@@ -49,6 +49,8 @@ log = logging.getLogger("meta_harness.scheduler")
 # An area no current task takes: a lock from before tasks with no paths took no area, which excludes every
 # other task on its repo until it is released.
 WHOLE_REPO = "*"
+# The longest a stop waits for the record that the kill switch made it.
+MARK_SECONDS = 5.0
 # The lock row of a task that takes no area: it only counts the task as running.
 NO_AREA = ""
 LOCK_TTL = timedelta(hours=6)
@@ -137,6 +139,8 @@ class Admission:
         self._published: set[str] = set()
         # Tasks whose workflow was sent a cancel that has not taken effect yet (see _stop_running).
         self._canceling: set[str] = set()
+        # Tasks the kill switch is stopping whose record of it is not saved yet, each with the try it stopped.
+        self._unmarked: dict[str, int] = {}
 
     async def pass_once(self) -> AdmissionResult:
         result = AdmissionResult()
@@ -236,7 +240,10 @@ class Admission:
 
     async def _stop_running(self, engaged: bool, result: AdmissionResult) -> None:
         """Cancels the RunTask workflow of each running task that has a cancel request, or of every
-        running task while the kill switch is on. The workflow stops pi and marks the task canceled."""
+        running task while the kill switch is on. The workflow stops pi and marks the task canceled.
+
+        A task the kill switch stops is recorded as such first, so nothing but a person starts it again. A
+        record that cannot be saved does not hold up the stop: it is saved at a later pass."""
         if self.cancel is None:
             return
         running = await asyncio.to_thread(self.tasks.list, ["running", "queued"], None, 1000)
@@ -244,6 +251,11 @@ class Admission:
         # A cancel is sent once per stop, not once per task: a task that was stopped, then retried under the
         # same id, is stopped again when asked. It leaves this set once it no longer needs stopping.
         self._canceling &= {t["id"] for t in to_stop}
+        if engaged:
+            for task in to_stop:
+                if task["id"] not in self._canceling and not task.get("cancel_requested"):
+                    self._unmarked[task["id"]] = int(task.get("retries") or 0)
+        await self._mark_stopped()
         for task in to_stop:
             if task["id"] in self._canceling:
                 continue
@@ -254,6 +266,22 @@ class Admission:
                 continue
             self._canceling.add(task["id"])
             result.canceled.append(task["id"])
+
+    async def _mark_stopped(self) -> None:
+        """Saves which tasks the kill switch stopped, all at once and for MARK_SECONDS at most, so a task
+        service that is slow to answer does not delay the stop."""
+
+        async def mark(task_id: str, retries: int) -> None:
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(self.tasks.stopped_by_switch, task_id, retries), timeout=MARK_SECONDS
+                )
+            except Exception as err:  # noqa: BLE001 - try again next pass
+                log.warning("could not record that the kill switch stopped %s: %s", task_id, err or type(err).__name__)
+                return
+            self._unmarked.pop(task_id, None)
+
+        await asyncio.gather(*(mark(task_id, retries) for task_id, retries in list(self._unmarked.items())))
 
     async def _release_and_renew(self, result: AdmissionResult) -> None:
         running: dict[str, str | None] = {}

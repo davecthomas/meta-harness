@@ -885,6 +885,19 @@ def test_an_open_issue_whose_task_was_canceled_goes_back_to_work(world):
     assert _sweep(client, goal)["retaken"] == [], "a task back at work is left alone"
 
 
+def test_a_task_the_kill_switch_stopped_is_not_sent_back_to_work(world):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body=f"Fix it.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
+    _sweep(client, goal)
+    task = _task(tasks, ref)
+    task.update(status="canceled", stopped_by_switch=True)
+
+    swept = _sweep(client, goal)
+
+    assert swept["retaken"] == [] and _task(tasks, ref)["status"] == "canceled"
+
+
 def test_a_failed_task_and_an_issue_removed_from_the_goal_are_not_retaken(world):
     from meta_harness import db
     from meta_harness.planner import store
