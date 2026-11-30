@@ -343,10 +343,7 @@ def for_goal(
         choose = {"what": statuses_said(undecided, goal, plan), "ref": "", "action": "choose_issues"}
         found.insert(0, {**choose, "task_id": "", "pr_url": ""})
     # A base branch that fails its checks, which this goal's operator is asked to have fixed (base_fix.py).
-    found += [
-        {"what": base_said(base), "ref": "", "action": "fix_base", "task_id": "", "pr_url": "", **_host_facts(base)}
-        for base in bases or []
-    ]
+    found += for_bases(bases or [])
     by_ref = {link["ref"]: link for link in links}
     return [
         {
@@ -396,6 +393,14 @@ def base_said(base: dict) -> str:
         f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "
         "task changes it. Muxxy tells each task which checks fail, and you can start one task to fix them."
     )
+
+
+def for_bases(bases: list[dict]) -> list[dict]:
+    """Each failing base as the action that repairs it."""
+    return [
+        {"what": base_said(base), "ref": "", "action": "fix_base", "task_id": "", "pr_url": "", **_host_facts(base)}
+        for base in bases
+    ]
 
 
 def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:

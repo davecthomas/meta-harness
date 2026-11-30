@@ -48,7 +48,7 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
         goal = budget.view(dict(goal), goal.get("budget_policy") or "block")
     from meta_harness.planner import base_fix
 
-    return actions.for_goal(goal, links, tasks, plan, suggestion, most, base_fix.asked(goal["id"]))
+    return actions.for_goal(goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal))
 
 
 def by_id(goal_id: str, tasks: Any, most: int = ALL) -> tuple[dict, list[dict]]:

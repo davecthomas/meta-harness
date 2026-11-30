@@ -14,12 +14,12 @@ const issue = (ref: string, fields: Partial<IssueProgress>): IssueProgress =>
 const STUCK = issue("github:o/r#1", { title: "Stuck one", task_id: "t-1", task_status: "failed", set_aside: "every try failed" });
 const COPY = issue("github:o/r#2", { title: "Copied one", held_reason: "a copy", set_aside: "it is the same work as #1" });
 
-function serve(status = 200, body: unknown = { did: "retried it" }) {
+function serve(status = 200, body: unknown = { did: "retried it" }, left: unknown = { plan: [], bases: [] }) {
   const sent: { url: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (init?.method === "POST") sent.push({ url, body: JSON.parse(String(init.body)) });
     const post = init?.method === "POST";
-    return Promise.resolve(new Response(JSON.stringify(post ? body : { needs: [], goals: [], tasks: [], items: [] }), { status: post ? status : 200, headers: { "Content-Type": "application/json" } }));
+    return Promise.resolve(new Response(JSON.stringify(post ? body : url.endsWith("/left-out") ? left : { needs: [], goals: [], tasks: [], items: [] }), { status: post ? status : 200, headers: { "Content-Type": "application/json" } }));
   });
   return sent;
 }
@@ -60,6 +60,18 @@ test("a refusal is shown, a paused goal offers no button, and a goal with nothin
   paused.unmount();
   show("active", [issue("github:o/r#3", {})]);
   expect(screen.queryByTestId("set-aside")).toBeNull();
+});
+
+test("parts left out of the plan and a default branch that was not repaired are listed too", async () => {
+  serve(200, {}, {
+    plan: [{ name: "store", title: "Add the store", why: "it drops a column" }],
+    bases: [{ what: "o/r's default branch still fails.", ref: "", action: "fix_base", rerun: true, link: "" }],
+  });
+  show("met", []);
+  expect(await screen.findByText("Set aside (2)")).toBeTruthy();
+  expect(screen.getByText("Left out of the plan. It drops a column.")).toBeTruthy();
+  expect(screen.getByText("o/r's default branch still fails.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Rerun checks" })).toBeTruthy();
 });
 
 test("an issue set aside is not among the ones that need someone", () => {

@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Anchor, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, issueUrl, refLabel, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { errorText } from "../../components/ReadFailed";
+import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
+import type { LeftOut } from "./api";
 import { goalChanged } from "./goalSync";
+import { NeedButton } from "./needActions";
 
 // A planner's reason as a sentence of its own.
 const sentence = (text: string): string => {
@@ -69,11 +71,38 @@ function Item({ goalId, issue, met, canRetry, onChanged }: { goalId: string; iss
 // to decide (planner/aside.py).
 export function SetAsideIssues({ goalId, issues, status, onChanged }: { goalId: string; issues: IssueProgress[]; status: string; onChanged: () => void }) {
   const aside = issues.filter((i) => i.set_aside);
-  if (!aside.length) return null;
+  const [left, setLeft] = useState<LeftOut | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  // Read again when the goal's issues or status change: its page reads those on every change to the goal.
+  useEffect(() => {
+    let current = true;
+    api.leftOut(goalId).then(
+      (found) => { if (current) { setLeft(found); setFailed(null); } },
+      (err) => { if (current) setFailed(errorText(err)); },
+    );
+    return () => { current = false; };
+  }, [goalId, issues, status]);
+  const plan = left?.plan ?? [];
+  const bases = left?.bases ?? [];
+  const count = aside.length + plan.length + bases.length;
+  if (!count) return failed ? <ReadFailed what="what this goal set aside" error={failed} /> : null;
   return (
     <Paper withBorder p="md" radius="md" mb="md" data-testid="set-aside">
-      <Text fw={600} mb="xs">Set aside ({aside.length})</Text>
+      <Text fw={600} mb="xs">Set aside ({count})</Text>
       <Stack gap="sm">
+        {failed && <ReadFailed what="the rest of what this goal set aside" error={failed} />}
+        {bases.map((base) => (
+          <Group key={base.what} justify="space-between" wrap="nowrap" align="flex-start">
+            <Text size="sm">{base.what}</Text>
+            <NeedButton need={base} planning={false} goalId={goalId} label={null} onDone={onChanged} />
+          </Group>
+        ))}
+        {plan.map((part) => (
+          <div key={part.name}>
+            <Text size="sm" fw={500}>{part.title}</Text>
+            <Text size="sm">Left out of the plan. {sentence(part.why)}</Text>
+          </div>
+        ))}
         {aside.map((issue) => (
           <Item key={issue.ref} goalId={goalId} issue={issue} met={status === "met"} canRetry={status === "active" || status === "met"} onChanged={onChanged} />
         ))}

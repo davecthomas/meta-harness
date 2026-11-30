@@ -9,14 +9,16 @@ nobody asked.
 It stops for what it must not decide or cannot settle:
 
 - A budget. A spend limit is a hard cap, so raising one is the owner's.
-- Serious problems a review found that the planner could not fix: after MAX_TRIES fix runs the plan waits,
-  with the problems still shown. It is never approved with a serious problem open.
+- Serious problems a review found that the planner could not fix. After MAX_TRIES fix runs, the tasks they are
+  about are left out and the rest goes on (sound.py). A problem about the whole plan leaves no sound part, so
+  the plan waits with it shown. A plan is never approved with a serious problem open.
 - A plan that still cannot be approved after MAX_TRIES planning runs.
 
 A step is taken once for a version of the plan (planner.yolo_step), and each is on the record as a
 `plan_step_taken` event, so the goal's history says what was done without asking.
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -33,9 +35,14 @@ TAKEN = ("approve_plan", "accept_fix", "fix_findings", "replan", "review_plan")
 # How many times a step that spends a planning run is taken for one goal before the plan waits for its owner.
 MAX_TRIES = 2
 BOUNDED = ("fix_findings", "replan", "review_plan")
+# Once fix_findings has had its tries: go on with the plan's sound part, as its next version (sound.py).
+KEEP_SOUND = "keep_sound"
 STOPS = {
     "raise_budget": "YOLO stopped at the budget: only you can raise it.",
-    "fix_findings": f"YOLO stopped: the planner tried {MAX_TRIES} times to fix the plan, and serious problems are still open.",
+    "fix_findings": (
+        f"YOLO stopped: the planner tried {MAX_TRIES} times to fix the plan. The serious problems still open "
+        "leave no part of it to go on with."
+    ),
     "replan": f"YOLO stopped: after {MAX_TRIES} planning runs this plan still cannot be approved.",
     "review_plan": "YOLO stopped: the plan's review did not finish.",
 }
@@ -87,11 +94,12 @@ async def step(
     decision: dict,
     press: Callable[[str, str, str], Awaitable[Any]],
     events: Any,
+    has_sound: Callable[[dict], bool] = lambda plan: False,
 ) -> str:
     """Takes the plan's recommended step for a yolo goal, as its owner. Returns the action taken, or "".
 
     decision: what the Plan page shows (actions.plan_decision). press(goal_id, action, who) does what the
-    button does. Nothing is taken while the plan is being written or reviewed (no buttons), for a step this
+    button does. has_sound(plan): whether the plan has a sound part to go on with (sound.py). Nothing is taken while the plan is being written or reviewed (no buttons), for a step this
     version already had, or where `stopped` says why not.
     """
     if goal.get("autonomy") != YOLO or goal.get("status") != "planning" or plan is None:
@@ -100,9 +108,13 @@ async def step(
     if YOLO not in kinds.autonomy_modes(config_store.current_document("task_policy")):
         return ""
     buttons = decision.get("buttons") or []
-    if not buttons or stopped(goal, decision):
+    if not buttons:
         return ""
     action = buttons[0]["action"]
+    if stopped(goal, decision):
+        if action != "fix_findings" or not await asyncio.to_thread(has_sound, plan):
+            return ""
+        action = KEEP_SOUND
     who = str(goal.get("owner") or goal.get("created_by") or "")
     if not who or not claim(goal["id"], action, int(plan["version"])):
         return ""

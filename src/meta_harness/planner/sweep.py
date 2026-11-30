@@ -672,6 +672,10 @@ async def _take_in_one(
         result.held.append(issue.ref)
     if released != "released":
         return
+    complexity = sizing.COMPLEXITY_FOR_SIZE.get(size or "")
+    if await asyncio.to_thread(_strongest, issue.ref):
+        # A second fix for a base runs on the strongest tier (base_fix.py).
+        complexity = "high"
     try:
         task = await asyncio.to_thread(
             tasks.create,
@@ -686,7 +690,7 @@ async def _take_in_one(
             depends_on=open_deps or None,
             paths=issue.paths or None,
             **({"max_usd": max_usd} if max_usd else {}),
-            **({"complexity": sizing.COMPLEXITY_FOR_SIZE[size]} if size in sizing.COMPLEXITY_FOR_SIZE else {}),
+            **({"complexity": complexity} if complexity else {}),
         )
     except TaskApiError as err:
         result.errors.append(f"{issue.ref}: {err}")
@@ -1087,6 +1091,11 @@ def _edited_since(recorded: dict, issue: Issue) -> bool:
 def _split_part(goal_id: str, ref: str) -> bool:
     with db.connect(autocommit=True) as conn:
         return store.split_part(conn, goal_id, ref)
+
+
+def _strongest(ref: str) -> bool:
+    with db.connect(autocommit=True) as conn:
+        return store.second_base_fix(conn, ref)
 
 
 def _link(ref: str) -> dict | None:

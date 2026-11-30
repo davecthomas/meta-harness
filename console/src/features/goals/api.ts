@@ -1,3 +1,4 @@
+import type { Need } from "./needActions";
 import { call, query } from "../../client";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Goal, IssueLink, Page } from "../../api";
@@ -225,6 +226,11 @@ export interface IssueProgress {
   split_into?: string[];
 }
 
+export interface LeftOut {
+  plan: { name: string; title: string; why: string }[];
+  bases: Need[];
+}
+
 export type IssueSize = "small" | "medium" | "large";
 export type IssueGap = "acceptance_checks" | "paths" | "testable_outcome";
 export interface IssueDoubt {
@@ -421,6 +427,8 @@ export const goalsApi = {
   // planned: false when the goal has no issue left to plan over, so it went back to not started.
   chooseStatuses: (id: string, include: string[], leave_out: string[]) =>
     call<{ planned: boolean }>(`/v1/goals/${id}/issues/statuses`, { method: "POST", body: JSON.stringify({ include, leave_out }) }),
+  // What the goal goes on without beside its issues: parts of its plan, and default branches not repaired.
+  leftOut: (id: string) => call<LeftOut>(`/v1/goals/${id}/left-out`),
   // Work again on an issue the goal set aside. A met goal is reopened.
   retrySetAside: (id: string, ref: string) =>
     call<{ did: string; reopened: boolean }>(`/v1/goals/${id}/set-aside/retry`, { method: "POST", body: JSON.stringify({ ref }) }),

@@ -668,7 +668,14 @@ def create_app(
                 if goal.get("autonomy") == yolo.YOLO:
                     fresh = await asyncio.to_thread(load, goal["id"])
                     seen = await asyncio.to_thread(app.state.plan_shown, fresh)
-                    await yolo.step(fresh, seen["plan"], seen["decision"], app.state.press_plan, events)
+                    await yolo.step(
+                        fresh,
+                        seen["plan"],
+                        seen["decision"],
+                        app.state.press_plan,
+                        events,
+                        lambda plan: app.state.plan_has_sound(fresh["id"], plan),
+                    )
 
             await each(await listed(planning_goals, "plans"), collect, "collecting of its plan")
             await update_goals()
