@@ -70,6 +70,7 @@ class BudgetHold:
 def _goal_budget(goal_id: str, task_id: str = "") -> GoalBudget:
     """The goal's budget as task_id's next run finds it, with that run's share written down as granted. With
     no task_id nothing is written: the budget is only read."""
+    from meta_harness.events import pages
     from meta_harness.events.client import EventClient
     from meta_harness.planner.client import GoalsClient
 
@@ -82,11 +83,11 @@ def _goal_budget(goal_id: str, task_id: str = "") -> GoalBudget:
 
     def read() -> tuple[GoalBudget, set[str]]:
         """The budget with nothing granted to others yet, and the goal's running tasks."""
-        tasks = _tasks().list(None, goal_id, 1000)
+        tasks = _tasks().list(None, goal_id, None)
         spent = Decimal(0)
         for task in tasks:
-            page = events.read(0, 5000, task_id=task["id"], event_type="attempt_finished")
-            spent += sum((Decimal(e["payload"]["spent_usd"]) for e in page["events"]), Decimal(0))
+            ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
+            spent += sum((Decimal(e["payload"]["spent_usd"]) for e in ended), Decimal(0))
         running = {task["id"] for task in tasks if task["status"] == "running"}
         mine = next((task for task in tasks if task["id"] == task_id), None)
         budget = GoalBudget(

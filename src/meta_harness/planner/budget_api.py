@@ -20,13 +20,12 @@ from pydantic import BaseModel, Field
 
 from meta_harness import db
 from meta_harness.config import store as config_store
+from meta_harness.events import pages
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
 from meta_harness.planner import budget, store
 from meta_harness.run_service.shared import DEFAULT_SPEND_LIMIT_USD
 
-# The most of a goal's tasks one look reads: the Task API's page limit.
-TASKS_PAGE = 1000
 # A running task held for its goal's budget says so in its status reason (RunTask's _grant).
 HELD_FOR_GOAL = "goal's budget"
 
@@ -38,11 +37,11 @@ class ResumeIn(BaseModel):
 
 def figures(goal: dict, tasks: Any, events: Any) -> dict:
     """What the goal's runs have spent, its tasks, and the budget a resume would set with how it was worked out."""
-    found = tasks.list(None, goal["id"], TASKS_PAGE)
+    found = tasks.list(None, goal["id"], None)
     costs: dict[str, Decimal] = {}
     for task in found:
-        page = events.read(0, 5000, task_id=task["id"], event_type="attempt_finished")
-        costs[task["id"]] = sum((Decimal(str(e["payload"].get("spent_usd") or 0)) for e in page["events"]), Decimal(0))
+        ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
+        costs[task["id"]] = sum((Decimal(str(e["payload"].get("spent_usd") or 0)) for e in ended), Decimal(0))
     spent = sum(costs.values(), Decimal(0))
     with db.connect(autocommit=True) as conn:
         links = store.links(conn, goal["id"])
@@ -127,7 +126,7 @@ async def changed(goal: dict, tasks: Any, events: Any, who: str) -> None:
     standing and the budget a resume would set are those of the new budget, and wake the tasks held for it."""
     await check(goal, tasks, events)
     if goal["max_usd"] is not None:
-        await wake_held(await asyncio.to_thread(tasks.list, None, goal["id"], TASKS_PAGE), tasks, who)
+        await wake_held(await asyncio.to_thread(tasks.list, None, goal["id"], None), tasks, who)
 
 
 def register(

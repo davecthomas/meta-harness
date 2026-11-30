@@ -35,7 +35,6 @@ TASK_STATUSES = [
     "failed",
     "canceled",
 ]
-TASKS_READ = 1000
 
 
 @dataclass(frozen=True)
@@ -95,7 +94,7 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
     unsettled = [link for link in links if link.get("state") == "open" and link.get("progress") != ALREADY_DONE]
     if not links or not (progress or unsettled or assignees.pending(links)):
         return []
-    by_id = {task["id"]: task for task in await asyncio.to_thread(tasks.list, TASK_STATUSES, goal["id"], TASKS_READ)}
+    by_id = {task["id"]: task for task in await asyncio.to_thread(tasks.list, TASK_STATUSES, goal["id"], None)}
     if events is not None:
         await assignees.assign_started(goal, tracker, links, by_id, events)
     written = []

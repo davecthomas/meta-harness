@@ -171,7 +171,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
                 "to close them, with the choice to close its issues turned on",
             )
         try:
-            parked = await asyncio.to_thread(tasks.list, PARKED, goal_id, 1000)
+            parked = await asyncio.to_thread(tasks.list, PARKED, goal_id, None)
         except TaskApiError as err:
             raise HTTPException(
                 status_code=502, detail=f"the goal's tasks could not be read ({err}), so nothing was closed. Try again"

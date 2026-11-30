@@ -40,6 +40,7 @@ from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
 from meta_harness import db, local_repos
+from meta_harness.events import pages
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
 from meta_harness.scheduler import holds
@@ -148,7 +149,7 @@ class Admission:
         await self._stop_running(engaged, result)
         await self._hand_over_messages()
         await self._release_and_renew(result)
-        queued = await asyncio.to_thread(self.tasks.list, ["queued"], None, 200)
+        queued = await asyncio.to_thread(self.tasks.list, ["queued"], None, None)
         found: dict[str, Hold] = {}
         if engaged or draining:
             stopped = (
@@ -246,7 +247,9 @@ class Admission:
         record that cannot be saved does not hold up the stop: it is saved at a later pass."""
         if self.cancel is None:
             return
-        running = await asyncio.to_thread(self.tasks.list, ["running", "queued"], None, 1000)
+        # Running tasks are read on their own, so no queue, however long, keeps one from being stopped.
+        running = await asyncio.to_thread(self.tasks.list, ["running"], None, None)
+        running += await asyncio.to_thread(self.tasks.list, ["queued"], None, None)
         to_stop = [t for t in running if engaged and t["status"] == "running" or t.get("cancel_requested")]
         # A cancel is sent once per stop, not once per task: a task that was stopped, then retried under the
         # same id, is stopped again when asked. It leaves this set once it no longer needs stopping.
@@ -401,10 +404,10 @@ class Admission:
         from meta_harness.run_service import goal_grants
 
         total = Decimal(0)
-        tasks = self.tasks.list(None, goal_id, 1000)
+        tasks = self.tasks.list(None, goal_id, None)
         for task in tasks:
-            page = self.events.read(0, 5000, task_id=task["id"], event_type="attempt_finished")
-            total += sum((Decimal(e["payload"]["spent_usd"]) for e in page["events"]), Decimal(0))
+            ended = pages.every(self.events.read, task_id=task["id"], event_type="attempt_finished")
+            total += sum((Decimal(e["payload"]["spent_usd"]) for e in ended), Decimal(0))
         running = [task["id"] for task in tasks if task["status"] == "running"]
         with db.connect(autocommit=True) as conn:
             granted = goal_grants.outstanding(conn, goal_id, running)

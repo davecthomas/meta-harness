@@ -3,7 +3,9 @@
 # The class has a method named list, so annotations must not be evaluated inside its body.
 from __future__ import annotations
 
+import builtins
 import os
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -11,6 +13,8 @@ import httpx
 from meta_harness import owners, retrying
 
 DEFAULT_URL = "http://127.0.0.1:8302"
+# The most tasks one page of the Task API lists.
+PAGE = 1000
 
 
 class TaskApiError(RuntimeError):
@@ -70,8 +74,27 @@ class TaskClient:
     def find(self, external_ref: str) -> dict:
         return self._call("GET", "/v1/tasks", params={"external_ref": external_ref})
 
-    def list(self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int = 100) -> list[dict]:
-        return self.page(statuses, goal_id, limit, 0)["tasks"]
+    def list(
+        self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int | None = 100
+    ) -> list[dict]:
+        """The first `limit` tasks, by priority then age, or every one with limit None. What is spent, stopped,
+        started or asked of a person is worked out from every task: one page leaves the newest out."""
+        if limit is not None:
+            return self.page(statuses, goal_id, limit, 0)["tasks"]
+        return self._every(lambda offset: self.page(statuses, goal_id, PAGE, offset))
+
+    @staticmethod
+    def _every(read: Callable[[int], dict]) -> builtins.list[dict]:
+        """Every task that read answers with, page after page. read: one page from an offset."""
+        found: dict[str, dict] = {}
+        offset = 0
+        while True:
+            page = read(offset)
+            for task in page["tasks"]:
+                found.setdefault(task["id"], task)
+            offset += len(page["tasks"])
+            if not page["tasks"] or offset >= page["total"]:
+                return [*found.values()]
 
     def unnamed(self, limit: int = 60) -> dict:
         """The newest tasks with no short name yet, and the names taken in their goals: {tasks, taken}."""
@@ -103,11 +126,11 @@ class TaskClient:
             params["goal_id"] = goal_id
         return self._call("GET", "/v1/tasks", params=params)
 
-    def held_by(self, owner: str, limit: int = 200) -> list[dict]:
-        """The tasks the supervisor found this owner to have (operator, supervisor, workflow, scheduler or
+    def held_by(self, owner: str) -> builtins.list[dict]:
+        """Every task the supervisor found this owner to have (operator, supervisor, workflow, scheduler or
         planner), longest in their situation first."""
-        params = {"has_it": owner, "limit": limit, "offset": 0, "smoke": "true"}
-        return self._call("GET", "/v1/tasks", params=params)["tasks"]
+        params = {"has_it": owner, "limit": PAGE, "smoke": "true"}
+        return self._every(lambda offset: self._call("GET", "/v1/tasks", params=params | {"offset": offset}))
 
     def cancel(self, task_id: str, reason: str = "canceled through the Task API", actor: str | None = None) -> dict:
         return self._call("POST", f"/v1/tasks/{task_id}/cancel", actor=actor, json={"reason": reason})

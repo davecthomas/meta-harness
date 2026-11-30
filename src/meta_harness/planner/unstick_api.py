@@ -24,8 +24,6 @@ from meta_harness import db
 from meta_harness.supervisor import standing
 from meta_harness.tasks.client import TaskApiError
 
-# The most of a goal's tasks one look reads: the Task API's page limit.
-TASKS_PAGE = 1000
 # The moves this action takes, and what each does in a few words. Any other first move is the operator's own.
 STEPS = {
     "merge": "merges its pull request",
@@ -101,7 +99,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     """Adds the two routes. load(goal_id) reads the goal or answers 404."""
 
     def stuck(goal_id: str) -> list[dict]:
-        found = tasks.list(None, goal_id, TASKS_PAGE)
+        found = tasks.list(None, goal_id, None)
         with db.connect(autocommit=True) as conn:
             stood = standing.for_tasks(conn, [task["id"] for task in found])
         return [task | {"standing": stood.get(task["id"])} for task in found]
