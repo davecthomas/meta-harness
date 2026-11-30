@@ -503,3 +503,13 @@ def test_every_step_is_tried_before_a_task_is_set_aside():
     unresolved = Facts("review_unresolved", pull="open", goal="active", autonomy="yolo", start_over_left=True)
     assert decide(dataclasses.replace(unresolved, fix_again_left=True)).action == "fix_again"
     assert decide(unresolved).action == "start_over"
+
+
+def test_a_hold_for_a_tasks_own_limit_ends_where_nobody_is_asked_and_one_for_its_goals_budget_never_does():
+    held = Facts("running", "running", goal="active", waiting_on="budget", own_limit=True)
+    for autonomy in ("full", "yolo"):
+        yolo = dataclasses.replace(held, autonomy=autonomy)
+        assert decide(dataclasses.replace(yolo, raise_left=True)).action == "raise_limit", "a raise comes first"
+        assert decide(yolo).action == "end_hold"
+        assert decide(dataclasses.replace(yolo, own_limit=False)).owner == "operator", "the budget is the owner's"
+    assert decide(dataclasses.replace(held, autonomy="standard")).owner == "operator"

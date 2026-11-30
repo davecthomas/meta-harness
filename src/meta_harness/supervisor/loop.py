@@ -42,7 +42,7 @@ from meta_harness.run_service.code_host import CodeHostError
 from meta_harness.supervisor import diagnose, failures, ledger, pulls, remedies, standing
 from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
-from meta_harness.supervisor.remedies.raise_limit import over_ceiling, raise_to
+from meta_harness.supervisor.remedies.raise_limit import for_task, from_budget, over_ceiling, raise_to
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.run_service import routing
 from meta_harness.supervisor.rules import OPEN_STATUSES, SET_ASIDE, SWEPT, Decision, Facts, decide
@@ -257,6 +257,7 @@ class Supervisor:
                 and pull_state == "open"
                 and await asyncio.to_thread(_start_over_left, task),
                 raise_left=task.get("waiting_on") == "budget" and await asyncio.to_thread(self._may_raise, task, goal),
+                own_limit=task.get("waiting_on") == "budget" and for_task(task),
                 over_ceiling=task.get("waiting_on") == "budget" and await asyncio.to_thread(over_ceiling, task),
                 clean_review=status == "review_unresolved"
                 and (failures.clean_blocked(task.get("status_reason")) or passed_head),
@@ -314,9 +315,10 @@ class Supervisor:
 
     def _may_raise(self, task: dict, goal: dict | None) -> bool:
         """Whether a task held for budget may have its spend limit raised by the supervisor (raise_limit)."""
-        return raise_to(task, goal) is not None and ledger.tries(task["id"], "raise_limit") < remedy_tries(
-            routing.task_policy(), "raise_limit"
-        )
+        most = remedy_tries(routing.task_policy(), "raise_limit")
+        if raise_to(task, goal) is None or most <= 0:
+            return False
+        return from_budget(goal) or ledger.tries(task["id"], "raise_limit") < most
 
     def _remedies_left(self, task: dict) -> dict[str, Any]:
         """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,

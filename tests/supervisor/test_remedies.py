@@ -118,6 +118,27 @@ def test_a_spend_limit_is_raised_only_for_the_task_within_twice_it_and_the_goals
     assert raise_to(goal_hold, None) is None, "a goal's budget is never raised by a remedy"
 
 
+def test_where_nobody_is_asked_the_goals_budget_bounds_the_raise_and_the_ceiling_still_holds(monkeypatch):
+    from meta_harness import budget_request
+    from meta_harness.config import store as config_store
+    from meta_harness.supervisor.remedies.raise_limit import for_task, raise_to
+
+    monkeypatch.setattr(config_store, "task_spend_ceiling", lambda: Decimal("30"))
+    task = {"status_reason": budget_request.hold_reason("Its run", "12", budget_request.task_why("0.40", "8"))}
+    needs = raise_to(task, {"max_usd": "40", "spent_usd": "5", "autonomy": "yolo"})
+    assert needs is not None and needs > 16, "more than twice its $8 limit"
+    for goal in (
+        {"max_usd": "40", "spent_usd": "5", "autonomy": "standard"},
+        {"max_usd": None, "spent_usd": "5", "autonomy": "yolo"},
+        {"max_usd": "40", "spent_usd": "35", "autonomy": "yolo"},
+    ):
+        assert raise_to(task, goal) is None, goal
+    monkeypatch.setattr(config_store, "task_spend_ceiling", lambda: Decimal("15"))
+    assert raise_to(task, {"max_usd": "40", "spent_usd": "5", "autonomy": "yolo"}) is None, "a hard cap"
+    of_goal = {"status_reason": budget_request.hold_reason("x", "3", budget_request.goal_why("g", "4", "4", "0", 2))}
+    assert for_task(task) and not for_task(of_goal)
+
+
 def test_a_raise_is_worked_out_from_the_tasks_whole_limit_and_never_past_what_one_task_may_spend(monkeypatch):
     """On 2026-11-22 a task with $8.00, of which earlier runs had spent $6.15, held for ten hours. Its hold
     read '$0.71 left of its $1.85 spend limit', so the raise asked for was to $2.85, below the $8.00 the task

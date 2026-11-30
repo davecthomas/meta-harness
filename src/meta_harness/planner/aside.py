@@ -13,13 +13,18 @@ A goal that got nothing done is not met, whatever it set aside: it stays open, a
 from typing import Any
 
 from meta_harness import db
+from meta_harness.config.kinds import remedy_tries
 from meta_harness.planner import splits
 from meta_harness.planner.store import MERGES_ITSELF, autonomy_of
+from meta_harness.run_service import routing
+from meta_harness.supervisor import ledger
 from meta_harness.supervisor.rules import SET_ASIDE
 
 # Part of the reason of each hold that only access lifts (sweep.py). It is asked for at once, at every level.
 ACCESS = "Muxxy may not change a workflow file"
 EVENT = "issue_set_aside"
+# How the reason of a hold for an issue's size starts (sizing.hold_reason). Such an issue is split, then run.
+LARGE = "sized large"
 
 
 def asks_nobody(goal: dict[str, Any]) -> bool:
@@ -35,7 +40,17 @@ def why(link: dict[str, Any], task: dict[str, Any] | None, goal: dict[str, Any])
         standing = (task or {}).get("standing") or {}
         return standing["reason"] if standing.get("situation") == SET_ASIDE else None
     held = link.get("held_reason") or link.get("refused_reason")
-    return None if not held or ACCESS in held else held
+    return None if not held or ACCESS in held or held.startswith(LARGE) else held
+
+
+def runs_anyway(goal: dict[str, Any], ref: str, held: str) -> bool:
+    """Whether an issue a person would decide about for its size or its gaps runs as it is. A large one is
+    first the planner's to split (auto_split.py), and runs once that has been tried."""
+    if not asks_nobody(goal):
+        return False
+    return not held.startswith(LARGE) or ledger.tries_for_issue(ref, "auto_split") >= remedy_tries(
+        routing.task_policy(), "auto_split"
+    )
 
 
 def nothing_done(links: list[dict[str, Any]]) -> bool:

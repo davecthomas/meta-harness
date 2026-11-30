@@ -169,6 +169,8 @@ class Facts:
     # For a task held at its own spend limit: its next run needs more than one task may spend, so no raise
     # can lift the hold.
     over_ceiling: bool = False
+    # Whether a task held for budget is held for its own spend limit, not its goal's budget.
+    own_limit: bool = False
     # For a task parked at its pull request: how many reviews it has had, how many of them passed, and how
     # many findings the last one left open (its pull_request_reviewed events).
     reviews: int = 0
@@ -361,6 +363,15 @@ def _running(facts: Facts) -> Decision:
             "supervisor",
             "budget_hold_ceiling",
             "its next run needs more than any one task may spend, so raising its limit cannot help",
+            action="end_hold",
+        )
+    if facts.waiting_on == "budget" and facts.own_limit and facts.goal in SWEPT and facts.autonomy in ASKS_NOBODY:
+        # Its own limit, which the Task Manager may not raise further. Waiting a day for a person only holds
+        # a running place: it ends where it stands, and its next step is taken from there.
+        return Decision(
+            "supervisor",
+            "budget_hold_ended",
+            "it reached its spend limit, and the Task Manager may not raise it further",
             action="end_hold",
         )
     if facts.waiting_on == "budget" and facts.over_ceiling:

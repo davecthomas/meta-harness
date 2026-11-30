@@ -634,7 +634,7 @@ async def _take_in_one(
         and not splits.is_part(issue.body)
     ):
         held = sizing.hold_reason(size, sized, bool(goal.get("strict_issues")))
-        if held:
+        if held and not await asyncio.to_thread(aside.runs_anyway, goal, issue.ref, held):
             if held != was_held:
                 await asyncio.to_thread(_hold, issue.ref, held)
             result.held.append(issue.ref)

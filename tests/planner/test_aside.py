@@ -73,3 +73,16 @@ async def test_an_issue_set_aside_does_not_keep_the_goal_open_by_its_label(store
     store["others"] = {held["ref"]: held}
     result, _ = await _check(_goal(), tracker=Tracker([_issue(5)]))
     assert result.met
+
+
+def test_a_large_issue_is_split_first_then_run_and_is_never_set_aside(monkeypatch):
+    tried = {"a": 0}
+    monkeypatch.setattr(aside.ledger, "tries_for_issue", lambda ref, remedy: tried[ref])
+    monkeypatch.setattr(aside.routing, "task_policy", lambda: {})
+    large, gaps = "sized large: two parts. Split it, or run it anyway", "the goal is strict and the issue is missing"
+    assert aside.why(_link(held_reason=large), None, YOLO) is None, "or the goal would end before its split"
+    assert not aside.runs_anyway(YOLO, "a", large) and aside.runs_anyway(YOLO, "a", gaps)
+    tried["a"] = 1
+    assert aside.runs_anyway(YOLO, "a", large)
+    for held in (large, gaps):
+        assert not aside.runs_anyway({"autonomy": "standard"}, "a", held)

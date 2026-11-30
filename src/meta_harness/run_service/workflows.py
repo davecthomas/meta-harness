@@ -95,6 +95,7 @@ with workflow.unsafe.imports_passed_through():
         run_harness,
         base_health,
         repair_base,
+        asks_nobody,
         security_prompt,
         keep_security_review,
         post_comment,
@@ -1520,6 +1521,14 @@ class RunTask:
         """
         if not self._task_id or not findings or not workflow.patched("review-hold"):
             return findings
+        # Assertive and YOLO ask nobody, so the fix run starts at once. Behind a patch: a workflow from before
+        # it waits as it did.
+        goal_id = loop.request.goal_id or self._goal_id
+        if goal_id and workflow.patched("no-review-hold"):
+            if await workflow.execute_activity(
+                asks_nobody, goal_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
+            ):
+                return findings
         # A dismissal names a finding by its number in the reviewer's list, as the task's page shows it. The
         # findings held here have the follow-ups taken out, so their positions can differ: they are matched by
         # the id each carries (round.number), and only a finding from before ids were kept is matched by place.

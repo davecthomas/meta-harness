@@ -1926,6 +1926,12 @@ async def leaves_it_to_review(goal_id: str) -> bool:
     return goal.get("autonomy") in MERGES_ITSELF
 
 
+@activity.defn
+async def asks_nobody(goal_id: str) -> bool:
+    """Whether the goal's level asks no person, read when it is needed (leaves_it_to_review)."""
+    return await leaves_it_to_review(goal_id)
+
+
 def _reviewed(task_id: str, subject: str) -> security_review.Verdict | None:
     with db.connect(autocommit=True) as conn:
         return security_review.kept(conn, task_id, subject)
