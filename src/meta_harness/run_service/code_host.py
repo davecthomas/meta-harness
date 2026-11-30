@@ -35,6 +35,7 @@ import re
 
 import httpx
 import shutil
+import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -1254,14 +1255,30 @@ DIFF_CHARS = 200_000
 
 async def workspace_diff(ref: str, run_id: str) -> dict:
     """A run's changes in its workspace against the commit it cloned, new files included: per file counts and the
-    patch. Nothing is committed or pushed."""
+    patch. Nothing is committed or pushed, and nothing is written to the run's directories: new files are marked
+    in a copy of the index, so the planner reads a run's work as a user that may not write there (VL-14400)."""
     from meta_harness.run_service import sandbox
 
     workspace, git_dir = sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id)
     if not workspace.is_dir() or not git_dir.is_dir():
         return {"files": [], "patch": "", "missing": True}
-    await _git(git_dir, workspace, "add", "--all", "--intent-to-add")
-    numstat = await _git(git_dir, workspace, "diff", "HEAD", "--numstat")
+    with tempfile.TemporaryDirectory(prefix="mh-diff-") as folder:
+        index = Path(folder) / "index"
+        if (git_dir / "index").is_file():
+            await asyncio.to_thread(shutil.copyfile, git_dir / "index", index)
+        # The directories belong to the worker's user, which git refuses for any other user unless told they
+        # are safe. The settings go in the environment: git honors safe.directory only from outside the repo.
+        env = {
+            "GIT_INDEX_FILE": str(index),
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "safe.directory",
+            "GIT_CONFIG_VALUE_0": str(git_dir),
+            "GIT_CONFIG_KEY_1": "safe.directory",
+            "GIT_CONFIG_VALUE_1": str(workspace),
+        }
+        await _git(git_dir, workspace, "add", "--all", "--intent-to-add", env=env)
+        numstat = await _git(git_dir, workspace, "diff", "HEAD", "--numstat", env=env)
+        patch = await _git(git_dir, workspace, "diff", "HEAD", env=env)
     files = []
     for line in numstat.splitlines():
         added, removed, path = (line.split("\t", 2) + ["", "", ""])[:3]
@@ -1272,5 +1289,4 @@ async def workspace_diff(ref: str, run_id: str) -> dict:
                 "deletions": int(removed) if removed.isdigit() else 0,
             }
         )
-    patch = await _git(git_dir, workspace, "diff", "HEAD")
     return {"files": files, "patch": patch[:DIFF_CHARS], "missing": False}

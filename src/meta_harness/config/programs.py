@@ -11,14 +11,23 @@ The list is read from the image itself, as a run sees it: a container of the ima
 capabilities and the sandbox's uid, runs a shell that lists them. Images are built on the machine and never
 pulled, so the container is started with `--pull never`. The list is kept per image id: an unchanged image is
 read once, and a rebuilt one is read again.
+
+On the VM the planner runs as a user with no access to Docker (VL-14400), so it reads the list from a file.
+mh-images.service, which builds the images and may use Docker, writes one file per image after each build
+(`python -m meta_harness.config.programs`) into MH_IMAGE_PROGRAMS_DIR, and `listed` reads from there when that
+is set. With it unset, as on a developer's machine, `listed` reads the image through Docker itself.
 """
 
+import json
 import logging
 import os
+import re
 import subprocess
+import sys
 import time
+from pathlib import Path
 
-from meta_harness import retrying
+from meta_harness import fallback, retrying
 from meta_harness.config import images
 
 log = logging.getLogger("meta_harness.config.programs")
@@ -96,10 +105,73 @@ def _parse(out: str) -> list[str]:
     )
 
 
+SETTING = "MH_IMAGE_PROGRAMS_DIR"
+
+
+def directory() -> Path | None:
+    """Where the image builder writes each image's programs, from MH_IMAGE_PROGRAMS_DIR: None when it is not
+    set, and the image is then read through Docker. A value that is not an absolute path counts as not set,
+    with the fallback recorded (meta_harness.fallback): the planner calls this at startup."""
+    raw = os.environ.get(SETTING, "").strip()
+    if not raw:
+        return None
+    if not Path(raw).is_absolute():
+        return fallback.defaulted(SETTING, raw, None, "an absolute path to a directory")
+    return Path(raw)
+
+
+def _file(folder: Path, image: str) -> Path:
+    """The file that holds an image's programs: the image's name with every other character as `_`."""
+    return folder / (re.sub(r"[^A-Za-z0-9.-]", "_", image) + ".json")
+
+
+def _from_file(folder: Path, image: str) -> list[str]:
+    """The programs the image builder wrote for the image."""
+    path = _file(folder, image)
+    fix = "It is written when the image is built: run `sudo systemctl restart mh-images` on the VM, then reload"
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+        programs = held["programs"] if held.get("image") == image else None
+    except FileNotFoundError as err:
+        raise ProgramsUnreadable(f"the list of programs of {image} is not written yet ({path}). {fix}") from err
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as err:
+        raise ProgramsUnreadable(f"the list of programs of {image} cannot be read ({path}: {err}). {fix}") from err
+    if not isinstance(programs, list) or not programs or not all(isinstance(p, str) for p in programs):
+        raise ProgramsUnreadable(f"the list of programs of {image} in {path} is empty or not a list. {fix}")
+    return programs
+
+
+def write(folder: Path) -> list[Path]:
+    """Reads every image the deployment builds through Docker and writes its programs into folder, one file per
+    image, each replaced in one step so a reader never sees half of one. Returns the files written.
+
+    Raises:
+        ProgramsUnreadable: An image cannot be listed or read, or a file cannot be written.
+    """
+    try:
+        names = [i["name"] for i in images.built()]
+    except images.ImagesUnreadable as err:
+        raise ProgramsUnreadable(str(err)) from err
+    written = []
+    for name in names:
+        programs = _read(name)
+        path = _file(folder, name)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            partial = path.with_suffix(".json.new")
+            partial.write_text(json.dumps({"image": name, "programs": programs}), encoding="utf-8")
+            partial.chmod(0o644)
+            partial.replace(path)
+        except OSError as err:
+            raise ProgramsUnreadable(f"could not write the programs of {name} to {path}: {err}") from err
+        written.append(path)
+    return written
+
+
 def listed(image: str | None = None) -> dict[str, object]:
     """The programs a harness image has, for a profile's bash allowlist: {image, programs}. image is a name the
     deployment builds (meta_harness.config.images); empty is the default image, which a profile with no image
-    runs.
+    runs. They come from the image builder's file when MH_IMAGE_PROGRAMS_DIR is set, else from Docker.
 
     Raises:
         ProgramsUnreadable: The image is not one the deployment builds, is not built here, or cannot be run.
@@ -111,6 +183,14 @@ def listed(image: str | None = None) -> dict[str, object]:
         raise ProgramsUnreadable(str(err)) from err
     if image not in built:
         raise ProgramsUnreadable(f"the deployment builds no harness image named {image}, so it has no programs to list")
+    folder = directory()
+    if folder is not None:
+        return {"image": image, "programs": _from_file(folder, image)}
+    return {"image": image, "programs": _read(image)}
+
+
+def _read(image: str) -> list[str]:
+    """The programs of an image built on this machine, read through Docker and kept per image id."""
     try:
         image_id = _tried(f"docker image inspect {image}", "image", "inspect", "--format", "{{.Id}}", image).strip()
     except _Missing as err:
@@ -130,4 +210,25 @@ def listed(image: str | None = None) -> dict[str, object]:
         if not programs:
             raise ProgramsUnreadable(f"the harness image {image} lists no programs on its PATH")
         _by_id[image_id] = programs
-    return {"image": image, "programs": _by_id[image_id]}
+    return _by_id[image_id]
+
+
+def main() -> int:
+    """What mh-images.service runs after a build: writes every built image's programs into
+    MH_IMAGE_PROGRAMS_DIR. Exits 1, saying why and what to do, when that is not set or an image cannot be read."""
+    logging.basicConfig(level=logging.INFO)
+    folder = directory()
+    if folder is None:
+        print(f"{SETTING} is not set to an absolute path: set it in the environment file, then run this again")
+        return 1
+    try:
+        for path in write(folder):
+            print(f"wrote {path}")
+    except ProgramsUnreadable as err:
+        print(f"{err}. Fix that, then run `sudo systemctl restart mh-images`")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

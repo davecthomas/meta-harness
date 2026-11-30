@@ -4,7 +4,7 @@ After=network-online.target redis-server.service
 Wants=redis-server.service
 
 [Service]
-User=mh
+User=mh-svc
 WorkingDirectory=/opt/ai-api-unified-http
 EnvironmentFile=/etc/meta-harness/env
 # The gateway reads its own config/models.json (relative to WorkingDirectory). It must never get the

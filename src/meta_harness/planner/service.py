@@ -57,6 +57,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness import acting, auth, db, github_user, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
 from meta_harness.config import api as config_api
+from meta_harness.config import programs as config_programs
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
 from meta_harness.config.kinds import ConfigError, sandbox_ceiling
@@ -2244,6 +2245,8 @@ def create_app(
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()
+    # Where the image builder writes each image's programs: a bad value falls back, recorded, at startup.
+    config_programs.directory()
     user_keys.install(user_keys_api.resolve, user_keys_api.job_profile, user_keys_api.providers_of)
     user_keys_api.register_routes(app, operator, events, gateway_transport, tasks=tasks, load=load)
     app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)

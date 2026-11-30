@@ -682,3 +682,32 @@ def test_the_vm_and_ci_keep_a_runs_sandbox_off_this_machines_own_services():
     assert e2e.index("deploy/vm/host-firewall.sh") < e2e.index("run: make e2e")
     check = (ROOT / "src/meta_harness/run_service/egress_check.py").read_text()
     assert "guarded_ports()" in check and "host-firewall.sh" in check
+
+
+def test_only_the_units_that_run_containers_run_as_the_docker_user():
+    """VL-14400: access to Docker is control of the VM. The services that answer requests run as mh-svc, which
+    boot.sh keeps out of the docker group; Temporal, which listens on 127.0.0.1 alone, and the migration job
+    stay as they were."""
+    users = {}
+    for unit in sorted(UNITS.glob("*.service")):
+        named = [line.split("=", 1)[1] for line in unit.read_text().splitlines() if line.startswith("User=")]
+        users[unit.stem] = named[0] if named else "root"
+    assert {name for name, user in users.items() if user == "mh"} == {
+        "mh-worker", "mh-images", "mh-egress", "mh-temporal", "mh-migrate",
+    }  # fmt: skip
+    assert {name for name, user in users.items() if user == "mh-svc"} == {
+        "mh-gateway", "mh-planner", "mh-tasks", "mh-events", "mh-scheduler",
+    }  # fmt: skip
+    assert users["mh-postgres"] == "root" and len(users) == 11
+    boot = (ROOT / "deploy/vm/boot.sh").read_text()
+    assert "usermod -aG mh mh-svc" in boot and "usermod -aG docker mh\n" in boot
+    assert "docker mh-svc" not in boot.replace("gpasswd -d mh-svc docker", ""), "nothing adds mh-svc to docker"
+    assert "grep -qx docker" in boot, "a boot stops when mh-svc is in the docker group"
+
+
+def test_the_planner_reads_an_images_programs_from_the_file_the_image_builder_writes():
+    """The planner has no Docker, so mh-images writes the list after each build and both read one directory."""
+    images = (UNITS / "mh-images.service").read_text()
+    assert "ExecStartPost=/opt/meta-harness/.venv/bin/python -m meta_harness.config.programs" in images
+    boot = (ROOT / "deploy/vm/boot.sh").read_text()
+    assert 'echo "MH_IMAGE_PROGRAMS_DIR=$STATE/programs"' in boot and '"$STATE/programs"' in boot

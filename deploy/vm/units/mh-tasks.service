@@ -4,7 +4,7 @@ After=mh-migrate.service mh-temporal.service
 Requires=mh-migrate.service
 
 [Service]
-User=mh
+User=mh-svc
 WorkingDirectory=/opt/meta-harness
 EnvironmentFile=/etc/meta-harness/env
 ExecStart=/opt/meta-harness/.venv/bin/mh tasks serve --host 0.0.0.0 --port 8302

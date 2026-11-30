@@ -138,3 +138,67 @@ def test_no_docker_command_is_a_reason_not_a_crash(client, monkeypatch):
 
     assert response.status_code == 422
     assert "docker command is not installed" in response.json()["detail"]
+
+
+def test_with_a_programs_directory_the_list_is_read_from_the_builders_file_and_docker_is_never_run(
+    client, monkeypatch, tmp_path
+):
+    monkeypatch.setenv(programs.SETTING, str(tmp_path))
+    docker = Docker(image=[(0, "sha256:abc\n", "")], run=[(0, LISTING, "")])
+    monkeypatch.setattr(programs, "_docker", docker)
+
+    written = programs.write(tmp_path)
+    calls = len(docker.calls)
+    body = client.get("/v1/config/images/programs").json()
+
+    assert [path.name for path in written] == ["harness-pi_dev.json"]
+    assert body == {"image": IMAGE, "programs": ["cd", "echo", "git", "ls", "python3", "rg", "test"]}
+    assert len(docker.calls) == calls, "the planner's read runs no docker command"
+    assert not list(tmp_path.glob("*.new"))
+
+
+def test_a_list_not_written_yet_is_a_422_that_says_how_to_write_it(client, monkeypatch, tmp_path):
+    monkeypatch.setenv(programs.SETTING, str(tmp_path))
+    monkeypatch.setattr(programs, "_docker", Docker(image=[(0, "sha256:abc\n", "")]))
+
+    response = client.get("/v1/config/images/programs")
+
+    assert response.status_code == 422
+    assert "is not written yet" in response.json()["detail"]
+    assert "systemctl restart mh-images" in response.json()["detail"]
+
+
+def test_a_damaged_list_is_a_422_and_not_a_crash(client, monkeypatch, tmp_path):
+    monkeypatch.setenv(programs.SETTING, str(tmp_path))
+    (tmp_path / "harness-pi_dev.json").write_text('{"image": "another", "programs": ["git"]}')
+
+    response = client.get("/v1/config/images/programs")
+
+    assert response.status_code == 422 and "empty or not a list" in response.json()["detail"]
+
+
+def test_a_programs_directory_that_is_not_an_absolute_path_falls_back_to_docker_and_is_recorded(monkeypatch):
+    from meta_harness import fallback
+
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setenv(programs.SETTING, "programs")
+
+    assert programs.directory() is None
+    assert programs.SETTING in fallback.DEFAULTED
+
+
+def test_the_builders_command_writes_the_lists_and_fails_with_a_reason(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(images, "built", lambda: [{"name": IMAGE, "directory": "images/harness-pi", "default": True}])
+    monkeypatch.setattr(programs, "_by_id", {})
+    monkeypatch.setattr(programs, "_sleep", lambda seconds: None)
+    monkeypatch.setenv(programs.SETTING, str(tmp_path))
+    monkeypatch.setattr(programs, "_docker", Docker(image=[(0, "sha256:abc\n", "")], run=[(0, LISTING, "")]))
+    assert programs.main() == 0 and (tmp_path / "harness-pi_dev.json").is_file()
+
+    monkeypatch.setattr(programs, "_by_id", {})
+    monkeypatch.setattr(programs, "_docker", Docker(image=[(1, "", "Cannot connect to the Docker daemon")]))
+    assert programs.main() == 1
+    assert "systemctl restart mh-images" in capsys.readouterr().out
+
+    monkeypatch.delenv(programs.SETTING)
+    assert programs.main() == 1

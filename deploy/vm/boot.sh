@@ -60,6 +60,16 @@ ops_agent() {
 log "the mh user"
 id mh >/dev/null 2>&1 || useradd --create-home --shell /bin/bash mh
 usermod -aG docker mh
+# The services that answer requests (the HTTP Gateway, the planner, and the task, event and scheduler services)
+# run as mh-svc, which is outside the docker group: access to Docker is control of this machine, and none of
+# them needs it (VL-14400). It is in the mh group, so it reads the environment file, the repo registry, the
+# GitHub App keys and the checkouts, and writes none of them.
+id mh-svc >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin mh-svc
+usermod -aG mh mh-svc
+if id -nG mh-svc | tr ' ' '\n' | grep -qx docker; then
+  log "the mh-svc user is in the docker group, which gives the services that answer requests control of this machine. Take it out (gpasswd -d mh-svc docker) and deploy again."
+  false
+fi
 
 # Poetry, for the HTTP Gateway. Its Python goes in /opt, not root's home, so the mh user can run it.
 if ! sudo -u mh /usr/local/bin/poetry --version >/dev/null 2>&1; then
@@ -67,8 +77,8 @@ if ! sudo -u mh /usr/local/bin/poetry --version >/dev/null 2>&1; then
     /usr/local/bin/uv tool install --force --python 3.12 poetry==2.1.4
   chmod -R a+rX /opt/uv-python /opt/uv-tools
 fi
-mkdir -p "$STATE/runs" "$STATE/postgres" "$ETC"
-chown mh:mh "$STATE" "$STATE/runs"
+mkdir -p "$STATE/runs" "$STATE/postgres" "$STATE/programs" "$ETC"
+chown mh:mh "$STATE" "$STATE/runs" "$STATE/programs"
 
 MODE=${MH_DEPLOY_MODE:-boot}
 PREVIOUS=${MH_PREVIOUS_COMMIT:-}
@@ -225,6 +235,9 @@ umask 077
   # only the classify-only router can read; the HTTP Gateway reads its own config/models.json. Each unit
   # that needs the variable sets it (deploy/vm/units/mh-worker.service).
   echo "RUNS_DIR=$STATE/runs"
+  # Where mh-images.service writes each built image's programs, and the planner, which cannot use Docker,
+  # reads them for a harness profile's bash allowlist (src/meta_harness/config/programs.py).
+  echo "MH_IMAGE_PROGRAMS_DIR=$STATE/programs"
   # Router tiers, harness profiles and the repo registry are the versions operators edit in the console,
   # seeded from the files on the first read.
   echo "MH_CONFIG_SOURCE=db"
