@@ -729,15 +729,13 @@ def test_the_first_name_in_a_google_token_is_read_and_a_token_without_one_gives_
 
 
 def test_the_consoles_page_names_what_it_may_load_and_no_site_may_frame_it(tmp_path):
-    """VL-14396. The page and a deep link carry the same headers. The policy is reported and not enforced until
-    it has been watched on production: a wrong one breaks Google sign-in."""
-    from meta_harness.edge import app as edge
-
+    """VL-14396. The page and a deep link carry the same headers, and the browser enforces the policy."""
     client, _, _ = _cloud_edge(tmp_path)
     for path in ("/", "/goals/g-1"):
         headers = client.get(path).headers
-        policy = headers["content-security-policy-report-only"]
-        assert "content-security-policy" not in headers and edge.ENFORCE_CONTENT_POLICY is False
+        policy = headers["content-security-policy"]
+        assert "content-security-policy-report-only" not in headers
+        assert headers["cache-control"] == "no-cache", "an old copy of the page would keep its old policy"
         rules = dict(rule.split(" ", 1) for rule in policy.split("; "))
         assert rules["default-src"] == "'self'" and rules["frame-ancestors"] == "'none'"
         assert rules["script-src"] == "'self' https://accounts.google.com/gsi/client", "no inline script, no eval"
@@ -747,15 +745,6 @@ def test_the_consoles_page_names_what_it_may_load_and_no_site_may_frame_it(tmp_p
         assert headers["x-content-type-options"] == "nosniff" and headers["x-frame-options"] == "DENY"
         # Google's sign-in button reads the page's address from the referrer: the origin stays, the path goes.
         assert headers["referrer-policy"] == "strict-origin-when-cross-origin"
-
-
-def test_the_policy_is_enforced_once_it_is_turned_on(tmp_path, monkeypatch):
-    from meta_harness.edge import app as edge
-
-    monkeypatch.setattr(edge, "ENFORCE_CONTENT_POLICY", True)
-    client, _, _ = _cloud_edge(tmp_path)
-    headers = client.get("/").headers
-    assert "content-security-policy" in headers and "content-security-policy-report-only" not in headers
 
 
 def test_a_console_file_is_served_as_its_declared_type_only(tmp_path):
