@@ -113,7 +113,7 @@ test("setup opens at the first step not done, and Back and Continue go between t
 test("the key step names every key the models need, and is done only once all of them are saved", async () => {
   const { sent } = serve({ github: true, keys: ["anthropic"] });
   open("/setup");
-  expect(await screen.findByText("Add keys for Anthropic and OpenAI. Muxxy's models use them all.")).toBeTruthy();
+  expect(await screen.findByText("Add a key for Anthropic and OpenAI. Your keys pay for your work, and Muxxy's models need one from each.")).toBeTruthy();
   expect(done("key")).toBe("false");
   expect(within(await screen.findByTestId("model-key-google")).getByText("Optional")).toBeTruthy();
 

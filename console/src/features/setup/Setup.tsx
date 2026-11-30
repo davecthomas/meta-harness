@@ -50,7 +50,7 @@ function KeyStep({ found, onChanged }: { found: Found; onChanged: () => void }) 
       {found.keys!.deployment_keys ? (
         <Text mb="md">Your work uses the deployment's keys, so this step is done.</Text>
       ) : (
-        <Text mb="md">{needed.length ? `Add ${needed.length > 1 ? "keys for" : "a key for"} ${names(needed)}. Muxxy's models use ${needed.length > 1 ? "them all" : "it"}.` : "Add a key. Your keys pay for your work."}</Text>
+        <Text mb="md">{needed.length ? `Add a key for ${names(needed)}. Your keys pay for your work${needed.length > 1 ? ", and Muxxy's models need one from each" : ""}.` : "Add a key. Your keys pay for your work."}</Text>
       )}
       <ModelKeysSection embedded onChanged={onChanged} />
     </>

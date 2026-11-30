@@ -3038,8 +3038,9 @@ A sysadmin can view the console as a regular user does, from their account menu 
 edge replaces their session with one that says so, ending when the first would have. Until they switch back,
 the edge answers `/v1/me` with a regular user's roles, refuses every admin path, and names the role `user` to
 the services, so each rule holds the view where the rule is enforced. They are still themselves:
-the goals, keys and settings are their own. A strip across the top of every page says which view it is and
-holds the button that ends it.
+the goals, keys and settings are their own. A strip across the top of every page says which view it is. It
+holds a button that opens new user setup at its first step, and the button
+that ends the view.
 
 From then on the users decide. A planner the edge cannot reach changes nothing: the users last
 read go on deciding. An edge that has never read the users, such as a fresh
@@ -3163,7 +3164,7 @@ credential.
 | GET | `/v1/me` | Edge | The signed-in operator's identity and roles (`operator`, and `admin` for an admin) | built |
 | GET | `/v1/admin/logs` | Edge | The VM's services' and the edge's log entries from Cloud Logging, newest first, at most 500, by unit, lowest severity, time and text. Every entry has a message. A service's line is its text. A request Cloud Run served, which has none, reads as its method, path, status and time, and counts as an error at 500 or above. An audit entry reads as its method and status, and any other structured entry as its fields. An empty line a service printed is left out. The VM's Ops Agent ships the journal as `mh_journald`; the edge reads with its own service account's `roles/logging.viewer`. Admins only | built |
 | GET | `/v1/admin/deploys` | Edge | What is deployed: the version, the commit the VM and the edge run, and the edge's revision. Admins only | built |
-| GET | `/v1/me/keys` | Planner | Whether users' own model keys are on (`enabled`), and whether the deployment's keys pay for the caller (`deployment_keys`, an admin with no key). For each provider it has `set` and the key's last four characters. It never returns a key. `PUT /v1/me/keys/{provider}` with `{key}` stores one, replacing any before it, and registers the caller's profile with the gateway: 422 for text that is not a key, 409 while users' keys are off, 502 when the gateway could not check a saved key. `DELETE` removes one. Records `user_key_set` and `user_key_removed` | built |
+| GET | `/v1/me/keys` | Planner | Whether users' own model keys are on (`enabled`), and whether the deployment's keys pay for the caller (`deployment_keys`, an admin with no key). For each provider it has `set`, the key's last four characters and `needed`. A provider is needed when a configured job or coding tier uses one of its models, and the user's keys pay for it. The classifier and similar goals are left out, since the deployment pays. It never returns a key. `PUT /v1/me/keys/{provider}` with `{key}` first asks the provider for its list of models, with the key in a header (`planner/key_check.py`). Then it stores the key, replacing any before it, and registers the caller's profile with the gateway. It answers 422 for text that is not a key, or a key the provider refuses. It answers 502 when the provider can't check it. In these cases nothing is stored, and the key before it stays. 409 while users' keys are off, 502 when the key is saved and the gateway could not check it. `DELETE` removes one. Records `user_key_set` and `user_key_removed` | built |
 | GET | `/v1/payer?task_id=` | Planner, a service's call only | Whose keys pay for a task's runs: `{owner, profile_id}`. `profile_id` is null when the deployment's keys pay. 409 when the goal's owner has set no key, with what to do | built |
 | GET, PUT | `/v1/admin/invite-domains` | Planner, through the edge | The email domains a user may be invited from, as `{domains}`. PUT replaces them: at least one, each a domain name, or 422 with what to write. The planner refuses an invite to an address at any other domain (409). Users already invited keep their access. Records `invite_domains_changed` | built |
 | GET, POST | `/v1/admin/users` | Planner, through the edge | The console's users: list them, or invite an email with a role (`admin` or `user`). `PATCH /v1/admin/users/{email}` sets the role and `DELETE` deprovisions. The last admin can be neither deprovisioned nor made a regular user (409). Each change is recorded (`user_invited`, `user_role_changed`, `user_deprovisioned`) with the admin as actor and shows on the Audit page. Admins only | built |
@@ -5702,13 +5703,33 @@ the document. So their Undo lasts while that view stays open. Discard still
 drops every staged change.
 
 A new deployment says what it needs before any work runs
-(`console/src/features/overview/GettingStarted.tsx`). The Overview shows a
-checklist of steps in order, each ticked once it is done and linking to where
+(`console/src/features/overview/GettingStarted.tsx`). A sysadmin's Overview
+shows a checklist of steps in order, each ticked once it is done and linking to where
 it is done. The steps are: add a repository, check the default issue tracker
-is signed in, create a goal, give it an issue. The next step has its button; a
-step only an
-admin can do tells anyone else to ask one. Once every step is done the
-checklist is gone. An empty list says why it is empty and what fills it, with
+is signed in, the sysadmin's own GitHub connection and model key where those
+are on, create a goal, give it an issue. The next step has its button. Once
+every step is done the checklist is gone.
+
+**New user setup** (`/setup`, `console/src/features/setup/`). A regular user's
+Overview opens it until every step is done, so an invited user starts there.
+Finish later, kept in the browser, leaves one reminder on the Overview in its
+place. Whether a step is done is read from what is saved:
+
+1. Connect GitHub, where the deployment lets users connect it. GitHub returns
+   to setup.
+2. Add your model keys, where users' keys are on. It names each provider the
+   configured models use, and is done once each has a key or the deployment's
+   keys pay.
+3. Choose where you work: the repositories, Jira project and Jira account a
+   new goal starts with. Each change saves at once. Having a goal also
+   completes this step.
+4. Create your first goal, from a label, an epic, a spec or a prompt. Each
+   opens New goal at its second panel with the source chosen
+   (`/goals/new?from=…&step=2`).
+
+It opens at the first step not done. `?step=1` opens the first step whatever
+is done, and opening a step changes nothing. A setup that cannot be read says
+so and is never shown as done. An empty list says why it is empty and what fills it, with
 a link where there is one. That covers each Tasks tab, the Goals list, a
 task's timeline, the Audit, Users and Logs pages, and Skills.
 
