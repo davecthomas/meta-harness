@@ -82,7 +82,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "You can limit this to some of your accounts and organizations. Pick them under Accounts and organizations Muxxy uses, or leave it empty to use them all." },
       { kind: "text", text: "If connecting GitHub is turned off, the GitHub section says so, and you skip that step. Goals then use the Muxxy GitHub App, in the repositories the sysadmin has added." },
       { kind: "heading", text: "Model keys" },
-      { kind: "text", text: "You can save a key for each of Anthropic, OpenAI and Google. You need at least one to create a goal. Each model needs a key for its provider, so ask the sysadmin which providers Muxxy uses." },
+      { kind: "text", text: "You can save a key for each of Anthropic, OpenAI and Google. You need at least one to create a goal. Add a key for every provider the sysadmin's models use, and ask the sysadmin which those are. A different model reviews each change, so with only some of the keys, a change can be left with no model to review it." },
       { kind: "text", text: "After you save a key, Settings shows its last four characters. Press Replace to change it, or Remove to delete it." },
       { kind: "text", text: "Skip the key if you are a sysadmin who wants to use the deployment's keys. Skip it too if Settings has no Model keys section: the deployment's keys then pay for everyone." },
       { kind: "heading", text: "Issue tracker" },
