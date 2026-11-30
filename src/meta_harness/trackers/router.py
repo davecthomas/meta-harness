@@ -2,9 +2,10 @@
 the repo's issues live in, or the one the ref names."""
 
 from collections.abc import Callable
+from typing import cast
 
 from meta_harness.trackers import registry
-from meta_harness.trackers.base import Issue, Source, Tracker, TrackerError, scheme_of
+from meta_harness.trackers.base import Issue, MakesEpics, Source, Tracker, TrackerError, scheme_of
 from meta_harness.trackers.own import SCHEME as OWN
 
 
@@ -56,7 +57,7 @@ class WithOwn:
         return await self.primary.create_issue(repo, title, body, labels, **_under(parent))
 
     async def create_epic(self, repo: str, title: str, body: str) -> Issue:
-        return await self.primary.create_epic(repo, title, body)
+        return await cast(MakesEpics, self.primary).create_epic(repo, title, body)
 
     def _told(self, ref: str) -> Tracker | None:
         """The tracker to tell of the issue's progress; None for one that shows it by itself."""
@@ -73,6 +74,13 @@ class WithOwn:
     async def set_status(self, ref: str, status: str) -> bool:
         tracker = self._told(ref)
         return await tracker.set_status(ref, status) if tracker else False
+
+    async def ready_status(self) -> str:
+        return await self.primary.ready_status()
+
+    async def make_ready(self, ref: str) -> bool:
+        # What lets a goal take the issue in, not its progress: made whatever the tracker shows by itself.
+        return await self._of(ref).make_ready(ref)
 
     async def close_unplanned(self, ref: str) -> bool:
         # The operator's own decision on the issue, not its progress: made whatever the tracker shows by itself.
@@ -170,7 +178,7 @@ class Trackers:
         return await self.for_repo(repo).create_issue(repo, title, body, labels, **_under(parent))
 
     async def create_epic(self, repo: str, title: str, body: str) -> Issue:
-        return await self.for_repo(repo).create_epic(repo, title, body)
+        return await cast(MakesEpics, self.for_repo(repo)).create_epic(repo, title, body)
 
     async def comment(self, ref: str, body: str) -> str:
         return await self.for_ref(ref).comment(ref, body)
@@ -180,6 +188,12 @@ class Trackers:
 
     async def set_status(self, ref: str, status: str) -> bool:
         return await self.for_ref(ref).set_status(ref, status)
+
+    async def ready_status(self) -> str:
+        return await self.named(self.default(), "the default").ready_status()
+
+    async def make_ready(self, ref: str) -> bool:
+        return await self.for_ref(ref).make_ready(ref)
 
     async def close_unplanned(self, ref: str) -> bool:
         return await self.for_ref(ref).close_unplanned(ref)

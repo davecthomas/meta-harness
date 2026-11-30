@@ -2502,5 +2502,51 @@
       "changes"
     ],
     "additionalProperties": true
+  },
+  "issue_statuses_chosen v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "included": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "left_out": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "goal_id",
+      "included",
+      "left_out"
+    ],
+    "additionalProperties": true
+  },
+  "issue_not_ready v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id",
+      "ref",
+      "reason"
+    ],
+    "additionalProperties": true
   }
 }

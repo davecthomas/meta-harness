@@ -573,3 +573,87 @@ async def test_a_workflow_with_no_such_status_says_so_and_what_to_do():
         await tracker(jira).close_unplanned("jira:VL-7")
 
     assert "Close it in Jira" in str(refused.value) and moved(jira) == []
+
+
+# --- The status an issue needs before a goal takes it in -------------------------------------
+
+READY = {"id": "51", "to": status("Ready for Development", "indeterminate")}
+
+
+def ready_tracker(jira: Jira, pickup: str = "Ready for Development") -> JiraTracker:
+    """The adapter for GOAL, whose project asks for a pick-up status; "" asks for none."""
+    site = Site(site=SITE, projects={"VL": {"pickup_status": pickup} if pickup else {}})
+    adapter = JiraTracker(email="bot@example.com", token="t", site=lambda: site, transport=httpx.MockTransport(jira))
+    return adapter.bound(GOAL)
+
+
+@pytest.mark.parametrize(
+    ("state", "pickup", "awaits"),
+    [
+        (("Draft", "new"), "Ready for Development", "Ready for Development"),
+        (("Ready for Development", "indeterminate"), "Ready for Development", ""),
+        (("ready for development", "indeterminate"), "Ready for Development", ""),
+        (("Draft", "new"), "", ""),
+        (("Done", "done"), "Ready for Development", ""),
+    ],
+)
+async def test_an_open_issue_outside_its_projects_pickup_status_says_which_status_it_waits_for(state, pickup, awaits):
+    jira = Jira({("GET", "/rest/api/2/issue/VL-7"): issue("VL-7", state=state)})
+
+    found = await ready_tracker(jira, pickup).read("jira:VL-7")
+
+    assert (found.status, found.awaits_status) == (state[0], awaits)
+    assert await ready_tracker(jira, pickup).ready_status() == pickup
+
+
+@pytest.mark.parametrize(
+    ("state", "pickup", "moves"),
+    [
+        (("Draft", "new"), "Ready for Development", ["51"]),
+        (("Ready for Development", "indeterminate"), "Ready for Development", []),
+        (("Draft", "new"), "", []),
+    ],
+)
+async def test_an_issue_is_made_ready_once_and_only_where_its_project_asks_for_a_status(state, pickup, moves):
+    jira = workflow(state, {"transitions": [*MOVES["transitions"], READY]})
+
+    changed = await ready_tracker(jira, pickup).make_ready("jira:VL-7")
+
+    assert moved(jira) == moves and changed is bool(moves)
+
+
+async def test_an_issue_that_cannot_be_made_ready_says_where_it_can_go_and_what_to_do():
+    jira = workflow(("Draft", "new"))
+
+    with pytest.raises(TrackerError) as refused:
+        await ready_tracker(jira).make_ready("jira:VL-7")
+
+    said = str(refused.value)
+    assert "no move to 'Ready for Development'" in said and "In Progress" in said
+    assert "choose another pick-up status under Configuration, Issue trackers, Jira" in said
+    assert refused.value.retryable is False and moved(jira) == []
+
+
+async def test_the_pickup_status_is_picked_from_the_same_list_as_the_status_names():
+    types = [{"name": "Story", "subtask": False, "statuses": [{"name": "Draft"}, {"name": "Ready for Development"}]}]
+    jira = Jira({("GET", "/rest/api/2/project/VL/statuses"): lambda body: httpx.Response(200, json=types)})
+    adapter = ready_tracker(jira)
+
+    offered = await adapter.choices("pickup_status", {"project": "VL"})
+
+    assert offered == await adapter.choices("statuses", {"project": "VL"})
+    assert [c["value"] for c in offered] == ["Draft", "Ready for Development"]
+    assert await adapter.choices("pickup_status") == []
+
+
+def test_a_pickup_status_is_a_name_or_left_out():
+    from meta_harness.trackers.jira import check_settings
+
+    def said(spec: dict) -> list[str]:
+        return check_settings({"site": SITE, "projects": {"VL": spec}, "default_project": "VL"}, None)
+
+    assert said({}) == [] == said({"pickup_status": "Ready for Development"})
+    assert all(
+        "project VL: pickup_status" in reason for reason in said({"pickup_status": " "}) + said({"pickup_status": 3})
+    )
+    assert said({"pickup_status": " "}) and said({"pickup_status": 3})

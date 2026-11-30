@@ -8,6 +8,7 @@ import { tasksApi } from "../tasks/api";
 import { retryLimit } from "../tasks/Remedies";
 import { issueUrl } from "../trackers/refs";
 import { reviewLink } from "../tasks/reviewing";
+import { ChooseIssues } from "./NotReady";
 import { HeldActions } from "./sizing";
 
 // The buttons for a need about a task or an issue, from what it is now, not from what the update said when it
@@ -102,7 +103,7 @@ export function HeldIssueAction({ goalId, issueRef, label, fallback, onDone }: {
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
   | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem"
-  | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "fix_base";
+  | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "fix_base" | "choose_issues";
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
 // changes: a fix's changes as a count for each kind. fixes: why the fix was drafted, each gap with what settles it.
 // search: for fix_problem, the words the Logs page looks for to show the problem.
@@ -193,6 +194,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       const issues = <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
       return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} label={label} fallback={issues} onDone={onDone} /> : issues;
     }
+    // Issues that are not in the status their project needs: which of them to include anyway.
+    case "choose_issues":
+      return <ChooseIssues goalId={goalId} onDone={onDone} />;
     case "raise_budget":
       return <Button size="xs" variant="default" onClick={send(OPEN_SETTINGS)}>Raise the budget</Button>;
     // A base branch that fails its checks: one press starts the task that fixes it.

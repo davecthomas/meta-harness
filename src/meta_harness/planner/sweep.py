@@ -94,6 +94,7 @@ from meta_harness.planner import (
     covered,
     repos,
     sizing,
+    ready,
     splits,
     store,
     tracker_progress,
@@ -139,6 +140,8 @@ class SweepResult:
     refused: list[str] = field(default_factory=list)
     # Issues held for an operator instead of made tasks: sized large, or missing what a strict goal asks for.
     held: list[str] = field(default_factory=list)
+    # Issues left where they are, in another status than their project asks for (ready.py).
+    waiting: list[str] = field(default_factory=list)
     # Held issues the planner split itself after the sweep (auto_split.py).
     split: list[str] = field(default_factory=list)
     closed: list[str] = field(default_factory=list)
@@ -331,16 +334,18 @@ async def cancel_goal_tasks(goal: dict, tasks: TaskClient, who: str) -> dict[str
     return done
 
 
-def issues_done(links: list[dict]) -> bool:
+def issues_done(links: list[dict], goal: dict | None = None) -> bool:
     """Whether a goal's issues are all closed, a split one counting as closed once its parts are, whatever its
-    tracker could do with it. A goal that never held an issue waits for its first one."""
+    tracker could do with it. One the goal goes on without, for its status, is not counted (ready.set_aside).
+    A goal that never held an issue it works on waits for its first one."""
     by_ref = {link["ref"]: link for link in links}
-    return bool(links) and all(link["state"] == "closed" or splits.replaced_done(link, by_ref) for link in links)
+    counted = [link for link in links if not ready.set_aside(link, goal or {})]
+    return bool(counted) and all(link["state"] == "closed" or splits.replaced_done(link, by_ref) for link in counted)
 
 
 async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult):
     """Move an active goal to met once every issue it holds is closed and none of its tasks has work left."""
-    if goal["status"] != "active" or not issues_done(await asyncio.to_thread(_links, goal["id"])):
+    if goal["status"] != "active" or not issues_done(await asyncio.to_thread(_links, goal["id"]), goal):
         return
     try:
         unfinished = await asyncio.to_thread(tasks.list, UNFINISHED_TASK_STATUSES, goal["id"], 1)
@@ -359,6 +364,8 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         for issue in issues:
             existing = await asyncio.to_thread(_link, issue.ref)
             mine = existing is not None and existing["goal_id"] == goal["id"]
+            if mine and existing is not None and ready.set_aside(existing, goal):
+                continue
             removed = existing is not None and bool(existing.get("dropped"))
             # An open issue this goal holds, or one it could take in, keeps it open. One an operator removed
             # from this goal does not: the goal never takes it again. One another goal removed is free to take.
@@ -507,6 +514,25 @@ async def _take_in_one(
             await asyncio.to_thread(_hold, issue.ref, reason)
         result.held.append(issue.ref)
         return
+    # An issue in another status than its project asks for stays where it is, until it is in that status or the
+    # goal's owner includes it. After the look at who wrote it: a choice about its status never stands for that.
+    part = bool(issue.awaits_status) and await asyncio.to_thread(_split_part, goal["id"], issue.ref)
+    if ready.waits(issue, existing, part):
+        if not existing:
+            await asyncio.to_thread(
+                _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
+            )
+        seen = (issue.status, issue.awaits_status)
+        if seen != ((existing or {}).get("tracker_status"), (existing or {}).get("awaits_status")):
+            await asyncio.to_thread(_set_status, issue.ref, goal["id"], *seen)
+        if (existing or {}).get("held_reason"):
+            # What held it before is looked at again once its status is settled.
+            await asyncio.to_thread(_hold, issue.ref, None)
+        result.waiting.append(issue.ref)
+        return
+    # A part may have been seen before its split was recorded, and kept as one that waits.
+    if (part or not issue.awaits_status) and (existing or {}).get("awaits_status"):
+        await asyncio.to_thread(_set_status, issue.ref, goal["id"], None, None)
     # An issue that changes a workflow file is a person's: the code host refuses a push of one from the
     # meta-harness's App, on purpose, so the task would run to the end and fail at the push. No answer lifts
     # this hold, since none makes the push go through.
@@ -544,8 +570,10 @@ async def _take_in_one(
         return
     # A planned goal runs what its plan covers. An issue that joins after the plan was approved (its label put
     # on later, or assigned later) waits as a proposed addition, for an operator to add it or plan again. One the
-    # plan settled, one an operator picked by ref, and one run anyway have all been looked at.
+    # plan settled, one an operator picked by ref, one run anyway, and one its owner included whatever its
+    # status (ready.py) have all been looked at.
     covered = any((existing or {}).get(key) for key in ("planned_at", "picked", "run_anyway"))
+    covered = covered or (existing or {}).get("status_choice") == ready.INCLUDE
     if not covered and goal.get("planned") and goal.get("plan_approved_at"):
         # A part of an issue the plan covered, made by splitting it, is that issue's work and no addition.
         covered = await asyncio.to_thread(_split_part, goal["id"], issue.ref)
@@ -1076,6 +1104,11 @@ def _set_approved(ref: str, approved: str) -> None:
 def _earlier_copy(goal_id: str, ref: str, content: str) -> str | None:
     with db.connect(autocommit=True) as conn:
         return store.earlier_copy(conn, goal_id, ref, content)
+
+
+def _set_status(ref: str, goal_id: str, status: str | None, awaits: str | None) -> None:
+    with db.connect(autocommit=True) as conn:
+        store.set_link_status(conn, ref, goal_id, status, awaits)
 
 
 def _hold(ref: str, reason: str | None) -> None:

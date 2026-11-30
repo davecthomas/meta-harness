@@ -69,7 +69,7 @@ export interface PlanItem {
 
 // What a plan asks of the operator now: its state, a sentence or two, and its buttons.
 export interface PlanAsk {
-  state: "none" | "drafting" | "improving" | "fix_waiting" | "incomplete" | "cannot_approve" | "ready" | "approved";
+  state: "none" | "choosing" | "drafting" | "improving" | "fix_waiting" | "incomplete" | "cannot_approve" | "ready" | "approved";
   says: string;
   buttons: { action: "approve_plan" | "replan" | "accept_fix" | "dismiss_fix" | "raise_budget" | "fix_findings" | "review_plan"; label: string }[];
   // A second way to act beside a running review: approve the plan as it is now.
@@ -213,6 +213,12 @@ export interface IssueProgress {
   checks_named?: string[];
   // Why the issue waits for an operator instead of becoming a task: Run anyway or Split answers it.
   held_reason?: string | null;
+  // The status it is in, the one its project needs, what the goal's owner chose for it, and whether it stays
+  // where it is for that.
+  tracker_status?: string | null;
+  awaits_status?: string | null;
+  status_choice?: "include" | "leave_out" | null;
+  waits_for_status?: boolean;
   // The issues an operator split it into: a split issue is not split again.
   split_into?: string[];
 }
@@ -408,6 +414,9 @@ export const goalsApi = {
   // track: whether the plan's new tasks become issues in the goal's tracker, or are kept in the meta-harness.
   approvePlan: (id: string, track = true) => call<GoalPlan>(`/v1/goals/${id}/approve`, { method: "POST", body: JSON.stringify({ track }) }),
   // A held issue: make it a task whatever its size and gaps, or create the smaller issues it splits into.
+  // planned: false when the goal has no issue left to plan over, so it went back to not started.
+  chooseStatuses: (id: string, include: string[], leave_out: string[]) =>
+    call<{ planned: boolean }>(`/v1/goals/${id}/issues/statuses`, { method: "POST", body: JSON.stringify({ include, leave_out }) }),
   runAnyway: (id: string, ref: string) =>
     call<{ goal_id: string; ref: string; run_anyway: boolean }>(`/v1/goals/${id}/issues/run-anyway`, {
       method: "POST",

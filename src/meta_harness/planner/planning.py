@@ -25,7 +25,7 @@ from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.planner import voice
 from meta_harness.trackers.base import TrackerError
-from meta_harness.planner import assignees, draft_sizes, planning_spend, plans, specs, splits, store
+from meta_harness.planner import assignees, draft_sizes, planning_spend, plans, ready, specs, splits, store
 from meta_harness.planner.drafting import PLANNER_CONFIG_PATH
 from meta_harness.planner.tracker import Issue, ref_for, task_text
 from meta_harness.run_service import provenance, writing
@@ -364,6 +364,7 @@ async def collect(
     events: Events,
     sizer: Any = None,
     issues_of: Any = None,
+    complete_of: Any = None,
 ) -> dict | None:
     """Turns an ended planning task's drafts into the goal's next plan version. Returns the plan saved, or None
     when the goal has no planning task, the task still runs, its plan is saved already, or another collecting
@@ -378,12 +379,14 @@ async def collect(
         return None
     _collecting.add(goal["id"])
     try:
-        return await _collect(goal, tasks, events, sizer, issues_of)
+        return await _collect(goal, tasks, events, sizer, issues_of, complete_of)
     finally:
         _collecting.discard(goal["id"])
 
 
-async def _collect(goal: dict, tasks: TaskClient, events: Events, sizer: Any, issues_of: Any) -> dict | None:
+async def _collect(
+    goal: dict, tasks: TaskClient, events: Events, sizer: Any, issues_of: Any, complete_of: Any = None
+) -> dict | None:
     """collect, for the one caller that has the goal.
 
     With a sizer, each new task is sized as an issue is before it runs (draft_sizes.py). One that is too
@@ -391,6 +394,9 @@ async def _collect(goal: dict, tasks: TaskClient, events: Events, sizer: Any, is
     issues_of too (the goal's issues to plan over), the planner is then sent back to resize those tasks, for
     the planning configuration's resize_rounds at most: the goal keeps a planning task, and its page says the
     planner is still working.
+
+    With complete_of (whether the goal's new issues must be complete), a goal whose project asks for a status
+    is held to what a strict goal is: Muxxy moves what it creates there to that status (ready.py).
 
     A task that failed, or drafted nothing, saves a plan with no drafts and the reason, so the operator sees
     why and can ask for a new one.
@@ -421,7 +427,9 @@ async def _collect(goal: dict, tasks: TaskClient, events: Events, sizer: Any, is
     drafts, items, summary, gaps, invalid = (found[k] for k in ("drafts", "items", "summary", "gaps", "invalid"))
     gap_choices = found.get("gap_choices") or {}
     stopped = stopped_at(task)
-    oversized = await draft_sizes.findings(goal, drafts, sizer, events) if drafts else []
+    complete = bool(drafts) and complete_of is not None and bool(await complete_of(goal))
+    held_to = {**goal, "strict_issues": True} if complete else goal
+    oversized = await draft_sizes.findings(held_to, drafts, sizer, events) if drafts else []
     drafts = draft_sizes.with_sizes(goal, drafts) if sizer is not None else drafts
     invalid = [*invalid, *draft_sizes.reasons(oversized)]
 
@@ -706,6 +714,13 @@ async def approve(
         raise PlanError("the goal has no plan yet: its planning task has not ended")
     if plan["invalid"]:
         raise PlanError(f"the plan cannot be approved: {'; '.join(plan['invalid'])}")
+    # Looked at again here: a draft may have been edited since its planning run ended.
+    status = await ready.asked_for(writer)
+    if status and (lacking := ready.incomplete(plan["drafts"])):
+        raise PlanError(
+            f"the plan cannot be approved: its new issues go to {status}, so each must be complete, and "
+            f"{'; '.join(lacking)}. Then approve again"
+        )
     label = goal["label"] or goal_label(goal)
     # The issue the goal's tracker settings name to hold its plan's issues; only the goal's own tracker has it.
     parent = str((goal.get("tracker_settings") or {}).get("parent") or "").strip() if tracked else ""
@@ -772,6 +787,7 @@ async def approve(
             )
             # Assigned once it is noted, so a person the tracker refuses never costs the issue: it is reported.
             await assignees.assign_new(goal, writer, ref, draft["repo"], events)
+            await ready.make_ready(goal, writer, ref, events)
     except TrackerError as err:
         made = f" after creating {len(created)} of {len(plan['drafts'])} issues" if created else ""
         raise PlanError(f"{REFUSED}{made}: {err}. Approve again to carry on") from err
