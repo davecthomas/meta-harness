@@ -65,7 +65,8 @@ test("each repo has its own pull requests and counts, in the planner's order", a
   for (const said of ["Blocked 0", "Waiting 0", "In review 0", "Left open 1", "Merged 1", "Closed 0"]) expect(api.getByText(said)).toBeTruthy();
   expect(web.queryByText(/not shown/)).toBeNull();
   expect(api.getByText("6 older not shown")).toBeTruthy();
-  expect(web.getByText(/^Last contribution /)).toBeTruthy();
+  expect(web.getByText(/^2 pull requests · last contribution /)).toBeTruthy();
+  expect(api.getByText(/^8 pull requests · last contribution /)).toBeTruthy();
   expect(web.getByRole("link", { name: "o/web" }).getAttribute("href")).toBe("https://github.com/o/web");
 });
 

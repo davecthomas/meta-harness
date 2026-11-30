@@ -59,7 +59,7 @@ function RepoPullRequests({ repo, prs }: { repo: RepoActivity; prs: PullRequestC
         <Title order={3} fz="md" fw={500} ff="monospace" style={{ overflowWrap: "anywhere", minWidth: 0 }}>
           <Anchor href={`https://github.com/${repo.repo}`} target="_blank" rel="noreferrer" inherit>{repo.repo}</Anchor>
         </Title>
-        <Text size="xs" c="dimmed">Last contribution {when(repo.contributed_at)}</Text>
+        <Text size="xs" c="dimmed">{repo.total} pull request{repo.total === 1 ? "" : "s"} · last contribution {when(repo.contributed_at)}</Text>
       </Group>
       <Group gap={3}>
         {prs.map((pr) => <Cell key={pr.task_id} pr={pr} open={open} />)}
