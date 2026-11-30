@@ -57,7 +57,7 @@ def restart(tasks: Any, task: dict[str, Any], who: str) -> str:
 
 def register(
     app: FastAPI,
-    operator: Callable[..., str],
+    operator: Callable[..., Any],
     load: Callable[[str], dict],
     move: Callable[[str, str, str, set[str]], dict],
     tasks: Any,
