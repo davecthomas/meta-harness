@@ -103,6 +103,7 @@ export function Activity() {
   if (!found && !failed) return <Center h={200}><Loader aria-label="Loading the pull requests" /></Center>;
   return (
     <>
+      <Title order={2} fz="lg" mb="sm">GitHub activity from Muxxy</Title>
       {failed && <ReadFailed what="the pull requests" error={failed} />}
       {found?.repos.length === 0 && (
         <Paper withBorder p="lg" radius="md" data-testid="no-repo-activity">

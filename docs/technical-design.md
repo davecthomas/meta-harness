@@ -4028,8 +4028,11 @@ on the first issue, with the action that opens it.
   console users who may sign in, by email, for any repo.
 - Built: `choices("assignee", scope)` offers those people for the goal
   setting. GitHub takes the scope's `repos` (comma-separated) and lists the
-  logins every one of them can assign. Jira takes `project`. It serves the
-  console's pick.
+  logins every one of them can assign. Jira takes `project`. Its people are
+  kept for ten minutes for each project, requests at the same time share one
+  read, and after a full first page the rest are read a few at a time. A
+  failed read is not kept. `assign` asks Jira about the person each time. It
+  serves the console's pick.
 - Built: `assign(ref, person)` sets the issue's assignee. It returns whether
   it changed anything, and changes nothing on an issue that has an assignee.
   A person the tracker cannot assign is a `TrackerError` that is not
@@ -5753,7 +5756,7 @@ Overview. A person's Settings page does not repeat the deployment's trackers.
 | Tasks | One task: its issue, every ai-api-unified router routing decision, every run including fallbacks, every check result, the diff and the pull request. Each review round's verdict and findings and the fix run it led to. The merge, and cost per run | Take over, hand back, cancel |
 | Run | Live timeline of the run's events: each turn's model call (model, thinking, tokens, cost, latency) and its ai-api-unified decisions (the model that served it, fallbacks, guardrail blocks, cache hits), tool calls, file changes, test runs, compactions and guardrail blocks, the OpenTelemetry trace, and the per-run sandbox | Take over, cancel |
 | Live runs | Every run in flight across every goal: task, repo, model, turn, spend as it accrues, time since its last event | Take over, cancel |
-| Repos, Activity tab | Under Repos in the left pane, at `/repos?tab=activity`. One box for each repo with a pull request from a task created in the last 13 weeks, the most recent contribution first (`GET /v1/activity`). Each box has the repo's name, how many pull requests it has and the time of its last contribution. Its pull requests are cells, oldest first, colored by state (blocked and waiting strongest). Each state's count is beside its color, and every repo uses the same colors. The box says how many older pull requests it leaves out. A failed read keeps what the last one found and says to reload. Where the work and the money went, by goal, repo, label or pull request outcome, is the Performance page's (`console/src/features/repos/Activity.tsx`) | Open a cell's latest run (`/tasks/{id}?run=`) |
+| Repos, Activity tab | Under Repos in the left pane, at `/repos?tab=activity`, headed "GitHub activity from Muxxy". One box for each repo with a pull request from a task created in the last 13 weeks, the most recent contribution first (`GET /v1/activity`). Each box has the repo's name, how many pull requests it has and the time of its last contribution. Its pull requests are cells, oldest first, colored by state (blocked and waiting strongest). Each state's count is beside its color, and every repo uses the same colors. The box says how many older pull requests it leaves out. A failed read keeps what the last one found and says to reload. Where the work and the money went, by goal, repo, label or pull request outcome, is the Performance page's (`console/src/features/repos/Activity.tsx`) | Open a cell's latest run (`/tasks/{id}?run=`) |
 | Routing | Tier picked versus the candidate whose run finished, classifier confidence, floors and ceilings by modality, moves between candidates and escalations | |
 | Pool | Per-run sandboxes by image and state, warm targets versus actual, lease latency, health failures | |
 | Spend and performance | Cost by goal, modality, repo, model, harness profile and routing tier. Cost per merged pull request and time to merge, by modality. Dollar-hours per completed task over time. Cache hit rate | |

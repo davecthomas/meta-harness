@@ -54,6 +54,7 @@ test("each repo has its own pull requests and counts, in the planner's order", a
 
   const boxes = await screen.findAllByTestId(/^repo-activity-/);
   expect(asked).toEqual(["/v1/activity?days=91"]);
+  expect(screen.getByRole("heading", { level: 2, name: "GitHub activity from Muxxy" })).toBeTruthy();
   expect(boxes.map((box) => within(box).getByRole("heading").textContent)).toEqual(["o/web", "o/api"]);
   expect(boxes.map((box) => within(box).getAllByTestId(/^cell-/).map((cell) => cell.getAttribute("data-state")))).toEqual([
     ["blocked", "waiting"],
