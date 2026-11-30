@@ -215,7 +215,7 @@ def test_the_task_policys_merge_wait_is_whole_minutes_or_left_out(monkeypatch):
     ]
     for bad in (-1, 1.5, "60", True):
         assert kinds.check_task_policy({**policy, "merge_wait_minutes": bad}) == [
-            "merge_wait_minutes must be a whole number of minutes, 0 or more (0: merge without waiting)"
+            "merge_wait_minutes must be a whole number of minutes, 0 or more (0: the default branch is not repaired)"
         ]
 
 
