@@ -11,6 +11,8 @@ export interface GitHubConnection {
   connected: boolean;
   login: string | null;
   scopes: string;
+  // Whether the connection may change workflow files. False for one made before Muxxy asked for it.
+  workflows?: boolean;
   connected_at: string | null;
   // The accounts and organizations the operator chose to use. Empty: every one the connection reaches.
   owners: string[];

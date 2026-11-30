@@ -87,6 +87,14 @@ SCENARIOS = {
         "auto_merge": True,
         "merge_checks": ["silent"],
     },
+    # After the workflow-approval patch: the push waits for a person to approve its change to a workflow file.
+    "patched-workflow-approval": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "approvals": ["d1"],
+        "approve": True,
+    },
     # After the base-repair patch: the merge waits through a rerun of the base's failed checks, then merges.
     "patched-base-repair": {
         "verdicts": [CLEAN],
@@ -296,12 +304,14 @@ async def test_record_a_history(env, name):  # noqa: F811 - env is the fixture i
     claim, operator_verdict = scenario.pop("claim", ""), scenario.pop("operator_verdict", "")
     # An operator's words to a held review, sent once the round waits for them.
     words = scenario.pop("words", [])
+    # A person's approval of a workflow change, sent once the push waits for it.
+    approve = scenario.pop("approve", False)
     script = Script(**scenario)
     script.auto_merge = auto_merge
     workflow_id = f"run-task-{name}"
     activities = [*script.activities(), *_task_activities(review, goal_id, task_type)]
     waiting = asyncio.Event()
-    if claim or words:
+    if claim or words or approve:
         # An operator's review: the claim arrives with the start, and the verdict once the round waits for it.
         # Or an operator's words to a review held for them.
         @activity.defn(name="budget_hold")
@@ -326,6 +336,9 @@ async def test_record_a_history(env, name):  # noqa: F811 - env is the fixture i
         if claim:
             await asyncio.wait_for(waiting.wait(), timeout=30)
             await handle.signal(RunTask.operator_message, review_word(2, f"verdict:{operator_verdict}"))
+        if approve:
+            await asyncio.wait_for(waiting.wait(), timeout=30)
+            await handle.signal(RunTask.operator_message, OperatorMessage(message_id=1, text="d1", when="workflow"))
         if words:
             await asyncio.wait_for(waiting.wait(), timeout=30)
             for n, word in enumerate(words, 1):

@@ -55,6 +55,7 @@ export const WORK_EVENTS = [
   "pull_request_opened", "pull_request_merged", "pull_request_closed", "pull_request_reviewed", "pull_request_checks",
   "budget_hold", "budget_decision", "review_hold", "review_proceeded", "run_service_lost",
   "operator_review_claimed", "operator_review_released", "operator_review_submitted",
+  "workflow_change_held", "workflow_change_approved",
 ];
 
 // Where the work's events are streamed from, starting at the newest.

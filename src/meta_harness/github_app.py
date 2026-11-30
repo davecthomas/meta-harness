@@ -127,6 +127,12 @@ class GitHubApps:
             self._tokens[key] = (minted["token"], expires)
             return minted["token"]
 
+    async def may(self, repo: str, permission: str) -> bool:
+        """Whether the App's installation on the repo grants writing this, such as `workflows`."""
+        async with self._client(f"Bearer {self._jwt(self.app_for(repo))}") as http:
+            found = await _call(http, "GET", f"/repos/{repo}/installation")
+        return (found.get("permissions") or {}).get(permission) == "write"
+
     async def installed(self) -> list[dict[str, Any]]:
         """Every repo each configured app is installed on, with the page that installs the app on more.
 

@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from meta_harness import auth, budget_request, db, local_repos, owners
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import standing
-from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store
+from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
 
 
 class Events(Protocol):
@@ -129,6 +129,11 @@ class RecoverIn(BaseModel):
     why: str = Field(min_length=1, max_length=500)
     # What the task's runs have spent so far, which its next workflow counts against its spend limit.
     spent_usd: Decimal = Field(default=Decimal(0), ge=0)
+
+
+class ApproveIn(BaseModel):
+    # The change that was shown: an approval is for that one and no other.
+    digest: str = Field(min_length=64, max_length=64)
 
 
 class StoppedIn(BaseModel):
@@ -613,6 +618,45 @@ def create_app(
         events.emit("budget_decision", decided, task_id=task_id, actor=who.actor)
         return task
 
+    @app.get("/v1/tasks/{task_id}/workflow-change")
+    def workflow_change(task_id: str, who: Caller = Depends(caller)) -> dict:
+        """The change to the repo's workflow files that the task's push waits with: its digest, the files and
+        the whole change. 404 when it waits with none."""
+        try:
+            with app.state.pool.connection() as conn:
+                visible(store.get(conn, task_id), who)
+                change = workflow_changes.waiting(conn, task_id)
+        except store.NotFound as err:
+            raise HTTPException(status_code=404, detail="no such task") from err
+        if change is None:
+            raise HTTPException(status_code=404, detail="the task has no workflow change waiting for approval")
+        return change
+
+    @app.post("/v1/tasks/{task_id}/workflow-change/approve", status_code=202)
+    def approve_workflow_change(task_id: str, body: ApproveIn, who: Caller = Depends(caller)) -> dict:
+        """A person approves the change they were shown, by its digest, and the task then pushes it. Only the
+        person signed in to the console who can see the task: never an API key or a service's own work, since
+        the changed workflow runs with the repo's secrets. 409 when the task waits with another change."""
+        person = owners.asking()
+        if not who.service or not person:
+            raise HTTPException(
+                status_code=403,
+                detail="only a person signed in to the console can approve a workflow change. Approve it on the "
+                "task's page",
+            )
+        try:
+            with app.state.pool.connection() as conn:
+                visible(store.get(conn, task_id), who)
+                change = workflow_changes.approve(conn, task_id, body.digest, person)
+                task = store.get(conn, task_id)
+        except store.NotFound as err:
+            raise HTTPException(status_code=404, detail="no such task") from err
+        except workflow_changes.ChangeError as err:
+            raise HTTPException(status_code=409, detail=str(err)) from err
+        approved = {"digest": body.digest, "files": change["files"]}
+        events.emit("workflow_change_approved", approved, task_id=task_id, actor=person)
+        return task
+
     @app.get("/v1/messages/pending")
     def pending(who: Caller = Depends(service_only)) -> dict:
         """Operator messages the scheduler has yet to hand over. Services only."""
@@ -864,6 +908,9 @@ def create_app(
         # A review held before its fix run, or a round waiting for the verdict of the operator who took it over.
         if task["waiting_on"] in ("review", "operator_review") and before.get("waiting_on") != task["waiting_on"]:
             events.emit("review_hold", {"reason": task["status_reason"] or ""}, task_id=task_id, actor=who.actor)
+        if task["waiting_on"] == "workflow_change" and before.get("waiting_on") != "workflow_change":
+            reason = {"reason": task["status_reason"] or ""}
+            events.emit("workflow_change_held", reason, task_id=task_id, actor=who.actor)
         return task
 
     return app

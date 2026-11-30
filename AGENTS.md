@@ -74,7 +74,10 @@ and what is planned.
   its `Context` (destination, kind, and whether a model, this code or a person
   wrote it) and posts what `prepare` returns.
 - Only the control plane writes to a code host. Nothing in a per-run sandbox
-  may hold a code-host credential or write where the host will run it.
+  may hold a code-host credential or write where the host will run it. A
+  change to a workflow file is pushed only by `code_host.publish`, and only
+  once a person has approved exactly that change
+  (`src/meta_harness/tasks/workflow_changes.py`).
 - Keep `docs/technical-design.md` true to the code: a change that alters a
   documented behavior updates the design in the same pull request.
 - A pull request sets no version. The version of a commit is worked out

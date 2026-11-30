@@ -62,6 +62,9 @@ _PERMANENT = re.compile(
             r"keep ending without finishing",
             # The code host refuses a workflow file pushed by the App, every time.
             r"may not change a workflow file",
+            r"nobody approved its change",
+            r"too long for a person to approve",
+            r"nobody to ask, so nothing was pushed",
             r"without `workflows` permission",
         ]
     ),

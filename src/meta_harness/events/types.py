@@ -186,6 +186,17 @@ REGISTRY: list[EventType] = [
     # A review held for an operator before its fix run, a finding they dismissed, and their word to go on
     # An operator took a task's review over, gave it back, or gave their verdict
     EventType("operator_review_claimed", 1, _object({}, [])),
+    # A task's push waits for a person to approve its change to a workflow file (tasks/workflow_changes.py), and
+    # that person's approval of exactly that change. The actor of the approval is the person.
+    EventType("workflow_change_held", 1, _object({"reason": {"type": "string"}}, ["reason"])),
+    EventType(
+        "workflow_change_approved",
+        1,
+        _object(
+            {"digest": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}}},
+            ["digest", "files"],
+        ),
+    ),
     EventType("operator_review_released", 1, _object({}, [])),
     EventType(
         "operator_review_submitted",

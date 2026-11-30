@@ -517,6 +517,8 @@ def asks(need: dict, goal: dict, task: dict | None) -> str:
         return "Finish the review"
     if need["action"] == "open_task" and waiting == "review":
         return "Decide on the review"
+    if need["action"] == "open_task" and waiting == "workflow_change":
+        return "Approve a workflow change"
     if need["action"] == "raise_budget" and goal.get("status") != "budget_exhausted":
         return "Over budget" if goal.get("budget_state") == "over" else ASKS["raise_budget"]
     return ASKS.get(need["action"], ASKS["open_task"])
@@ -574,6 +576,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return f"{name} waits for the review {task.get('review_claimed_by') or 'an operator'} took over."
     if action == "open_task" and waiting == "review":
         return f"{name}: its review asks for changes and waits for you."
+    if action == "open_task" and waiting == "workflow_change":
+        return f"{name} changed a workflow file. Nothing is pushed until you read the change and approve it."
     if action == "open_task" and waiting:
         return f"{name} waits on your answer: {_short(waiting)}."
     standing = (task or {}).get("standing") or {}

@@ -450,3 +450,11 @@ def test_a_merge_that_was_asked_for_is_seen_through_once_the_base_passes(autonom
     assert (merges.owner, merges.action) == ("supervisor", "merge")
     never_asked = decide(dataclasses.replace(asked, merge_asked=False))
     assert (never_asked.owner, never_asked.action) == ("operator", "")
+
+
+@pytest.mark.parametrize("autonomy", ["ask", "standard", "full", "yolo"])
+def test_a_workflow_change_waits_for_its_operator_at_every_level(autonomy):
+    facts = Facts("running", workflow="running", goal="active", waiting_on="workflow_change", autonomy=autonomy)
+    held = decide(facts)
+    assert (held.owner, held.situation, held.action) == ("operator", "workflow_change", "")
+    assert "Approve and push" in held.ask

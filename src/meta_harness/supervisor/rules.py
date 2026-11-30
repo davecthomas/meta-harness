@@ -44,7 +44,7 @@ PULLS = ("none", "open", "merged", "closed", "unknown")
 GOALS = ("none", "planning", "active", "paused", "stalled", "budget_exhausted", "met", "canceled")
 # The goals whose sweep moves their tasks.
 SWEPT = ("active", "budget_exhausted")
-WAITING_ON = ("", "budget", "review", "operator_review")
+WAITING_ON = ("", "budget", "review", "operator_review", "workflow_change")
 # What the supervisor does itself. None: nothing, someone else has the task.
 ACTIONS = (
     "recover",
@@ -364,6 +364,14 @@ def _running(facts: Facts) -> Decision:
             "operator_review",
             "a person took over this review round, and the task waits for their verdict",
             ask="Submit the review's verdict, or give the review back to the agent.",
+        )
+    if facts.waiting_on == "workflow_change":
+        return Decision(
+            "operator",
+            "workflow_change",
+            "it changed a workflow file, which GitHub runs with the repository's secrets as soon as it is pushed. "
+            "Nothing is pushed until you approve the change",
+            ask="Read the change on the task's page, then press Approve and push, or cancel the task.",
         )
     return Decision("workflow", "working", "the task is running")
 

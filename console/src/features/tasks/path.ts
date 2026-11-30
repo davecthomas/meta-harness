@@ -68,6 +68,7 @@ export const STEP_EVENTS = [
   "pull_request_opened", "pull_request_checks", "pull_request_reviewed", "pull_request_merged", "pull_request_closed",
   "merge_checks", "task_retried", "task_driven", "task_recovered", "task_standing", "task_held", "task_admitted",
   "task_unblocked", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "finding_dismissed",
+  "workflow_change_held", "workflow_change_approved",
   "operator_review_claimed", "operator_review_released", "operator_review_submitted", "operator_message", "attempt_chosen", "writing_checked",
   "provenance_added",
   "pull_request_summary",
@@ -342,6 +343,13 @@ export function steps(events: MhEvent[]): Step[] {
       }
       case "review_hold":
         waitFor({ key: `p${e.position}`, column: 3, title: "Waiting for a person", detail: moneyText(String(p.reason ?? "")), tone: "warn", start: time });
+        break;
+      case "workflow_change_held":
+        waitFor({ key: `p${e.position}`, column: 1, title: "Waiting for approval", detail: String(p.reason ?? ""), tone: "warn", start: time });
+        break;
+      case "workflow_change_approved":
+        note(`${who} approved the change to ${((p.files as string[]) ?? []).join(", ")}`);
+        endWait(time);
         break;
       case "operator_review_claimed":
         waitFor({ key: `p${e.position}`, column: 3, title: `Review taken by ${who}`, detail: "", tone: "warn", start: time });
