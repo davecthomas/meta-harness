@@ -348,6 +348,7 @@ test("a sysadmin viewing as a regular user sees a strip across the top with the 
   expect(strip.closest("header")).not.toBeNull();
   expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
 
+  expect(within(strip).getByRole("link", { name: "New user setup" }).getAttribute("href")).toBe("/setup?step=1");
   fireEvent.click(within(strip).getByRole("button", { name: "Back to sysadmin view" }));
 
   await vi.waitFor(() => expect(reload).toHaveBeenCalled());

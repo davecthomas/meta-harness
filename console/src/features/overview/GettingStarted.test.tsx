@@ -12,7 +12,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const tracker = (more: object) => ({ scheme: "github", title: "GitHub Issues", configured: true, signed_in: true, settings: [], goal_settings: [], credentials: [], missing_credentials: [], ...more });
 
-function show(have: { repos?: number; goals?: number; tasks?: number; signedIn?: boolean; github?: boolean; key?: boolean; deploymentKeys?: boolean }, admin = true) {
+function show(have: { repos?: number; goals?: number; tasks?: number; signedIn?: boolean; github?: boolean; key?: boolean; deploymentKeys?: boolean }) {
   vi.stubGlobal("fetch", (url: string) => {
     // A deployment with users' own connections and keys answers for each; one without has no step for it.
     if (url.startsWith("/v1/github/connection") && have.github !== undefined) {
@@ -34,7 +34,7 @@ function show(have: { repos?: number; goals?: number; tasks?: number; signedIn?:
   return render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <AdminProvider value={admin}>
+        <AdminProvider value={true}>
           <GettingStarted />
         </AdminProvider>
       </MemoryRouter>
@@ -59,22 +59,7 @@ test("the next step moves on as each is done", async () => {
   expect(within(screen.getByTestId("step-goal")).getByRole("link", { name: "New goal" })).toBeTruthy();
 });
 
-test("a new user sees their own steps and none of the sysadmin's: connect GitHub, add a model key, create a goal", async () => {
-  show({ signedIn: false, github: false, key: false }, false);
-  const list = await screen.findByTestId("getting-started");
-  expect(list.textContent).toContain("0 of 3 done");
-  expect(screen.queryByTestId("step-repo")).toBeNull();
-  expect(screen.queryByTestId("step-tracker")).toBeNull();
-  expect(list.textContent).not.toContain("ask one");
-  expect(within(screen.getByTestId("step-github")).getByRole("link", { name: "Open Settings" }).getAttribute("href")).toBe("/settings");
-  expect(screen.getByTestId("step-key").textContent).toContain("A goal cannot start without one");
-  expect(screen.getByTestId("step-goal")).toBeTruthy();
-});
-
-test("a connected user with a key has only a goal left, and an admin on the deployment's keys needs none of their own", async () => {
-  const user = show({ github: true, key: true }, false);
-  expect((await screen.findByTestId("getting-started")).textContent).toContain("2 of 3 done");
-  user.unmount();
+test("a sysadmin on the deployment's keys needs none of their own", async () => {
   show({ repos: 1, github: true, key: false, deploymentKeys: true });
   await screen.findByTestId("getting-started");
   expect(screen.getByTestId("step-key").getAttribute("data-done")).toBe("true");
