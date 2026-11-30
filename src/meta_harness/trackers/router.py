@@ -2,9 +2,10 @@
 the repo's issues live in, or the one the ref names."""
 
 from collections.abc import Callable
+from typing import cast
 
 from meta_harness.trackers import registry
-from meta_harness.trackers.base import Issue, Source, Tracker, TrackerError, scheme_of
+from meta_harness.trackers.base import Issue, MakesEpics, Source, Tracker, TrackerError, scheme_of
 from meta_harness.trackers.own import SCHEME as OWN
 
 
@@ -56,7 +57,7 @@ class WithOwn:
         return await self.primary.create_issue(repo, title, body, labels, **_under(parent))
 
     async def create_epic(self, repo: str, title: str, body: str) -> Issue:
-        return await self.primary.create_epic(repo, title, body)
+        return await cast(MakesEpics, self.primary).create_epic(repo, title, body)
 
     def _told(self, ref: str) -> Tracker | None:
         """The tracker to tell of the issue's progress; None for one that shows it by itself."""
@@ -177,7 +178,7 @@ class Trackers:
         return await self.for_repo(repo).create_issue(repo, title, body, labels, **_under(parent))
 
     async def create_epic(self, repo: str, title: str, body: str) -> Issue:
-        return await self.for_repo(repo).create_epic(repo, title, body)
+        return await cast(MakesEpics, self.for_repo(repo)).create_epic(repo, title, body)
 
     async def comment(self, ref: str, body: str) -> str:
         return await self.for_ref(ref).comment(ref, body)

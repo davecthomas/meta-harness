@@ -132,12 +132,6 @@ class Tracker(Protocol):
         left off, and the issue is created without one: the returned Issue's `parent` says what was set."""
         ...
 
-    async def create_epic(self, repo: str, title: str, body: str) -> Issue:
-        """Creates the one issue that stands for a goal's whole plan, which the plan's tasks are created
-        under: an epic where the tracker has them (Jira), else a plain issue. It carries no goal label, so no
-        goal takes it in as a task."""
-        ...
-
     async def comment(self, ref: str, body: str) -> str:
         """Adds a comment to the issue. Returns the comment's address, or "" when the tracker gives none."""
         ...
@@ -189,17 +183,6 @@ class Tracker(Protocol):
     async def assignee(self, ref: str) -> str:
         """Who the issue is assigned to, as the id `assign` takes and `choices("assignee")` lists (GitHub: a
         login; Jira: an account id; the own tracker: a console user's email). "" when no one is."""
-        ...
-
-    async def people(self, repo: str) -> list[dict[str, str]]:
-        """The people the repo's issues can be assigned to, for the bound goal: each as the id `assign` takes
-        (`value`) and a name a person reads (`label`), sorted by name (GitHub: the repo's assignable logins;
-        Jira: the bound goal's project's assignable accounts, empty when no project is bound; the own tracker:
-        the console's users by email). `choices("assignee")` offers these for the goal setting.
-
-        Raises:
-            TrackerError: The tracker could not list them, or repo is not owner/name.
-        """
         ...
 
     async def assign(self, ref: str, person: str) -> bool:
@@ -300,6 +283,32 @@ class Setting:
 # The goal setting that names who the goal's issues are assigned to, one of the people the tracker's
 # `choices("assignee")` lists.
 ASSIGNEE = "assignee"
+
+
+class MakesEpics(Protocol):
+    """A tracker that can create the issue a goal's whole plan goes under. Not every one can, so a caller looks
+    for `create_epic` first."""
+
+    async def create_epic(self, repo: str, title: str, body: str) -> Issue:
+        """Creates the one issue that stands for a goal's whole plan, which the plan's tasks are created
+        under: an epic where the tracker has them (Jira), else a plain issue. It carries no goal label, so no
+        goal takes it in as a task."""
+        ...
+
+
+class ListsPeople(Protocol):
+    """A tracker that lists who can be assigned each repo's issues. A caller looks for `people` first."""
+
+    async def people(self, repo: str) -> list[dict[str, str]]:
+        """The people the repo's issues can be assigned to, for the bound goal: each as the id `assign` takes
+        (`value`) and a name a person reads (`label`), sorted by name (GitHub: the repo's assignable logins;
+        Jira: the bound goal's project's assignable accounts, empty when no project is bound; the own tracker:
+        the console's users by email). `choices("assignee")` offers these for the goal setting.
+
+        Raises:
+            TrackerError: The tracker could not list them, or repo is not owner/name.
+        """
+        ...
 
 
 def assignee_setting(people: str) -> Setting:
