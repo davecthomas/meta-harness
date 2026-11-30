@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AUTONOMY, AutonomyPicker, autonomyOf } from "./autonomy";
 import { Badge, Group, NumberInput, Stack, Text, TextInput, Textarea } from "@mantine/core";
 import { api, goalTitle, type Goal } from "../../api";
-import { goalSource } from "../trackers/refs";
+import { goalSource, OWN, trackerTitle } from "../trackers/refs";
 import { InlineEdit, InlineSwitch } from "./InlineEdit";
 import { LabelField } from "./LabelField";
 import { RepoPick } from "./RepoPick";
@@ -279,7 +279,7 @@ export function AssigneeField({ goal }: { goal: FieldProps["goal"] }) {
     };
   }, [scheme, named, project, repos]);
   if (!named) {
-    return <Text size="sm">None. Issues are assigned to the goal's owner if the tracker knows their email.</Text>;
+    return <Text size="sm">{scheme === "github" ? "The goal's owner, once they connect GitHub." : scheme === OWN ? "The goal's owner." : `The goal's owner, once they choose their ${trackerTitle(scheme)} account in Settings.`}</Text>;
   }
   const found = people?.find((p) => p.value === named);
   return (

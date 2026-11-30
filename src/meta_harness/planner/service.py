@@ -67,6 +67,7 @@ from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness.planner import (
     acts_as_api,
     activity,
+    assignees,
     auto_split,
     base_fix,
     follow_ups,
@@ -131,7 +132,7 @@ from meta_harness.planner.sweep import (
 )
 from meta_harness.planner.tracker import Tracker, TrackerError, outside_author, parse_ref
 from meta_harness.trackers import registry as tracker_registry
-from meta_harness.trackers.base import Source
+from meta_harness.trackers.base import ASSIGNEE, Source
 from meta_harness.supervisor import ledger
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
@@ -1415,7 +1416,9 @@ def create_app(
         defaults = spec.goal_defaults(site)
         with app.state.pool.connection() as conn:
             mine = settings.read(conn, who).planner.tracker_settings.get(scheme) or {}
-        asked = {setting.name for setting in spec.goal_settings}
+        # Their own account is not among these: New goal starts with it only where the tracker can assign it, and
+        # a goal that names no assignee uses its owner's (assignees.person_for).
+        asked = {setting.name for setting in spec.goal_settings} - {ASSIGNEE}
         chosen = {name: value for name, value in mine.items() if name in asked and value}
         if chosen and spec.check_goal({**defaults, **chosen}, site):
             return defaults
@@ -1465,12 +1468,18 @@ def create_app(
         not typed. The query says what the setting belongs to, which the adapter reads: Jira's `projects` (every
         project of the site) and `project` (the listed ones, for a goal) take none; its `issue_type` and
         `statuses` take `project`, and list that project's own. Empty for a setting with nothing to list. 422
-        when the tracker is not set up, 502 when it cannot be read, each saying why."""
+        when the tracker is not set up, 502 when it cannot be read, each saying why. For `assignee`, `suggested`
+        is the one person with the asker's email, for them to confirm, and `mine` who they are in this tracker
+        (assignees.account_of); each is "" when there is none."""
         adapter = tracker_named(scheme)
         if not hasattr(adapter, "choices"):
             return {"choices": []}
         try:
-            return {"choices": await adapter.choices(setting, dict(request.query_params))}
+            found = await adapter.choices(setting, dict(request.query_params))
+            if setting != ASSIGNEE:
+                return {"choices": found}
+            mine = await asyncio.to_thread(assignees.account_of, who, scheme)
+            return {"choices": found, "suggested": assignees.suggested(found, who), "mine": mine}
         except TrackerError as err:
             raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
 

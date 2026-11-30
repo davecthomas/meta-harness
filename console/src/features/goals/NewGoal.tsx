@@ -182,11 +182,18 @@ export function NewGoal() {
   const asked = trackers.find((t) => t.scheme === tracker)?.goal_settings ?? [];
   // The settings that say where the issues are.
   const places = asked.filter((s) => s.kind !== "switch" && s.name !== "assignee" && s.name !== "parent");
+  // The assignee is picked from the project's or the repos' people: another place's list starts it again.
+  const chosenRepos = chosen.join(",");
+  useEffect(() => {
+    setTrackerSettings(({ assignee: _old, ...rest }) => rest);
+  }, [chosenRepos]);
   function chooseSettings(next: Record<string, string>) {
-    setTrackerSettings(next);
+    const moved = places.some((s) => (next[s.name] ?? "") !== (trackerSettings[s.name] ?? ""));
+    const { assignee: _old, ...rest } = next;
+    setTrackerSettings(moved ? rest : next);
     // A switch changes which issues come in by themselves, and the assignee who gets them. Neither changes
     // where the issues are, so the picked ones stay.
-    if (places.some((s) => (next[s.name] ?? "") !== (trackerSettings[s.name] ?? ""))) setRefs([]);
+    if (moved) setRefs([]);
   }
   // No tracker: the goal has no issues to take in, so its tasks are planned and kept in Muxxy.
   const builtIn = (scheme: string) => !!trackers.find((t) => t.scheme === scheme)?.built_in;

@@ -1,10 +1,10 @@
 # Created by the meta-harness in run t-d07e0a1296b3:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
-"""The planner assigns the issues it creates and starts through the trackers' assign call, matching the goal's
-owner among the people of each issue's own repo (`people(repo)`, assignees.py).
+"""The planner assigns the issues it creates and starts through the trackers' assign call, to the GitHub login
+the goal's owner connected (assignees.py). It lists no one's people to find them.
 
-The planner's API runs against Postgres with a fake tracker shaped like the adapters: it lists people by repo
-and assigns, with no `choices`. No model and no GitHub is called.
+The planner's API runs against Postgres with a fake tracker shaped like the adapters: each repo has the people
+it can assign, and a person it cannot is refused. No model and no GitHub is called.
 """
 
 import pytest
@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from meta_harness.planner.service import create_app
 from meta_harness.trackers.base import unknown_person
 
-from .test_assignees import CHECKS, OWNER, REPO, Sizer, _goal, _payloads, _sweep, _task
+from .test_assignees import CHECKS, OWNER, REPO, Sizer, _connected, _goal, _payloads, _sweep, _task
 from .test_planner import OPERATOR, Events, FakeTasks, _label, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature, _planned, draft
 
@@ -63,7 +63,7 @@ def world(monkeypatch):
         titler=_no_title,
         sizer=sizer,
     )
-    with TestClient(app) as client:
+    with TestClient(app) as client, _connected(OWNER, "dave-gh"):
         yield client, events, tracker, tasks
 
 
@@ -76,12 +76,12 @@ def test_a_plans_issue_is_assigned_when_it_is_created(world):
 
     assert approved.status_code == 200, approved.text
     [issue] = tracker.created
-    assert tracker.assigned == {issue.ref: "dave-gh"}, "the owner is matched by email among the repo's people"
-    assert tracker.people_calls == [REPO]
+    assert tracker.assigned == {issue.ref: "dave-gh"}, "the owner is the login they connected"
+    assert tracker.people_calls == []
     assert _payloads(events, "issue_not_assigned") == []
 
 
-def test_each_issue_is_matched_among_its_own_repos_people(world):
+def test_a_repo_that_cannot_assign_the_owner_is_reported_and_the_other_repos_issue_is_assigned(world):
     client, events, tracker, tasks = world
     goal = _feature(client, repos=[REPO, OTHER])
     _planned(client, events, tasks, goal, [draft("store"), draft("client", repo=OTHER)])
@@ -91,9 +91,9 @@ def test_each_issue_is_matched_among_its_own_repos_people(world):
     assert approved.status_code == 200, approved.text
     by_repo = {issue.repo: issue.ref for issue in tracker.created}
     assert tracker.assigned == {by_repo[REPO]: "dave-gh"}
-    assert sorted(tracker.people_calls) == sorted([REPO, OTHER])
-    assert all(ref != by_repo[OTHER] for ref, _ in tracker.assign_calls), "no one in that repo has the email"
-    assert _payloads(events, "issue_not_assigned") == [], "an owner matched to no one is not reported"
+    [reported] = _payloads(events, "issue_not_assigned")
+    assert (reported["ref"], reported["person"]) == (by_repo[OTHER], "dave-gh")
+    assert "so it can be assigned" in reported["todo"]
 
 
 def test_a_split_part_is_assigned_when_it_is_created(world):

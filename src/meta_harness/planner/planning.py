@@ -786,7 +786,7 @@ async def approve(
                 tags={"goal_id": goal["id"]},
             )
             # Assigned once it is noted, so a person the tracker refuses never costs the issue: it is reported.
-            await assignees.assign_new(goal, writer, ref, draft["repo"], events)
+            await assignees.assign_new(goal, writer, ref, events)
             await ready.make_ready(goal, writer, ref, events)
     except TrackerError as err:
         made = f" after creating {len(created)} of {len(plan['drafts'])} issues" if created else ""

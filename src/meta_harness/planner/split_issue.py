@@ -98,7 +98,7 @@ async def split_issue(
             if parent and made.parent != parent:
                 parent_refused(events, goal_id, ref, made.ref, parent)
             # A person the tracker refuses is reported, and the part stays as created.
-            await assignees.assign_new(goal, writer, made.ref, repo, events, who)
+            await assignees.assign_new(goal, writer, made.ref, events, who)
             # Its parts are complete already: a split without checks and paths is refused (splits.py).
             await ready.make_ready(goal, writer, made.ref, events)
     except TrackerError as err:

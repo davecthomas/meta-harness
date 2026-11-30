@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NativeSelect, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
-import { api, type Tracker } from "../../api";
+import { api, type Tracker, type TrackerChoices } from "../../api";
+import { NewGoalAssignee } from "./NewGoalAssignee";
 
 // The New goal form's part about where the goal's issues are: which tracker, when more than one is set up, and
 // what that tracker asks of a goal, drawn from what its adapter says it needs (Jira: the project). A goal uses
@@ -59,7 +60,19 @@ export function GoalTrackerFields(props: {
         </Text>
       )}
       {shown.map((setting) =>
-        setting.kind === "choice" ? (
+        setting.name === "assignee" ? (
+          <NewGoalAssignee
+            key={`${chosen!.scheme}:${setting.name}`}
+            scheme={chosen!.scheme}
+            title={chosen!.title}
+            label={setting.label}
+            help={setting.help}
+            value={props.settings[setting.name] ?? ""}
+            onChange={(value) => choose(setting.name, value)}
+            scope={{ ...(project ? { project } : {}), ...(repos ? { repos } : {}) }}
+            waiting={asksProject && !project ? "Choose the project first" : undefined}
+          />
+        ) : setting.kind === "choice" ? (
           <ChoiceField
             key={`${chosen!.scheme}:${setting.name}`}
             scheme={chosen!.scheme}
@@ -117,7 +130,11 @@ export function ChoiceField(props: {
   scope?: Record<string, string>;
   waiting?: string;
   keyCase?: boolean;
+  // Told each list as it is read.
+  onLoaded?: (found: TrackerChoices) => void;
 }) {
+  const told = useRef(props.onLoaded);
+  told.current = props.onLoaded;
   const [choices, setChoices] = useState<{ value: string; label: string }[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The scope as text, so a new object with the same values does not ask again.
@@ -127,8 +144,12 @@ export function ChoiceField(props: {
     setChoices(null);
     setError(null);
     if (props.waiting) return;
-    api.trackerChoices(props.scheme, props.name, JSON.parse(scope)).then(
-      (found) => !stale && setChoices(found),
+    api.trackerChoiceList(props.scheme, props.name, JSON.parse(scope)).then(
+      (found) => {
+        if (stale) return;
+        setChoices(found.choices);
+        told.current?.(found);
+      },
       (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
     );
     return () => {
