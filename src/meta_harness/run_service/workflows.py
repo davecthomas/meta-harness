@@ -919,8 +919,8 @@ class RunTask:
                     await self._hold(False, "its workflow change was approved and pushed", "workflow_change")
                 return published
             names = ", ".join(published.files)
-            reviews = fixer is not None and request.can_wait and not held and published.approval != passed
-            if reviews and workflow.patched("security-review"):
+            reviews = request.can_wait and not held and published.approval != passed
+            if fixer is not None and reviews and workflow.patched("security-review"):
                 checking = f"another model is checking its change to {names} for security before it is pushed"
                 await self._task_status("running", checking, fixer.published.pr_url)
                 checked = await self._security(fixer, published.approval)
