@@ -37,7 +37,8 @@ GOAL_COLUMNS = (
     "id, created_by, statement, repos, label, modality, modality_source, latitude, auto_merge, max_usd, priority, "
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
-    "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner"
+    "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
+    "create_epic, epic_ref"
 )
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
@@ -103,6 +104,8 @@ class NewGoal:
     planned: bool = False
     # Whether its runs' new files take a provenance header. None: config/provenance.json decides.
     provenance: bool | None = None
+    # Whether its plan makes an epic for its tasks (epics.py). None: only for a goal with a specification.
+    create_epic: bool | None = None
 
 
 def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = None) -> None:
@@ -141,9 +144,9 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
         cur.execute(
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
-            f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner) "
-            f"VALUES (%s, %s, %s, %s, %s, %s, 'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, "
-            f"%s, %s, %s, %s, %s, %s, %s, %s) "
+            f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
+            f"create_epic) VALUES (%s, %s, %s, %s, %s, %s, 'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, "
+            f"%s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {GOAL_COLUMNS}",
             (
                 new_goal_id(),
@@ -168,6 +171,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.provenance,
                 # The goal's owner is who created it: only they see it (owners.py).
                 created_by.strip().lower(),
+                goal.create_epic,
             ),
         )
         return _goal(cur.fetchone())

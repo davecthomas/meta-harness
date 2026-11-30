@@ -470,9 +470,9 @@ class JiraTracker:
         self.marked.refs.add((ref_for(made["key"]), self.label()))
         return await self.read(ref_for(made["key"]))
 
-    async def create_epic(self, repo: str, title: str, body: str) -> Issue:
+    async def create_epic(self, repo: str, title: str, body: str, labels: list[str]) -> Issue:
         """Creates an epic in the goal's project, for the plan's issues to be created under. It carries the
-        meta-harness's own label and no goal's."""
+        labels and the meta-harness's own."""
         outbound.require(title, "an epic's title", outbound.JIRA, title=True)
         outbound.require(body, "an epic's body", outbound.JIRA)
         kind = self._site().epic_type_of(self._project())
@@ -481,7 +481,7 @@ class JiraTracker:
             "summary": title,
             "description": body,
             "issuetype": {"name": kind},
-            "labels": [self.label()],
+            "labels": list(dict.fromkeys([*labels, self.label()])),
         }
         try:
             made = await self._call("POST", "/issue", json={"fields": fields})

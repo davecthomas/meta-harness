@@ -201,9 +201,9 @@ class GitHubTracker:
                 log.warning("GitHub would not put %s under %s, so it stands alone: %s", made.ref, parent, err)
         return made
 
-    async def create_epic(self, repo: str, title: str, body: str) -> Issue:
+    async def create_epic(self, repo: str, title: str, body: str, labels: list[str]) -> Issue:
         """Creates the issue that stands for a goal's whole plan. GitHub has no epic type, so it is a plain
-        issue with the meta-harness's own label and no goal's. The plan's issues become its sub-issues as
+        issue with the labels and the meta-harness's own. The plan's issues become its sub-issues as
         each is created (create_issue)."""
         outbound.require(title, "an epic's title", outbound.GITHUB, title=True)
         outbound.require(body, "an epic's body", outbound.GITHUB)
@@ -212,7 +212,7 @@ class GitHubTracker:
             WRITE_ISSUES,
             "POST",
             f"/repos/{repo}/issues",
-            json={"title": title, "body": body, "labels": [self.label()]},
+            json={"title": title, "body": body, "labels": list(dict.fromkeys([*labels, self.label()]))},
         )
         made = _issue(repo, created)
         self.marked.refs.add((made.ref, self.label()))

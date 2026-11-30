@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
+  Checkbox,
   Anchor,
   ActionIcon,
   Alert,
@@ -298,6 +299,9 @@ export function NewGoal() {
   // The issue the goal names as its parent, where its tracker has parents: its description can be the spec.
   const parentAsked = asked.some((s) => s.name === "parent");
   const parent = parentAsked ? (trackerSettings.parent ?? "").trim() : "";
+  // A goal planned into new issues gets an epic for them, where its tracker has parents and it names none.
+  const [createEpic, setCreateEpic] = useState(true);
+  const asksEpic = parentAsked && !parent && (source === "spec" || source === "describe");
   useEffect(() => {
     if (parentAsked) setSpec((now) => (now && "ref" in now && now.ref !== parent ? null : now));
   }, [parent, parentAsked]);
@@ -448,6 +452,7 @@ export function NewGoal() {
         autonomy,
         ...(planned ? { adversarial_review: reviews } : {}),
         start: started,
+        ...(asksEpic ? { create_epic: createEpic } : {}),
         ...(source === "spec" && spec ? { spec } : {}),
         // Where its issues come from: issues that exist run as they are; anything else is planned.
         modality: source === "issues" && !untracked ? "fix" : "feature",
@@ -688,6 +693,14 @@ export function NewGoal() {
                 />
               )}
               {source === "describe" && describing}
+              {asksEpic && (
+                <Checkbox
+                  label="Create an epic for this goal, and add child work items"
+                  checked={createEpic}
+                  onChange={(e) => setCreateEpic(e.currentTarget.checked)}
+                  data-testid="create-epic"
+                />
+              )}
               <Group justify="flex-end">
                 <Button rightSection={<IconArrowRight size={16} />} disabled={!madeReady} onClick={() => answer(3)}>Continue</Button>
               </Group>
@@ -698,6 +711,9 @@ export function NewGoal() {
             <Panel n={4} question="How should it run?" answer={runsAnswer} open={open(4)} done={done(4) || reached >= 4} onEdit={() => go(4)}>
               {/* Written by Muxxy from the issues or the spec: shown here, where the goal is looked over before it is saved. */}
               {source !== "describe" && describing}
+              {asksEpic && createEpic && (
+                <Text size="sm" data-testid="creates-epic">Approving the plan creates an epic in {(trackerSettings.project ?? "").trim() || trackerTitle}, with the plan's tasks under it.</Text>
+              )}
               <div>
                 <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>
                 <AutonomyPicker label="How much Muxxy does without asking" value={autonomy} onChange={setAutonomy} />

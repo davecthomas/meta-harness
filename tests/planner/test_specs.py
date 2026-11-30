@@ -5,6 +5,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness.planner import epics
 from meta_harness.planner.tracker import Issue, TrackerError
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -25,13 +26,13 @@ Users can export their data.
 
 
 class EpicTracker(WritingTracker):
-    """A tracker with epics: each one it is asked to create, which carries no goal label."""
+    """A tracker with epics: each one it is asked to create, with the labels it was given."""
 
     def __init__(self):
         super().__init__()
         self.epics: list[Issue] = []
 
-    async def create_epic(self, repo, title, body):
+    async def create_epic(self, repo, title, body, labels):
         number = self.next + 500_000 + len(self.epics)
         epic = Issue(
             ref=f"github:{repo}#{number}",
@@ -39,7 +40,7 @@ class EpicTracker(WritingTracker):
             number=number,
             title=str(title),
             body=str(body),
-            labels=[],
+            labels=list(labels),
             state="open",
         )
         self.epics.append(epic)
@@ -112,9 +113,7 @@ def test_approving_a_plan_made_from_a_specification_creates_one_epic_with_its_ta
     assert approved.status_code == 200, approved.text
     assert len(tracker.epics) == 1, "one epic, however often the approval was asked"
     epic = tracker.epics[0]
-    assert epic.title == "Data export" and epic.labels == [], (
-        "it carries no goal label, so no goal takes it in as a task"
-    )
+    assert epic.title == "Data export" and epic.labels == [goal["label"]], "a search for the label finds it"
     assert "Let users export their data" in epic.body and "exports-prd.md, as 2 tasks under this issue" in epic.body
     assert [i.title for i in tracker.created] == ["Build button", "Build csv"]
     assert tracker.parents == [epic.ref, epic.ref], "each task under the epic"
@@ -131,6 +130,86 @@ def test_a_goal_with_no_specification_gets_no_epic(world):
 
     assert tracker.epics == [] and tracker.parents == [None]
     assert client.get(f"/v1/goals/{goal['id']}/spec", headers=OPERATOR).status_code == 404
+
+
+def test_a_goal_from_a_prompt_that_asks_for_an_epic_gets_one_with_its_tasks_under_it(world):
+    client, events, tracker, tasks = world
+    goal = _goal(client, modality="feature", create_epic=True)
+    _planned(client, events, tasks, goal, [draft("store")])
+
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+
+    [epic] = tracker.epics
+    assert epic.labels == [goal["label"]] and tracker.parents == [epic.ref]
+    assert "Planned, as 1 task under this issue." in epic.body
+    shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert (shown["create_epic"], shown["epic_ref"]) == (True, epic.ref)
+
+
+def test_a_goal_that_turns_the_epic_off_gets_none_even_from_a_specification(world):
+    client, events, tracker, tasks = world
+    goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC}, create_epic=False)
+    _planned(client, events, tasks, goal, [draft("store")])
+
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+
+    assert tracker.epics == [] and tracker.parents == [None]
+
+
+def test_no_goal_works_on_an_epic_muxxy_made_and_it_is_done_once_its_goal_is_met(world):
+    client, events, tracker, tasks = world
+    moved: list[tuple[str, str]] = []
+    refusing = True
+
+    async def set_status(ref, status):
+        if refusing and ref == tracker.epics[0].ref:
+            raise TrackerError("its workflow has no move to Done. Move it in Jira", retryable=False)
+        moved.append((ref, status))
+        return True
+
+    tracker.set_status = set_status
+    goal = _goal(client, modality="feature", create_epic=True)
+    _planned(client, events, tasks, goal, [draft("store")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    [epic], [made] = tracker.epics, tracker.created
+
+    def sweep(goal_id: str) -> dict:
+        swept = client.post(f"/v1/goals/{goal_id}/sweep", headers=OPERATOR)
+        assert swept.status_code == 200, swept.text
+        return swept.json()
+
+    # Another goal on the same label takes in neither the epic nor, since the first goal has it, the task.
+    other = client.post(
+        "/v1/goals",
+        json={"statement": "Other", "repos": [REPO], "label": goal["label"]},
+        headers=OPERATOR,
+    ).json()
+    sweep(goal["id"])
+    sweep(other["id"])
+    assert epic.ref not in {t["external_ref"] for t in tasks.tasks.values()}
+    for each in (goal, other):
+        assert epic.ref not in {
+            i["ref"] for i in client.get(f"/v1/goals/{each['id']}/issues", headers=OPERATOR).json()["issues"]
+        }
+    assert client.post(f"/v1/goals/{other['id']}/cancel", headers=OPERATOR).status_code == 200
+
+    # The epic is still open, and the goal is met without it. Its tracker refuses the move, which the next
+    # follow-up makes.
+    tracker.issues[made.ref].state = "closed"
+    for task in tasks.tasks.values():
+        if task.get("goal_id") == goal["id"]:
+            task["status"] = "closed"
+    swept = sweep(goal["id"])
+    assert swept["met"], swept
+    assert any("could not be moved to done" in error for error in swept["errors"])
+    met = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert met["status"] == "met"
+
+    refusing = False
+    errors: list[str] = []
+    assert client.portal.call(epics.close, met, tracker, errors) is True
+    assert client.portal.call(epics.close, met, tracker, errors) is False, "moved once"
+    assert [m for m in moved if m[0] == epic.ref] == [(epic.ref, "done")] and errors == []
 
 
 def test_an_issue_of_the_goals_tracker_is_its_specification_by_ref(world):
