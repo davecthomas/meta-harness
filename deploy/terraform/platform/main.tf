@@ -214,10 +214,38 @@ resource "google_service_account" "deploy" {
 }
 
 resource "google_project_iam_member" "vm" {
-  for_each = toset(["roles/secretmanager.secretAccessor", "roles/logging.logWriter", "roles/monitoring.metricWriter"])
+  for_each = toset(["roles/logging.logWriter", "roles/monitoring.metricWriter"])
   project  = var.project
   role     = each.value
   member   = "serviceAccount:${local.vm_sa}"
+}
+
+# The VM reads every secret of the deployment but the console's session key, which only the edge signs sessions
+# with: code that got onto the VM could otherwise forge any console user's session (VL-14400). A secret's
+# versions are named under it, so both the secret and its versions are left out.
+#
+# A deploy reads the VM's secrets minutes after it applies this stack, and a grant can take that long to reach
+# every Google server. So a change to this grant makes the new one before it deletes the old one: every version
+# of the project's policy then has a grant the VM can read its secrets by.
+moved {
+  from = google_project_iam_member.vm["roles/secretmanager.secretAccessor"]
+  to   = google_project_iam_member.vm_secrets
+}
+
+resource "google_project_iam_member" "vm_secrets" {
+  project = var.project
+  role    = "roles/secretmanager.secretAccessor"
+  member  = "serviceAccount:${local.vm_sa}"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+
+  condition {
+    title       = "all-but-the-session-key"
+    description = "Every secret of the deployment except MH_SESSION_KEY, which only the edge reads"
+    expression  = "!(resource.name == \"projects/${local.project_number}/secrets/MH_SESSION_KEY\" || resource.name.startsWith(\"projects/${local.project_number}/secrets/MH_SESSION_KEY/\"))"
+  }
 }
 
 # Each user's own model provider keys (docs/specs/multi-user.md): the planner writes a user's key as a secret,
