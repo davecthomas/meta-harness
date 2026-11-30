@@ -79,6 +79,12 @@ if ! sudo -u mh /usr/local/bin/poetry --version >/dev/null 2>&1; then
 fi
 mkdir -p "$STATE/runs" "$STATE/postgres" "$STATE/programs" "$ETC"
 chown mh:mh "$STATE" "$STATE/runs" "$STATE/programs"
+# What the HTTP Gateway writes, its cost log and artifacts (deploy/vm/units/mh-gateway.service), in a directory
+# mh-svc owns. A cost log from when it was in the gateway's checkout is copied here once, to keep its history.
+install -d -o mh-svc -g mh -m 750 "$STATE/gateway"
+if [ -f "$GW/cost-events.jsonl" ] && [ ! -e "$STATE/gateway/cost-events.jsonl" ]; then
+  install -o mh-svc -g mh -m 640 "$GW/cost-events.jsonl" "$STATE/gateway/cost-events.jsonl"
+fi
 
 MODE=${MH_DEPLOY_MODE:-boot}
 PREVIOUS=${MH_PREVIOUS_COMMIT:-}
