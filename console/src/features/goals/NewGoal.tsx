@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
+  Anchor,
   ActionIcon,
   Alert,
   Badge,
@@ -38,7 +39,7 @@ import { GoalTrackerFields } from "../trackers/GoalTrackerFields";
 import { LabelField } from "./LabelField";
 import { RepoPick } from "./RepoPick";
 import { FailingBases } from "../repos/RepoMarker";
-import { AiTyping, aiWriting } from "../../components/AiWriting";
+import { aiWriting } from "../../components/AiWriting";
 import { useSimilarGoals } from "./SimilarGoals";
 import { ImproveGoal } from "./ImproveGoal";
 import { SpecField, type GoalSpec } from "./SpecField";
@@ -141,6 +142,9 @@ export function NewGoal() {
   // Whether the operator wrote or changed the description: a drafted one is written again as its issues change.
   const [statementOwn, setStatementOwn] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  // Counts up to write the description again for the same issues.
+  const [again, setAgain] = useState(0);
   // Improve with AI is rewriting the description: the field says so while it does.
   const [improving, setImproving] = useState(false);
   // Issues picked by ref: the goal holds these besides its label's, and needs no label when there are some.
@@ -176,11 +180,12 @@ export function NewGoal() {
     setSpec((now) => (now && "ref" in now ? null : now));
   }
   const asked = trackers.find((t) => t.scheme === tracker)?.goal_settings ?? [];
+  // The settings that say where the issues are.
+  const places = asked.filter((s) => s.kind !== "switch" && s.name !== "assignee" && s.name !== "parent");
   function chooseSettings(next: Record<string, string>) {
     setTrackerSettings(next);
     // A switch changes which issues come in by themselves, and the assignee who gets them. Neither changes
     // where the issues are, so the picked ones stay.
-    const places = asked.filter((s) => s.kind !== "switch" && s.name !== "assignee" && s.name !== "parent");
     if (places.some((s) => (next[s.name] ?? "") !== (trackerSettings[s.name] ?? ""))) setRefs([]);
   }
   // No tracker: the goal has no issues to take in, so its tasks are planned and kept in Muxxy.
@@ -251,6 +256,10 @@ export function NewGoal() {
 
   // The open issues the goal's label takes, in its repos, so the form shows what the goal will run.
   const [labeled, setLabeled] = useState<LabeledIssue[] | null>(null);
+  // Which issues are chosen: what the description is written from. Who they are assigned to is no part of it.
+  const selection = JSON.stringify([label.trim(), label.trim() ? [] : refs, chosen, tracker, places.map((s) => trackerSettings[s.name] ?? "")]);
+  // The choice that labeled was read for: while a label is typed or changed, labeled can be another label's.
+  const [labeledFor, setLabeledFor] = useState("");
   useEffect(() => {
     const name = label.trim();
     if (!name || !chosen.length || !readable) {
@@ -260,15 +269,23 @@ export function NewGoal() {
     let stale = false;
     const wait = setTimeout(() => {
       Promise.all(chosen.map(async (repo) => (await api.labelIssues(repo, name, issueSource)).map((issue) => ({ ...issue, repo })))).then(
-        (found) => !stale && setLabeled(found.flat()),
-        () => !stale && setLabeled(null),
+        (found) => {
+          if (stale) return;
+          setLabeled(found.flat());
+          setLabeledFor(selection);
+        },
+        () => {
+          if (stale) return;
+          setLabeled(null);
+          setLabeledFor(selection);
+        },
       );
     }, 300);
     return () => {
       stale = true;
       clearTimeout(wait);
     };
-  }, [label, chosen, issueSource, readable]);
+  }, [label, chosen, issueSource, readable, selection]);
   const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
 
   // The issue the goal names as its parent, where its tracker has parents: its description can be the spec.
@@ -309,27 +326,56 @@ export function NewGoal() {
   const planned = source !== "issues" || plansEvery;
   const runsAnswer = `${AUTONOMY[autonomy].label}${planned && reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}`}`;
 
-  // The description is always the system's to write, from the issues, the spec, or what the operator typed:
-  // drafted on the way to the last panel, unless the operator wrote their own.
-  async function describe() {
-    if (source === "issues" && !statementOwn) {
-      setDrafting(true);
-      try {
-        const drafted = await api.draftGoal({
+  // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
+  // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
+  // A label with no free issue, such as one half typed, has nothing to write from. One whose issues could not be
+  // read here (labeled is null) may have some: the planner reads them itself.
+  const draftReady = readable && chosen.length > 0 && (label.trim() ? labeledFor === selection && (labeled === null || viaLabel.length > 0) : refs.length > 0);
+  const writing = drafting && !statementOwn;
+  const own = useRef({ statement: statementOwn, title: titleOwn });
+  own.current = { statement: statementOwn, title: titleOwn };
+  useEffect(() => {
+    if (source !== "issues" || own.current.statement) return;
+    // What was written for other issues goes.
+    setStatement("");
+    if (!own.current.title) setTitle("");
+    setDraftError(null);
+    if (!draftReady) return;
+    let stale = false;
+    setDrafting(true);
+    const wait = setTimeout(() => {
+      api
+        .draftGoal({
           labels: label.trim() ? [label.trim()] : [],
           repos: chosen,
           refs: label.trim() ? [] : refs,
           ...(tracker ? { tracker } : {}),
           ...(Object.keys(trackerSettings).length ? { tracker_settings: trackerSettings } : {}),
-        });
-        setStatement(drafted.statement);
-        if (!titleOwn) setTitle(drafted.title);
-      } catch {
-        // A draft that failed leaves the description for the operator, and the goal is titled after it saves.
-        if (!statement.trim()) setStatement(`Run the goal's issues: ${madeAnswer}.`);
-      } finally {
-        setDrafting(false);
-      }
+        })
+        .then(
+          (drafted) => {
+            if (stale || own.current.statement) return;
+            setStatement(drafted.statement);
+            if (!own.current.title) setTitle(drafted.title);
+          },
+          (err) => !stale && setDraftError(err instanceof Error ? err.message : String(err)),
+        )
+        .finally(() => !stale && setDrafting(false));
+    }, 400);
+    return () => {
+      stale = true;
+      clearTimeout(wait);
+      setDrafting(false);
+    };
+    // The chosen issues alone decide: a change to any other field writes nothing again.
+  }, [source, selection, draftReady, again]);
+
+  // On the way to the last panel: a description that is still missing, and a described goal's title.
+  function describe() {
+    if (source === "issues" && !statement.trim() && !drafting) {
+      if (draftReady && !draftError) setAgain((n) => n + 1);
+      // Nothing to write from, or the writing failed: the goal still says which issues it runs.
+      else setStatement(`Run the goal's issues: ${madeAnswer}.`);
     }
     if (source === "describe" && !titleOwn && statement.trim()) {
       setTitling(true);
@@ -342,7 +388,7 @@ export function NewGoal() {
 
   function answer(n: number) {
     setReached((now) => Math.max(now, n + 1));
-    if (n === 3) void describe();
+    if (n === 3) describe();
     go(n + 1);
   }
   function chooseSource(next: Source) {
@@ -365,10 +411,10 @@ export function NewGoal() {
       ? "Choose the goal's repositories and tracker in step 2."
       : !madeReady
         ? source === "issues" ? "Choose the goal's issues in step 3." : source === "spec" ? "Choose the spec in step 3." : "Describe the goal in step 3."
-        : drafting || specDraft.writing
+        : writing || specDraft.writing
           ? "Writing the description…"
           : !statement.trim()
-            ? "Muxxy is writing the description. If it does not appear, type one in step 3."
+            ? source === "describe" ? "Describe the goal in step 3." : "Muxxy is writing the description. If it does not appear, type one in step 4."
             : null;
 
   const similar = useSimilarGoals(statement);
@@ -464,6 +510,60 @@ export function NewGoal() {
 
   const open = (n: number) => step === n;
   const done = (n: number) => reached > n;
+
+  // The description with what belongs to it. A described goal asks for it in step 3, as its answer. For issues
+  // or a spec Muxxy writes it, so it shows in step 4.
+  const describing = (
+    <>
+              <Textarea
+                label="Description"
+                description={
+                  source === "describe"
+                    ? "Ask for anything. The planner splits it into tasks."
+                    : source === "spec"
+                      ? "Muxxy writes this from the spec. Change it, or add anything the spec leaves out."
+                      : "Muxxy writes this from the issues you choose. You can edit it."
+                }
+                required={source === "describe"}
+                autosize
+                minRows={source === "describe" ? 4 : 2}
+                value={statement}
+                onChange={(e) => {
+                  setStatement(e.currentTarget.value);
+                  setStatementOwn(Boolean(e.currentTarget.value.trim()));
+                }}
+                {...aiWriting(specDraft.writing || writing || improving, statement, improving ? "AI is improving it" : "AI is writing")}
+                data-testid="description"
+              />
+              {source === "issues" && draftError && !statementOwn && (
+                <Text size="sm" c="orange" role="alert" data-testid="draft-failed">
+                  The title and description were not written: {draftError}{" "}
+                  <Anchor component="button" type="button" size="sm" onClick={() => setAgain((n) => n + 1)}>Try again</Anchor>
+                </Text>
+              )}
+              {similar.panel}
+              {source === "spec" && specDraft.element}
+              <ImproveGoal
+                statement={statement}
+                onWriting={setImproving}
+                context={{
+                  ...(title.trim() ? { title: title.trim() } : {}),
+                  repos: chosen,
+                  ...(tracker ? { tracker } : {}),
+                  ...(trackerSettings.project ? { project: trackerSettings.project } : {}),
+                  ...(label.trim() ? { label: label.trim() } : {}),
+                  issues: [
+                    ...(labeled ?? []).filter((i) => !i.held_by).map((i) => ({ ref: i.ref, title: i.title })),
+                    ...refs.filter((r) => !viaLabel.includes(r)).map((ref) => ({ ref })),
+                  ].slice(0, 200),
+                }}
+                onAccept={(next) => {
+                  setStatement(next);
+                  setStatementOwn(true);
+                }}
+              />
+    </>
+  );
 
   return (
     <>
@@ -580,47 +680,7 @@ export function NewGoal() {
                   }}
                 />
               )}
-              <Textarea
-                label={source === "describe" ? "Description" : "Description"}
-                description={
-                  source === "describe"
-                    ? "Ask for anything. The planner splits it into tasks."
-                    : source === "spec"
-                      ? "Muxxy writes this from the spec. Change it, or add anything the spec leaves out."
-                      : "Muxxy writes this from the issues when you continue. Change it, or add anything the issues leave out."
-                }
-                required={source === "describe"}
-                autosize
-                minRows={source === "describe" ? 4 : 2}
-                value={statement}
-                onChange={(e) => {
-                  setStatement(e.currentTarget.value);
-                  setStatementOwn(Boolean(e.currentTarget.value.trim()));
-                }}
-                {...aiWriting(specDraft.writing || drafting || improving, statement, improving ? "AI is improving it" : "AI is writing")}
-                data-testid="description"
-              />
-              {similar.panel}
-              {source === "spec" && specDraft.element}
-              <ImproveGoal
-                statement={statement}
-                onWriting={setImproving}
-                context={{
-                  ...(title.trim() ? { title: title.trim() } : {}),
-                  repos: chosen,
-                  ...(tracker ? { tracker } : {}),
-                  ...(trackerSettings.project ? { project: trackerSettings.project } : {}),
-                  ...(label.trim() ? { label: label.trim() } : {}),
-                  issues: [
-                    ...(labeled ?? []).filter((i) => !i.held_by).map((i) => ({ ref: i.ref, title: i.title })),
-                    ...refs.filter((r) => !viaLabel.includes(r)).map((ref) => ({ ref })),
-                  ].slice(0, 200),
-                }}
-                onAccept={(next) => {
-                  setStatement(next);
-                  setStatementOwn(true);
-                }}
-              />
+              {source === "describe" && describing}
               <Group justify="flex-end">
                 <Button rightSection={<IconArrowRight size={16} />} disabled={!madeReady} onClick={() => answer(3)}>Continue</Button>
               </Group>
@@ -629,11 +689,8 @@ export function NewGoal() {
 
           {reached >= 4 && source && (
             <Panel n={4} question="How should it run?" answer={runsAnswer} open={open(4)} done={done(4) || reached >= 4} onEdit={() => go(4)}>
-              {drafting && (
-                <div data-testid="drafting">
-                  <AiTyping>AI is writing the description from the issues</AiTyping>
-                </div>
-              )}
+              {/* Written by Muxxy from the issues or the spec: shown here, where the goal is looked over before it is saved. */}
+              {source !== "describe" && describing}
               <div>
                 <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>
                 <AutonomyPicker label="How much Muxxy does without asking" value={autonomy} onChange={setAutonomy} />
