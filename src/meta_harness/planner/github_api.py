@@ -89,7 +89,7 @@ def shown(identity: str) -> dict[str, Any]:
         "login": row["login"] if row and row["login"] else None,
         "scopes": row["scopes"] if connected else "",
         # False for a connection made before Muxxy asked for this: connecting again adds it.
-        "workflows": connected and github_user.may_change_workflows(row["scopes"]),
+        "workflows": github_user.may_change_workflows(row["scopes"]) if row and connected else False,
         "connected_at": row["connected_at"].isoformat() if row and row["connected_at"] else None,
         # The accounts and organizations the operator chose to use. Empty: every one they can reach.
         "owners": list(row["owners"]) if connected else [],

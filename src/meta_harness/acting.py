@@ -108,7 +108,9 @@ def may_change_workflows(identity: str) -> bool:
     from meta_harness.planner import github_api
 
     row = github_api.row_of(identity)
-    return bool(row and row["state"] == "connected") and github_user.may_change_workflows(row["scopes"])
+    if row is None or row["state"] != "connected":
+        return False
+    return github_user.may_change_workflows(row["scopes"])
 
 
 def token(identity: str) -> str:
