@@ -127,6 +127,118 @@ test("a goal on issues that exist has its description and title written from the
   expect(created[0]).toMatchObject({ statement: "Fix the two save bugs users hit.", label: "bug", modality: "fix", title: "Fix the save bugs" });
 });
 
+// The open issues of label bug, and a draft the test answers when it likes.
+function heldDrafts() {
+  const bodies: { labels: string[] }[] = [];
+  const answers: ((r: Response) => void)[] = [];
+  const extra = (url: string, init?: RequestInit) => {
+    if (url.startsWith("/v1/repos/o/a/issues")) {
+      const label = new URL(url, "http://x").searchParams.get("label");
+      return respond({ issues: label === "bug" || label === "ux" ? [{ ref: `o/a#${label}`, title: "One", held_by: null }] : [], next_cursor: null, total: 1 });
+    }
+    if (url !== "/v1/goals/draft") return null;
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Promise<Response>((resolve) => answers.push(resolve));
+  };
+  const reply = async (n: number, title: string, statement: string) => {
+    const response = await respond({ title, statement });
+    await act(async () => answers[n](response));
+  };
+  return { bodies, answers, extra, reply };
+}
+
+async function toIssues() {
+  show();
+  await pick("issues");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+}
+
+const typeLabel = (value: string) => fireEvent.change(screen.getByRole("combobox", { name: /^Label/ }), { target: { value } });
+const description = () => screen.getByTestId("description") as HTMLTextAreaElement;
+
+test("choosing a label writes the description in its own step, with the writing animation, before Continue", async () => {
+  const drafts = heldDrafts();
+  stub([], [], drafts.extra);
+  await toIssues();
+  typeLabel("bug");
+
+  // The writing starts with the label, before Continue.
+  await waitFor(() => expect(drafts.bodies).toHaveLength(1));
+  expect(drafts.bodies[0].labels).toEqual(["bug"]);
+  expect(screen.queryByTestId("step-4")).toBeNull();
+  // The description is in step 4, where it shows the writing inside the field.
+  await next(3);
+  const marker = within(screen.getByTestId("step-4")).getByTestId("ai-writing-field");
+  expect(within(marker).getByText("AI is writing")).toBeTruthy();
+  await drafts.reply(0, "Fix the save bugs", "Fix the bug.");
+
+  await waitFor(() => expect(description().value).toBe("Fix the bug."));
+  expect(screen.queryByTestId("ai-writing-field")).toBeNull();
+  // Continue had nothing left to write.
+  expect(drafts.bodies).toHaveLength(1);
+});
+
+test("another label writes the description again, and the first label's late answer is dropped", async () => {
+  const drafts = heldDrafts();
+  stub([], [], drafts.extra);
+  await toIssues();
+  typeLabel("bug");
+  await waitFor(() => expect(drafts.bodies).toHaveLength(1));
+  typeLabel("ux");
+  await waitFor(() => expect(drafts.bodies).toHaveLength(2));
+  await next(3);
+  await drafts.reply(1, "Fix the screens", "Fix the screens.");
+  await drafts.reply(0, "Late", "Late.");
+
+  expect(drafts.bodies[1].labels).toEqual(["ux"]);
+  await waitFor(() => expect(description().value).toBe("Fix the screens."));
+});
+
+test("what the operator types while the description is being written is kept", async () => {
+  const drafts = heldDrafts();
+  stub([], [], drafts.extra);
+  await toIssues();
+  typeLabel("bug");
+  await waitFor(() => expect(drafts.bodies).toHaveLength(1));
+  await next(3);
+  fireEvent.change(description(), { target: { value: "My own words" } });
+  expect(screen.queryByTestId("ai-writing-field")).toBeNull();
+  await drafts.reply(0, "Fix the save bugs", "Fix the bug.");
+
+  expect(description().value).toBe("My own words");
+});
+
+test("a description that could not be written says why, and Try again writes it", async () => {
+  const drafts = heldDrafts();
+  stub([], [], drafts.extra);
+  await toIssues();
+  typeLabel("bug");
+  await waitFor(() => expect(drafts.answers).toHaveLength(1));
+  await next(3);
+  const refused = await respond({ detail: "The model gave no answer." }, 422);
+  await act(async () => drafts.answers[0](refused));
+
+  const failed = await screen.findByTestId("draft-failed");
+  expect(failed.textContent).toContain("The model gave no answer.");
+  fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(drafts.answers).toHaveLength(2));
+  await drafts.reply(1, "Fix the save bugs", "Fix the bug.");
+  await waitFor(() => expect(description().value).toBe("Fix the bug."));
+  expect(screen.queryByTestId("draft-failed")).toBeNull();
+});
+
+test("a label with no open issue writes nothing", async () => {
+  const drafts = heldDrafts();
+  stub([], [], drafts.extra);
+  await toIssues();
+  typeLabel("bu");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1000)));
+
+  expect(drafts.bodies).toHaveLength(0);
+  expect(screen.queryByTestId("ai-writing-field")).toBeNull();
+});
+
 test("a title the operator wrote with the pencil is kept over one written for them", async () => {
   const created: Record<string, unknown>[] = [];
   stub(created);

@@ -23,9 +23,9 @@ flowchart TD
     S -->|A spec or an epic| B["2. Where: repositories, and where the spec is"]
     S -->|I'll describe it| C["2. Where: repositories, and where the tasks are recorded (optional)"]
     A --> A3["3. Which issues: by label, picked by hand, or assigned to Muxxy; plan them together first?"]
-    B --> B3["3. The spec: a file in a repo, an epic or issue, or an upload; anything to add"]
+    B --> B3["3. The spec: a file in a repo, an epic or issue, or an upload"]
     C --> C3["3. The description, with Improve"]
-    A3 --> P4["4. How it runs: who merges, budget; More: priority, parallel tasks, overage, label"]
+    A3 --> P4["4. How it runs: the description Muxxy wrote (issues or a spec), who merges, budget; More: priority, parallel tasks, overage, label"]
     B3 --> P4
     C3 --> P4
     P4 --> G["Save, or Save and start / Save and plan"]
@@ -59,23 +59,25 @@ last (the select-defaults rule).
 - Which issues: a label (with the live count and list of its open issues), issues picked by hand, or both.
 - When the tracker offers it: take issues assigned to Muxxy.
 - A switch: "Plan them together first", so a planner proposes order, splits and gaps before anything runs.
-- A description: optional, drafted from the issues (as the start-from-label card does today).
 
 **A spec or an epic**
 
 - Where the spec is: a file in a repository (path picked from the repo), an epic or issue (picked from the tracker),
   or an upload.
 - For Jira, the epic the planned issues go under (`parent`), defaulting to the spec's epic.
-- A description: optional, "anything to add to the spec".
 
 **I'll describe it**
 
 - The description: required, with Improve.
 
-As soon as the panel has enough to go on (issues, a spec or a description), the title is inferred and appears in
-the title area.
+As soon as the issues or the spec are chosen, Muxxy starts writing the title and description, before Continue.
+Other issues or another spec write them again, and what the operator typed is kept. The title appears in the
+title area. A described goal gets its title from its description, on Continue.
 
 ### 4. How it runs
+
+For issues or a spec, the description is at the top, with Improve. While Muxxy writes it, the field shows the
+sparkle and the moving dots. If the writing fails, the form says why, with Try again.
 
 Folded by default to one line of what it will do, such as "Standard: you merge each pull request · budget $40". Open:
 
