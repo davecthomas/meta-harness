@@ -101,7 +101,7 @@ def _seen(repo: str, base: str, sha: str, state: str, goal_id: str, checks: list
                 "goal": goal_id,
             },
         ).fetchone()
-    return str(row[0])
+    return str(row[0]) if row else state
 
 
 def _claim(repo: str, base: str, sha: str, goal_id: str) -> bool:
