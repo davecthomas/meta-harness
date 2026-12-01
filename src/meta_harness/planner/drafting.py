@@ -121,6 +121,17 @@ def check_settings() -> None:
             raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: goal_drafting.{key} must be a positive whole number")
 
 
+def count_project_labels(
+    found: list[tuple[str, list[str]]], held: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
+    """count_labels for a tracker whose labels belong to a project, not to a repo: each of its open issues by
+    ref with its labels. A row is `everywhere`, with no repos: it is suggested whichever repos are picked."""
+    issues = [
+        Issue(ref=ref, repo="", number=0, title="", body="", labels=labels, state="open") for ref, labels in found
+    ]
+    return [{**row, "repos": {}, "everywhere": True} for row in count_labels({"": issues}, held)]
+
+
 def count_labels(issues_by_repo: dict[str, list[Issue]], held: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Each label on the open issues, with its count in total and per repo, most issues first.
 

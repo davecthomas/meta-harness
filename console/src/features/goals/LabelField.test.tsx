@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { LabelField, suggestions } from "./LabelField";
@@ -90,4 +90,20 @@ test("when the labels can't be read, the field is plain text and says why", asyn
   expect(await screen.findByText(/Labels could not be loaded/)).toBeTruthy();
   fireEvent.change(screen.getByRole("combobox", { name: /^Label/ }), { target: { value: "bug" } });
   expect(screen.getByTestId("value").textContent).toBe("bug");
+});
+
+test("a project's labels are suggested whichever repos are picked, with the project's count", () => {
+  const project: LabelCount[] = [{ label: "muxxy", total: 7, repos: {}, held: 7, held_by: ["g-2"], everywhere: true }];
+  for (const picked of [[], ["o/a"], ["x/unregistered"]]) {
+    expect(suggestions([...project, ...LABELS], picked).find((s) => s.label === "muxxy")).toEqual({ label: "muxxy", count: 7, repos: [], allHeld: true, heldBy: ["g-2"] });
+  }
+});
+
+test("the field shows it is loading until the labels arrive", async () => {
+  let answer: (r: Response) => void = () => {};
+  vi.stubGlobal("fetch", () => new Promise<Response>((done) => { answer = done; }));
+  render(<Harness repos={[]} />);
+  expect(await screen.findByLabelText("Loading labels")).toBeTruthy();
+  answer(new Response(JSON.stringify({ repos: [], labels: LABELS }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  await waitFor(() => expect(screen.queryByLabelText("Loading labels")).toBeNull());
 });

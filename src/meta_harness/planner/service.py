@@ -1506,6 +1506,21 @@ def create_app(
         open goal holds. tracker: which tracker's issues, the default's when left out; settings: what that
         tracker asks of a goal, as JSON (for Jira, {"project": "PROJ"})."""
         names = await readable([repo] if repo else [], who)
+        source = bound_tracker(tracker, names, goal_settings(settings))
+        if hasattr(source, "open_labels"):
+            # A tracker that keeps its project's labels (Jira): no issue is read in full for them.
+            try:
+                found = await source.open_labels()
+            except TrackerError as err:
+                raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
+
+            def counted() -> list[dict]:
+                made = epics.among([ref for ref, _ in found])
+                kept = [(ref, labels) for ref, labels in found if ref not in made]
+                with app.state.pool.connection() as conn:
+                    return drafting.count_project_labels(kept, store.holders(conn, [ref for ref, _ in kept]))
+
+            return {"repos": names, "labels": await asyncio.to_thread(counted)}
         issues = await open_issues(names, None, tracker, goal_settings(settings))
         with app.state.pool.connection() as conn:
             held = store.holders(conn, [i.ref for found in issues.values() for i in found])

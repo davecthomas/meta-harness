@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Autocomplete, type AutocompleteProps, Group, Stack, Text } from "@mantine/core";
+import { Autocomplete, type AutocompleteProps, Group, Loader, Stack, Text } from "@mantine/core";
 import { api, type IssueSource, type LabelCount } from "../../api";
 
 // A label for the goal, suggested from the labels on the open issues of the picked repos (every
@@ -32,7 +32,9 @@ export function useLabelSuggestions(repos: string[], source?: IssueSource | null
   }, [JSON.stringify(source ?? null)]);
   const options = useMemo(() => suggestions(labels ?? [], repos), [labels, repos]);
   const byName = useMemo(() => new Map(options.map((o) => [o.label, o])), [options]);
-  return { options, byName, error, loaded: labels !== null };
+  // Asked for and not answered yet: a Jira project's first read can take a few seconds.
+  const loading = source !== null && labels === null && error === null;
+  return { options, byName, error, loaded: labels !== null, loading };
 }
 
 // One suggested label in the dropdown: its name, its open-issue count, and whether goals already hold them all.
@@ -41,14 +43,14 @@ export function LabelOption({ row }: { row: LabelSuggestion }) {
     <Group justify="space-between" wrap="nowrap" gap="md" w="100%">
       <Text size="sm" ff="monospace">{row.label}</Text>
       <Text size="xs" c={row.allHeld ? "orange" : "dimmed"} ta="right">
-        {row.count} open{row.allHeld ? ` · all already in goal ${row.heldBy.join(", ")}` : ""} · {row.repos.join(", ")}
+        {row.count} open{row.allHeld ? ` · all already in goal ${row.heldBy.join(", ")}` : ""}{row.repos.length ? ` · ${row.repos.join(", ")}` : ""}
       </Text>
     </Group>
   );
 }
 
 export function LabelField({ value, onChange, repos, required = true, fieldProps, source }: { value: string; onChange: (label: string) => void; repos: string[]; required?: boolean; fieldProps?: Partial<AutocompleteProps>; source?: IssueSource | null }) {
-  const { options, byName, error, loaded } = useLabelSuggestions(repos, source);
+  const { options, byName, error, loaded, loading } = useLabelSuggestions(repos, source);
 
   const typed = value.trim();
   let hint: string | null = null;
@@ -66,6 +68,7 @@ export function LabelField({ value, onChange, repos, required = true, fieldProps
         onChange={onChange}
         data={options.map((o) => o.label)}
         maxDropdownHeight={280}
+        rightSection={loading ? <Loader size="xs" aria-label="Loading labels" /> : undefined}
         {...fieldProps}
         renderOption={({ option }) => {
           const row = byName.get(option.value);
@@ -90,6 +93,10 @@ export interface LabelSuggestion {
 export function suggestions(labels: LabelCount[], picked: string[]): LabelSuggestion[] {
   const rows: LabelSuggestion[] = [];
   for (const row of labels) {
+    if (row.everywhere) {
+      rows.push({ label: row.label, count: row.total, repos: [], allHeld: row.held > 0 && row.held >= row.total, heldBy: row.held_by });
+      continue;
+    }
     const repos = Object.keys(row.repos).filter((r) => !picked.length || picked.includes(r)).sort();
     if (!repos.length) continue;
     const count = repos.reduce((n, r) => n + row.repos[r], 0);

@@ -143,3 +143,15 @@ async def test_an_empty_or_long_title_is_refused_or_cut(monkeypatch):
         await drafting.title_goal("Fix it.", transport=transport)
     transport, _ = _gateway(monkeypatch, {"data": {"title": "x" * 200}, "finish_reason": "complete"})
     assert len((await drafting.title_goal("Fix it.", transport=transport)).title) == drafting.TITLE_CHARS
+
+
+def test_a_projects_labels_are_counted_with_no_repo_and_marked_as_every_repos():
+    from meta_harness.planner.drafting import count_project_labels
+
+    found = [("jira:P-1", ["bug", "mh"]), ("jira:P-2", ["bug", "bug"]), ("jira:P-3", [])]
+    rows = count_project_labels(found, {"jira:P-1": "g-1"})
+    assert [(r["label"], r["total"], r["held"], r["held_by"]) for r in rows] == [
+        ("bug", 2, 1, ["g-1"]),
+        ("mh", 1, 1, ["g-1"]),
+    ]
+    assert all(r["repos"] == {} and r["everywhere"] is True for r in rows)
