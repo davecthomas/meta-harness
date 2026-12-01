@@ -15,23 +15,51 @@ function withValue(options: string[], value: string): string[] {
   return !value || options.includes(value) ? options : [value, ...options];
 }
 
+// A job's own allowed models: the models that fit the job, of which the job's ordered models are picked.
+function AllowedList({ job, staging: s, offered, allowed }: { job: AiModelJob; staging: Staging; offered: string[]; allowed: string[] }) {
+  return (
+    <div data-testid={`allowed-${job.key}`}>
+      <Text size="xs" c="dimmed" mb={2}>Allowed models</Text>
+      <MultiSelect
+        aria-label={`Allowed models of ${job.name}`}
+        data={[...new Set([...offered, ...allowed])]}
+        value={allowed}
+        onChange={(next) => s.stage(["jobs", job.key, "allowed"], next)}
+        searchable
+        readOnly={s.readOnly}
+        placeholder={s.readOnly ? undefined : "Add a model"}
+        nothingFoundMessage="No model by that name"
+        maw={860}
+      />
+      <Reasons reasons={s.reasons(`job:${job.key}:allowed`)} />
+    </div>
+  );
+}
+
 // One job's models, numbered from the one tried first, each picked from the allowed models; and the harness
 // profile of a job that runs in a sandbox.
-function JobModels({ job, staging: s, options, profiles, inUse }: { job: AiModelJob; staging: Staging; options: string[]; profiles: string[]; inUse: string }) {
-  const mine: { models?: string[]; profile?: string } = s.document.jobs?.[job.key] ?? {};
+function JobModels({ job, staging: s, offered, profiles, inUse }: { job: AiModelJob; staging: Staging; offered: string[]; profiles: string[]; inUse: string }) {
+  const mine: { models?: string[]; profile?: string; allowed?: string[] } = s.document.jobs?.[job.key] ?? {};
   const models = mine.models ?? [];
+  const allowed = Array.isArray(mine.allowed) ? mine.allowed : [];
+  const options = offered.filter((m) => allowed.includes(m));
+  const list = <AllowedList job={job} staging={s} offered={offered} allowed={allowed} />;
   // The embedding model is shown and not changed here: it has no fallback, and the goals already compared
   // were compared with it.
   if (!job.fallback) {
     return (
-      <Group gap={6} wrap="nowrap" data-testid={`job-${job.key}`}>
-        <Code>{models[0] || inUse || "none"}</Code>
-        <Tooltip label="No embedding model fallback supported.">
-          <ActionIcon variant="subtle" color="gray" size="sm" aria-label="No embedding model fallback supported.">
-            <IconInfoCircle size={16} />
-          </ActionIcon>
-        </Tooltip>
-      </Group>
+      <Stack gap={6} data-testid={`job-${job.key}`}>
+        <Group gap={6} wrap="nowrap">
+          <Code>{models[0] || inUse || "none"}</Code>
+          <Tooltip label="No embedding model fallback supported.">
+            <ActionIcon variant="subtle" color="gray" size="sm" aria-label="No embedding model fallback supported.">
+              <IconInfoCircle size={16} />
+            </ActionIcon>
+          </Tooltip>
+        </Group>
+        {list}
+        <Reasons reasons={s.reasons(`job:${job.key}`)} />
+      </Stack>
     );
   }
   const was: string[] = s.original.jobs?.[job.key]?.models ?? [];
@@ -71,6 +99,7 @@ function JobModels({ job, staging: s, options, profiles, inUse }: { job: AiModel
           </Group>
         );
       })}
+      {list}
       {!models.length && <Text size="sm" c={job.optional ? "dimmed" : "red"}>{job.optional ? "None: this job is off" : "None set"}</Text>}
       <Group gap="md" wrap="wrap" align="center">
         {!s.readOnly && !full && (
@@ -95,11 +124,12 @@ function JobModels({ job, staging: s, options, profiles, inUse }: { job: AiModel
           </Group>
         )}
       </Group>
+      <Reasons reasons={s.reasons(`job:${job.key}`)} />
     </Stack>
   );
 }
 
-// Every model Muxxy uses: the models this deployment may use, then one list for each job, numbered from the
+// Every model Muxxy uses: each job's allowed models and its ordered models, then one list for each job, numbered from the
 // model tried first. profileTools: each harness profile's tools, for the profiles a sandbox job can run on.
 // models: the models a coding, planning or review run can use; classifiers: the classifier engines.
 export function AiModelsView({ staging: s, profileTools, models, classifiers }: { staging: Staging; profileTools: Record<string, string[]>; models: string[]; classifiers?: ClassifierList }) {
@@ -110,9 +140,10 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
     api.aiModels().then(setPage, (err) => setFailed(err instanceof Error ? err.message : String(err)));
   }, []);
 
-  const allowed: string[] = s.document.allowed ?? [];
-  const permitted = new Set(allowed);
-  const known = page?.known ?? [];
+  const [embedding, setEmbedding] = useState<string[]>([]);
+  useEffect(() => {
+    api.configEmbeddingModels().then((m) => setEmbedding(m.map((x) => x.name)), () => setEmbedding([]));
+  }, []);
   const profiles = Object.keys(profileTools);
   // The router's own staging: its fields are the document's `router` section.
   const router: Staging = {
@@ -125,22 +156,7 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
 
   return (
     <Stack gap="lg">
-      <div>
-        <SectionTitle>Allowed models</SectionTitle>
-        <MultiSelect
-          aria-label="Allowed models"
-          data={[...new Set([...known, ...allowed])]}
-          value={allowed}
-          onChange={(next) => s.stage(["allowed"], next)}
-          searchable
-          readOnly={s.readOnly}
-          placeholder={s.readOnly ? undefined : "Add a model"}
-          nothingFoundMessage="No model by that name"
-          maw={860}
-        />
-        {failed && <Text size="sm" c="dimmed" mt={4}>The models could not be listed ({failed}). Reload the page to try again.</Text>}
-        <Reasons reasons={s.reasons("allowed")} />
-      </div>
+      {failed && <Text size="sm" c="dimmed">The jobs could not be listed ({failed}). Reload the page to try again.</Text>}
       <div>
         <SectionTitle>Models for each job</SectionTitle>
         <TiersView staging={router} profiles={profiles} models={models} classifiers={classifiers} />
@@ -151,7 +167,7 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
           <JobModels
             job={job}
             staging={s}
-            options={models.filter((m) => permitted.has(m))}
+            offered={job.known ?? (job.fallback ? models : embedding)}
             inUse={page?.embedding ?? ""}
             profiles={profiles.filter((name) => !job.tool || (profileTools[name] ?? []).includes(job.tool))}
           />,

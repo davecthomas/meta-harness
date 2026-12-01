@@ -55,11 +55,13 @@ export interface AiModelJob {
   tool: string;
   fallback: boolean;
   optional: boolean;
+  // The models that fit the job, when the service lists them; the page falls back to the models for its kind of job.
+  known?: string[];
   // Whether the job's service tries a second model after the first: a job that does not takes one model.
   many: boolean;
 }
 
-// What the AI models page needs beside its document: the jobs, and every model the allowed list is picked from.
+// What the AI models page needs beside its document: the jobs, and every model the allowed lists are picked from.
 export interface AiModelsPage {
   jobs: AiModelJob[];
   known: string[];
@@ -81,6 +83,8 @@ export const configApi = {
   // A 422 says why they cannot be listed.
   configImagePrograms: (image?: string) =>
     call<{ image: string; programs: string[] }>(`/v1/config/images/programs${query({ image })}`),
+  configEmbeddingModels: () =>
+    call<{ models: { name: string }[] }>("/v1/config/embedding-models").then((r) => r.models),
   aiModels: () => call<AiModelsPage>("/v1/config/ai-models"),
   configClassifiers: () => call<{ engines?: ClassifierEngine[] }>("/v1/config/classifiers").then((r) => r?.engines ?? []),
   // Read a skill from a git repository or from its files, to look at before it is staged. Saves nothing.

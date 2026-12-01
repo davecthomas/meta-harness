@@ -8,29 +8,27 @@ import { reasonTarget, setIn } from "./staging";
 import { theme } from "../../theme";
 
 const DOC = {
-  allowed: ["openai-decisions", "jev:jev-latest", "claude:claude-sonnet-5-5", "claude:claude-opus-5-5", "openai-responses:gpt-6-sol", "claude:claude-haiku-5-5", "openai:text-embedding-3-small"],
   router: {
     default_tier: "standard",
     classifier: { engine: "openai-decisions", fallbacks: [{ engine: "jev", model: "jev-latest" }] },
     tiers: [{ name: "standard", description: "One module.", thinking: "medium", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }],
   },
   jobs: {
-    plan: { profile: "pi-plan", models: ["claude:claude-opus-5-5"] },
-    pr_review: { profile: "pi-review", models: ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"] },
-    size: { models: [] },
-    report: { models: ["claude:claude-haiku-5-5"] },
-    similar_goals: { models: ["openai:text-embedding-3-small"] },
+    plan: { profile: "pi-plan", allowed: ["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"], models: ["claude:claude-opus-5-5"] },
+    pr_review: { profile: "pi-review", allowed: ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"], models: ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"] },
+    size: { allowed: ["claude:claude-haiku-5-5"], models: [] },
+    report: { allowed: ["claude:claude-haiku-5-5"], models: ["claude:claude-haiku-5-5"] },
+    similar_goals: { allowed: ["openai:text-embedding-3-small"], models: ["openai:text-embedding-3-small"] },
   },
 };
 const PAGE = {
   jobs: [
     { key: "plan", name: "Plan a goal", does: "Writes the plan", tool: "create_issue", fallback: true, optional: false, many: false },
     { key: "pr_review", name: "Review a pull request", does: "Gives a verdict", tool: "submit_review", fallback: true, optional: false, many: true },
-    { key: "size", name: "Size an issue", does: "Sizes", tool: "", fallback: true, optional: true, many: false },
+    { key: "size", name: "Size an issue", does: "Sizes", tool: "", fallback: true, optional: true, many: false, known: ["claude:claude-haiku-5-5", "claude:claude-fable-5"] },
     { key: "report", name: "Report on work", does: "Status updates", tool: "", fallback: true, optional: false, many: false },
     { key: "similar_goals", name: "Find similar goals", does: "Embeds", tool: "", fallback: false, optional: false, many: false },
   ],
-  known: [...DOC.allowed, "claude:claude-fable-5", "openai:text-embedding-3-large"],
   embedding: "openai:text-embedding-3-small",
 };
 const TOOLS = { "pi-lean": ["bash"], "pi-plan": ["read", "create_issue"], "pi-review": ["read", "submit_review"], "pi-second": ["submit_review"] };
@@ -122,9 +120,49 @@ test("someone who only reads sees every model and no controls", async () => {
   expect(screen.queryByRole("button", { name: /Remove model/ })).toBeNull();
 });
 
-test("a refused save's reason about the allowed models or the router goes to its field", () => {
-  expect(reasonTarget("ai_models", DOC, "claude:claude-fable-5 is used and is not in the allowed models. Add it")).toBe("allowed");
-  expect(reasonTarget("ai_models", DOC, "allowed: the library does not know claude:nope. Remove it")).toBe("allowed");
+// The options of the open list with this accessible name, by their values.
+function offered(label: string): string[] {
+  const input = screen.getAllByLabelText(label).find((el) => el.tagName === "INPUT")!;
+  fireEvent.focus(input);
+  const list = screen.getAllByLabelText(label).find((el) => el.getAttribute("role") === "listbox")!;
+  return [...list.querySelectorAll("[role=option]")].map((o) => o.getAttribute("value") ?? "");
+}
+
+test("no single Allowed models box: each job has its own list, offered the models that fit it", async () => {
+  const doc = show();
+  await screen.findByTestId("job-plan");
+  expect(screen.queryByLabelText("Allowed models")).toBeNull();
+  for (const key of ["plan", "pr_review", "size", "report", "similar_goals"]) expect(within(screen.getByTestId(`job-${key}`)).getByTestId(`allowed-${key}`)).toBeTruthy();
+
+  // Size an issue is offered the models its service lists.
+  await waitFor(() => expect(offered("Allowed models of Size an issue")).toEqual(["claude:claude-haiku-5-5", "claude:claude-fable-5"]));
+  const list = screen.getAllByLabelText("Allowed models of Size an issue").find((el) => el.getAttribute("role") === "listbox")!;
+  fireEvent.click(list.querySelector("[role=option][value='claude:claude-fable-5']")!);
+  await waitFor(() => expect(doc().jobs.size.allowed).toEqual(["claude:claude-haiku-5-5", "claude:claude-fable-5"]));
+  expect(doc().allowed).toBeUndefined();
+});
+
+test("find similar goals is offered the embedding models, and no completion model", async () => {
+  show();
+  await screen.findByTestId("allowed-similar_goals");
+  await waitFor(() => expect(offered("Allowed models of Find similar goals")).toEqual(["openai:text-embedding-3-small", "openai:text-embedding-3-large"]));
+  expect(offered("Allowed models of Plan a goal")).toEqual(MODELS);
+});
+
+test("a job's ordered model is picked from its own allowed list only", async () => {
+  show();
+  const plan = await screen.findByTestId("job-plan");
+  fireEvent.click(within(plan).getByRole("button", { name: /Edit model 1 of Plan a goal/i }));
+  const options = await waitFor(() => {
+    const found = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(found.length).toBeGreaterThan(0);
+    return found;
+  });
+  // The plan's list holds opus and sonnet; the other models on the page are not offered.
+  expect([...options].sort()).toEqual(["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"]);
+});
+
+test("a refused save's reason about the router goes to its field, and one about a job to that job", () => {
   expect(reasonTarget("ai_models", DOC, "default_tier is required")).toBe("default_tier");
-  expect(reasonTarget("ai_models", DOC, "Plan a goal has no model. Add at least one")).toBeNull();
+  expect(reasonTarget("ai_models", DOC, "Plan a goal has no model. Add at least one")).toBe("job:plan");
 });

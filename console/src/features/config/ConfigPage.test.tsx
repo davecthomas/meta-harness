@@ -69,8 +69,9 @@ test("the AI models tab lays out each tier with its thinking level and its candi
   const tier = within(screen.getByTestId("tier-standard"));
   expect(tier.getByText("pi-lean")).toBeTruthy();
   expect(tier.getAllByText("claude:claude-sonnet-5").length).toBeGreaterThan(0);
-  // The models this deployment may use are on the same page.
-  expect(screen.getAllByLabelText("Allowed models").length).toBeGreaterThan(0);
+  // Each tier has its own allowed list, and the page has no single one.
+  expect(screen.getAllByLabelText("Allowed models of standard").length).toBeGreaterThan(0);
+  expect(screen.queryByLabelText("Allowed models")).toBeNull();
   expect(screen.getByRole("tab", { name: /Harness profiles/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
 });
