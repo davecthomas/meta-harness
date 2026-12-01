@@ -316,9 +316,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "The inbox at the top of each page counts what is waiting for you. The [Overview](/) has the same list under Needs you. Each item about a goal or task has a button that acts on it or opens it." },
       { kind: "text", text: "For notices while Muxxy is open in your browser, turn on Browser notifications when something needs me in [Settings](/settings)." },
       { kind: "heading", text: "A goal's page" },
-      { kind: "text", text: "The Goal Planner says how the goal is going. Issues and tasks has Board, Graph and Table views. Press Show and edit settings to change the goal's settings." },
-      { kind: "text", text: "A red number beside a tab's name says how many things in that tab need you. Plan counts the plan's approval and its questions. Work counts failed, held or stuck tasks and issues. Spend counts the budget. The number goes away once nothing in the tab needs you." },
-      { kind: "text", text: "Press Open on a goal's item in Needs you, or Raise the budget on the goal's page, to open the item's tab at the item." },
+      { kind: "text", text: "The Goal Planner says how the goal is going. It has five tabs, described under [The goal's tabs](#goal-tabs). The Work tab has Board, Graph and Table views of the issues and tasks. The Settings tab changes the goal's settings." },
       { kind: "text", text: "The Goal summary heading says what the goal was created from: label names, a spec's name, an epic's key, prompt, picked issues or assigned issues. Several sources are joined with \"and\". A goal with no recorded source shows only Goal summary." },
       { kind: "text", text: "Next to Pause, a timer such as 1h 42m 08s shows how long the goal has been running. It counts up each second while the goal runs. While the goal is paused it shows the total and holds it. When the goal is met or canceled it shows Took and the time, such as Took 3h 12m. The time comes from Muxxy's records, so your computer's clock does not change it. If the records cannot give a time, no timer shows." },
       { kind: "text", text: "An issue goes in Done when its work has finished. If it has a task, the task must have ended as done. After the pull request merges, the task still waits for the merge commit's checks, so the issue stays in Running. If the checks fail, the card shows the task failed or fixing them. An issue with no task goes in Done when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged." },
@@ -352,6 +350,27 @@ export const TOPICS: Topic[] = [
           ["Canceled", "A person stopped it, its goal or issue ended, or its pull request closed without merging."],
         ],
       },
+    ],
+  },
+  {
+    slug: "goal-tabs",
+    title: "The goal's tabs",
+    blocks: [
+      { kind: "text", text: "A goal's page has five tabs. Each one keeps its place and keeps updating while you look at another." },
+      {
+        kind: "terms",
+        items: [
+          ["Overview", "Where the goal was planned from, the Goal Planner's word, the story of the work and what comes next."],
+          ["Plan", "The plan. While the goal is planned, you decide on it here. After you approve it, the tab shows the plan as approved."],
+          ["Work", "What is stuck, failed or set aside, how far the goal has come, and its issues as a Board, Graph or Table."],
+          ["Spend", "The goal's budget and what its runs have spent."],
+          ["Settings", "What the goal takes in, who works it, its budget and when it ran. Change a setting here."],
+        ],
+      },
+      { kind: "text", text: "A goal that is planned opens on Plan. A goal that is running opens on Work. Any other goal opens on Overview." },
+      { kind: "text", text: "The address of a tab ends in `?tab=` and the tab's name in lower case, such as `?tab=spend`. A link with it opens that tab. So do reload, Back and Forward. Choose a tab to change the address." },
+      { kind: "text", text: "A red number beside a tab's name says how many things in that tab need you. Plan counts the plan's approval and its questions. Work counts failed, held or stuck tasks and issues. Spend counts the budget. The number goes away once nothing in the tab needs you." },
+      { kind: "text", text: "Press Open on a goal's item in Needs you, or Raise the budget on the goal's page, to open the item's tab at the item." },
     ],
   },
   {
