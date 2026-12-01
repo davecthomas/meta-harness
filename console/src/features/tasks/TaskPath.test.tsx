@@ -144,3 +144,10 @@ test("a box's icon shows its kind and the box still carries how the step went", 
   expect(within(box).getByTestId("step-icon").getAttribute("data-kind")).toBe("planner");
   expect(box.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("ok");
 });
+
+test("a box's left edge shows its tone color, not the line color", () => {
+  show({ planner: true });
+  const paper = screen.getByTestId("step-t:run-1").querySelector("[data-tone]") as HTMLElement;
+  expect(paper.style.borderLeftColor).toBe("var(--mantine-color-teal-6)");
+  expect(paper.style.borderLeftWidth).toBe("6px");
+});

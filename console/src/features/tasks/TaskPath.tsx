@@ -73,8 +73,10 @@ function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: bo
           style={{
             borderStyle: waiting ? "dashed" : "solid",
             borderWidth: EDGE,
-            borderLeft: `6px solid var(--mantine-color-${color}-6)`,
             borderColor: picked || step.now ? `var(--mantine-color-${step.now ? "blue" : "gray"}-6)` : LINE,
+            borderLeftWidth: 6,
+            borderLeftStyle: "solid",
+            borderLeftColor: `var(--mantine-color-${color}-6)`,
             boxShadow: step.now ? "0 0 0 2px var(--mantine-color-blue-light)" : undefined,
           }}
         >
