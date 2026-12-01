@@ -7,6 +7,7 @@ import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { STEP_EVENTS } from "../tasks/path";
 import { api, trackerTitle, goalStatus, goalTitle, type Goal, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
+import { RunningTimer } from "./RunningTimer";
 import { CancelGoal } from "./CancelGoal";
 import { ImproveGoal } from "./ImproveGoal";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
@@ -323,6 +324,7 @@ export function GoalPage() {
         }
         actions={
           <>
+            <RunningTimer goal={goal} />
             {goal.status === "active" && (
               <>
                 <Button leftSection={<IconDownload size={16} />} onClick={() => act(() => api.goalAction(goal.id, "sweep"))}>Check for new issues now</Button>

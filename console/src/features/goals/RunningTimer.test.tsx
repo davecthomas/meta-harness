@@ -1,0 +1,75 @@
+// Created by the meta-harness in run t-470050facff9:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+import { act, render, screen } from "@testing-library/react";
+import { MantineProvider } from "@mantine/core";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { theme } from "../../theme";
+import { RunningTimer, formatRunning } from "./RunningTimer";
+
+type Fields = { status: string; running_seconds: number | null; running_since: string | null; running_as_of: string | null };
+const base: Fields = { status: "active", running_seconds: 6128, running_since: "2026-01-01T00:00:00Z", running_as_of: "2026-01-01T00:01:00Z" };
+
+function show(goal: Partial<Fields>) {
+  return render(<MantineProvider theme={theme}><RunningTimer goal={{ ...base, ...goal }} /></MantineProvider>);
+}
+const text = () => screen.getByTestId("running-timer").textContent;
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+test("formats the time", () => {
+  expect(formatRunning(6128)).toBe("1h 42m 08s");
+  expect(formatRunning(65)).toBe("1m 05s");
+  expect(formatRunning(11520, true)).toBe("3h 12m");
+});
+
+test("a running goal counts up each second", () => {
+  show({});
+  expect(text()).toBe("1h 42m 08s");
+  act(() => { vi.advanceTimersByTime(3000); });
+  expect(text()).toBe("1h 42m 11s");
+});
+
+test("a paused goal holds its total", () => {
+  show({ status: "paused", running_since: null });
+  act(() => { vi.advanceTimersByTime(5000); });
+  expect(text()).toBe("1h 42m 08s");
+});
+
+test("a met goal shows Took", () => {
+  show({ status: "met", running_seconds: 11520, running_since: null });
+  expect(text()).toBe("Took 3h 12m");
+});
+
+test("a clock hours off shows the server's time", () => {
+  vi.setSystemTime(new Date("2031-06-01T12:00:00Z"));
+  show({});
+  expect(text()).toBe("1h 42m 08s");
+  act(() => { vi.advanceTimersByTime(2000); });
+  expect(text()).toBe("1h 42m 10s");
+});
+
+test("a new figure from a live update replaces the count", () => {
+  const view = show({});
+  act(() => { vi.advanceTimersByTime(4000); });
+  view.rerender(<MantineProvider theme={theme}><RunningTimer goal={{ ...base, running_seconds: 7200, running_as_of: "2026-01-01T00:02:00Z" }} /></MantineProvider>);
+  expect(text()).toBe("2h 00m 00s");
+});
+
+test("no figure shows no timer", () => {
+  show({ running_seconds: null, running_since: null });
+  expect(screen.queryByTestId("running-timer")).toBeNull();
+});
+
+test("a screen reader gets a label, and the ticking text is not live", () => {
+  const { container } = show({});
+  expect(screen.getByRole("group", { name: "Time the goal has been running" })).toBeTruthy();
+  expect(container.querySelector("[aria-live]")).toBeNull();
+});
+
+test("at phone width the timer may shrink and fixes no width", () => {
+  show({});
+  const el = screen.getByTestId("running-timer");
+  expect(el.style.flex).toBe("0 1 auto");
+  expect(el.style.width).toBe("");
+});
