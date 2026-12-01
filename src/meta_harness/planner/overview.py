@@ -452,13 +452,17 @@ def named(question: str, found: dict[str, Any]) -> tuple[list[str], list[str]]:
     return goal_ids[:MAX_NAMED], refs[:MAX_NAMED]
 
 
-def _events_of(events: Any, names: dict[str, str]) -> list[dict[str, Any]]:
-    """The newest events these tasks recorded, oldest first, each in brief. names: each task's id and name."""
+def _events_of(events: Any, names: dict[str, str], goal_id: str | None = None) -> list[dict[str, Any]]:
+    """The newest events these tasks recorded, oldest first, each in brief. names: each task's id and name.
+    goal_id: the goal whose own events, such as goal_changed, which carry no task id, are read too."""
     ids = list(names)
     found: list[dict] = []
     for start in range(0, len(ids), TASKS_PER_READ):
         chunk = ",".join(ids[start : start + TASKS_PER_READ])
         found += events.read(from_position=0, before_position=LAST, limit=MAX_NAMED_EVENTS, task_id=chunk)["events"]
+    if goal_id:
+        found += events.read(from_position=0, before_position=LAST, limit=MAX_NAMED_EVENTS, goal_id=goal_id)["events"]
+    found = list({int(e["position"]): e for e in found}.values())
     found.sort(key=lambda e: int(e["position"]))
     return [
         {
@@ -491,7 +495,7 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
                 "title": goal.get("title") or (goal.get("statement") or "")[:120],
                 "status": goal["status"],
                 "tasks": [{"task": _name(t), "status": t["status"], "pull_request": t.get("pr_url")} for t in of_goal],
-                "events": _events_of(events, {t["id"]: _name(t) for t in of_goal}),
+                "events": _events_of(events, {t["id"]: _name(t) for t in of_goal}, goal_id),
             }
         )
     for ref in refs:
