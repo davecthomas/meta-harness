@@ -13,7 +13,7 @@ import { SummarySource } from "./SummarySource";
 import { FixIssue, withSizing } from "./FixIssue";
 import type { SizingRecord } from "./api";
 import { SplitNote } from "./SplitNote";
-import { originals, replaced, splitColumn, wasSplit } from "./splits";
+import { originals, replaced, splitColumn, wasSplit, whySplit } from "./splits";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -48,17 +48,19 @@ export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>
   return "queued";
 }
 
-// Each issue's column, and how far down the dependency order it is: 0 for an issue that waits on none of the goal's.
+// Each issue's column, and how far right the graph draws it: past every issue it waits on and every issue it
+// was split from. 0 for an issue with none of either among those shown.
 export function layout(issues: IssueProgress[], every = issues): { column: Map<string, Column>; depth: Map<string, number> } {
   const byRef = new Map(issues.map((i) => [i.ref, i]));
   const all = new Map(every.map((i) => [i.ref, i]));
   const column = new Map(issues.map((i) => [i.ref, columnOf(i, byRef, new Set(), all)]));
+  const from = originals(issues);
   const depth = new Map<string, number>();
   const visit = (ref: string, path: Set<string>): number => {
     if (depth.has(ref)) return depth.get(ref)!;
     if (path.has(ref)) return 0; // A cycle: the planner refuses those, so stop rather than loop.
     path.add(ref);
-    const deps = (byRef.get(ref)?.depends_on ?? []).filter((d) => byRef.has(d));
+    const deps = [...(byRef.get(ref)?.depends_on ?? []), ...(from.get(ref) ?? [])].filter((d) => byRef.has(d));
     const d = deps.length ? 1 + Math.max(...deps.map((dep) => visit(dep, path))) : 0;
     path.delete(ref);
     depth.set(ref, d);
@@ -279,6 +281,18 @@ const COLORS: Record<Column, string> = {
   attention: "var(--mantine-color-red-6)",
 };
 
+// How a split's arrow is dashed, in the graph and its legend.
+const DASHES = "5 4";
+
+// A short line drawn as the graph draws its arrows, for the legend.
+function ArrowSample({ dashed = false }: { dashed?: boolean }) {
+  return (
+    <svg width={28} height={10} aria-hidden="true">
+      <line x1={0} y1={5} x2={28} y2={5} stroke="var(--mantine-color-dimmed)" strokeWidth={1.5} strokeDasharray={dashed ? DASHES : undefined} />
+    </svg>
+  );
+}
+
 // A node's second line: where the issue stands, and what it waits for.
 // ended: the goal is over, so an issue that would need the operator is said as what it was left as.
 export function standing(issue: IssueProgress, column: Column, byRef: Map<string, IssueProgress>, ended = false): string {
@@ -307,22 +321,24 @@ export function standing(issue: IssueProgress, column: Column, byRef: Map<string
   return open.length ? `Waits on ${open.length} ${open.length === 1 ? "issue" : "issues"} to its left` : "Queued: waiting for its turn";
 }
 
-// The goal's issues in the order they can be worked: an issue sits to the right of every issue it waits on,
-// with an arrow from each of those. It answers what blocks what, and so what to fix first. A goal whose
-// issues do not depend on each other has no order to draw, and says so.
+// The goal's issues in the order they can be worked, and what was split into what. An issue sits to the right
+// of every issue it waits on, with a solid arrow from each, and of every issue it was split from, with a dashed
+// one. An issue with several originals is drawn once. A goal with neither has nothing to draw, and says so.
 export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean }) {
   const navigate = useNavigate();
   const { column, depth } = layout(props.issues, props.all);
   const byRef = new Map(props.issues.map((i) => [i.ref, i]));
-  const linked = props.issues.some((i) => i.depends_on.some((d) => byRef.has(d)));
-  if (!linked) {
+  const waits = props.issues.some((i) => i.depends_on.some((d) => byRef.has(d)));
+  const splits = props.issues.some((i) => (i.split_into ?? []).some((part) => byRef.has(part)));
+  const from = originals(props.all ?? props.issues);
+  if (!waits && !splits) {
     return (
       <Paper withBorder p="md" mb="lg" data-testid="graph-no-order">
-        <Text size="sm" fw={600}>No issue in this goal waits on another</Text>
+        <Text size="sm" fw={600}>No issue here waits on another or was split into others here</Text>
         <Text size="sm" c="dimmed">
-          The graph draws the order of work: which issue must finish before another can start. These issues are
-          independent, so they can run in any order and there is nothing to draw. The Board shows where each one
-          stands. To make one wait on another, add a line "Depends on: #12" to its issue.
+          The graph draws which issue must finish before another can start, and what each split issue became.
+          The Board shows where each issue stands. To make one wait on another, add a line "Depends on: #12" to
+          its issue.
         </Text>
       </Paper>
     );
@@ -336,12 +352,23 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
   return (
     <Stack gap="xs" mb="lg">
       <Group gap="lg" data-testid="graph-legend">
-        <Text size="sm" c="dimmed">An arrow points from an issue to one that waits on it.</Text>
+        {waits && (
+          <Group gap={6}>
+            <ArrowSample />
+            <Text size="sm" c="dimmed">An arrow points from an issue to one that waits on it.</Text>
+          </Group>
+        )}
+        {splits && (
+          <Group gap={6}>
+            <ArrowSample dashed />
+            <Text size="sm" c="dimmed">A dashed arrow points from an issue to one it was split into.</Text>
+          </Group>
+        )}
         <Group gap={6}><Badge size="xs" color="red" variant="outline">red</Badge><Text size="xs" c="dimmed">needs you, or waits on one that does</Text></Group>
         <Group gap={6}><Badge size="xs" color="teal" variant="outline">green</Badge><Text size="xs" c="dimmed">done</Text></Group>
       </Group>
       <div style={{ overflowX: "auto" }}>
-        <svg width={width} height={height} role="img" aria-label="The goal's issues in the order they can be worked">
+        <svg width={width} height={height} role="img" aria-label="The goal's issues in the order they can be worked, and what each split issue became">
           <defs>
             <marker id="goal-graph-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--mantine-color-dimmed)" />
@@ -359,15 +386,29 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
                 );
               }),
           )}
+          {props.issues.flatMap((i) =>
+            (i.split_into ?? [])
+              .filter((part) => at.has(part) && part !== i.ref)
+              .map((part) => {
+                const start = at.get(i.ref)!;
+                const end = at.get(part)!;
+                return (
+                  <line key={`${i.ref}=>${part}`} data-testid={`split-${i.ref}-${part}`} x1={start.x + NODE_W} y1={start.y + NODE_H / 2} x2={end.x - 2} y2={end.y + NODE_H / 2}
+                    stroke="var(--mantine-color-dimmed)" strokeWidth={1.5} strokeDasharray={DASHES} markerEnd="url(#goal-graph-arrow)" />
+                );
+              }),
+          )}
           {props.issues.map((i) => {
             const p = at.get(i.ref)!;
+            const came = (from.get(i.ref) ?? []).map(shortRef).join(" and ");
+            const why = i.split_into?.length ? whySplit(i) : null;
             const task = i.task_id ? props.tasks[i.task_id] : undefined;
             const where = column.get(i.ref)!;
             const title = task?.name || task?.title || i.title || shortRef(i.ref);
             return (
               <g key={i.ref} transform={`translate(${p.x},${p.y})`} style={{ cursor: i.task_id ? "pointer" : "default" }}
                 onClick={() => i.task_id && navigate(`/tasks/${i.task_id}`)} data-testid={`node-${i.ref}`} data-column={where}>
-                <title>{`${title} (${shortRef(i.ref)}): ${standing(i, where, byRef, props.ended)}`}</title>
+                <title>{`${title} (${shortRef(i.ref)}): ${standing(i, where, byRef, props.ended)}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
                 <rect width={NODE_W} height={NODE_H} rx={6} fill="var(--mantine-color-body)" stroke={COLORS[where]} strokeWidth={where === "queued" || where === "running" || where === "review" ? 1 : 2} />
                 <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 38 ? `${title.slice(0, 37)}…` : title}</text>
                 <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, where, byRef, props.ended)}</text>
