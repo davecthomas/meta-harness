@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { issueUrl, type Goal, type IssueProgress, type MhEvent, type Task } from "../../api";
 import { budgetColor, budgetStanding, budgetWords } from "./budget";
 import { PrLink, StatusBadge } from "../../components/ui";
+import { BOX_BORDER_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { projection } from "../tasks/Spend";
 import { NowLine } from "../tasks/TaskPath";
 import { moneyText } from "../../money";
@@ -105,6 +106,8 @@ function IssueCard(props: {
   const held = issue.held_reason && !issue.task_id && !split && issue.state !== "closed" ? issue.held_reason : null;
   // A gap a held issue's reason already names is not said twice. A split issue's gaps hold nothing.
   const gap = held || split || issue.state === "closed" ? null : gapText(issue.missing);
+  const colors = useBoxBorder();
+  const [hovered, setHovered] = useState(false);
   return (
     <Paper
       withBorder
@@ -115,7 +118,18 @@ function IssueCard(props: {
       aria-label={to ? `Open task ${task?.title ?? issue.title ?? issue.ref}` : undefined}
       onClick={to ? () => navigate(to) : undefined}
       onKeyDown={to ? (e) => e.key === "Enter" && navigate(to) : undefined}
-      style={{ cursor: to ? "pointer" : "default" }}
+      onMouseEnter={to ? () => setHovered(true) : undefined}
+      onMouseLeave={to ? () => setHovered(false) : undefined}
+      // Paper draws no focus ring of its own: a card that opens its task shows the console's ring when focused.
+      className={to ? "mantine-focus-auto" : undefined}
+      data-testid="issue-card"
+      // The border the timeline and the graph use. A card that opens its task has the strong one under the pointer.
+      style={{
+        cursor: to ? "pointer" : "default",
+        borderStyle: "solid",
+        borderWidth: BOX_BORDER_WIDTH,
+        borderColor: hovered ? colors.strong : colors.neutral,
+      }}
     >
       <Stack gap={4}>
         <Text size="sm" fw={500} lineClamp={2} title={task?.title ?? issue.title ?? undefined}>{task?.name || task?.title || issue.title || shortRef(issue.ref)}</Text>
@@ -282,14 +296,17 @@ const GAP_X = 72;
 const GAP_Y = 16;
 // The graph uses color for two things only: work that is done, and work that needs the operator. Everything
 // else is neutral and says its state in words, so the picture reads as an order of work and not as a palette.
-const NEUTRAL = "var(--mantine-color-default-border)";
-const COLORS: Record<Column, string> = {
-  queued: NEUTRAL,
-  running: NEUTRAL,
-  review: NEUTRAL,
-  done: "var(--mantine-color-teal-6)",
-  attention: "var(--mantine-color-red-6)",
+// Every node's border has the one width the board and the timeline use.
+const NODE_COLORS: Record<Column, BoxColor> = {
+  queued: "neutral",
+  running: "neutral",
+  review: "neutral",
+  done: "teal",
+  attention: "red",
 };
+// SVG centers a stroke on the rectangle's edge: the rectangle is drawn this far inside its node, so the
+// whole border shows inside the node's box and no edge of the picture cuts it.
+const INSET = BOX_BORDER_WIDTH / 2;
 
 // How a split's arrow is dashed, in the graph and its legend.
 const DASHES = "5 4";
@@ -341,6 +358,8 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
   const waits = props.issues.some((i) => i.depends_on.some((d) => byRef.has(d)));
   const splits = props.issues.some((i) => (i.split_into ?? []).some((part) => byRef.has(part)));
   const from = originals(props.all ?? props.issues);
+  const colors = useBoxBorder();
+  const [hovered, setHovered] = useState<string | null>(null);
   if (!waits && !splits) {
     return (
       <Paper withBorder p="md" mb="lg" data-testid="graph-no-order">
@@ -417,10 +436,14 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
             const title = task?.name || task?.title || i.title || shortRef(i.ref);
             return (
               <g key={i.ref} transform={`translate(${p.x},${p.y})`} style={{ cursor: i.task_id ? "pointer" : "default" }}
-                onClick={() => i.task_id && navigate(`/tasks/${i.task_id}`)} data-testid={`node-${i.ref}`} data-column={where}>
+                onClick={() => i.task_id && navigate(`/tasks/${i.task_id}`)} data-testid={`node-${i.ref}`} data-column={where}
+                onMouseEnter={i.task_id ? () => setHovered(i.ref) : undefined} onMouseLeave={i.task_id ? () => setHovered(null) : undefined}>
                 <title>{`${title} (${shortRef(i.ref)}): ${standing(i, where, byRef, props.ended)}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
-                <rect width={NODE_W} height={NODE_H} rx={6} fill="var(--mantine-color-body)" stroke={COLORS[where]} strokeWidth={where === "queued" || where === "running" || where === "review" ? 1 : 2} />
-                <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 38 ? `${title.slice(0, 37)}…` : title}</text>
+                {/* A node under the pointer that opens its task has the strong border; done and needs-you keep their color. */}
+                <rect x={INSET} y={INSET} width={NODE_W - BOX_BORDER_WIDTH} height={NODE_H - BOX_BORDER_WIDTH} rx={6} fill="var(--mantine-color-body)"
+                  stroke={hovered === i.ref && NODE_COLORS[where] === "neutral" ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
+                {/* A long title ends in "…" well before the node's right border. */}
+                <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 36 ? `${title.slice(0, 35)}…` : title}</text>
                 <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, where, byRef, props.ended)}</text>
                 <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{shortRef(i.ref).split("/").pop()}</text>
               </g>
