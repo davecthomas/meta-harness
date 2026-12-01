@@ -559,6 +559,8 @@ export function GoalPage() {
             const task = i.task_id ? tasks[i.task_id] : undefined;
             const read = byRef.get(i.ref);
             const to = i.task_id ? `/tasks/${i.task_id}` : null;
+            // The task's title, else the progress read's, else the label queue's, which has it before progress loads.
+            const title = task?.title || read?.title || waiting?.find((w) => w.ref === i.ref)?.title;
             // A row with a task opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
             const open = (newTab: boolean) => {
               if (!to) return;
@@ -581,11 +583,11 @@ export function GoalPage() {
                 }}
               >
                 <Table.Td maw={420}>
-                  {task?.title || read?.title ? (
+                  {title ? (
                     !to && issueUrl(i.ref) ? (
-                      <Anchor href={issueUrl(i.ref)!} target="_blank" fw={500} size="sm" onClick={(e) => e.stopPropagation()}>{read?.title}</Anchor>
+                      <Anchor href={issueUrl(i.ref)!} target="_blank" fw={500} size="sm" onClick={(e) => e.stopPropagation()}>{title}</Anchor>
                     ) : (
-                      <Text fw={500} size="sm">{task?.title || read?.title}</Text>
+                      <Text fw={500} size="sm">{title}</Text>
                     )
                   ) : null}
                   {!i.task_id && !read?.was_split && <Text size="sm" c="dimmed">No task</Text>}
