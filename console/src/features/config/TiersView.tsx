@@ -163,6 +163,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
               readOnly={s.readOnly}
               onCommit={(v) => stageOptional(s, ["default_tier"], v)}
             />,
+            "The tier a task runs on when no classifier can place it.",
           ],
           [
             "When every model in a tier has failed",
@@ -176,6 +177,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
               readOnly={s.readOnly}
               onCommit={(v) => s.stage(["on_exhausted"], v ?? undefined)}
             />,
+            "Whether a task moves up a tier or fails once every model in its tier has failed.",
           ],
         ]}
       />
