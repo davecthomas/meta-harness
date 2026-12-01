@@ -213,7 +213,11 @@ def plan_decision(
                 {"action": "dismiss_fix", "label": "Keep the plan as it is"},
             ],
         }
-    if yolo_stop and goal.get("autonomy") == "yolo":
+    if (
+        yolo_stop
+        and goal.get("autonomy") == "yolo"
+        and (plan.get("invalid") or plan.get("stopped_at"))
+    ):
         return {
             "state": "waiting",
             "says": yolo_stop,

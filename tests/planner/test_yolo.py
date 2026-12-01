@@ -79,6 +79,26 @@ async def test_only_a_yolo_goal_in_planning_with_a_decision_to_take_is_acted_on(
     assert press.calls == []
 
 
+@pytest.mark.parametrize("action", ["fix_findings", "replan", "review_plan"])
+@db_test
+async def test_a_spend_stop_blocks_each_yolo_run(action: str):
+    goal, press, events = _goal(), Pressed(), Events()
+    stop = "planning has spent its limit"
+    decision = {**_decision(action), "yolo_stop": stop}
+
+    assert yolo.stopped(goal, decision) == stop
+    assert await yolo.step(goal, {"version": 1}, decision, press, events) == ""
+    assert press.calls == []
+
+
+@db_test
+async def test_a_spend_stop_does_not_block_an_approval():
+    goal, press, events = _goal(), Pressed(), Events()
+
+    assert await yolo.step(goal, {"version": 1}, _decision("approve_plan"), press, events) == "approve_plan"
+    assert press.calls == [(goal["id"], "approve_plan", goal["owner"])]
+
+
 @db_test
 async def test_it_stops_at_a_budget_and_says_so():
     goal, press = _goal(), Pressed()
