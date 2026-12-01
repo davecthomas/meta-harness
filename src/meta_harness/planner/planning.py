@@ -222,12 +222,38 @@ def prompt(
         "reading the code. They decide in a few seconds whether to trust the plan, so write those two this way,",
         "whatever detail the tasks' own bodies need:",
         voice.instructions(settings(), "plan"),
+        *question_lines(config_store.budget_policy()),
     ]
     if note:
         lines += ["", "This plan is asked for with this note:", note]
     if previous:
         lines += ["", *revising_lines(previous)]
     return "\n".join(lines).strip()
+
+
+def question_lines(budget_policy: str) -> list[str]:
+    """What the planning run is told about writing a gap, the plan's open question, and its answers. The
+    operator reads a gap alone, so it names the setting it asks about, and a gap about a case that cannot
+    happen on this deployment is not written."""
+    now = (
+        "only records spend and stops no goal at its budget (track)"
+        if budget_policy == "track"
+        else "stops a goal at its budget (block)"
+    )
+    return [
+        "A gap and its answers are questions the operator answers, and the operator has seen nothing else.",
+        "Write them so:",
+        "- Never speak as 'I' or 'we', whatever the tone above says, and never say 'your setup'. Ask in the",
+        "  second person or with no speaker: 'Should a watching goal start when ...?'.",
+        "- When a gap depends on a setting, name the setting as the console labels it and say where it is: for",
+        "  the budget policy, 'Budget policy' under Configuration, Task policy. Say its value on this",
+        "  deployment now, and what follows from it for the plan.",
+        f"- On this deployment, Task policy's budget policy {now}.",
+        "- Ask only about a case that can happen on this deployment now. A gap about a setting value this",
+        "  deployment does not have, such as a budget policy that only tracks spend when it stops goals, is",
+        "  not written, and neither are its answers.",
+        "- Each answer is a short reply to the question, in the same voice, and reads alone.",
+    ]
 
 
 def revising_lines(previous: list[dict[str, Any]]) -> list[str]:
