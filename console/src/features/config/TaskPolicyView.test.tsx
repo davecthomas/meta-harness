@@ -72,3 +72,16 @@ test("the writing pass is a switch, on unless the policy turns it off", async ()
   expect(await screen.findByText("Post text unchecked")).toBeTruthy();
   expect(screen.getByText(/Muxxy posts text without checking or rewriting it/)).toBeTruthy();
 });
+
+test("every name on the task policy tab has an info tip", () => {
+  render(
+    <MantineProvider theme={theme}>
+      <TaskPolicyView policy={POLICY} maxSandboxes={8} />
+    </MantineProvider>,
+  );
+  const names = Array.from(document.querySelectorAll("th"));
+  expect(names.length).toBeGreaterThan(0);
+  for (const th of names) {
+    expect(th.querySelector("button[aria-label^='What ']"), th.textContent ?? "").toBeTruthy();
+  }
+});

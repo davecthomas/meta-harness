@@ -4,12 +4,24 @@ import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
-import { DataTable } from "../../components/ui";
+import { TipTable } from "./InfoTip";
 import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
 
 // The tools the harness server knows; a profile names some of them.
 const TOOLS = ["read", "write", "edit", "ls", "find", "grep", "bash", "submit_review", "update_plan"];
+
+// Each column's name and what it decides.
+export const PROFILE_HEAD: [string, string][] = [
+  ["Profile", "The name a task uses to pick these settings."],
+  ["Tools", "The tools a run on this profile may call."],
+  ["Skills", "The skills a run on this profile is told about."],
+  ["Limits", "How many turns and minutes a run may take."],
+  ["Resources", "The processors and memory a run's sandbox gets."],
+  ["Bash allowlist", "The programs a run may start from the shell."],
+  ["Image", "The sandbox image a run starts from."],
+  ["", ""],
+];
 
 // What a profile added from the table starts as: the lean profile's tools and limits, the default image.
 const NEW_PROFILE = { image: null, tools: ["read", "write", "edit", "ls", "find", "grep", "bash"], max_turns: 80, max_minutes: 45 };
@@ -120,7 +132,7 @@ export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; sk
   };
   return (
     <>
-    <DataTable head={["Profile", "Tools", "Skills", "Limits", "Resources", "Bash allowlist", "Image", ""]} minWidth={1120}>
+    <TipTable head={PROFILE_HEAD} minWidth={1120}>
       {Object.entries(profiles).map(([name, p]) => {
         const at = (...keys: string[]) => ["profiles", name, ...keys];
         return (
@@ -190,7 +202,7 @@ export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; sk
         );
       })}
       {!s.readOnly && <AddProfileRow names={Object.keys(profiles)} onAdd={(name) => s.stage(["profiles", name], NEW_PROFILE)} />}
-    </DataTable>
+    </TipTable>
     <Unreadable what="harness images" error={images.error} />
     {!s.readOnly && <RemovedRows what="profile" rows={removedEntries(s, "profiles")} />}
     </>
