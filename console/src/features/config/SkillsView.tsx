@@ -3,7 +3,8 @@ import { ActionIcon, Alert, Anchor, Badge, Button, Code, Group, Modal, Paper, Sc
 import { IconDownload, IconLock, IconTrash } from "@tabler/icons-react";
 import { api, type SkillEntry } from "../../api";
 import { PickedName, Unreadable } from "../../components/PickedName";
-import { DataTable, Empty } from "../../components/ui";
+import { Empty } from "../../components/ui";
+import { TipTable } from "./InfoTip";
 import type { Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
 
@@ -238,6 +239,15 @@ export const USED_BY_MUXXY: Record<string, string> = {
   "adversarial-plan-review": "The planner follows it when it reviews a plan",
 };
 
+// Each column's name and what it decides.
+export const SKILL_HEAD: [string, string][] = [
+  ["Skill", "The name a profile uses to load this skill."],
+  ["What it is for", "The summary every run reads to decide when to load the skill."],
+  ["Source", "Where Muxxy copied the skill from."],
+  ["Used by", "The profiles and Muxxy tasks that load the skill."],
+  ["", ""],
+];
+
 // Which profiles name each skill, so a skill in use says so, and cannot be removed until they stop.
 function usedBy(profiles: Record<string, { skills?: string[] }>, name: string): string[] {
   return Object.entries(profiles).filter(([, p]) => (p.skills ?? []).includes(name)).map(([profile]) => profile);
@@ -257,7 +267,7 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
         <Anchor href="/config?kind=profiles" size="sm">Choose which profiles load which skills</Anchor>
       </Alert>
       {names.length ? (
-        <DataTable head={["Skill", "What it is for", "Source", "Used by", ""]} minWidth={860}>
+        <TipTable head={SKILL_HEAD} minWidth={860}>
           {names.map((name) => {
             const skill = skills[name];
             const users = usedBy(profiles, name);
@@ -301,7 +311,7 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
               </Table.Tr>
             );
           })}
-        </DataTable>
+        </TipTable>
       ) : (
         <Empty>No skills yet. A skill is a set of instructions an agent loads for one kind of work. Import one below, then add it to a profile.</Empty>
       )}

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { ProfilesView } from "./ProfilesView";
+import { PROFILE_HEAD, ProfilesView } from "./ProfilesView";
 import { theme } from "../../theme";
 
 // A profile's image is picked from the harness images the deployment builds (GET /v1/config/images): the one
@@ -134,4 +134,16 @@ test("when the programs cannot be listed the field says why and still takes type
   add(input, "kubectl");
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(staged).toEqual([[["profiles", "pi-lean", "bash_allow"], ["kubectl"]]]));
+});
+
+test("every column name has an info tip with text", async () => {
+  show(() => respond(IMAGES));
+  expect(screen.getAllByRole("columnheader").length).toBe(PROFILE_HEAD.length);
+  for (const [label, info] of PROFILE_HEAD.filter(([name]) => name)) {
+    expect(info.trim().length).toBeGreaterThan(0);
+    const tip = screen.getByRole("button", { name: "What " + label + " is" });
+    fireEvent.mouseEnter(tip);
+    expect(await screen.findByText(info)).toBeTruthy();
+    fireEvent.mouseLeave(tip);
+  }
 });
