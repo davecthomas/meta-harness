@@ -21,6 +21,7 @@ import asyncio
 import json
 import re
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -239,6 +240,9 @@ SCENARIOS = {
             FailedBaseCheck("uv run pytest -q", "found later"),
         ],
     },
+    # After the canceled-run-cost patch: the task is canceled during its first run, and cleanup_run's cost for
+    # it is recorded as its attempt before the task is marked canceled.
+    "patched-canceled-run-cost": {"goal_id": "g-1", "cancel_runs": True, "cleanup_cost": "2.50"},
     # After the merge-base-health patch: the merge waits while the base's own checks run, then merges.
     "patched-merge-base-health": {
         "verdicts": [CLEAN],
@@ -360,7 +364,9 @@ async def test_record_a_history(env, name):  # noqa: F811 - env is the fixture i
 
         activities = [a for a in activities if _Definition.from_callable(a).name != "budget_hold"] + [budget_hold]
     review_word = lambda n, text: OperatorMessage(message_id=n, text=text, when="review")  # noqa: E731
-    async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
+    # A run that waits to be canceled hears of it on a heartbeat, so heartbeats are sent at once.
+    quick = {"max_heartbeat_throttle_interval": timedelta(milliseconds=50)} if script.cancel_runs else {}
+    async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities, **quick):
         handle = await env.client.start_workflow(
             RunTask.run,
             RunTaskInput(task="", repo="", task_id=f"t-{name}"),
@@ -382,6 +388,9 @@ async def test_record_a_history(env, name):  # noqa: F811 - env is the fixture i
             await asyncio.wait_for(waiting.wait(), timeout=30)
             for n, word in enumerate(words, 1):
                 await handle.signal(RunTask.operator_message, review_word(n, word))
+        if script.cancel_runs:
+            await asyncio.wait_for(script.started.wait(), timeout=30)
+            await handle.cancel()
         try:
             await handle.result()
         except Exception:  # noqa: BLE001 - a run that ends in failure is a history all the same
