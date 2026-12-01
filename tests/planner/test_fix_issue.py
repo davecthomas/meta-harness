@@ -26,7 +26,7 @@ from meta_harness.trackers.base import check_section, with_section
 
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker
-from .test_sizing import REPO, FakeSizer, _goal, _payloads, _sweep, _task
+from .test_sizing import REPO, FakeSizer, _goal, _payloads, _shown, _sweep, _task
 
 MODEL_ANSWER = {
     "acceptance_checks": ["uv run pytest -q tests/planner/test_fix_issue.py", " `uv run ruff check .` "],
@@ -297,3 +297,18 @@ def test_a_doubted_part_goes_under_its_own_heading_and_paths_get_a_paths_line():
     assert fix_issue.section_text("acceptance_checks", "make test\n* make lint") == "- make test\n* make lint"
     sized = {"missing": ["testable_outcome"], "doubts": [{"part": "acceptance_checks", "reason": "old parser"}]}
     assert fix_issue.marked_parts(sized) == {"acceptance_checks": "old parser", "testable_outcome": ""}
+
+
+def test_a_held_issue_with_no_task_shows_its_title_and_keeps_it(world):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), title="Fix the sizing card", body="Done.")
+    added = client.post(f"/v1/goals/{goal['id']}/issues", json={"refs": [ref]}, headers=OPERATOR)
+    assert added.status_code == 200, added.text
+
+    row = _shown(client, goal)[ref]
+
+    assert row["task_id"] is None and row["title"] == "Fix the sizing card"
+    with db.connect(autocommit=True) as conn:
+        stored = conn.execute("SELECT title FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()
+    assert stored == ("Fix the sizing card",)
