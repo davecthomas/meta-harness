@@ -7,7 +7,9 @@ environment file therefore never sets AI_MODELS_CONFIG; the worker unit does.
 """
 
 import json
+import os
 import subprocess
+import sys
 import importlib.util
 import re
 from pathlib import Path
@@ -436,11 +438,13 @@ def test_the_job_with_the_deploy_identity_runs_no_file_from_src():
     as the deploy account, so the version is worked out in a job with no identity and checked before use."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
     version_job, deploy_job = (
-        deploy.split("\n  deploy:\n")[0].split("\n  version:\n")[1],
+        deploy.split("\n  production:\n")[0].split("\n  version:\n")[1],
         deploy.split("\n  deploy:\n")[1],
     )
     assert "python3 src/" not in deploy_job and "uv run" not in deploy_job
-    assert "needs: version" in deploy_job
+    assert "needs: [version, production]" in deploy_job
+    production = deploy.split("\n  production:\n")[1].split("\n  deploy:\n")[0]
+    assert "python3 src/" not in production and "uv run" not in production
     assert "MH_VERSION: ${{ needs.version.outputs.version }}" in deploy_job
     assert '[[ "$MH_VERSION" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]' in deploy_job, "the whole answer is checked before use"
     assert "needs.version.outputs" not in deploy_job.split("steps:", 1)[1], "never written into a script"
@@ -754,3 +758,146 @@ def test_guard_refuses_authoritative_grants_condition_edits_and_unlisted_deletes
     assert guard.refusals({"resource_changes": [_change("google_storage_bucket.b", ["delete"], {})]})
     firewall = _change("google_compute_firewall.edge", ["delete"], {"name": "x"})
     assert guard.refusals({"resource_changes": [firewall]}) == []
+
+
+def _production_needs():
+    spec = importlib.util.spec_from_file_location("production_needs", ROOT / "deploy" / "production_needs.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+A, B = "a" * 40, "b" * 40
+
+
+def _runs(*ended: tuple[str, str]) -> list[dict]:
+    """Deploy runs, oldest first, each a commit and how its run ended."""
+    return [
+        {"head_sha": sha, "conclusion": how, "created_at": f"2026-12-01T10:{minute:02}:00Z"}
+        for minute, (sha, how) in enumerate(ended)
+    ]
+
+
+def test_only_docs_the_deployment_never_reads_count_as_documentation():
+    only_docs = _production_needs().only_docs
+    assert only_docs(["docs/technical-design.md", "README.md", "AGENTS.md"])
+    assert not only_docs([]) and not only_docs(["", " "])
+    for path in (
+        "config/skills/no-ai-slop2/SKILL.md",
+        "deploy/README.md",
+        "console/README.md",
+        "src/meta_harness/cli.py",
+        ".github/workflows/deploy.yml",
+    ):
+        assert not only_docs(["docs/technical-design.md", path]), path
+
+
+def test_nothing_deploys_when_only_documentation_changed_since_the_commit_production_runs():
+    module = _production_needs()
+    answer, why = module.needed(f"ok {A}", f"host/mh/edge:{A}", _runs((A, "success")), lambda _: ["docs/a.md"])
+    assert not answer and A[:8] in why
+    # A deploy that was canceled while it waited, or a documentation merge's own skipped one, changed nothing.
+    runs = _runs((A, "success"), (B, "cancelled"), (B, "success"))
+    assert not module.needed(f"ok {A}", f"host/mh/edge:{A}", runs, lambda _: ["docs/a.md"])[0]
+
+
+def test_a_documentation_merge_deploys_the_code_whose_deploy_it_replaced():
+    changed = lambda since: ["docs/a.md", "src/meta_harness/cli.py"] if since == A else ["docs/a.md"]  # noqa: E731
+    runs = _runs((A, "success"), (B, "cancelled"))
+    answer, why = _production_needs().needed(f"ok {A}", f"host/mh/edge:{A}", runs, changed)
+    assert answer and "more than documentation" in why
+
+
+def test_it_deploys_whenever_what_production_runs_is_in_doubt():
+    module = _production_needs()
+    edge, passed = f"host/mh/edge:{A}", _runs((A, "success"))
+
+    def deploys(boot: str, image: str, runs: list[dict], paths: list[str] | None = ["docs/a.md"]) -> bool:  # noqa: B006
+        return module.needed(boot, image, runs, lambda _: paths)[0]
+
+    assert not deploys(f"ok {A}", edge, passed), "the case each of these changes"
+    for boot in ("", f"failed {A} worker", "ok", "ok main", A):
+        assert deploys(boot, edge, passed), f"the VM says {boot!r}"
+    for image in ("", "host/mh/edge", f"host/mh/edge:{B}"):
+        assert deploys(f"ok {A}", image, passed), f"the edge runs {image!r}"
+    # Its deploy never passed, as when its smoke task failed, or a later one failed partway.
+    assert deploys(f"ok {A}", edge, []) and deploys(f"ok {A}", edge, _runs((A, "failure")))
+    for how in ("failure", "timed_out", "startup_failure"):
+        assert deploys(f"ok {A}", edge, _runs((A, "success"), (B, how))), how
+    assert not deploys(f"ok {A}", edge, _runs((B, "failure"), (A, "success"))), "a failure a later deploy fixed"
+    assert deploys(f"ok {A}", edge, passed, None), "not an ancestor, or not in the history"
+
+
+def test_a_file_moved_into_the_docs_is_a_change_to_where_it_was(tmp_path, monkeypatch):
+    module = _production_needs()
+
+    def git(*args: str) -> str:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        return subprocess.run(
+            ["git", *who, *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "src" / "notes.md").write_text("the same words\n" * 20)
+    git("add", ".")
+    git("commit", "-qm", "one")
+    first = git("rev-parse", "HEAD")
+    git("mv", "src/notes.md", "docs/notes.md")
+    git("commit", "-qm", "two")
+    head = git("rev-parse", "HEAD")
+    monkeypatch.chdir(tmp_path)
+    changed = module.changed_since(first, head)
+    assert sorted(changed) == ["docs/notes.md", "src/notes.md"] and not module.only_docs(changed)
+    assert module.changed_since(head, first) is None, "the commit production runs is newer than this one"
+    assert module.changed_since(A, head) is None, "a commit this history does not hold"
+
+
+def test_the_answer_is_to_deploy_when_it_cannot_be_worked_out():
+    script = [sys.executable, str(ROOT / "deploy" / "production_needs.py"), "needed", A]
+    for runs in ("not json", '{"message": "error"}', '[{"head_sha": 1}]', "[null]", ""):
+        env = {**os.environ, "BOOT": f"ok {A}", "IMAGE": f"host/mh/edge:{A}", "RUNS": runs}
+        said = subprocess.run(script, env=env, capture_output=True, text=True, check=True).stdout
+        assert said.startswith("needed=true\nwhy="), runs
+
+
+def test_a_merge_skips_its_deploy_only_on_an_explicit_answer_and_a_deploy_by_hand_never_does():
+    deploy = (WORKFLOWS / "deploy.yml").read_text()
+    production = deploy.split("\n  production:\n")[1].split("\n  deploy:\n")[0]
+    job = deploy.split("\n  deploy:\n")[1]
+    guard = "if: ${{ !cancelled() && needs.version.result == 'success' && needs.production.outputs.needed != 'false' }}"
+    assert guard in job.split("\n    steps:", 1)[0]
+    # Only a push whose own changes are documentation asks production. Any other has no answer, and deploys.
+    assert '[ "${{ github.event_name }}" = "push" ]' in production and "docs=false" in production
+    asks = production.split("- name: read where production is")[1]
+    assert asks.count("if: steps.merge.outputs.docs == 'true'") == 4 == asks.count("continue-on-error: true")
+    assert "--no-renames" in production and "fetch-depth: 0" in production
+    # It only reads, with no one's sign-in list, and leaves nothing to write with.
+    assert (
+        "contents: read" in production
+        and "actions: read" in production
+        and "write" not in re.sub("id-token: write", "", production.split("    steps:")[0].split("permissions:")[1])
+    )
+    assert 'TF_VAR_operators: ""' in production and "persist-credentials: false" in production
+    assert "terraform" not in production and "compute ssh" not in production
+    # What it compares is what the deploy writes: the VM's report and the edge's image.
+    assert "--query-path mh/boot" in production and "gcloud run services describe mh-edge" in production
+    assert re.search(r'edge\s+= "mh-edge"', (ROOT / "deploy/terraform/release/main.tf").read_text())
+    assert '/mh/edge"' in deploy and '"$settings"):${{ github.sha }}"' in deploy, "the edge image's tag is its commit"
+
+
+def test_code_a_documentation_merge_deploys_waits_for_mains_checks():
+    """Its pull request skipped every check, which says nothing about code whose own deploy it replaced."""
+    deploy = (WORKFLOWS / "deploy.yml").read_text()
+    step = deploy.split("- name: see whether these files already passed their checks on the pull request")[1]
+    assert "if: needs.production.outputs.docs != 'true'" in step.split("run: |")[0]
+
+
+def test_only_the_job_that_deploys_is_named_for_it():
+    """A task takes the one check whose name says it deploys for the one that says its change is live."""
+    from meta_harness.planner import repos
+
+    names = re.findall(r"^    name: (.+)$", (WORKFLOWS / "deploy.yml").read_text(), re.M)
+    assert "what production needs" in names
+    assert repos.found_deploy_check(names) == "deploy to Google Cloud"

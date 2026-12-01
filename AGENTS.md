@@ -46,7 +46,9 @@ is. Its Classes section lists the main classes.
 - Never call a model provider, the real HTTP Gateway, GitHub or Google Cloud
   from a test.
 - A merge to main deploys itself (`.github/workflows/deploy.yml`): it applies
-  the platform Terraform stack when that changed, then the release stack. So
+  the platform Terraform stack when that changed, then the release stack. It
+  deploys nothing when only `docs/`, `README.md` and `AGENTS.md` changed since
+  the commit production runs (`deploy/production_needs.py`). So
   an infrastructure change is a pull request like any other, and no one
   applies it by hand. `deploy/platform_guard.py` refuses a plan that deletes
   or replaces what the deployment cannot lose; write the change so it keeps

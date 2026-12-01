@@ -1,6 +1,8 @@
-# Deploys main to Google Cloud after every merge, once the merged files have passed their checks: on the pull
-# request that merged them when it held exactly those files, else on main at that commit. A deploy whose commit
-# a newer merge has replaced on main stops before it changes anything, and the newer one deploys both.
+# Deploys main to Google Cloud after every merge that has something to deploy, once the merged files have passed
+# their checks: on the pull request that merged them when it held exactly those files, else on main at that
+# commit. A merge deploys nothing when only documentation changed since the commit production runs
+# (deploy/production_needs.py). A deploy whose commit a newer merge has replaced on main stops before it changes
+# anything, and the newer one deploys both. A deploy started by hand always deploys.
 #
 # A deploy is both Terraform stacks, in order. First the platform stack (deploy/terraform/platform): the
 # network, the identities and their roles, the secrets' containers. It is applied only when its plan
@@ -65,9 +67,90 @@ jobs:
       - id: version
         run: echo "version=$(python3 src/meta_harness/versioning.py)" >>"$GITHUB_OUTPUT"
 
+  # Whether this merge has anything to deploy. Production is asked only when the merge itself changes nothing but
+  # documentation; any other merge deploys. It only reads, and only an explicit `false` skips the deploy: when a
+  # step here fails, the deploy goes on. Its name must not say it deploys: a task takes the one check that does
+  # for the one that says its change is live (repos.found_deploy_check).
+  production:
+    name: what production needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      TF_VAR_operators: ""
+      TF_VAR_admins: ""
+    outputs:
+      docs: ${{ steps.merge.outputs.docs }}
+      needed: ${{ steps.answer.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: what changed since the commit production runs.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: see whether this merge changes only documentation
+        id: merge
+        run: |
+          docs=false
+          if [ "${{ github.event_name }}" = "push" ]; then
+            docs=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD | python3 deploy/production_needs.py docs) || docs=false
+          fi
+          echo "docs=$docs" | tee -a "$GITHUB_OUTPUT"
+      - name: read where production is
+        id: settings
+        if: steps.merge.outputs.docs == 'true'
+        continue-on-error: true
+        env:
+          MH_ENVIRONMENT: ${{ secrets.MH_ENVIRONMENT }}
+        run: |
+          for key in project project_number console_site google_client_id state_bucket; do
+            value=$(jq -r --arg k "$key" '.[$k] // empty' <<<"$MH_ENVIRONMENT")
+            [ -n "$value" ] && echo "::add-mask::$value"
+          done
+          echo "::add-mask::$(jq -r '"mh-deploy-sa@\(.project).iam.gserviceaccount.com"' <<<"$MH_ENVIRONMENT")"
+          {
+            echo "PROJECT=$(jq -er .project <<<"$MH_ENVIRONMENT")"
+            echo "PROJECT_NUMBER=$(jq -er .project_number <<<"$MH_ENVIRONMENT")"
+            echo "REGION=$(jq -er .region <<<"$MH_ENVIRONMENT")"
+            echo "ZONE=$(jq -er .zone <<<"$MH_ENVIRONMENT")"
+          } >>"$GITHUB_ENV"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: steps.merge.outputs.docs == 'true'
+        continue-on-error: true
+        with:
+          workload_identity_provider: projects/${{ env.PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github/providers/github
+          service_account: mh-deploy-sa@${{ env.PROJECT }}.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: steps.merge.outputs.docs == 'true'
+        continue-on-error: true
+      - name: compare this commit with the one production runs
+        id: answer
+        if: steps.merge.outputs.docs == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A read that fails leaves its answer empty, which deploys. So does a step that fails, which the answer
+          # going through tee would hide.
+          set -o pipefail
+          BOOT=$(gcloud compute instances get-guest-attributes mh-vm --zone "$ZONE" --project "$PROJECT" \
+            --query-path mh/boot --format='value(value)' 2>/dev/null || true)
+          IMAGE=$(gcloud run services describe mh-edge --region "$REGION" --project "$PROJECT" \
+            --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)
+          RUNS=$(gh api "repos/${{ github.repository }}/actions/workflows/deploy.yml/runs?branch=main&status=completed&per_page=100" \
+            --jq '[.workflow_runs[] | {head_sha, conclusion, created_at}]' || true)
+          export BOOT IMAGE RUNS
+          python3 deploy/production_needs.py needed "${{ github.sha }}" | tee answer.txt
+          cat answer.txt >>"$GITHUB_OUTPUT"
+          sed -n 's/^why=//p' answer.txt >>"$GITHUB_STEP_SUMMARY"
+
   deploy:
     name: deploy to Google Cloud
-    needs: version
+    needs: [version, production]
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.production.outputs.needed != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -114,6 +197,9 @@ jobs:
           } >>"$GITHUB_ENV"
       - name: see whether these files already passed their checks on the pull request
         id: tested
+        # A documentation-only pull request skips its checks, so they say nothing about the code its merge may
+        # deploy. Then the deploy waits for main's checks at this commit, which always run.
+        if: needs.production.outputs.docs != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
