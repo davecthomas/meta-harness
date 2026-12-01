@@ -1507,10 +1507,10 @@ def create_app(
         tracker asks of a goal, as JSON (for Jira, {"project": "PROJ"})."""
         names = await readable([repo] if repo else [], who)
         source = bound_tracker(tracker, names, goal_settings(settings))
-        if hasattr(source, "open_labels"):
+        if open_labels := getattr(source, "open_labels", None):
             # A tracker that keeps its project's labels (Jira): no issue is read in full for them.
             try:
-                found = await source.open_labels()
+                found = await open_labels()
             except TrackerError as err:
                 raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
 
