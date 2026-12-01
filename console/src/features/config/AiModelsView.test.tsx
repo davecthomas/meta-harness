@@ -162,6 +162,20 @@ test("a job's ordered model is picked from its own allowed list only", async () 
   expect([...options].sort()).toEqual(["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"]);
 });
 
+test("every setting name on the page has an info tip with text", async () => {
+  show();
+  await screen.findByText("Plan a goal");
+  const names = Array.from(document.querySelectorAll("th"));
+  expect(names.length).toBeGreaterThanOrEqual(8);
+  for (const th of names) {
+    const tip = th.querySelector('button[aria-label^="What "]');
+    expect(tip, th.textContent ?? "").not.toBeNull();
+    fireEvent.mouseEnter(tip!);
+    await waitFor(() => expect(Array.from(document.querySelectorAll('[role="tooltip"]')).some((t) => (t.textContent ?? "").trim().length > 10)).toBe(true));
+    fireEvent.mouseLeave(tip!);
+  }
+});
+
 test("a refused save's reason about the router goes to its field, and one about a job to that job", () => {
   expect(reasonTarget("ai_models", DOC, "default_tier is required")).toBe("default_tier");
   expect(reasonTarget("ai_models", DOC, "Plan a goal has no model. Add at least one")).toBe("job:plan");

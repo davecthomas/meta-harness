@@ -171,7 +171,7 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
             inUse={page?.embedding ?? ""}
             profiles={profiles.filter((name) => !job.tool || (profileTools[name] ?? []).includes(job.tool))}
           />,
-          job.does,
+          job.does || "The models this job uses, tried in the order listed.",
         ])}
       />
     </Stack>
