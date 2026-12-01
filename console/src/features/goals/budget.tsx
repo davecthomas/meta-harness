@@ -147,7 +147,7 @@ export function ResumeBudget(props: {
     try {
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal.budget_resume_to === null || goal.budget_resume_to === undefined || Number(to) !== Number(goal.budget_resume_to);
-      const answer = await api.resumeBudget(props.goalId, own ? Number(to) - from : undefined);
+      const answer = await api.resumeBudget(props.goalId, own ? Number(to) : undefined);
       setOpened(false);
       props.onResumed?.(answer);
     } catch (err) {
@@ -218,7 +218,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
     try {
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal!.budget_resume_to == null || Number(to) !== Number(goal!.budget_resume_to);
-      props.onResumed?.(await api.resumeBudget(props.goalId, own ? Number(to) - from : undefined));
+      props.onResumed?.(await api.resumeBudget(props.goalId, own ? Number(to) : undefined));
     } catch (err) {
       setError(refusal(err));
     } finally {
