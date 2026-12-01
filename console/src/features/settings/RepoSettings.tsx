@@ -69,8 +69,9 @@ export function RepoSettings({ settings, repos, defaults, save }: {
               showSaved
               onCommit={(v) => set({ default_checks: v.length ? v : null })}
             />,
+            "The commands that must pass before a change in this repo counts as done.",
           ],
-          ["Deploy job", <DeployCheck repo={repo} value={mine.deploy_check} fallback={listed.deploy_check} onCommit={(v) => set({ deploy_check: v })} />],
+          ["Deploy job", <DeployCheck repo={repo} value={mine.deploy_check} fallback={listed.deploy_check} onCommit={(v) => set({ deploy_check: v })} />, "The check that tells Muxxy a merged change is live."],
         ]}
       />
     </Paper>
