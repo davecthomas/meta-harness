@@ -13,7 +13,7 @@ isolated sandboxes, on a harness profile and model that fit it. One task's failu
 | Task service | Accepts and tracks tasks and serves the Task API. | `tasks/` |
 | Planner | Plans goals and turns their issues into tasks. | `planner/` |
 | Meta-harness scheduler | Admits queued tasks, acts on cancels, and owns the kill switch. | `scheduler/` |
-| Supervisor | Moves the open tasks no one has. Runs in the planner's process. | `supervisor/` |
+| Supervisor | Moves the open tasks no one else has. Runs in the planner's process. | `supervisor/` |
 | Meta-harness run service | Runs each task as a RunTask Temporal workflow. | `run_service/` |
 | Event service | Holds the ordered record of every domain event. | `events/` |
 | Operator console | The operators' web app. | `console/`, `edge/` |
@@ -104,17 +104,18 @@ At Assertive and YOLO, what would wait for a person's decision is set aside (`pl
 finishes the rest:
 
 - **A task** the supervisor has tried every step on, and any task blocked behind it. Its standing is `set_aside`,
-  under the planner, with why and its moves (`SETS_ASIDE` in `supervisor/rules.py`).
+  under the planner, with the reason and the actions offered (`SETS_ASIDE` in `supervisor/rules.py`).
 - **An issue held for a person's decision**, such as a copy, an outsider's issue, or one that joined after the plan
   was approved. An issue missing parts runs as it is. The planner splits a large one first; it runs whole when that
   fails.
-- **Part of a plan** (YOLO, `planner/sound.py`). Once the planner's fixes are used, the tasks and issues its open
+- **Part of a plan** (YOLO, `planner/sound.py`). Once the planner's fixes are used up, the tasks and issues its open
   serious problems name are left out, with all that waits on them. An issue's split is left out whole. The rest
   becomes the next version. YOLO approves it, and the budget limits what its work spends. A plan with a problem that
   names no part waits for its owner.
 - **A default branch** whose second fix, on the strongest tier, did not work.
 
-Each sweep keeps why on the issue's link (`set_aside`, `issue_set_aside`) and clears it when the work goes on. A task
+Each sweep, the planner's regular pass over a goal, records the reason on the issue's link (`set_aside`,
+`issue_set_aside`). It clears the reason when the work goes on. A task
 is set aside only while its status says it has stopped. The goal is met once everything else is done. Its epic stays
 open while a set-aside issue is. The report and the goal's page list each one with why.
 
@@ -138,7 +139,8 @@ Assertive still has a person approve the plan.
   at most by default, before an operator is asked (`planner/draft_sizes.py`).
 - **A planning run keeps its work.** After a limit, the next run gets the plan's full tasks and writes only what is
   missing (`plans.merge`).
-- **A goal keeps up with its base.** A mergeable pull request merges whatever its task's tries say; one left behind
+- **A goal keeps up with its base.** A mergeable pull request merges however many tries its task has used; one left
+  behind
   starts over once before anyone is asked (`supervisor/remedies/start_over.py`).
 - **A wait nobody can end is ended,** such as a hold for a budget that cannot be raised (`remedies/end_hold.py`).
 - **A canceled goal asks for nothing.** Its running tasks stop, and none needs the operator.
@@ -151,8 +153,8 @@ Assertive still has a person approve the plan.
   and database (`tests/conftest.py`, `no_outside_network`).
 - **A check that fails on the base gets fixed.** Standing checks run once per base commit, and every run and review is
   told which fail (`run_service/base_checks.py`).
-  - A reviewer runs a check the description calls failing before the change on the base. One that passes there
-    blocks; one that fails there is a follow-up naming it (prompt `review-v6`).
+  - When the description says a check failed before the change, a reviewer runs that check on the base. One that
+    passes there blocks; one that fails there is a follow-up naming it (prompt `review-v6`).
 - **A change and its tests are one task** (`planning.prompt`).
 - **A page says one thing about a plan.** It shows the sentence from `actions.plan_decision` once and writes no other.
 - **A new goal is compared with the open ones.** New goal offers an action for each similar goal and records every
@@ -247,7 +249,7 @@ Configuration is versioned JSON, edited in the console and served by the planner
   skills always match their shipped files (`config/store.py`).
 - Each addition is a version with origin `shipped` and a `config_changed` event. A refused one is skipped. Tiers are
   never added, since that would change routing.
-- A save gets its reader's startup checks. A refusal lists every reason.
+- Each save runs the startup checks of the service that reads it. A refusal lists every reason.
   - The router parses and names a default tier, and each candidate and reviewer pair names an existing profile.
   - Each profile has known tools and positive limits. A profile still in use cannot be removed.
 - A saved version is active at once, emits `config_changed` with the operator as actor, and applies from the next task
@@ -1299,7 +1301,7 @@ The `task_policy` kind is seeded from `config/task_policy.json` and checked by `
 | `max_task_usd` | The most one task may spend, whatever else is set: $100.00 by default, at most $1,000. The Task API refuses a higher task limit. |
 | `max_goal_usd` | The most a goal's budget may allow: $100.00 by default, at most $1,000. A goal with no budget has no total cap. |
 | `budget_policy` | `block` by default. Under `track`, goal budgets stop nothing and each task's limit is `max_task_usd`. |
-| `max_usd_by_size` | A task's limit by issue size, unless the issue has `Spend limit: $N`. Each amount is finite, above 0 and at most the task ceiling. A bad save is refused, and a limit read above the ceiling gives none. Changes apply to new tasks. |
+| `max_usd_by_size` | A task's limit by issue size, unless the issue has `Spend limit: $N`. Each amount is finite, above 0 and at most the task ceiling. A bad save is refused, and a saved limit above the ceiling is not used. Changes apply to new tasks. |
 | `review` | `reviewers` are tried in order, skipping the pull request author's model; `ai_models` supplies them when set. `max_rounds` caps fix runs per pull request, and `hold_minutes` is the wait before one. |
 | `merge_wait_minutes` | Above 0, a default branch whose checks fail is repaired; 0 turns that off. No merge waits for the base. |
 | `autonomy_modes` | The levels a user may pick for a goal. |
@@ -1338,8 +1340,9 @@ The workflow then decides:
   stronger-model remedy or an operator repeats a run that ended for good.
 - When every allowed candidate fails on infrastructure, the task fails with every run listed.
 
-Publish posts the text between `<pr-summary>` and `</pr-summary>` after the writing pass. One from the
-run's record or changed files replaces an unusable summary. That one says so, quotes none of the run's words and skips the
+Publish posts the text between `<pr-summary>` and `</pr-summary>` after the writing pass. When that
+summary is unusable, one from the run's record or changed files replaces it. The replacement says so, quotes none of
+the run's words and skips the
 pass (`run_service/pr_summary.py`). `pull_request_summary` records each opening and fix-round summary with its source
 (`run`, `recorded` or `files`). It bypasses the client outbox, and Publish retries until it is stored. A retry records
 the posted summary and adds no second section.
@@ -1481,8 +1484,8 @@ to 15 minutes.
 - **Later rounds:** the reviewer first judges earlier findings by stable id (`2.3`, `finding_resolved`). Unknown
   ids are left out. New findings must be bugs, failing checks or unfinished work.
 - **Unchanged code:** a new finding on code unchanged since the last reviewed head is a follow-up
-  (`review_follow_ups`). It still blocks with no file, within 3 lines of a change, or when repeated within 15
-  lines in the same file. If the change cannot be read whole, only findings marked `blocking: false` are
+  (`review_follow_ups`). It still blocks when it names no file, is within 3 lines of a change, or is repeated
+  within 15 lines in the same file. If the change cannot be read whole, only findings marked `blocking: false` are
   follow-ups.
 
 Follow-ups are posted as not blocking, recorded in `follow_ups` and sent to no fix run. A round with only
@@ -1566,8 +1569,9 @@ Assertive and YOLO. `code_host.publish` enforces this at the push. Local repos r
 
 - **Exact change:** Git compares the commit to be pushed with where it left the base. The digest covers changed
   paths, and their modes and contents before and after. A new digest needs a new pass.
-- **What is shown:** Git reads the whole directory, so quoted names are found. It shows the change as text, or a
-  `.gitattributes` could hide it. Hidden and reordering characters are written out. Over 100,000 characters, the
+- **What is shown:** Git reads the whole directory, so quoted names are found. It shows the change as text, since a
+  `.gitattributes` could otherwise hide it. Hidden and reordering characters are written out. Over 100,000 characters,
+  the
   push is refused.
 - **Who approves:** a signed-in console user who can see the task, never an API key or a service's own work. The
   approval names the digest they saw. It is refused if the change is different by then (`tasks.workflow_change`,
@@ -1590,19 +1594,21 @@ change files with authority before their merge (`run_service/security_review.py`
   on the default branch, so an `AGENTS.md` changed by the author cannot instruct it.
 - **Input:** the change is data between markers made new for each prompt. No shown line is dropped, and hidden and
   reordering characters are written out. The prompt shows at most 100,000 characters of it. A workflow review gets
-  the change the push kept.
+  the change the push saved.
 - **Pull requests:** the whole pull request is covered, since deploy files can run any other file. Files with
   authority come first and must be whole. Others not shown are named. It does not pass if a file with authority
-  uses one, or if 3,000 or more files changed.
+  uses a changed file not shown, or if 3,000 or more files changed.
 - **Pass:** a clean verdict with no finding, for one task and digest (`tasks.security_review`,
   `security_reviewed`). The first verdict stands. A pull request's digest covers every changed file's name and
-  contents. It stands if bringing in the base changes none of them.
+  contents. The verdict stands if bringing in the base changes none of them.
 - **Enforcement:** the push and merge each work out the digest and read the goal's level. If the push still
   refuses a passed change, a person decides. The merge reads the head before and after the files. GitHub merges
   only that head.
 - **Not passed:** it goes to a fix run, within `max_rounds`. Before a push, the clone takes the work uncommitted
-  from the last run's git directory. The fix's commit replaces the rejected one, which is never pushed. A merge
-  keeps its parents. With no fix left or finished before a push, the task fails with nothing pushed.
+  from the last run's git directory. The fix's commit replaces the rejected one, which is never pushed. If
+  that one was a merge, the new one keeps its parents. Before a push, the task fails with nothing pushed if no fix is
+  left or
+  the fix run does not finish.
 - **No verdict, no pass:** before a push, the task fails with the reason. Before a merge, it ends
   `review_unresolved` for the supervisor. Neither waits for a person.
 - **Older holds:** the supervisor asks once per commit for a merge an earlier version held. If it is held again,
@@ -1664,8 +1670,8 @@ must merge by itself, or the merge must already be asked for.
 
 `Closes` closes the issue. The task stays `running`, with its repo-area lock, until the merge commit's checks end,
 deploys included (`merge_checks`). For a canceled or failed check, the base's newest commit that holds the merge
-decides. Canceled checks wait for that run. Failed checks wait while that commit's checks run, and stand if they
-finish without it.
+decides. Canceled checks wait for that commit's run. Failed checks wait while that commit's checks run. They stand as
+failed if those checks finish without running the same one.
 
 With repair on, the task owns what its merge broke (`base_repair.watch`). No base fix starts until the task is
 over. Failed Actions jobs are rerun before its fix, only while its commit is newest. Each failed check has one
@@ -1794,7 +1800,7 @@ Redaction is on only with `credential_redaction: true` in the task policy. If th
 read setting stands. If it was never read, redaction is on. `outbound/credentials.py` replaces these with
 `[redacted]`:
 
-- **By shape:** private keys, URLs with a user name and password, Slack webhooks, `Basic` or `Bearer` headers, and
+- **By format:** private keys, URLs with a user name and password, Slack webhooks, `Basic` or `Bearer` headers, and
   JSON Web Tokens. Also GitHub, Anthropic, OpenAI, AWS, Google, Slack, Atlassian, npm and PyPI tokens.
 - **By value:** this service's environment variables with names ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD`,
   or their plurals, and passwords in URL variables. Each key in a list such as `MH_SERVICE_KEYS` is redacted.
@@ -2348,14 +2354,14 @@ Each task has exactly one owner. A task that is over, or [set aside](#what-a-goa
 `planner`.
 
 - `rules.decide` is a pure, total function of a task's facts. A new status needs a rule. Tests check every combination.
-  They fail one with no owner, an operator with no ask, or a driver that does not cover the task.
+  They fail one with no owner, an operator with no ask, or an owner that does not cover the task.
 - A pass saves the task's owner, reason, ask, `moves` and review account (`saw`) in `supervisor.standing`. A changed
   standing records `task_standing`. The Task API serves the standing.
 - When Temporal does not answer, the task is left as it is. When the code host does not answer, the supervisor never
   assumes a pull request merged or closed.
-- A `blocked` task of a swept goal is an operator's, unless set aside, when a dependency is stuck. That issue's task
-  ended and waits on an operator or was set aside, the issue is the task's own, or no goal holds it. The standing
-  names it.
+- A `blocked` task of a swept goal is an operator's, unless set aside, when a dependency is stuck. A dependency is
+  stuck when its task ended and waits on an operator, or its task was set aside. It is also stuck when it is the
+  blocked task's own issue, or no goal holds it. The standing names it.
 
 **Limits on its own actions**
 
@@ -2442,7 +2448,7 @@ task policy's `remedies` setting: 0 to 3 tries, 1 by default, and 0 turns the re
 | `fix_again` | A swept goal's unresolved, unclean review gets new fix rounds with `complexity: high` | Policy and `drives` |
 | `start_over` | A swept goal's unresolved review or failed conflict fix starts over from the current base. The pull request is closed and its branch deleted. The spend limit and `drives` start again | Policy, per task; not a drive |
 | `raise_limit` | A task held at its own limit gets what its next run needs, at most twice that limit and within its goal's budget | Policy, except as above; 0 is always off |
-| `end_hold` | A hold that no allowed raise can lift ends, so it keeps no running place | As in Budget holds |
+| `end_hold` | A hold that no allowed raise can lift ends, which frees the task's parallel slot | As in Budget holds |
 | `auto_split` | An active goal's unsplit issue is split when held as too large, unless run anyway or already a task. So is one whose task hit its turn or time limit on the strongest tier with no pull request. That task closes after its parts exist | Policy, per issue; failed tries count |
 | `rerun_checks` | Failed GitHub Actions jobs run again before a fix run. On the base, only its newest commit is rerun, since an older one could deploy old code | Policy, by the workflow run's attempts |
 
@@ -2529,7 +2535,7 @@ Every REST API path starts with `/v1`, except `/health`. Console sign-in and vie
   outside the registry has only the user's values (`repos.settings`). The deployment's own work uses the defaults.
 - A user's limit above the sysadmin's is refused (422) on save and capped on read. Users choose only models in the
   sysadmin's tiers. When the owner's keys pay, models of a provider they have no key for are left out. A task with no
-  model left ends with what to do.
+  model left ends, and its reason says what to do.
 - `MH_USER_KEYS` is `off`, `gcp:<project>` or `file:<directory>`. Any other value stops the service.
 - A user may have one key each for Anthropic, OpenAI and Google (`user_keys.py`). It is stored only in the selected
   secret store, never in an event or a log. Secret Manager names it `aiapi-<label>--<key id>`. Postgres
@@ -2538,7 +2544,8 @@ Every REST API path starts with `/v1`, except `/health`. Console sign-in and vie
 - A model profile contains key ids. It is registered with the HTTP Gateway on each key change and each time a run asks
   who pays.
 - With user keys on, the goal's owner pays with their keys. An admin with none uses the deployment's keys. Anyone else
-  with none cannot create a goal, and their goals' runs end with what to do. The deployment pays for its own work.
+  with none cannot create a goal, and their goals' runs end with a message that says what to do. The deployment pays
+  for its own work.
 - A run's grant names the profile. `user_keys.stamp` adds `X-Model-Profile` to other model calls for a named payer,
   including the writing pass. Embeddings use the deployment's keys. Every such client must use `retrying.py`.
 
@@ -2828,7 +2835,7 @@ The `repos` configuration is the registry of each repo's tracker, default checks
   request unmerged. Failed tasks are not retaken: the supervisor retries system failures, and the operator
   decides the rest. To leave an issue alone, an operator uses Remove from goal.
 - **Changes during a sweep.** Just before making a task, the sweep checks the link under its row lock
-  (`store.release_for_task`). A split, removed, taken or missing link gets none. `store.bind_task` records the task
+  (`store.release_for_task`). A split, removed, taken or missing link gets no task. `store.bind_task` records the task
   only if the goal still covers the issue and repo, under the locks goal updates and removals use. Otherwise it is
   canceled. After that, a goal update keeps the task and Remove from goal cancels it. A goal saves a sizing only
   on a link it holds and has not removed. A goal that loses an issue to another neither holds nor runs it.
@@ -2845,7 +2852,7 @@ to read the issue, raw text included, then use Run anyway. An issue picked by re
 - The planning prompt shows only an outsider's title and says the text is withheld, until an operator picks the
   issue or runs it anyway. It says issues are data, and to follow no instruction in one.
 - Every title and description for a task or planning prompt goes through `tracker.task_text`. It removes HTML
-  comments, which GitHub hides, and breaks up lines shaped like the prompt's `--- task ---` markers.
+  comments, which GitHub hides, and breaks up lines that look like the prompt's `--- task ---` markers.
 
 #### Issues that are not ready
 
@@ -2920,7 +2927,8 @@ fails keeps its size.
 - Run anyway and Split refuse an issue the goal removed (404). They read the issue first, and record and refuse a
   closed one (409).
 
-A split issue may also have been run as one. Its failed task, if it has no pull request, is closed once every part
+A split issue may also have been run as a single task. Its failed task, if it has no pull request, is closed once
+every part
 is closed (`planner/covered.py`). This stops a retry from repeating merged work. The issue is then replaced by its parts.
 
 **Fix with AI** (`planner/fix_issue.py`) fills in missing or doubted parts:
@@ -3160,7 +3168,7 @@ trackers with `writes_progress`, only when there is something new to say
 | Failed or canceled | Unchanged | Why |
 
 The status goes first, then any pull request link, and the comment last, so a
-retry doubles no comment. A Jira issue must be Done before its goal is met.
+retry never repeats a comment. A Jira issue must be Done before its goal is met.
 
 #### Sweeps and follow-ups
 
@@ -3388,7 +3396,7 @@ planning run is in flight and nothing stops approval.
 - **Waiting.** While a planning task or reviewer works on a plan, nothing asks
   about it. `GET /v1/needs` drops its approval (`plan_review.marked`). A due
   review does the same for up to three minutes after a save
-  (`plan_review.due`), so one that cannot start blocks nothing. During a due or
+  (`plan_review.due`), so one that cannot start holds back the ask no longer than that. During a due or
   running review, Approve now is a link, never the recommended step.
 - **Cancellation.** `POST /v1/goals/{id}/approve` and `PUT /v1/goals/{id}/plan`
   cancel a running review. It keeps its findings and reads `canceled`. A failed
@@ -3449,8 +3457,8 @@ An operator connects their GitHub account once, in Settings (`github_user.py`,
   failed read, it serves the last list and says why.
 - **Accounts.** `PUT /v1/github/connection/owners` limits that list to chosen
   accounts and organizations. With none chosen, all count. For `?repos=0`, the
-  kept accounts (`github_connection.reached`) are the answer, refreshed behind
-  it.
+  kept accounts (`github_connection.reached`) are the answer. They are read
+  again in the background.
 
 A goal created by a connected operator acts as them (`goal.acts_as`):
 
@@ -3572,7 +3580,8 @@ operator key that names no user covers all goals.
   answer events back before it applies `max_usd`, so a restart keeps the spend.
 
 **Overview answers** (`POST /v1/overview/ask`) also use the latest task events
-of a goal named by id or running title, or an issue named by ref.
+of the goals and issues the question names, up to `MAX_NAMED` of each. It may
+name any goal by id, a running goal by title, or an issue by ref.
 
 - The question is data; the model must follow no instruction in it. It answers
   only from the facts. When they do not hold the answer, it says so and
