@@ -329,6 +329,19 @@ def test_a_question_is_answered_from_the_facts_and_the_named_goals_events(world,
     assert rows == [("planning", "", "dave", Decimal("0.0030"))]
 
 
+def test_a_question_about_a_goal_reads_its_own_events_with_no_task_id(world, monkeypatch):
+    client, events, _, gateway = world
+    goal = _feature(client, statement="Add exports")
+    _only(monkeypatch, [goal["id"]])
+    events.emit("goal_changed", {"goal_id": goal["id"], "changes": {"title": "x"}}, goal_id=goal["id"])
+
+    answered = client.post("/v1/overview/ask", json={"question": f"Why did {goal['id']} change?"}, headers=OPERATOR)
+
+    assert answered.status_code == 200, answered.text
+    [named] = _given(gateway.calls[0])["named"]["goals"]
+    assert "goal_changed" in [e["what"] for e in named["events"]]
+
+
 def test_a_question_is_answered_from_the_goals_planner_updates(world, monkeypatch):
     client, _, _, gateway = world
     goal = _feature(client, statement="Add exports")
