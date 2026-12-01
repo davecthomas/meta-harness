@@ -97,6 +97,18 @@ export function isChanged(before: unknown, after: unknown, path: Path): boolean 
 const PROFILE_FIELDS = ["tools", "max_turns", "max_minutes", "bash_allow", "resources.cpu", "resources.memory_gb", "image"];
 const REPO_FIELDS = ["tracker", "default_checks", "deploy_check"];
 
+// The jobs of the AI models page, by key and the name a refused save's reason calls them.
+const JOBS: [string, string][] = [
+  ["plan", "Plan a goal"],
+  ["plan_review", "Review a plan"],
+  ["pr_review", "Review a pull request"],
+  ["size", "Size an issue"],
+  ["write", "Write goals and issues"],
+  ["report", "Report on work"],
+  ["clean_up", "Clean up text"],
+  ["similar_goals", "Find similar goals"],
+];
+
 // The field a reason names after its "<name>: " prefix: "<name>: resources.memory_gb must be ..." is about
 // resources.memory_gb, "<name>: unknown tools x" about tools.
 function fieldOf(rest: string, fields: string[]): string | null {
@@ -113,9 +125,11 @@ function fieldOf(rest: string, fields: string[]): string | null {
 // "max_parallel", "reviewers", "max_rounds"). A reason about a tier, profile or repo as a whole targets
 // "tier:<name>", "profile:<name>" or "repo:<name>". null: no value in the view is about it, so it shows above the view.
 export function reasonTarget(kind: ConfigKind, document: Record<string, any>, reason: string): string | null {
-  // AI models: a reason about the router is placed as the tiers' were; one about the allowed models goes there.
+  // AI models: a reason that names a job goes on that job's row, "job:<key>", or on its allowed list,
+  // "job:<key>:allowed", when it is about that list; any other is placed as the tiers' were.
   if (kind === "ai_models") {
-    if (reason.startsWith("allowed") || reason.includes("the allowed models")) return "allowed";
+    const job = JOBS.find(([key, name]) => reason.startsWith(`${name} `) || reason.startsWith(`${name}:`) || reason.startsWith(`jobs.${key}.`) || reason.startsWith(`jobs.${key} `));
+    if (job) return /allowed/.test(reason) ? `job:${job[0]}:allowed` : `job:${job[0]}`;
     return reasonTarget("tiers", document.router ?? {}, reason);
   }
   if (kind === "tiers") {
@@ -235,14 +249,16 @@ export function shapeProblems(kind: ConfigKind, document: Record<string, any>): 
     }
   };
   if (kind === "ai_models") {
-    optional(document.allowed, isStrings, "allowed must be a list of models");
     if (!isObject(document.router)) problems.push("router must be an object");
     else problems.push(...shapeProblems("tiers", document.router).map((problem) => `router.${problem}`));
     if (!isObject(document.jobs)) problems.push("jobs must be an object of named entries");
     else
       for (const [name, job] of Object.entries(document.jobs)) {
         if (!isObject(job)) problems.push(`jobs.${name} must be an object`);
-        else optional(job.models, isStrings, `jobs.${name}.models must be a list of models`);
+        else {
+          optional(job.models, isStrings, `jobs.${name}.models must be a list of models`);
+          optional(job.allowed, isStrings, `jobs.${name}.allowed must be a list of models`);
+        }
       }
   } else if (kind === "tiers") {
     optional(document.classifier, isObject, "classifier must be an object");

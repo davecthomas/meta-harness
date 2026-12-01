@@ -462,3 +462,18 @@ test("a task kept in the meta-harness reads as that, with no link to anywhere el
   expect(issueUrl("mh:i-0123456789ab")).toBeNull();
   expect(refLabel("jira:VL-12")).toBe("VL-12");
 });
+
+test("every setting name on Issue trackers has an i tip with text", async () => {
+  show(WITH_JIRA({}));
+  await screen.findByTestId("tracker-jira");
+  await screen.findByTestId("entry-VL");
+  const names = ["Label on Muxxy's issues", "Site", "Projects", "Default project", "Issue type", "Status names"];
+  for (const name of names) {
+    const tips = screen.getAllByRole("button", { name: `What ${name} is` });
+    expect(tips.length, name).toBeGreaterThan(0);
+    fireEvent.mouseEnter(tips[0]);
+    const tip = await screen.findByRole("tooltip");
+    expect((tip.textContent ?? "").trim().length, name).toBeGreaterThan(0);
+    fireEvent.mouseLeave(tips[0]);
+  }
+});

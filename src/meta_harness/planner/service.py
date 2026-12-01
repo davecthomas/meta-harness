@@ -1684,6 +1684,22 @@ def create_app(
             body.tracker_settings = under
         return f"{spec.name or splits.short(issue.ref) + ': ' + issue.title}"[:200], issue.body[: specs.MAX_CHARS]
 
+    def goal_source(body: GoalIn, assigned: bool) -> list[str]:
+        """What the goal is created from, as the page names it. A spec or a prompt stands in for the label, which
+        the plan's issues share. The prompt's text is never kept."""
+        found: list[str] = []
+        if body.spec is not None:
+            found.append(splits.short(body.spec.ref) if body.spec.ref else (body.spec.name or "").strip())
+        elif body.modality in store.PLANNED_MODALITIES:
+            found.append("prompt")
+        elif body.label:
+            found.append(body.label)
+        if body.refs:
+            found.append("picked issues")
+        if assigned:
+            found.append("assigned issues")
+        return list(dict.fromkeys(f for f in found if f))
+
     def mode_allowed(mode: str | None) -> None:
         """Refuses a level of autonomy the sysadmin does not offer (the task policy's autonomy_modes)."""
         offered = kinds.autonomy_modes(config_store.current_document("task_policy"))
@@ -1750,6 +1766,7 @@ def create_app(
             # Planned before any task runs: a goal that plans its issues from its description always, and one
             # that takes existing issues when the planning configuration says every goal is.
             "planned": planned or planning.plans_every_goal(),
+            "source": goal_source(body, assigned),
         }
         try:
             with app.state.pool.connection() as conn:
@@ -1964,7 +1981,24 @@ def create_app(
         goal = await asyncio.to_thread(load, goal_id)
         states = await current_states(goal)
         shown = await asyncio.to_thread(issues_view, goal_id)
+        await read_missing_titles(goal, shown)
         return {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown}
+
+    async def read_missing_titles(goal: dict, shown: list[dict]) -> None:
+        """Give a row with no task and no title the issue's title, read from its tracker and kept on the link,
+        so a goal that started shows it before a sweep has read the issue. A failed read leaves the row as it was."""
+        source = goal_tracker(tracker, goal)
+        for row in shown:
+            if row["title"] or row["task_id"]:
+                continue
+            try:
+                issue = await source.read(row["ref"])
+            except Exception as err:  # noqa: BLE001 - a title is a convenience: the page loads without it
+                log.warning("goal %s: could not read the title of %s: %s", goal["id"], row["ref"], err)
+                continue
+            row["title"] = issue.title[:300]
+            with app.state.pool.connection() as conn:
+                store.set_link_title(conn, row["ref"], row["title"])
 
     def issues_view(goal_id: str) -> list[dict]:
         with app.state.pool.connection() as conn:

@@ -102,11 +102,22 @@ ai-api-unified and the gateway need no change.
 
 ## Storage
 
-One versioned configuration document, `ai_models`, holds the allowed list and every job's list. Muxxy saves,
-checks and rolls it back like the other configuration.
+One versioned configuration document, `ai_models`, holds every job's list. Each job keeps its own allowed
+list beside it (`jobs.<job>.allowed`). The router keeps one allowed list for the classifiers
+(`router.allowed`) and one for each coding tier (`router.tiers[].allowed`). The document has no top-level
+allowed list. Muxxy saves, checks and rolls it back like the other configuration.
+
+A job's allowed list holds models of its kind. Classifiers pick from the classifier engines and models.
+Coding tiers, planning, the reviews, size, write, report and clean up pick from the models a harness run can
+use. Find similar goals picks from the embedding models. The page's API sends each job's `known` list, and
+the router's, so the console offers only those.
+
+A version saved with the old top-level allowed list is converted when read: each job's list is filled from
+the models that job names, and the top-level list is dropped.
 
 On first read Muxxy fills it from what is live: the tiers' models and classifiers, the planning model, the
-reviewers, and the five models in `config/planner.json`. The allowed list starts as every model those name.
+reviewers, and the five models in `config/planner.json`. Each job's allowed list starts as the models that
+job names.
 From then on the services read models from this document only. The older fields stay in their documents,
 unread, until a later change removes them.
 
@@ -114,7 +125,8 @@ A user's lists sit with their other overrides. Their coding models today move ac
 
 ## Checks at save
 
-- Every model named is in the allowed list, and the library knows it.
+- Every model a job names is in that job's allowed list. The reason names the job and the model.
+- Every model in a job's allowed list is one the library knows for that kind of job.
 - Every job has at least one model.
 - The profile a job names exists, and has the tool the job needs.
 - A user's list holds only allowed models. The sysadmin's save never fails because of a user's list.

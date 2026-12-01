@@ -1,9 +1,9 @@
-import { ActionIcon, Badge, Button, Card, Code, Group, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Badge, Button, Card, Code, Group, MultiSelect, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { InlineField } from "../../components/InlineField";
 import { Facts, SubTitle } from "../../components/ui";
 import { useState } from "react";
-import { ClassifierFields, type ClassifierList } from "./ClassifierFields";
+import { allowedClassifierList, classifierChoices, ClassifierFields, type ClassifierList } from "./ClassifierFields";
 import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows } from "./RemovedRows";
 import { getIn, joinCandidate, move, setIn, splitCandidate } from "./staging";
@@ -22,7 +22,8 @@ function withValue(options: string[], value: string): string[] {
 // The router: its classifier, default tier, what happens when a tier is used up, and each tier with its
 // description, thinking level and candidates, which are a harness profile and a model each, in the order
 // the run loop tries them. classifiers: the engines and models the classifier is picked from; until it is
-// given, the list is still loading.
+// given, the list is still loading. models: the models a harness run can use. Each tier and the classifiers
+// have their own allowed list, and pick only from it.
 export function TiersView({ staging: s, profiles, models, classifiers }: { staging: Staging; profiles: string[]; models: string[]; classifiers?: ClassifierList }) {
   const router = s.document;
   const tiers: any[] = router.tiers ?? [];
@@ -79,6 +80,8 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
     }));
   // Where each one's fields are in the document, to mark a change not saved yet.
   const pathOf = (i: number, field: string) => (i === 0 ? ["classifier", field] : ["classifier", "fallbacks", i - 1, field]);
+  const classifierAllowed: string[] = Array.isArray(router.allowed) ? router.allowed : [];
+  const offeredClassifiers: ClassifierList = allowedClassifierList(classifiers ?? { engines: null, error: null }, classifierAllowed);
   const exhausted = router.on_exhausted ?? "fail";
   // A new tier goes last, the hardest work's place, named so no two share a name, with nothing to try yet:
   // the save is refused until it has a candidate, and says so on its card.
@@ -104,7 +107,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
                   <ClassifierFields
                     engine={typeof t.engine === "string" ? t.engine : ""}
                     model={typeof t.model === "string" ? t.model : ""}
-                    list={classifiers ?? { engines: null, error: null }}
+                    list={offeredClassifiers}
                     engineChanged={changed(s, pathOf(i, "engine"))}
                     modelChanged={changed(s, pathOf(i, "model"))}
                     readOnly={s.readOnly}
@@ -131,6 +134,17 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
                   <InlineField kind="number" label="Classifier minimum confidence" value={classifier.min_confidence ?? null} min={0} max={1} step={0.05} decimalScale={2} allowEmpty empty="any" changed={changed(s, ["classifier", "min_confidence"])} readOnly={s.readOnly} onCommit={(v) => { const next = { ...classifier }; if (v === null || v === undefined) delete next.min_confidence; else next.min_confidence = v; s.stage(["classifier"], Object.keys(next).length ? next : undefined); }} />
                 </Group>
               </Group>
+              <MultiSelect
+                aria-label="Allowed classifier models"
+                data={[...new Set([...classifierChoices(classifiers?.engines ?? null), ...classifierAllowed])]}
+                value={classifierAllowed}
+                onChange={(next) => s.stage(["allowed"], next)}
+                searchable
+                readOnly={s.readOnly}
+                placeholder={s.readOnly ? undefined : "Allowed classifier models"}
+                nothingFoundMessage="No classifier by that name"
+                data-testid="classifier-allowed"
+              />
               <Reasons reasons={s.reasons("classifier")} />
             </Stack>,
             // What the row is for: these models decide which models run every task, and nothing on the page said so.
@@ -149,6 +163,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
               readOnly={s.readOnly}
               onCommit={(v) => stageOptional(s, ["default_tier"], v)}
             />,
+            "The tier a task runs on when no classifier can place it.",
           ],
           [
             "When every model in a tier has failed",
@@ -162,6 +177,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
               readOnly={s.readOnly}
               onCommit={(v) => s.stage(["on_exhausted"], v ?? undefined)}
             />,
+            "Whether a task moves up a tier or fails once every model in its tier has failed.",
           ],
         ]}
       />
@@ -193,6 +209,8 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
     onRemoved?.(tier, index);
   };
   const candidates: string[] = tier.models ?? [];
+  const allowed: string[] = Array.isArray(tier.allowed) ? tier.allowed : [];
+  const offered = models.filter((m) => allowed.includes(m));
   const path = ["tiers", index];
   const setCandidates = (next: string[]) => s.stage([...path, "models"], next);
   const original: string[] = getIn(s.original, [...path, "models"]) ?? [];
@@ -295,6 +313,19 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         readOnly={s.readOnly}
         onCommit={(v) => stageOptional(s, [...path, "description"], v.trim())}
       />
+      <SubTitle mt="md">Allowed models</SubTitle>
+      <MultiSelect
+        aria-label={`Allowed models of ${tier.name}`}
+        data={[...new Set([...models, ...allowed])]}
+        value={allowed}
+        onChange={(next) => s.stage([...path, "allowed"], next)}
+        searchable
+        readOnly={s.readOnly}
+        placeholder={s.readOnly ? undefined : "Add a model"}
+        nothingFoundMessage="No model by that name"
+        data-testid={`tier-allowed-${tier.name}`}
+      />
+      <Reasons reasons={s.reasons(`${at}:allowed`)} />
       <SubTitle mt="md">Coding models, in the order tried</SubTitle>
       <Stack gap={6}>
         {candidates.map((candidate, i) => {
@@ -326,7 +357,7 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
                   searchable
                   label={`Model ${i + 1} in ${tier.name}`}
                   value={model || null}
-                  data={withValue(models, model)}
+                  data={withValue(offered, model)}
                   // One line, cut with "…" where the card is narrow, and whole on hover: a long name ran under
                   // the row's buttons.
                   display={model ? <Tooltip label={model}><Code style={{ display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "100%" }}>{model}</Code></Tooltip> : undefined}

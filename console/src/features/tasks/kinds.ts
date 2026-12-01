@@ -1,0 +1,36 @@
+// Created by the meta-harness in run t-7bf226cab0f6:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+import {
+  IconBan, IconChecks, IconCircleCheck, IconClock, IconEye, IconFlag, IconGitMerge, IconGitPullRequest, IconPlayerPause, IconPlayerPlay, IconSitemap,
+} from "@tabler/icons-react";
+import type { Step } from "./path";
+
+// What a box is for, as the reader tells boxes apart: the path's step kind, with a planner's run and the two
+// ways a task ends split out, so no two kinds share an icon or a color.
+export type BoxKind =
+  | "wait" | "parked" | "run" | "planner" | "review" | "pull_request" | "checks" | "merged" | "merge_checks" | "canceled" | "closed";
+
+export const BOX_KINDS: BoxKind[] = [
+  "wait", "parked", "run", "planner", "review", "pull_request", "checks", "merged", "merge_checks", "canceled", "closed",
+];
+
+export const KIND_ICONS: Record<BoxKind, typeof IconClock> = {
+  wait: IconClock, parked: IconPlayerPause, run: IconPlayerPlay, planner: IconSitemap, review: IconEye, pull_request: IconGitPullRequest,
+  checks: IconChecks, merged: IconGitMerge, merge_checks: IconCircleCheck, canceled: IconBan, closed: IconFlag,
+};
+
+// One color per kind. None is teal, red, yellow or gray (how a step went) or blue (Now). Mid shades, which read
+// on the dark and the light theme alike.
+const theme = (name: string): string => "var(--mantine-color-" + name + "-6)";
+export const KIND_COLORS: Record<BoxKind, string> = {
+  wait: theme("orange"), parked: "#8b5e83", run: theme("violet"), planner: theme("grape"), review: theme("pink"),
+  pull_request: theme("indigo"), checks: theme("cyan"), merged: theme("green"), merge_checks: theme("lime"),
+  canceled: "#a0522d", closed: "#6b7a1f",
+};
+
+// The kind of a step's box. planner: the step is a run of a planner task.
+export function boxKind(step: Pick<Step, "kind" | "title">, planner = false): BoxKind {
+  if (step.kind === "end") return step.title === "Canceled" ? "canceled" : "closed";
+  if (step.kind === "run" && planner) return "planner";
+  return step.kind;
+}

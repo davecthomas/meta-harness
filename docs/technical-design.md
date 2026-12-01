@@ -156,6 +156,10 @@ first versions.
 
 - With `MH_CONFIG_SOURCE=db`, as in production, services read the active versions. Otherwise they read the files.
 - `ai_models` holds every model and the `router` section. Services take models from it, not from `tiers`.
+- The classifiers, each coding tier and each other AI job have their own `allowed` list (`config/ai_models.py`). A save
+  is refused if one of them uses a model outside its list, or a list has a model the library doesn't know for that
+  work. An older version's single list is converted when read. Each new list gets the models already in use there.
+  The router that services read has no `allowed` lists.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
 - A saved version is active at once and records `config_changed` with who saved it. Routing uses the
@@ -655,6 +659,11 @@ link, the record of which goal has it, says why.
 
 As shipped, every goal needs a plan. A goal saved with `start: false` stays `paused` until its first resume.
 
+Each goal records its source once, when it's created (`planner.goal.source`), and the API returns it. The source is a
+list. It can name a label, a specification or its epic, `prompt`, `picked issues` and `assigned issues`. A
+specification or prompt replaces the label. The source never holds the prompt's text, and later edits don't change it.
+A goal from before this field has a source only if it has a saved specification. Otherwise, it's null.
+
 ### Autonomy and approval
 
 Autonomy says how much is done without asking. The console calls the levels Chill, Standard, Assertive and YOLO.
@@ -1143,7 +1152,8 @@ this order:
    If no other task did, this task owns it.
 
 If Muxxy can't work out the owner, or repair is off, this task owns the failure. Other owners' failures are
-`inherited`. If the deploy check is inherited, the change isn't live.
+`inherited`. If the deploy check is inherited, the change isn't live. If the deploy was skipped, the task doesn't say
+that its change is live.
 
 - **Closed:** the task closes if checks pass, only inherited failures remain, or no checks appear within five minutes.
 - **Fix:** if a failure that this task owns has output, a fix starts from the base on a new branch. Its pull request
@@ -1489,6 +1499,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 - **Choices:** if a service can list valid values, offer that list and refuse unknown names. Mark saved values that no
   longer match. If the list can't be read, say why and allow typing.
 - **Updates:** use the shared signals, so every part that shows the work changes together (`goals/goalSync.ts`).
+- **Task timeline:** each kind of box has its own icon and color (`tasks/kinds.ts`). Teal, red, yellow and gray show how
+  a step went, and blue marks Now. No kind uses them.
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
 - **Confirm** actions that spend, ship, stop work or can't be undone. Show the effect, the most it can spend, and any
   unfixed findings or unpublished work. If the kill switch can't be read, admins must still be able to stop
@@ -1541,9 +1553,9 @@ protect them. The VM's account can manage only secrets that start with `aiapi-`.
 ## Deployment
 
 Production runs the control plane on one [Google Cloud](#google-cloud) VM and the edge on Cloud Run. Each merge to
-main checks the code, then updates the platform, edge and VM. A smoke task must pass before the version is released,
-unless the kill switch is on or the scheduler is draining. `deploy/README.md` has the steps for setup, pausing the
-deployment and restoring a snapshot.
+main that has [something to deploy](#deploys) updates the platform, edge and VM after the checks. A smoke task must
+pass before the version is released, unless the kill switch is on or the scheduler is draining. `deploy/README.md`
+has the steps for setup, pausing the deployment and restoring a snapshot.
 
 ### Production
 
@@ -1574,8 +1586,13 @@ Each repo needs branch protection with required checks. Each gateway provider ke
 
 One deploy runs at a time (`.github/workflows/deploy.yml`). A newer merge can replace it only before it makes changes.
 
+A merge doesn't deploy if only `docs/`, `README.md` and `AGENTS.md` changed since the commit production runs
+(`deploy/production_needs.py`). The VM and edge must both run that commit. Its deploy must have passed, and no later
+one may have failed. If any of this is in doubt, the merge deploys. A deploy started by hand always runs.
+
 1. **Check main.** All five required checks must pass, unless the pull request has the same files, and each check
-   passed or was skipped there (`tested_already.py`).
+   passed or was skipped there (`tested_already.py`). A documentation merge that deploys earlier code always waits
+   for main's checks.
 2. **Update the platform** if its plan changed and `platform_guard.py` allows it. Nobody reviews this plan, and a
    failed apply isn't rolled back. Add any new Google Cloud role the deploy needs in an earlier pull request.
 3. **Build the edge image and apply the release.** Update the VM in place.

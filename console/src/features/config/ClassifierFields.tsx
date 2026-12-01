@@ -31,6 +31,25 @@ export function useClassifierEngines(wanted: boolean): ClassifierList {
   return { engines, error };
 }
 
+// Every entry the classifiers row can allow: an engine alone, or an engine with one of its models ("engine:model").
+export function classifierChoices(engines: ClassifierEngine[] | null): string[] {
+  return (engines ?? []).filter((e) => !routesWithoutClassifier(e.engine)).flatMap((e) => [e.engine, ...e.models.map((m) => `${e.engine}:${m}`)]);
+}
+
+// The engines and models the allowed list names: an engine alone, or an engine with a model. Engine none
+// routes without a classifier and is always offered.
+export function allowedClassifierList(list: ClassifierList, allowed: string[]): ClassifierList {
+  const permitted = new Set(allowed);
+  return {
+    ...list,
+    engines:
+      list.engines?.flatMap((e) => {
+        const offered = e.models.filter((m) => permitted.has(`${e.engine}:${m}`));
+        return routesWithoutClassifier(e.engine) || permitted.has(e.engine) || offered.length ? [{ ...e, models: offered }] : [];
+      }) ?? null,
+  };
+}
+
 // The engine that routes without a classifier, as the router library spells it (STR_ROUTER_CLASSIFIER_NONE),
 // in any capitals: it takes no model.
 const NO_CLASSIFIER = "none";

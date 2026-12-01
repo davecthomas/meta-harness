@@ -8,7 +8,7 @@ import { Anchor, Badge, Button, Center, Collapse, Group, Loader, Paper, Segmente
 import { IconArrowBackUp, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { IssuesPicker } from "./IssuesPicker";
 import { STEP_EVENTS } from "../tasks/path";
-import { api, trackerTitle, goalStatus, goalTitle, type Goal, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
+import { api, issueUrl, trackerTitle, goalStatus, goalTitle, type Goal, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
 import { issueSourceLabel } from "./issueSource";
 import { CancelGoal } from "./CancelGoal";
@@ -301,6 +301,10 @@ export function GoalPage() {
   // What the goal's runs have spent, once the board has added it up: newer than the planner's last look.
   // (spentNow: read with the board, newer than the figure the goal came with.)
 
+  // What the goal was created from, joined as "a and b" or "a, b and c". Empty when none is recorded.
+  const sources = (goal.source ?? []).map((x) => x.trim()).filter(Boolean);
+  const sourceText = sources.length > 1 ? sources.slice(0, -1).join(", ") + " and " + sources[sources.length - 1] : (sources[0] ?? "");
+
   return (
     <>
       <PageHeader
@@ -308,7 +312,24 @@ export function GoalPage() {
         description={
           <Stack gap={6}>
             {/* Named, so it is told apart from the narrative under it: this is what the goal is for. */}
-            <Text size="xs" fw={650} c="dimmed" tt="uppercase" style={{ letterSpacing: 0.4 }}>Goal summary</Text>
+            <Text
+              size="xs"
+              fw={650}
+              c="dimmed"
+              tt="uppercase"
+              data-testid="goal-summary-heading"
+              title={sourceText ? "Goal summary - Created from " + sourceText : undefined}
+              style={{ letterSpacing: 0.4, overflowWrap: "anywhere" }}
+            >
+              Goal summary
+              {sourceText && (
+                <>
+                  {" - Created from "}
+                  {/* The source is shown as it was recorded: a label or spec name keeps its case. */}
+                  <span style={{ textTransform: "none" }}>{sourceText}</span>
+                </>
+              )}
+            </Text>
             <DescriptionField {...editable} />
             {/* While the goal can still change: the rewritten description is saved as the goal's at once. */}
             {open && (
@@ -559,6 +580,8 @@ export function GoalPage() {
             const task = i.task_id ? tasks[i.task_id] : undefined;
             const read = byRef.get(i.ref);
             const to = i.task_id ? `/tasks/${i.task_id}` : null;
+            // The task's title, else the progress read's, else the label queue's, which has it before progress loads.
+            const title = task?.title || read?.title || waiting?.find((w) => w.ref === i.ref)?.title;
             // A row with a task opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
             const open = (newTab: boolean) => {
               if (!to) return;
@@ -581,7 +604,13 @@ export function GoalPage() {
                 }}
               >
                 <Table.Td maw={420}>
-                  {task?.title || read?.title ? <Text fw={500} size="sm">{task?.title || read?.title}</Text> : null}
+                  {title ? (
+                    !to && issueUrl(i.ref) ? (
+                      <Anchor href={issueUrl(i.ref)!} target="_blank" fw={500} size="sm" onClick={(e) => e.stopPropagation()}>{title}</Anchor>
+                    ) : (
+                      <Text fw={500} size="sm">{title}</Text>
+                    )
+                  ) : null}
                   {!i.task_id && !read?.was_split && <Text size="sm" c="dimmed">No task</Text>}
                   {/* The issue link opens GitHub, not the task. */}
                   <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><IssueLink issueRef={i.ref} /></span>

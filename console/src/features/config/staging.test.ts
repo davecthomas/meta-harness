@@ -1,6 +1,14 @@
 import { expect, test } from "vitest";
 import { countChanges, describeChanges, getIn, isChanged, joinCandidate, lineDiff, reasonTarget, setIn, shapeProblems, splitCandidate } from "./staging";
 
+test("a refused save's reason that names a job lands on that job's row", () => {
+  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {} } };
+  expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
+  expect(reasonTarget("ai_models", doc, "Find similar goals uses openai:x, which is not in its allowed models. Add it to the allowed models, or stop using it")).toBe("job:similar_goals:allowed");
+  expect(reasonTarget("ai_models", doc, "jobs.report is not a job. The jobs are plan")).toBe("job:report");
+  expect(reasonTarget("ai_models", doc, "default_tier is required")).toBe("default_tier");
+});
+
 test("a candidate splits into its profile and model, and joins back", () => {
   expect(splitCandidate("harness:pi-lean/openai-responses:gpt-6-sol")).toEqual({ profile: "pi-lean", model: "openai-responses:gpt-6-sol" });
   expect(joinCandidate("pi-lean", "claude:claude-sonnet-5")).toBe("harness:pi-lean/claude:claude-sonnet-5");

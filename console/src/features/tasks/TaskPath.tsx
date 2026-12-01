@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Anchor, Badge, Box, Button, Group, Paper, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
-import {
-  IconArrowBackUp, IconChecks, IconCircleCheck, IconClock, IconEye, IconFlag, IconGitMerge, IconGitPullRequest, IconNote, IconPlayerPlay,
-} from "@tabler/icons-react";
+import { IconArrowBackUp, IconNote } from "@tabler/icons-react";
+import { boxKind, KIND_COLORS, KIND_ICONS } from "./kinds";
 import type { MhEvent, PullChecks } from "../../api";
 import { usd } from "../../money";
 import { when } from "../../components/ui";
 import { checksLine } from "./Checks";
 import { Timeline } from "./Timeline";
-import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, totals, type Step, type StepKind, type Tone } from "./path";
+import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, totals, type Step, type Tone } from "./path";
 
 // The picture's measures, in pixels: a stage's column, the gap between two, and the strip a loop back is drawn in.
 const WIDE = 184;
@@ -21,11 +20,8 @@ const LINE = "var(--mantine-color-gray-5)";
 const EDGE = "2px";
 const middle = (column: number) => column * (WIDE + GAP) + WIDE / 2;
 
-const ICONS: Record<StepKind, typeof IconClock> = {
-  wait: IconClock, run: IconPlayerPlay, review: IconEye, pull_request: IconGitPullRequest, checks: IconChecks,
-  merged: IconGitMerge, merge_checks: IconCircleCheck, parked: IconClock, end: IconFlag,
-};
-const COLORS: Record<Tone, string> = { ok: "teal", bad: "red", warn: "yellow", plain: "gray" };
+// How a step went, shown on the box's left edge. The icon's color is the box's kind, never one of these.
+export const COLORS: Record<Tone, string> = { ok: "teal", bad: "red", warn: "yellow", plain: "gray" };
 
 // A step's numbers on one line: how long, what it cost, how many turns.
 // How often a step that is still going shows its time again.
@@ -62,26 +58,38 @@ export function About({ step }: { step: Step }) {
 }
 
 // checks: how the code host's checks stand, shown on the step that waits for them.
-function StepCard({ step, now, picked, onPick, checks }: { step: Step; now: number; picked: boolean; onPick: () => void; checks?: PullChecks | null }) {
-  const Icon = ICONS[step.kind];
+function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: boolean; step: Step; now: number; picked: boolean; onPick: () => void; checks?: PullChecks | null }) {
+  const kind = boxKind(step, planner);
+  const Icon = KIND_ICONS[kind];
   const color = COLORS[step.tone];
   const waiting = step.kind === "wait" || step.kind === "parked";
+  const edge = picked || step.now ? `var(--mantine-color-${step.now ? "blue" : "gray"}-6)` : LINE;
   return (
     <Tooltip label={<About step={step} />} multiline withArrow openDelay={250} position="bottom">
       <UnstyledButton onClick={onPick} aria-pressed={picked} data-testid={`step-${step.key}`} w="100%">
         <Paper
           p={8}
           withBorder
+          data-tone={step.tone}
           style={{
-            borderStyle: waiting ? "dashed" : "solid",
-            borderWidth: EDGE,
-            borderColor: picked || step.now ? `var(--mantine-color-${step.now ? "blue" : "gray"}-6)` : LINE,
+            borderTopStyle: waiting ? "dashed" : "solid",
+            borderRightStyle: waiting ? "dashed" : "solid",
+            borderBottomStyle: waiting ? "dashed" : "solid",
+            borderTopWidth: EDGE,
+            borderRightWidth: EDGE,
+            borderBottomWidth: EDGE,
+            borderTopColor: edge,
+            borderRightColor: edge,
+            borderBottomColor: edge,
+            borderLeftWidth: 6,
+            borderLeftStyle: "solid",
+            borderLeftColor: `var(--mantine-color-${color}-6)`,
             boxShadow: step.now ? "0 0 0 2px var(--mantine-color-blue-light)" : undefined,
           }}
         >
           <Stack gap={2}>
             <Group gap={6} wrap="nowrap" align="flex-start">
-              <Icon size={15} color={`var(--mantine-color-${color}-6)`} style={{ flexShrink: 0, marginTop: 2 }} />
+              <Icon size={15} color={KIND_COLORS[kind]} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind={kind} />
               {/* A title can hold a word longer than the box, such as an email address: it breaks inside the box. */}
               <Text size="sm" fw={600} lh={1.25} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} data-testid="step-title">{step.title}</Text>
               {step.now && <Badge size="xs" color="blue" variant="filled" style={{ flexShrink: 0 }}>Now</Badge>}
@@ -166,7 +174,7 @@ export function opens(step: Step): "reviews" | "terminal" | "checks" | "changes"
   return null;
 }
 
-export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
+export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
   const path = steps(props.events);
   // A link that names a run opens on that run's step.
   const [picked, setPicked] = useState<string | null>(props.pick ?? null);
@@ -207,7 +215,7 @@ export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null;
                   {/* The line the row's steps sit on, from its first stage to its last. */}
                   <div style={{ position: "absolute", top: 18, left: middle(first), width: middle(last) - middle(first), borderTop: `${LINE_WIDTH}px solid ${LINE}` }} />
                   {/* And down from its last step to the return below it, when the task came back again. */}
-                  {r < all.length - 1 && <div style={{ position: "absolute", top: 18, bottom: 0, left: middle(last) - LINE_WIDTH / 2, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />}
+                  {r < all.length - 1 && <div data-testid={`path-drop-${r}`} style={{ position: "absolute", top: 18, bottom: 0, left: middle(last) - LINE_WIDTH, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />}
                   <div style={{ display: "grid", gridTemplateColumns: `repeat(${COLUMNS.length}, ${WIDE}px)`, columnGap: GAP, position: "relative", alignItems: "start" }}>
                     {COLUMNS.map((_, column) => (
                       <Stack key={column} gap={6}>
@@ -215,6 +223,7 @@ export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null;
                           <StepCard
                             key={s.key}
                             step={s}
+                            planner={props.planner}
                             now={now}
                             checks={props.checks}
                             picked={picked === s.key}
@@ -250,7 +259,7 @@ function Back({ from, to, label }: { from: number; to: number; label: string }) 
   const half = BACK / 2;
   return (
     <Box style={{ position: "relative", height: BACK }} data-testid="path-back">
-      <div style={{ position: "absolute", top: 0, left: middle(to), width: middle(from) - middle(to), height: half, borderRight: `${LINE_WIDTH}px solid ${LINE}`, borderBottom: `${LINE_WIDTH}px solid ${LINE}` }} />
+      <div data-testid="path-back-right" style={{ position: "absolute", top: 0, left: middle(to), width: middle(from) - middle(to), height: half, borderRight: `${LINE_WIDTH}px solid ${LINE}`, borderBottom: `${LINE_WIDTH}px solid ${LINE}` }} />
       <div style={{ position: "absolute", top: half, left: middle(to), height: half, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />
       <Group gap={4} wrap="nowrap" style={{ position: "absolute", top: half - 11, left: middle(to) + 14, background: "var(--mantine-color-body)", padding: "0 6px" }}>
         <IconArrowBackUp size={13} color="var(--mantine-color-dimmed)" />

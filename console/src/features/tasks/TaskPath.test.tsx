@@ -48,6 +48,15 @@ test("the path is drawn in rows, with the return a review's findings caused and 
   expect(screen.getByText(/10m · \$3\.50/)).toBeTruthy();
 });
 
+test("the drop line and the return connector's right border cover the same pixels", () => {
+  show();
+  const drop = screen.getByTestId("path-drop-0");
+  const back = screen.getByTestId("path-back-right");
+  const dropLeft = parseFloat(drop.style.left);
+  expect(Number.isInteger(dropLeft)).toBe(true);
+  expect(dropLeft).toBe(parseFloat(back.style.left) + parseFloat(back.style.width) - 3);
+});
+
 test("a run's box opens its terminal at once", () => {
   const props = show();
   fireEvent.click(screen.getByTestId("step-t:run-1"));
@@ -136,4 +145,29 @@ test("a title with a word longer than its box, such as an email address, breaks 
     expect(title.style.overflowWrap).toBe("anywhere");
     expect(title.style.minWidth).toBe("0");
   }
+});
+
+test("a box's icon shows its kind and the box still carries how the step went", () => {
+  show({ planner: true });
+  const box = screen.getByTestId("step-t:run-1");
+  expect(within(box).getByTestId("step-icon").getAttribute("data-kind")).toBe("planner");
+  expect(box.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("ok");
+});
+
+test("a box's left edge shows its tone color, not the line color", () => {
+  show({ planner: true });
+  const paper = screen.getByTestId("step-t:run-1").querySelector("[data-tone]") as HTMLElement;
+  expect(paper.style.borderLeftColor).toBe("var(--mantine-color-teal-6)");
+  expect(paper.style.borderLeftWidth).toBe("6px");
+});
+
+test("a left edge keeps its tone color after one box is picked and then another", () => {
+  show({ planner: true });
+  const papers = () => Array.from(document.querySelectorAll("[data-tone]")) as HTMLElement[];
+  const before = papers().map((p) => p.style.borderLeftColor);
+  expect(before.length).toBeGreaterThan(1);
+  fireEvent.click(papers()[0]);
+  fireEvent.click(papers()[1]);
+  expect(papers().map((p) => p.style.borderLeftColor)).toEqual(before);
+  expect(before.some((c) => c.includes("gray-5"))).toBe(false);
 });

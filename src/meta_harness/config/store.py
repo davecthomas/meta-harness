@@ -28,6 +28,11 @@ def _row(row: tuple | None) -> dict[str, Any] | None:
     if row is None:
         return None
     kind, version, document, edited_by, note, origin, rolled_back_from, created_at = row
+    if kind == "ai_models":
+        # A version saved with the old top-level allowed list is read with each job's own list.
+        from meta_harness.config import ai_models
+
+        document = ai_models.upgraded(document)
     return {
         "kind": kind,
         "version": version,

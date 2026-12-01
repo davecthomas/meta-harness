@@ -36,11 +36,13 @@ def test_every_job_names_the_models_its_service_reads_in_order():
     jobs = ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)["jobs"]
 
     assert set(jobs) == set(ai_models.JOB_KEYS)
-    assert jobs["plan"] == {"profile": "pi-plan", "models": ["claude:claude-opus-5-5"]}
-    assert jobs["pr_review"] == {
-        "profile": "pi-review",
-        "models": ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"],
+    assert jobs["plan"] == {
+        "profile": "pi-plan",
+        "models": ["claude:claude-opus-5-5"],
+        "allowed": ["claude:claude-opus-5-5"],
     }
+    both = ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"]
+    assert jobs["pr_review"] == {"profile": "pi-review", "models": both, "allowed": both}
     # With no reviewers of its own, a plan is reviewed by the pull request reviewers.
     assert jobs["plan_review"] == jobs["pr_review"]
     assert jobs["size"]["models"] == ["openai-responses:gpt-6-luna"]
@@ -48,25 +50,32 @@ def test_every_job_names_the_models_its_service_reads_in_order():
     assert jobs["similar_goals"]["models"] == ["openai:text-embedding-3-small"]
 
 
-def test_a_job_several_settings_named_takes_the_first_and_every_model_named_is_allowed():
+def test_the_first_version_gives_each_job_the_models_it_names():
     document = ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)
 
-    assert document["jobs"]["report"] == {"models": ["claude:claude-haiku-4-5"]}, (
-        "the status updates setting comes first"
-    )
-    assert set(document["allowed"]) == set(ai_models.named(document))
-    assert {"openai-decisions", "jev:jev-latest", "claude:claude-sonnet-5-5", "openai:text-embedding-3-small"} <= set(
-        document["allowed"]
-    )
+    assert "allowed" not in document
+    assert document["jobs"]["report"] == {
+        "models": ["claude:claude-haiku-4-5"],
+        "allowed": ["claude:claude-haiku-4-5"],
+    }, "the status updates setting comes first"
+    for job in document["jobs"].values():
+        assert job["allowed"] == job["models"]
+    assert document["router"]["allowed"] == ["openai-decisions", "jev:jev-latest"]
+    assert document["router"]["tiers"][0]["allowed"] == ["claude:claude-sonnet-5-5"]
 
 
 def test_a_sizing_engine_of_none_is_a_size_job_with_no_model():
     planner = {**PLANNER, "issue_sizing": {"engine": "none"}}
-    assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["size"] == {"models": []}
+    assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["size"] == {
+        "models": [],
+        "allowed": [],
+    }
 
 
 def test_the_router_is_the_tiers_document_as_it_is():
-    assert ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)["router"] == TIERS
+    router = ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)["router"]
+    assert {k: v for k, v in router.items() if k != "allowed"}["classifier"] == TIERS["classifier"]
+    assert router["default_tier"] == TIERS["default_tier"]
 
 
 def test_plan_reviewers_of_their_own_come_before_the_pull_request_reviewers():
@@ -127,7 +136,8 @@ def test_the_embedding_model_comes_from_the_file_when_the_saved_planning_names_n
     planning = {**PLANNING, "similar_goals": {"enabled": True}}
     planner = {**PLANNER, "planning": {"similar_goals": {"model": "openai:text-embedding-3-small"}}}
     assert ai_models.derive(TIERS, planning, POLICY, planner)["jobs"]["similar_goals"] == {
-        "models": ["openai:text-embedding-3-small"]
+        "models": ["openai:text-embedding-3-small"],
+        "allowed": ["openai:text-embedding-3-small"],
     }
 
 
@@ -135,5 +145,5 @@ def test_the_files_second_models_follow_each_single_call_jobs_first():
     planner = {**PLANNER, "job_fallbacks": {"report": ["openai-responses:gpt-6-luna"], "similar_goals": ["openai:x"]}}
     document = ai_models.derive(TIERS, PLANNING, POLICY, planner)
     assert document["jobs"]["report"]["models"] == ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
-    assert "openai-responses:gpt-6-luna" in document["allowed"]
+    assert "openai-responses:gpt-6-luna" in document["jobs"]["report"]["allowed"]
     assert document["jobs"]["similar_goals"]["models"] == ["openai:text-embedding-3-small"], "never a second embedding"

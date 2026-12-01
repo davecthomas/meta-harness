@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { InviteDialog, InviteEmailEditor } from "./InviteEmail";
-import { Badge, Button, Group, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
@@ -22,6 +22,8 @@ export function UsersPage() {
   const [busy, setBusy] = useState(false);
   // The user whose Deprovision was clicked once: a second click does it.
   const [confirming, setConfirming] = useState<string | null>(null);
+  // The user a pick of Admin is waiting on: the role changes only when the admin confirms.
+  const [promoting, setPromoting] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "email" ? "email" : "users";
 
@@ -75,6 +77,24 @@ export function UsersPage() {
       {tab === "email" && <InviteEmailEditor />}
       {tab === "users" && <ErrorAlert error={error} />}
       {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} byName={(users ?? []).find((u) => u.email === inviting.invited_by)?.first_name} onClose={() => setInviting(null)} />}
+      <Modal opened={promoting !== null} onClose={() => setPromoting(null)} title="Make this user an admin?" centered>
+        <Stack>
+          <Text size="sm">{promoting} will be able to change the configuration, use the kill switch and open the sysadmin pages.</Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setPromoting(null)}>Cancel</Button>
+            <Button
+              loading={busy}
+              onClick={() => {
+                const target = promoting;
+                setPromoting(null);
+                if (target) void act(() => api.setUserRole(target, "admin"));
+              }}
+            >
+              Make admin
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       {tab === "users" && (
       <>
       <Paper p="md" mb="lg" withBorder maw={720}>
@@ -126,7 +146,11 @@ export function UsersPage() {
                         data={ROLES}
                         value={u.role}
                         disabled={busy || lastAdmin}
-                        onChange={(e) => void act(() => api.setUserRole(u.email, e.currentTarget.value))}
+                        onChange={(e) => {
+                          const next = e.currentTarget.value;
+                          if (next === "admin") setPromoting(u.email);
+                          else void act(() => api.setUserRole(u.email, next));
+                        }}
                       />
                       {lastAdmin && <Text size="sm" c="dimmed">The only admin: make someone else an admin first.</Text>}
                     </Stack>
