@@ -115,20 +115,21 @@ test("every need comes with the button that resolves it, from its task's state n
   ];
   const seen: string[] = [];
   const approve = () => seen.push("approve");
-  const settings = () => seen.push("settings");
+  const settings = (event: Event) => seen.push((event as CustomEvent<{ action: string }>).detail.action);
   window.addEventListener("mh:approve-plan", approve);
-  window.addEventListener("mh:open-settings", settings);
+  window.addEventListener("mh:open-need", settings);
   const posts = show([{ updates: [{ ...LATEST, needs_you: needs }], enabled: true, error: null }]);
 
   const rows = await screen.findAllByTestId("planner-need");
   expect(rows).toHaveLength(8);
   for (const row of rows) expect(row.querySelectorAll("a, button").length).toBeGreaterThan(0);
 
+  // The budget's need opens its tab, Spend, at the budget.
   fireEvent.click(within(rows[4]).getByRole("button", { name: "Raise the budget" }));
-  expect(seen).toEqual(["settings"]);
+  expect(seen).toEqual(["raise_budget"]);
   // The plan is approved on its own page: the button goes there, and its approval opens on arrival.
   fireEvent.click(within(rows[0]).getByRole("button", { name: "Approve the plan" }));
-  expect(seen).toEqual(["settings"]);
+  expect(seen).toEqual(["raise_budget"]);
   expect(screen.getByTestId("where").textContent).toBe("/goals/g-1/plan?do=approve");
   expect((await within(rows[1]).findByRole("link", { name: "See the changes" })).getAttribute("href")).toBe("/tasks/t-1?tab=changes");
   expect(await within(rows[2]).findByRole("button", { name: "Merge as is" })).toBeTruthy();
@@ -156,7 +157,7 @@ test("every need comes with the button that resolves it, from its task's state n
   expect(await within(old).findByRole("button", { name: "Run anyway" })).toBeTruthy();
   expect(within(old).getByRole("button", { name: "Split" })).toBeTruthy();
   window.removeEventListener("mh:approve-plan", approve);
-  window.removeEventListener("mh:open-settings", settings);
+  window.removeEventListener("mh:open-need", settings);
 });
 
 test("nothing is shown with updates off, or on a closed goal that never had one", async () => {

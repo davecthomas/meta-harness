@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api, type Goal, type Task } from "../../api";
 import { call } from "../../client";
-import type { Need } from "../goals/needActions";
+import { needLink, type Need } from "../goals/needActions";
 import { diagnose, oneLine } from "../tasks/diagnosis";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
@@ -64,7 +64,8 @@ function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goa
     key: need.task_id ? `task-${need.task_id}` : need.action === "raise_budget" ? `goal-${need.goal_id}` : need.key,
     action: need.asks,
     title: need.title || need.goal,
-    to: need.task_id ? `/tasks/${need.task_id}` : `/goals/${need.goal_id}`,
+    // A need about a goal opens its page at the need, in the tab it belongs to.
+    to: need.task_id ? `/tasks/${need.task_id}` : need.goal_id && need.action ? needLink(need.goal_id, need.action) : `/goals/${need.goal_id}`,
     detail: diagnosis ? oneLine(diagnosis) : need.what,
     href: pr,
     hrefLabel: pr ? "Open the pull request" : undefined,

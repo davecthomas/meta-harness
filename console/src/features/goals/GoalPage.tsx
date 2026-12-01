@@ -4,6 +4,7 @@ import { Button, Center, Group, Loader, Stack, Tabs, Text } from "@mantine/core"
 import { IconArrowBackUp, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { IssuesPicker } from "./IssuesPicker";
 import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
+import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
 import { STEP_EVENTS } from "../tasks/path";
 import { api, trackerTitle, goalStatus, goalTitle, type Goal, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
@@ -13,7 +14,7 @@ import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { GoalStanding } from "./GoalStanding";
 import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
 import { failures } from "./GoalFailures";
-import { EVENT_BY_DO } from "./needActions";
+import { EVENT_BY_DO, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget, budgetStanding, budgetStops } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
@@ -52,7 +53,9 @@ export function GoalPage() {
   const asked = search.get("do");
   const askedTab = asked ? TAB_BY_DO[asked] : undefined;
   const tabParam = search.get("tab");
-  const picked = askedTab ?? (GOAL_TABS.some((t) => t.id === tabParam) ? tabParam : null);
+  // A link to a need, ?need=<action>, opens the tab the need belongs to (tabs/needMarks.tsx).
+  const needAsked = needTab(search.get(NEED_PARAM))?.id;
+  const picked = askedTab ?? needAsked ?? (GOAL_TABS.some((t) => t.id === tabParam) ? tabParam : null);
   // The tab shown now, kept for the handlers below, which do nothing when their tab is already shown.
   const shown = useRef<string | null>(null);
   const goTab = useCallback((id: string, replace = false) => {
@@ -60,8 +63,8 @@ export function GoalPage() {
     shown.current = id;
     setSearchRef.current((now) => { const next = new URLSearchParams(now); next.set("tab", id); return next; }, { replace });
   }, []);
-  // The planner's panel resolves a need here: "Raise the budget" shows the settings, and "Show the goal's
-  // issues" shows the work.
+  // The planner's panel resolves a need here: ?do=budget shows the settings, and "Show the goal's issues"
+  // shows the work. "Raise the budget" opens the need's own tab (tabs/needMarks.tsx).
   useEffect(() => {
     // What is asked for is scrolled to once its tab has shown. The wait is cleared if the page goes first: it once
     // fired after a test had torn its page down, and failed the run.
@@ -86,6 +89,8 @@ export function GoalPage() {
   // shown, and then ?do= is taken off the address, so a reload does not do it again. Other values stay.
   const arrived = goal?.id === goalId;
   const planning = goal?.status === "planning";
+  // How many of the goal's needs are in each tab, for its mark; and a need's button opens its tab at it.
+  const marks = useTabNeeds(goalId, goTab, arrived);
   useEffect(() => {
     if (!asked || !arrived) return;
     const name = EVENT_BY_DO[asked];
@@ -376,7 +381,7 @@ export function GoalPage() {
       />
       <Tabs value={active} onChange={(v) => v && goTab(v)} keepMounted={false} mt="md">
         <Tabs.List mb="md">
-          {GOAL_TABS.map((t) => <Tabs.Tab key={t.id} value={t.id}>{t.label}</Tabs.Tab>)}
+          {GOAL_TABS.map((t) => <Tabs.Tab key={t.id} value={t.id} rightSection={marks[t.id] ? <NeedMark count={marks[t.id]} /> : undefined}>{t.label}</Tabs.Tab>)}
         </Tabs.List>
         {GOAL_TABS.map((t) => (
           <Tabs.Panel key={t.id} value={t.id}>

@@ -1,19 +1,46 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { expect, test } from "vitest";
 import { theme } from "../../theme";
-import { NeedButton, type Need } from "./needActions";
+import { NeedButton, needLink, type Need } from "./needActions";
 
-function show(need: Need) {
+function Where() {
+  const { pathname, search } = useLocation();
+  return <span data-testid="where">{pathname}{search}</span>;
+}
+
+function show(need: Need, goalId = "", away = false) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <NeedButton need={need} planning={false} goalId="" label={null} onDone={() => undefined} />
+        <NeedButton need={need} planning={false} goalId={goalId} label={null} onDone={() => undefined} away={away} />
+        <Where />
       </MemoryRouter>
     </MantineProvider>,
   );
 }
+
+test("a link to a need opens its goal's page at the need", () => {
+  expect(needLink("g-1", "raise_budget")).toBe("/goals/g-1?need=raise_budget");
+});
+
+test("Raise the budget on the goal's page opens the need's tab there", () => {
+  const heard: unknown[] = [];
+  const hear = (event: Event) => heard.push((event as CustomEvent).detail);
+  window.addEventListener("mh:open-need", hear);
+  show({ what: "", ref: "", action: "raise_budget" }, "g-1");
+  fireEvent.click(screen.getByRole("button", { name: "Raise the budget" }));
+  window.removeEventListener("mh:open-need", hear);
+  expect(heard).toEqual([{ goalId: "g-1", action: "raise_budget" }]);
+  expect(screen.getByTestId("where").textContent).toBe("/");
+});
+
+test("Raise the budget away from the goal's page goes to the goal's page at the need", () => {
+  show({ what: "", ref: "", action: "raise_budget" }, "g-1", true);
+  fireEvent.click(screen.getByRole("button", { name: "Raise the budget" }));
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?need=raise_budget");
+});
 
 test("a problem a service reported opens the logs at it, over the last day", () => {
   show({ what: "The planner reported an error 4 times in the last day: could not read goal g-1.", ref: "", action: "fix_problem", search: "could not read goal g-1" });
