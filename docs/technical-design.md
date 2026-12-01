@@ -250,7 +250,8 @@ Configuration is versioned JSON, edited in the console and served by the planner
 - Each addition is a version with origin `shipped` and a `config_changed` event. A refused one is skipped. Tiers are
   never added, since that would change routing.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason.
-  - The router parses and names a default tier, and each candidate and reviewer pair names an existing profile.
+  - The router configuration can be read and names a default tier. Each candidate and reviewer pair names an
+    existing profile.
   - Each profile has known tools and positive limits. A profile still in use cannot be removed.
 - A saved version is active at once, emits `config_changed` with the operator as actor, and applies from the next task
   routed. A running task keeps what it started with. A rollback is a new version with the same check.
@@ -1274,13 +1275,14 @@ classifier reads (`run_service/routing.py`). Tasks share a router client, so eac
 
 - **Classifier:** one that fails, times out, refuses or names no tier is followed by each fallback in order, then
   `default_tier` (`docs/specs/classifier-fallback.md`). A save refuses a fallback on the same provider as one before
-  it. A fallback with no key is left out with a warning. Jev's `TYPESAFE_API_KEY` is a deployment key. The shipped
-  router sets no `min_confidence`, which would send unsure picks up a tier.
+  it. A fallback with no key is left out with a warning. The Jev classifier's key, `TYPESAFE_API_KEY`, is the
+  deployment's. The shipped router sets no `min_confidence`, which would send unsure picks up a tier.
 - **Candidates:** each is `harness:<harness profile>/<provider>:<model>`. The worker checks at startup that each is
   well formed and its profile exists, since the router never builds or probes one.
 - **OpenAI:** a candidate uses `openai-responses`; a save naming `openai` in a tier is refused, because OpenAI refuses
   a harness's tool calls there. A reviewer pair naming `openai` runs on `openai-responses`. Authors and reviewers are
-  compared by model, so two engines never let a model review its own work.
+  compared by model, so a model never reviews its own work
+  through another engine.
 - **Bounds:** `complexity: high` sets `route_floor: "complex"`. A task's `max_tier` sets `route_ceiling` and comes
   first. Otherwise a small or medium issue is held to `default_tier` (`task_activities._ceiling`). The Task Manager's
   stronger-model retry raises the floor and lifts that size ceiling.
@@ -1480,7 +1482,8 @@ to 15 minutes.
   about version files instead.
 - **Merge bar:** a finding blocks only if it means main would not be better with the pull request merged as it is.
   Others are follow-ups, marked `blocking: false` in `submit_review`. Unmarked findings block. `changes` needs a
-  blocking finding. A missed case in a rule of thumb is raised once and does not hold later rounds.
+  blocking finding. When a rule of thumb in the code
+  misses a case, the reviewer is to raise it once, as a follow-up. It does not hold later rounds.
 - **Later rounds:** the reviewer first judges earlier findings by stable id (`2.3`, `finding_resolved`). Unknown
   ids are left out. New findings must be bugs, failing checks or unfinished work.
 - **Unchanged code:** a new finding on code unchanged since the last reviewed head is a follow-up
@@ -1499,7 +1502,7 @@ GitHub refuses verdicts from a pull request's author, so the run service posts a
 
 At Chill and Standard, `review.hold_minutes` above its default of 0 holds blocking findings before their fix run
 (`waiting_on: review`). Assertive and YOLO never wait. An operator may dismiss findings with a reason or end the
-wait ([REST API](#rest-api)). Numbers follow the reviewer's list, follow-ups included.
+wait ([REST API](#rest-api)). Finding numbers follow the reviewer's list, follow-ups included.
 
 Only the remaining findings go to the fix run and next review. With none left, the round is clean. Dismissals are
 posted on the pull request. When the wait ends, undismissed findings go to the fix run. Events are
@@ -1512,8 +1515,8 @@ what the goal has left.
 
 - The goal's blocking line is `max_usd` plus its allowed overage. What it has left, after its tasks' spend, is
   divided among its running tasks.
-- Shares are granted under one lock per goal (`run_service/goal_grants.py`). Each counts until its run is
-  recorded, while its task runs, for at most a day.
+- Shares are granted under one lock per goal (`run_service/goal_grants.py`). Each counts only until its run
+  is recorded, only while its task runs, and for at most a day.
 - A share cannot exceed what is left after other grants, or the task's own limit. Together, the grants in force
   never pass the blocking line. When everything left is granted, the scheduler admits no new task for that goal.
 
@@ -1569,7 +1572,8 @@ Assertive and YOLO. `code_host.publish` enforces this at the push. Local repos r
 
 - **Exact change:** Git compares the commit to be pushed with where it left the base. The digest covers changed
   paths, and their modes and contents before and after. A new digest needs a new pass.
-- **What is shown:** Git reads the whole directory, so quoted names are found. It shows the change as text, since a
+- **What is shown:** Git reads the whole directory, so it finds even a file whose name it would
+  print in quotes. It shows the change as text, since a
   `.gitattributes` could otherwise hide it. Hidden and reordering characters are written out. Over 100,000 characters,
   the
   push is refused.
@@ -1577,11 +1581,12 @@ Assertive and YOLO. `code_host.publish` enforces this at the push. Local repos r
   approval names the digest they saw. It is refused if the change is different by then (`tasks.workflow_change`,
   `workflow_change_approved`).
 - **Wait:** the task holds as `waiting_on: workflow_change`. Approval only asks the workflow to push again, and
-  the push checks it. After a day, the task fails with nothing pushed. Outside the Task API, the push is refused.
+  the push checks it. After a day, the task fails with nothing pushed. A run outside the Task API
+  has no such wait, so its push is refused.
 - **Access:** GitHub connections need `workflow` and `repo`. Those made without them must be made again. With no
   operator, the GitHub App needs Workflows: read and write, requested only for a push that changes a workflow
   file. Unreadable access counts as none.
-- **No access:** an issue whose `Paths:` name a workflow file is held with how to give access
+- **No access:** an issue whose `Paths:` name a workflow file is held, and the hold says how to give access
   (`code_host.why_no_workflows`). A run that changes one fails before anyone is asked. The supervisor does not
   retry it.
 
@@ -1604,8 +1609,9 @@ change files with authority before their merge (`run_service/security_review.py`
 - **Enforcement:** the push and merge each work out the digest and read the goal's level. If the push still
   refuses a passed change, a person decides. The merge reads the head before and after the files. GitHub merges
   only that head.
-- **Not passed:** it goes to a fix run, within `max_rounds`. Before a push, the clone takes the work uncommitted
-  from the last run's git directory. The fix's commit replaces the rejected one, which is never pushed. If
+- **Not passed:** it goes to a fix run, within `max_rounds`. Before a push, the fix's clone gets the last run's
+  work from that run's git directory, as uncommitted changes. The fix's commit replaces the rejected one, which is
+  never pushed. If
   that one was a merge, the new one keeps its parents. Before a push, the task fails with nothing pushed if no fix is
   left or
   the fix run does not finish.
@@ -1683,7 +1689,7 @@ owner, in this order:
 3. If it failed only on the newer commit that judged it, the other task that merged that commit owns it. If there
    is none, this task does.
 
-If the owner cannot be told, this task fixes it. Other owners' failures are listed as `inherited`, and the task's
+If the owner cannot be worked out, this task fixes it. Other owners' failures are listed as `inherited`, and the task's
 reason names them. An inherited deploy failure means the change is not live.
 
 - If checks pass, only inherited ones fail, or none appear within five minutes, the task ends `closed`.
@@ -1726,8 +1732,9 @@ harmless SSH login works ([Deployment](#deployment)).
   repos' open code scanning and dependency alerts. It files new high or critical alerts in their trackers, at most
   ten per repo per read. Each is filed once (`planner.security_alert`, `security_alert_filed`). They get no goal
   label, so none is fixed unasked. If alerts cannot be read, a log says what GitHub App access to grant.
-- **Copied issues:** `planner/copies.py` hashes the title with the planning task, or else the body. It leaves out
-  dependency and source lines. A goal's later match is held, naming the first, and makes no task. Run anyway takes
+- **Copied issues:** `planner/copies.py` hashes an issue's title with the planning task its provenance names, or else
+  with its body. It leaves out the body's dependency and source lines. A goal's later match is held,
+  naming the first, and makes no task. Run anyway takes
   it in. An issue with almost no text and no planning task is never a copy.
 
 #### Temporal patches
@@ -2127,8 +2134,9 @@ A profile's `tools` list chooses from these. Those after `bash` are in
 
 The harness server aborts pi at `max_turns` or `max_minutes`.
 
-pi compacts with its own defaults. It starts when 16,384 tokens are left and
-keeps the latest 20,000. The harness server declares every model as a
+pi compacts a long conversation: it replaces the older part with a summary. With
+its own defaults, it starts when 16,384 tokens are left and keeps the latest
+20,000. The harness server declares every model as a
 200,000-token context with 8,192-token answers, whatever its real limits.
 
 The run's pinned model writes the summary. Nothing makes it keep the task, its
@@ -2274,8 +2282,8 @@ dollar-hours per successfully completed task = Σi (Di × Hi) / Σi Ci
 - Di, dollars: the attempt's `spent_usd` in `attempt_finished`, which the HTTP
   Gateway counted.
 - Hi, hours: from the attempt's `run_prompt` to its `attempt_finished`.
-- Ci, success: how much of two measures the task met, its last code-host checks
-  and its merge.
+- Ci, success: half for passing its last code-host checks, and half for its
+  merge.
 
 Attempts include review and fix runs. Spend on tasks that did not merge is
 wasted spend.
@@ -2459,7 +2467,7 @@ Cancel.
 
 Every try writes a `supervisor.remedy` row and a `remedy_applied` event (`ledger.py`), with plain reasons, actions and
 next steps. A try that could not be applied is recorded `failed`. Pages and planner updates use this record. Except for
-`auto_split`, failed applications do not use the ledger's tries.
+`auto_split`, the ledger's count of tries leaves out failed ones.
 
 #### Offered actions
 
@@ -2772,8 +2780,8 @@ reads as `full`, else `standard`.
   until its first resume. Its first move to `active` sets `started_at` and starts a sweep.
 - **Pause** cancels nothing. Resume continues the work.
 - **Met.** A sweep with no error makes an `active` goal `met` (`goal_met`) when all of these hold:
-  - It held at least one issue it did not go on without.
-  - Each such issue is closed, or all its split parts are. Issues it goes on without don't count
+  - It held at least one issue besides those it goes on without.
+  - Each issue besides those is closed, or all its split parts are. Issues it goes on without don't count
     ([What a goal goes on without](#what-a-goal-goes-on-without), Issues that are not ready).
   - Its label has no open issue it could take in.
   - No task is queued, blocked, running, taken over, ready or unresolved, except a set-aside issue's stopped task.
@@ -2924,7 +2932,7 @@ fails keeps its size.
   state.
 - `split_into` records the split. The original is then never sized, split again (409) or run anyway (409), since
   that would repeat the work. While parts are being created, an empty `split_into` refuses Run anyway. A split
-  that creates nothing releases it.
+  that creates nothing clears `split_into`, so Run anyway is open again.
 - Run anyway and Split refuse an issue the goal removed (404). They read the issue first, and record and refuse a
   closed one (409).
 
@@ -3246,8 +3254,8 @@ when the user confirms.
   and tried again at the task's start or the next sweep. An owner with no known
   account gets no event.
 - **Goal page.** Updates use the open issues' events as facts (`not_assigned`).
-  Each person is one need, on the first issue, unless that issue already has a
-  need.
+  Each person is asked about in one need, on the first issue not assigned to
+  them, unless that issue already has a need.
 
 Every tracker declares an optional `assignee` choice. Its choices answer has
 `mine`, the asker's account, and `suggested`. A change of tracker, project or
@@ -3316,8 +3324,9 @@ interrupted approval can continue without making one twice.
   characters.
 - New tasks become issues in dependency order, each with a `Depends on:` line.
   They go to the goal's tracker, or to the own tracker with `track: false`.
-- A kept issue joins with its waits (`issue_link.planned_at`,
-  `plan_depends_on`), which the sweep adds to those in its text.
+- A kept issue joins with what the plan says it waits on
+  (`issue_link.planned_at`, `plan_depends_on`). The sweep adds that to what its
+  text says it waits on.
 - A split issue is held with its replacements, and the plan covers its
   parts. An issue left out is marked removed, so its label does not bring it
   back.
@@ -3342,7 +3351,7 @@ approval.
 - `POST /v1/goals/{id}/suggestion/accept` makes it the next version (source
   `suggested`), which still needs approval. Dismissing it ends
   the offer, and so does a new version from an edit or Plan again.
-- It applies itself only to an unedited version the planner wrote, with no
+- The planner applies a fix by itself only to an unedited version it wrote, with no
   dismissed gap and no planning run in flight (`suggestions._untouched`).
   `applied_fix` says what changed and why. `POST /v1/goals/{id}/plan/undo-fix`
   restores the earlier version as the operator's own.
@@ -3351,8 +3360,8 @@ approval.
 - A gap dismissed with `POST /v1/goals/{id}/plan/gaps/dismiss` never returns in
   a fix. A fix only for dismissed gaps is dismissed; one that settles another
   gap stays open.
-- A gap's answers last only as long as the gap. A fix's answers pass to its
-  version.
+- The answers a gap offers last only as long as the gap. The answers a fix
+  offers for its gaps pass to the version it becomes.
 
 `plan_fixes_assessed` counts the sorting call as planning cost. Outcomes are
 `plan_fix_accepted` and `plan_fix_dismissed`.
@@ -4038,8 +4047,9 @@ records that it took it (`tasks/budgetAnswer.ts`).
 **Performance.** `tasks/performance.py` works out its key numbers from events,
 for tasks whose last run finished in the range. A try is the task's own run or
 a fix run; a review run is not a try. Dollar-hours uses each run's
-`attempt_finished` spend, its time since `run_prompt`, and the share of its code
-host checks and merge that passed ([Metering](#metering)). Acceptance checks
+`attempt_finished` spend and its time since `run_prompt`. A task's success is
+half for passing its last code host checks, and half for its merge
+([Metering](#metering)). Acceptance checks
 are not recorded apart, so they are not counted on their own. Smoke tasks are
 left out, and planning counts in the goal's cost and the total, not as a task.
 Muxxy's rank among the measured pairs (`tasks/leaderboard.py`,
