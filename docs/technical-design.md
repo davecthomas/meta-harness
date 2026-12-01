@@ -2963,8 +2963,8 @@ is closed (`planner/covered.py`). This stops a retry from repeating merged work.
 
 #### Budgets
 
-**A goal's budget** is a hard cap on all its tasks together. It can't exceed the task policy's `max_goal_usd`
-($100 by default, at most $1,000).
+**A goal's budget** covers all its tasks together. The task policy's `max_goal_usd` ($100 by default, at most
+$1,000) is the hard cap on it, overage included.
 
 - The goal runs on, over budget, to its blocking line: `max_usd × (1 + budget_overage_percent / 100)`. At 0, that
   is the budget itself. No budget, overage or raise takes the line past `max_goal_usd`. Saved values above the
@@ -2975,12 +2975,14 @@ is closed (`planner/covered.py`). This stops a retry from repeating merged work.
   whose share is too small waits for an operator ([Review loop](#review-loop)).
 
 No task runs without a limit. **A task's limit** covers all its runs, review and fix runs included, until it is
-retried or sent back to work. Its spending then counts from zero again. The ceiling is the task policy's `max_task_usd` ($100.00 by default, at most $1,000).
+retried or sent back to work. Its spending then counts from zero again. The ceiling is the task policy's
+`max_task_usd` ($100.00 by default, at most $1,000).
 
 - Under `block`, the limit is the task's own, or $10.00, and never above the ceiling.
 - The Task API refuses a higher `max_usd` when a task is made, retried or raised (422, naming the ceiling).
-- At the ceiling, a task holds for budget until an operator ends it or first raises the ceiling. A running task
-  keeps the limit it started with.
+- At the ceiling, a task holds for budget until someone raises the ceiling and then its limit. The hold also ends
+  when an operator or the supervisor ends it (`end_hold`), or after 24 hours (`BUDGET_HOLD`). A running task keeps
+  the limit it started with.
 
 **The deployment's policy**, the task policy's `budget_policy`, governs every goal and task.
 
