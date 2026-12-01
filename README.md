@@ -486,7 +486,8 @@ there can't affect them.
 ## Deployment
 
 Every merge to `main` deploys itself to Google Cloud through
-[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), once `main`'s checks pass at that commit:
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), once `main`'s checks pass at that commit.
+A merge deploys nothing when only documentation changed since the commit production runs. A deploy:
 
 1. The **platform** Terraform stack (network, identities, secrets) applies when its plan changes, and a
    guard refuses any plan that would destroy what the deployment must keep.
