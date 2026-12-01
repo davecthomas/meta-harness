@@ -527,9 +527,20 @@ async def test_a_merged_pull_request_gets_no_base_brought_into_its_branch(monkey
 
 async def test_pending_suites_counts_only_github_actions_suites_that_have_not_completed(monkeypatch, pending_suites):
     async def github(repo, permissions, method, path, **kwargs):
+        if path == "/repos/o/r/actions/runs":
+            assert kwargs["params"]["head_sha"] == "abc" and kwargs["params"]["event"] == "dynamic"
+            # A Dependabot update's suite, and another dynamic run's, which is not Dependabot's.
+            return {
+                "workflow_runs": [
+                    {"check_suite_id": 91, "event": "dynamic", "path": "dynamic/dependabot/dependabot-updates"},
+                    {"check_suite_id": 92, "event": "dynamic", "path": "dynamic/pages/pages-build-deployment"},
+                ]
+            }
         assert path == "/repos/o/r/commits/abc/check-suites"
         return {
             "check_suites": [
+                {"id": 91, "app": {"slug": "github-actions"}, "status": "queued"},
+                {"id": 92, "app": {"slug": "github-actions"}, "status": "completed"},
                 {"app": {"slug": "github-actions"}, "status": "queued"},
                 {"app": {"slug": "github-actions"}, "status": "completed"},
                 {"app": {"slug": "github-actions"}, "status": "pending"},

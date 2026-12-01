@@ -176,7 +176,7 @@ def test_where_nobody_is_asked_one_stronger_fix_is_made_and_then_it_is_reported(
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
 
 
-def test_a_fix_that_worked_is_forgotten_so_a_later_failure_is_fixed_too(world):  # noqa: F811
+def test_a_fix_that_worked_is_forgotten_so_a_later_failure_is_fixed_too(world, monkeypatch):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
     _base("c1", goal_id=goal["id"])
@@ -186,12 +186,51 @@ def test_a_fix_that_worked_is_forgotten_so_a_later_failure_is_fixed_too(world): 
     _look(goal, tracker, events, tasks)
     assert base_fix.row_of(REPO) is not None, "its checks have not passed yet"
 
+    async def unread(repo, sha):
+        raise code_host.CodeHostError("no answer")
+
+    monkeypatch.setattr(base_fix, "check_runs", unread)
     _base("c2", state="healthy")
-    _look(goal, tracker, events, tasks)
+    _, errors = _look(goal, tracker, events, tasks)
     assert base_fix.row_of(REPO) is None
+    assert [e for e in errors if "could not be said: no answer" in e]
 
     _base("c3", goal_id=goal["id"])
     assert len(_look(goal, tracker, events, tasks)[0]) == 1 and len(tracker.created) == 2
+
+
+@pytest.mark.parametrize(
+    "ran, said",
+    [
+        ([("tests", "success")], "The fix is confirmed. These checks pass on commit c2: tests."),
+        ([("other", "success")], "The fix is not confirmed. On commit c2, these checks did not run and pass: tests."),
+        ([("tests", "skipped")], "The fix is not confirmed."),
+    ],
+    ids=["it passes", "it did not run again", "it was skipped"],
+)
+def test_the_fixs_issue_is_told_once_whether_its_check_passed(world, monkeypatch, ran, said):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _base("c1", goal_id=goal["id"])
+    [ref] = _look(goal, tracker, events, tasks)[0]
+    _close(ref)
+    told: list[tuple[str, str]] = []
+
+    async def comment(ref: str, text: str) -> str:
+        told.append((ref, str(text)))
+        return ""
+
+    async def check_runs(repo: str, sha: str) -> list[code_host.CheckRun]:
+        return [code_host.CheckRun(name=n, status="completed", conclusion=c, summary="") for n, c in ran]
+
+    monkeypatch.setattr(tracker, "comment", comment, raising=False)
+    monkeypatch.setattr(base_fix, "check_runs", check_runs)
+    _base("c2", state="healthy")
+    for _ in range(2):
+        assert _look(goal, tracker, events, tasks)[1] == []
+
+    [(on, text)] = told
+    assert on == ref and said in text
 
 
 def test_what_a_tasks_own_merge_broke_is_its_own_to_fix_until_it_is_over(world):  # noqa: F811

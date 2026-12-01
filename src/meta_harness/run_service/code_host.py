@@ -29,6 +29,7 @@ task, a `## Acceptance checks` list in the body becomes the checks, and the
 pull request says `Closes owner/name#number`.
 """
 
+import logging
 import asyncio
 import hashlib
 import os
@@ -47,6 +48,8 @@ from typing import Any
 from meta_harness import acting, local_repos, outbound, retrying
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
+
+log = logging.getLogger("meta_harness.run_service")
 
 PR_LABEL = "ai:meta-harness"
 COMMIT_NAME = "meta-harness"
@@ -618,20 +621,78 @@ ACTIONS_APP = "github-actions"
 async def pending_suites(repo: str, sha: str) -> int:
     """How many GitHub Actions check suites on a commit have not completed. A workflow that is queued or
     waiting shows here before any of its jobs is a check run, so the check runs listed at one moment are not
-    yet all the commit will have."""
+    yet all the commit will have. A Dependabot update's is none of them (_dependabots)."""
     found = await _github(
         repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{sha}/check-suites", params={"per_page": 100}
     )
-    return sum(
-        1
+    waiting = [
+        suite
         for suite in (found or {}).get("check_suites", [])
         if (suite.get("app") or {}).get("slug") == ACTIONS_APP and suite.get("status") != "completed"
-    )
+    ]
+    if not waiting:
+        return 0
+    try:
+        runs = await _github(
+            repo,
+            READ_ACTIONS,
+            "GET",
+            f"/repos/{repo}/actions/runs",
+            params={"head_sha": sha, "event": DEPENDABOT_EVENT, "per_page": 100},
+        )
+    except CodeHostError as err:
+        log.warning("%s: which waiting checks are Dependabot's could not be read, so all count: %s", repo, err)
+        return len(waiting)
+    updates = {run.get("check_suite_id") for run in (runs or {}).get("workflow_runs", []) if _is_dependabots(run)}
+    return sum(1 for suite in waiting if suite.get("id") is None or suite["id"] not in updates)
+
+
+# How GitHub reports the jobs Dependabot runs to update dependencies. They are on the base branch's newest commit
+# beside its checks, and say nothing about its code: one that cannot find an update fails. Counted as a check, it
+# started a fix of a base that was not broken.
+DEPENDABOT_JOB = "Dependabot"
+DEPENDABOT_EVENT = "dynamic"
+DEPENDABOT_PATH = "dynamic/dependabot/"
+# What was read of each workflow run, which never changes: by repo and run, whether it is a Dependabot update.
+_read_runs: dict[tuple[str, int], bool] = {}
+READ_RUNS_MOST = 1000
+
+
+def _is_dependabots(run: dict[str, Any]) -> bool:
+    return run.get("event") == DEPENDABOT_EVENT and str(run.get("path") or "").startswith(DEPENDABOT_PATH)
+
+
+async def _dependabots(repo: str, check: dict[str, Any]) -> bool:
+    """Whether a check run is a job of a Dependabot update. Its name only says to look: what decides is the event
+    and the workflow GitHub recorded for its run, so a repo's own check of that name counts. So does one whose
+    run cannot be read."""
+    if check.get("name") != DEPENDABOT_JOB or (check.get("app") or {}).get("slug") != ACTIONS_APP:
+        return False
+    run_id = _actions_run(check.get("details_url") or check.get("html_url") or "")
+    if run_id is None:
+        return False
+    key = (repo.lower(), run_id)
+    if key not in _read_runs:
+        try:
+            run = await _github(repo, READ_ACTIONS, "GET", f"/repos/{repo}/actions/runs/{run_id}")
+        except CodeHostError as err:
+            log.warning("%s: what started the check %s could not be read, so it counts: %s", repo, check["name"], err)
+            return False
+        if len(_read_runs) >= READ_RUNS_MOST:
+            _read_runs.clear()
+        _read_runs[key] = _is_dependabots(run or {})
+    return _read_runs[key]
+
+
+async def _commit_check_runs(repo: str, ref: str) -> list[dict[str, Any]]:
+    """The check runs on a commit, as GitHub gives them, without the jobs of Dependabot updates."""
+    runs = await _github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{ref}/check-runs", params={"per_page": 100})
+    return [run for run in (runs or {}).get("check_runs", []) if not await _dependabots(repo, run)]
 
 
 async def check_runs(repo: str, sha: str) -> list[CheckRun]:
-    """Every check on a commit: its check runs, and its commit statuses as runs of their own."""
-    runs = await _github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{sha}/check-runs", params={"per_page": 100})
+    """Every check on a commit: its check runs, and its commit statuses as runs of their own. The jobs of
+    Dependabot updates are no checks of it (_dependabots)."""
     found = [
         CheckRun(
             name=run["name"],
@@ -640,7 +701,7 @@ async def check_runs(repo: str, sha: str) -> list[CheckRun]:
             summary=_check_summary(run.get("output") or {}),
             actions_run=_actions_run(run.get("details_url") or run.get("html_url") or ""),
         )
-        for run in runs.get("check_runs", [])
+        for run in await _commit_check_runs(repo, sha)
     ]
     combined = await _github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{sha}/status")
     for status in combined.get("statuses", []):
@@ -741,8 +802,7 @@ def _seconds(started: str | None, completed: str | None) -> int | None:
 async def check_details(repo: str, ref: str) -> list[dict[str, Any]]:
     """Every check on a commit (or a branch's newest), for an operator to watch: its name, how it stands, when it
     started and ended, how long it ran, and where its log is. Commit statuses are included as checks of their
-    own, with no times. Read only."""
-    runs = await _github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{ref}/check-runs", params={"per_page": 100})
+    own, with no times. The jobs of Dependabot updates are left out, as check_runs does. Read only."""
     found = [
         {
             "name": run["name"],
@@ -753,7 +813,7 @@ async def check_details(repo: str, ref: str) -> list[dict[str, Any]]:
             "seconds": _seconds(run.get("started_at"), run.get("completed_at")),
             "url": run.get("html_url") or run.get("details_url"),
         }
-        for run in (runs or {}).get("check_runs", [])
+        for run in await _commit_check_runs(repo, ref)
     ]
     combined = await _github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{ref}/status")
     for status in (combined or {}).get("statuses", []):
