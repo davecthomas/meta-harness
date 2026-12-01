@@ -48,6 +48,15 @@ test("the path is drawn in rows, with the return a review's findings caused and 
   expect(screen.getByText(/10m · \$3\.50/)).toBeTruthy();
 });
 
+test("the drop line and the return connector's right border cover the same pixels", () => {
+  show();
+  const drop = screen.getByTestId("path-drop-0");
+  const back = screen.getByTestId("path-back-right");
+  const dropLeft = parseFloat(drop.style.left);
+  expect(Number.isInteger(dropLeft)).toBe(true);
+  expect(dropLeft).toBe(parseFloat(back.style.left) + parseFloat(back.style.width) - 3);
+});
+
 test("a run's box opens its terminal at once", () => {
   const props = show();
   fireEvent.click(screen.getByTestId("step-t:run-1"));
