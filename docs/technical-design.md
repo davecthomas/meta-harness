@@ -1428,8 +1428,8 @@ sent back to the queue after its workflow ended (`run_service/start.py`).
   event with the operator as actor.
 - The scheduler acts on both at its next admission pass. While the switch is on, it cancels every running workflow
   and admits no task.
-- It first records `stopped_by_switch` on each running task, unless a person had already asked to cancel it. A record
-  that takes over 5 seconds never delays the stop; the next pass saves it.
+- It first records `stopped_by_switch` on each running task, unless a person had already asked to cancel it. The stop
+  waits at most 5 seconds for these records. The next pass tries again to save any that are missing.
 - A coding task with that record stays stopped after the switch is lifted. Its goal's sweep does not retake it, and
   `recover` cancels it. Needs you, its page and Get tasks moving offer Retry. A retry, a start-over, or another goal
   taking its issue clears the record. Stopped planning starts again with Plan again.
@@ -1647,7 +1647,8 @@ per commit (`run_service/base_repair.py`, `run_service.base_repair`) keeps two f
 2. **Fix:** if they fail again, or are not Actions jobs, one task fixes them.
 3. **Ask:** the operator gets Rerun checks and Fix it if the first fix cannot start, at any level. Chill and
    Standard also ask when it ends and the same checks fail. Assertive and YOLO first try one more task, on the
-   strongest tier. If that fails, the goal's report offers both actions, and no more start unasked.
+   strongest tier. If that fails, the goal's report offers both actions, and no more
+   fixes start unasked.
 
 `planner/base_fix.py` starts these fixes, and those for standing checks:
 
@@ -1658,8 +1659,8 @@ per commit (`run_service/base_repair.py`, `run_service.base_repair`) keeps two f
   sweep. The fix follows its goal's merge rules.
 - Each repo has one open fix, whichever goal made it. Set-aside fixes do not count. Each commit gets one fix,
   except for the second try above or a new code-host failure.
-- If the finding goal ended, the next active goal with that repo takes over its code-host failures. Once those
-  checks pass and no fix is open, the `planner.base_fix` row is deleted. A later failure is new.
+- If the goal that found the failure ended, the next active goal with that repo takes over its code-host failures.
+  Once those checks pass and no fix is open, the `planner.base_fix` row is deleted. A later failure is new.
 - `planner.base_fix.why` says why a repair failed. Nobody is asked about a base that passes again. Each start is a
   `base_fix_started` event.
 
@@ -1720,7 +1721,7 @@ harmless SSH login works ([Deployment](#deployment)).
 
 - **Health:** `GET /v1/repos/health` covers repos in the registry or with an open goal (`planner/repo_health.py`,
   [Console](#console)). It keeps what it reads of the default branch from the code host for ten minutes. The last
-  deploy counts whoever merged it.
+  deploy counts no matter who merged it.
 - **Security alerts:** each day (`MH_SECURITY_ALERTS_SECONDS`), `planner/security_alerts.py` reads registered
   repos' open code scanning and dependency alerts. It files new high or critical alerts in their trackers, at most
   ten per repo per read. Each is filed once (`planner.security_alert`, `security_alert_filed`). They get no goal
@@ -2176,7 +2177,7 @@ checks every profile and tier candidate at startup (`run_service/routing.py`).
 
 **A run's database.** `postgres` starts a container
 (`MH_SANDBOX_POSTGRES_IMAGE`, default `postgres:16-alpine`) on the run's own
-network, before the sandbox. The sandbox starts once it takes connections.
+network, before the sandbox. The sandbox starts once the database takes connections.
 
 - It has 2 CPUs, 2 GB and no host port. Its data is in memory and counts
   against that limit. If killed, it restarts empty. It is removed with the
@@ -2367,7 +2368,7 @@ Each task has exactly one owner. A task that is over, or [set aside](#what-a-goa
 
 - A task must have had no workflow for three minutes before recovery. After three recoveries it fails, for an operator.
   A task asked to cancel, or stopped by the kill switch, is canceled instead.
-- Counted send-backs share three tries between an operator's retries (`drives`).
+- Counted send-backs share three tries (`drives`), and an operator's retry starts that count again.
 - Asking for the merge of a `clean` pull request uses no try. It is asked once per head commit. When the only refusal
   is a running required check, it is asked at most five times at that commit.
 - Retries after the worker's restart use `restart_retries`, capped at five. Then an operator checks for a restart loop.
@@ -3337,8 +3338,8 @@ plan change can settle. A second planning task drafts that fix in
 approval.
 
 - `POST /v1/goals/{id}/suggestion/accept` makes it the next version (source
-  `suggested`), which still needs approval. Dismissing it, editing, or planning
-  again leaves it behind.
+  `suggested`), which still needs approval. Dismissing it ends
+  the offer, and so does a new version from an edit or Plan again.
 - It applies itself only to an unedited version the planner wrote, with no
   dismissed gap and no planning run in flight (`suggestions._untouched`).
   `applied_fix` says what changed and why. `POST /v1/goals/{id}/plan/undo-fix`
@@ -4177,7 +4178,7 @@ the deployment runs tasks.
 - One task goes through the Task API, the scheduler, a sandbox and the real
   gateway. It uses a scratch repo and the first candidate of the router's first
   tier, with a $0.25 spend limit.
-- Only a service creates a `smoke` task. It starts however many tasks run,
+- Only a service creates a `smoke` task. It starts no matter how many tasks are running,
   opens no pull request, gets no review and never holds for budget.
   `GET /v1/tasks` lists it only with `smoke=true`.
 - It must end `closed` within ten minutes and gets one retry. A second failure
@@ -4219,7 +4220,7 @@ Over IAP SSH with OS Login, the workflow then runs the startup script inside
   only when they changed. Restarting either one drops sandboxes' model calls.
 - Control-plane services restart one at a time, each healthy before the next:
   active, and answering `/health` if it serves HTTP. API services give open
-  requests five seconds, and systemd ends them after fifteen.
+  requests five seconds, and systemd ends a service still running after fifteen.
 - Sandboxes keep running. A run activity that ends with `WorkerShutdown` isn't
   a failed run: it runs again for the same run and re-attaches to its container.
 - The edge retries only refused connections, for up to 20 seconds. The service
