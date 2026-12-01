@@ -45,6 +45,7 @@ import hashlib
 import os
 import re
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from string import Template
 from collections.abc import Awaitable, Collection
@@ -772,7 +773,9 @@ async def cleanup_run(run_id: str) -> CleanupResult:
     """Closes a run run_harness gave up on: revokes its grant and removes its per-run sandbox.
 
     Returns what the HTTP Gateway counted against the grant, so the workflow
-    counts a failed run's spend too.
+    counts a failed or canceled run's spend too. run_harness has often revoked
+    the grant already, so this reads the cost that revoke kept (_revoke_grant).
+    None: no one learned it.
     """
     ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
@@ -872,6 +875,8 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
     """Asks the HTTP Gateway for the run's grant and returns its key."""
     profile = request.candidate.profile
     payer = await _payer(request.task_id)
+    # Written down before the grant exists, so a run whose cost is never learned is known to have had one.
+    await _keep_cost(tag, request.run_id, None)
     try:
         grant = await run_grants.issue(
             run_id=request.run_id,
@@ -904,18 +909,81 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
 
 
 async def _revoke_grant(tag: str, run_id: str) -> str | None:
-    """Revokes the run's grant and returns what the HTTP Gateway counted against it.
+    """Revokes the run's grant and returns what the HTTP Gateway counted against it, or None when that
+    cannot be learned.
 
-    A failure here does not fail the run: the grant expires on its own.
+    The cost is kept in the run service's store (run_cost) from the first answer that says it: what the
+    grant had spent just before the revoke, then the revoke's own answer. A revoked grant is gone and the
+    gateway answers $0 for it, so a second revoke, or a revoke whose reply was lost and sent again, reads
+    the cost kept. A kept cost never goes down. A failure here does not fail the run: the grant expires on
+    its own.
     """
+    seen: list[Decimal] = []
+    live = await run_grants.get(run_id)
+    if live is not None:
+        seen.append(Decimal(str(live["spent_usd"])))
+        await _keep_cost(tag, run_id, seen[-1])
     try:
-        revoked = await run_grants.revoke(run_id)
+        revoked: dict[str, Any] | None = await run_grants.revoke(run_id)
     except run_grants.RunGrantError as err:
         print(f"{tag} could not revoke the run grant, so it stays live until it expires: {err}", flush=True)
-        return None
-    if revoked.get("revoked"):
+        revoked = None
+    if revoked is not None and revoked.get("revoked"):
         print(f"{tag} run grant revoked: the HTTP Gateway counted ${revoked['spent_usd']} against it", flush=True)
-    return str(revoked["spent_usd"])
+        seen.append(Decimal(str(revoked["spent_usd"])))
+        await _keep_cost(tag, run_id, seen[-1])
+    kept = await _kept_cost(tag, run_id)
+    known = [*seen, *([kept[1]] if kept is not None and kept[1] is not None else [])]
+    if known:
+        return str(max(known))
+    if kept is not None and not kept[0] and revoked is not None:
+        # No grant was written down for the run and the gateway has none: the run never had one.
+        return "0"
+    activity.logger.error(
+        "%s could not learn what run %s spent: the workflow counts its whole spend limit against its task and goal",
+        tag,
+        run_id,
+    )
+    return None
+
+
+async def _keep_cost(tag: str, run_id: str, spent: Decimal | None) -> None:
+    """Keeps what the run spent in run_cost, never lowering what is kept. None writes down only that the
+    run has a grant. A store that cannot be written loses nothing the caller still holds, so it is logged."""
+    try:
+        await asyncio.to_thread(_write_cost, run_id, spent)
+    except Exception as err:  # noqa: BLE001 - the caller goes on with the cost it has in hand
+        activity.logger.error("%s could not keep run %s's cost in the run service's store: %s", tag, run_id, err)
+
+
+def _write_cost(run_id: str, spent: Decimal | None) -> None:
+    with db.connect(autocommit=True) as conn:
+        if spent is None:
+            conn.execute(
+                "INSERT INTO run_service.run_cost (run_id) VALUES (%s) ON CONFLICT (run_id) DO NOTHING", (run_id,)
+            )
+            return
+        conn.execute(
+            "INSERT INTO run_service.run_cost (run_id, spent_usd, learned_at) VALUES (%s, %s, now()) "
+            "ON CONFLICT (run_id) DO UPDATE SET spent_usd = GREATEST(run_cost.spent_usd, EXCLUDED.spent_usd), "
+            "learned_at = now()",
+            (run_id, spent),
+        )
+
+
+async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | None:
+    """Whether run_cost has a row for the run, and the cost kept in it. None: the store cannot be read."""
+
+    def read() -> tuple[bool, Decimal | None]:
+        with db.connect(autocommit=True) as conn:
+            row = conn.execute("SELECT spent_usd FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
+        return (row is not None, Decimal(row[0]) if row and row[0] is not None else None)
+
+    try:
+        return await asyncio.to_thread(read)
+    except Exception as err:  # noqa: BLE001 - what the gateway answered still counts
+        activity.logger.error("%s could not read run %s's cost from the run service's store: %s", tag, run_id, err)
+        return None
 
 
 def run_body(request: HarnessRequest, grant_key: str) -> dict[str, Any]:
