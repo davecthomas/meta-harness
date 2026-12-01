@@ -97,6 +97,7 @@ from meta_harness.planner import (
     ready,
     ready_api,
     repos,
+    running_time,
     settings,
     sizing,
     suggestions,
@@ -1906,6 +1907,8 @@ def create_app(
         await asyncio.to_thread(standings, [goal])
         # What the goal has cost, the one figure every page shows for it: the same as on the goal list.
         goal_costs.give([goal], *await asyncio.to_thread(app.state.goal_costs.get))
+        # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
+        await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
         return goal
 
     @app.get("/v1/goals/{goal_id}/updates")
