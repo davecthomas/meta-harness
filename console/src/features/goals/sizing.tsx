@@ -11,6 +11,7 @@ import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons
 import { api, type Goal, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
+import { wasSplit } from "./splits";
 
 const GAP_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "acceptance checks",
@@ -179,8 +180,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   if (!props.issue.held_reason || props.issue.task_id || props.readOnly) return null;
   // Already split: its parts run in its place and it closes when they are done. It offers nothing, since a
   // task of its own beside its parts would do the same work twice.
-  const split = Boolean(props.issue.split_into?.length) || props.issue.held_reason.startsWith("split into");
-  if (split) return null;
+  if (wasSplit(props.issue)) return null;
 
   async function runAnyway() {
     setRunning(true);
@@ -201,11 +201,9 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
         <Button size="compact-xs" variant="default" leftSection={<IconPlayerPlay size={12} />} loading={running} onClick={() => void runAnyway()}>
           Run anyway
         </Button>
-        {!split && (
-          <Button size="compact-xs" variant="default" color="orange" leftSection={<IconScissors size={12} />} onClick={() => setSplitting(true)}>
-            Split
-          </Button>
-        )}
+        <Button size="compact-xs" variant="default" color="orange" leftSection={<IconScissors size={12} />} onClick={() => setSplitting(true)}>
+          Split
+        </Button>
       </Group>
       {error && <Text size="xs" c="red">{error}</Text>}
       {splitting && (

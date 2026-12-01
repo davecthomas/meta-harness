@@ -12,6 +12,8 @@ import { SizeBadge, SizingDoubts, gapText } from "./sizing";
 import { SummarySource } from "./SummarySource";
 import { FixIssue, withSizing } from "./FixIssue";
 import type { SizingRecord } from "./api";
+import { SplitNote } from "./SplitNote";
+import { originals, replaced, splitColumn, wasSplit } from "./splits";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -25,9 +27,12 @@ export type Column = (typeof COLUMNS)[number]["key"];
 
 const FAILED = new Set(["failed", "review_unresolved", "canceled"]);
 
-// Which column an issue is in. byRef holds the goal's issues, to see whether a dependency failed.
-export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>, seen = new Set<string>()): Column {
+// Which column an issue is in. byRef holds the issues shown, to see whether a dependency failed. all holds
+// every issue of the goal: one a split made may be listed elsewhere on the page.
+export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>, seen = new Set<string>(), all = byRef): Column {
   const status = issue.task_status;
+  // The issues it was split into run in its place, so it needs nothing from anyone.
+  if (issue.state !== "closed" && issue.pr_state !== "merged" && replaced(issue)) return splitColumn(issue, all);
   if (issue.state === "closed" || status === "closed" || issue.pr_state === "merged") return "done";
   if (issue.refused_reason || (status && FAILED.has(status)) || issue.checks?.state === "failed") return "attention";
   // Held by the planner for its size or its gaps: it waits for Run anyway or Split.
@@ -36,7 +41,7 @@ export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>
   if (issue.task_waiting_on) return "attention";
   // A cycle stops here: the planner refuses those, so an issue already on the path adds nothing.
   seen.add(issue.ref);
-  const blocked = (ref: string) => byRef.has(ref) && !seen.has(ref) && columnOf(byRef.get(ref)!, byRef, seen) === "attention";
+  const blocked = (ref: string) => byRef.has(ref) && !seen.has(ref) && columnOf(byRef.get(ref)!, byRef, seen, all) === "attention";
   if (issue.depends_on.some(blocked)) return "attention";
   if (issue.pr_url && issue.pr_state !== "closed") return "review";
   if (status === "running" || status === "taken_over") return "running";
@@ -44,9 +49,10 @@ export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>
 }
 
 // Each issue's column, and how far down the dependency order it is: 0 for an issue that waits on none of the goal's.
-export function layout(issues: IssueProgress[]): { column: Map<string, Column>; depth: Map<string, number> } {
+export function layout(issues: IssueProgress[], every = issues): { column: Map<string, Column>; depth: Map<string, number> } {
   const byRef = new Map(issues.map((i) => [i.ref, i]));
-  const column = new Map(issues.map((i) => [i.ref, columnOf(i, byRef)]));
+  const all = new Map(every.map((i) => [i.ref, i]));
+  const column = new Map(issues.map((i) => [i.ref, columnOf(i, byRef, new Set(), all)]));
   const depth = new Map<string, number>();
   const visit = (ref: string, path: Set<string>): number => {
     if (depth.has(ref)) return depth.get(ref)!;
@@ -74,6 +80,8 @@ function IssueCard(props: {
   usd?: number;
   actions?: ReactNode;
   events?: MhEvent[];
+  // The issues it was split from.
+  from?: string[];
   fix?: { goalId: string; onFixed: (sizing: SizingRecord | null) => void };
 }) {
   const navigate = useNavigate();
@@ -81,9 +89,10 @@ function IssueCard(props: {
   const url = issueUrl(issue.ref);
   const to = issue.task_id ? `/tasks/${issue.task_id}` : null;
   const checks = issue.checks?.state;
-  const held = issue.held_reason && !issue.task_id ? issue.held_reason : null;
-  // A gap a held issue's reason already names is not said twice.
-  const gap = held ? null : gapText(issue.missing);
+  const split = wasSplit(issue);
+  const held = issue.held_reason && !issue.task_id && !split && issue.state !== "closed" ? issue.held_reason : null;
+  // A gap a held issue's reason already names is not said twice. A split issue's gaps hold nothing.
+  const gap = held || split ? null : gapText(issue.missing);
   return (
     <Paper
       withBorder
@@ -122,6 +131,7 @@ function IssueCard(props: {
           </Group>
         )}
         {issue.refused_reason && <Text size="xs" c="red">{issue.refused_reason}</Text>}
+        <SplitNote issue={issue} from={props.from} />
         {held && issue.size === "large" ? (
           // Too large for one task: said in parts, since the reason as one sentence is a wall of text.
           <Stack gap={4} data-testid="held-reason">
@@ -146,8 +156,8 @@ function IssueCard(props: {
           <Text size="xs" c="orange" data-testid="held-reason">Not started: {held}</Text>
         ) : null}
         {gap && <Text size="xs" c="yellow.8" data-testid="issue-gap">{gap}</Text>}
-        <SizingDoubts issue={issue} />
-        {props.fix && <FixIssue goalId={props.fix.goalId} issue={issue} onAccepted={props.fix.onFixed} />}
+        {!split && <SizingDoubts issue={issue} />}
+        {props.fix && !split && <FixIssue goalId={props.fix.goalId} issue={issue} onAccepted={props.fix.onFixed} />}
         {props.actions}
         {/* Why a queued task has not started, from the scheduler. */}
         {task?.status === "queued" && task.held && <Text size="xs" lineClamp={3}>{moneyText(task.held.reason)}</Text>}
@@ -161,8 +171,8 @@ function IssueCard(props: {
 // A goal in one of these is over: nothing is left "to finish".
 const ENDED = ["met", "canceled"];
 
-export function GoalProgress(props: { issues: IssueProgress[]; spend: Record<string, number>; budget: string | null; onSpend?: () => void; goal?: Goal }) {
-  const { column } = layout(props.issues);
+export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgress[]; spend: Record<string, number>; budget: string | null; onSpend?: () => void; goal?: Goal }) {
+  const { column } = layout(props.issues, props.all);
   const done = props.issues.filter((i) => column.get(i.ref) === "done").length;
   const spent = Object.values(props.spend).reduce((a, b) => a + b, 0);
   const budget = props.budget ? Number(props.budget) : null;
@@ -197,6 +207,8 @@ export function GoalProgress(props: { issues: IssueProgress[]; spend: Record<str
 // actions: what a card offers beyond opening its task, such as Run anyway and Split on an issue the planner held.
 export function GoalBoard(props: {
   issues: IssueProgress[];
+  // Every issue of the goal, for what was split into what; left out, the ones shown.
+  all?: IssueProgress[];
   tasks: Record<string, Task>;
   spend: Record<string, number>;
   actions?: (issue: IssueProgress) => ReactNode;
@@ -207,7 +219,8 @@ export function GoalBoard(props: {
   // Called once Fix with AI changed an issue, to read the goal's issues again.
   onFixed?: () => void;
 }) {
-  const { column } = layout(props.issues);
+  const { column } = layout(props.issues, props.all);
+  const from = originals(props.all ?? props.issues);
   // The sizing an accepted fix recorded, by ref: shown on its card until the goal's issues are read again.
   const [fixed, setFixed] = useState<Record<string, SizingRecord>>({});
   useEffect(() => setFixed({}), [props.issues]);
@@ -230,6 +243,7 @@ export function GoalBoard(props: {
                 usd={i.task_id ? props.spend[i.task_id] : undefined}
                 events={i.task_id ? props.steps?.[i.task_id] : undefined}
                 actions={props.actions?.(i)}
+                from={from.get(i.ref)}
                 fix={
                   goalId
                     ? {
@@ -268,6 +282,8 @@ const COLORS: Record<Column, string> = {
 // A node's second line: where the issue stands, and what it waits for.
 // ended: the goal is over, so an issue that would need the operator is said as what it was left as.
 export function standing(issue: IssueProgress, column: Column, byRef: Map<string, IssueProgress>, ended = false): string {
+  const parts = issue.split_into?.length;
+  if (parts && replaced(issue)) return `Split into ${parts}: ${issue.state === "closed" ? "closed" : column === "done" ? "all done" : "open"}`;
   if (column === "done") return "Done";
   if (ended) {
     if (issue.task_status === "failed") return "Left failed";
@@ -294,9 +310,9 @@ export function standing(issue: IssueProgress, column: Column, byRef: Map<string
 // The goal's issues in the order they can be worked: an issue sits to the right of every issue it waits on,
 // with an arrow from each of those. It answers what blocks what, and so what to fix first. A goal whose
 // issues do not depend on each other has no order to draw, and says so.
-export function GoalGraph(props: { issues: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean }) {
+export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean }) {
   const navigate = useNavigate();
-  const { column, depth } = layout(props.issues);
+  const { column, depth } = layout(props.issues, props.all);
   const byRef = new Map(props.issues.map((i) => [i.ref, i]));
   const linked = props.issues.some((i) => i.depends_on.some((d) => byRef.has(d)));
   if (!linked) {

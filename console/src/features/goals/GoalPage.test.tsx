@@ -198,6 +198,43 @@ test("a row with a task opens the task, and its links open GitHub instead", asyn
   expect(await screen.findByText("task page")).toBeTruthy();
 });
 
+test("the table says what a split issue became and what a new issue came from, and titles an issue with no task", async () => {
+  const row = (n: number, more = {}) => ({
+    ref: `github:o/r#${n}`, title: `Issue ${n}`, repo: "o/r", task_id: null, task_status: null, task_status_reason: null, state: "closed",
+    depends_on: [], refused_reason: null, pr_url: null, pr_state: null, checks: null, ...more,
+  });
+  const issues = [
+    row(1, { split_into: ["github:o/r#11", "github:o/r#12"], size: "large", size_reasons: ["It spans two services."], held_reason: "split into #11, #12, which run in its place. It closes once they are done" }),
+    row(2, { split_into: ["github:o/r#12"], held_reason: "the plan split it into 1 smaller task, which run in its place: It repeats issue 1" }),
+    row(12), row(5),
+  ];
+  vi.stubGlobal("fetch", (url: string) => (url.endsWith("/issues") ? respond({ issues }) : respond({ ...goal("met"), issues })));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals/g-1"]}>
+        <Routes>
+          <Route path="/goals/:goalId" element={<GoalPage />} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const of = async (n: number) => within(await screen.findByTestId(`issue-row-github:o/r#${n}`));
+  const first = await of(1);
+  expect((await first.findByTestId("split-note")).textContent).toBe("Too large. Split into o/r#11 and o/r#12 · Why");
+  expect(first.getByText("Issue 1")).toBeTruthy();
+  expect(first.queryByText("No task")).toBeNull();
+  expect(first.getByRole("link", { name: "o/r#12" }).getAttribute("href")).toBe("https://github.com/o/r/issues/12");
+  const second = await of(2);
+  expect(second.getByTestId("split-note").textContent).toBe("Split into o/r#12 · Why");
+  fireEvent.click(second.getByRole("button", { name: "Why" }));
+  expect(second.getByText("It repeats issue 1")).toBeTruthy();
+  expect((await of(12)).getByTestId("split-note").textContent).toBe("Split from o/r#1 and o/r#2");
+  const plain = await of(5);
+  expect(plain.getByText("Issue 5")).toBeTruthy();
+  expect(plain.getByText("No task")).toBeTruthy();
+  expect(plain.queryByTestId("split-note")).toBeNull();
+});
+
 test("each issue a row waits on is a link to it in its tracker, and opens there, not the task", async () => {
   setTrackers({ trackers: [{ scheme: "jira", title: "Jira", issue_url_prefix: "https://example.atlassian.net/browse/" }] } as unknown as Trackers);
   const running = { ...goal("active"), started_at: "2026-11-08T20:41:00Z", issues: [

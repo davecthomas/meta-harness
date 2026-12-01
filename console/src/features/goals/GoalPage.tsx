@@ -15,6 +15,8 @@ import { CancelGoal } from "./CancelGoal";
 import { ImproveGoal } from "./ImproveGoal";
 import { LeftOpenIssues } from "./LeftOpenIssues";
 import { GoalBoard, GoalGraph, GoalProgress } from "./GoalBoard";
+import { SplitNote } from "./SplitNote";
+import { originals, wasSplit } from "./splits";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { GoalStanding } from "./GoalStanding";
 import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
@@ -229,6 +231,9 @@ export function GoalPage() {
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // The issues the goal works on: one that is not ready is listed apart, and is not counted as left to do.
   const working = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status && !i.set_aside), [progress]);
+  // What each issue is called and was split into or from, for the table, whose rows hold neither.
+  const byRef = useMemo(() => new Map((progress ?? []).map((i) => [i.ref, i])), [progress]);
+  const splitFrom = useMemo(() => originals(progress ?? []), [progress]);
   const taskIds = useMemo(() => (progress ?? []).flatMap((i) => (i.task_id ? [i.task_id] : [])), [progress]);
   useEventStream(taskIds, from, (e) => {
     if (e.event_type === "turn_started" || e.event_type === "tool_call" || e.event_type === "tool_result") return;
@@ -530,12 +535,13 @@ export function GoalPage() {
       {progress && <GoalFailures issues={progress} tasks={tasks} ended={!open} onChanged={() => void Promise.all([load(), loadProgress()])} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => void Promise.all([load(), loadProgress()])} />}
       {progress && <SetAsideIssues goalId={goal.id} issues={progress} status={goal.status} onChanged={() => void Promise.all([load(), loadProgress()])} />}
-      {working.length > 0 && <GoalProgress issues={working} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => setSpending(true)} />}
+      {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => setSpending(true)} />}
       <GoalSpend goalId={goal.id} goalName={goalTitle(goal)} opened={spending} onClose={() => setSpending(false)} />
       <ListBox count={issues.length}>
       {issues.length > 0 && progress && shownView === "board" ? (
         <GoalBoard
           issues={working}
+          all={progress}
           tasks={tasks}
           spend={spend}
           steps={taskSteps}
@@ -546,11 +552,12 @@ export function GoalPage() {
           )}
         />
       ) : issues.length > 0 && progress && shownView === "graph" ? (
-        <GoalGraph issues={working} tasks={tasks} ended={!open} />
+        <GoalGraph issues={working} all={progress} tasks={tasks} ended={!open} />
       ) : issues.length ? (
         <DataTable head={["Task", "Issue state", "Task status", "Pull request", "Waits on", ""]}>
           {shown.items.map((i) => {
             const task = i.task_id ? tasks[i.task_id] : undefined;
+            const read = byRef.get(i.ref);
             const to = i.task_id ? `/tasks/${i.task_id}` : null;
             // A row with a task opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
             const open = (newTab: boolean) => {
@@ -574,9 +581,11 @@ export function GoalPage() {
                 }}
               >
                 <Table.Td maw={420}>
-                  {task ? <Text fw={500} size="sm">{task.title}</Text> : <Text size="sm" c="dimmed">No task</Text>}
+                  {task?.title || read?.title ? <Text fw={500} size="sm">{task?.title || read?.title}</Text> : null}
+                  {!i.task_id && !(read && wasSplit(read)) && <Text size="sm" c="dimmed">No task</Text>}
                   {/* The issue link opens GitHub, not the task. */}
                   <span onClick={(e) => e.stopPropagation()}><IssueLink issueRef={i.ref} /></span>
+                  {read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />}
                 </Table.Td>
                 <Table.Td><Text size="sm">{i.state}</Text></Table.Td>
                 <Table.Td>
