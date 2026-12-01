@@ -818,6 +818,31 @@ Canceling takes the goal's sweep lock, so no later sweep makes a task. It asks r
 `queued` and `blocked` tasks with no pull request. Pull requests stay open, and other tasks with one are left for the
 operator. With `close_issues`, Muxxy also closes issues the goal created, except those of tasks left for the operator.
 
+### Running time
+
+`GET /v1/goals/{id}` returns how long the goal has run: `running_seconds`, `running_since` and `running_as_of`. The
+planner works it out on each read from records (`planner/running_time.py`), and stores nothing, so a reload or a
+restart gives the same total. The records are the goal's `started_at`, its `goal_changed` events with
+`changes.status`, its `plan_requested` events, and its tasks' `task_created` and `task_status_changed` events.
+
+The clock:
+
+- Starts at the goal's first planning run. A goal with no plan starts at `started_at`. Time before that, such as
+  while the goal is saved, does not count.
+- Stops while the goal is `paused`, whoever paused it and whether or not tasks still run.
+- Stops when the goal is `met` or `canceled`, and goes on from the same total if the goal is reopened.
+- Stops when the last work task ends `closed` and no work task is open. Planning tasks are not work. A failed task
+  is work left, and a canceled one is gone. New work, or a new planning run, starts it again from the same total.
+- Counts every wait: for plan approval, checks, review, or a budget, including `budget_exhausted`.
+
+`running_seconds` is the total as of `running_as_of`, the server's time. `running_since` is when the stretch now
+counting began, and null when nothing counts. The page shows `running_seconds` plus the time since `running_as_of`
+while `running_since` is set, whatever its own clock says.
+
+When the records do not give the start or every pause, `running_seconds` is null. That is so when a status change
+does not carry on from the one before it, when the last one is not the goal's status, when a goal that is not saved
+has no start, or when a started goal is stopped with no change recorded. It needs no new column or table.
+
 ### Budgets
 
 **A goal's budget**, `max_usd`, covers all its tasks' runs, including planning, review and fixes. Single model calls
