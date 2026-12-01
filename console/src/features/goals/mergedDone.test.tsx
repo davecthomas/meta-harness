@@ -78,6 +78,22 @@ test("a split issue is not Done while a task of its new issues is still working 
   expect(column(split, ended)).toBe("done");
 });
 
+test("a task canceled because its issue was closed elsewhere is Done, and the count agrees", () => {
+  const one = issue(1, { state: "closed", task_status: "canceled", pr_url: null, pr_state: null });
+  expect(finished(one)).toBe(true);
+  expect(column(one)).toBe("done");
+  expect(layout([one]).column.get(one.ref)).toBe("done");
+  expect(counted([one, issue(2)])).toBe("1 of 2 issues done");
+});
+
+test("a pull request merged by hand after its task failed or was canceled stays in Needs attention", () => {
+  for (const task_status of ["failed", "canceled"]) {
+    const one = issue(1, { task_status });
+    expect(finished(one)).toBe(false);
+    expect(column(one)).toBe("attention");
+  }
+});
+
 test("Fix with AI is offered before the pull request merges and not after", () => {
   const marked = { missing: ["paths" as const] };
   expect(fixable({ ...issue(1, { pr_state: "open" }), ...marked })).toBe(true);
