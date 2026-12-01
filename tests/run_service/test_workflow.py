@@ -56,6 +56,8 @@ class Script:
     pinned: list[Candidate] = field(default_factory=list)
     # Candidates whose run is stopped because a service it was given died, by label.
     service_lost: set[str] = field(default_factory=set)
+    # What cleanup_run reads off a run's grant: None for a cost no one learned.
+    cleanup_cost: str | None = "0"
     routes: list[RouteRequest] = field(default_factory=list)
     runs: list[tuple[HarnessRequest, float]] = field(default_factory=list)
 
@@ -110,7 +112,7 @@ class Script:
 
         @activity.defn(name="cleanup_run")
         async def cleanup_run(run_id: str) -> CleanupResult:
-            return CleanupResult(grant_spent_usd="0")
+            return CleanupResult(grant_spent_usd=self.cleanup_cost)
 
         return [prepare, route, run_harness, cleanup_run]
 

@@ -5,6 +5,7 @@ and what each fix run pushes, then checks how the loop ends: clean, after
 fixes, or review_unresolved at a limit.
 """
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 
@@ -140,6 +141,11 @@ class Script:
     base_missing: bool = False
     base_asked_about: list[BaseChecksRequest] = field(default_factory=list)
     base_ran: list[BaseChecksRequest] = field(default_factory=list)
+    # Each run goes on until it is canceled, heartbeating, and started is set once it runs.
+    cancel_runs: bool = False
+    started: asyncio.Event = field(default_factory=asyncio.Event)
+    # What cleanup_run reads off a run's grant: None for a cost no one learned.
+    cleanup_cost: str | None = "0"
 
     runs: list[HarnessRequest] = field(default_factory=list)
     prompts: list[LoopPromptRequest] = field(default_factory=list)
@@ -185,6 +191,11 @@ class Script:
                 self.worker_restarts -= 1
                 # What a run activity ends with when its worker shuts down under it.
                 raise ApplicationError("Worker is shutting down", type="WorkerShutdown", non_retryable=True)
+            if self.cancel_runs:
+                self.started.set()
+                while True:
+                    activity.heartbeat()
+                    await asyncio.sleep(0.05)
             review = None
             if request.prompt in ("review", "already_done"):
                 review = self.verdicts.pop(0)
@@ -210,7 +221,7 @@ class Script:
 
         @activity.defn(name="cleanup_run")
         async def cleanup_run(run_id: str) -> CleanupResult:
-            return CleanupResult(grant_spent_usd="0")
+            return CleanupResult(grant_spent_usd=self.cleanup_cost)
 
         @activity.defn(name="publish")
         async def publish(request: PublishRequest) -> PublishResult:
