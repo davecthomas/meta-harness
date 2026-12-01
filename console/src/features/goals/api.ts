@@ -8,6 +8,8 @@ export interface LabelCount {
   label: string;
   total: number;
   repos: Record<string, number>;
+  // The label is its tracker project's, not a repo's (Jira): it is suggested whichever repos are picked.
+  everywhere?: boolean;
   // How many of the label's open issues an open goal holds, and those goals.
   held: number;
   held_by: string[];

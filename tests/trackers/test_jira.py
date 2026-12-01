@@ -1,5 +1,6 @@
 """The Jira adapter against Jira's REST API as it answers, with no call leaving the test."""
 
+import asyncio
 import json
 
 import httpx
@@ -721,3 +722,106 @@ def test_a_stored_site_that_is_not_allowed_raises_before_any_request(monkeypatch
     with pytest.raises(TrackerError, match="not allowed"):
         adapter._site()
     assert calls == []
+
+
+# A project's labels for the console's Label field (open_labels).
+
+
+def _labeled(*pages: list[tuple[str, list[str]]]) -> Jira:
+    """A Jira whose project search answers these pages of (key, labels), one after another."""
+
+    def answer(body: dict) -> dict:
+        n = int(body.get("nextPageToken") or 0)
+        found = [{"key": key, "fields": {"labels": labels}} for key, labels in pages[n]]
+        return {"issues": found, **({"nextPageToken": str(n + 1)} if n + 1 < len(pages) else {"isLast": True})}
+
+    return Jira({("POST", "/rest/api/2/search/jql"): answer})
+
+
+async def test_a_projects_labels_are_read_without_the_issues_and_kept_for_every_copy(monkeypatch):
+    from meta_harness.trackers import jira as module
+
+    jira = _labeled([("VL-1", ["mh", "bug"])], [("VL-2", [])])
+    adapter = tracker(jira, source=Source(repos=("o/api", "o/web", "o/docs"), settings={"project": "VL"}))
+
+    found = await adapter.open_labels()
+
+    assert found == [("jira:VL-1", ["mh", "bug"]), ("jira:VL-2", [])]
+    assert [body["fields"] for _, _, body in jira.asked] == [["labels"], ["labels"]], "no description is asked for"
+    assert 'project = "VL" AND statusCategory != Done' in jira.asked[0][2]["jql"]
+    # Another copy, for other repos of the same project, asks Jira nothing. Nor does changing what was given.
+    found[0][1].append("mine")
+    again = await adapter.bound(Source(repos=("o/r",), settings={"project": "VL"})).open_labels()
+    assert again[0] == ("jira:VL-1", ["mh", "bug"]) and len(jira.asked) == 2
+
+    # Once they are old they are answered at once, and read again in the background.
+    now = module.time.monotonic()
+    monkeypatch.setattr(module.time, "monotonic", lambda: now + module.LABELS_SECONDS + 1)
+    jira.answers[("POST", "/rest/api/2/search/jql")] = {"issues": [{"key": "VL-9", "fields": {"labels": ["new"]}}]}
+    stale = await asyncio.gather(adapter.open_labels(), adapter.open_labels())
+    assert stale[0] == stale[1] == again, "what is kept answers, with no wait"
+    while adapter.connections.refreshing[asyncio.get_running_loop()]:
+        await asyncio.sleep(0)
+    assert len(jira.asked) == 3, "one read in the background for both"
+    assert await adapter.open_labels() == [("jira:VL-9", ["new"])]
+
+
+async def test_label_reads_at_once_share_one_and_a_failed_one_is_not_kept():
+    jira = _labeled([("VL-1", ["mh"])])
+    adapter = tracker(jira)
+
+    both = await asyncio.gather(adapter.open_labels(), adapter.bound(GOAL).open_labels())
+    assert both[0] == both[1] and len(jira.asked) == 1
+
+    down = Jira({("POST", "/rest/api/2/search/jql"): httpx.Response(403, json={"errorMessages": ["no"]})})
+    refused = tracker(down)
+    for _ in range(2):
+        with pytest.raises(TrackerError):
+            await refused.open_labels()
+    assert len(down.asked) == 2, "each lookup asks again until one works"
+
+
+async def test_a_background_read_that_fails_keeps_what_was_kept_and_is_tried_again(monkeypatch):
+    from meta_harness.trackers import jira as module
+
+    jira = _labeled([("VL-1", ["mh"])])
+    adapter = tracker(jira)
+    kept = await adapter.open_labels()
+    now = module.time.monotonic()
+    monkeypatch.setattr(module.time, "monotonic", lambda: now + module.LABELS_SECONDS + 1)
+    jira.answers[("POST", "/rest/api/2/search/jql")] = httpx.Response(403, json={"errorMessages": ["no"]})
+
+    for asked in (2, 3):
+        assert await adapter.open_labels() == kept
+        [refresh] = adapter.connections.refreshing[asyncio.get_running_loop()].values()
+        await refresh
+        assert len(jira.asked) == asked
+
+
+async def test_two_jira_accounts_and_two_projects_do_not_share_labels():
+    jira = _labeled([("VL-1", ["mh"])])
+    adapter = tracker(jira)
+    await adapter.open_labels()
+
+    other = JiraTracker("ana@example.com", "t2", adapter.site, adapter.transport, GOAL, connections=adapter.connections)
+    await other.open_labels()
+    await adapter.bound(Source(repos=("o/r",), settings={"project": "OPS"})).open_labels()
+    assert len(jira.asked) == 3, "an account may see issues another does not"
+
+
+async def test_the_calls_for_each_repo_made_at_once_share_one_search_and_a_failed_one_is_made_again():
+    several = Source(repos=("o/api", "o/web", "o/docs"), settings={"project": "VL"})
+    jira = Jira({("POST", "/rest/api/2/search/jql"): {"issues": [issue("VL-2", labels=["mh", "repo:api"])]}})
+    adapter = tracker(jira, source=several)
+
+    found = await asyncio.gather(*(adapter.list_open(repo, None) for repo in several.repos))
+
+    assert len(jira.asked) == 1, "it was one search for each repo"
+    assert [len(issues) for issues in found] == [1, 0, 0]
+
+    down = Jira({("POST", "/rest/api/2/search/jql"): httpx.Response(403, json={"errorMessages": ["no"]})})
+    refused = tracker(down)
+    with pytest.raises(TrackerError):
+        await refused.list_open("o/r", None)
+    down.answers[("POST", "/rest/api/2/search/jql")] = {"issues": [issue("VL-1")]}
+    assert len(await refused.list_open("o/r", None)) == 1

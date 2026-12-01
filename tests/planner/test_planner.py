@@ -533,6 +533,29 @@ def test_labels_are_listed_with_their_open_issue_counts(api, parts):
     assert api.get("/v1/labels").status_code == 401
 
 
+def test_a_tracker_that_keeps_its_projects_labels_is_asked_for_them_and_for_no_issue(api, parts, monkeypatch):
+    """Jira: reading every issue in full to count labels took 22 seconds a lookup."""
+    _, tracker, _ = parts
+    label = _label()
+    epic, held = f"jira:P-{_number()}", f"jira:P-{_number()}"
+
+    async def open_labels():
+        return [(held, [label, "bug"]), (f"jira:P-{_number()}", [label]), (epic, [label])]
+
+    async def list_open(repo, wanted):
+        raise AssertionError("no issue is read for the labels")
+
+    monkeypatch.setattr(tracker, "open_labels", open_labels, raising=False)
+    monkeypatch.setattr(tracker, "list_open", list_open)
+    monkeypatch.setattr("meta_harness.planner.epics.among", lambda refs: {epic} & set(refs))
+    monkeypatch.setattr("meta_harness.planner.store.holders", lambda conn, refs: {held: "g-1"} if held in refs else {})
+
+    found = api.get("/v1/labels", headers=OPERATOR).json()
+
+    row = next(r for r in found["labels"] if r["label"] == label)
+    assert row == {"label": label, "total": 2, "repos": {}, "held": 1, "held_by": ["g-1"], "everywhere": True}
+
+
 async def test_a_labels_issues_show_which_open_goal_holds_each(api, parts):
     _, tracker, _ = parts
     label = _label()

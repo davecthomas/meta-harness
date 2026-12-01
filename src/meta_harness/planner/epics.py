@@ -27,7 +27,8 @@ def keep(goal_id: str, ref: str) -> None:
         conn.execute("UPDATE planner.goal SET epic_ref = %s WHERE id = %s", (ref, goal_id))
 
 
-def _among(refs: list[str]) -> set[str]:
+def among(refs: list[str]) -> set[str]:
+    """Which of these refs are epics Muxxy made for a goal."""
     with db.connect(autocommit=True) as conn:
         rows = conn.execute("SELECT epic_ref FROM planner.goal WHERE epic_ref = ANY(%s)", (refs,)).fetchall()
     return {row[0] for row in rows}
@@ -37,7 +38,7 @@ async def without(issues: list[Issue]) -> list[Issue]:
     """The issues, less each one that is an epic Muxxy made for a goal."""
     if not issues:
         return issues
-    epics = await asyncio.to_thread(_among, [issue.ref for issue in issues])
+    epics = await asyncio.to_thread(among, [issue.ref for issue in issues])
     return [issue for issue in issues if issue.ref not in epics]
 
 

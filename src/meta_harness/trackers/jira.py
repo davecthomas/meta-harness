@@ -77,6 +77,8 @@ FIELDS = ["summary", "description", "labels", "status", "updated", "reporter", "
 PAGE = 100
 # How long a project's people are kept before they are read again, and how many of their pages are read at once.
 PEOPLE_SECONDS = 600.0
+# How long a project's open issues' labels are kept before they are read again, in the background.
+LABELS_SECONDS = 600.0
 PAGES_AT_ONCE = 4
 # The goal setting that names the issue a plan's issues are created under: one of `choices("parent")`, by ref.
 PARENT = "parent"
@@ -146,9 +148,15 @@ class Connections:
         # Each project's people with when they were read, by site, account and project, and the lock its read
         # holds, so requests at the same time share one. A lock belongs to its event loop.
         self.people: dict[tuple[str, str, str], tuple[float, list[dict[str, str]]]] = {}
-        self.reading: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str, str], asyncio.Lock]] = (
+        self.reading: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, ...], asyncio.Lock]] = (
             weakref.WeakKeyDictionary()
         )
+        # Each project's open issues with their labels and when they were read, by site, account and project
+        # (open_labels), and the reads under way in the background, which belong to their event loop.
+        self.labels: dict[tuple[str, str, str], tuple[float, list[tuple[str, list[str]]]]] = {}
+        self.refreshing: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, dict[tuple[str, str, str], asyncio.Task]
+        ] = weakref.WeakKeyDictionary()
         self.clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
             weakref.WeakKeyDictionary()
         )
@@ -265,7 +273,7 @@ class JiraTracker:
         # issue by its ref can be answered.
         self.source = source
         # One search of the project for each label, shared by the calls that ask for each of the goal's repos.
-        self._open: dict[str | None, list[Issue]] = {}
+        self._open: dict[str | None, asyncio.Future[list[Issue]]] = {}
         self._assigned: list[Issue] | None = None
         self.label = label
         self.marked = marked or Marked()
@@ -416,9 +424,62 @@ class JiraTracker:
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
         """The open issues of the goal's project that are for the repo. One that names none of the goal's
         repos comes with the first repo's, its `repo` empty, so it is seen once and held."""
-        if label not in self._open:
-            self._open[label] = await self._search("" if label is None else f" AND labels = {_quoted(label)}")
-        return self._for_repo(self._open[label], repo)
+        # Kept as the search itself, so the calls for each of a goal's repos, made at once, share one.
+        search = self._open.get(label)
+        if search is None:
+            also = "" if label is None else f" AND labels = {_quoted(label)}"
+            search = self._open[label] = asyncio.ensure_future(self._search(also))
+        try:
+            return self._for_repo(await search, repo)
+        except BaseException:
+            # A search that failed is not kept: the next call makes another.
+            if self._open.get(label) is search:
+                del self._open[label]
+            raise
+
+    async def open_labels(self) -> list[tuple[str, list[str]]]:
+        """Each open issue of the goal's project, by ref, with its labels: what a list of the project's labels
+        is counted from. Reading every issue in full for it took 22 seconds for 1,500 issues, on every lookup.
+        So only the labels are asked for, and they are kept for LABELS_SECONDS, for every copy of this adapter
+        and by account, since two accounts may see different issues. Once they are older they are still
+        answered at once, and read again in the background. A failed read is not kept."""
+        shared, key = self.connections, (self._site().site, self.email, self._project())
+        at, kept = shared.labels.get(key, (0.0, None))
+        if kept is None:
+            locks = shared.reading.setdefault(asyncio.get_running_loop(), {})
+            async with locks.setdefault(("labels", *key), asyncio.Lock()):
+                # Another request may have read them while this one waited.
+                if key not in shared.labels:
+                    shared.labels[key] = (time.monotonic(), await self._read_labels(key[2]))
+            kept = shared.labels[key][1]
+        elif time.monotonic() - at >= LABELS_SECONDS:
+            under_way = shared.refreshing.setdefault(asyncio.get_running_loop(), {})
+            if key not in under_way:
+
+                async def refresh() -> None:
+                    try:
+                        shared.labels[key] = (time.monotonic(), await self._read_labels(key[2]))
+                    except TrackerError as err:
+                        # What is kept still answers, and the next lookup tries again.
+                        log.warning("Jira: the labels of %s could not be read again: %s", key[2], err)
+                    finally:
+                        under_way.pop(key, None)
+
+                under_way[key] = asyncio.ensure_future(refresh())
+        return [(ref, list(labels)) for ref, labels in kept]
+
+    async def _read_labels(self, project: str) -> list[tuple[str, list[str]]]:
+        jql = f'project = "{project}" AND statusCategory != Done ORDER BY created ASC'
+        found: list[tuple[str, list[str]]] = []
+        token: str | None = None
+        while True:
+            ask = {"jql": jql, "fields": ["labels"], "maxResults": PAGE, **({"nextPageToken": token} if token else {})}
+            page = await self._call("POST", "/search/jql", json=ask)
+            for item in page.get("issues") or []:
+                found.append((ref_for(item["key"]), list((item.get("fields") or {}).get("labels") or [])))
+            token = page.get("nextPageToken")
+            if not token or page.get("isLast"):
+                return found
 
     async def list_assigned(self, repo: str) -> list[Issue]:
         """The open issues of the goal's project assigned to the Jira account the meta-harness signs in as,
