@@ -1546,6 +1546,19 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 - **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the
   [grant counter](#spend), not the gateway's cost log.
 
+### Goal page tabs
+
+The goal page's tabs are a registry, `GOAL_TABS` in `console/src/features/goals/tabs/index.ts`. Each entry is
+`{ id, label, component }` (`types.ts`), and the page draws its tab list and panels from it. A feature adds a tab
+with one file, the tab's component, and one line in that list. `GoalPage.tsx` holds no logic of any tab. A tab
+component takes `GoalTabProps`: the goal and what the page has read about it.
+
+- **URL:** the selected tab is the address's `?tab=<id>`, so a link, a reload, Back and Forward open it. An unknown
+  or missing value falls back to `openingTab(status)`: Plan while the goal is planning, Work while it is active,
+  otherwise Overview. The fallback writes nothing to the address. A `?do=` link opens the tab that holds its action.
+- **Hidden tabs:** every panel stays mounted and a hidden one is only `display: none`. Its effects, live updates and
+  fetches keep running, so a tab shows current data when chosen. The page keeps each tab's scroll position.
+
 ### Console rules
 
 - **Needs:** use only `GET /v1/needs`, through `needsYou.ts` and `NeedButton`. Define needs in `planner/actions.py`.
