@@ -3169,7 +3169,7 @@ trackers with `writes_progress`, only when there is something new to say
 | Failed or canceled | Unchanged | Why |
 
 The status goes first, then any pull request link, and the comment last, so a
-retry never repeats a comment. A Jira issue must be Done before its goal is met.
+retry after a failed status or link repeats no comment. A Jira issue must be Done before its goal is met.
 
 #### Sweeps and follow-ups
 
@@ -3547,9 +3547,9 @@ weighing are needs, never in an update's body.
 
 **Next steps** (`planner/next_steps.py`) are up to three new goals drawn from
 the goal's records and specification. None repeats a started goal or depends on
-looking at the product. Once a goal is met or canceled, they are written by
-themselves. On a running goal they are written only when asked, since each
-writing is a model call.
+looking at the product. Once a goal is met or canceled, its page asks for
+them when it opens. On a running goal they are written only when the operator
+asks, since each writing is a model call.
 
 - They get the writing pass and stay in `planner.goal_next_steps` until their
   facts change. The cost of each `next_steps_written` event counts against
