@@ -51,7 +51,7 @@ COLUMNS = (
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
     "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
-    "stopped_by_switch"
+    "stopped_by_switch, restart_retries"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
@@ -61,6 +61,9 @@ NAMED_DAYS = 30
 # The most times the supervisor sends one parked task back by itself, for its merge or through its review
 # loop, between an operator's retries. Past it the task waits for an operator.
 MAX_DRIVES = 3
+# How often the supervisor retries a task that failed because the worker restarted. Such a retry is not one of
+# its drives, so it has a count and a cap of its own.
+MAX_RESTART_RETRIES = 5
 # The most times the supervisor sends one task back to the queue after finding no workflow behind it. Past
 # it the task fails, for an operator: something ends its workflows, and another try would end the same way.
 MAX_RECOVERIES = 3
@@ -247,7 +250,7 @@ def renew(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> 
             "UPDATE tasks.task SET status = %s, status_reason = %s, resume = %s, resume_by = NULL, "
             "retries = retries + 1, "
             "cancel_requested = false, stopped_by_switch = false, waiting_on = NULL, updated_at = now(), "
-            "status_changed_at = now(), spent_carried_usd = 0, drives = 0, title = %s, description = %s, acceptance_checks = %s, paths = %s, "
+            "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, title = %s, description = %s, acceptance_checks = %s, paths = %s, "
             "goal_id = %s, repo = %s, task_type = %s, priority = %s, complexity = coalesce(%s, complexity), "
             "max_usd = coalesce(%s, max_usd), depends_on = %s "
             f"WHERE id = %s RETURNING {COLUMNS}",
@@ -550,7 +553,7 @@ def requeue(
             "UPDATE tasks.task SET status = 'queued', status_reason = %s, resume = %s, resume_by = 'operator', "
             "retries = retries + 1, stopped_by_switch = false, "
             "cancel_requested = false, waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
-            "status_changed_at = now(), spent_carried_usd = 0, drives = 0, complexity = coalesce(%s, complexity) "
+            "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, complexity = coalesce(%s, complexity) "
             f"WHERE id = %s RETURNING {COLUMNS}",
             (f"{actor} {what}", resume, max_usd, complexity, task_id),
         )
@@ -576,7 +579,8 @@ def drive(
     counts spent_usd, what the task's runs spent so far, against its spend limit: unlike an operator's retry,
     a drive never gives a task its limit again. Refused once the task has been driven MAX_DRIVES times.
     counted False: the drive is not one of those tries, for a retry after the worker's own restart, which a
-    deploy causes; the spend it carries still bounds it. complexity: set on the task, so its next runs route
+    deploy causes. A retry so sent adds to restart_retries, which the supervisor caps at MAX_RESTART_RETRIES;
+    the spend it carries also bounds it. complexity: set on the task, so its next runs route
     to a stronger tier (high: complex). Returns (task, previous status).
     """
     if action not in ("merge", "review", "retry", "restart"):
@@ -608,7 +612,8 @@ def drive(
         cur.execute(
             "UPDATE tasks.task SET status = 'queued', status_reason = %s, resume = %s, resume_by = 'supervisor', "
             "retries = retries + 1, "
-            "drives = CASE WHEN %s THEN 0 ELSE drives + %s END, cancel_requested = false, waiting_on = NULL, "
+            "drives = CASE WHEN %s THEN 0 ELSE drives + %s END, "
+            "restart_retries = CASE WHEN %s THEN 0 ELSE restart_retries + %s END, cancel_requested = false, waiting_on = NULL, "
             "spent_carried_usd = %s, "
             "complexity = coalesce(%s, complexity), "
             f"updated_at = now(), status_changed_at = now() WHERE id = %s RETURNING {COLUMNS}",
@@ -624,6 +629,8 @@ def drive(
                 resume,
                 restart,
                 1 if counted else 0,
+                restart,
+                1 if not counted and action == "retry" else 0,
                 spent_usd,
                 complexity,
                 task_id,
