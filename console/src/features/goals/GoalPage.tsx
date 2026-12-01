@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { Button, Center, Group, Loader, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
@@ -8,6 +8,7 @@ import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
 import { STEP_EVENTS } from "../tasks/path";
 import { api, trackerTitle, goalStatus, goalTitle, type Goal, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
+import { RunningTimer } from "./RunningTimer";
 import { CancelGoal } from "./CancelGoal";
 import { ImproveGoal } from "./ImproveGoal";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
@@ -58,11 +59,19 @@ export function GoalPage() {
   const picked = askedTab ?? needAsked ?? (GOAL_TABS.some((t) => t.id === tabParam) ? tabParam : null);
   // The tab shown now, kept for the handlers below, which do nothing when their tab is already shown.
   const shown = useRef<string | null>(null);
+  // Where the page was scrolled in each tab, put back when the tab is shown again.
+  const scrolls = useRef<Record<string, number>>({});
   const goTab = useCallback((id: string, replace = false) => {
     if (shown.current === id) return;
+    if (shown.current) scrolls.current[shown.current] = window.scrollY;
     shown.current = id;
     setSearchRef.current((now) => { const next = new URLSearchParams(now); next.set("tab", id); return next; }, { replace });
   }, []);
+  useLayoutEffect(() => {
+    if (picked === null) return;
+    const want = scrolls.current[picked] ?? 0;
+    if (window.scrollY !== want) window.scrollTo(0, want);
+  }, [picked]);
   // The planner's panel resolves a need here: ?do=budget shows the settings, and "Show the goal's issues"
   // shows the work. "Raise the budget" opens the need's own tab (tabs/needMarks.tsx).
   useEffect(() => {
@@ -320,6 +329,7 @@ export function GoalPage() {
         }
         actions={
           <>
+            <RunningTimer goal={goal} />
             {goal.status === "active" && (
               <>
                 <Button leftSection={<IconDownload size={16} />} onClick={() => act(() => api.goalAction(goal.id, "sweep"))}>Check for new issues now</Button>
@@ -379,8 +389,16 @@ export function GoalPage() {
           await loadProgress();
         }}
       />
-      <Tabs value={active} onChange={(v) => v && goTab(v)} keepMounted={false} mt="md">
-        <Tabs.List mb="md">
+      <Tabs
+        value={active}
+        onChange={(v) => v && goTab(v)}
+        keepMounted
+        // Not React's Activity: it stops a hidden panel's effects, so its live updates and fetches would stop and start again.
+        keepMountedMode="display-none"
+        activateTabWithKeyboard={false}
+        mt="md"
+      >
+        <Tabs.List mb="md" aria-label="Goal sections" className="mh-tab-scroll" style={{ flexWrap: "nowrap", overflowX: "auto", overflowY: "hidden" }}>
           {GOAL_TABS.map((t) => <Tabs.Tab key={t.id} value={t.id} rightSection={marks[t.id] ? <NeedMark count={marks[t.id]} /> : undefined}>{t.label}</Tabs.Tab>)}
         </Tabs.List>
         {GOAL_TABS.map((t) => (

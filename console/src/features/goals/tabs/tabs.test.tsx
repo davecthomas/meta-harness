@@ -3,6 +3,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
+import { useEffect } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalPage } from "../GoalPage";
 import { GOAL_TABS, openingTab } from ".";
@@ -11,8 +12,20 @@ import { theme } from "../../../theme";
 // Each part of the page is stood in for by an element that names it, so a test counts where it is shown.
 vi.mock("../AlreadyDone", () => ({ AlreadyDone: () => <div data-testid="part-AlreadyDone" /> }));
 vi.mock("../SpecView", () => ({ SpecView: () => <div data-testid="part-SpecView" /> }));
-vi.mock("../../narratives/Narrative", () => ({ Narrative: () => <div data-testid="part-Narrative" /> }));
-vi.mock("../NextSteps", () => ({ NextSteps: () => <div data-testid="part-NextSteps" /> }));
+// Narrative and NextSteps fetch when they mount, so the times each mounts stand for their fetches.
+const mounts = vi.hoisted(() => ({ Narrative: 0, NextSteps: 0 }));
+vi.mock("../../narratives/Narrative", () => ({
+  Narrative: () => {
+    useEffect(() => { mounts.Narrative += 1; }, []);
+    return <div data-testid="part-Narrative" />;
+  },
+}));
+vi.mock("../NextSteps", () => ({
+  NextSteps: () => {
+    useEffect(() => { mounts.NextSteps += 1; }, []);
+    return <div data-testid="part-NextSteps" />;
+  },
+}));
 vi.mock("../LeftOpenIssues", () => ({ LeftOpenIssues: () => <div data-testid="part-LeftOpenIssues" /> }));
 vi.mock("../Unstick", () => ({ UnstickGoal: () => <div data-testid="part-UnstickGoal" /> }));
 vi.mock("../NotReady", () => ({ NotReadyIssues: () => <div data-testid="part-NotReadyIssues" /> }));
@@ -37,7 +50,15 @@ vi.mock("../budget", async (original) => ({
   BudgetAlert: () => <div data-testid="part-BudgetAlert" />,
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+// The tasks the service answers with; a test changes it to stand for a live update.
+let tasksNow: Record<string, unknown>[] = [];
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  mounts.Narrative = 0;
+  mounts.NextSteps = 0;
+  tasksNow = [];
+});
 
 function respond(body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
@@ -70,7 +91,7 @@ function goal(status: string, more: Record<string, unknown> = {}) {
 function renderPage(body: Record<string, unknown>) {
   vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
   vi.stubGlobal("fetch", (url: string) => {
-    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: tasksNow, total: tasksNow.length });
     if (url === "/v1/goals/g-1/issues") return respond({ issues: [progress] });
     if (url.startsWith("/v1/repos/")) return respond({ issues: [{ ref: "github:o/r#9", number: 9, title: "Waiting issue", labels: [], updated_at: "2026-11-08T20:00:00Z", held_by: null }] });
     if (url === "/v1/limits") return respond({ max_parallel: 4, max_sandboxes: 8 });
@@ -138,7 +159,7 @@ test.each(CASES)("a %s goal shows each part of the page once, in one tab", async
 test("a goal not started lists its label's waiting issues once, in the Work tab", async () => {
   renderPage(goal("paused", { started_at: null }));
   await screen.findByRole("tab", { name: "Overview" });
-  expect(screen.queryByText("Waiting issue")).toBeNull();
+  expect(within(screen.getByRole("tabpanel")).queryByText("Waiting issue")).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "Work" }));
   expect(await screen.findAllByText("Waiting issue")).toHaveLength(1);
 });
@@ -164,4 +185,62 @@ test("a tab added to the registry renders", async () => {
   } finally {
     GOAL_TABS.splice(GOAL_TABS.indexOf(added), 1);
   }
+});
+
+const task = (status: string) => ({ id: "t-1", title: "Task one", status, goal_id: "g-1", repo: "o/r", external_ref: "github:o/r#1", task_type: "fix", status_reason: null, cancel_requested: false, pr_url: null });
+
+test("a live update for a task changes the Work tab while Overview is selected", async () => {
+  tasksNow = [task("running")];
+  renderPage(goal("paused", { issues: [{ ...link, task_id: "t-1" }] }));
+  await screen.findByRole("tab", { name: "Overview" });
+  await waitFor(() => expect(document.querySelector("[data-status=running]")).toBeTruthy());
+  tasksNow = [task("merged")];
+  window.dispatchEvent(new CustomEvent("mh:goal-changed", { detail: "g-1" }));
+  await waitFor(() => expect(document.querySelector("[data-status=merged]")).toBeTruthy());
+  expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("text typed in a field, and the chosen view, survive a switch away and back", async () => {
+  renderPage(goal("paused"));
+  await screen.findByRole("tab", { name: "Overview" });
+  fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+  fireEvent.click(await screen.findByText("Graph"));
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  fireEvent.click(within(screen.getByRole("tabpanel")).getByRole("button", { name: /edit priority/i }));
+  fireEvent.change(within(screen.getByRole("tabpanel")).getByLabelText("Priority"), { target: { value: "7" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  expect((within(screen.getByRole("tabpanel")).getByLabelText("Priority") as HTMLInputElement).value).toBe("7");
+  fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+  expect((within(screen.getByRole("tabpanel")).getByRole("radio", { name: "Graph" }) as HTMLInputElement).checked).toBe(true);
+});
+
+test("Narrative and NextSteps mount, and so fetch, once across several tab changes", async () => {
+  renderPage(goal("paused"));
+  await screen.findByRole("tab", { name: "Overview" });
+  for (const name of ["Work", "Overview", "Spend", "Overview", "Plan", "Overview"]) fireEvent.click(screen.getByRole("tab", { name }));
+  expect(mounts).toEqual({ Narrative: 1, NextSteps: 1 });
+});
+
+test("arrow keys move focus between tabs, and the roles and labels are present", async () => {
+  renderPage(goal("paused"));
+  const first = await screen.findByRole("tab", { name: "Overview" });
+  expect(screen.getByRole("tablist", { name: "Goal sections" })).toBeTruthy();
+  expect(screen.getAllByRole("tab")).toHaveLength(GOAL_TABS.length);
+  expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(first.id);
+  first.focus();
+  fireEvent.keyDown(first, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Plan" }));
+  // Moving focus does not select; Enter or Space presses the button, which does.
+  expect(first.getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(first);
+});
+
+test("the tab bar scrolls sideways at phone width and the page does not", async () => {
+  renderPage(goal("paused"));
+  const list = await screen.findByRole("tablist");
+  expect(list.classList.contains("mh-tab-scroll")).toBe(true);
+  expect(list.style.overflowX).toBe("auto");
+  expect(list.style.flexWrap).toBe("nowrap");
 });
