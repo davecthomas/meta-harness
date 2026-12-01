@@ -4071,6 +4071,11 @@ must contain the merge (`planner/merge_checks.py`). A newer merge cancels
 the older one's checks and can fail its deploy, and neither is the older
 merge's failure. With no newer run yet, a canceled check shows as queued.
 
+Each box of the path has an icon and a color for its kind (`tasks/kinds.ts`):
+no two kinds share either, a planner task's run differs from a task run, and
+Canceled differs from Closed. No kind uses teal, red, yellow or gray, which
+show how the step went on the box's left edge, or blue, which marks Now.
+
 **Budget answers.** A budget answer takes effect when the scheduler gives it
 to the task's workflow. The page shows what was sent until the workflow
 records that it took it (`tasks/budgetAnswer.ts`).
