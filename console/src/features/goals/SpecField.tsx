@@ -114,7 +114,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
           onChange={(path) => path && void read(path)}
           data={files ?? []}
           maxDropdownHeight={280}
-          comboboxProps={{ position: "bottom", flip: false }}
+          comboboxProps={{ position: "bottom", middlewares: { flip: false } }}
         />
       )}
       {!listError && files !== null && !complete && typedPath}
