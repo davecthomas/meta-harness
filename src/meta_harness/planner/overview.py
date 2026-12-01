@@ -313,7 +313,11 @@ def needs(goal: dict, links: list[dict], tasks: list[dict]) -> list[dict[str, st
 
 
 def goal_facts(
-    goal: dict, links: list[dict], tasks: list[dict], update: dict | None, changes: list[dict],
+    goal: dict,
+    links: list[dict],
+    tasks: list[dict],
+    update: dict | None,
+    changes: list[dict],
     remedies: list[dict],
     latest_remedy: dict | None = None,
 ) -> dict[str, Any]:
@@ -345,9 +349,7 @@ def goal_facts(
     }
 
 
-def facts(
-    goals: list[dict[str, Any]], finished: list[dict], since: datetime | None, newest: int = 0
-) -> dict[str, Any]:
+def facts(goals: list[dict[str, Any]], finished: list[dict], since: datetime | None, newest: int = 0) -> dict[str, Any]:
     """The facts a report is written from: each running goal's, the spend across them, and what finished."""
     spent = sum((Decimal(str(g["spend"]["spent_usd"] or 0)) for g in goals), Decimal(0))
     budgets = [Decimal(str(g["spend"]["budget_usd"])) for g in goals if g["spend"]["budget_usd"] is not None]

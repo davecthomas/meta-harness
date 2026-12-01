@@ -231,7 +231,9 @@ def test_a_goal_change_makes_the_sweep_write_a_new_report(world, monkeypatch):
     assert refreshed["report"]["since"] == looked.isoformat(), "what finished counts from the operator's last look"
     assert asyncio.run(kept.refresh()) is None, "the next is at least min_seconds later"
     kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
-    assert asyncio.run(kept.refresh())["written"] is False and writer.calls == 2, "a seen change writes no second report"
+    assert asyncio.run(kept.refresh())["written"] is False and writer.calls == 2, (
+        "a seen change writes no second report"
+    )
     assert [e[1]["headline"] for e in events.events if e[0] == overview.EVENT] == ["Report 1", "Report 2"]
 
 
