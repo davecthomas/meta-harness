@@ -133,7 +133,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A read that fails leaves its answer empty, which deploys.
+          # A read that fails leaves its answer empty, which deploys. So does a step that fails, which the answer
+          # going through tee would hide.
+          set -o pipefail
           BOOT=$(gcloud compute instances get-guest-attributes mh-vm --zone "$ZONE" --project "$PROJECT" \
             --query-path mh/boot --format='value(value)' 2>/dev/null || true)
           IMAGE=$(gcloud run services describe mh-edge --region "$REGION" --project "$PROJECT" \

@@ -217,7 +217,7 @@ async def test_a_check_that_already_failed_before_the_merge_is_not_the_tasks_to_
 
     monkeypatch.setattr(code_host, "parent_of", parent_of)
     monkeypatch.setattr(code_host, "newest_containing", newest)
-    monkeypatch.setattr(activities, "_live", lambda name, result: {"deploy_check": "check-0", "live": True})
+    monkeypatch.setattr(activities, "_live", lambda name, result, skipped=(): {"deploy_check": "check-0", "live": True})
     host.checks("failure", "success", sha="c0")
     host.checks("failure", "failure")
     request = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-9")
@@ -305,7 +305,7 @@ async def test_a_tasks_own_merge_reruns_a_failed_job_before_any_fix_run(host, re
     monkeypatch.setattr(activities, "_record_rerun", record)
     monkeypatch.setattr(activities, "_who_pays", nobody)
     monkeypatch.setattr(activities, "merge_wait_minutes", lambda: 60)
-    monkeypatch.setattr(activities, "_live", lambda repo, result: {})
+    monkeypatch.setattr(activities, "_live", lambda repo, result, skipped=(): {})
     monkeypatch.setattr(activities.events, "emit", lambda *args, **kwargs: None)
     monkeypatch.setattr(code_host, "newest_containing", newest)
     monkeypatch.setattr(activities.asyncio, "sleep", slept)
