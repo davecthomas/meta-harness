@@ -114,7 +114,7 @@ export function SettingsPage() {
         <Title order={4} mb="sm">New goal defaults</Title>
         <Facts
           items={[
-            ...trackerDefaults.map((t): [string, ReactNode] => [
+            ...trackerDefaults.map((t): [string, ReactNode, string] => [
               `${t.title} project`,
               <TrackerChoice
                 scheme={t.scheme}
@@ -127,8 +127,9 @@ export function SettingsPage() {
                   return savePlanner({ tracker_settings: { ...(planner.tracker_settings ?? {}), [t.scheme]: v ? { ...rest, [t.setting]: v } : rest } });
                 }}
               />,
+              `The ${t.title} project your new goals use.`,
             ]),
-            ...trackerDefaults.map((t): [string, ReactNode] => [
+            ...trackerDefaults.map((t): [string, ReactNode, string] => [
               `${t.title} account`,
               <AccountChoice
                 scheme={t.scheme}
@@ -142,11 +143,13 @@ export function SettingsPage() {
                   })
                 }
               />,
+              `The ${t.title} account that owns your goals' issues.`,
             ]),
-            ["Repositories", <InlineField kind="checkboxes" label="Repositories" value={planner.repos} data={repos} empty="No repositories yet. An admin adds one on the Repos page." showSaved onCommit={(v) => savePlanner({ repos: v })} />],
+            ["Repositories", <InlineField kind="checkboxes" label="Repositories" value={planner.repos} data={repos} empty="No repositories yet. An admin adds one on the Repos page." showSaved onCommit={(v) => savePlanner({ repos: v })} />, "The repositories a new goal works in."],
             [
               "Budget for a goal",
               <InlineField kind="number" label="Budget" value={planner.max_usd === null ? null : Number(planner.max_usd)} min={0} decimalScale={2} prefix="$" allowEmpty empty="Not set" showSaved onCommit={(v) => savePlanner({ max_usd: v === null ? null : String(v) })} />,
+              "The most a new goal may spend in total.",
             ],
             [
               "Without asking",
@@ -156,6 +159,7 @@ export function SettingsPage() {
                 value={autonomyOf(planner)}
                 onChange={(v) => void savePlanner({ autonomy: v, auto_merge: mergesItself(v) })}
               />,
+              "How far a new goal goes before it stops to ask you.",
             ],
           ]}
         />
@@ -165,12 +169,12 @@ export function SettingsPage() {
         <Text size="sm" c="dimmed" mb="sm">{SAYS.overrides}</Text>
         <Facts
           items={[
-            ["Planner's tone", <InlineField kind="select" label="Planner's tone" value={mine.voice.tone ?? ""} data={choice(["casual", "balanced", "formal"], defaults?.voice?.tone)} showSaved onCommit={(v) => saveOverride("voice", { tone: (v || null) as UserSettings["overrides"]["voice"]["tone"] })} />],
-            ["Planner's level of detail", <InlineField kind="select" label="Planner's detail" value={mine.voice.detail ?? ""} data={choice(["low", "medium", "high"], defaults?.voice?.detail)} showSaved onCommit={(v) => saveOverride("voice", { detail: (v || null) as UserSettings["overrides"]["voice"]["detail"] })} />],
-            ["Spend limit, small task", limit("Spend limit of a small task", mine.budgets.small, defaults?.budgets?.small, (v) => saveOverride("budgets", { small: v }))],
-            ["Spend limit, medium task", limit("Spend limit of a medium task", mine.budgets.medium, defaults?.budgets?.medium, (v) => saveOverride("budgets", { medium: v }))],
-            ["Spend limit, large task", limit("Spend limit of a large task", mine.budgets.large, defaults?.budgets?.large, (v) => saveOverride("budgets", { large: v }))],
-            ...(defaults?.tiers ?? []).map((tier): [string, ReactNode] => [
+            ["Planner's tone", <InlineField kind="select" label="Planner's tone" value={mine.voice.tone ?? ""} data={choice(["casual", "balanced", "formal"], defaults?.voice?.tone)} showSaved onCommit={(v) => saveOverride("voice", { tone: (v || null) as UserSettings["overrides"]["voice"]["tone"] })} />, "How casual or formal the planner sounds when it writes to you."],
+            ["Planner's level of detail", <InlineField kind="select" label="Planner's detail" value={mine.voice.detail ?? ""} data={choice(["low", "medium", "high"], defaults?.voice?.detail)} showSaved onCommit={(v) => saveOverride("voice", { detail: (v || null) as UserSettings["overrides"]["voice"]["detail"] })} />, "How much the planner says in each plan."],
+            ["Spend limit, small task", limit("Spend limit of a small task", mine.budgets.small, defaults?.budgets?.small, (v) => saveOverride("budgets", { small: v })), "The most a small task may spend."],
+            ["Spend limit, medium task", limit("Spend limit of a medium task", mine.budgets.medium, defaults?.budgets?.medium, (v) => saveOverride("budgets", { medium: v })), "The most a medium task may spend."],
+            ["Spend limit, large task", limit("Spend limit of a large task", mine.budgets.large, defaults?.budgets?.large, (v) => saveOverride("budgets", { large: v })), "The most a large task may spend."],
+            ...(defaults?.tiers ?? []).map((tier): [string, ReactNode, string] => [
               `Coding models for a ${tier.name} task`,
               <InlineField
                 kind="checkboxes"
@@ -185,9 +189,10 @@ export function SettingsPage() {
                   return save((s) => ({ ...s, overrides: { ...(s.overrides ?? NO_OVERRIDES), models: { ...(s.overrides?.models ?? {}), [tier.name]: same ? [] : v } } }));
                 }}
               />,
+              `The models that may code a ${tier.name} task.`,
             ]),
-            ["Spend limit, one planning run", limit("Spend limit of one planning run", mine.planning.max_usd, defaults?.planning?.max_usd, (v) => saveOverride("planning", { max_usd: v }))],
-            ["Planner spending without asking", limit("Spend limit of planning the planner starts by itself", mine.planning.max_unasked_usd, defaults?.planning?.max_unasked_usd, (v) => saveOverride("planning", { max_unasked_usd: v }))],
+            ["Spend limit, one planning run", limit("Spend limit of one planning run", mine.planning.max_usd, defaults?.planning?.max_usd, (v) => saveOverride("planning", { max_usd: v })), "The most one planning run may spend."],
+            ["Planner spending without asking", limit("Spend limit of planning the planner starts by itself", mine.planning.max_unasked_usd, defaults?.planning?.max_unasked_usd, (v) => saveOverride("planning", { max_unasked_usd: v })), "The most the planner may spend on planning it starts by itself."],
           ]}
         />
       </Paper>
@@ -211,6 +216,7 @@ export function SettingsPage() {
                   return refused;
                 }}
               />,
+              "Whether the console looks light, dark or follows your system.",
             ],
             [
               "Notifications",
@@ -225,6 +231,7 @@ export function SettingsPage() {
                   return save((s) => ({ ...s, notifications: on }));
                 }}
               />,
+              "Whether your browser alerts you when a goal needs you.",
             ],
           ]}
         />

@@ -146,6 +146,21 @@ export function DataTable(props: { head: string[]; children: ReactNode; minWidth
   );
 }
 
+// A setting's name with an "i" beside it that shows what the setting decides on hover or focus.
+export function LabelTip({ label, info }: { label: ReactNode; info: string }) {
+  const name = typeof label === "string" ? label : "this setting";
+  return (
+    <Group gap={6} wrap="nowrap" component="span">
+      <span>{label}</span>
+      <Tooltip label={info} multiline maw={340} withArrow>
+        <ActionIcon variant="transparent" color="gray" size="xs" aria-label={`What ${name} is`}>
+          <IconInfoCircle size={15} />
+        </ActionIcon>
+      </Tooltip>
+    </Group>
+  );
+}
+
 // Label and value pairs, two columns wide on a large screen.
 // A row's label, its value, and an optional note on what the setting is for: an "i" beside the label shows it on
 // hover or focus.
@@ -156,18 +171,7 @@ export function Facts({ items }: { items: ([string, ReactNode] | [string, ReactN
         {items.map(([label, value, info]) => (
           <Table.Tr key={label}>
             <Table.Th w={180}>
-              {info ? (
-                <Group gap={6} wrap="nowrap" component="span">
-                  <span>{label}</span>
-                  <Tooltip label={info} multiline maw={340} withArrow>
-                    <ActionIcon variant="transparent" color="gray" size="xs" aria-label={`What ${label} is`}>
-                      <IconInfoCircle size={15} />
-                    </ActionIcon>
-                  </Tooltip>
-                </Group>
-              ) : (
-                label
-              )}
+              {info ? <LabelTip label={label} info={info} /> : label}
             </Table.Th>
             <Table.Td style={{ overflowWrap: "anywhere" }}>{value}</Table.Td>
           </Table.Tr>
