@@ -1184,6 +1184,9 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
 - **Code-host checks:** when repair is on, failed GitHub Actions jobs rerun up to `remedies.rerun_checks`. They rerun
   only on the base's newest commit, because an older deploy could replace newer code. One row per commit prevents
   duplicate reruns (`run_service/base_repair.py`).
+- **Dependabot:** its update jobs never count as checks, on any commit. Muxxy knows them by the event and workflow
+  path in GitHub's record of the run. If it can't read that record, the check counts (`code_host._dependabots`). A
+  fix must quote the output that shows the cause. A guess blocks its merge (`base_fix.body`).
 - **Fixes:** Chill asks before starting one. Other levels start it at the next sweep. Each repo has at most one open
   fix, apart from set-aside ones. Each commit gets one, unless different code-host checks fail or the second try below
   applies (`planner/base_fix.py`).

@@ -241,6 +241,10 @@ def body(row: dict) -> str:
         "task's change. Every task that runs meets them. Find why each fails and make it pass, changing the "
         "check itself only when the check is what is wrong.",
         "",
+        "The pull request names the cause of each failure and quotes the line of output that shows it. A guess at "
+        "the cause does not meet this issue, however harmless the change: it blocks the merge. When the output "
+        "does not show the cause and you cannot find it, change nothing and say what you looked at.",
+        "",
     ]
     for check in row["checks"]:
         if check.get("host"):
