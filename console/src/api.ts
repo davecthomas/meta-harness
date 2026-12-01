@@ -86,6 +86,11 @@ export interface Goal {
   started_at: string | null;
   // When the goal was met or canceled; null while it is open.
   closed_at: string | null;
+  // How long the goal has run: the total as of running_as_of (null when the records cannot say), and when the
+  // stretch now counting began (null when nothing counts, as while paused or closed).
+  running_seconds?: number | null;
+  running_since?: string | null;
+  running_as_of?: string | null;
 }
 
 // The name a goal shows in lists and headers: its title, or until it has one, the start of its description.
