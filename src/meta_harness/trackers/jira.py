@@ -181,6 +181,17 @@ def parse_ref(ref: str) -> str:
     return match["key"]
 
 
+def site_allowed(site: str) -> bool:
+    """Whether the Jira token may be sent to the site: an https *.atlassian.net host, or a host in the
+    comma-separated MH_JIRA_ALLOWED_HOSTS, read from the environment at each check."""
+    match = re.fullmatch(r"https://([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::443)?/?", site or "")
+    if not match:
+        return False
+    host = match[1]
+    extra = {h.strip().lower() for h in os.environ.get("MH_JIRA_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    return (host.endswith(".atlassian.net") and len(host) > len(".atlassian.net")) or host in extra
+
+
 def configured_site() -> Site:
     """The site from the trackers configuration; an empty address when Jira is not set up."""
     from meta_harness.trackers import registry
@@ -285,6 +296,12 @@ class JiraTracker:
             raise TrackerError(
                 "Jira's site is not set: set it under Configuration, Issue trackers, Jira, as "
                 "https://<name>.atlassian.net",
+                retryable=False,
+            )
+        if not site_allowed(site.site):
+            raise TrackerError(
+                "Jira's site is not allowed: the sign-in is sent only to https://<name>.atlassian.net or a host "
+                "listed in MH_JIRA_ALLOWED_HOSTS",
                 retryable=False,
             )
         return site
@@ -884,8 +901,11 @@ def check_settings(jira: dict[str, Any], repos: set[str] | None) -> list[str]:
     """Why the site's settings cannot be used; empty when they can."""
     reasons = []
     site = jira.get("site")
-    if not isinstance(site, str) or not re.fullmatch(r"https://[a-z0-9.-]+\.[a-z]{2,}/?", site):
-        reasons.append("site is the Jira site's address, such as https://example.atlassian.net")
+    if not isinstance(site, str) or not site_allowed(site):
+        reasons.append(
+            "site is the Jira site's address, such as https://example.atlassian.net; "
+            "another host must be in MH_JIRA_ALLOWED_HOSTS"
+        )
     # For the whole site, from before projects were listed; still read, so an earlier version can be rolled back to.
     reasons += _check_names("", jira)
     projects = jira.get("projects", {})
