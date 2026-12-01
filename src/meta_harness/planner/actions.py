@@ -136,6 +136,7 @@ def plan_decision(
     review: dict | None = None,
     review_usd: object = None,
     choosing: bool = False,
+    yolo_stop: str | None = None,
 ) -> dict:
     """The plan's state and the one thing it asks of the operator now, from the goal's records: what the Plan
     page's decision bar says, in two sentences at most, and its buttons, the recommended one first.
@@ -212,6 +213,13 @@ def plan_decision(
                 {"action": "dismiss_fix", "label": "Keep the plan as it is"},
             ],
         }
+    if yolo_stop and goal.get("autonomy") == "yolo" and (plan.get("invalid") or plan.get("stopped_at")):
+        return {
+            "state": "waiting",
+            "says": yolo_stop,
+            "buttons": [replan],
+            "yolo_stop": yolo_stop,
+        }
     if plan.get("stopped_at"):
         return {
             "state": "incomplete",
@@ -238,6 +246,13 @@ def plan_decision(
         f for f in (review or {}).get("findings") or [] if f.get("status") == "open" and f.get("severity") == "blocking"
     ]
     if still:
+        if yolo_stop and goal.get("autonomy") == "yolo":
+            return {
+                "state": "waiting",
+                "says": yolo_stop,
+                "buttons": [replan],
+                "yolo_stop": yolo_stop,
+            }
         # The review left problems the planner did not settle: the decision is about those, said in full only
         # when there is one. Having the planner fix them is the recommended step, and approving stays open.
         found = (review.get("counts") or {}).get("found") or len(still)
