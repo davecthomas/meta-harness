@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { Button, Center, Group, Loader, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { IssuesPicker } from "./IssuesPicker";
@@ -27,9 +27,11 @@ const REFRESH_MS = 5000;
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
 
+// The tab each ?do= link opens: the one that holds what it asks for.
+const TAB_BY_DO: Record<string, string> = { approve: "plan", replan: "plan", budget: "settings", issues: "work" };
+
 export function GoalPage() {
   const { goalId = "" } = useParams();
-  const navigate = useNavigate();
   const [goal, setGoal] = useState<(Goal & { issues: Issue[] }) | null>(null);
   const [tasks, setTasks] = useState<Record<string, Task>>({});
   // For a goal not started yet: its label's open issues, read but not taken in, so the operator sees what Start runs.
@@ -42,15 +44,30 @@ export function GoalPage() {
   // Each running task's recorded steps, for the board's line that says what it is doing now.
   const [taskSteps, setTaskSteps] = useState<Record<string, MhEvent[]>>({});
   const [spentNow, setSpentNow] = useState<number | undefined>(undefined);
-  // The tab the operator picked: null until they pick one, and the goal's status says which opens until then.
-  const [tab, setTab] = useState<string | null>(null);
+  // The selected tab is the address's ?tab=<id>, so a link, a reload, Back and Forward open it. Without a known
+  // one the goal's status says which tab opens, and nothing is written to the address for that.
+  const [search, setSearch] = useSearchParams();
+  const setSearchRef = useRef(setSearch);
+  setSearchRef.current = setSearch;
+  const asked = search.get("do");
+  const askedTab = asked ? TAB_BY_DO[asked] : undefined;
+  const tabParam = search.get("tab");
+  const picked = askedTab ?? (GOAL_TABS.some((t) => t.id === tabParam) ? tabParam : null);
+  // The tab shown now, kept for the handlers below, which do nothing when their tab is already shown.
+  const shown = useRef<string | null>(null);
   // Where the page was scrolled in each tab, put back when the tab is shown again.
   const scrolls = useRef<Record<string, number>>({});
+  const goTab = useCallback((id: string, replace = false) => {
+    if (shown.current === id) return;
+    if (shown.current) scrolls.current[shown.current] = window.scrollY;
+    shown.current = id;
+    setSearchRef.current((now) => { const next = new URLSearchParams(now); next.set("tab", id); return next; }, { replace });
+  }, []);
   useLayoutEffect(() => {
-    if (tab === null) return;
-    const want = scrolls.current[tab] ?? 0;
+    if (picked === null) return;
+    const want = scrolls.current[picked] ?? 0;
     if (window.scrollY !== want) window.scrollTo(0, want);
-  }, [tab]);
+  }, [picked]);
   // The planner's panel resolves a need here: "Raise the budget" shows the settings, and "Show the goal's
   // issues" shows the work.
   useEffect(() => {
@@ -58,7 +75,7 @@ export function GoalPage() {
     // fired after a test had torn its page down, and failed the run.
     let scrolling: ReturnType<typeof setTimeout> | undefined;
     const show = (id: string, target: string, block: ScrollLogicalPosition) => {
-      setTab(id);
+      goTab(id);
       clearTimeout(scrolling);
       scrolling = window.setTimeout(() => document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block }), 50);
     };
@@ -71,25 +88,29 @@ export function GoalPage() {
       window.removeEventListener(SHOW_ISSUES, issuesShown);
       clearTimeout(scrolling);
     };
-  }, []);
-  // A link from another page can ask for something on arrival, `?do=`: the plan's approval, its Plan again,
-  // the budget, the issues (needActions.tsx). It is done once the goal is shown, and then taken off the address,
-  // so a reload does not do it again.
-  const [search, setSearch] = useSearchParams();
-  const asked = search.get("do");
+  }, [goTab]);
+  // A link from another page can ask for something on arrival, ?do=: the plan's approval, its Plan again,
+  // the budget, the issues (needActions.tsx). The tab that holds it opens, the action is done once the goal is
+  // shown, and then ?do= is taken off the address, so a reload does not do it again. Other values stay.
   const arrived = goal?.id === goalId;
+  const planning = goal?.status === "planning";
   useEffect(() => {
     if (!asked || !arrived) return;
     const name = EVENT_BY_DO[asked];
-    // The plan's approval and its Plan again are on the plan's own page: an old link here is sent on.
-    if (asked === "approve" || asked === "replan") return void navigate(`/goals/${goalId}/plan?do=${asked}`, { replace: true });
+    // A plan being decided does its own approval and Plan again from ?do= (PlanPage.tsx) and takes it off: the
+    // address only gets the tab here, with ?do= left for it.
+    if (askedTab === "plan" && planning) {
+      setSearchRef.current((now) => { const next = new URLSearchParams(now); next.set("tab", "plan"); return next; }, { replace: true });
+      return;
+    }
     // After this render's children have mounted and are listening.
     const timer = window.setTimeout(() => {
+      if (askedTab) shown.current = askedTab;
       if (name) window.dispatchEvent(new CustomEvent(name));
-      setSearch((now) => { now.delete("do"); return now; }, { replace: true });
+      setSearchRef.current((now) => { const next = new URLSearchParams(now); next.delete("do"); if (askedTab) next.set("tab", askedTab); return next; }, { replace: true });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [asked, arrived, setSearch]);
+  }, [asked, askedTab, arrived, planning]);
   const [from, setFrom] = useState<number | null>(null);
   // When the board last reread its issues, and why its latest reread failed, if it did.
   const [refreshed, setRefreshed] = useState<number | null>(null);
@@ -244,11 +265,12 @@ export function GoalPage() {
   const open = !["met", "canceled"].includes(goal.status);
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !open, save: saveField };
-  const active = tab ?? openingTab(goal.status);
+  const active = picked ?? openingTab(goal.status);
+  shown.current = active;
   const reload = () => void Promise.all([load(), loadProgress()]);
   const tabProps: GoalTabProps = {
     goal, tasks, open, status, progress, spend, taskSteps, spentNow, waiting, states, refreshed, refreshError,
-    load, loadProgress, reload, saveField, showSpend: () => setTab("spend"),
+    load, loadProgress, reload, saveField, showSpend: () => goTab("spend"),
   };
   // The tasks the failures alert above the board already explains, so the standing alert does not list them again.
   const explained = new Set(progress ? failures(progress).flatMap((i) => (i.task_id ? [i.task_id] : [])) : []);
@@ -362,10 +384,7 @@ export function GoalPage() {
       />
       <Tabs
         value={active}
-        onChange={(v) => {
-          scrolls.current[active] = window.scrollY;
-          setTab(v);
-        }}
+        onChange={(v) => v && goTab(v)}
         keepMounted
         // Not React's Activity: it stops a hidden panel's effects, so its live updates and fetches would stop and start again.
         keepMountedMode="display-none"
