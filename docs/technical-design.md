@@ -2070,7 +2070,8 @@ from the task repo's `.pi/` directory, and pi reads no settings file.
   never calls `setModel` or registers a virtual model.
 - Context files: Off. No prompt includes `AGENTS.md`; an agent must read it.
 - `retry.enabled`: `false`. pi's retries would stack on the gateway's fallback
-  chain. A failed turn fails the run, and Decide picks the next candidate.
+  chain. A failed turn fails the run, and the workflow's Decide step picks
+  the next candidate.
 - `cacheWarming`: `off`, and the model declares no `promptCache` lifetime.
   Warming calls are billed.
 
@@ -2385,7 +2386,8 @@ Each task has exactly one owner. A task that is over, or [set aside](#what-a-goa
   An operator sending the task back resets both counts, and so does `start_over`.
 - A system failure is retried after 5 minutes, 30 minutes, then 2 hours, and only within a day of failing.
 - A recovery, and every send-back except `start_over`, keeps what the task spent (`spent_carried_usd`). It never
-  renews the spend limit. Only `start_over`, or an operator sending the task back, does.
+  renews the spend limit. Only `start_over`, an operator sending the task back, or remaking it from its issue
+  (`renew`) does.
 - A failed action is tried again after a doubling wait of up to an hour. The Task API refuses an action that no longer
   applies.
 - Checks or mergeability still unknown after a day are an operator's, unless the task is set aside. The code host's
@@ -2639,7 +2641,7 @@ The run service has no HTTP API. The planner process serves its `/v1/pulls` rout
 | GET | `/v1/repos` | Lists repos a goal may name. |
 | GET | `/v1/repos/available` | Lists unregistered repos where the GitHub Apps are installed. Admins only. |
 | GET | `/v1/labels` | Counts open issues by label, and those open goals hold. Jira labels are read without whole issues and cached ten minutes by account and project. |
-| GET | `/v1/repos/{owner}/{name}/issues` | Lists a registered repo's open issues and the goals holding them. |
+| GET | `/v1/repos/{owner}/{name}/issues` | Lists the open issues of a repo the caller may read, and the goals holding them. |
 | POST | `/v1/goals/title` | Drafts a title from `statement`. Saves nothing. |
 | POST | `/v1/goals/draft` | Drafts a goal from labels or `refs`. Saves nothing. |
 | POST | `/v1/goals/draft-from-spec` | Drafts a title and statement from `spec` through the outbound pipeline. Saves nothing. |
@@ -2652,7 +2654,7 @@ The run service has no HTTP API. The planner process serves its `/v1/pulls` rout
 | GET | `/v1/goals/{id}/narrative`, `/v1/overview/narrative`, `/v1/overview/personas` | Reads a narrative by `persona`, or lists personas. New writing stops at `narratives.max_usd` a day. |
 | GET | `/v1/needs` | Lists everything that needs the operator, including `fix_setting` and `fix_problem`. |
 | GET, POST | `/v1/goals/{id}/next-steps`, `/v1/goals/{id}/next-steps/{step}/goal` | Lists up to three next steps, or starts one once. `write=false` never spends. |
-| GET | `/v1/repos/{owner}/{name}/spec-files`, `/v1/repos/{owner}/{name}/spec-files/text?path=` | Lists or reads a registered repo's text files, with `contents: read`. |
+| GET | `/v1/repos/{owner}/{name}/spec-files`, `/v1/repos/{owner}/{name}/spec-files/text?path=` | Lists or reads the text files of a repo the caller may read. The App uses `contents: read`. |
 | GET, POST | `/v1/goals/{id}/unstick` | Previews or applies each stuck task's first action. It never cancels a task or merges unfixed findings, and it leaves steps only a person can take. |
 | POST | `/v1/goals/{id}/sweep` | Sweeps an active or budget-stopped goal now. |
 | POST | `/v1/goals/{id}/complete`, `/v1/goals/{id}/reopen` | Marks an `active`, `paused` or `stalled` goal `met`, or reopens a `met` or `canceled` one. |
@@ -2733,13 +2735,13 @@ The planner process serves these.
 | `complexity` | no | `low`, `medium` or `high`; becomes `route_floor` |
 | `max_tier` | no | Becomes `route_ceiling` |
 | `max_usd` | no | Task spend cap, which caps each run's grant |
-| `pin` | no | One candidate, such as `harness:pi-careful/claude:claude-opus-5-5`, with no routing or escalation |
+| `pin` | no | One candidate or more, such as `harness:pi-careful/claude:claude-opus-5-5`, separated by commas and tried in order. No routing or escalation |
 | `goal_id` | no | Set only by the planner |
 | `depends_on` | no | The `external_ref`s it waits for |
 
 ### Goals
 
-A goal holds the work toward one outcome. Its tasks come from tracker issues whose work is in its registered
+A goal holds the work toward one outcome. Its tasks come from tracker issues whose work is in its
 repos. Goals run side by side. Users take turns for run capacity, and one user's goals compete for it by
 priority.
 
@@ -2747,7 +2749,7 @@ priority.
 |---|---|
 | `title` | The goal's name, at most 80 characters. The planner writes a missing one from the statement (`goal_titled`), and retries at startup. |
 | `statement` | The goal's description, which the planning task reads. |
-| `repos` | The registered repos the goal may change. |
+| `repos` | The repos the goal may change. They need not be registered. |
 | `label` | The optional issue label that queues issues for the goal (Intake). |
 | `modality` | `fix` (the default) or `feature`. `new-system` is refused. |
 | `auto_merge` | Whether a pull request with a clean review merges without an operator. |
@@ -2986,8 +2988,9 @@ $1,000) is the hard cap on it, overage included.
 - Before each run, running tasks share what is left before the line, so they can't spend the same money. A task
   whose share is too small waits for an operator ([Review loop](#review-loop)).
 
-No task runs without a limit. **A task's limit** covers all its runs, review and fix runs included, until it is
-retried or sent back to work. Its spending then counts from zero again. The ceiling is the task policy's
+No task runs without a limit. **A task's limit** covers all its runs, review and fix runs included, until an
+operator or `start_over` sends it back, or it is remade from its issue (`renew`). Its spending then counts
+from zero again. The ceiling is the task policy's
 `max_task_usd` ($100.00 by default, at most $1,000).
 
 - Under `block`, the limit is the task's own, or $10.00, and never above the ceiling.
@@ -3489,8 +3492,9 @@ A goal created by a connected operator acts as them (`goal.acts_as`):
 - **Failure.** With no working connection, the goal never falls back to the
   App. When GitHub refuses the token, its task fails with "Connect GitHub again
   in Settings".
-- **Repos.** It may use registered repos and those its operator can push to
-  (`GET /v1/repos?pushable=1`). The console reads a repo's issues, labels and
+- **Repos.** With GitHub connections set up, a console user's goal may use only repos
+  they can push to. Other goals may use registered repos and those their
+  operator can push to. `GET /v1/repos?pushable=1` lists both kinds. The console reads a repo's issues, labels and
   specification files as the caller when their connection can read it. A task
   created directly with an operator key needs a registered repo.
 - **Taking over.** `GET /v1/goals/{id}/acts-as` says whose access it uses.
