@@ -137,3 +137,10 @@ test("a title with a word longer than its box, such as an email address, breaks 
     expect(title.style.minWidth).toBe("0");
   }
 });
+
+test("a box's icon shows its kind and the box still carries how the step went", () => {
+  show({ planner: true });
+  const box = screen.getByTestId("step-t:run-1");
+  expect(within(box).getByTestId("step-icon").getAttribute("data-kind")).toBe("planner");
+  expect(box.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("ok");
+});

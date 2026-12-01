@@ -440,6 +440,7 @@ export function TaskPage() {
           checks={checks}
           usd={spent}
           pick={onlyRun}
+          planner={task.task_type === "plan"}
           onOpenRun={(run) => setParams({ tab: "terminal", run })}
           onOpenReviews={(round) => setParams(round !== undefined ? { tab: "reviews", round: String(round) } : { tab: "reviews" })}
           onOpenTab={(tab) => setParams({ tab })}
