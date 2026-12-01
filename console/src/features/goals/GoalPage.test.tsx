@@ -556,3 +556,29 @@ test("the figures are not said again under a decision that already says what the
   await screen.findByTestId("plan-decision");
   expect(screen.queryByTestId("plan-glance")).toBeNull();
 });
+
+async function summaryHeading(source: string[] | null | undefined) {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "Drafting.", buttons: [] } });
+    return respond({ ...goal("planning"), source, planned: true, issues: [] });
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  return (await screen.findByTestId("goal-summary-heading")).textContent;
+}
+
+test.each([
+  [["bug"], "Goal summary - Created from bug"],
+  [["Checkout spec"], "Goal summary - Created from Checkout spec"],
+  [["VL-14693"], "Goal summary - Created from VL-14693"],
+  [["prompt"], "Goal summary - Created from prompt"],
+  [["picked issues"], "Goal summary - Created from picked issues"],
+  [["assigned issues"], "Goal summary - Created from assigned issues"],
+  [["muxxy-pri-2", "picked issues"], "Goal summary - Created from muxxy-pri-2 and picked issues"],
+  [["a", "b", "prompt"], "Goal summary - Created from a, b and prompt"],
+  [null, "Goal summary"],
+  [[], "Goal summary"],
+  [undefined, "Goal summary"],
+])("the summary heading for source %j is %s", async (source, heading) => {
+  expect(await summaryHeading(source as string[] | null | undefined)).toBe(heading);
+});
