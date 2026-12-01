@@ -20,7 +20,8 @@ const ENGINES = [
 ];
 
 function router(classifier: Record<string, unknown>) {
-  return { default_tier: "simple", classifier, tiers: [{ name: "simple", thinking: "low", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }] };
+  const allowed = ENGINES.flatMap((e) => [e.engine, ...e.models.map((m) => `${e.engine}:${m}`)]);
+  return { default_tier: "simple", classifier, allowed, tiers: [{ name: "simple", thinking: "low", models: ["harness:pi-lean/claude:claude-sonnet-5-5"], allowed: ["claude:claude-sonnet-5-5"] }] };
 }
 
 function Tiers({ document, list, staged }: { document: Record<string, any>; list?: ClassifierList; staged: [unknown[], any][] }) {
@@ -29,7 +30,7 @@ function Tiers({ document, list, staged }: { document: Record<string, any>; list
     <TiersView
       staging={{ document, original: document, stage: (path, value) => staged.push([path, value]), reasons: () => [] }}
       profiles={["pi-lean"]}
-      models={["claude:claude-sonnet-5-5"]}
+      models={["claude:claude-sonnet-5-5", "pi:tier-only"]}
       classifiers={list ?? read}
     />
   );
@@ -164,4 +165,51 @@ test("when the list cannot be read the field says why and still takes a typed na
   fireEvent.change(engine, { target: { value: "openai-decisions" } });
   fireEvent.keyDown(engine, { key: "Enter" });
   await waitFor(() => expect(staged).toEqual([[["classifier"], { engine: "openai-decisions" }]]));
+});
+
+// The options of the open list with this accessible name, by their values.
+function offered(label: string): string[] {
+  const input = screen.getAllByLabelText(label).find((el) => el.tagName === "INPUT")!;
+  fireEvent.focus(input);
+  const list = screen.getAllByLabelText(label).find((el) => el.getAttribute("role") === "listbox")!;
+  return [...list.querySelectorAll("[role=option]")].map((o) => o.getAttribute("value") ?? "");
+}
+
+test("the classifiers row and a tier each have their own allowed list, offered only what fits", () => {
+  const staged = show({ engine: "claude" }, { engines: ENGINES, error: null });
+  // The classifiers row offers engines and engine:model entries, not a tier's models, and not engine none.
+  const forClassifiers = offered("Allowed classifier models");
+  expect(forClassifiers).toContain("openai-decisions:gpt-6-luna");
+  expect(forClassifiers).toContain("claude");
+  expect(forClassifiers).not.toContain("pi:tier-only");
+
+  // The tier's list offers the models a harness run can use: no classifier entry, no embedding model.
+  const forTier = offered("Allowed models of simple");
+  expect(forTier).toEqual(["claude:claude-sonnet-5-5", "pi:tier-only"]);
+  const option = [...document.querySelectorAll("[role=option]")].find((o) => o.getAttribute("value") === "pi:tier-only")!;
+  fireEvent.click(option);
+  expect(staged.at(-1)).toEqual([["tiers", 0, "allowed"], ["claude:claude-sonnet-5-5", "pi:tier-only"]]);
+});
+
+test("a tier's model is picked from its own allowed list only, and the classifier from the classifiers' list", () => {
+  const staged: [unknown[], any][] = [];
+  const document_ = { ...router({ engine: "claude" }), allowed: ["claude"] };
+  render(
+    <MantineProvider theme={theme}>
+      <Tiers document={document_} list={{ engines: ENGINES, error: null }} staged={staged} />
+    </MantineProvider>,
+  );
+  // pi:tier-only is among the models a harness run can use, and the tier does not allow it.
+  const model = open("Model 1 in simple");
+  fireEvent.focus(model);
+  const values = [...document.querySelectorAll(".mantine-Select-option")].map((o) => o.textContent);
+  expect(values).toEqual(["claude:claude-sonnet-5-5"]);
+  fireEvent.keyDown(model, { key: "Escape" });
+  // Only the allowed engine is offered to the classifier.
+  const engine = open("Classifier engine");
+  fireEvent.focus(engine);
+  fireEvent.change(engine, { target: { value: "c" } });
+  const engines = [...document.querySelectorAll("[role=option]:not(.mantine-MultiSelect-option)")].map((o) => o.textContent);
+  expect(engines).toContain("claude");
+  expect(engines).not.toContain("openai-decisions");
 });

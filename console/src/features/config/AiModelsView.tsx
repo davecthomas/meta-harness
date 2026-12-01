@@ -122,15 +122,6 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
     reasons: s.reasons,
     readOnly: s.readOnly,
   };
-  // The classifier engines and models that are allowed: an engine alone, or an engine with a model.
-  const allowedClassifiers: ClassifierList | undefined = classifiers && {
-    ...classifiers,
-    engines:
-      classifiers.engines?.flatMap((e) => {
-        const offered = e.models.filter((m) => permitted.has(`${e.engine}:${m}`));
-        return e.engine === "none" || permitted.has(e.engine) || offered.length ? [{ ...e, models: offered }] : [];
-      }) ?? null,
-  };
 
   return (
     <Stack gap="lg">
@@ -152,7 +143,7 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
       </div>
       <div>
         <SectionTitle>Models for each job</SectionTitle>
-        <TiersView staging={router} profiles={profiles} models={models.filter((m) => permitted.has(m))} classifiers={allowedClassifiers} />
+        <TiersView staging={router} profiles={profiles} models={models} classifiers={classifiers} />
       </div>
       <Facts
         items={(page?.jobs ?? []).map((job): [string, ReactNode, string] => [
