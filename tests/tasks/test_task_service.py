@@ -889,6 +889,27 @@ def test_the_supervisor_drives_a_parked_task_a_bounded_number_of_times_with_its_
     assert merged["drives"] == 0 and Decimal(merged["spent_carried_usd"]) == 0
 
 
+def test_a_retry_after_a_restart_is_counted_apart_from_drives_and_an_operators_retry_resets_it(api, events):
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+
+    def fail():
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": "failed"}, headers=_as(SERVICE_KEY))
+
+    def retry():
+        body = {"action": "retry", "why": "the worker restarted", "spent_usd": "0", "counted": False}
+        return api.post(f"/v1/tasks/{task['id']}/drive", json=body, headers=_as(SERVICE_KEY)).json()
+
+    fail()
+    assert retry()["restart_retries"] == 1
+    fail()
+    again = retry()
+    assert (again["drives"], again["restart_retries"]) == (0, 2)
+    fail()
+    reset = api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(CALLER_KEY)).json()
+    assert reset["restart_retries"] == 0
+
+
 def test_the_supervisor_starts_a_parked_task_over_with_its_tries_and_spend_counted_from_nothing(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))

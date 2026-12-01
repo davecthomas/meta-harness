@@ -68,7 +68,11 @@ class Tasks:
         self.driven.append((task_id, action, why, spent_usd))
         self.uncounted += [] if counted else [task_id]
         task = self.tasks[task_id]
-        task.update(status="queued", drives=int(task.get("drives") or 0) + (1 if counted else 0))
+        task.update(
+            status="queued",
+            drives=int(task.get("drives") or 0) + (1 if counted else 0),
+            restart_retries=int(task.get("restart_retries") or 0) + (0 if counted or action != "retry" else 1),
+        )
         if complexity:
             task["complexity"] = complexity
         return task
@@ -557,7 +561,7 @@ async def test_a_retry_after_the_workers_own_restart_is_not_one_of_the_tasks_tri
     now = datetime.now(UTC)
     restarted = "TaskFailed: run 1 on harness:a/b:c ended for good: run_harness failed (WorkerShutdown): WorkerShutdown: Worker is shutting down"
     ago = (now - timedelta(hours=3)).isoformat()
-    used_up = tasks.add("failed", status_reason=restarted, status_changed_at=ago, drives=3)
+    used_up = tasks.add("failed", status_reason=restarted, status_changed_at=ago, drives=3, restart_retries=4)
     outage = tasks.add(
         "failed", status_reason="TaskFailed: every candidate failed (3 runs)", status_changed_at=ago, drives=3
     )
@@ -566,7 +570,36 @@ async def test_a_retry_after_the_workers_own_restart_is_not_one_of_the_tasks_tri
 
     assert result.driven == [used_up["id"]] and tasks.uncounted == [used_up["id"]]
     assert used_up["drives"] == 3, "a deploy's restart costs the task none of its tries"
+    assert used_up["restart_retries"] == 5
     assert _standing(outage["id"])["situation"] == "failed_retries_used"
+
+
+async def test_restart_retries_stop_at_five_and_ask_the_operator(world):
+    supervisor, tasks, _, _, _ = world
+    now = datetime.now(UTC)
+    restarted = "TaskFailed: run 1 on harness:a/b:c ended for good: run_harness failed (WorkerShutdown): WorkerShutdown: Worker is shutting down"
+    ago = (now - timedelta(hours=3)).isoformat()
+    capped = tasks.add("failed", status_reason=restarted, status_changed_at=ago, restart_retries=5)
+
+    result = await supervisor.pass_once(now)
+
+    assert result.driven == [] and capped["restart_retries"] == 5 and capped.get("drives", 0) == 0
+    standing = _standing(capped["id"])
+    assert standing["situation"] == "failed_restarts_used"
+
+
+async def test_the_wait_before_a_restart_retry_grows_with_each_one(world):
+    supervisor, tasks, _, _, _ = world
+    now = datetime.now(UTC)
+    restarted = "TaskFailed: run 1 on harness:a/b:c ended for good: run_harness failed (WorkerShutdown): WorkerShutdown: Worker is shutting down"
+    since = (now - timedelta(minutes=10)).isoformat()
+    first = tasks.add("failed", status_reason=restarted, status_changed_at=since, restart_retries=0)
+    third = tasks.add("failed", status_reason=restarted, status_changed_at=since, restart_retries=2)
+
+    result = await supervisor.pass_once(now)
+
+    assert result.driven == [first["id"]]
+    assert _standing(third["id"])["situation"] == "retry_waiting"
 
 
 def test_the_moves_and_the_account_are_saved_with_a_tasks_standing_and_served():

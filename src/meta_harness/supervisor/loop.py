@@ -46,7 +46,7 @@ from meta_harness.supervisor.remedies.raise_limit import for_task, from_budget, 
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.run_service import routing
 from meta_harness.supervisor.rules import OPEN_STATUSES, SET_ASIDE, SWEPT, Decision, Facts, decide
-from meta_harness.tasks.store import MAX_DRIVES
+from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 from meta_harness.tasks.client import TaskApiError, TaskClient
 
 log = logging.getLogger("meta_harness.supervisor")
@@ -218,6 +218,9 @@ class Supervisor:
         if pull_state == "open":
             seen = await asyncio.to_thread(reviews_seen, self.events, task["id"])
         # The last review passed the commit the pull request is at, whatever the workflow's reason says.
+        drives = int(task.get("drives") or 0)
+        restart_retries = int(task.get("restart_retries") or 0)
+        restarted = status == "failed" and failures.restart(task.get("status_reason"))
         passed_head = bool(seen.clean_head) and pull is not None and seen.clean_head == pull.head_sha
         return (
             Facts(
@@ -239,12 +242,13 @@ class Supervisor:
                 merge_asked=merge_asked,
                 autonomy=str((goal or {}).get("autonomy") or "standard"),
                 mergeable=how,
-                # A retry after the worker's own restart is not one of the task's tries, so it always has one.
-                drives_left=int(task.get("drives") or 0) < MAX_DRIVES
-                or (status == "failed" and failures.restart(task.get("status_reason"))),
+                # A retry after the worker's own restart is not one of the task's tries: it has a count of its own.
+                drives_left=restart_retries < MAX_RESTART_RETRIES if restarted else drives < MAX_DRIVES,
+                restarted=restarted,
+                restart_retries=restart_retries,
                 failure=await self._failure(task) if status in ("failed", "review_unresolved") else "permanent",
                 retry_due=_since_status(task, now)
-                >= RETRY_WAITS[min(int(task.get("drives") or 0), len(RETRY_WAITS) - 1)],
+                >= RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)],
                 failed_long_ago=_since_status(task, now) > RETRY_WINDOW,
                 # Only a wait can go stale: any other situation is acted on, or is an operator's already.
                 stale=stale,
