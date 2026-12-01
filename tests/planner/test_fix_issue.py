@@ -164,6 +164,7 @@ def test_the_drafts_cost_is_recorded_under_the_goal(world, gateway):
     with db.connect(autocommit=True) as conn:
         conn.execute("DELETE FROM costs.daily_cost")
         conn.execute("DELETE FROM costs.harvest")
+        conn.execute("DELETE FROM costs.counted_event")
         assert model_source.harvest(conn, Recorded(), lambda _: None, {goal["id"]: owner}.get) == 1
         rows = conn.execute("SELECT item, goal_id, repo, model, engine, operator, usd FROM costs.daily_cost")
         assert rows.fetchall() == [
