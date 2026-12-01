@@ -480,6 +480,12 @@ sandbox, and holds no service key.
 tell whether a change worked, it says so and asks the user to check. A dropped stream resumes from the last event.
 Closing the browser stops nothing.
 
+**When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
+rule (`finished` in `console/src/features/goals/splits.ts`). An issue with a task is Done only when the task has ended
+as done. After its pull request merges, a task that is `running` or `taken_over` stays in Running while it waits for the
+merge commit's checks or fixes them. A task that needs a person is in Needs attention. An issue with no task is Done
+when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged.
+
 ## Google Cloud
 
 Google Cloud hosts Muxxy. One Compute Engine VM runs the services, Temporal, Postgres, the HTTP Gateway, Redis and the
@@ -1003,9 +1009,11 @@ If a review gives no verdict, the next reviewer tries. A fix has no second candi
 nothing.
 
 **Parallel attempts.** Before an unpinned task starts, an operator can request 2 to 4 attempts. Each uses a different
-candidate from one tier, and gets an equal share of the task's limit. These runs reserve no goal budget, so they can
-pass its blocking line. They never hold for budget or try other candidates. If several finish, an operator chooses the
-one to publish.
+candidate from one tier, and gets an equal share of the task's limit. Before they start, the workflow reserves those shares of
+what the goal has left, in one reservation under the goal's lock, counting the goal's other running tasks. If the goal
+has room for fewer shares, only the first candidates start. If it has room for none, the task holds for budget, as a
+single run does. The reservation ends when the first attempt is recorded. The runs never try other candidates. If
+several finish, an operator chooses the one to publish.
 
 ### Spending across runs and retries
 
@@ -1257,7 +1265,8 @@ isn't counted.
 
 - Calls in flight aren't stopped. Several can pass the check before their costs are added. The run, its task and its
   goal can all pass their limits.
-- The first runs of parallel attempts split the task's limit, but skip the goal check and reserve nothing.
+- Parallel attempts reserve their shares only in workflows with the `parallel-goal-budget` patch. Older workflows
+  still skip the goal check and reserve nothing.
 - Smoke tasks skip the workflow's goal check.
 - After a budget hold ends without a raise, its workflow's later runs skip the goal check and reserve nothing. For
   example, the next reviewer can start if the task's own limit has money left.
