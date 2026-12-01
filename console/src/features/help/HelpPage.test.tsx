@@ -137,3 +137,10 @@ test("an address that names no topic opens Help at its start", () => {
   show("/help/no-such-topic");
   expect(screen.getByTestId("where").textContent).toBe("/help");
 });
+
+test("the goal's tabs topic names the five tabs", () => {
+  const topic = TOPICS.find((t) => t.slug === "goal-tabs");
+  expect(topic).toBeDefined();
+  const terms = topic!.blocks.find((b) => b.kind === "terms");
+  expect(terms?.kind === "terms" ? terms.items.map(([name]) => name) : []).toEqual(["Overview", "Plan", "Work", "Spend", "Settings"]);
+});
