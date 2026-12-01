@@ -305,7 +305,7 @@ function ArrowSample({ dashed = false }: { dashed?: boolean }) {
 // ended: the goal is over, so an issue that would need the operator is said as what it was left as.
 export function standing(issue: IssueProgress, column: Column, byRef: Map<string, IssueProgress>, ended = false): string {
   const parts = issue.split_into?.length;
-  if (parts && replaced(issue)) return `Split into ${parts}: ${issue.state === "closed" ? "closed" : column === "done" && issue.pr_state !== "merged" ? "all done" : "open"}`;
+  if (replaced(issue)) return `Split${parts ? ` into ${parts}` : ""}: ${issue.state === "closed" ? "closed" : column === "done" && issue.pr_state !== "merged" ? "all done" : "open"}`;
   if (column === "done") return "Done";
   if (ended) {
     if (issue.task_status === "failed") return "Left failed";
@@ -409,7 +409,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
           {props.issues.map((i) => {
             const p = at.get(i.ref)!;
             const came = (from.get(i.ref) ?? []).map(shortRef).join(" and ");
-            const why = i.split_into?.length ? i.split_why : null;
+            const why = i.was_split ? i.split_why || (i.split_into?.length ? null : i.held_reason) : null;
             const task = i.task_id ? props.tasks[i.task_id] : undefined;
             const where = column.get(i.ref)!;
             const title = task?.name || task?.title || i.title || shortRef(i.ref);

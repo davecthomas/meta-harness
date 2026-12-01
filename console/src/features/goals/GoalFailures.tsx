@@ -1,14 +1,16 @@
 import { Alert } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import type { IssueProgress, Task } from "../../api";
+import { replaced } from "./splits";
 import { FailureGroups, groupFailures, type FailureGroup } from "../tasks/FailureGroups";
 
 const FAILED = ["failed", "review_unresolved"];
 
 // The goal's issues whose task failed, ended unresolved or is held for budget, or that the planner refused.
-// Not one the goal set aside: that asks nothing, and is listed by itself (SetAside.tsx).
+// Not one the goal set aside: that asks nothing, and is listed by itself (SetAside.tsx). Nor one whose parts
+// run in its place: the planner asks nothing about it, and a retry would do their work again.
 export function failures(issues: IssueProgress[]): IssueProgress[] {
-  return issues.filter((i) => !i.set_aside).filter((i) => i.refused_reason || i.task_waiting_on || (i.task_status !== null && FAILED.includes(i.task_status)));
+  return issues.filter((i) => !i.set_aside && !replaced(i)).filter((i) => i.refused_reason || i.task_waiting_on || (i.task_status !== null && FAILED.includes(i.task_status)));
 }
 
 // The goal's failed issues by what went wrong: those that failed the same way are one group.

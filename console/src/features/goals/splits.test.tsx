@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
 import { GoalBoard, GoalGraph, columnOf, layout, standing } from "./GoalBoard";
+import { failures } from "./GoalFailures";
 import { HeldActions } from "./sizing";
 import { originals } from "./splits";
 
@@ -93,9 +94,18 @@ test("an issue both parts of a split were split into again counts once for each"
   expect(column(top, [top, middle, again(11), again(12), closed(21)])).toBe("done");
 });
 
+test("the page's list of failures leaves out a replaced issue, whose retry would repeat its parts' work", () => {
+  const own = { ...FIRST, task_id: "t-1", task_status: "failed" };
+  const bad = part(11, "failed");
+  expect(failures([own, { ...own, task_status: "running", task_waiting_on: "budget" }, bad])).toEqual([bad]);
+  const anyway = { ...own, replaced: false };
+  expect(failures([anyway])).toEqual([anyway]);
+});
+
 test("a split with no record of what it became still gives its reason", () => {
   const old = issue(6, { was_split: true, replaced: true, held_reason: "split into #61, #62, which run in its place. It closes once they are done" });
   expect(column(old, [old])).toBe("queued");
+  expect(standing(old, "queued", new Map([[old.ref, old]]))).toBe("Split: open");
   renderIn(<GoalBoard issues={[old]} tasks={{}} spend={{}} />);
   expect(screen.getByTestId("split-note").textContent).toBe("Split into #61, #62, which run in its place. It closes once they are done");
   expect(screen.queryByText(/Not started/)).toBeNull();
