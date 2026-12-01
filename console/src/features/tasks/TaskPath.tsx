@@ -207,7 +207,7 @@ export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null;
                   {/* The line the row's steps sit on, from its first stage to its last. */}
                   <div style={{ position: "absolute", top: 18, left: middle(first), width: middle(last) - middle(first), borderTop: `${LINE_WIDTH}px solid ${LINE}` }} />
                   {/* And down from its last step to the return below it, when the task came back again. */}
-                  {r < all.length - 1 && <div style={{ position: "absolute", top: 18, bottom: 0, left: middle(last) - LINE_WIDTH / 2, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />}
+                  {r < all.length - 1 && <div style={{ position: "absolute", top: 18, bottom: 0, left: Math.round(middle(last) - LINE_WIDTH / 2), borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />}
                   <div style={{ display: "grid", gridTemplateColumns: `repeat(${COLUMNS.length}, ${WIDE}px)`, columnGap: GAP, position: "relative", alignItems: "start" }}>
                     {COLUMNS.map((_, column) => (
                       <Stack key={column} gap={6}>
