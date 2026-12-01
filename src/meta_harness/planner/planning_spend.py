@@ -27,8 +27,17 @@ PLANNING_TYPES = ("plan",)
 _UNASKED = re.compile(r"(:continue|:resize\d+|:review\d+)$|^plan-fix:|^plan-review:")
 
 
-def is_unasked(task: dict) -> bool:
-    """Whether the planner started this planning task itself, with no operator asking for it."""
+def is_unasked(task: dict, events: Any = None) -> bool:
+    """Whether Muxxy started this planning task itself, using its recorded requester when available."""
+    if events is not None:
+        event_type = "plan_review_started" if str(task.get("external_ref") or "").startswith("plan-review") else "plan_requested"
+        found = [
+            event
+            for event in pages.every(events.read, event_type=event_type)
+            if str((event.get("payload") or {}).get("task_id") or "") == str(task.get("id") or "")
+        ]
+        if found:
+            return str(found[-1].get("actor") or "") == "planner"
     return bool(_UNASKED.search(str(task.get("external_ref") or "")))
 
 
@@ -58,7 +67,7 @@ def unasked(goal_id: str, tasks: Any, events: Any) -> Decimal:
     """What the planner's own runs have spent on the goal since the last planning run an operator asked for."""
     planning = [t for t in tasks.list(None, goal_id, None) if t.get("task_type") in PLANNING_TYPES]
     planning.sort(key=lambda t: str(t.get("created_at") or ""))
-    since = max((i for i, t in enumerate(planning) if not is_unasked(t)), default=-1)
+    since = max((i for i, t in enumerate(planning) if not is_unasked(t, events)), default=-1)
     spent = Decimal(0)
     for task in planning[since + 1 :]:
         ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
