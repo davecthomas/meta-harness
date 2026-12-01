@@ -150,17 +150,17 @@ it. It does this up to three times, and the next recovery fails the task.
 
 ### Configuration
 
-Configuration is versioned JSON. Operators edit it in the console, and the planner serves it. `config/kinds.py` lists
-its kinds. `config.config_version` keeps every version, and `config.active` the active one. The shipped files supply the
+Configuration is versioned JSON. Admins edit it in the console, and the planner serves it. `config/kinds.py` lists its
+kinds. `config.config_version` keeps every version, and `config.active` the active one. The shipped files supply the
 first versions.
 
 - With `MH_CONFIG_SOURCE=db`, as in production, services read the active versions. Otherwise they read the files.
 - `ai_models` holds every model and the `router` section. Services take models from it, not from `tiers`.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
-- A saved version is active at once and records `config_changed` with the operator. It applies from the next task
+- A saved version is active at once and records `config_changed` with who saved it. It applies from the next task
   routed. A running task keeps what it started with. A rollback is a new version and gets the same checks.
-- At startup, the planner adds new shipped entries as versions with origin `shipped`. An operator's change or removal
+- At startup, the planner adds new shipped entries as versions with origin `shipped`. An admin's change or removal
   stays. Locked skills always match their shipped files. Tiers are never added, since that would change routing.
   `config/store.py` has the rules.
 
@@ -487,7 +487,8 @@ storing a long-lived cloud key in GitHub.
 
 - **A data disk that outlives the VM.** It holds Postgres, Temporal's history, run workspaces and the gateway's files.
 - **Secret Manager** for the deployment's secrets and people's own model keys.
-- **A private VM.** It reaches the internet through Cloud NAT. Operators connect by SSH through Identity-Aware Proxy.
+- **A private VM.** It reaches the internet through Cloud NAT. The people who run the deployment connect by SSH
+  through Identity-Aware Proxy.
 - **Keyless deploys.** GitHub Actions signs in through workload identity federation, from the main branch only.
 - **Logs, images and cloud costs,** through Cloud Logging, Artifact Registry and BigQuery.
 
@@ -501,8 +502,9 @@ sandboxes. [Deployment](#deployment) covers updates, rollback and recovery.
 These rules apply to every part of Muxxy. The first principles say what Muxxy is for. The rest say what it tries, when
 it goes on without a person, and which known problems it must prevent.
 
-- Configuration picks the harness profiles and models a task runs on.
-- The system decides by default, and an operator can override any decision.
+- Configuration defines the harness profiles and models a task can run on.
+- The system decides by default. An operator can override many decisions, but some checks always apply, such as plan
+  validation.
 - Only the control plane writes to the code host, so a prompt injection in a sandbox cannot.
 - A bad setting stops its service at startup, by name. One with a safe default falls back to it and is reported
   (`fallback.py`).
@@ -582,8 +584,8 @@ is set aside only while its status says it has stopped. The goal is met once eve
 open while a set-aside issue is. The report and the goal's page list each one with why.
 
 Try again (`POST /v1/goals/{id}/set-aside/retry`) reopens a met goal and starts that work. If that is refused, Muxxy
-puts the goal and issue back as they were. No sweep marks a goal that got nothing done as met: it stays open, and its
-owner is asked.
+puts the goal and issue back as they were. No sweep makes a goal `met` if it got nothing done: the goal stays open,
+and its owner is asked.
 
 These go to a person at every level:
 
@@ -612,7 +614,7 @@ Each rule prevents a known way for work to stop or be wasted:
 - **Keep each ask small and consistent.** One action handles many stuck tasks. Each page has one sentence for a
   plan's decision (`actions.plan_decision`), and its parts update together. New goal compares a goal with the open
   ones.
-- **Make errors visible and checks repeatable.** Service errors become events for the sysadmin. Tests use no outside
+- **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
   network. A workflow step that pipes its output sets `pipefail`.
 
 ### Who speaks
@@ -664,7 +666,7 @@ Autonomy says how much is done without asking. The console calls the levels Chil
 | `yolo` | The planner takes the plan's recommended step | The same as `full` |
 
 - Even at `ask`, the supervisor recovers tasks with no workflow, waits, and ends tasks whose pull request ended.
-- A goal can take only a level in the task policy's `autonomy_modes`. YOLO is off until a sysadmin adds it, and stops
+- A goal can take only a level in the task policy's `autonomy_modes`. YOLO is off until an admin adds it, and stops
   taking plan steps if they remove it.
 - Setting `autonomy` sets `auto_merge`. Setting only `auto_merge` on gives `full`, or keeps `yolo`. Setting it off
   gives `standard`, or keeps `ask`.
@@ -865,7 +867,7 @@ old one.
   four characters, and when it was saved. Model profiles contain key ids, not keys. The HTTP Gateway profile is
   registered when keys change and before each run they pay for.
 - When user keys are on, the goal's owner pays. An admin with no keys uses the deployment's. Any other user without
-  keys can't create a goal, and their goals' model calls fail with what to do.
+  keys can't create a goal, and their goals' model calls fail with a message that says what to do.
 - If an owner's keys pay, models from providers they have no key for are skipped. If none are left, the task ends and
   says what to do.
 - A run's grant names the profile. `user_keys.stamp` adds it to other model calls that user's keys pay for, including
@@ -900,7 +902,7 @@ workflow tries its candidates in order.
   capped at `default_tier`. If that tier can't be read, Muxxy logs an error and sets no cap.
 - **Users' models and keys:** a goal owner's models can replace a tier's. When the owner's keys pay, candidates
   without a matching key are left out. If none remain, the task fails.
-- **Next tier:** only a failure that another candidate could avoid moves to the next one. [Running a
+- **Next tier:** the next candidate runs only after a failure that it could avoid. [Running a
   candidate](#running-a-candidate) lists these. After the last candidate, `escalate` in `on_exhausted` allows the next
   tier up, within the ceiling.
 - **Pinned tasks:** a pin names the task's candidates. Pinned tasks, reviews and fixes skip routing and never move up
@@ -1136,8 +1138,8 @@ this order:
 
 1. Base repair owns a check that failed on the commit before the merge.
 2. This task owns a check that failed on its merge commit, even if another task merged later.
-3. If a check failed only on the newer commit that decided it, the other task that merged that commit owns it. If no
-   other task did, this task owns it.
+3. If a check failed only on the newer commit whose result Muxxy used, the other task that merged that commit owns it.
+   If no other task did, this task owns it.
 
 If Muxxy can't work out the owner, or repair is off, this task owns the failure. Other owners' failures are
 `inherited`. If the deploy check is inherited, the change isn't live.
@@ -1191,7 +1193,8 @@ ignores the repo's `.pi/` directory.
 
 A **skill** is a `SKILL.md` file and its supporting text files (`config/skills.py`).
 
-- Only an admin can import one. Reading an import saves nothing, and the admin reads every file before saving.
+- Among the console's users, only an admin can import one. Reading an import saves nothing, and the admin reads every
+  file before saving.
 - Git imports need an `https` URL whose host has no private address. They follow no redirects.
 - A run loads only its profile's skills, and their scripts run in the sandbox.
 - Deploys never add back a skill someone removed.
@@ -1337,17 +1340,17 @@ tries. The default is 1, and 0 turns one off.
   Worker restarts have their own five tries (`restart_retries`).
 - **Clean merges** don't use `drives`. Each commit gets one request, or up to five if each refusal is only for a
   running required check.
-- **Resets:** an operator's send-back, remaking a task from its issue (`renew`) or `start_over` resets `drives`,
-  `restart_retries` and the spend limit. Other supervisor send-backs and recoveries carry recorded spending. After a
-  supervisor's `start_over`, they also count spending from before it.
+- **Resets:** an operator's send-back, remaking a task from its issue (`renew`) or `start_over` resets `drives` and
+  `restart_retries`. Spending starts again at zero. Other supervisor send-backs and recoveries carry recorded
+  spending. After a supervisor's `start_over`, they also count spending from before it.
 - **Failed actions** wait one minute, doubling up to an hour. The Task API refuses actions that no longer apply.
 - **Ask first:** in an `ask` goal, the supervisor asks before any merge, review, retry, fix or start-over. It doesn't
   ask about a merge already requested.
 - **Time:** a workflow has 72 hours, including waits for people.
 
 **Budget holds:** `max_task_usd` is a hard cap. A raise must fit any goal budget, and can at most double the task's
-whole limit. At Assertive and YOLO, a goal's budget replaces the doubling cap and the policy's try count. A policy
-limit of 0 still turns raises off. No remedy raises a goal's budget.
+whole limit. At Assertive and YOLO, a goal's budget replaces the doubling cap and the policy's try count. A policy try
+count of 0 still turns raises off. No remedy raises a goal's budget.
 
 For a swept goal, the supervisor ends a hold that needs more than `max_task_usd`, unless the goal is `ask`. At
 Assertive and YOLO, it also ends a hold for a task's own limit that it can't raise.
@@ -1359,7 +1362,7 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | Remedy | Action | Limit |
 |---|---|---|
 | `recover` | Requeue a task with no workflow | 3 |
-| `end_at_pull_request` | End an unswept task whose pull request ended | None |
+| `end_at_pull_request` | End a task whose pull request ended, unless its goal is swept | None |
 | `cancel_for_goal` | Cancel an ended goal's unstarted tasks, or a canceled goal's running ones | None |
 | `wait` | Wait for checks, mergeability or a retry | 1 day, except retries |
 | `merge` | Make an allowed merge, fixing conflicts first | `drives`; `clean` doesn't use one |
@@ -1401,8 +1404,8 @@ Each source file lists its routes. A new path prefix also needs an entry in `ROU
 | Service | Source | Who may call it |
 |---|---|---|
 | Task service | `tasks/service.py` | Services, Task API callers and users. Users can't submit tasks |
-| Planner | `planner/service.py` and the modules it registers | Services, operator keys and users. Admin routes need an admin |
-| Configuration, in the planner | `config/api.py` | Admins. Users may read only the lists of models, images and classifiers |
+| Planner | `planner/service.py` and the modules it registers | Services, operator keys and users. Admin routes refuse users who aren't admins |
+| Configuration, in the planner | `config/api.py` | Admins and operator keys. Users may read only the lists of models, images and classifiers |
 | Costs, in the planner | `costs/api.py` | Users see their own model costs. Admins see everything |
 | Scheduler | `scheduler/service.py` | Users may read the kill switch. Admins and operator keys may change it |
 | Event service | `events/service.py` | Services may append. Users may only read |
