@@ -342,35 +342,51 @@ def facts(goals: list[dict[str, Any]], finished: list[dict], since: datetime | N
     """The facts a report is written from: each running goal's, the spend across them, and what finished."""
     spent = sum((Decimal(str(g["spend"]["spent_usd"] or 0)) for g in goals), Decimal(0))
     budgets = [Decimal(str(g["spend"]["budget_usd"])) for g in goals if g["spend"]["budget_usd"] is not None]
+    unseen = goals[MAX_GOALS:]
     return {
-        "goals": [{**g, "tasks": len(g["tasks"]), "_digest": g["tasks"]} for g in goals[:MAX_GOALS]],
-        "goals_not_shown": max(0, len(goals) - MAX_GOALS),
+        "goals": [{**g, "tasks": len(g["tasks"])} for g in goals[:MAX_GOALS]],
+        "goals_not_shown": len(unseen),
+        "goals_not_shown_changed": sum(
+            1 for g in unseen if g["changes_since_last_report"] or g["unstuck_since_last_report"]
+        ),
+        # Every running goal, for the digest. The prompt shows only the first MAX_GOALS.
+        "_digest_rows": [_digest_row(g) for g in goals],
         "spend": {"spent_usd": str(spent), "budget_usd": str(sum(budgets, Decimal(0))) if budgets else None},
         "operator_last_looked": since.isoformat() if since else None,
         "finished_since_operator_looked": finished[:MAX_FINISHED],
     }
 
 
+def _digest_row(g: dict[str, Any]) -> list[Any]:
+    """What one goal adds to the digest."""
+    update = g.get("latest_update") or {}
+    return [
+        g["goal_id"],
+        g["status"],
+        g["tasks"],
+        sorted([n["need"], n["about"]] for n in g["needs_operator"]),
+        g["spend"]["budget_state"],
+        # The latest planner update: a new or revised one has a new time.
+        update.get("created_at"),
+        # Changes since the last report, by task and type, not by wording.
+        sorted([c.get("task"), c.get("what"), c.get("from"), c.get("to")] for c in g["changes_since_last_report"]),
+        # Remedies since the last report, by outcome.
+        sorted(str(r.get("outcome")) for r in g["unstuck_since_last_report"]),
+    ]
+
+
 def digest(found: dict[str, Any]) -> str:
-    """The facts reduced to what a report is worth writing for: each goal's status, where each of its tasks is,
-    what waits on the operator, and where it stands against its budget. Spend within a budget band, the words
-    of a reason and when the operator last looked change without any goal moving, and are left out."""
-    key = sorted(
-        [
-            g["goal_id"],
-            g["status"],
-            g["_digest"],
-            sorted([n["need"], n["about"]] for n in g["needs_operator"]),
-            g["spend"]["budget_state"],
-        ]
-        for g in found["goals"]
-    )
+    """The facts reduced to what a report is worth writing for: for every running goal, its status, where each
+    of its tasks is, what waits on the operator, where it stands against its budget, its latest update, and the
+    changes and remedies since the last report. Spend within a budget band, the words of a reason and when the
+    operator last looked change without any goal moving, and are left out."""
+    key = sorted(found["_digest_rows"], key=lambda row: str(row[0]))
     return hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def _shown(found: dict[str, Any]) -> dict[str, Any]:
-    """The facts as the model is given them: without the digest's own rows."""
-    return {**found, "goals": [{k: v for k, v in g.items() if k != "_digest"} for g in found["goals"]]}
+    """The facts as the model is given them: without the digest's own rows, which cover every goal."""
+    return {k: v for k, v in found.items() if k != "_digest_rows"}
 
 
 def running_goals() -> list[dict]:

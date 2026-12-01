@@ -510,3 +510,48 @@ def test_an_answer_comes_with_the_buttons_for_what_it_suggests_checked_against_t
     assert "to check or look at a plan is open_plan, not approve_plan" in gateway.calls[-1]["system_prompt"]
     # The buttons are not part of the answer's record.
     assert all("actions" not in e[1] for e in events.events if e[0] == "overview_question_answered")
+
+
+def _goal(n: int, status: str = "open", **kw) -> dict:
+    goal = {
+        "id": f"g-{n:012x}",
+        "title": f"Goal {n}",
+        "status": "active",
+        "max_usd": "10",
+        "spent_usd": "1",
+        "budget_mode": "warn",
+        "budget_overage_percent": 0,
+    }
+    tasks = [{"id": f"t-{n}", "status": status}]
+    return overview.goal_facts(goal, [], tasks, kw.get("update"), kw.get("changes", []), kw.get("remedies", []))
+
+
+def _digest(goals: list[dict], since=None) -> str:
+    return overview.digest(overview.facts(goals, [], since))
+
+
+def test_digest_sees_every_goal_remedies_and_the_latest_update():
+    count = overview.MAX_GOALS + 3
+    goals = [_goal(n) for n in range(count)]
+    base = _digest(goals)
+    assert base == _digest([_goal(n) for n in range(count)])
+
+    late = [*goals[:-1], _goal(count - 1, "closed")]
+    assert _digest(late) != base, "a goal past the prompt limit changes the digest"
+    found = overview.facts(late, [], None)
+    assert len(found["goals"]) == overview.MAX_GOALS and found["goals_not_shown"] == 3
+    assert "_digest_rows" not in overview._shown(found)
+
+    remedy = [{"did": "Restarted it", "outcome": "worked"}]
+    healed = [goals[0], _goal(1, remedies=remedy), *goals[2:]]
+    assert _digest(healed) != base, "a remedy changes it with no status change"
+    other = [{"did": "Other words", "outcome": "worked"}]
+    reworded = [goals[0], _goal(1, remedies=other), *goals[2:]]
+    assert _digest(reworded) == _digest(healed), "the remedy's wording does not"
+
+    update = {"headline": "h", "body": "b", "next": "n", "created_at": "2025-01-01T00:00:00+00:00"}
+    assert _digest([_goal(0, update=update), *goals[1:]]) != base, "a new planner update changes it"
+
+    spent = [{**goals[0], "spend": {**goals[0]["spend"], "spent_usd": "2"}}, *goals[1:]]
+    assert _digest(spent) == base, "spend within a band does not"
+    assert _digest(goals, datetime.now(UTC)) == base, "the operator's last look does not"
