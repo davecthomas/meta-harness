@@ -1000,6 +1000,9 @@ in `run_service.run_cost` from the first answer that gives it (`_revoke_grant` i
 - A second revoke, and `cleanup_run`, read the kept cost. This covers a non-retryable failure such as `ServiceLost`,
   which revokes before cleanup runs. It also covers a lost reply, whose repeated DELETE is told `0`.
 - A run with no row and no grant on the gateway never had a grant, and costs `0`.
+- If the gateway refuses the grant request (400, 401, 409 or 422), the worker asks it to revoke the run's grant.
+  When it answers that it has none, the worker deletes the row it just wrote, so the run costs `0`. A row from an
+  earlier attempt stays, and a live grant it finds keeps its cost.
 - The worker process keeps a copy of each cost it learns. When the store can't be reached, a later revoke on the
   same worker reads that copy. A run this worker issued no grant for, with no grant on the gateway, costs `0`.
 - If Muxxy can't learn a run's cost, the run counts its whole spend limit against its task and goal. The workflow logs

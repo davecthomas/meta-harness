@@ -19,6 +19,7 @@ import pytest
 from temporalio import activity
 from temporalio.activity import _Definition
 from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 
@@ -49,6 +50,8 @@ class Gateway:
         # The next DELETE is acted on, and its reply is lost on the way back.
         self.lose_next_reply = False
         self.deletes = 0
+        # A status the gateway refuses each grant request with, and makes no grant.
+        self.refuse: int | None = None
 
     def spend(self, run_id: str, usd: str) -> None:
         self.grants[run_id]["spent_usd"] = str(Decimal(self.grants[run_id]["spent_usd"]) + Decimal(usd))
@@ -56,6 +59,8 @@ class Gateway:
     def handle(self, request: httpx.Request) -> httpx.Response:
         if self.down:
             raise httpx.ConnectError("no gateway", request=request)
+        if request.method == "POST" and self.refuse is not None:
+            return httpx.Response(self.refuse, json={"detail": "the grant request is refused"})
         if request.method == "POST":
             body = json.loads(request.content)
             grant = self.grants.setdefault(
@@ -203,6 +208,43 @@ async def test_a_run_that_never_had_a_grant_records_zero(gateway, store):
     assert Decimal(await _cleanup(_run_id())) == 0
 
 
+async def _refused(gateway: Gateway, run_id: str, status: int) -> None:
+    """A grant request the gateway refuses, then the revoke run_harness makes before it raises the failure."""
+    gateway.refuse = status
+    request = HarnessRequest(run_id=run_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="5.00")
+    with pytest.raises(ApplicationError) as refused:
+        await activities._issue_grant("[test]", request, "run-task-test")
+    assert refused.value.non_retryable and refused.value.type == "HarnessConfigError"
+    assert run_id not in gateway.grants
+    assert await activities._revoke_grant("[test]", run_id) == "0"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("status", [400, 401, 409, 422])
+async def test_a_refused_grant_records_zero_and_clears_its_mark(gateway, store, status):
+    run_id = _run_id()
+    await _refused(gateway, run_id, status)
+
+    assert Decimal(await _cleanup(run_id)) == 0, "a run the gateway gave no grant spent nothing"
+    with db.connect() as conn:
+        row = conn.execute("SELECT 1 FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
+    assert row is None
+
+
+@pytest.mark.db
+async def test_a_refused_grant_after_a_live_one_still_counts_what_that_one_spent(gateway, store):
+    run_id = _run_id()
+    await _issued(gateway, run_id)
+    gateway.spend(run_id, "1.20")
+    gateway.refuse = 409
+    request = HarnessRequest(run_id=run_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="5.00")
+
+    with pytest.raises(ApplicationError):
+        await activities._issue_grant("[test]", request, "run-task-test")
+
+    assert Decimal(await _cleanup(run_id)) == Decimal("1.20")
+
+
 @pytest.fixture
 def no_store(monkeypatch):
     def refused(*args, **kwargs):
@@ -232,6 +274,48 @@ async def test_with_no_store_a_run_whose_cost_is_unknown_returns_none(gateway, n
     gateway.down = True
 
     assert await _cleanup(run_id) is None
+
+
+async def test_with_no_store_a_refused_grant_records_zero(gateway, no_store):
+    run_id = _run_id()
+    await _refused(gateway, run_id, 422)
+
+    assert Decimal(await _cleanup(run_id)) == 0
+
+
+async def test_a_refused_grant_counts_nothing_against_the_task(env, gateway, no_store, caplog):  # noqa: F811
+    # The real grant request, revoke and cleanup_run, against a gateway that refuses the grant.
+    gateway.refuse = 422
+    script = test_workflow.Script(ends={})
+    base = script.activities()
+
+    @activity.defn(name="run_harness")
+    async def run_harness(request: HarnessRequest) -> None:
+        try:
+            await activities._issue_grant("[test]", request, activity.info().workflow_id)
+        except ApplicationError as err:
+            await activities._revoke_grant("[test]", request.run_id)
+            raise err
+
+    replaced = {"run_harness", "cleanup_run"}
+    workers = [a for a in base if _Definition.from_callable(a).name not in replaced]
+    with caplog.at_level(logging.ERROR), pytest.raises(WorkflowFailureError) as failure:
+        async with Worker(
+            env.client,
+            task_queue=test_workflow.QUEUE,
+            workflows=[RunTask],
+            activities=[*workers, run_harness, activities.cleanup_run],
+        ):
+            await env.client.execute_workflow(
+                RunTask.run,
+                RunTaskInput(task="Fix the bug.", spend_limit_usd="5.00"),
+                id=f"run-task-test-{uuid.uuid4().hex[:8]}",
+                task_queue=test_workflow.QUEUE,
+            )
+
+    attempts = failure.value.cause.details[0]
+    assert [(a["decision"], a["spent_usd"]) for a in attempts] == [("final", "0")]
+    assert not any("whole spend limit" in r.getMessage() for r in caplog.records)
 
 
 async def test_a_run_whose_cost_is_unknown_counts_its_whole_spend_limit(env, caplog):  # noqa: F811 - the fixture

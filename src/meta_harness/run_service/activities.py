@@ -875,6 +875,10 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
     """Asks the HTTP Gateway for the run's grant and returns its key."""
     profile = request.candidate.profile
     payer = await _payer(request.task_id)
+    # Whether this call is the first to write the run down, here and in the store: a refusal then clears it.
+    before = await _kept_cost(tag, request.run_id)
+    fresh_in_store = before is not None and not before[0]
+    fresh_here = request.run_id not in _COSTS_HERE
     # Written down before the grant exists, so a run whose cost is never learned is known to have had one.
     await _keep_cost(tag, request.run_id, None)
     try:
@@ -891,6 +895,7 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
     except run_grants.RunGrantError as err:
         # A refusal is the request's fault and retrying repeats it. No answer, or a 503, may pass.
         if err.status in (400, 401, 409, 422):
+            await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
             raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
         raise ApplicationError(str(err), type="GatewayUnavailable") from err
     if grant["created"]:
@@ -906,6 +911,35 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
             flush=True,
         )
     return str(grant["grant_key"])
+
+
+async def _forget_refused_grant(tag: str, run_id: str, fresh_in_store: bool, fresh_here: bool) -> None:
+    """Clears the mark _issue_grant wrote for a run whose grant the HTTP Gateway refused, once the gateway
+    says it has no grant for the run. Without this the run would count its whole spend limit for a grant it
+    never had. Only a mark this request wrote is cleared: a grant from an earlier attempt still counts. When
+    the gateway cannot answer, the mark stays, and an unknown cost counts the limit."""
+    try:
+        revoked = await run_grants.revoke(run_id)
+    except run_grants.RunGrantError as err:
+        print(f"{tag} could not ask the HTTP Gateway whether run {run_id} has a grant: {err}", flush=True)
+        return
+    if revoked.get("revoked"):
+        # An earlier grant under this run id was still live: what it spent counts.
+        await _keep_cost(tag, run_id, Decimal(str(revoked["spent_usd"])))
+        return
+    if fresh_here and run_id in _COSTS_HERE and _COSTS_HERE[run_id] is None:
+        del _COSTS_HERE[run_id]
+    if not fresh_in_store:
+        return
+
+    def forget() -> None:
+        with db.connect(autocommit=True) as conn:
+            conn.execute("DELETE FROM run_service.run_cost WHERE run_id = %s AND spent_usd IS NULL", (run_id,))
+
+    try:
+        await asyncio.to_thread(forget)
+    except Exception as err:  # noqa: BLE001 - the mark stays, and the run counts its whole spend limit
+        activity.logger.error("%s could not clear run %s's grant mark in the run service's store: %s", tag, run_id, err)
 
 
 async def _revoke_grant(tag: str, run_id: str) -> str | None:
