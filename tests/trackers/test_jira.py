@@ -669,3 +669,40 @@ def test_a_pickup_status_is_a_name_or_left_out():
         "project VL: pickup_status" in reason for reason in said({"pickup_status": " "}) + said({"pickup_status": 3})
     )
     assert said({"pickup_status": " "}) and said({"pickup_status": 3})
+
+
+def test_only_atlassian_hosts_and_allowlisted_hosts_are_accepted_as_the_site(monkeypatch):
+    from meta_harness.trackers.jira import check_settings
+
+    def said(site: str) -> list[str]:
+        return check_settings({"site": site, "projects": {"VL": {}}, "default_project": "VL"}, None)
+
+    monkeypatch.delenv("MH_JIRA_ALLOWED_HOSTS", raising=False)
+    assert said(SITE) == []
+    assert said("https://evil.example.com")
+    assert said("https://atlassian.net.evil.com")
+    monkeypatch.setenv("MH_JIRA_ALLOWED_HOSTS", "jira.corp.example")
+    assert said("https://jira.corp.example") == []
+
+
+def test_a_stored_site_that_is_not_allowed_raises_before_any_request(monkeypatch):
+    import pytest
+
+    from meta_harness.trackers.base import TrackerError
+
+    monkeypatch.delenv("MH_JIRA_ALLOWED_HOSTS", raising=False)
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={})
+
+    adapter = JiraTracker(
+        "bot@example.com",
+        "t",
+        site=lambda: Site(site="https://evil.example.com"),
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(TrackerError, match="not allowed"):
+        adapter._site()
+    assert calls == []
