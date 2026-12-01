@@ -40,6 +40,7 @@ SETS_ASIDE = (
     "failed",
     "failed_long_ago",
     "failed_retries_used",
+    "failed_restarts_used",
     "review_unresolved",
     "review_unresolved_conflict",
     "review_clean_conflict",
@@ -138,6 +139,10 @@ class Facts:
     mergeable: str = "unknown"
     # Whether the supervisor may still send the task back by itself: it has not used up its tries.
     drives_left: bool = True
+    # Whether the task failed because the worker restarted, and how often it was retried after such a failure.
+    # Those retries have a count and a cap of their own, apart from drives.
+    restarted: bool = False
+    restart_retries: int = 0
     # For a parked task with an open pull request: the commit it is at, and whether the supervisor has already
     # asked for the merge at that commit and been refused for something other than a check still running.
     head: str = ""
@@ -287,6 +292,13 @@ def _failed(facts: Facts) -> Decision:
                 "failed_long_ago",
                 "the task failed because of a problem outside it, too long ago for the Task Manager to retry it without asking",
                 ask="Retry it if you still want the work: it should run now. Otherwise close its issue.",
+            )
+        if not facts.drives_left and facts.restarted:
+            return Decision(
+                "operator",
+                "failed_restarts_used",
+                f"the task failed again because the worker restarted, after the Task Manager retried it {facts.restart_retries} times for that",
+                ask="Check that the worker is not restarting in a loop, then retry the task from its page.",
             )
         if not facts.drives_left:
             return Decision(
