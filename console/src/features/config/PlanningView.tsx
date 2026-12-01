@@ -50,6 +50,7 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
                 : "A goal made from existing issues runs them without a plan."}
             </Text>
           </Stack>,
+          "Which goals get a plan from the planner before their tasks run.",
         ],
         [
           "A plan's new tasks",
@@ -66,6 +67,7 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
               onCommit={(on) => s.stage(["track_new_tasks"], on)}
             />
           </Stack>,
+          "Whether the tasks a plan creates are also added to the goal's issue tracker.",
         ],
         [
           "How the planner talks",
@@ -95,6 +97,7 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
               Applies to the planner's updates and plan summaries. Task descriptions for agents stay exact.
             </Text>
           </Stack>,
+          "The tone and technical detail of the planner's updates and plan summaries.",
         ],
         [
           "The planner's updates",
@@ -124,6 +127,7 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
               />
             </Group>
           </Stack>,
+          "Whether the planner posts updates on each goal's page, and how many a goal may have.",
         ],
         [
           "Suggested fixes",
@@ -141,6 +145,7 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
             />
             <Text size="sm" c="dimmed">Each fix is one more planning run.</Text>
           </Stack>,
+          "Whether the planner drafts fixes to its own plans.",
         ],
         [
           "Spend limit",
@@ -159,8 +164,9 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
             />
             <Text size="sm" c="dimmed">For each planning run.</Text>
           </Stack>,
+          "The most one planning run may spend.",
         ],
-        ["Similar goals", <SimilarGoalsSettings staging={s} />],
+        ["Similar goals", <SimilarGoalsSettings staging={s} />, "Whether the planner looks for earlier goals like a new one, and how it matches them."],
         [
           "Planner spending without asking",
           <Stack gap={4}>
@@ -178,6 +184,7 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
             />
             <Text size="sm" c="dimmed">The most the planner may spend on one goal for runs it starts itself: plan reviews, continuing a stopped plan, resizing tasks and fixing gaps. The amount resets each time you ask for a planning run.</Text>
           </Stack>,
+          "How much the planner may spend on a goal for runs it starts itself.",
         ],
         [
           "What the planner is shown",
@@ -209,6 +216,7 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
               />
             </Group>
           </Stack>,
+          "How many of a goal's issues, and how much of each, the planner reads.",
         ],
       ]}
     />
