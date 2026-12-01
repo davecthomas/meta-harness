@@ -51,6 +51,29 @@ class Cost:
         )
 
 
+# How far below its position a harvest reads again, to count an event that committed after a later one.
+MARGIN = 5000
+
+
+def lock(conn: psycopg.Connection, source: str) -> None:
+    """Hold a source's harvest lock until the open transaction ends: one harvest of a source at a time."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"costs.harvest:{source}",))
+
+
+def claim(conn: psycopg.Connection, source: str, events: list[tuple[str, int]]) -> set[str]:
+    """Mark events, as (event id, position), counted. Returns the ids not counted before."""
+    fresh: set[str] = set()
+    for event_id, at in events:
+        row = conn.execute(
+            "INSERT INTO costs.counted_event (source, event_id, position) VALUES (%s, %s, %s) "
+            "ON CONFLICT DO NOTHING RETURNING event_id",
+            (source, event_id, at),
+        ).fetchone()
+        if row:
+            fresh.add(event_id)
+    return fresh
+
+
 def position(conn: psycopg.Connection, source: str) -> int:
     row = conn.execute("SELECT position FROM costs.harvest WHERE source = %s", (source,)).fetchone()
     return row[0] if row else 0
@@ -67,6 +90,11 @@ def add(conn: psycopg.Connection, source: str, costs: list[Cost], upto: int) -> 
                 cost.values(),
             )
         _harvested(conn, source, upto, None)
+        conn.execute(
+            "DELETE FROM costs.counted_event WHERE source = %s AND position < "
+            "(SELECT position FROM costs.harvest WHERE source = %s) - %s",
+            (source, source, MARGIN),
+        )
 
 
 def record(conn: psycopg.Connection, costs: list[Cost]) -> None:
