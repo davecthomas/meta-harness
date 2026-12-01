@@ -4004,6 +4004,11 @@ before projects were listed holds `issue_type` and `statuses` for the whole
 site and no `projects`. It keeps working, any project allowed, until its next
 save, when the console moves both under the first project added.
 
+Jira's `site` must be an https `*.atlassian.net` host, or a host listed in the
+environment variable `MH_JIRA_ALLOWED_HOSTS` (comma-separated). A save with
+any other site is refused, and the adapter raises before any request when a
+stored site is not allowed, so the sign-in goes nowhere else.
+
 A sign-in is never in it: Jira's is the secrets `MH_JIRA_EMAIL` and
 `MH_JIRA_TOKEN`. `GET /v1/trackers` lists every supported tracker with its
 settings' description and whether it is set up and signed in. It also gives
