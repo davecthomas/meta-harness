@@ -5,7 +5,7 @@ import { getIn } from "../config/staging";
 import { api, type Tracker, type TrackerSetting } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
-import { ErrorAlert } from "../../components/ui";
+import { ErrorAlert, LabelTip } from "../../components/ui";
 import { changed, Reasons, stageOptional, type Staging } from "../config/ConfigViews";
 import { OWN } from "./refs";
 
@@ -38,7 +38,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
       <Reasons reasons={s.reasons("default")} />
       <Paper p="md" data-testid="tracker-label">
         <Stack gap={4}>
-          <Text fw={600}>Label on Muxxy's issues</Text>
+          <Text fw={600} component="div"><LabelTip label="Label on Muxxy's issues" info="The label Muxxy puts on every issue it creates or changes." /></Text>
           <InlineField
             kind="text"
             label="Label on Muxxy's issues"
@@ -116,7 +116,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
                 {tracker.settings.map((setting) => (
                   <div key={setting.name}>
                     <Text size="sm" fw={500}>
-                      {setting.label}
+                      <LabelTip label={setting.label} info={tipOf(setting, tracker)} />
                       {setting.required && <Text span c="red"> *</Text>}
                     </Text>
                     <Text size="sm" c="dimmed" mb={4}>{setting.help}</Text>
@@ -130,6 +130,11 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
       })}
     </Stack>
   );
+}
+
+// What a setting decides, in a phrase: the tracker's own help, or a plain line when it has none.
+function tipOf(setting: TrackerSetting, tracker: Tracker): string {
+  return setting.help?.trim() || `The ${setting.label.toLowerCase()} Muxxy uses in ${tracker.title}.`;
 }
 
 // A tracker's settings as they start: each required one empty, for the operator to fill in.
@@ -321,7 +326,7 @@ function EntriesSetting(props: { staging: Staging; tracker: Tracker; setting: Tr
           <Stack gap="sm">
             {(setting.settings ?? []).map((sub) => (
               <div key={sub.name}>
-                <Text size="sm" fw={500}>{sub.label}</Text>
+                <Text size="sm" fw={500} component="div"><LabelTip label={sub.label} info={tipOf(sub, tracker)} /></Text>
                 <Text size="sm" c="dimmed" mb={4}>{sub.help}</Text>
                 <SettingField staging={s} tracker={tracker} setting={sub} path={[...path, key, sub.name]} value={entry?.[sub.name]} scope={{ [one]: key }} />
               </div>
