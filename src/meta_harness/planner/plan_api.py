@@ -27,6 +27,7 @@ from meta_harness.planner import (
     plan_review,
     plan_view,
     planning,
+    planning_spend,
     plans,
     ready,
     sound,
@@ -189,6 +190,9 @@ def register(
         suggestion = suggestions.current(goal["id"])
         glance = plan_view.glance(goal, plan, *_limits(goal)) if plan else None
         review = plan_review.current(goal["id"])
+        yolo_stop = None
+        if goal.get("autonomy") == yolo.YOLO and plan and not goal.get("plan_task_id"):
+            yolo_stop = planning_spend.refusal(goal, planning.settings(), tasks, events)
         return {
             # The plan's adversarial review: who reviewed, its rounds, and every finding with its status; None
             # when the plan has none.
@@ -213,6 +217,7 @@ def register(
                     review,
                     _review_usd(),
                     choosing=plan is None and goal["status"] == "planning" and ready.waits_for_choice(goal["id"]),
+                    yolo_stop=yolo_stop,
                 ),
             ),
             # The plan's figures for a glance, and what it changes about the version it is compared with.

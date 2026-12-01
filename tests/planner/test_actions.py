@@ -151,6 +151,33 @@ def test_a_canceled_review_of_an_older_version_offers_another():
     assert all(b["action"] != "review_plan" for b in same["buttons"])
 
 
+def test_yolo_spend_stop_keeps_approve_for_a_ready_plan_and_stops_runs():
+    goal = {"id": "g-1", "status": "planning", "autonomy": "yolo", "plan_task_id": None}
+    plan = {"version": 1, "drafts": [{}]}
+    reason = "planning has spent its limit"
+
+    ready = actions.plan_decision(goal, plan, yolo_stop=reason)
+    assert ready["buttons"][0]["action"] == "approve_plan"
+    assert ready.get("yolo_stop") is None
+
+    invalid = actions.plan_decision(goal, {**plan, "invalid": ["too large"]}, yolo_stop=reason)
+    assert invalid == {
+        "state": "waiting",
+        "says": reason,
+        "buttons": [{"action": "replan", "label": "Plan again"}],
+        "yolo_stop": reason,
+    }
+
+    stopped = actions.plan_decision(goal, {**plan, "stopped_at": "turns"}, yolo_stop=reason)
+    assert stopped["buttons"][0]["action"] == "replan"
+    assert stopped["yolo_stop"] == reason
+
+    review = {"findings": [{"status": "open", "severity": "blocking", "says": "a problem"}], "counts": {"found": 1}}
+    blocked = actions.plan_decision(goal, plan, review=review, yolo_stop=reason)
+    assert blocked["state"] == "waiting"
+    assert blocked["buttons"][0]["action"] == "replan"
+
+
 def test_a_plan_being_approved_says_its_progress_and_offers_no_button():
     plan = {"version": 1, "drafts": [{"draft_id": "a"}, {"draft_id": "b"}], "created": {"a": "o/r#1"}}
 
