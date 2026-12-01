@@ -1981,7 +1981,24 @@ def create_app(
         goal = await asyncio.to_thread(load, goal_id)
         states = await current_states(goal)
         shown = await asyncio.to_thread(issues_view, goal_id)
+        await read_missing_titles(goal, shown)
         return {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown}
+
+    async def read_missing_titles(goal: dict, shown: list[dict]) -> None:
+        """Give a row with no task and no title the issue's title, read from its tracker and kept on the link,
+        so a goal that started shows it before a sweep has read the issue. A failed read leaves the row as it was."""
+        source = goal_tracker(tracker, goal)
+        for row in shown:
+            if row["title"] or row["task_id"]:
+                continue
+            try:
+                issue = await source.read(row["ref"])
+            except Exception as err:  # noqa: BLE001 - a title is a convenience: the page loads without it
+                log.warning("goal %s: could not read the title of %s: %s", goal["id"], row["ref"], err)
+                continue
+            row["title"] = issue.title[:300]
+            with app.state.pool.connection() as conn:
+                store.set_link_title(conn, row["ref"], row["title"])
 
     def issues_view(goal_id: str) -> list[dict]:
         with app.state.pool.connection() as conn:
