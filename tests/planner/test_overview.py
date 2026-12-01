@@ -260,6 +260,7 @@ def no_costs():
     with db.connect(autocommit=True) as conn:
         conn.execute("DELETE FROM costs.daily_cost")
         conn.execute("DELETE FROM costs.harvest")
+        conn.execute("DELETE FROM costs.counted_event")
 
 
 def test_the_event_carries_the_cost_and_it_is_counted_as_planning(world, monkeypatch, no_costs):
