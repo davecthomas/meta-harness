@@ -38,56 +38,43 @@ flowchart TB
         RUN["Task execution<br/><b>Run service worker</b>"]
     end
 
-    subgraph AI["Model access: ai-api-unified"]
-        ROUTE["Model routing<br/><b>ai-api-unified library, in the worker</b>"]
-        GW["Model gateway<br/><b>HTTP Gateway, built on ai-api-unified</b>"]
-    end
-
-    subgraph BOX["Isolation: one Docker sandbox per run"]
-        HAR["Agent harness<br/><b>pi and the harness server</b>"]
-    end
-    NET["Network control<br/><b>Egress proxy</b>"]
-
     subgraph REC["Records"]
         EV["Event log<br/><b>Event service</b>"]
         DB[("State and locks<br/><b>Postgres</b>")]
+    end
+
+    NET["Network control<br/><b>Egress proxy</b>"]
+    subgraph BOX["Isolation: one Docker sandbox per run"]
+        HAR["Agent harness<br/><b>pi and the harness server</b>"]
+    end
+
+    subgraph AI["Model access: ai-api-unified"]
+        ROUTE["Model routing<br/><b>ai-api-unified library, in the worker</b>"]
+        GW["Model gateway<br/><b>HTTP Gateway, built on ai-api-unified</b>"]
     end
 
     HOST["Code host<br/><b>GitHub</b>"]
     PROV["Model providers<br/><b>Anthropic, OpenAI and others</b>"]
 
     UI -->|goals and decisions| PLAN
-    UI -->|task actions| TASKS
-    UI -->|kill switch| SCHED
     TRK <-->|issues and progress| PLAN
-    PLAN -->|tasks and next steps| TASKS
-    PLAN -->|is it running?| WF
-    PLAN -->|planning and writing calls| GW
-    PLAN <-->|pull request state and comments| HOST
-    SCHED -->|ready tasks| TASKS
-    SCHED -->|goal limits| PLAN
+    PLAN -->|tasks| TASKS
+    TASKS -->|ready tasks| SCHED
     SCHED -->|start, signal, cancel| WF
     WF <-->|steps and results| RUN
-    RUN -->|status and pull request| TASKS
-    RUN -->|goal rules, budget and payer| PLAN
-    RUN -->|task to route| ROUTE
-    RUN -->|run grants and writing calls| GW
-    RUN -->|create and remove| BOX
-    RUN <-->|run, events, messages| NET
-    NET <-->|run, events, messages| HAR
-    HAR -->|model turns| NET
+    CP -->|state and events| REC
+    RUN -->|state and events| REC
+    RUN -->|choose a model| ROUTE
+    RUN <-->|code, checks, reviews, merges| HOST
+    RUN <-->|work and results| NET
+    NET <-->|all sandbox traffic| HAR
     NET -->|model turns| GW
-    NET -->|downloads| HOST
-    RUN <-->|clone, push, checks, review, merge| HOST
+    PLAN -->|planning and writing calls| GW
     ROUTE -->|classify| PROV
     GW -->|model calls| PROV
-    CP <-->|events| EV
-    RUN <-->|events| EV
-    EV -->|history and live events| UI
-    CP --> DB
-    RUN --> DB
-    EV --> DB
 ```
+
+The arrows show the main path. Each system's section below gives its other connections.
 
 - **The control plane's services decide, and its worker acts.** Temporal remembers each step, so a worker restart does
   not lose a task's place.
