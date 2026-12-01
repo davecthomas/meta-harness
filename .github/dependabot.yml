@@ -1,6 +1,6 @@
 # Updates as pull requests, once a week: one for each of the Python lock file, the console's and the harness
-# server's packages, and the actions the workflows pin by commit. Minor and patch updates only, grouped, so a
-# week's pull request is one that can merge. A major version changes what the code must do, so it is a change
+# server's packages, the pi agent's packages, and the actions the workflows pin by commit. Minor and patch
+# updates only, grouped, so a week's pull request is one that can merge. A major version changes what the code must do, so it is a change
 # someone asks for, and the nightly audit (security.yml) says when one is needed for a vulnerability.
 version: 2
 updates:
@@ -23,6 +23,12 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
     groups:
+      # pi-coding-agent pins pi-ai and the other pi packages exactly, so they move together in a pull request of
+      # their own, apart from the console's updates. A dependency joins the first group that matches it, so this
+      # group comes before npm.
+      pi:
+        patterns: ["@earendil-works/*"]
+        update-types: ["minor", "patch"]
       npm:
         patterns: ["*"]
         update-types: ["minor", "patch"]
