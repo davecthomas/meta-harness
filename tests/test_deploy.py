@@ -723,3 +723,34 @@ def test_the_gateway_writes_its_cost_log_and_artifacts_where_its_user_may_write(
     made = boot.index('install -d -o mh-svc -g mh -m 750 "$STATE/gateway"')
     assert boot.index("useradd --system --create-home --shell /usr/sbin/nologin mh-svc") < made, "its owner exists"
     assert made < boot.index('log "systemd units"'), "the directory is there before the gateway restarts"
+
+
+def _guard():
+    spec = importlib.util.spec_from_file_location("platform_guard", ROOT / "deploy" / "platform_guard.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _change(address, actions, before=None, after=None):
+    return {
+        "address": address,
+        "type": address.split(".")[0],
+        "change": {"actions": actions, "before": before, "after": after},
+    }
+
+
+def test_guard_refuses_authoritative_grants_condition_edits_and_unlisted_deletes():
+    guard = _guard()
+    binding = _change("google_project_iam_binding.x", ["create"], None, {"role": "roles/owner"})
+    assert guard.refusals({"resource_changes": [binding]})
+    provider = _change(
+        "google_iam_workload_identity_pool_provider.github",
+        ["update"],
+        {"attribute_condition": "a"},
+        {"attribute_condition": "b"},
+    )
+    assert guard.refusals({"resource_changes": [provider]})
+    assert guard.refusals({"resource_changes": [_change("google_storage_bucket.b", ["delete"], {})]})
+    firewall = _change("google_compute_firewall.edge", ["delete"], {"name": "x"})
+    assert guard.refusals({"resource_changes": [firewall]}) == []

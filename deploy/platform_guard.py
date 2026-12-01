@@ -11,8 +11,10 @@ stdin and exits 1, naming each resource, when the plan deletes or replaces:
   Actions, and its access to the Terraform state. Without them the next
   deploy could not run, so it could not put the grant back.
 
-Any other change applies: new resources, updates in place, and removed
-grants and firewall rules. A refused change needs `make platform`, by hand.
+A deploy also refuses to create or update a *_iam_policy or *_iam_binding,
+to change any attribute_condition, and to delete a type other than an IAM
+member or a firewall rule. Other changes apply: new resources, updates in
+place, and removed grants and firewall rules. A refused change needs `make platform`, by hand.
 """
 
 import json
@@ -45,15 +47,27 @@ PROTECTED_TYPES = {
 DEPLOY_ACCOUNT = "serviceAccount:mh-deploy-sa@"
 LOCKOUT_ROLES = {"roles/iam.workloadIdentityUser", "roles/storage.objectAdmin", "roles/storage.legacyBucketReader"}
 
+# Authoritative grants: they replace every other member, so a deploy never creates or edits them.
+AUTHORITATIVE_SUFFIXES = ("_iam_policy", "_iam_binding")
+# Types a deploy may delete besides IAM members.
+DELETABLE_TYPES = {"google_compute_firewall"}
+
 
 def refusals(plan: dict) -> list[str]:
     """Why the plan may not be applied by a deploy: one line per resource, empty when it may."""
     reasons = []
     for change in plan.get("resource_changes", []):
-        if "delete" not in change["change"]["actions"]:
-            continue
-        verb = "replaces" if "create" in change["change"]["actions"] else "deletes"
+        actions = change["change"]["actions"]
         before = change["change"].get("before") or {}
+        after = change["change"].get("after") or {}
+        if "create" in actions or "update" in actions:
+            if change["type"].endswith(AUTHORITATIVE_SUFFIXES):
+                reasons.append(f"the plan changes {change['address']}, which sets every member of its role")
+            if before.get("attribute_condition") != after.get("attribute_condition"):
+                reasons.append(f"the plan changes the attribute_condition of {change['address']}, which gates sign-in")
+        if "delete" not in actions:
+            continue
+        verb = "replaces" if "create" in actions else "deletes"
         if change["type"] in PROTECTED_TYPES:
             reasons.append(f"the plan {verb} {change['address']}")
         elif (
@@ -62,6 +76,8 @@ def refusals(plan: dict) -> list[str]:
             and (DEPLOY_ACCOUNT in str(before.get("member")) or before.get("role") == "roles/iam.workloadIdentityUser")
         ):
             reasons.append(f"the plan {verb} {change['address']}, which the deploy account needs to deploy")
+        elif change["type"] not in DELETABLE_TYPES and not change["type"].endswith("_iam_member"):
+            reasons.append(f"the plan {verb} {change['address']}, a type a deploy may not delete")
     return reasons
 
 
