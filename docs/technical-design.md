@@ -45,7 +45,7 @@ isolated sandboxes, on a harness profile and model that fit it. One task's failu
 
 ## Goal seeking
 
-The meta-harness exists to get a goal's work merged. These rules judge every component.
+The meta-harness gets a goal's work merged. These rules judge every component.
 
 ### First principles
 
@@ -157,7 +157,7 @@ Assertive still has a person approve the plan.
 - **A page says one thing about a plan.** It shows the sentence from `actions.plan_decision` once and writes no other.
 - **A new goal is compared with the open ones.** New goal offers an action for each similar goal and records every
   answer (`planner/similar_goals.py`, `docs/specs/similar-goals.md`).
-- **A page's parts move together.** They reread on one shared signal, and outdated text is held back
+- **A page's parts update together.** They reread on one shared signal, and outdated text is held back
   (`console/src/features/goals/goalSync.ts`, `useWorkStream`).
 - **An error reaches a person.** Service errors become events listed in what needs the sysadmin
   (`meta_harness/problems.py`).
@@ -166,7 +166,7 @@ Assertive still has a person approve the plan.
 
 ### Who speaks
 
-Two roles talk to people, each in the first person, in one place, with its own mark:
+The roles that talk to people use the first person. Each has its own place and mark:
 
 - **Goal Planner:** decides a goal's tasks, their size, split and order. It speaks on the goal's page, casually and
   with little technical detail.
@@ -1270,7 +1270,7 @@ The `route` activity sends the task prompt to the classify-only router as the la
 classifier reads (`run_service/routing.py`). Tasks share a router client, so each call sets its own `route_floor` and
 `route_ceiling`. `config/models.json` ships the `standard` and `complex` tiers and the classifier order.
 
-- **Classifier:** one that fails, times out, refuses or names no tier gives way to each fallback in order, then
+- **Classifier:** one that fails, times out, refuses or names no tier is followed by each fallback in order, then
   `default_tier` (`docs/specs/classifier-fallback.md`). A save refuses a fallback on the same provider as one before
   it. A fallback with no key is left out with a warning. Jev's `TYPESAFE_API_KEY` is a deployment key. The shipped
   router sets no `min_confidence`, which would send unsure picks up a tier.
@@ -1282,8 +1282,8 @@ classifier reads (`run_service/routing.py`). Tasks share a router client, so eac
 - **Bounds:** `complexity: high` sets `route_floor: "complex"`. A task's `max_tier` sets `route_ceiling` and comes
   first. Otherwise a small or medium issue is held to `default_tier` (`task_activities._ceiling`). The Task Manager's
   stronger-model retry raises the floor and lifts that size ceiling.
-- **Escalation:** an infrastructure failure tries the next candidate. With `on_exhausted: escalate`, a used-up tier
-  gives way to the one above, within the ceiling.
+- **Escalation:** an infrastructure failure tries the next candidate. With `on_exhausted: escalate`, the
+  tier above follows a used-up one, within the ceiling.
 - **Pins:** pinned tasks, reviews and fixes skip routing and never escalate. A pinned task tries its pairs in order.
 
 The workflow takes routing only from the `route` result and cost only from Collect, never from library events. It
@@ -1338,8 +1338,8 @@ The workflow then decides:
   stronger-model remedy or an operator repeats a run that ended for good.
 - When every allowed candidate fails on infrastructure, the task fails with every run listed.
 
-Publish posts the text between `<pr-summary>` and `</pr-summary>` after the writing pass. An unusable summary gives
-way to one from the run's record or changed files. That one says so, quotes none of the run's words and skips the
+Publish posts the text between `<pr-summary>` and `</pr-summary>` after the writing pass. One from the
+run's record or changed files replaces an unusable summary. That one says so, quotes none of the run's words and skips the
 pass (`run_service/pr_summary.py`). `pull_request_summary` records each opening and fix-round summary with its source
 (`run`, `recorded` or `files`). It bypasses the client outbox, and Publish retries until it is stored. A retry records
 the posted summary and adds no second section.
@@ -2066,7 +2066,7 @@ kind, versioned and available to every goal.
   most 200, 256 KB each and 2 MB in all. Paths stay inside the skill.
 - A profile names its skills, which must exist, and needs the `read` tool. A
   skill a profile names cannot be removed.
-- `POST /run` carries the files. The server writes them outside the workspace,
+- `POST /run` sends the files. The server writes them outside the workspace,
   so none reaches the pull request, and loads no others. If the skills cannot
   be read, the run goes on without them.
 - Skill scripts run in the sandbox, under the profile's allowlist and the
@@ -2279,7 +2279,7 @@ wasted spend.
   limit. That `402 run_grant_spend_limit` ends the run `ERROR` with
   `spend_limit`.
 - **Time:** the harness server ends a run `EXPIRED` at `max_minutes`. The
-  activity timeout and grant expiry are the backstops.
+  activity timeout and grant expiry also stop it.
 - **Goal:** budgets hold admission (below). A running task's grants count
   against its goal until each run is recorded, for at most 24 hours. One lock
   per goal stops two runs being promised the same money
@@ -2317,8 +2317,8 @@ paths takes no area, and neither does one resumed only to merge
 (`resume: merge`). Each still holds a lock row that counts it as running. An
 open pull request's task counts too, but its areas block no one.
 
-Locks are Postgres rows that expire after 6 hours, so a dead scheduler cannot
-strand a repo. The scheduler renews them while a task is `queued`, `running` or
+Locks are Postgres rows that expire after 6 hours, so a stopped
+scheduler cannot leave a repo locked. The scheduler renews them while a task is `queued`, `running` or
 `taken_over`. An advisory lock per repo keeps two schedulers from locking one
 area.
 
@@ -2338,16 +2338,16 @@ it off).
 
 | Owner | Meaning |
 |---|---|
-| `workflow` | Its RunTask workflow moves it |
+| `workflow` | Its RunTask workflow runs it |
 | `scheduler` | Admission starts it or records why it holds it |
-| `planner` | Its goal's sweep moves it, or the planner splits its issue |
+| `planner` | Its goal's sweep acts on it, or the planner splits its issue |
 | `supervisor` | The supervisor acts on it or watches it |
 | `operator` | It waits on a person, and its standing says what for |
 
 Each task has exactly one owner. A task that is over, or [set aside](#what-a-goal-goes-on-without), is recorded under
 `planner`.
 
-- `rules.decide` is a pure, total function of a task's facts. A new status needs a rule. Tests walk every combination.
+- `rules.decide` is a pure, total function of a task's facts. A new status needs a rule. Tests check every combination.
   They fail one with no owner, an operator with no ask, or a driver that does not cover the task.
 - A pass saves the task's owner, reason, ask, `moves` and review account (`saw`) in `supervisor.standing`. A changed
   standing records `task_standing`. The Task API serves the standing.
@@ -2367,12 +2367,12 @@ Each task has exactly one owner. A task that is over, or [set aside](#what-a-goa
 - Retries after the worker's restart use `restart_retries`, capped at five. Then an operator checks for a restart loop.
   An operator sending the task back resets both counts, and so does `start_over`.
 - A system failure is retried after 5 minutes, 30 minutes, then 2 hours, and only within a day of failing.
-- A recovery, and every send-back except `start_over`, carries what the task spent (`spent_carried_usd`). It never
+- A recovery, and every send-back except `start_over`, keeps what the task spent (`spent_carried_usd`). It never
   renews the spend limit. Only `start_over`, or an operator sending the task back, does.
 - A failed action is tried again after a doubling wait of up to an hour. The Task API refuses an action that no longer
   applies.
 - Checks or mergeability still unknown after a day are an operator's, unless the task is set aside. The code host's
-  word decides: `clean`, `conflict`, `checks_failed`, `checks_pending`, `blocked` or `unknown` (`supervisor/pulls.py`).
+  answer decides: `clean`, `conflict`, `checks_failed`, `checks_pending`, `blocked` or `unknown` (`supervisor/pulls.py`).
 - A goal that asks first (`ask`) is asked before `merge`, `review`, `retry`, `retry_stronger`, `fix_again` and
   `start_over`. The action is its first button. A merge already asked for is not asked again.
 
@@ -3100,7 +3100,7 @@ be in its project (422 otherwise).
 
 **Choices.** `GET /v1/trackers/{scheme}/choices/{setting}` lists a setting's
 options. Jira's `issue_type`, `statuses` and `pickup_status` come only from the
-named project, since a status of another workflow moves none of its issues.
+named project, since a status of another workflow fits none of its issues.
 
 New goal `choice` settings take no free text, except `assignee` when its list
 cannot be read. Other fields follow `AGENTS.md`, Console. Jira's listed
@@ -3165,8 +3165,8 @@ retry doubles no comment. A Jira issue must be Done before its goal is met.
 #### Sweeps and follow-ups
 
 A sweep (`planner/sweep.py`) covers each `active` or `budget_exhausted` goal
-every `MH_PLANNER_SWEEP_SECONDS`. The tracker owns what the work is; the
-meta-harness owns what happened to it.
+every `MH_PLANNER_SWEEP_SECONDS`. The tracker holds each issue's text, and
+the meta-harness records what happened to its work.
 
 - The sweep reads the pull requests and checks of `ready` and
   `review_unresolved` tasks ([Review loop](#review-loop)), and pull requests
@@ -3221,7 +3221,7 @@ when the user confirms.
 | Jira | The goal's project's assignable users, by account id or a display name that names one person. The list is kept ten minutes, but a failed read is not. `assign` checks each time |
 | Own tracker | Console users who may sign in, by email |
 
-- **When.** A plan's or split's issue is assigned by a second call right after
+- **When.** A second call assigns a plan's or split's issue right after
   it is created (`planning.py`, `split_issue.py`). On every tracker, an issue
   the goal takes in with no assignee is assigned when its task starts. Once
   settled, it is not looked at again while the planner runs.
@@ -3307,8 +3307,8 @@ interrupted approval can continue without making one twice.
   They go to the goal's tracker, or to the own tracker with `track: false`.
 - A kept issue joins with its waits (`issue_link.planned_at`,
   `plan_depends_on`), which the sweep adds to those in its text.
-- A split issue is held with its replacements, and its parts are covered by the
-  plan. An issue left out is marked removed, so its label does not bring it
+- A split issue is held with its replacements, and the plan covers its
+  parts. An issue left out is marked removed, so its label does not bring it
   back.
 - An issue the plan took in is not held for size or gaps, since the plan was
   its review. Its size still sets its task's limit.
@@ -3532,7 +3532,7 @@ weighing are needs, never in an update's body.
   is logged, shown on the page and tried again at the next pass.
 - `updates` turns them off, and sets the model (else goal drafting's),
   `max_per_goal` and `min_seconds`. One that asks for action is replaced as
-  soon as the goal moves, whatever `min_seconds` says.
+  soon as the goal changes, whatever `min_seconds` says.
 - Each has a `plan_version`. If that is older than the plan, the panel says so
   and asks nothing.
 
@@ -3648,7 +3648,7 @@ without them.
 - It repeats one that may have been acted on only when that is harmless. Those
   failures are a read timeout, a dropped reply, 408, 425, 500, 502 and 504. GET,
   HEAD, OPTIONS, PUT and DELETE are harmless, and so is a POST the client marks
-  `safe`. A safe POST only reads, or carries its own id as an event batch does.
+  `safe`. A safe POST only reads, or has its own id as an event batch does.
 - It logs each retry as a warning, a recovery at info and a final failure as an
   error. A line names the method, host and path, and never the query string.
 - The edge's forwarding loop follows the same rule while a service restarts,
@@ -4084,8 +4084,8 @@ page shows warnings and errors, and a failed deploy opens an issue.
   takes a per-container bearer token, which is never in its environment.
 - **Secrets.** Prompts, task specs and logs contain no secret. The HTTP
   Gateway makes a run's model calls with the provider keys; the classifier
-  calls its provider directly. The VM's environment file holds provider keys
-  and is shared by its services ([Managed services](#managed-services)).
+  calls its provider directly. The VM's environment file holds provider keys,
+  and its services share it ([Managed services](#managed-services)).
 - **Untrusted text.** Task descriptions, review findings and CI output are
   untrusted. Prompt templates put them between markers and tell the model to
   treat them as data (`src/meta_harness/run_service/prompts/`). The HTTP
@@ -4146,7 +4146,7 @@ Storage:
 - If one fails, nothing on Google Cloud changes. The deploy opens an issue
   that names each failed check and links its run.
 - One deploy runs at a time, and a newer merge replaces a queued one. A deploy
-  waiting for checks stops if main moves, and the newer one carries both. Once
+  waiting for checks stops if main has a newer commit, and the newer one deploys both. Once
   a deploy starts changing things, it finishes.
 - The merged pull request's task waits for the deploy, and a failure becomes
   its fix run ([Review loop](#review-loop)). A failed deploy also opens an
