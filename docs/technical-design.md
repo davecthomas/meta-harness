@@ -903,8 +903,8 @@ workflow tries its candidates in order.
 - **Users' models and keys:** a goal owner's models can replace a tier's. When the owner's keys pay, candidates
   without a matching key are left out. If none remain, the task fails.
 - **Next tier:** the next candidate runs only after a failure that it could avoid. [Running a
-  candidate](#running-a-candidate) lists these. After the last candidate, `escalate` in `on_exhausted` allows the next
-  tier up, within the ceiling.
+  candidate](#running-a-candidate) lists these failures. After the last candidate, `escalate` in `on_exhausted` allows
+  the next tier up, within the ceiling.
 - **Pinned tasks:** a pin names the task's candidates. Pinned tasks, reviews and fixes skip routing and never move up
   a tier.
 
