@@ -5,6 +5,7 @@ import { boxKind, KIND_COLORS, KIND_ICONS } from "./kinds";
 import type { MhEvent, PullChecks } from "../../api";
 import { usd } from "../../money";
 import { when } from "../../components/ui";
+import { BOX_BORDER_WIDTH, BOX_EDGE_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { checksLine } from "./Checks";
 import { Timeline } from "./Timeline";
 import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, totals, type Step, type Tone } from "./path";
@@ -13,15 +14,16 @@ import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, total
 const WIDE = 184;
 const GAP = 16;
 const BACK = 34;
-// The lines between steps, and a step's edge. The theme's own border color and a 2-pixel line were too faint to
-// follow in the dark theme; these read in both.
+// The lines between steps. The theme's own border color and a 2-pixel line were too faint to follow in the
+// dark theme; these read in both. A step's own border is the one the Board and the Graph use (boxBorder.ts).
 const LINE_WIDTH = 3;
 const LINE = "var(--mantine-color-gray-5)";
-const EDGE = "2px";
 const middle = (column: number) => column * (WIDE + GAP) + WIDE / 2;
 
 // How a step went, shown on the box's left edge. The icon's color is the box's kind, never one of these.
 export const COLORS: Record<Tone, string> = { ok: "teal", bad: "red", warn: "yellow", plain: "gray" };
+// The border color each tone's left edge is drawn in. A plain step's edge is the neutral border.
+export const EDGES: Record<Tone, BoxColor> = { ok: "teal", bad: "red", warn: "yellow", plain: "neutral" };
 
 // A step's numbers on one line: how long, what it cost, how many turns.
 // How often a step that is still going shows its time again.
@@ -61,12 +63,15 @@ export function About({ step }: { step: Step }) {
 function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: boolean; step: Step; now: number; picked: boolean; onPick: () => void; checks?: PullChecks | null }) {
   const kind = boxKind(step, planner);
   const Icon = KIND_ICONS[kind];
-  const color = COLORS[step.tone];
+  const colors = useBoxBorder();
+  const [hovered, setHovered] = useState(false);
   const waiting = step.kind === "wait" || step.kind === "parked";
-  const edge = picked || step.now ? `var(--mantine-color-${step.now ? "blue" : "gray"}-6)` : LINE;
+  // Now keeps its blue. A picked box, or one under the pointer, has the strong border; the rest the neutral one.
+  // Only the color changes, never the width, so no box moves when its state does.
+  const edge = step.now ? colors.blue : picked || hovered ? colors.strong : colors.neutral;
   return (
     <Tooltip label={<About step={step} />} multiline withArrow openDelay={250} position="bottom">
-      <UnstyledButton onClick={onPick} aria-pressed={picked} data-testid={`step-${step.key}`} w="100%">
+      <UnstyledButton onClick={onPick} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} aria-pressed={picked} data-testid={`step-${step.key}`} w="100%">
         <Paper
           p={8}
           withBorder
@@ -75,16 +80,16 @@ function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: bo
             borderTopStyle: waiting ? "dashed" : "solid",
             borderRightStyle: waiting ? "dashed" : "solid",
             borderBottomStyle: waiting ? "dashed" : "solid",
-            borderTopWidth: EDGE,
-            borderRightWidth: EDGE,
-            borderBottomWidth: EDGE,
+            borderTopWidth: BOX_BORDER_WIDTH,
+            borderRightWidth: BOX_BORDER_WIDTH,
+            borderBottomWidth: BOX_BORDER_WIDTH,
             borderTopColor: edge,
             borderRightColor: edge,
             borderBottomColor: edge,
-            borderLeftWidth: 6,
+            borderLeftWidth: BOX_EDGE_WIDTH,
             borderLeftStyle: "solid",
-            borderLeftColor: `var(--mantine-color-${color}-6)`,
-            boxShadow: step.now ? "0 0 0 2px var(--mantine-color-blue-light)" : undefined,
+            borderLeftColor: colors[EDGES[step.tone]],
+            boxShadow: step.now ? `0 0 0 2px ${colors.ring}` : undefined,
           }}
         >
           <Stack gap={2}>
