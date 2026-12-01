@@ -1684,6 +1684,22 @@ def create_app(
             body.tracker_settings = under
         return f"{spec.name or splits.short(issue.ref) + ': ' + issue.title}"[:200], issue.body[: specs.MAX_CHARS]
 
+    def goal_source(body: GoalIn, assigned: bool) -> list[str]:
+        """What the goal is created from, as the page names it. A spec or a prompt stands in for the label, which
+        the plan's issues share. The prompt's text is never kept."""
+        found: list[str] = []
+        if body.spec is not None:
+            found.append(splits.short(body.spec.ref) if body.spec.ref else (body.spec.name or "").strip())
+        elif body.modality in store.PLANNED_MODALITIES:
+            found.append("prompt")
+        elif body.label:
+            found.append(body.label)
+        if body.refs:
+            found.append("picked issues")
+        if assigned:
+            found.append("assigned issues")
+        return list(dict.fromkeys(f for f in found if f))
+
     def mode_allowed(mode: str | None) -> None:
         """Refuses a level of autonomy the sysadmin does not offer (the task policy's autonomy_modes)."""
         offered = kinds.autonomy_modes(config_store.current_document("task_policy"))
@@ -1750,6 +1766,7 @@ def create_app(
             # Planned before any task runs: a goal that plans its issues from its description always, and one
             # that takes existing issues when the planning configuration says every goal is.
             "planned": planned or planning.plans_every_goal(),
+            "source": goal_source(body, assigned),
         }
         try:
             with app.state.pool.connection() as conn:
