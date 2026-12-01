@@ -8,6 +8,9 @@ import { GoalsPage } from "./GoalsPage";
 import { theme } from "../../theme";
 import { setTrackers } from "../trackers/refs";
 import type { Trackers } from "../trackers/api";
+import { forgetNeeds, needsYouItems, type ServerNeed } from "../overview/needsYou";
+import { goalChanged } from "./goalSync";
+import { NeedButton } from "./needActions";
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -16,6 +19,8 @@ function respond(body: unknown, status = 200) {
 afterEach(() => {
   vi.unstubAllGlobals();
   setTrackers(null);
+  // The list of what needs the operator is one copy for the console: one test's is not the next one's.
+  forgetNeeds();
 });
 
 const SAVED = {
@@ -687,4 +692,136 @@ test("the planner's events open Settings and Work", async () => {
   await waitFor(() => expect(selected()).toEqual(["Settings"]));
   act(() => void window.dispatchEvent(new CustomEvent("mh:show-issues")));
   await waitFor(() => expect(selected()).toEqual(["Work"]));
+});
+
+// What needs the operator, as GET /v1/needs serves it.
+function served(action: string, more: Partial<ServerNeed> = {}): ServerNeed {
+  return { key: `${action}:${more.task_id || "g-1"}`, what: "Why it waits.", ref: "", action: action as ServerNeed["action"], task_id: "", pr_url: "", asks: action, title: "", since: "", goal_id: "g-1", goal: "Fix issue #55", label: "", ...more };
+}
+
+// The goal page over a fake API whose GET /v1/needs answers what `needs.now` holds when it is read. away: the
+// app opens at "/", which stands in for the Overview's Needs you: each row's Open link and its need's button.
+function renderNeeds(path: string, needs: { now: ServerNeed[] }, away = false) {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (url.startsWith("/v1/needs")) return respond({ needs: needs.now, count: needs.now.length });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond({ ...goal("active"), planned: true, issues: [] });
+  });
+  const seen = { at: "" };
+  function Where() {
+    seen.at = useLocation().search;
+    return null;
+  }
+  function NeedsYou() {
+    const navigate = useNavigate();
+    const rows = needsYouItems(needs.now);
+    return (
+      <>
+        {rows.map((row) => <button key={row.key} type="button" onClick={() => navigate(row.to)}>Open {row.need.action}</button>)}
+        {rows.map((row) => <NeedButton key={`b-${row.key}`} need={row.need} planning={false} goalId={row.need.goal_id} label={null} onDone={() => undefined} away />)}
+      </>
+    );
+  }
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/" element={away ? <NeedsYou /> : null} />
+          <Route path="/goals/:goalId" element={<><GoalPage /><Where /></>} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  return { asked, seen };
+}
+
+const mark = (tab: string) => within(screen.getByRole("tab", { name: new RegExp(`^${tab}`) })).queryByTestId("tab-need-mark");
+
+// Records what is scrolled to, by its id.
+function watchScrolls() {
+  const scrolled: string[] = [];
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+    scrolled.push(this.id);
+  });
+  return { scrolled, done: () => spy.mockRestore() };
+}
+
+test("a tab is marked with how many of the goal's needs are in it: Plan, Work and Spend", async () => {
+  const needs = {
+    now: [
+      served("accept_fix"),
+      served("retry", { task_id: "t-1" }),
+      served("split_or_run", { ref: "github:o/r#2" }),
+      served("raise_budget"),
+      // Another goal's need is not this page's.
+      served("approve_plan", { goal_id: "g-2" }),
+    ],
+  };
+  renderNeeds("/goals/g-1", needs);
+
+  expect(await screen.findByRole("tab", { name: "Plan 1 needs you" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Work 2 need you" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Spend 1 needs you" })).toBeTruthy();
+  expect(within(screen.getByRole("tab", { name: "Work 2 need you" })).getByLabelText("2 need you").textContent).toBe("2");
+  expect(mark("Overview")).toBeNull();
+  expect(mark("Settings")).toBeNull();
+});
+
+test("no tab is marked when nothing needs the user", async () => {
+  const { asked } = renderNeeds("/goals/g-1", { now: [served("approve_plan", { goal_id: "g-2" })] });
+  await waitFor(() => expect(asked.some((u) => u.startsWith("/v1/needs"))).toBe(true));
+  await screen.findByRole("tab", { name: "Work" });
+  await act(async () => new Promise((done) => setTimeout(done, 50)));
+  expect(screen.queryAllByTestId("tab-need-mark")).toHaveLength(0);
+  for (const tab of ["Overview", "Plan", "Work", "Spend", "Settings"]) expect(screen.getByRole("tab", { name: tab })).toBeTruthy();
+});
+
+test("a tab's mark goes away once a live update says the need is settled", async () => {
+  const needs = { now: [served("retry", { task_id: "t-1" })] };
+  renderNeeds("/goals/g-1", needs);
+  expect(await screen.findByRole("tab", { name: "Work 1 needs you" })).toBeTruthy();
+
+  // The task was retried elsewhere: the goal's stream says the goal changed, and the page reads the list again.
+  needs.now = [];
+  act(() => goalChanged("g-1"));
+  await waitFor(() => expect(screen.queryAllByTestId("tab-need-mark")).toHaveLength(0));
+  expect(screen.getByRole("tab", { name: "Work" })).toBeTruthy();
+});
+
+test("a need's button on the page opens its tab and scrolls to the need", async () => {
+  const scrolls = watchScrolls();
+  renderNeeds("/goals/g-1?tab=overview", { now: [] });
+  await waitFor(() => expect(selected()).toEqual(["Overview"]));
+  act(() => void window.dispatchEvent(new CustomEvent("mh:open-need", { detail: { goalId: "g-1", action: "raise_budget" } })));
+  await waitFor(() => expect(selected()).toEqual(["Spend"]));
+  await waitFor(() => expect(scrolls.scrolled).toContain("goal-budget"));
+  // Another goal's need opens nothing here.
+  act(() => void window.dispatchEvent(new CustomEvent("mh:open-need", { detail: { goalId: "g-2", action: "retry" } })));
+  await act(async () => new Promise((done) => setTimeout(done, 100)));
+  expect(selected()).toEqual(["Spend"]);
+  scrolls.done();
+});
+
+test.each([
+  ["Open raise_budget", "Spend", "goal-budget", "?tab=spend"],
+  ["Raise the budget", "Spend", "goal-budget", "?tab=spend"],
+  ["Open choose_issues", "Work", "goal-issues", "?tab=work"],
+])("pressing %s in Needs you opens the need's tab at the need", async (press, tab, at, address) => {
+  const scrolls = watchScrolls();
+  const { seen } = renderNeeds("/", { now: [served("raise_budget"), served("choose_issues", { key: "choose_issues:g-1" })] }, true);
+  fireEvent.click(await screen.findByRole("button", { name: press }));
+
+  await waitFor(() => expect(selected()).toEqual([`${tab}1`]));
+  await waitFor(() => expect(scrolls.scrolled).toContain(at), { timeout: 3000 });
+  // The need is taken off the address once it is shown, and the tab stays.
+  await waitFor(() => expect(seen.at).toBe(address));
+  scrolls.done();
+});
+
+test("a ?do=budget link still opens Settings", async () => {
+  const { seen } = renderNeeds("/goals/g-1?do=budget", { now: [served("raise_budget")] });
+  await waitFor(() => expect(seen.at).toBe("?tab=settings"), { timeout: 3000 });
+  expect(selected()[0]).toBe("Settings");
 });

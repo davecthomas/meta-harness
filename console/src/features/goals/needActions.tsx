@@ -122,6 +122,14 @@ export const PLAN_CHANGED = "mh:plan-changed";
 // What a link to a goal's page asks it to do on arrival, `?do=`, and the event that does it.
 export const DO_BY_EVENT: Record<string, string> = { [APPROVE_PLAN]: "approve", [REPLAN]: "replan", [OPEN_SETTINGS]: "budget", [SHOW_ISSUES]: "issues" };
 export const EVENT_BY_DO: Record<string, string> = Object.fromEntries(Object.entries(DO_BY_EVENT).map(([event, name]) => [name, event]));
+// Opens the tab a need belongs to on the goal's page, at the need (tabs/needMarks.tsx). Its detail names the
+// goal and the need's action.
+export const OPEN_NEED = "mh:open-need";
+// A link to a goal's page that opens it at a need, `?need=<action>`: the tab the action belongs to.
+export const NEED_PARAM = "need";
+export function needLink(goalId: string, action: string): string {
+  return `/goals/${goalId}?${NEED_PARAM}=${encodeURIComponent(action)}`;
+}
 
 // The button that resolves one need, or takes the operator to where they do. Every place the planner asks or
 // suggests something shows this one, so a need has the same button wherever it is read.
@@ -141,6 +149,10 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
   const send = (name: string) => () => {
     if (name === APPROVE_PLAN || name === REPLAN) return void navigate(`/goals/${goalId}/plan?do=${DO_BY_EVENT[name]}`);
     void (away ? navigate(`/goals/${goalId}?do=${DO_BY_EVENT[name]}`) : window.dispatchEvent(new CustomEvent(name)));
+  };
+  // Opens the need's own tab at the need: in place on its goal's page, by a link from anywhere else.
+  const openNeed = (action: NeedAction) => () => {
+    void (away ? navigate(needLink(goalId, action)) : window.dispatchEvent(new CustomEvent(OPEN_NEED, { detail: { goalId, action } })));
   };
   const task = need.task_id ?? "";
   const action = need.action || (planning && !need.ref ? "approve_plan" : "");
@@ -199,7 +211,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "choose_issues":
       return <ChooseIssues goalId={goalId} onDone={onDone} />;
     case "raise_budget":
-      return <Button size="xs" variant="default" onClick={send(OPEN_SETTINGS)}>Raise the budget</Button>;
+      return <Button size="xs" variant="default" onClick={openNeed("raise_budget")}>Raise the budget</Button>;
     // A base branch that fails its checks: run them again when they are the code host's, or start the task
     // that fixes it.
     case "fix_base":

@@ -6,8 +6,17 @@ import { goalChanged } from "../goalSync";
 import { Empty } from "../../../components/ui";
 import type { GoalTabProps } from "./types";
 
-// The plan: laid out for its decision while the goal is planned, and as approved after that.
-export function PlanTab({ goal, load, loadProgress, reload }: GoalTabProps) {
+// The plan: laid out for its decision while the goal is planned, and as approved after that. A need about the
+// plan opens here (goal-plan).
+export function PlanTab(props: GoalTabProps) {
+  return (
+    <div id="goal-plan">
+      <PlanParts {...props} />
+    </div>
+  );
+}
+
+function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
   if (goal.status === "planning") {
     return (
       <PlanBody

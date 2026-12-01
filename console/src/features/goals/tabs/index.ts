@@ -10,11 +10,19 @@ import type { GoalTab } from "./types";
 export type { GoalTab, GoalTabProps } from "./types";
 
 // The goal page's tabs, in order. A feature adds a tab with a file of its own and one line here.
+// Each names the needs that belong to it by their action (needMarks.tsx): the plan's approval and its questions
+// in Plan, a failed, held or stuck task or issue in Work, and the budget in Spend.
 export const GOAL_TABS: GoalTab[] = [
   { id: "overview", label: "Overview", component: OverviewTab },
-  { id: "plan", label: "Plan", component: PlanTab },
-  { id: "work", label: "Work", component: WorkTab },
-  { id: "spend", label: "Spend", component: SpendTab },
+  { id: "plan", label: "Plan", component: PlanTab, needs: ["approve_plan", "fix_plan", "accept_fix"], needAt: "goal-plan" },
+  {
+    id: "work",
+    label: "Work",
+    component: WorkTab,
+    needs: ["merge", "review", "settle_review", "retry", "open_task", "split_or_run", "open_issue", "choose_issues", "fix_base"],
+    needAt: "goal-issues",
+  },
+  { id: "spend", label: "Spend", component: SpendTab, needs: ["raise_budget"], needAt: "goal-budget" },
   { id: "settings", label: "Settings", component: SettingsTab },
 ];
 
