@@ -694,8 +694,8 @@ class Overview:
         if self.loaded:
             return
         try:
-            found = self.events.read(before_position=LAST, limit=LOAD_LIMIT, event_type=EVENT)["events"]
-            answers = self.events.read(before_position=LAST, limit=LOAD_LIMIT, event_type=ASKED)["events"]
+            found = self._pages(EVENT)
+            answers = self._pages(ASKED)
         except Exception as err:  # noqa: BLE001 - said to the caller; the next request reads again
             raise OverviewError(f"the event service could not be read: {type(err).__name__}: {err}") from err
         mine = lambda event: ((event.get("payload") or {}).get("owner") or None) == self.owner  # noqa: E731
@@ -709,6 +709,22 @@ class Overview:
             day = str(answer.get("answered_at") or event.get("time_utc") or "")[:10]
             self.spent[day] = self.spent.get(day, Decimal(0)) + _cost(answer)
         self.loaded = True
+
+    def _pages(self, event_type: str) -> list[dict[str, Any]]:
+        """Every event of the type from the start of the current UTC day to now, newest page first. Stops at a
+        page that reaches an earlier day, or at a short page, which is the log's start."""
+        today = _today()
+        found: list[dict[str, Any]] = []
+        before = LAST
+        while True:
+            page = self.events.read(before_position=before, limit=LOAD_LIMIT, event_type=event_type)["events"]
+            found += page
+            if len(page) < LOAD_LIMIT:
+                return found
+            oldest = min(page, key=lambda e: int(e["position"]))
+            if str(oldest.get("time_utc") or "")[:10] < today or int(oldest["position"]) >= before:
+                return found
+            before = int(oldest["position"])
 
     def spent_today(self) -> Decimal:
         return self.spent.get(_today(), Decimal(0))
