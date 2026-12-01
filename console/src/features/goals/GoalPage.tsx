@@ -1,69 +1,31 @@
-import { AlreadyDone } from "./AlreadyDone";
-import { SpecView } from "./SpecView";
-import { Narrative } from "../narratives/Narrative";
-import { UnstickGoal } from "./Unstick";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Anchor, Badge, Button, Center, Collapse, Group, Loader, Paper, SegmentedControl, Stack, Table, Text } from "@mantine/core";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Button, Center, Group, Loader, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { IssuesPicker } from "./IssuesPicker";
+import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { STEP_EVENTS } from "../tasks/path";
-import { api, issueUrl, trackerTitle, goalStatus, goalTitle, type Goal, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
+import { api, trackerTitle, goalStatus, goalTitle, type Goal, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
-import { issueSourceLabel } from "./issueSource";
 import { CancelGoal } from "./CancelGoal";
 import { ImproveGoal } from "./ImproveGoal";
-import { LeftOpenIssues } from "./LeftOpenIssues";
-import { GoalBoard, GoalGraph, GoalProgress } from "./GoalBoard";
-import { SplitNote } from "./SplitNote";
-import { originals } from "./splits";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { GoalStanding } from "./GoalStanding";
 import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
-import { PlanBody } from "../plan/PlanPage";
-import { RemoveIssue } from "./RemoveIssue";
-import { GoalFailures, failures } from "./GoalFailures";
-import { usd } from "../../money";
-import { ApprovedPlan } from "./GoalPlan";
-import { NextSteps } from "./NextSteps";
+import { failures } from "./GoalFailures";
 import { EVENT_BY_DO } from "./needActions";
-import { OPEN_SETTINGS, PlannerUpdates, SHOW_ISSUES } from "./PlannerUpdates";
-import { GoalSpend } from "./GoalSpend";
-import { BudgetAlert, BudgetRow, ResumeBudget, budgetStanding, budgetStops } from "./budget";
-import { AUTONOMY } from "./autonomy";
-import { ActsAs } from "./ActsAs";
-import { AssigneeField, AutonomyEdit, DescriptionField, LabelEdit, ParallelEdit, ParentField, PriorityEdit, ReposEdit, TitleField } from "./GoalFields";
-import { NotReadyIssues } from "./NotReady";
-import { SetAsideIssues } from "./SetAside";
-import { HeldActions, StrictIssuesEdit } from "./sizing";
-import { ProvenanceEdit, provenanceSummary, type ProvenanceGoal } from "./provenanceHeaders";
-import { useEventStream, useInfinite } from "../../hooks";
-import { DataTable, Empty, ErrorAlert, Facts, IssueLink, PageHeader, PrLink, ScrollFold, SectionTitle, StatusBadge, when } from "../../components/ui";
+import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
+import { BudgetAlert, ResumeBudget, budgetStanding, budgetStops } from "./budget";
+import { DescriptionField, TitleField } from "./GoalFields";
+import { useEventStream } from "../../hooks";
+import { ErrorAlert, PageHeader, StatusBadge } from "../../components/ui";
 import { afterFailedChange } from "../../client";
 
 // How often an open goal's page rereads its issues.
 const REFRESH_MS = 5000;
 
-// When the board last refreshed, counted up each second, or why its latest refresh failed.
-function Refreshed({ at, error }: { at: number | null; error: string | null }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  if (error) return <Text size="xs" c="red" data-testid="refreshed">not refreshed: {error}</Text>;
-  if (at === null) return null;
-  const seconds = Math.max(0, Math.round((now - at) / 1000));
-  return <Text size="xs" c="dimmed" data-testid="refreshed">updated {seconds < 2 ? "just now" : `${seconds} s ago`}</Text>;
-}
-
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
-
-// The goal's issues in a box that scrolls and folds once there are some; an empty goal's one line needs no box.
-function ListBox({ count, children }: { count: number; children: ReactNode }) {
-  return <ScrollFold count={count} what={`the ${count} issues`}>{children}</ScrollFold>;
-}
 
 export function GoalPage() {
   const { goalId = "" } = useParams();
@@ -80,20 +42,21 @@ export function GoalPage() {
   // Each running task's recorded steps, for the board's line that says what it is doing now.
   const [taskSteps, setTaskSteps] = useState<Record<string, MhEvent[]>>({});
   const [spentNow, setSpentNow] = useState<number | undefined>(undefined);
-  // Whether the settings are shown: null until the operator says, then as they left it.
-  const [settingsOpen, setSettingsOpen] = useState<boolean | null>(null);
-  // The planner's panel resolves a need here: "Raise the budget" opens the settings, and "Show the goal's
-  // issues" brings them into view.
+  // The tab the operator picked: null until they pick one, and the goal's status says which opens until then.
+  const [tab, setTab] = useState<string | null>(null);
+  // The planner's panel resolves a need here: "Raise the budget" shows the settings, and "Show the goal's
+  // issues" shows the work.
   useEffect(() => {
-    // The settings are scrolled to once they have opened. The wait is cleared if the page goes first: it once
+    // What is asked for is scrolled to once its tab has shown. The wait is cleared if the page goes first: it once
     // fired after a test had torn its page down, and failed the run.
     let scrolling: ReturnType<typeof setTimeout> | undefined;
-    const settings = () => {
-      setSettingsOpen(true);
+    const show = (id: string, target: string, block: ScrollLogicalPosition) => {
+      setTab(id);
       clearTimeout(scrolling);
-      scrolling = window.setTimeout(() => document.getElementById("goal-settings-body")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+      scrolling = window.setTimeout(() => document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block }), 50);
     };
-    const issuesShown = () => document.getElementById("goal-issues")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const settings = () => show("settings", "goal-settings-body", "center");
+    const issuesShown = () => show("work", "goal-issues", "start");
     window.addEventListener(OPEN_SETTINGS, settings);
     window.addEventListener(SHOW_ISSUES, issuesShown);
     return () => {
@@ -126,13 +89,7 @@ export function GoalPage() {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   // For a goal no sweep covers: when its issues' states were read from GitHub, and whether every one was.
   const [states, setStates] = useState<{ at: string; complete: boolean } | null>(null);
-  const [view, setView] = useState<"board" | "graph" | "table" | null>(null);
-  const [systemParallel, setSystemParallel] = useState<number | null>(null);
-  useEffect(() => {
-    api.limits().then((l) => setSystemParallel(l.max_parallel), () => setSystemParallel(null));
-  }, []);
   const [picking, setPicking] = useState(false);
-  const [spending, setSpending] = useState(false);
 
   // quiet: a timed refresh, which rereads the goal and its tasks but not its label's issues on the code host.
   const load = useCallback(async (quiet = false) => {
@@ -229,11 +186,6 @@ export function GoalPage() {
 
   // Cards move as the goal's tasks record events: one reload of the progress per burst of events.
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // The issues the goal works on: one that is not ready is listed apart, and is not counted as left to do.
-  const working = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status && !i.set_aside), [progress]);
-  // What each issue is called and was split into or from, for the table, whose rows hold neither.
-  const byRef = useMemo(() => new Map((progress ?? []).map((i) => [i.ref, i])), [progress]);
-  const splitFrom = useMemo(() => originals(progress ?? []), [progress]);
   const taskIds = useMemo(() => (progress ?? []).flatMap((i) => (i.task_id ? [i.task_id] : [])), [progress]);
   useEventStream(taskIds, from, (e) => {
     if (e.event_type === "turn_started" || e.event_type === "tool_call" || e.event_type === "tool_result") return;
@@ -278,24 +230,19 @@ export function GoalPage() {
     if ("repos" in fields) void loadProgress();
   }
 
-  // A goal's issues are all in one response; the table reads ahead through them 50 at a time.
   const issues = useMemo(() => goal?.issues ?? [], [goal]);
-  const shown = useInfinite(
-    async (offset, limit) => ({ items: issues.slice(offset, offset + limit), total: issues.length }),
-    50,
-    `${goalId}:${issues.length}`,
-  );
 
   if (!goal && missing) return <NoSuchRecord kind="goal" id={goalId} />;
   if (!goal) return error ? <ErrorAlert error={error} /> : <Center h={240}><Loader /></Center>;
   const open = !["met", "canceled"].includes(goal.status);
   const status = goalStatus(goal);
-  // An active goal opens on its board; any other on the table, until the operator picks a view.
-  const shownView = view ?? (goal.status === "active" ? "board" : "table");
   const editable = { goal, readOnly: !open, save: saveField };
-  // Settings are open until the goal has issues, then folded unless the operator opened them.
-  // A goal being planned, or one with a plan, shows its plan first: its settings stay folded to one line.
-  const showSettings = settingsOpen ?? (issues.length === 0 && !goal.planned && goal.status !== "planning");
+  const active = tab ?? openingTab(goal.status);
+  const reload = () => void Promise.all([load(), loadProgress()]);
+  const tabProps: GoalTabProps = {
+    goal, tasks, open, status, progress, spend, taskSteps, spentNow, waiting, states, refreshed, refreshError,
+    load, loadProgress, reload, saveField, showSpend: () => setTab("spend"),
+  };
   // The tasks the failures alert above the board already explains, so the standing alert does not list them again.
   const explained = new Set(progress ? failures(progress).flatMap((i) => (i.task_id ? [i.task_id] : [])) : []);
   // What the goal's runs have spent, once the board has added it up: newer than the planner's last look.
@@ -388,34 +335,8 @@ export function GoalPage() {
         }
       />
       <ErrorAlert error={error} />
-      {/* The goal's introduction: its summary above, where it was planned from, and the story of its work so
-          far. A goal still being planned has no work to tell of, and its summary already says what it is for. */}
-      {goal.spec && <SpecView goalId={goal.id} spec={goal.spec} />}
-      {goal.status !== "planning" && (
-        <Narrative title="Narrative so far" path={`/v1/goals/${goal.id}/narrative`} watch={`${goal.status}:${Object.values(tasks).map((t) => t.status).join(",")}`} />
-      )}
-      {/* An ended goal says what it left open in its tracker, with the button that closes it. */}
-      {!open && <LeftOpenIssues goalId={goal.id} tracker={trackerTitle(goal.tracker ?? "github")} onClosed={() => void Promise.all([load(), loadProgress()])} />}
       <BudgetAlert goal={goal} spent={spentNow} onResumed={() => void act(async () => undefined)} />
       <GoalStanding standing={goal.standing} explained={explained} budgetShown={budgetStanding(goal, spentNow) !== "ok"} planning={goal.status === "planning"} />
-      {/* A goal being planned shows its plan here, laid out for its decision, so the operator reads it where they
-          land. Otherwise the planner's word on the goal leads the page. */}
-      {goal.status === "planning" ? (
-        <PlanBody
-          goal={goal}
-          onChanged={() => void load(true)}
-          onApproved={() => {
-            // Approved: the goal is running now, and every part of the page says so in the same moment.
-            void load().then(() => goalChanged(goalId));
-            void loadProgress();
-          }}
-        />
-      ) : (
-        <PlannerUpdates goalId={goal.id} open={open} label={goal.label ?? null} />
-      )}
-      {/* What the planner would do next: by itself once the goal has ended, and when asked while it runs. */}
-      <NextSteps goalId={goal.id} ended={!open} planning={goal.status === "planning"} watch={`${goal.status}:${Object.values(tasks).map((t) => t.status).join(",")}`} />
-      {/* The plan waiting for approval comes next, above the settings: it is what the operator decides on. */}
       <IssuesPicker
         opened={picking}
         onClose={() => setPicking(false)}
@@ -432,224 +353,16 @@ export function GoalPage() {
           await loadProgress();
         }}
       />
-      {/* The goal's settings, folded away once it has work to show: the board is what the page is for, and
-          one line says what the settings are. Open on a goal with no issues yet, which is when they are set. */}
-      <AlreadyDone goalId={goal.id} tasks={Object.values(tasks)} watch={goal.status} />
-      <Paper withBorder p="sm" mb="md" data-testid="goal-settings">
-        <Group justify="space-between" wrap="nowrap" gap="md">
-          <Text size="sm" c="dimmed" lineClamp={1} data-testid="goal-settings-summary" style={{ flex: 1, minWidth: 0 }}>
-            <Text span fw={600} c="var(--mantine-color-text)">Settings</Text>
-            {" · "}{[
-              goal.label ? `label ${goal.label}` : "no label",
-              goal.repos.join(", "),
-              goal.max_usd ? `budget ${usd(goal.max_usd)}` : "no budget",
-              AUTONOMY[goal.autonomy ?? (goal.auto_merge ? "full" : "standard")].label.toLowerCase(),
-              ...provenanceSummary((goal as ProvenanceGoal).provenance),
-            ].join(" · ")}
-          </Text>
-          <Button size="compact-sm" variant="subtle" style={{ flexShrink: 0 }} onClick={() => setSettingsOpen(!showSettings)} aria-expanded={showSettings} aria-controls="goal-settings-body">
-            {showSettings ? "Hide settings" : "Show and edit settings"}
-          </Button>
-        </Group>
-        <Collapse expanded={showSettings} id="goal-settings-body">
-          <div style={{ marginTop: 12 }}>
-          <Facts
-            items={[
-              [
-                "Where its issues come from",
-                <Stack gap={0}>
-                  <Text size="sm">{issueSourceLabel(goal.modality)}</Text>
-                  <Text size="sm" c="dimmed">Set when the goal was created. It can't be changed.</Text>
-                </Stack>,
-              ],
-              // One tracker for all the goal's issues, fixed when it was created.
-              [
-                "Issue tracker",
-                <Text size="sm">
-                  {trackerTitle(goal.tracker ?? "github")}
-                  {Object.entries(goal.tracker_settings ?? {}).filter(([name]) => name !== "assignee" && name !== "parent").map(([name, value]) => (name === "assigned" && value === "yes" ? ", takes the issues assigned to Muxxy" : `, ${name} ${value}`)).join("")}
-                  <Text span size="sm" c="dimmed" display="block">Set when the goal was created. It can't be changed.</Text>
-                </Text>,
-              ],
-              ["Assignee", <AssigneeField goal={goal} />],
-              // Only Jira has a parent setting.
-              ...(goal.tracker === "jira" ? [["Parent", <ParentField goal={goal} />] as [string, ReactNode]] : []),
-              ["Label", <LabelEdit {...editable} />],
-              ["Repos", <ReposEdit {...editable} />],
-              ["GitHub access", <ActsAs goal={goal} readOnly={!open} />],
-              ["How much Muxxy does without asking", <AutonomyEdit {...editable} />],
-              // The amount, what happens when it is reached, and the allowed overage, in one row.
-              ["Budget", <BudgetRow {...editable} />],
-              ["Priority", <PriorityEdit {...editable} />],
-              ["Parallel tasks", <ParallelEdit {...editable} system={systemParallel} />],
-              ["Don't start incomplete issues", <StrictIssuesEdit goal={goal} readOnly={!open} save={(fields) => saveField(fields as Partial<Goal>)} />],
-              ["Mark new files with their run", <ProvenanceEdit goal={goal} readOnly={!open} save={(fields) => saveField(fields as Partial<Goal>)} />],
-              ["Created", <Text size="sm">{goal.created_by}, {when(goal.created_at)}</Text>],
-              ["Started", <Text size="sm">{goal.started_at ? when(goal.started_at) : "Not started"}</Text>],
-              ...(goal.closed_at ? [[goal.status === "met" ? "Met" : "Ended", <Text size="sm">{when(goal.closed_at)}</Text>] as [string, ReactNode]] : []),
-            ]}
-          />
-          </div>
-        </Collapse>
-      </Paper>
-
-      {waiting && (
-        <>
-          <SectionTitle>Open issues with this goal's label</SectionTitle>
-          <Text size="sm" c="dimmed" mb="sm">
-            These are not part of the goal yet. When you press Start, each one becomes a task, unless another goal already has it.
-          </Text>
-          {waiting.length ? (
-            <DataTable head={["Issue", "Title", "Updated", "Already in goal"]}>
-              {waiting.map((i) => (
-                <Table.Tr key={i.ref}>
-                  <Table.Td><IssueLink issueRef={i.ref} /></Table.Td>
-                  <Table.Td><Text size="sm">{i.title}</Text></Table.Td>
-                  <Table.Td><Text size="sm" c="dimmed">{when(i.updated_at)}</Text></Table.Td>
-                  <Table.Td>
-                    {i.held_by && <Anchor component={Link} to={`/goals/${i.held_by}`} ff="monospace" size="xs">{i.held_by}</Anchor>}
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </DataTable>
-          ) : (
-            <Empty>
-              No open issue has the label <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in the goal's repos yet. Add the label to an issue, or pick issues with Add issues.
-            </Empty>
-          )}
-        </>
-      )}
-
-      {/* Once approved, what the planner said stays at the head of the goal's work. */}
-      {goal.status !== "planning" && goal.plan_approved_at && (
-        <ApprovedPlan goal={goal} onPlanAgain={["active", "stalled"].includes(goal.status) ? () => void Promise.all([load(), loadProgress()]) : undefined} />
-      )}
-
-      <div id="goal-issues" />
-      {/* A goal being planned with no issue yet lists its tasks in the plan above: a section here saying there are
-          none contradicted it. */}
-      {!(goal.status === "planning" && issues.length === 0) && (
-      <>
-      <SectionTitle
-        right={
-          issues.length > 0 && (
-            <Group gap="md">
-            {states && (
-              <Text size="xs" c="dimmed" data-testid="states-checked">
-                {states.complete ? "issue states read from " + trackerTitle(goal.tracker ?? "github") : "some issue states could not be read from " + trackerTitle(goal.tracker ?? "github") + "; last tried"} {when(states.at)}
-              </Text>
-            )}
-            <Refreshed at={refreshed} error={refreshError} />
-            <SegmentedControl
-              size="xs"
-              value={shownView}
-              onChange={(v) => setView(v as "board" | "graph" | "table")}
-              data={[{ value: "board", label: "Board" }, { value: "graph", label: "Graph" }, { value: "table", label: "Table" }]}
-            />
-            </Group>
-          )
-        }
-      >
-        Issues and tasks
-      </SectionTitle>
-      {open && <UnstickGoal goalId={goal.id} watch={Object.values(tasks).map((t) => `${t.id}:${t.status}:${t.waiting_on ?? ""}`).join(",")} onChanged={() => void Promise.all([load(), loadProgress()])} />}
-      {progress && <GoalFailures issues={progress} tasks={tasks} ended={!open} onChanged={() => void Promise.all([load(), loadProgress()])} />}
-      {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => void Promise.all([load(), loadProgress()])} />}
-      {progress && <SetAsideIssues goalId={goal.id} issues={progress} status={goal.status} onChanged={() => void Promise.all([load(), loadProgress()])} />}
-      {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => setSpending(true)} />}
-      <GoalSpend goalId={goal.id} goalName={goalTitle(goal)} opened={spending} onClose={() => setSpending(false)} />
-      <ListBox count={issues.length}>
-      {issues.length > 0 && progress && shownView === "board" ? (
-        <GoalBoard
-          issues={working}
-          all={progress}
-          tasks={tasks}
-          spend={spend}
-          steps={taskSteps}
-          goalId={open ? goal.id : undefined}
-          onFixed={() => void Promise.all([load(), loadProgress()])}
-          actions={(i) => (
-            <HeldActions goalId={goal.id} label={goal.label} issue={i} readOnly={!open} onChanged={() => void Promise.all([load(), loadProgress()])} />
-          )}
-        />
-      ) : issues.length > 0 && progress && shownView === "graph" ? (
-        <GoalGraph issues={working} all={progress} tasks={tasks} ended={!open} />
-      ) : issues.length ? (
-        <DataTable head={["Task", "Issue state", "Task status", "Pull request", "Waits on", ""]}>
-          {shown.items.map((i) => {
-            const task = i.task_id ? tasks[i.task_id] : undefined;
-            const read = byRef.get(i.ref);
-            const to = i.task_id ? `/tasks/${i.task_id}` : null;
-            // The task's title, else the progress read's, else the label queue's, which has it before progress loads.
-            const title = task?.title || read?.title || waiting?.find((w) => w.ref === i.ref)?.title;
-            // A row with a task opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
-            const open = (newTab: boolean) => {
-              if (!to) return;
-              if (newTab) window.open(to, "_blank", "noopener");
-              else navigate(to);
-            };
-            const running = task?.status === "running" || task?.status === "taken_over";
-            return (
-              <Table.Tr
-                key={i.ref}
-                data-testid={`issue-row-${i.ref}`}
-                role={to ? "link" : undefined}
-                tabIndex={to ? 0 : undefined}
-                aria-label={to ? `Open task ${task?.title ?? i.task_id}` : undefined}
-                onClick={to ? (e) => open(e.ctrlKey || e.metaKey) : undefined}
-                onKeyDown={to ? (e) => e.key === "Enter" && open(e.ctrlKey || e.metaKey) : undefined}
-                style={{
-                  cursor: to ? "pointer" : "default",
-                  boxShadow: running ? "inset 3px 0 0 var(--mantine-color-teal-6)" : undefined,
-                }}
-              >
-                <Table.Td maw={420}>
-                  {title ? (
-                    !to && issueUrl(i.ref) ? (
-                      <Anchor href={issueUrl(i.ref)!} target="_blank" fw={500} size="sm" onClick={(e) => e.stopPropagation()}>{title}</Anchor>
-                    ) : (
-                      <Text fw={500} size="sm">{title}</Text>
-                    )
-                  ) : null}
-                  {!i.task_id && !read?.was_split && <Text size="sm" c="dimmed">No task</Text>}
-                  {/* The issue link opens GitHub, not the task. */}
-                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><IssueLink issueRef={i.ref} /></span>
-                  {read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />}
-                </Table.Td>
-                <Table.Td><Text size="sm">{i.state}</Text></Table.Td>
-                <Table.Td>
-                  {task ? <StatusBadge status={task.status} /> : i.refused_reason && <StatusBadge status="refused" />}
-                  {i.refused_reason && <Text size="sm" c="dimmed" mt={4}>{i.refused_reason}</Text>}
-                </Table.Td>
-                <Table.Td onClick={(e) => e.stopPropagation()}>
-                  {task?.pr_url && <PrLink url={task.pr_url} />}
-                </Table.Td>
-                {/* Each issue it waits on, as a link to it in its tracker: it opens there, not the task. */}
-                <Table.Td onClick={(e) => e.stopPropagation()} data-testid="waits-on">
-                  <Stack gap={2}>{i.depends_on.map((d) => <IssueLink key={d} issueRef={d} />)}</Stack>
-                </Table.Td>
-                <Table.Td>
-                  {!["met", "canceled"].includes(goal.status) && <RemoveIssue goalId={goal.id} issueRef={i.ref} task={task} onRemoved={() => void Promise.all([load(), loadProgress()])} />}
-                </Table.Td>
-              </Table.Tr>
-            );
-          })}
-        </DataTable>
-      ) : status === "not_started" ? (
-        <Empty>No tasks yet. They appear when the goal starts.</Empty>
-      ) : goal.status === "planning" ? (
-        <Empty>No tasks yet. They're created when you approve the plan.</Empty>
-      ) : goal.tracker === "mh" ? (
-        <Empty>No tasks yet. Once you approve the plan, its tasks appear here within a minute.</Empty>
-      ) : (
-        <Empty>
-          No issues yet. {goal.label ? <>Label an open issue <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in one of the goal's repos, or pick issues with Add issues.</> : "Pick issues with Add issues."} Muxxy picks them up within a minute, or right away when you press Check for new issues now.
-        </Empty>
-      )}
-      </ListBox>
-      </>
-      )}
-      <div ref={shown.sentinel} />
+      <Tabs value={active} onChange={(v) => setTab(v)} keepMounted={false} mt="md">
+        <Tabs.List mb="md">
+          {GOAL_TABS.map((t) => <Tabs.Tab key={t.id} value={t.id}>{t.label}</Tabs.Tab>)}
+        </Tabs.List>
+        {GOAL_TABS.map((t) => (
+          <Tabs.Panel key={t.id} value={t.id}>
+            <t.component {...tabProps} />
+          </Tabs.Panel>
+        ))}
+      </Tabs>
     </>
   );
 }

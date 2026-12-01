@@ -1,0 +1,167 @@
+// Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MantineProvider } from "@mantine/core";
+import { afterEach, expect, test, vi } from "vitest";
+import { GoalPage } from "../GoalPage";
+import { GOAL_TABS, openingTab } from ".";
+import { theme } from "../../../theme";
+
+// Each part of the page is stood in for by an element that names it, so a test counts where it is shown.
+vi.mock("../AlreadyDone", () => ({ AlreadyDone: () => <div data-testid="part-AlreadyDone" /> }));
+vi.mock("../SpecView", () => ({ SpecView: () => <div data-testid="part-SpecView" /> }));
+vi.mock("../../narratives/Narrative", () => ({ Narrative: () => <div data-testid="part-Narrative" /> }));
+vi.mock("../NextSteps", () => ({ NextSteps: () => <div data-testid="part-NextSteps" /> }));
+vi.mock("../LeftOpenIssues", () => ({ LeftOpenIssues: () => <div data-testid="part-LeftOpenIssues" /> }));
+vi.mock("../Unstick", () => ({ UnstickGoal: () => <div data-testid="part-UnstickGoal" /> }));
+vi.mock("../NotReady", () => ({ NotReadyIssues: () => <div data-testid="part-NotReadyIssues" /> }));
+vi.mock("../SetAside", () => ({ SetAsideIssues: () => <div data-testid="part-SetAsideIssues" /> }));
+vi.mock("../GoalSpend", () => ({ GoalSpend: () => <div data-testid="part-GoalSpend" /> }));
+vi.mock("../GoalStanding", () => ({ GoalStanding: () => <div data-testid="part-GoalStanding" /> }));
+vi.mock("../GoalPlan", () => ({ ApprovedPlan: () => <div data-testid="part-ApprovedPlan" /> }));
+vi.mock("../../plan/PlanPage", () => ({ PlanBody: () => <div data-testid="part-PlanBody" /> }));
+vi.mock("../GoalFailures", () => ({ GoalFailures: () => <div data-testid="part-GoalFailures" />, failures: () => [] }));
+vi.mock("../PlannerUpdates", async (original) => ({
+  ...(await original<typeof import("../PlannerUpdates")>()),
+  PlannerUpdates: () => <div data-testid="part-PlannerUpdates" />,
+}));
+vi.mock("../GoalBoard", async (original) => ({
+  ...(await original<typeof import("../GoalBoard")>()),
+  GoalBoard: () => <div data-testid="part-GoalBoard" />,
+  GoalGraph: () => <div data-testid="part-GoalGraph" />,
+  GoalProgress: () => <div data-testid="part-GoalProgress" />,
+}));
+vi.mock("../budget", async (original) => ({
+  ...(await original<typeof import("../budget")>()),
+  BudgetAlert: () => <div data-testid="part-BudgetAlert" />,
+}));
+
+afterEach(() => vi.unstubAllGlobals());
+
+function respond(body: unknown) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+}
+
+const link = { ref: "github:o/r#1", repo: "o/r", state: "open", depends_on: [], refused_reason: null, picked: false };
+const progress = { ...link, title: "Issue 1", task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null };
+
+function goal(status: string, more: Record<string, unknown> = {}) {
+  return {
+    id: "g-1",
+    statement: "Fix issue #55",
+    repos: ["o/r"],
+    label: "mh:fix",
+    modality: "fix",
+    status,
+    auto_merge: false,
+    max_usd: null,
+    priority: 0,
+    created_by: "dave",
+    created_at: "2026-11-08T20:40:00Z",
+    started_at: "2026-11-08T20:41:00Z",
+    closed_at: ["met", "canceled"].includes(status) ? "2026-11-09T10:00:00Z" : null,
+    spec: { name: "spec.md", chars: 10 },
+    issues: [link],
+    ...more,
+  };
+}
+
+function renderPage(body: Record<string, unknown>) {
+  vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url === "/v1/goals/g-1/issues") return respond({ issues: [progress] });
+    if (url.startsWith("/v1/repos/")) return respond({ issues: [{ ref: "github:o/r#9", number: 9, title: "Waiting issue", labels: [], updated_at: "2026-11-08T20:00:00Z", held_by: null }] });
+    if (url === "/v1/limits") return respond({ max_parallel: 4, max_sandboxes: 8 });
+    return respond(body);
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals/g-1"]}>
+        <Routes>
+          <Route path="/goals/:goalId" element={<GoalPage />} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+// What each tab shows, tab by tab, by the name of the part.
+async function partsByTab() {
+  await screen.findByRole("tab", { name: "Overview" });
+  const found: Record<string, string[]> = {};
+  for (const tab of GOAL_TABS) {
+    fireEvent.click(screen.getByRole("tab", { name: tab.label }));
+    // The Work tab's parts wait for the read of the goal's issues.
+    if (tab.id === "work") await screen.findByTestId("part-NotReadyIssues");
+    const panel = screen.getByRole("tabpanel");
+    const names = Array.from(panel.querySelectorAll("[data-testid]")).map((el) => el.getAttribute("data-testid") ?? "");
+    found[tab.id] = names.filter((n) => n.startsWith("part-") || ["goal-budget-line", "goal-settings"].includes(n) || n.startsWith("issue-row-"));
+    if (tab.id === "work") await waitFor(() => expect(within(panel).queryByTestId("part-GoalProgress")).toBeTruthy());
+  }
+  return found;
+}
+
+const BASE = ["part-SpecView", "part-NextSteps", "part-AlreadyDone", "part-GoalFailures", "part-NotReadyIssues", "part-SetAsideIssues", "part-GoalSpend", "goal-budget-line", "goal-settings"];
+
+function expected(status: string, more: { started?: boolean; approved?: boolean } = {}) {
+  const open = !["met", "canceled"].includes(status);
+  const parts = [...BASE, "part-GoalProgress", status === "active" ? "part-GoalBoard" : "issue-row-github:o/r#1"];
+  if (status !== "planning") parts.push("part-Narrative", "part-PlannerUpdates");
+  if (status === "planning") parts.push("part-PlanBody");
+  if (more.approved) parts.push("part-ApprovedPlan");
+  parts.push(open ? "part-UnstickGoal" : "part-LeftOpenIssues");
+  return parts.sort();
+}
+
+const CASES: [string, string, Record<string, unknown>, { approved?: boolean }][] = [
+  ["not started", "paused", { started_at: null }, {}],
+  ["planning", "planning", {}, {}],
+  ["active", "active", { plan_approved_at: "2026-11-08T21:00:00Z", planned: true }, { approved: true }],
+  ["paused", "paused", { plan_approved_at: "2026-11-08T21:00:00Z", planned: true }, { approved: true }],
+  ["met", "met", { plan_approved_at: "2026-11-08T21:00:00Z", planned: true }, { approved: true }],
+  ["canceled", "canceled", {}, {}],
+];
+
+test.each(CASES)("a %s goal shows each part of the page once, in one tab", async (_name, status, more, flags) => {
+  renderPage(goal(status, more));
+  const found = await partsByTab();
+
+  expect(Object.values(found).flat().sort()).toEqual(expected(status, flags));
+  // The alerts that need the user stay above the tabs, once, whatever the tab.
+  expect(screen.getAllByTestId("part-GoalStanding")).toHaveLength(1);
+  expect(screen.getAllByTestId("part-BudgetAlert")).toHaveLength(1);
+  expect(within(screen.getByRole("tabpanel")).queryByTestId("part-GoalStanding")).toBeNull();
+});
+
+test("a goal not started lists its label's waiting issues once, in the Work tab", async () => {
+  renderPage(goal("paused", { started_at: null }));
+  await screen.findByRole("tab", { name: "Overview" });
+  expect(screen.queryByText("Waiting issue")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+  expect(await screen.findAllByText("Waiting issue")).toHaveLength(1);
+});
+
+test("the registry lists the five tabs in order, and the page opens on the one the status names", () => {
+  expect(GOAL_TABS.map((t) => [t.id, t.label])).toEqual([
+    ["overview", "Overview"],
+    ["plan", "Plan"],
+    ["work", "Work"],
+    ["spend", "Spend"],
+    ["settings", "Settings"],
+  ]);
+  expect(["planning", "active", "paused", "met", "canceled", "stalled"].map(openingTab)).toEqual(["plan", "work", "overview", "overview", "overview", "overview"]);
+});
+
+test("a tab added to the registry renders", async () => {
+  const added = { id: "extra", label: "Extra", component: () => <p>Added tab body</p> };
+  GOAL_TABS.push(added);
+  try {
+    renderPage(goal("paused"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Extra" }));
+    expect(await screen.findByText("Added tab body")).toBeTruthy();
+  } finally {
+    GOAL_TABS.splice(GOAL_TABS.indexOf(added), 1);
+  }
+});

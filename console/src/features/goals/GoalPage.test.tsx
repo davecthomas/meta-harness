@@ -68,6 +68,8 @@ test("a saved goal shows Not started with its label's open issues, and Start res
 
   renderAt("/goals/g-1", <GoalPage />);
 
+  // A goal not started opens on Overview: its label's waiting issues are in the Work tab.
+  fireEvent.click(await screen.findByRole("tab", { name: "Work" }));
   expect(await screen.findByText("Crash on save")).toBeTruthy();
   expect(screen.getAllByText("Not started").length).toBeGreaterThan(0);
   expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
@@ -218,6 +220,8 @@ test("the table says what a split issue became and what a new issue came from, a
       </MemoryRouter>
     </MantineProvider>,
   );
+  // A met goal opens on Overview: its table is in the Work tab.
+  fireEvent.click(await screen.findByRole("tab", { name: "Work" }));
   const of = async (n: number) => within(await screen.findByTestId(`issue-row-github:o/r#${n}`));
   const first = await of(1);
   expect((await first.findByTestId("split-note")).textContent).toBe("Too large. Split into o/r#11 and o/r#12 · Why");
@@ -386,13 +390,31 @@ test("the states-checked line says GitHub for a goal with no tracker", async () 
   expect(line.textContent).toContain("issue states read from GitHub");
 });
 
+// The tab the page opens on: Plan while planning, Work while active, otherwise Overview.
 test.each([
-  ["planning", {}],
-  ["active", { planned: true }],
-])("a %s goal with a plan folds its settings, so the plan comes first", async (status, more) => {
+  ["not started", { ...goal("paused"), started_at: null }, "Overview"],
+  ["planning", goal("planning"), "Plan"],
+  ["active", goal("active"), "Work"],
+  ["paused", goal("paused"), "Overview"],
+  ["met", goal("met"), "Overview"],
+  ["canceled", goal("canceled"), "Overview"],
+])("a %s goal opens on the %s tab", async (_name, body, opens) => {
+  vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
   vi.stubGlobal("fetch", (url: string) => {
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
-    return respond({ ...goal(status), ...more, issues: [] });
+    return respond(body);
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+
+  const tab = await screen.findByRole("tab", { name: opens });
+  expect(tab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getAllByRole("tab").filter((t) => t.getAttribute("aria-selected") === "true")).toHaveLength(1);
+});
+
+test("the settings are in their own tab, open, with no fold", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond({ ...goal("active"), planned: true, issues: [] });
   });
   render(
     <MantineProvider theme={theme}>
@@ -404,8 +426,9 @@ test.each([
     </MantineProvider>,
   );
 
-  expect(await screen.findByRole("button", { name: "Show and edit settings" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Edit budget" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show and edit settings" })).toBeNull();
+  fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
+  expect(await screen.findByRole("button", { name: "Edit priority" })).toBeTruthy();
 });
 
 test("a link that asks for something on arrival has the page do it once, then drops it from the address", async () => {
