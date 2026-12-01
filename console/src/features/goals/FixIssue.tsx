@@ -23,7 +23,7 @@ const PART_WORDS: Record<IssueGap, string> = {
 
 // The issue as Fix with AI needs it: its ref, title, marks, and the paths and checks it names now.
 export type FixableIssue = Pick<IssueProgress, "ref" | "title" | "state" | "missing" | "doubts" | "paths" | "checks_named"> &
-  Partial<Pick<IssueProgress, "task_id" | "task_status">>;
+  Partial<Pick<IssueProgress, "task_id" | "task_status" | "pr_state">>;
 
 // The task statuses the planner counts as ended (TASK_ENDED in fix_issue.py): only then does a change reach a run.
 const TASK_ENDED = new Set(["closed", "failed", "canceled"]);
@@ -34,9 +34,9 @@ export function runningStatus(issue: FixableIssue): string | null {
   return TASK_ENDED.has(issue.task_status) ? null : issue.task_status;
 }
 
-// Whether the sizing marks anything on the issue for Fix with AI to draft. A closed issue is not changed.
+// Whether the sizing marks anything on the issue for Fix with AI to draft. A closed issue, or one whose pull request merged, is not changed.
 export function fixable(issue: FixableIssue): boolean {
-  if (issue.state === "closed") return false;
+  if (issue.state === "closed" || issue.pr_state === "merged") return false;
   return (issue.missing ?? []).length > 0 || (issue.doubts ?? []).length > 0;
 }
 
