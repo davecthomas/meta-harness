@@ -91,6 +91,14 @@
   border-bottom-color: var(--mantine-color-body);
 }
 
+/* Phone width: the tab bar scrolls sideways inside itself and the page does not. */
+.mantine-Tabs-root { min-width: 0; max-width: 100%; }
+.mh-tab-scroll { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-width: 100%; scrollbar-width: thin; }
+.mh-tab-scroll .mantine-Tabs-tab { flex: 0 0 auto; white-space: nowrap; }
+.mantine-Tabs-tab[data-variant="outline"] { color: var(--mantine-color-text); }
+.mantine-Tabs-tab[data-variant="outline"]:focus-visible { outline: 2px solid var(--mantine-primary-color-filled); outline-offset: -2px; }
+body { overflow-x: hidden; }
+
 /* A card a person presses to choose (New goal's sources): it has a control's edge, answers the pointer, and
    the chosen one is marked. */
 .mh-choice { border-color: var(--mh-control-border); transition: background 120ms, border-color 120ms; }
