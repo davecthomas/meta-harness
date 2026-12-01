@@ -218,6 +218,7 @@ def plan_decision(
             "state": "waiting",
             "says": yolo_stop,
             "buttons": [replan],
+            "yolo_stop": yolo_stop,
         }
     if plan.get("stopped_at"):
         return {
@@ -250,6 +251,7 @@ def plan_decision(
                 "state": "waiting",
                 "says": yolo_stop,
                 "buttons": [replan],
+                "yolo_stop": yolo_stop,
             }
         # The review left problems the planner did not settle: the decision is about those, said in full only
         # when there is one. Having the planner fix them is the recommended step, and approving stays open.
