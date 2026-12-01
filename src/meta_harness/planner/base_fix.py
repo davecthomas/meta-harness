@@ -32,7 +32,7 @@ from meta_harness import acting, db, outbound
 from meta_harness.planner import aside, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
-from meta_harness.run_service.code_host import CodeHostError
+from meta_harness.run_service.code_host import CheckRun, CodeHostError, check_runs
 from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger("meta_harness.planner")
@@ -173,10 +173,11 @@ def _forget(repo: str) -> None:
         conn.execute("DELETE FROM planner.base_fix WHERE repo = %s AND ref IS NULL", (repo.lower(),))
 
 
-def _repaired(repo: str) -> None:
-    """The code host's checks pass again, so the next failure is a new one, and is fixed as one."""
+def _repaired(repo: str) -> bool:
+    """No check of the code host's fails now, so the next failure is a new one, and is fixed as one. True for
+    the one caller that ends it."""
     with db.connect(autocommit=True) as conn:
-        conn.execute("DELETE FROM planner.base_fix WHERE repo = %s", (repo.lower(),))
+        return conn.execute("DELETE FROM planner.base_fix WHERE repo = %s", (repo.lower(),)).rowcount == 1
 
 
 def _say_why(repo: str, why: str, found: dict | None = None) -> None:
@@ -323,7 +324,7 @@ async def look(goal: dict, tracker: Any, events: Any, errors: list[str], tasks: 
         return []
     found = await asyncio.to_thread(failing, events)
     if tasks is not None:
-        found = await _with_host(goal, found, tasks, errors)
+        found = await _with_host(goal, found, tasks, errors, tracker)
     started: list[str] = []
     for asking in await asyncio.to_thread(asked, goal["id"]):
         if asking["repo"] not in found:
@@ -382,7 +383,34 @@ def _same_checks(row: dict, base: dict) -> bool:
     return bool(before & {check["command"] for check in base["checks"] if check.get("host")})
 
 
-async def _with_host(goal: dict, found: dict[str, dict], tasks: Any, errors: list[str]) -> dict[str, dict]:
+def confirmed(row: dict, commit: str, runs: list[CheckRun]) -> str:
+    """Whether each check a fix was for has passed on the commit, in words. A check that did not run there has
+    failed nowhere, which once passed for a fix that worked."""
+    wanted = sorted({check["command"] for check in row["checks"] if check.get("host")})
+    passed = {run.name for run in runs if run.status == "completed" and run.conclusion == "success"}
+    unseen = [name for name in wanted if name not in passed]
+    if unseen:
+        return (
+            f"The fix is not confirmed. On commit {commit[:12]}, these checks did not run and pass: "
+            f"{', '.join(unseen)}. Run them again to confirm it."
+        )
+    return f"The fix is confirmed. These checks pass on commit {commit[:12]}: {', '.join(wanted)}."
+
+
+async def _say_confirmed(goal: dict, row: dict, commit: str, tracker: Any, errors: list[str]) -> None:
+    """Comments on the fix's issue whether its checks have passed since."""
+    try:
+        said = confirmed(row, commit, await check_runs(row["repo"], commit))
+        signed = provenance.Provenance(provenance.COMMENT, goal=goal["id"])
+        text = await outbound.for_tracker(said, row["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed)
+        await goal_tracker(tracker, goal).comment(row["ref"], text)
+    except (CodeHostError, TrackerError, ValueError) as err:
+        errors.append(f"{row['ref']}: whether its fix is confirmed could not be said: {err}")
+
+
+async def _with_host(
+    goal: dict, found: dict[str, dict], tasks: Any, errors: list[str], tracker: Any
+) -> dict[str, dict]:
     """What fails in the sandbox with what fails on the code host, and forgets each repo of the goal whose own
     checks pass again. A fix task still open is left to end by itself."""
     hosts = await host_failing(goal, tasks, errors)
@@ -395,7 +423,8 @@ async def _with_host(goal: dict, found: dict[str, dict], tasks: Any, errors: lis
             continue
         kept = await asyncio.to_thread(base_repair.current, name)
         if kept is not None and kept["state"] == base_repair.HEALTHY:
-            await asyncio.to_thread(_repaired, name)
+            if await asyncio.to_thread(_repaired, name) and row["ref"]:
+                await _say_confirmed(goal, row, kept["commit_sha"], tracker, errors)
     return found
 
 
