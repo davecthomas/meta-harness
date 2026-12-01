@@ -1269,6 +1269,7 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
     waited = int(details[0]) if details else 0
     result = ChecksResult(state="none") if code_host.is_local(request.repo) else None
     inherited: list[str] = []
+    runs: list[code_host.CheckRun] = []
     repairs = result is None and bool(request.task_id) and await asyncio.to_thread(merge_wait_minutes) > 0
     if repairs:
         try:
