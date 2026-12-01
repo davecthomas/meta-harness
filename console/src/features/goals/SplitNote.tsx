@@ -2,7 +2,6 @@ import { useState, type SyntheticEvent } from "react";
 import { Anchor, Stack, Text } from "@mantine/core";
 import type { IssueProgress } from "../../api";
 import { IssueLink } from "../../components/ui";
-import { tooLarge, whySplit } from "./splits";
 
 // The issues named, each a link to it in its tracker: "A", "A and B", "A, B and C".
 function Named({ refs }: { refs: string[] }) {
@@ -23,15 +22,17 @@ function Named({ refs }: { refs: string[] }) {
 export function SplitNote({ issue, from = [] }: { issue: IssueProgress; from?: string[] }) {
   const [open, setOpen] = useState(false);
   const into = issue.split_into ?? [];
-  if (!into.length && !from.length) return null;
-  const why = into.length ? whySplit(issue) : null;
+  // Split, with no record of what it became: its recorded reason is all there is to show.
+  const only = !into.length && issue.was_split ? issue.held_reason : null;
+  if (!into.length && !from.length && !only) return null;
+  const why = into.length ? issue.split_why : null;
   // The card or row around it opens the issue's task, which a link or Why here must not.
   const stay = (e: SyntheticEvent) => e.stopPropagation();
   return (
     <Stack gap={2} onClick={stay} onKeyDown={stay} data-testid="split-note">
       {into.length > 0 && (
         <Text size="sm">
-          {tooLarge(issue) && "Too large. "}Split into <Named refs={into} />
+          {issue.split_for_size && "Too large. "}Split into <Named refs={into} />
           {why && (
             <>
               {" · "}
@@ -40,6 +41,7 @@ export function SplitNote({ issue, from = [] }: { issue: IssueProgress; from?: s
           )}
         </Text>
       )}
+      {only && <Text size="sm">{only.charAt(0).toUpperCase() + only.slice(1)}</Text>}
       {open && why && <Text size="sm">{why}</Text>}
       {from.length > 0 && <Text size="sm">Split from <Named refs={from} /></Text>}
     </Stack>

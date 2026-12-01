@@ -16,7 +16,7 @@ import { ImproveGoal } from "./ImproveGoal";
 import { LeftOpenIssues } from "./LeftOpenIssues";
 import { GoalBoard, GoalGraph, GoalProgress } from "./GoalBoard";
 import { SplitNote } from "./SplitNote";
-import { originals, wasSplit } from "./splits";
+import { originals } from "./splits";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { GoalStanding } from "./GoalStanding";
 import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
@@ -582,9 +582,9 @@ export function GoalPage() {
               >
                 <Table.Td maw={420}>
                   {task?.title || read?.title ? <Text fw={500} size="sm">{task?.title || read?.title}</Text> : null}
-                  {!i.task_id && !(read && wasSplit(read)) && <Text size="sm" c="dimmed">No task</Text>}
+                  {!i.task_id && !read?.was_split && <Text size="sm" c="dimmed">No task</Text>}
                   {/* The issue link opens GitHub, not the task. */}
-                  <span onClick={(e) => e.stopPropagation()}><IssueLink issueRef={i.ref} /></span>
+                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><IssueLink issueRef={i.ref} /></span>
                   {read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />}
                 </Table.Td>
                 <Table.Td><Text size="sm">{i.state}</Text></Table.Td>

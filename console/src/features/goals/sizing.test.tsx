@@ -173,13 +173,13 @@ test("when the planner cannot draft the parts, Split says so and starts from an 
 });
 
 test("an issue split already offers neither action, and neither does a closed goal", () => {
-  const split = { ...LARGE, held_reason: "split into #10, #11: close it once they cover it", split_into: ["github:o/r#10", "github:o/r#11"] };
+  const split = { ...LARGE, held_reason: "split into #10, #11: close it once they cover it", split_into: ["github:o/r#10", "github:o/r#11"], was_split: true };
   const { unmount } = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={split} onChanged={() => {}} />);
   expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
   unmount();
   // Recorded as split, whatever its reason says.
-  const recorded = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, split_into: ["github:o/r#10"] }} onChanged={() => {}} />);
+  const recorded = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, split_into: ["github:o/r#10"], was_split: true }} onChanged={() => {}} />);
   expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
   recorded.unmount();

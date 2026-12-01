@@ -799,9 +799,8 @@ async def approve(
                     store.plan_leave_out(conn, goal["id"], ref, repo)
                 elif item["decision"] == plans.SPLIT:
                     into = [created[d] for d in item["replaced_by"] if d in created]
-                    why = f"the plan split it into {len(into)} smaller task{'' if len(into) == 1 else 's'}, which run in its place"
                     store.plan_split(
-                        conn, goal["id"], ref, repo, into, f"{why}: {item['reason']}" if item["reason"] else why
+                        conn, goal["id"], ref, repo, into, splits.plan_reason(len(into), item["reason"] or "")
                     )
                 else:
                     store.plan_keep(conn, goal["id"], ref, repo, [created.get(d, d) for d in item["depends_on"]])

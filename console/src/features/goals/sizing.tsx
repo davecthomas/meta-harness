@@ -11,7 +11,6 @@ import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons
 import { api, type Goal, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
-import { wasSplit } from "./splits";
 
 const GAP_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "acceptance checks",
@@ -180,7 +179,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   if (!props.issue.held_reason || props.issue.task_id || props.readOnly) return null;
   // Already split: its parts run in its place and it closes when they are done. It offers nothing, since a
   // task of its own beside its parts would do the same work twice.
-  if (wasSplit(props.issue)) return null;
+  if (props.issue.was_split) return null;
 
   async function runAnyway() {
     setRunning(true);

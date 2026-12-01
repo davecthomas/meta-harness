@@ -204,8 +204,8 @@ test("the table says what a split issue became and what a new issue came from, a
     depends_on: [], refused_reason: null, pr_url: null, pr_state: null, checks: null, ...more,
   });
   const issues = [
-    row(1, { split_into: ["github:o/r#11", "github:o/r#12"], size: "large", size_reasons: ["It spans two services."], held_reason: "split into #11, #12, which run in its place. It closes once they are done" }),
-    row(2, { split_into: ["github:o/r#12"], held_reason: "the plan split it into 1 smaller task, which run in its place: It repeats issue 1" }),
+    row(1, { split_into: ["github:o/r#11", "github:o/r#12"], was_split: true, replaced: true, split_for_size: true, split_why: "It spans two services." }),
+    row(2, { split_into: ["github:o/r#12"], was_split: true, replaced: true, split_for_size: false, split_why: "It repeats issue 1" }),
     row(12), row(5),
   ];
   vi.stubGlobal("fetch", (url: string) => (url.endsWith("/issues") ? respond({ issues }) : respond({ ...goal("met"), issues })));

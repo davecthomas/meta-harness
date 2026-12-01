@@ -2941,10 +2941,14 @@ fails keeps its size.
   that creates nothing clears `split_into`, so Run anyway is open again.
 - Run anyway and Split refuse an issue the goal removed (404). They read the issue first, and record and refuse a
   closed one (409).
-- Board, Table and Graph share one check for what was split and into what (`console/src/features/goals/splits.ts`).
+- The planner decides what was split, why, and whether the new issues replace the original (`splits.view`). Muxxy asks
+  nobody about a replaced issue. After Run anyway, an issue with its own task is not replaced. Board, Table and Graph
+  read this, and share the rules below (`console/src/features/goals/splits.ts`).
   - Board and Table link each split issue to its new issues, and each new issue to all its originals.
-  - Board and Graph use the same columns. A split issue with no task, or whose task is closed or canceled, is
-    Queued until work starts on a new issue, then Running. It is Done when it or all its new issues close.
+  - Board and Graph use the same columns. A replaced issue keeps its own column while its task is at work or ready
+    and needs nothing. Otherwise it is Running while a new issue is at work or has an open pull request. It is Done
+    when all its new issues are done, and Queued the rest of the time. A closed or merged issue is Done.
+  - An issue that waits on a replaced one needs attention when a new issue shown on the Board does.
   - Graph draws a dashed arrow from a split issue to each new issue. An issue with several originals appears once.
 
 A split issue may also have been run as a single task. Its failed task, if it has no pull request, is closed once

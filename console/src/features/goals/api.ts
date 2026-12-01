@@ -226,6 +226,12 @@ export interface IssueProgress {
   set_aside?: string | null;
   // The issues an operator split it into: a split issue is not split again.
   split_into?: string[];
+  // Decided by the planner (splits.view): whether it was split, whether its parts run in its place so nothing
+  // about it needs anyone, whether its size was why, and the reason recorded.
+  was_split?: boolean;
+  replaced?: boolean;
+  split_for_size?: boolean;
+  split_why?: string | null;
 }
 
 export interface LeftOut {

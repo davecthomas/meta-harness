@@ -20,12 +20,6 @@ ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_
 STATE_ACTIONS = ("settle_review", "retry", "split_or_run", "fix_plan")
 
 
-def _split_already(link: dict) -> bool:
-    """An issue the plan or the operator already split waits for its parts: nothing is left to choose."""
-    reason = str(link.get("held_reason") or "")
-    return bool(link.get("split_into")) or reason.startswith(("split into", "the plan split it"))
-
-
 def actionable(
     needs: list[dict],
     goal: dict,
@@ -66,7 +60,7 @@ def actionable(
             action = "merge"
         elif task and status == "failed":
             action = "retry"
-        elif not task and link and link.get("held_reason") and not _split_already(link):
+        elif not task and link and link.get("held_reason") and not splits.was_split(link):
             action = "split_or_run"
         elif wanted == "approve_plan" and planning:
             action = of_plan
@@ -326,7 +320,7 @@ def for_goal(
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
             continue
         if task is None:
-            if (link.get("held_reason") or link.get("refused_reason")) and not _split_already(link):
+            if (link.get("held_reason") or link.get("refused_reason")) and not splits.was_split(link):
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
             continue
         if waits_on_operator(task, bool(goal.get("auto_merge"))):

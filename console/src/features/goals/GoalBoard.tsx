@@ -13,7 +13,7 @@ import { SummarySource } from "./SummarySource";
 import { FixIssue, withSizing } from "./FixIssue";
 import type { SizingRecord } from "./api";
 import { SplitNote } from "./SplitNote";
-import { originals, replaced, splitColumn, wasSplit, whySplit } from "./splits";
+import { inPlace, originals, replaced, splitColumn } from "./splits";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -41,7 +41,15 @@ export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>
   if (issue.task_waiting_on) return "attention";
   // A cycle stops here: the planner refuses those, so an issue already on the path adds nothing.
   seen.add(issue.ref);
-  const blocked = (ref: string) => byRef.has(ref) && !seen.has(ref) && columnOf(byRef.get(ref)!, byRef, seen, all) === "attention";
+  // A dependency that needs someone, or that was split into an issue that does. One set aside is not shown
+  // here, and nothing waits for it.
+  const blocked = (ref: string): boolean => {
+    const on = byRef.get(ref);
+    if (!on || seen.has(ref)) return false;
+    if (columnOf(on, byRef, seen, all) === "attention") return true;
+    seen.add(ref);
+    return (inPlace(on) ?? []).some(blocked);
+  };
   if (issue.depends_on.some(blocked)) return "attention";
   if (issue.pr_url && issue.pr_state !== "closed") return "review";
   if (status === "running" || status === "taken_over") return "running";
@@ -91,10 +99,10 @@ function IssueCard(props: {
   const url = issueUrl(issue.ref);
   const to = issue.task_id ? `/tasks/${issue.task_id}` : null;
   const checks = issue.checks?.state;
-  const split = wasSplit(issue);
+  const split = Boolean(issue.was_split);
   const held = issue.held_reason && !issue.task_id && !split && issue.state !== "closed" ? issue.held_reason : null;
   // A gap a held issue's reason already names is not said twice. A split issue's gaps hold nothing.
-  const gap = held || split ? null : gapText(issue.missing);
+  const gap = held || split || issue.state === "closed" ? null : gapText(issue.missing);
   return (
     <Paper
       withBorder
@@ -109,7 +117,7 @@ function IssueCard(props: {
     >
       <Stack gap={4}>
         <Text size="sm" fw={500} lineClamp={2} title={task?.title ?? issue.title ?? undefined}>{task?.name || task?.title || issue.title || shortRef(issue.ref)}</Text>
-        <Group gap={6} onClick={(e) => e.stopPropagation()}>
+        <Group gap={6} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
           {url ? <Anchor href={url} target="_blank" size="xs" ff="monospace">{shortRef(issue.ref)}</Anchor> : <Text size="xs" ff="monospace">{issue.ref}</Text>}
         </Group>
         <Group gap={6}>
@@ -297,7 +305,7 @@ function ArrowSample({ dashed = false }: { dashed?: boolean }) {
 // ended: the goal is over, so an issue that would need the operator is said as what it was left as.
 export function standing(issue: IssueProgress, column: Column, byRef: Map<string, IssueProgress>, ended = false): string {
   const parts = issue.split_into?.length;
-  if (parts && replaced(issue)) return `Split into ${parts}: ${issue.state === "closed" ? "closed" : column === "done" ? "all done" : "open"}`;
+  if (parts && replaced(issue)) return `Split into ${parts}: ${issue.state === "closed" ? "closed" : column === "done" && issue.pr_state !== "merged" ? "all done" : "open"}`;
   if (column === "done") return "Done";
   if (ended) {
     if (issue.task_status === "failed") return "Left failed";
@@ -401,7 +409,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
           {props.issues.map((i) => {
             const p = at.get(i.ref)!;
             const came = (from.get(i.ref) ?? []).map(shortRef).join(" and ");
-            const why = i.split_into?.length ? whySplit(i) : null;
+            const why = i.split_into?.length ? i.split_why : null;
             const task = i.task_id ? props.tasks[i.task_id] : undefined;
             const where = column.get(i.ref)!;
             const title = task?.name || task?.title || i.title || shortRef(i.ref);

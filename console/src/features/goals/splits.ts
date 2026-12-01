@@ -3,23 +3,16 @@ import type { IssueProgress } from "../../api";
 // Which of a goal's issues were split, and into which. Every view of the goal's issues reads it from here, so
 // they agree. An issue can come from more than one original.
 
-// How the planner starts a split issue's held_reason (planner/splits.py and planner/planning.py).
-const BY_PLAN = "the plan split it";
-const REASON = ["split into", BY_PLAN];
-// What comes before the reason a plan gave for its split.
-const GIVEN = "which run in its place: ";
-const NOT_STARTED = new Set(["queued", "blocked", "canceled"]);
+const AT_WORK = new Set(["running", "taken_over"]);
 
-// Whether the issue was split, as the planner's needs judge it (_split_already in planner/actions.py). A split
-// under way has made no issues yet, and is not one.
-export function wasSplit(issue: IssueProgress): boolean {
-  return Boolean(issue.split_into?.length) || REASON.some((start) => issue.held_reason?.startsWith(start));
-}
-
-// Whether the issues it was split into run in its place: it was split, and no task of its own is at work or
-// needs someone.
+// Whether the issue's parts run in its place and it has no work of its own going on. The planner decides the
+// first (splits.view), so a card asks for someone only when the list of needs does. A task of its own that is
+// still at work, or whose pull request is ready, shows as it is.
 export function replaced(issue: IssueProgress): boolean {
-  return wasSplit(issue) && (!issue.task_id || issue.task_status === "closed" || issue.task_status === "canceled");
+  if (!issue.replaced) return false;
+  const status = issue.task_status ?? "";
+  const asks = issue.task_waiting_on || issue.refused_reason || issue.checks?.state === "failed";
+  return Boolean(asks) || !(AT_WORK.has(status) || status === "ready");
 }
 
 // The issues each new issue was split from, by its ref.
@@ -31,30 +24,39 @@ export function originals(issues: IssueProgress[]): Map<string, string[]> {
   return from;
 }
 
-// Where an open split issue stands: done once every issue it was split into is closed, as the planner counts
-// it (splits.replaced_done), running once work has started on one of them, and queued until then.
-export function splitColumn(issue: IssueProgress, all: Map<string, IssueProgress>): "done" | "running" | "queued" {
-  const parts = issue.split_into ?? [];
-  if (parts.length && parts.every((ref) => all.get(ref)?.state === "closed")) return "done";
-  return parts.some((ref) => started(ref, all, new Set([issue.ref]))) ? "running" : "queued";
+// Whether an issue's own work is done, as its card's column judges it.
+function finished(issue: IssueProgress): boolean {
+  return issue.state === "closed" || issue.task_status === "closed" || issue.pr_state === "merged";
 }
 
-function started(ref: string, all: Map<string, IssueProgress>, seen: Set<string>): boolean {
+// Where an open split issue stands: done once every issue it was split into is done, running while one of
+// them is at work, and queued otherwise. One that failed or is held shows on its own card, not here.
+export function splitColumn(issue: IssueProgress, all: Map<string, IssueProgress>): "done" | "running" | "queued" {
+  const parts = issue.split_into ?? [];
+  if (parts.length && parts.every((ref) => over(ref, all, new Set([issue.ref])))) return "done";
+  return parts.some((ref) => atWork(ref, all, new Set([issue.ref]))) ? "running" : "queued";
+}
+
+// The issues that run in an open issue's place; null when it runs itself or is done. A part's own parts stand
+// in for it when it was split again.
+export function inPlace(issue: IssueProgress): string[] | null {
+  return issue.state !== "closed" && issue.pr_state !== "merged" && replaced(issue) && issue.split_into?.length ? issue.split_into : null;
+}
+
+// path: the issues above this one. One reached twice by different paths is no cycle.
+function over(ref: string, all: Map<string, IssueProgress>, path: Set<string>): boolean {
+  const issue = all.get(ref);
+  if (!issue || path.has(ref)) return false;
+  const parts = inPlace(issue);
+  return parts ? parts.every((part) => over(part, all, new Set([...path, ref]))) : finished(issue);
+}
+
+function atWork(ref: string, all: Map<string, IssueProgress>, seen: Set<string>): boolean {
   const issue = all.get(ref);
   if (!issue || seen.has(ref)) return false;
   seen.add(ref);
-  if (issue.state === "closed" || (issue.task_status && !NOT_STARTED.has(issue.task_status))) return true;
-  return (issue.split_into ?? []).some((part) => started(part, all, seen));
-}
-
-// Whether the issue was split for its size. A plan splits one for its own reason, which whySplit gives.
-export function tooLarge(issue: IssueProgress): boolean {
-  return issue.size === "large" && !issue.held_reason?.startsWith(BY_PLAN);
-}
-
-// Why it was split, as recorded: the plan's reason, or what made it large. Null when none was recorded.
-export function whySplit(issue: IssueProgress): string | null {
-  const at = issue.held_reason?.indexOf(GIVEN) ?? -1;
-  if (at >= 0) return issue.held_reason!.slice(at + GIVEN.length).trim() || null;
-  return tooLarge(issue) ? (issue.size_reasons ?? []).join(" ").trim() || null : null;
+  const parts = inPlace(issue);
+  if (parts) return parts.some((part) => atWork(part, all, seen));
+  if (finished(issue)) return false;
+  return AT_WORK.has(issue.task_status ?? "") || Boolean(issue.pr_url && issue.pr_state !== "closed");
 }

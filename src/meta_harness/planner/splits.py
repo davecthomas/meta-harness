@@ -89,9 +89,46 @@ def short(ref: str) -> str:
     return rest if kind == "jira" else ref
 
 
+# How a split's held_reason starts and goes on: one place writes it (reason, plan_reason) and reads it back.
+SPLIT = "split into"
+BY_PLAN = "the plan split it"
+IN_PLACE = "which run in its place"
+
+
 def reason(parts: list[str]) -> str:
     """Why a split original has no task of its own: its parts run in its place."""
-    return f"split into {', '.join(short(p) for p in parts)}, which run in its place. It closes once they are done"
+    return f"{SPLIT} {', '.join(short(p) for p in parts)}, {IN_PLACE}. It closes once they are done"
+
+
+def plan_reason(parts: int, why: str = "") -> str:
+    """Why an issue an approved plan split has no task of its own, with the plan's reason when it gave one."""
+    said = f"{BY_PLAN} into {parts} smaller task{'' if parts == 1 else 's'}, {IN_PLACE}"
+    return f"{said}: {why}" if why else said
+
+
+def was_split(link: dict) -> bool:
+    """Whether the plan or the operator already split the issue, so nothing is left to choose about its split."""
+    return bool(link.get("split_into")) or str(link.get("held_reason") or "").startswith((SPLIT, BY_PLAN))
+
+
+def view(link: dict) -> dict[str, Any]:
+    """What the goal's page says of the issue's split, decided here so that the page and the operator's needs
+    agree. replaced: its parts run in its place, so nothing about it is asked of anyone. split_for_size:
+    whether its size was the reason. split_why: the reason recorded, if one was."""
+    held = str(link.get("held_reason") or "")
+    by_plan = held.startswith(BY_PLAN)
+    split = was_split(link)
+    for_size = split and not by_plan and link.get("size") == "large"
+    why = held.partition(f"{IN_PLACE}: ")[2] if by_plan else ""
+    if for_size:
+        why = " ".join((link.get("sizing") or {}).get("reasons") or [])
+    return {
+        "was_split": split,
+        # One with no record of its parts is asked about only for a task of its own (actions.needed).
+        "replaced": is_replaced(link) or (split and not link.get("run_anyway") and not link.get("task_id")),
+        "split_for_size": for_size,
+        "split_why": why.strip() or None,
+    }
 
 
 def compose(what: str, outcome: str, paths: list[str], checks: list[str], original: str) -> str:

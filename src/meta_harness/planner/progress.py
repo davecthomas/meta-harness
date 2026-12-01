@@ -10,7 +10,7 @@ summary is from `pull_request_summary`.
 
 from typing import Any, Protocol
 
-from meta_harness.planner import ready
+from meta_harness.planner import ready, splits
 
 PR_EVENT_TYPES = (
     "pull_request_opened",
@@ -154,6 +154,7 @@ def _sizing_view(link: dict) -> dict[str, Any]:
         "waits_for_status": ready.waiting(link),
         # The issues an operator split it into; empty until it is split, and a split issue is not split again.
         "split_into": list(link.get("split_into") or []),
+        **splits.view(link),
     }
 
 
