@@ -483,6 +483,7 @@ class JiraTracker:
         if under:
             try:
                 made = await self._call("POST", "/issue", json={"fields": {**fields, "parent": {"key": under["key"]}}})
+                fields["parent"] = {"key": under["key"]}
             except TrackerError as err:
                 # Only a refusal of the parent itself is worth a second try; anything else would fail again.
                 if err.status != 400 or "parent" not in str(err).lower():
@@ -495,7 +496,14 @@ class JiraTracker:
             made = await self._call("POST", "/issue", json={"fields": fields})
         self._open.clear()
         self.marked.refs.add((ref_for(made["key"]), self.label()))
-        return await self.read(ref_for(made["key"]))
+        try:
+            return await self.read(ref_for(made["key"]))
+        except TrackerError as err:
+            # The issue exists; raising would leave it unrecorded, so build it from what was sent.
+            log.warning(
+                "Jira issue %s was created but not read back, so it is built from the request: %s", made["key"], err
+            )
+            return self._issue({"key": made["key"], "fields": fields})
 
     async def create_epic(self, repo: str, title: str, body: str, labels: list[str]) -> Issue:
         """Creates an epic in the goal's project, for the plan's issues to be created under. It carries the
