@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Button, Center, Group, Loader, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
@@ -44,6 +44,13 @@ export function GoalPage() {
   const [spentNow, setSpentNow] = useState<number | undefined>(undefined);
   // The tab the operator picked: null until they pick one, and the goal's status says which opens until then.
   const [tab, setTab] = useState<string | null>(null);
+  // Where the page was scrolled in each tab, put back when the tab is shown again.
+  const scrolls = useRef<Record<string, number>>({});
+  useLayoutEffect(() => {
+    if (tab === null) return;
+    const want = scrolls.current[tab] ?? 0;
+    if (window.scrollY !== want) window.scrollTo(0, want);
+  }, [tab]);
   // The planner's panel resolves a need here: "Raise the budget" shows the settings, and "Show the goal's
   // issues" shows the work.
   useEffect(() => {
@@ -353,8 +360,19 @@ export function GoalPage() {
           await loadProgress();
         }}
       />
-      <Tabs value={active} onChange={(v) => setTab(v)} keepMounted={false} mt="md">
-        <Tabs.List mb="md">
+      <Tabs
+        value={active}
+        onChange={(v) => {
+          scrolls.current[active] = window.scrollY;
+          setTab(v);
+        }}
+        keepMounted
+        // Not React's Activity: it stops a hidden panel's effects, so its live updates and fetches would stop and start again.
+        keepMountedMode="display-none"
+        activateTabWithKeyboard={false}
+        mt="md"
+      >
+        <Tabs.List mb="md" aria-label="Goal sections" className="mh-tab-scroll" style={{ flexWrap: "nowrap", overflowX: "auto", overflowY: "hidden" }}>
           {GOAL_TABS.map((t) => <Tabs.Tab key={t.id} value={t.id}>{t.label}</Tabs.Tab>)}
         </Tabs.List>
         {GOAL_TABS.map((t) => (
