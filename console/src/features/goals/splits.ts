@@ -25,8 +25,16 @@ export function originals(issues: IssueProgress[]): Map<string, string[]> {
 }
 
 // Whether an issue's own work is done, as its card's column judges it.
-function finished(issue: IssueProgress): boolean {
-  return issue.state === "closed" || issue.task_status === "closed" || issue.pr_state === "merged";
+// An issue with a task is finished only when the task ended as done: after its pull request merges, the task
+// still waits for the merge commit's checks and may start a fix. One with no task is finished when it is closed
+// or its pull request merged. A task canceled because its issue was closed elsewhere counts as done, as the
+// planner counts it. A task that failed or was canceled with its issue open stays with a person, even if a
+// person merged its pull request by hand.
+export function finished(issue: IssueProgress): boolean {
+  if (issue.task_id || issue.task_status) {
+    return issue.task_status === "closed" || (issue.task_status === "canceled" && issue.state === "closed");
+  }
+  return issue.state === "closed" || issue.pr_state === "merged";
 }
 
 // Where an open split issue stands: done once every issue it was split into is done, running while one of

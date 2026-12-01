@@ -40,6 +40,11 @@ class GoalBudget:
     granted_usd: str = "0"
     # The most this task could spend of a grant: its own spend limit. "": not known, so no less is granted.
     task_limit_usd: str = ""
+    # Parallel first runs only: how many of those asked for fit in what the goal has left (-1: not asked, or no
+    # budget to fit), what each is granted, and what the goal has left after its other tasks' grants.
+    fit: int = -1
+    run_usd: str = ""
+    left_usd: str = ""
 
     def share(self) -> Decimal | None:
         """What this task's next run may spend of the goal's budget: an equal share of what the goal has left
@@ -67,9 +72,11 @@ class BudgetHold:
     on: str = "budget"
 
 
-def _goal_budget(goal_id: str, task_id: str = "") -> GoalBudget:
+def _goal_budget(goal_id: str, task_id: str = "", runs: int = 0, run_usd: Decimal = Decimal(0)) -> GoalBudget:
     """The goal's budget as task_id's next run finds it, with that run's share written down as granted. With
-    no task_id nothing is written: the budget is only read."""
+    no task_id nothing is written: the budget is only read. With runs, the task asks for that many parallel runs
+    of run_usd each instead: as many as fit in what the goal has left are written down as granted, as one grant,
+    and the budget says how many (fit)."""
     from meta_harness.events import pages
     from meta_harness.events.client import EventClient
     from meta_harness.planner.client import GoalsClient
@@ -105,6 +112,11 @@ def _goal_budget(goal_id: str, task_id: str = "") -> GoalBudget:
     with goal_grants.locked(goal_id) as conn:
         budget, running = read()
         budget = replace(budget, granted_usd=str(goal_grants.outstanding(conn, goal_id, running - {task_id})))
+        if runs:
+            left = Decimal(budget.block_at or budget.max_usd) - Decimal(budget.spent_usd) - Decimal(budget.granted_usd)
+            fit = min(runs, int(left // run_usd)) if left > 0 and run_usd > 0 else 0
+            goal_grants.reserve(conn, task_id, goal_id, run_usd * fit)
+            return replace(budget, fit=fit, run_usd=str(run_usd), left_usd=str(max(left, Decimal(0))))
         # Only a task of the goal holds a share of it back.
         if budget.task_limit_usd:
             goal_grants.reserve(conn, task_id, goal_id, budget.share() or Decimal(0))
@@ -121,6 +133,30 @@ async def goal_budget(goal_id: str) -> GoalBudget:
         raise _task_api_error(err) from err
     except Exception as err:  # noqa: BLE001 - an unreachable planner or event service is retried
         raise ApplicationError(f"could not read goal {goal_id}'s budget: {err}", type="BudgetUnavailable") from err
+
+
+@dataclass
+class ParallelRequest:
+    """A task's ask for parallel first runs: how many, and what each is granted."""
+
+    goal_id: str
+    runs: int
+    run_usd: str
+
+
+@activity.defn
+async def goal_parallel_budget(request: ParallelRequest) -> GoalBudget:
+    """The goal's budget with how many of the task's parallel first runs fit in what the goal has left, the
+    other running tasks' grants counted. What those runs are granted is held for them until the first is recorded."""
+    task_id: str = activity.info().workflow_id or ""
+    try:
+        return await asyncio.to_thread(_goal_budget, request.goal_id, task_id, request.runs, Decimal(request.run_usd))
+    except TaskApiError as err:
+        raise _task_api_error(err) from err
+    except Exception as err:  # noqa: BLE001 - an unreachable planner or event service is retried
+        raise ApplicationError(
+            f"could not read goal {request.goal_id}'s budget: {err}", type="BudgetUnavailable"
+        ) from err
 
 
 @activity.defn
