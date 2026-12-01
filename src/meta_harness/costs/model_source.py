@@ -67,13 +67,33 @@ def harvest(
 ) -> int:
     """Harvest every model cost recorded since the last harvest. task and goal read one by id, or None when
     it is gone. Returns how many events were counted."""
+    with conn.transaction():
+        store.lock(conn, SOURCE)
+        return _harvest(conn, events, task, goal)
+
+
+def _harvest(
+    conn: psycopg.Connection,
+    events: Any,
+    task: Callable[[str], dict | None],
+    goal: Callable[[str], dict | None],
+) -> int:
     counted = 0
+    # The position is read under the source's lock, in the transaction that adds. Reading starts a margin
+    # below it, and an event already counted is skipped, so one that committed late is counted once.
     position = store.position(conn, SOURCE)
+    # A position stored before any event was marked counted has no marks to dedupe against: its events up to
+    # the position were counted already, so reading starts at it.
+    if store.has_counted(conn, SOURCE):
+        position = max(0, position - store.MARGIN)
     while True:
         page = events.read(from_position=position, limit=PAGE, event_type=EVENT_TYPES)
-        found = page["events"]
-        if not found:
+        seen = page["events"]
+        if not seen:
             return counted
+        ids = {id(e): str(e.get("event_id") or f"position:{e['position']}") for e in seen}
+        fresh = store.claim(conn, SOURCE, [(ids[id(e)], int(e["position"])) for e in seen])
+        found = [e for e in seen if ids[id(e)] in fresh]
         costs = []
         for event in found:
             payload = event.get("payload") or {}
@@ -145,8 +165,8 @@ def harvest(
             if isinstance(passed, dict) and (rewrite_usd := Decimal(str(passed.get("usd_cost") or 0))):
                 engine, model = model_of(str(passed.get("model") or ""))
                 costs.append(replace(cost, item=WRITING, usd=rewrite_usd, model=model, engine=engine))
-        position = max(int(event["position"]) for event in found)
+        position = max(int(event["position"]) for event in seen)
         store.add(conn, SOURCE, costs, position)
         counted += len(found)
-        if len(found) < PAGE:
+        if len(seen) < PAGE:
             return counted
