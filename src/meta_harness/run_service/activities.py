@@ -945,7 +945,7 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
         # No grant was written down for the run and the gateway has none: the run never had one.
         if kept is None:
             activity.logger.warning(
-                "%s the run service's store cannot be read, but this worker issued no grant for run %s and the "
+                "%s the run service's store cannot be read. This worker issued no grant for run %s and the "
                 "HTTP Gateway has none, so it counts $0",
                 tag,
                 run_id,
