@@ -75,6 +75,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             />
             <Text size="sm" c="dimmed">{ceilingLine(maxSandboxes)}</Text>
           </Stack>,
+          "How many tasks run at the same time across all goals.",
         ],
         [
           "Modes users may pick",
@@ -93,6 +94,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
               s.stage(["autonomy_modes"], (Object.keys(AUTONOMY) as Autonomy[]).filter((m) => v.includes(m)));
             }}
           />,
+          "Which levels of autonomy users may choose for a goal.",
         ],
         [
           "Budget policy",
@@ -113,6 +115,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
                 : "Muxxy records spend but does not stop a goal at its budget or a task at its own spend limit. A task still stops at the most any one task may spend. This applies to tasks that start after you save. A running task keeps its limit."}
             </Text>
           </Stack>,
+          "Whether Muxxy stops work at budgets and spend limits or only records spend.",
         ],
         [
           "Writing pass",
@@ -133,6 +136,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
                 : "Muxxy posts text without checking or rewriting it. Each run is still told to follow the writing skill itself."}
             </Text>
           </Stack>,
+          "Whether Muxxy checks the text it posts against the writing skill first.",
         ],
         [
           "Credential redaction",
@@ -153,6 +157,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
                 : "Off. Muxxy posts text as written. When this is on, Muxxy replaces tokens, keys and passwords. It never looks for personal data."}
             </Text>
           </Stack>,
+          "Whether Muxxy replaces tokens, keys and passwords in the text it posts.",
         ],
         [
           "Fix rounds",
@@ -168,6 +173,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["review", "max_rounds"], v)}
           />,
+          "How many rounds of fixes a pull request gets after a review.",
         ],
         [
           "Retry on a stronger model",
@@ -190,6 +196,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["remedies", "retry_stronger"], v)}
           />,
+          "How many times a task that could not finish runs again on a stronger model.",
         ],
         [
           "Another set of fix rounds",
@@ -212,6 +219,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["remedies", "fix_again"], v)}
           />,
+          "How many more sets of fix rounds a pull request gets when review findings remain.",
         ],
         [
           "Raise a task's spend limit",
@@ -234,6 +242,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["remedies", "raise_limit"], v)}
           />,
+          "How many times Muxxy raises the limit of a task that reaches it.",
         ],
         [
           "Split large issues",
@@ -256,6 +265,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["remedies", "auto_split"], v)}
           />,
+          "How many times the planner splits an issue too large for one pull request.",
         ],
         [
           "Re-run failed checks",
@@ -278,6 +288,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["remedies", "rerun_checks"], v)}
           />,
+          "How many times Muxxy re-runs failed checks before it starts a fix run.",
         ],
         [
           "Wait before a fix run",
@@ -300,6 +311,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["review", "hold_minutes"], v ?? 0)}
           />,
+          "How long a person has to dismiss findings before a fix run starts.",
         ],
       ]}
     />

@@ -66,3 +66,12 @@ test("a refused save's reason shows on the setting it is about", () => {
   expect(screen.getByText(/runs them without a plan/)).toBeTruthy();
   expect(reasonTarget("planning", DOC, "goals must be one of all, from_description")).toBe("goals");
 });
+
+test("every name on the planning tab has an info tip with text", () => {
+  show();
+  const names = Array.from(document.querySelectorAll("th"));
+  expect(names.length).toBeGreaterThan(0);
+  for (const th of names) {
+    expect(th.querySelector("button[aria-label^='What ']"), th.textContent ?? "").toBeTruthy();
+  }
+});
