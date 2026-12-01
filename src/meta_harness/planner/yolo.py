@@ -2,9 +2,9 @@
 
 A goal's autonomy has four levels (store.AUTONOMY). The top one, yolo, does what full does for the goal's
 tasks, and also acts on the goal's plan: where the Plan page shows a decision with buttons
-(actions.plan_decision), the planner presses the first one, the recommended one, as the goal's owner. So the
-plan is approved, the planner's fix is accepted, and a plan that cannot be approved is planned again, with
-nobody asked.
+(actions.plan_decision), the planner presses the first one, the recommended one, as the goal's owner. Planning and
+review runs it starts are recorded as Muxxy's. So the plan is approved, the planner's fix is accepted, and a plan
+that cannot be approved is planned again, with nobody asked.
 
 It stops for what it must not decide or cannot settle:
 
@@ -83,6 +83,8 @@ def stopped(goal: dict, decision: dict) -> str:
     first = decision["buttons"][0]["action"]
     if first not in TAKEN:
         return STOPS.get(first, "YOLO stopped: this step needs you.")
+    if decision.get("yolo_stop") and first in BOUNDED:
+        return str(decision["yolo_stop"])
     if first in BOUNDED and tries(goal["id"], first) >= MAX_TRIES:
         return STOPS[first]
     return ""
@@ -115,7 +117,8 @@ async def step(
         if action != "fix_findings" or not await asyncio.to_thread(has_sound, plan):
             return ""
         action = KEEP_SOUND
-    who = str(goal.get("owner") or goal.get("created_by") or "")
+    owner = str(goal.get("owner") or goal.get("created_by") or "")
+    who = "planner" if action in BOUNDED else owner
     if not who or not claim(goal["id"], action, int(plan["version"])):
         return ""
     try:

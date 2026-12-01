@@ -1161,6 +1161,7 @@ def test_the_planners_own_runs_share_one_spend_limit_and_an_asked_run_starts_the
     goal = _feature(client)
     first = next(t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"])
     assert not planning_spend.is_unasked(first), "the goal's first plan is asked for"
+    assert not planning_spend.is_unasked(first, events), "the recorded requester asked for the first plan"
     for ref in ("plan:g:1:continue", "plan:g:2:resize1", "plan-fix:g:3"):
         assert planning_spend.is_unasked({"external_ref": ref}), ref
     assert planning_spend.limit({}) == Decimal("12.00") and planning_spend.limit({"max_unasked_usd": "5"}) == 5
@@ -1172,6 +1173,7 @@ def test_the_planners_own_runs_share_one_spend_limit_and_an_asked_run_starts_the
     shown = _planned(client, events, tasks, goal, [draft("store")], status="failed")
     again = tasks.tasks[shown["planning_task_id"]]
     assert planning_spend.is_unasked(again)
+    assert planning_spend.is_unasked(again, events), "the recorded requester is Muxxy"
     assert planning_spend.unasked(goal["id"], tasks, events) == 0, "what an asked run spent is not counted"
 
     # The continuation spends all planning may spend unasked, and ends too large: no resize round is started.
