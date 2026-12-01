@@ -11,8 +11,6 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-      # A git source pinned by commit (tool.uv.sources in pyproject.toml): Dependabot cannot update it.
-      - dependency-name: "ai-api-unified"
     groups:
       python:
         patterns: ["*"]

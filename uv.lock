@@ -5,12 +5,16 @@ requires-python = "==3.12.*"
 [[package]]
 name = "ai-api-unified"
 version = "3.33.0"
-source = { git = "https://github.com/davecthomas/ai-api-unified?rev=11c95e62af3d2a94a965691618f551c58b59219c#11c95e62af3d2a94a965691618f551c58b59219c" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b0/fc/2fa95d71bd87428f3d1f57d6f6c9d3b7a66f85c24414b811702060495833/ai_api_unified-3.33.0.tar.gz", hash = "sha256:a988286602bb7dfdcfd195111cd8a4d4cd9b6a840d9cd0374ac6f129911b62fe", size = 581553, upload-time = "2026-11-29T18:36:07.669Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/19/39/779ab4dde89b152c820f7e3c7a31a3438f75d8f591a220e85ec44e49495f/ai_api_unified-3.33.0-py3-none-any.whl", hash = "sha256:1d16afec11bf01b07234a21cf9c98e5302d2358f6e0282a0eca37e3ce4000d89", size = 593902, upload-time = "2026-11-29T18:36:05.648Z" },
 ]
 
 [package.optional-dependencies]
@@ -427,7 +431,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ai-api-unified", extras = ["openai", "anthropic", "typesafe"], git = "https://github.com/davecthomas/ai-api-unified?rev=11c95e62af3d2a94a965691618f551c58b59219c" },
+    { name = "ai-api-unified", extras = ["openai", "anthropic", "typesafe"], specifier = "==3.33.0" },
     { name = "click", specifier = "==8.5.1" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "httpx", specifier = "==0.28.1" },

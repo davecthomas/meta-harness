@@ -5,7 +5,7 @@ description = "The meta-harness control plane: task service, planner, run servic
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "ai-api-unified[openai,anthropic,typesafe]",
+    "ai-api-unified[openai,anthropic,typesafe]==3.33.0",
     "click==8.5.1",
     "fastapi==0.165.0",
     "httpx==0.28.1",
@@ -61,6 +61,3 @@ extend-exclude = ["samples", "images", "config/skills"]
 # The rules ruff 0.11 checked by default. Ruff 0.17 checks about 400 by default; taking those on is a change of
 # its own, not part of moving to a newer ruff.
 select = ["E4", "E7", "E9", "F"]
-
-[tool.uv.sources]
-ai-api-unified = { git = "https://github.com/davecthomas/ai-api-unified", rev = "11c95e62af3d2a94a965691618f551c58b59219c" }
