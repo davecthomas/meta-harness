@@ -124,6 +124,10 @@ def test_a_merge_commits_checks_say_whether_the_repos_named_deploy_check_passed(
     assert activities._live("o/r", failed("tests")) == {"deploy_check": "deploy to Google Cloud"}, (
         "not the deploy's word"
     )
+    # A skipped deploy deployed nothing: the task ends, and does not say the change is live.
+    said = activities._live("o/r", ChecksResult(state="passed"), {"deploy to Google Cloud"})
+    assert said == {"deploy_check": "deploy to Google Cloud"}
+    assert activities._live("o/r", failed("tests"), {"deploy to Google Cloud"}) == said
     assert activities._live("o/r", ChecksResult(state="pending")) == {}
     assert activities._live("o/unnamed", ChecksResult(state="passed")) == {}, "no deploy job named, none found"
 

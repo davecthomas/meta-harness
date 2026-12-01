@@ -177,6 +177,25 @@ def test_a_repo_that_names_no_deploy_job_shows_the_one_its_github_checks_name_as
     assert (found[green]["deploy_check"], found[green]["deploy_check_found"]) == ("deploy", False)
 
 
+def test_a_skipped_deploy_is_no_failed_one(world, named, monkeypatch):  # noqa: F811
+    """A merge of documentation alone deploys nothing. It is no deploy that failed."""
+    client, _, _, _ = world
+    red, green = named
+
+    async def check_details(repo, ref):
+        deploy = {"name": "deploy to Google Cloud", "seconds": 0, "status": "completed", "conclusion": "skipped"}
+        return [{"name": "tests", "seconds": 300, "status": "completed", "conclusion": "success"}, deploy]
+
+    async def head_commit(repo):
+        return {"sha": "8eab9b4c0ffee", "title": "docs: a spec"}
+
+    monkeypatch.setattr(code_host, "check_details", check_details)
+    monkeypatch.setattr(code_host, "head_commit", head_commit)
+    _feature(client, repos=[red], statement="Add CSV export")
+
+    assert _health(client, red, green)[red]["deployed"] is None
+
+
 def test_the_last_deploy_is_read_from_the_default_branchs_checks_whoever_merged(world, named, monkeypatch):  # noqa: F811
     """No Muxxy task merged here, as when a person merges: the box still says what last deployed."""
     client, _, _, _ = world

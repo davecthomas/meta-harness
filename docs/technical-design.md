@@ -4199,8 +4199,15 @@ Storage:
 - **release**: the VM at one commit, the edge built from it, and what each
   Hosting site serves.
 
-**Deploys.** Every merge to main deploys both stacks
-(`.github/workflows/deploy.yml`).
+**Deploys.** A merge to main deploys both stacks (`.github/workflows/deploy.yml`),
+unless only `docs/`, `README.md` and `AGENTS.md` changed since the commit
+production runs (`deploy/production_needs.py`).
+
+- The VM and edge must run that commit, its deploy must have passed, and no
+  later one may have failed. When any of this is in doubt, the merge deploys.
+  A deploy started by hand always runs.
+- When a documentation merge deploys earlier code, it waits for main's checks.
+  A task whose deploy was skipped ends, and does not say its change is live.
 
 - A deploy needs main's five checks (`REQUIRED` in `deploy/tested_already.py`).
   It doesn't wait if they passed on the pull request's last commit and the

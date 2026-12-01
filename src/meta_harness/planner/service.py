@@ -1214,10 +1214,11 @@ def create_app(
 
     async def last_deploy(repo: str, deploy: str) -> dict | None:
         """The deploy job's run on the default branch's newest commit, whoever merged it: how it ended, when, its
-        log, and the commit. None when that commit has no run of it."""
+        log, and the commit. None when that commit has no run of it, or skipped it, as a commit with nothing to
+        deploy does."""
         _, found, commit = await head_checks(repo)
         run = next((check for check in found if check["name"] == deploy), None)
-        if run is None:
+        if run is None or run.get("conclusion") == "skipped":
             return None
         return {
             "check": deploy,

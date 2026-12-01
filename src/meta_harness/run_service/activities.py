@@ -47,7 +47,7 @@ import re
 from dataclasses import replace
 from pathlib import Path
 from string import Template
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Collection
 from typing import Any
 
 import httpx
@@ -1309,7 +1309,8 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
         from meta_harness import user_keys
 
         with user_keys.paying_for(((await _who_pays(request.task_id)) or {}).get("owner")):
-            live = await asyncio.to_thread(_live, request.repo, result)
+            skipped = {run.name for run in runs if run.conclusion == "skipped"}
+            live = await asyncio.to_thread(_live, request.repo, result, skipped)
         if inherited:
             # The base's own failures, which this merge did not cause. A deploy among them means it is not live.
             live = {**live, "inherited": inherited}
@@ -1331,11 +1332,12 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
     return result
 
 
-def _live(repo: str, result: ChecksResult) -> dict[str, Any]:
+def _live(repo: str, result: ChecksResult, skipped: Collection[str] = ()) -> dict[str, Any]:
     """What a merge commit's checks say about the repo's deploy: the check that says a merge is live, and whether
     it passed. The check is the one the repo's settings name, else the one check whose name says it deploys
     (repos.found_deploy_check). Nothing when there is none, or while that check has not ended
-    (docs/specs/work-with-repo-ci.md)."""
+    (docs/specs/work-with-repo-ci.md). skipped: the checks that ended skipped. A skipped deploy deployed nothing,
+    so it does not say whether the change is live."""
     from meta_harness.planner import repos
 
     try:
@@ -1348,6 +1350,8 @@ def _live(repo: str, result: ChecksResult) -> dict[str, Any]:
     if not named or result.state not in ("passed", "failed"):
         return {}
     failed = {check.name for check in result.failed}
+    if named in skipped:
+        return {"deploy_check": named}
     if result.state == "failed" and named not in failed:
         # Another check failed: whether the deploy ran is the checks' to say, one by one.
         return {"deploy_check": named}

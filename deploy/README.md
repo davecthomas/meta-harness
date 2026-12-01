@@ -2,7 +2,12 @@
 
 Every merge to main deploys itself: `.github/workflows/deploy.yml` waits for
 main's checks, applies the platform Terraform stack when it changed, builds
-the edge image, and applies the release Terraform stack.
+the edge image, and applies the release Terraform stack. A merge deploys
+nothing when only `docs/`, `README.md` and `AGENTS.md` changed since the
+commit production runs (`deploy/production_needs.py`). When that is in doubt,
+it deploys. To deploy anyway, as after changing a GitHub secret, use Run
+workflow or `make deploy`.
+
 Two stacks, both under `deploy/terraform`, with state in the settings file's
 `state_bucket`:
 
