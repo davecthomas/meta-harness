@@ -1433,7 +1433,8 @@ sent back to the queue after its workflow ended (`run_service/start.py`).
 - It first records `stopped_by_switch` on each running task, unless a person had already asked to cancel it. The stop
   waits at most 5 seconds for these records. The next pass tries again to save any that are missing.
 - A coding task with that record stays stopped after the switch is lifted. Its goal's sweep does not retake it, and
-  `recover` cancels it. Needs you, its page and Get tasks moving offer Retry. A retry, a start-over, or another goal
+  `recover` cancels it. The Needs you list, the task's page and
+  the Get tasks moving button offer Retry. A retry, a start-over, or another goal
   taking its issue clears the record. Stopped planning starts again with Plan again.
 - On a cancel, the run activity calls `POST /cancel` on the sandbox, revokes the grant and releases the sandbox.
 
@@ -2413,8 +2414,8 @@ may spend is a hard cap.
 - An approval or exception the code host requires (`merge_blocked`).
 - A pull request no model could review, at every level (`merge_unreviewed`, reason `NO_REVIEWER`).
 - A merge refused at its current commit (`merge_refused`), unless the task is set aside.
-- A merge held for changes to `.github/` or `deploy/` (`merge_held`), unless the task is set aside. A goal that
-  merges by itself first asks once per commit, after a security review.
+- A merge held for changes to `.github/` or `deploy/` (`merge_held`), unless the task is set aside. For a goal that
+  merges by itself, the supervisor first asks for the merge, once per commit. The security review runs then.
 - Merging with findings unfixed, merging when the goal does not merge by itself, or acting on a canceled task's open
   pull request. A canceled goal's pull requests stay open and ask nothing.
 
@@ -3215,8 +3216,9 @@ these for a person's Retry:
 - A task whose pull request a person closed without merging.
 - A coding task the kill switch stopped (`stopped_by_switch`).
 
-Only a met or canceled goal releases an issue, to a new goal with its label
-(`planner.store.release_from_ended_goal`).
+An issue another open goal holds stays there. A sweep can take in one that a met
+or canceled goal holds (`planner.store.release_from_ended_goal`), or one removed
+from another goal.
 
 #### Who an issue is assigned to
 
@@ -3363,7 +3365,7 @@ approval.
 - The answers a gap offers last only as long as the gap. The answers a fix
   offers for its gaps pass to the version it becomes.
 
-`plan_fixes_assessed` counts the sorting call as planning cost. Outcomes are
+`plan_fixes_assessed` counts the call that picks the gaps as planning cost. Outcomes are
 `plan_fix_accepted` and `plan_fix_dismissed`.
 
 **The Plan page** (`console/src/features/plan/`, `planner/plan_view.py`) is
@@ -3475,9 +3477,9 @@ An operator connects their GitHub account once, in Settings (`github_user.py`,
 A goal created by a connected operator acts as them (`goal.acts_as`):
 
 - **Access.** Clones, pushes, pull requests, reviews, checks and merges use
-  their token, so they author the pull request. So do the GitHub tracker and
-  specification reader (`acting.github`). The worker
-  (`run_service/acting_interceptor.py`), planner and supervisor name them
+  their token, so they author the pull request. The GitHub tracker and
+  specification reader use that token too (`acting.github`). The worker
+  (`run_service/acting_interceptor.py`), planner and supervisor name the operator
   (`meta_harness/acting.py`). The code host (`run_service/code_host.py`) uses
   the App only when no operator is named.
 - **Failure.** With no working connection, the goal never falls back to the
