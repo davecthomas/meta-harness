@@ -51,7 +51,7 @@ from meta_harness.run_service.activities import (
 from meta_harness.run_service.acting_interceptor import ActingInterceptor
 from meta_harness.run_service.base_activities import bring_base
 from meta_harness.run_service.base_checks import known_base_checks, run_base_checks
-from meta_harness.run_service.budget_activities import budget_hold, goal_budget
+from meta_harness.run_service.budget_activities import budget_hold, goal_budget, goal_parallel_budget
 from meta_harness.run_service.prompt_activities import record_prompt
 from meta_harness.run_service.resume_activities import resume_state
 from meta_harness.run_service.restart_activities import close_for_restart
@@ -151,6 +151,7 @@ async def main() -> None:
             record_published,
             record_prompt,
             goal_budget,
+            goal_parallel_budget,
             budget_hold,
             base_health,
             repair_base,
