@@ -91,7 +91,7 @@ task stops. When it needs a decision from you, it lists the actions you can
 take, the recommended one first.
 
 The rules in full are in the design's
-[Goal seeking](docs/technical-design.md#goal-seeking) section.
+[How Muxxy decides](docs/technical-design.md#how-muxxy-decides) section.
 
 ## Key innovations
 

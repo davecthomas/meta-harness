@@ -2,8 +2,9 @@
 
 The meta-harness is the control plane in `docs/technical-design.md`: it turns
 goals into pull requests on its registered repos, this one included. Read the
-design's component table and class diagrams before changing a component; they
-say what each one does and where its code is.
+design's diagram, component table and the component's own section before
+changing it. They say what each one does, why it is there and where its code
+is. Its Classes section lists the main classes.
 
 ## Build and test
 
