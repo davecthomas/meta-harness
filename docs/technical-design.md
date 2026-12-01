@@ -480,6 +480,12 @@ sandbox, and holds no service key.
 tell whether a change worked, it says so and asks the user to check. A dropped stream resumes from the last event.
 Closing the browser stops nothing.
 
+**When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
+rule (`finished` in `console/src/features/goals/splits.ts`). An issue with a task is Done only when the task has ended
+as done. After its pull request merges, a task that is `running` or `taken_over` stays in Running while it waits for the
+merge commit's checks or fixes them. A task that needs a person is in Needs attention. An issue with no task is Done
+when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged.
+
 ## Google Cloud
 
 Google Cloud hosts Muxxy. One Compute Engine VM runs the services, Temporal, Postgres, the HTTP Gateway, Redis and the
