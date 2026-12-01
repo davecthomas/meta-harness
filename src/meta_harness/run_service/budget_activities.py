@@ -148,10 +148,9 @@ class ParallelRequest:
 async def goal_parallel_budget(request: ParallelRequest) -> GoalBudget:
     """The goal's budget with how many of the task's parallel first runs fit in what the goal has left, the
     other running tasks' grants counted. What those runs are granted is held for them until the first is recorded."""
+    task_id: str = activity.info().workflow_id or ""
     try:
-        return await asyncio.to_thread(
-            _goal_budget, request.goal_id, activity.info().workflow_id, request.runs, Decimal(request.run_usd)
-        )
+        return await asyncio.to_thread(_goal_budget, request.goal_id, task_id, request.runs, Decimal(request.run_usd))
     except TaskApiError as err:
         raise _task_api_error(err) from err
     except Exception as err:  # noqa: BLE001 - an unreachable planner or event service is retried
