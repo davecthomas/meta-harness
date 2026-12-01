@@ -58,7 +58,8 @@ The task's spend limit covers all its runs: each run's grant gets what the
 earlier runs left, or the task's share of what its goal has left when that is
 less. A task with too little for its next run holds for an operator, who
 raises the limit or ends it (budget_activities.py). A run run_harness gave up on still counts, from what
-cleanup_run reads off its grant.
+cleanup_run reads off its grant, and so does a run canceled with its workflow (behind the canceled-run-cost
+patch). A run whose cost no one could learn counts its whole spend limit (behind the unknown-run-cost patch).
 
 Workflow code runs in the SDK's sandbox and must be deterministic: no I/O, no
 clocks, no subprocesses. All of that lives in the activities. The activity and
@@ -641,6 +642,7 @@ class RunTask:
                     template=prepared.template,
                     tier=tier,
                     follows=attempts[-1].run_id if attempts else "",
+                    attempt=attempt,
                 )
                 spent += run_spent
                 attempts.append(
@@ -862,6 +864,7 @@ class RunTask:
                     kind="task",
                     template=prepared.template,
                     tier=route_result.tier,
+                    attempt=number,
                 )
                 for number, candidate in enumerate(picked, start=1)
             )
@@ -1984,6 +1987,7 @@ class RunTask:
             template=template or loop_template(kind),
             follows=loop.attempts[-1].run_id if loop.attempts else "",
             from_run=from_run,
+            attempt=attempt,
         )
         loop.spent += run_spent
         loop.attempts.append(
@@ -2071,12 +2075,18 @@ class RunTask:
         tier: str | None = None,
         follows: str = "",
         from_run: str = "",
+        attempt: int = 0,
     ) -> tuple[HarnessResult | None, str, str, Decimal]:
         """One run on one candidate. Returns the result, the decision, why, and what the run spent.
 
         A Task API task's run first records its prompt as run_prompt, so an operator sees what the run was given,
         and its provenance as run_provenance: the task it came from and the run it follows (follows).
+
+        A run canceled with its workflow records what it spent as run number attempt, before the cancel goes on,
+        so its task and goal count it. A run whose cost could not be learned counts all of left, its spend limit.
         """
+        # The attempt's tier as its caller records it: the route's tier for a task run, else the run's kind.
+        attempt_tier = tier if kind == "task" else kind
         made = None
         if self._origin is not None:
             made = run_provenance.build(self._origin, run_id, kind, candidate.label, template, tier, follows)
@@ -2115,6 +2125,17 @@ class RunTask:
             except ActivityError as err:
                 if isinstance(err.cause, CancelledError):
                     workflow.logger.info("%s: canceled, and run_harness has stopped pi", workflow.info().workflow_id)
+                    # Behind a patch: a workflow canceled before it ended without counting its run, and replays so.
+                    if workflow.patched("canceled-run-cost"):
+                        try:
+                            await self._record_canceled(run_id, candidate, left, attempt, attempt_tier)
+                        except ActivityError as unrecorded:
+                            # The task still ends canceled: a failure here does not make it a failed task.
+                            workflow.logger.error(
+                                "%s: the canceled run's cost was not recorded: %s",
+                                self._where(run_id),
+                                unrecorded.cause or unrecorded,
+                            )
                     raise
                 kind = err.cause.type if isinstance(err.cause, ApplicationError) else type(err.cause).__name__
                 # The worker stopped under the run: a deploy restarts it on every merge. That is not the
@@ -2139,18 +2160,56 @@ class RunTask:
             cleanup = await workflow.execute_activity(
                 cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
             )
-            run_spent = Decimal(cleanup.grant_spent_usd or 0)
+            run_spent = self._run_cost(run_id, cleanup.grant_spent_usd, left)
             detail = f"run_harness failed ({kind}): {err.cause}"
             if kind in NEXT_CANDIDATE_ERROR_TYPES or isinstance(err.cause, TimeoutError):
                 return None, "next_candidate", detail, run_spent
             return None, "final", detail, run_spent
-        run_spent = Decimal(harness.grant_spent_usd or 0)
+        run_spent = self._run_cost(run_id, harness.grant_spent_usd, left)
         detail = f"ended {harness.status} ({harness.end_reason})"
         if harness.status == "FINISHED":
             return harness, "finished", detail, run_spent
         if harness.end_reason in NEXT_CANDIDATE_END_REASONS:
             return harness, "next_candidate", f"{detail}: {harness.error}", run_spent
         return harness, "final", f"{detail}: {harness.error}", run_spent
+
+    def _run_cost(self, run_id: str, said: str | None, limit: Decimal) -> Decimal:
+        """What a run counts against its task and goal: what its grant spent, or its whole spend limit when no
+        one could learn that. Behind a patch: a workflow from before it counted an unknown cost as nothing."""
+        if said is not None:
+            return Decimal(said)
+        if not workflow.patched("unknown-run-cost"):
+            return Decimal(0)
+        workflow.logger.error(
+            "%s: what the run spent could not be learned, so its whole spend limit $%s counts against the task "
+            "and its goal",
+            self._where(run_id),
+            limit,
+        )
+        return limit
+
+    async def _record_canceled(
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
+    ) -> None:
+        """Counts a run canceled with its workflow: cleanup_run reads what it spent, kept when run_harness
+        revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds up."""
+        cleanup = await workflow.execute_activity(
+            cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
+        )
+        spent = self._run_cost(run_id, cleanup.grant_spent_usd, limit)
+        workflow.logger.info("%s: the canceled run spent $%s", self._where(run_id), spent)
+        if not self._task_id or attempt <= 0:
+            return
+        canceled = Attempt(
+            attempt=attempt,
+            tier=tier,
+            candidate=candidate.label,
+            run_id=run_id,
+            decision="final",
+            detail="canceled with its task",
+            spent_usd=str(spent),
+        )
+        await self._record(record_attempt, AttemptRecord(self._task_id, canceled, candidate, None))
 
     @staticmethod
     def _escalation(route_result: RouteResult | None, request: RunTaskInput) -> str | None:

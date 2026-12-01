@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalPage } from "./GoalPage";
@@ -453,7 +453,8 @@ test("a link that asks for something on arrival has the page do it once, then dr
 
   await waitFor(() => expect(heard).toEqual(["budget"]), { timeout: 3000 });
   window.removeEventListener("mh:open-settings", hear);
-  await waitFor(() => expect(at).toBe(""));
+  // ?do= is taken off; the tab that holds the action stays in the address.
+  await waitFor(() => expect(at).toBe("?tab=settings"));
 });
 
 test("a goal being planned shows its plan where the operator lands, with the decision and its tasks", async () => {
@@ -604,4 +605,86 @@ test.each([
   [undefined, "Goal summary"],
 ])("the summary heading for source %j is %s", async (source, heading) => {
   expect(await summaryHeading(source as string[] | null | undefined)).toBe(heading);
+});
+
+// The selected tab is in the address as ?tab=<id>.
+function renderTabs(path: string, status = "paused") {
+  vi.stubGlobal("fetch", (url: string) => (url.startsWith("/v1/tasks") ? respond({ tasks: [], total: 0 }) : respond({ ...goal(status), planned: true, issues: [] })));
+  const seen = { at: "", go: (_n: number) => {} };
+  function Where() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    seen.at = location.search;
+    seen.go = (n) => navigate(n);
+    return null;
+  }
+  const ui = render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/goals/:goalId" element={<><GoalPage /><Where /></>} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  return { ...ui, seen };
+}
+
+const selected = () => screen.getAllByRole("tab").filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.textContent);
+
+test("?tab=spend opens Spend, and Back and Forward move between tabs", async () => {
+  const { seen } = renderTabs("/goals/g-1?tab=spend");
+  await waitFor(() => expect(screen.getAllByRole("tab").length).toBeGreaterThan(0));
+  expect(selected()).toEqual(["Spend"]);
+  fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+  await waitFor(() => expect(seen.at).toBe("?tab=work"));
+  expect(selected()).toEqual(["Work"]);
+  act(() => seen.go(-1));
+  await waitFor(() => expect(selected()).toEqual(["Spend"]));
+  act(() => seen.go(1));
+  await waitFor(() => expect(selected()).toEqual(["Work"]));
+});
+
+test("a reload keeps the tab in the address", async () => {
+  const first = renderTabs("/goals/g-1?tab=spend");
+  await waitFor(() => expect(screen.getAllByRole("tab").length).toBeGreaterThan(0));
+  const path = "/goals/g-1" + first.seen.at;
+  first.unmount();
+  renderTabs(path);
+  await waitFor(() => expect(screen.getAllByRole("tab").length).toBeGreaterThan(0));
+  expect(selected()).toEqual(["Spend"]);
+});
+
+test("an unknown ?tab= opens the default tab and adds nothing to the address", async () => {
+  const { seen } = renderTabs("/goals/g-1?tab=nope");
+  await waitFor(() => expect(screen.getAllByRole("tab").length).toBeGreaterThan(0));
+  expect(selected()).toEqual(["Overview"]);
+  expect(seen.at).toBe("?tab=nope");
+});
+
+test("a ?do= link for a plan approval opens Plan and keeps other values", async () => {
+  const heard: string[] = [];
+  const hear = () => heard.push("approve");
+  window.addEventListener("mh:approve-plan", hear);
+  const { seen } = renderTabs("/goals/g-1?do=approve&view=table", "planning");
+  // The plan's own section does the approval and takes ?do= off.
+  await waitFor(() => expect(heard.length).toBeGreaterThan(0), { timeout: 3000 });
+  await waitFor(() => expect(seen.at).toBe("?view=table&tab=plan"));
+  expect(selected()).toEqual(["Plan"]);
+  window.removeEventListener("mh:approve-plan", hear);
+});
+
+test("a ?do=issues link, for a failed task, opens Work", async () => {
+  const { seen } = renderTabs("/goals/g-1?do=issues");
+  await waitFor(() => expect(seen.at).toBe("?tab=work"), { timeout: 3000 });
+  expect(selected()).toEqual(["Work"]);
+});
+
+test("the planner's events open Settings and Work", async () => {
+  renderTabs("/goals/g-1?tab=spend");
+  await waitFor(() => expect(selected()).toEqual(["Spend"]));
+  act(() => void window.dispatchEvent(new CustomEvent("mh:open-settings")));
+  await waitFor(() => expect(selected()).toEqual(["Settings"]));
+  act(() => void window.dispatchEvent(new CustomEvent("mh:show-issues")));
+  await waitFor(() => expect(selected()).toEqual(["Work"]));
 });

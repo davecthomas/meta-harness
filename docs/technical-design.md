@@ -819,6 +819,31 @@ Canceling takes the goal's sweep lock, so no later sweep makes a task. It asks r
 `queued` and `blocked` tasks with no pull request. Pull requests stay open, and other tasks with one are left for the
 operator. With `close_issues`, Muxxy also closes issues the goal created, except those of tasks left for the operator.
 
+### Running time
+
+`GET /v1/goals/{id}` returns how long the goal has run: `running_seconds`, `running_since` and `running_as_of`. The
+planner works it out on each read from records (`planner/running_time.py`), and stores nothing, so a reload or a
+restart gives the same total. The records are the goal's `started_at`, its `goal_changed` events with
+`changes.status`, its `plan_requested` events, and its tasks' `task_created` and `task_status_changed` events.
+
+The clock:
+
+- Starts at the goal's first planning run. A goal with no plan starts at `started_at`. Time before that, such as
+  while the goal is saved, does not count.
+- Stops while the goal is `paused`, whoever paused it and whether or not tasks still run.
+- Stops when the goal is `met` or `canceled`, and goes on from the same total if the goal is reopened.
+- Stops when the last work task ends `closed` and no work task is open. Planning tasks are not work. A failed task
+  is work left, and a canceled one is gone. New work, or a new planning run, starts it again from the same total.
+- Counts every wait: for plan approval, checks, review, or a budget, including `budget_exhausted`.
+
+`running_seconds` is the total as of `running_as_of`, the server's time. `running_since` is when the stretch now
+counting began, and null when nothing counts. The page shows `running_seconds` plus the time since `running_as_of`
+while `running_since` is set, whatever its own clock says.
+
+When the records do not give the start or every pause, `running_seconds` is null. That is so when a status change
+does not carry on from the one before it, when the last one is not the goal's status, when a goal that is not saved
+has no start, or when a started goal is stopped with no change recorded. It needs no new column or table.
+
 ### Budgets
 
 **A goal's budget**, `max_usd`, covers all its tasks' runs, including planning, review and fixes. Single model calls
@@ -997,6 +1022,25 @@ after the old one ends (`run_service/start.py`).
 Each run gets a new clone, sandbox and run grant. Cleanup revokes the grant and removes the sandbox, even if
 `run_harness` fails. If revoking fails, the grant works until it expires. `attempt_finished` must be stored before the
 goal budget reserved for the run is released. Its retries keep the same event id.
+
+**A run's cost.** A revoked grant is gone, and the gateway then answers `0` for it. So the worker keeps each run's cost
+in `run_service.run_cost` from the first answer that gives it (`_revoke_grant` in `run_service/activities.py`):
+
+- A row is written before the grant is issued, with no cost yet.
+- Each revoke first reads the live grant's spend, then revokes. It keeps both answers.
+- A kept cost only rises. A later `0` never lowers it.
+- A second revoke, and `cleanup_run`, read the kept cost. This covers a non-retryable failure such as `ServiceLost`,
+  which revokes before cleanup runs. It also covers a lost reply, whose repeated DELETE is told `0`.
+- A run with no row and no grant on the gateway never had a grant, and costs `0`.
+- If the gateway refuses the grant request (400, 401, 409 or 422), the worker asks it to revoke the run's grant.
+  When it answers that it has none, the worker deletes the row it just wrote, so the run costs `0`. A row from an
+  earlier attempt stays, and a live grant it finds keeps its cost.
+- The worker process keeps a copy of each cost it learns. When the store can't be reached, a later revoke on the
+  same worker reads that copy. A run this worker issued no grant for, with no grant on the gateway, costs `0`.
+- If Muxxy can't learn a run's cost, the run counts its whole spend limit against its task and goal. The workflow logs
+  an error naming the run (behind the `unknown-run-cost` patch).
+- A run canceled with its workflow is recorded before the task is marked canceled. `cleanup_run` reads its kept cost,
+  and `attempt_finished` records it, so its task and goal count it (behind the `canceled-run-cost` patch).
 
 - **Try the next candidate:** after `model_error`, `harness_error` or `server_shutdown`. Muxxy also does this if a
   needed service is lost, the sandbox can't start or the activity times out. If no candidate is left, the task fails.
@@ -1279,12 +1323,13 @@ isn't counted.
 
 **Run costs missing from tasks and goals**
 
-- **No record:** this happens when a run is canceled, including by the kill switch, or its workflow times out.
-  It also happens when cleanup fails three times, or saving the record fails 10 times.
-- **Recorded as `0`:** a non-retryable `run_harness` error after the grant is issued, such as `ServiceLost`, drops
-  the first revoke's total. Cleanup revokes again and records `0`.
-- **Also recorded as `0`:** revoking never succeeds, or a lost reply makes the retry return `0`. The same happens
-  if the grant expires or Redis loses it before revocation.
+- **No record:** this happens when a run's workflow times out, when cleanup fails three times, or when saving the
+  record fails 10 times.
+- **Counted as the whole limit:** when no revoke learns a run's cost, its whole spend limit counts
+  ([Running a candidate](#running-a-candidate)). Revoking may never succeed, or the grant may expire or be lost
+  from Redis before anyone reads it.
+- **Counted low:** if a revoke's reply is lost, the run records the spend read just before that revoke. A turn
+  that ends between the two is missed.
 
 **Calls outside every run, task and goal limit:** task classification, single calls by the planner and supervisor,
 writing-pass rewrites, and embeddings. Muxxy records no cost for embeddings.
