@@ -2582,6 +2582,12 @@ Every REST API path starts with `/v1`, except `/health`. Console sign-in and vie
   the planner creates. `create_epic` overrides that choice, and a goal that names a parent makes none. A created epic closes once its goal
   is met and none of its set-aside issues is open. A failed close is retried. No goal takes in, plans or waits for an epic Muxxy made
   (`planner/epics.py`).
+- A goal records its source (`planner.goal.source`, a list of text) once, when it is created, and the goal API returns
+  it. It names what the goal was made from: the label names, the spec's name, the epic's key, `prompt` for a
+  description or a suggested next step, `picked issues`, `assigned issues`. A goal with several sources keeps each. A
+  spec or a prompt takes the place of the label, which the plan's issues share. The prompt's text is never stored,
+  and a later change to the label or description leaves the source alone. A goal from before the column has a
+  source only when a saved specification proves it, its name; otherwise it is null (`planner/store.py`).
 - Reading a narrative spends nothing while its facts are unchanged. Otherwise the read starts a write in the
   background. Each write records `narrative_written` with its cost (`planner/narratives.py`).
 - `GET /v1/needs` lists unfixed settings from each service's newest `settings_checked` report. It also lists the last

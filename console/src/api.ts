@@ -53,6 +53,9 @@ export interface Goal {
   adversarial_review?: boolean;
   // Whether approving the plan makes an epic, with the plan's tasks under it.
   create_epic?: boolean | null;
+  // What the goal was created from: label names, a spec's name, an epic's key, "prompt", "picked issues" or
+  // "assigned issues". Null when not known, as for a goal from before it was saved.
+  source?: string[] | null;
   max_usd: string | null;
   // What the budget does when it is reached: stop the goal (block) or only warn; and how far past it a block
   // goal may go, in percent.
