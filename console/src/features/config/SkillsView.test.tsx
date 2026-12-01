@@ -6,7 +6,7 @@ import type { SkillEntry } from "../../api";
 import { theme } from "../../theme";
 import type { Staging } from "./ConfigViews";
 import { setIn } from "./staging";
-import { SkillsView, sourceLine, USED_BY_MUXXY } from "./SkillsView";
+import { SKILL_HEAD, SkillsView, sourceLine, USED_BY_MUXXY } from "./SkillsView";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -260,4 +260,16 @@ test("a skill Muxxy uses itself says so, whether or not a profile loads it", () 
   expect(used("adversarial-plan-review")).toBe("The planner follows it when it reviews a plan");
   expect(used("no-ai-slop2")).toContain("Muxxy checks model-written text");
   expect(used("tidy-notes")).toBeUndefined();
+});
+
+test("every column name has an info tip with text", async () => {
+  show();
+  expect(screen.getAllByRole("columnheader").length).toBe(SKILL_HEAD.length);
+  for (const [label, info] of SKILL_HEAD.filter(([name]) => name)) {
+    expect(info.trim().length).toBeGreaterThan(0);
+    const tip = screen.getByRole("button", { name: "What " + label + " is" });
+    fireEvent.mouseEnter(tip);
+    expect(await screen.findByText(info)).toBeTruthy();
+    fireEvent.mouseLeave(tip);
+  }
 });
