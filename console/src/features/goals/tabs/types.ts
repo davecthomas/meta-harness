@@ -2,6 +2,7 @@
 
 import type { ComponentType } from "react";
 import type { Goal, IssueLink as Issue, IssueProgress, LabelIssue, MhEvent, Task } from "../../../api";
+import type { NeedAction } from "../needActions";
 
 // What the goal page hands each of its tabs: the goal and what the page has read about it.
 export type GoalTabProps = {
@@ -32,4 +33,6 @@ export type GoalTabProps = {
 };
 
 // One tab of the goal page. A feature adds a tab with a file of its own and one line in the registry (index.ts).
-export type GoalTab = { id: string; label: string; component: ComponentType<GoalTabProps> };
+// needs: the actions of the needs (GET /v1/needs) that belong to the tab, so its mark counts them and a button
+// for one opens it. needAt: the id of the element in the tab that holds them, which the page scrolls to.
+export type GoalTab = { id: string; label: string; component: ComponentType<GoalTabProps>; needs?: NeedAction[]; needAt?: string };

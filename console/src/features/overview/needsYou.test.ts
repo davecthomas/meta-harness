@@ -19,9 +19,9 @@ test("a row is what the planner's list says: what it asks, what it is about, why
   ]);
 
   expect(rows.map((r) => [r.key, r.action, r.title, r.to])).toEqual([
-    ["approve_plan:g-1", "Approve the plan", "Add exports", "/goals/g-1"],
+    ["approve_plan:g-1", "Approve the plan", "Add exports", "/goals/g-1?need=approve_plan"],
     ["task-t-1", "Merge", "CSV export", "/tasks/t-1"],
-    ["goal-g-2", "Raise the budget", "Add imports", "/goals/g-2"],
+    ["goal-g-2", "Raise the budget", "Add imports", "/goals/g-2?need=raise_budget"],
   ]);
   expect(rows[0].detail).toBe("The plan is ready, with 3 new tasks. None of its tasks start until you approve it.");
   expect([rows[1].href, rows[1].hrefLabel, rows[1].since]).toEqual(["https://github.com/o/r/pull/9", "Open the pull request", "2026-11-23T10:00:00Z"]);

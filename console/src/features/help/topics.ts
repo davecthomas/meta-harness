@@ -369,6 +369,8 @@ export const TOPICS: Topic[] = [
       },
       { kind: "text", text: "A goal that is planned opens on Plan. A goal that is running opens on Work. Any other goal opens on Overview." },
       { kind: "text", text: "The address of a tab ends in `?tab=` and the tab's name in lower case, such as `?tab=spend`. A link with it opens that tab. So do reload, Back and Forward. Choose a tab to change the address." },
+      { kind: "text", text: "A red number beside a tab's name says how many things in that tab need you. Plan counts the plan's approval and its questions. Work counts failed, held or stuck tasks and issues. Spend counts the budget. The number goes away once nothing in the tab needs you." },
+      { kind: "text", text: "Press Open on a goal's item in Needs you, or Raise the budget on the goal's page, to open the item's tab at the item." },
     ],
   },
   {
