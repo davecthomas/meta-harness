@@ -230,6 +230,8 @@ def test_a_goal_change_makes_the_sweep_write_a_new_report(world, monkeypatch):
     assert refreshed["report"]["headline"] == "Report 2"
     assert refreshed["report"]["since"] == looked.isoformat(), "what finished counts from the operator's last look"
     assert asyncio.run(kept.refresh()) is None, "the next is at least min_seconds later"
+    kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    assert asyncio.run(kept.refresh())["written"] is False and writer.calls == 2, "a seen change writes no second report"
     assert [e[1]["headline"] for e in events.events if e[0] == overview.EVENT] == ["Report 1", "Report 2"]
 
 
@@ -523,7 +525,10 @@ def _goal(n: int, status: str = "open", **kw) -> dict:
         "budget_overage_percent": 0,
     }
     tasks = [{"id": f"t-{n}", "status": status}]
-    return overview.goal_facts(goal, [], tasks, kw.get("update"), kw.get("changes", []), kw.get("remedies", []))
+    remedies = [{**r, "created_at": "2025-01-01T00:00:00+00:00"} for r in kw.get("remedies", [])]
+    return overview.goal_facts(
+        goal, [], tasks, kw.get("update"), kw.get("changes", []), remedies, remedies[-1] if remedies else None
+    )
 
 
 def _digest(goals: list[dict], since=None) -> str:

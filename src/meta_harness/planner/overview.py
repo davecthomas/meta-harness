@@ -313,7 +313,9 @@ def needs(goal: dict, links: list[dict], tasks: list[dict]) -> list[dict[str, st
 
 
 def goal_facts(
-    goal: dict, links: list[dict], tasks: list[dict], update: dict | None, changes: list[dict], remedies: list[dict]
+    goal: dict, links: list[dict], tasks: list[dict], update: dict | None, changes: list[dict],
+    remedies: list[dict],
+    latest_remedy: dict | None = None,
 ) -> dict[str, Any]:
     """What the records say of one running goal now, for a report."""
     moved = [_when(t.get("status_changed_at")) for t in tasks] + [_when((update or {}).get("created_at"))]
@@ -325,6 +327,11 @@ def goal_facts(
         "last_moved_at": max((m for m in moved if m), default=None),
         "changes_since_last_report": changes[:MAX_EVENTS],
         "unstuck_since_last_report": [{"did": r["did"], "outcome": r["outcome"]} for r in remedies][:MAX_EVENTS],
+        "latest_remedy": (
+            {"created_at": str(latest_remedy.get("created_at")), "outcome": latest_remedy.get("outcome")}
+            if latest_remedy
+            else None
+        ),
         "tasks": sorted(
             ([t["id"], t["status"], bool(t.get("pr_url")), bool(t.get("waiting_on"))] for t in tasks),
             key=lambda row: row[0],
@@ -338,7 +345,9 @@ def goal_facts(
     }
 
 
-def facts(goals: list[dict[str, Any]], finished: list[dict], since: datetime | None) -> dict[str, Any]:
+def facts(
+    goals: list[dict[str, Any]], finished: list[dict], since: datetime | None, newest: int = 0
+) -> dict[str, Any]:
     """The facts a report is written from: each running goal's, the spend across them, and what finished."""
     spent = sum((Decimal(str(g["spend"]["spent_usd"] or 0)) for g in goals), Decimal(0))
     budgets = [Decimal(str(g["spend"]["budget_usd"])) for g in goals if g["spend"]["budget_usd"] is not None]
@@ -351,6 +360,8 @@ def facts(goals: list[dict[str, Any]], finished: list[dict], since: datetime | N
         ),
         # Every running goal, for the digest. The prompt shows only the first MAX_GOALS.
         "_digest_rows": [_digest_row(g) for g in goals],
+        # The newest task event position read. It moves only when a new event arrives.
+        "_digest_position": newest,
         "spend": {"spent_usd": str(spent), "budget_usd": str(sum(budgets, Decimal(0))) if budgets else None},
         "operator_last_looked": since.isoformat() if since else None,
         "finished_since_operator_looked": finished[:MAX_FINISHED],
@@ -368,10 +379,8 @@ def _digest_row(g: dict[str, Any]) -> list[Any]:
         g["spend"]["budget_state"],
         # The latest planner update: a new or revised one has a new time.
         update.get("created_at"),
-        # Changes since the last report, by task and type, not by wording.
-        sorted([c.get("task"), c.get("what"), c.get("from"), c.get("to")] for c in g["changes_since_last_report"]),
-        # Remedies since the last report, by outcome.
-        sorted(str(r.get("outcome")) for r in g["unstuck_since_last_report"]),
+        # The newest remedy and its outcome. It stays the same once a report has seen it.
+        g.get("latest_remedy"),
     ]
 
 
@@ -380,13 +389,14 @@ def digest(found: dict[str, Any]) -> str:
     of its tasks is, what waits on the operator, where it stands against its budget, its latest update, and the
     changes and remedies since the last report. Spend within a budget band, the words of a reason and when the
     operator last looked change without any goal moving, and are left out."""
-    key = sorted(found["_digest_rows"], key=lambda row: str(row[0]))
+    rows = sorted(found["_digest_rows"], key=lambda row: str(row[0]))
+    key = [rows, found.get("_digest_position", 0)]
     return hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def _shown(found: dict[str, Any]) -> dict[str, Any]:
     """The facts as the model is given them: without the digest's own rows, which cover every goal."""
-    return {k: v for k, v in found.items() if k != "_digest_rows"}
+    return {k: v for k, v in found.items() if not k.startswith("_digest_")}
 
 
 def running_goals() -> list[dict]:
@@ -438,8 +448,10 @@ def gather(tasks: Any, events: Any, before: dict | None, since: datetime | None)
         update = next(iter(updates.latest(goal["id"], 1)), None)
         changes, read_to = _changes(events, of_goal, position)
         newest = max(newest, read_to)
-        remedies = [r for r in ledger.read(None, goal["id"], 20) if _after(r["created_at"], reported)]
-        goals.append(goal_facts(goal, links, of_goal, update, changes, remedies))
+        every = ledger.read(None, goal["id"], 20)
+        remedies = [r for r in every if _after(r["created_at"], reported)]
+        latest = max(every, key=lambda r: str(r["created_at"]), default=None)
+        goals.append(goal_facts(goal, links, of_goal, update, changes, remedies, latest))
         title = goal.get("title") or (goal.get("statement") or "")[:120]
         for task in of_goal:
             if task["status"] == "closed" and task.get("task_type") != "plan":
@@ -447,7 +459,7 @@ def gather(tasks: Any, events: Any, before: dict | None, since: datetime | None)
                     finished.append({"goal": title, "task": _name(task), "pull_request": task.get("pr_url")})
     for goal in finished_goals(since):
         finished.append({"goal": goal.get("title") or (goal.get("statement") or "")[:120], "goal_met": True})
-    return facts(goals, finished, since), newest
+    return facts(goals, finished, since, newest), newest
 
 
 def named(question: str, found: dict[str, Any]) -> tuple[list[str], list[str]]:
