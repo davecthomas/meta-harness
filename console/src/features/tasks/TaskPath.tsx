@@ -207,7 +207,7 @@ export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null;
                   {/* The line the row's steps sit on, from its first stage to its last. */}
                   <div style={{ position: "absolute", top: 18, left: middle(first), width: middle(last) - middle(first), borderTop: `${LINE_WIDTH}px solid ${LINE}` }} />
                   {/* And down from its last step to the return below it, when the task came back again. */}
-                  {r < all.length - 1 && <div style={{ position: "absolute", top: 18, bottom: 0, left: middle(last) - LINE_WIDTH / 2, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />}
+                  {r < all.length - 1 && <div data-testid={`path-drop-${r}`} style={{ position: "absolute", top: 18, bottom: 0, left: middle(last) - LINE_WIDTH, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />}
                   <div style={{ display: "grid", gridTemplateColumns: `repeat(${COLUMNS.length}, ${WIDE}px)`, columnGap: GAP, position: "relative", alignItems: "start" }}>
                     {COLUMNS.map((_, column) => (
                       <Stack key={column} gap={6}>
@@ -250,7 +250,7 @@ function Back({ from, to, label }: { from: number; to: number; label: string }) 
   const half = BACK / 2;
   return (
     <Box style={{ position: "relative", height: BACK }} data-testid="path-back">
-      <div style={{ position: "absolute", top: 0, left: middle(to), width: middle(from) - middle(to), height: half, borderRight: `${LINE_WIDTH}px solid ${LINE}`, borderBottom: `${LINE_WIDTH}px solid ${LINE}` }} />
+      <div data-testid="path-back-right" style={{ position: "absolute", top: 0, left: middle(to), width: middle(from) - middle(to), height: half, borderRight: `${LINE_WIDTH}px solid ${LINE}`, borderBottom: `${LINE_WIDTH}px solid ${LINE}` }} />
       <div style={{ position: "absolute", top: half, left: middle(to), height: half, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />
       <Group gap={4} wrap="nowrap" style={{ position: "absolute", top: half - 11, left: middle(to) + 14, background: "var(--mantine-color-body)", padding: "0 6px" }}>
         <IconArrowBackUp size={13} color="var(--mantine-color-dimmed)" />
