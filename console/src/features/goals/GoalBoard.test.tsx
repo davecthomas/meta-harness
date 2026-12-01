@@ -92,7 +92,7 @@ test("the graph draws the order of work, says each issue's standing in words, an
 test("a goal whose issues do not depend on each other says there is no order to draw", () => {
   const independent = ISSUES.map((i) => ({ ...i, depends_on: [] }));
   renderIn(<GoalGraph issues={independent} tasks={{}} />);
-  expect(screen.getByTestId("graph-no-order").textContent).toContain("No issue in this goal waits on another");
+  expect(screen.getByTestId("graph-no-order").textContent).toContain("No issue here waits on another or was split into others here");
   expect(screen.queryByTestId("graph-legend")).toBeNull();
 });
 
