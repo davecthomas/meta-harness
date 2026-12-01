@@ -189,3 +189,39 @@ test("a Settings page left open does not put back a choice made elsewhere since 
   expect(put[0].planner.autonomy).toBe("yolo");
   expect(put[0].notifications).toBe(!SAVED.notifications);
 });
+
+test("every setting name on Settings has an i tip with text", async () => {
+  const jira = { scheme: "jira", title: "Jira", description: "", settings: [], goal_settings: [{ name: "project", label: "Jira project", kind: "choice", required: true, help: "" }], credentials: [], missing_credentials: [], signed_in: true, writes_progress: false, issue_url_prefix: null, configured: true, goal_defaults: {} };
+  const defaults = { voice: {}, budgets: {}, planning: {}, tiers: [{ name: "small", models: [] }], models: [], repos: {} };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me/settings") return respond({ ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null }, models: {}, repos: {} } });
+    if (url === "/v1/repos") return respond({ repos: [{ name: "o/a" }] });
+    if (url === "/v1/trackers") return respond({ default: "jira", trackers: [jira] });
+    if (url === "/v1/me/defaults") return respond(defaults);
+    if (url.startsWith("/v1/trackers/")) return respond({ choices: [] });
+    return respond({});
+  });
+  const { container } = render(
+    <MantineProvider theme={theme}>
+      <Notifications />
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByText("Appearance and notifications");
+  await screen.findByText("Jira project");
+  await screen.findByText("Coding models for a small task");
+  await screen.findByText("Deploy job");
+  const heads = Array.from(container.querySelectorAll("th"));
+  expect(heads.length).toBeGreaterThan(10);
+  for (const head of heads) {
+    const name = (head.textContent ?? "").trim();
+    const tip = head.querySelector("button");
+    expect(tip, name).toBeTruthy();
+    fireEvent.mouseEnter(tip as Element);
+    const text = await screen.findByRole("tooltip");
+    expect((text.textContent ?? "").trim().length, name).toBeGreaterThan(0);
+    fireEvent.mouseLeave(tip as Element);
+  }
+});
