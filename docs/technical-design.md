@@ -2313,8 +2313,9 @@ Ceilings: [Task policy](#task-policy).
 The scheduler runs a pass every `MH_ADMISSION_SECONDS` (3)
 (`scheduler/admission.py`).
 
-- **Order:** priority, then age. Users take turns, fewest running or picked
-  tasks first. Tasks with no user precede them.
+- **Order:** users take turns, fewest running or picked tasks first. Priority,
+  then age, orders each user's tasks and settles a tie between users. Tasks with
+  no user come first.
 - **Global limit:** the task policy's `max_parallel`, 12 as shipped, read each
   pass. The scheduler does not start, and a pass fails, if it is above
   `MH_MAX_SANDBOXES`. A deploy's smoke task is exempt.
@@ -2516,7 +2517,8 @@ Every REST API path starts with `/v1`, except `/health`. Console sign-in and vie
 - Every user shares the sysadmin's trackers and the deployment's one Jira account. A new goal starts with their last
   listed project (`planner.tracker_settings`), else the site's default (`starts_with`).
 - Tasks from different users take turns (`fair_order`, `scheduler/admission.py`). The next is from the user with the
-  fewest running or picked. Priority, then age, orders only one user's tasks. Tasks with no user come first.
+  fewest running or picked. Priority, then age, orders each user's tasks and settles a
+  tie between users. Tasks with no user come first.
 
 **Users and sysadmins**
 
@@ -2622,7 +2624,7 @@ The run service has no HTTP API. The planner process serves its `/v1/pulls` rout
 |---|---|---|
 | GET | `/v1/pulls/{task_id}/diff` | Reads the pull request's files, patches and head. |
 | GET | `/v1/pulls/{task_id}/checks` | Reads checks on the head, or on the merge commit once merged. |
-| POST | `/v1/pulls/{task_id}/comments` | Comments as the GitHub App, names the operator and records `pull_request_commented`. |
+| POST | `/v1/pulls/{task_id}/comments` | Comments as the goal's operator, or as the GitHub App when it has none. Names the operator who commented and records `pull_request_commented`. |
 | GET | `/v1/pulls/{task_id}/attempts` | Compares attempts and says whether one must be picked. |
 
 #### Planner routes
@@ -2738,7 +2740,8 @@ The planner process serves these.
 ### Goals
 
 A goal holds the work toward one outcome. Its tasks come from tracker issues whose work is in its registered
-repos. Goals run side by side and compete for run capacity by priority.
+repos. Goals run side by side. Users take turns for run capacity, and one user's goals compete for it by
+priority.
 
 | Field | Meaning |
 |---|---|
@@ -3109,8 +3112,9 @@ tracker.
 `GET /v1/trackers` gives each tracker's settings, setup and sign-in state, the
 default, and `goal_defaults`.
 
-**A goal's tracker.** A goal's repos, tracker (`goal.tracker`) and
-`goal.tracker_settings` are fixed at creation. A new goal uses the default
+**A goal's tracker.** A goal's tracker (`goal.tracker`) and
+`goal.tracker_settings` are set at creation. Later, only the planner changes
+them: it sets `parent` to an epic it creates. A goal's repos can change. A new goal uses the default
 unless it names another that is set up. A goal that stored none uses GitHub.
 Jira takes only a listed project (422 for another), or the default when none is
 named.
