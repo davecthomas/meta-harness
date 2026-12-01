@@ -52,8 +52,9 @@ jobs:
   e2e:
     name: zero-cost end-to-end check
     needs: scope
-    # Only an explicit skip skips: if the scope job fails or is canceled, the check still runs.
-    if: ${{ always() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}
+    # Only an explicit skip skips: if the scope job fails or times out, the check still runs. A canceled run stops
+    # it: with always() it ran on, and the checks of the pull request's next version waited for it.
+    if: ${{ !cancelled() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     # The task-api step runs the task service and event service on this Postgres.
@@ -131,7 +132,7 @@ jobs:
   image-check-parts:
     name: sandbox check part (${{ matrix.part }})
     needs: scope
-    if: ${{ always() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}
+    if: ${{ !cancelled() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -186,7 +187,7 @@ jobs:
   image-checks:
     name: sandbox runs this repo's checks
     needs: [scope, image-check-parts]
-    if: ${{ always() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}
+    if: ${{ !cancelled() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -200,7 +201,7 @@ jobs:
   harness-server:
     name: harness server tests
     needs: scope
-    if: ${{ always() && needs.scope.outputs.slow != 'docs' && needs.scope.outputs.slow != 'console' }}
+    if: ${{ !cancelled() && needs.scope.outputs.slow != 'docs' && needs.scope.outputs.slow != 'console' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:

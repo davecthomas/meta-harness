@@ -46,9 +46,10 @@ jobs:
   test:
     name: control plane tests
     needs: scope
-    # Only an explicit docs or console answer skips: if the scope job fails or is canceled, the check still runs.
+    # Only an explicit docs or console answer skips: if the scope job fails or times out, the check still runs. A
+    # canceled run stops it: with always() it ran on, and the checks of the next version waited for it.
     # A console-only change runs the one test that reads the console, in the console's own job.
-    if: ${{ always() && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}
+    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -139,16 +140,16 @@ jobs:
           set -o pipefail
           python3 deploy/type_ratchet.py /tmp/base.json /tmp/head.json --strip /tmp/base/ | tee -a "$GITHUB_STEP_SUMMARY"
       - run: uv run mh migrate
-        if: always()
+        if: ${{ !cancelled() }}
       - name: changed lines no test runs
-        if: always()
+        if: ${{ !cancelled() }}
         # The tests' own job says whether they pass: here they only say which lines they ran.
         run: |
           uv run pytest -q -n auto --cov=src/meta_harness --cov-report=xml:coverage.xml || true
           uvx diff-cover@11.0.5 coverage.xml --compare-branch "$BASE" --format markdown:coverage.md
           cat coverage.md >> "$GITHUB_STEP_SUMMARY"
       - name: say them on the pull request
-        if: always()
+        if: ${{ !cancelled() }}
         # One comment, kept up to date, found by its first line. A pull request from a fork has a token that
         # cannot comment: the report is still in the job's summary.
         continue-on-error: true
@@ -168,7 +169,7 @@ jobs:
   console:
     name: console web app
     needs: scope
-    if: ${{ always() && needs.scope.outputs.scope != 'docs' }}
+    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:

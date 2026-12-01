@@ -115,7 +115,10 @@ class FakeTasks:
                     existing.update({k: v for k, v in task.items() if v is not None}, status="queued")
                     self.renewed = [*getattr(self, "renewed", []), existing["id"]]
                 return existing
-        task_id = f"t-{uuid.uuid4().hex[:6]}"
+        # As long as a real id, and never one already given: two tasks with one id were one task.
+        task_id = f"t-{uuid.uuid4().hex[:12]}"
+        while task_id in self.tasks:
+            task_id = f"t-{uuid.uuid4().hex[:12]}"
         self.tasks[task_id] = {**task, "id": task_id, "status": "blocked" if task.get("depends_on") else "queued"}
         return self.tasks[task_id]
 
