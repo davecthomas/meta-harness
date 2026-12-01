@@ -33,6 +33,8 @@ HELD_FOR_GOAL = "goal's budget"
 class ResumeIn(BaseModel):
     # What to add to the goal's budget. Left out: the amount is worked out (budget.resume_to).
     add_usd: Decimal | None = Field(default=None, gt=0)
+    # The budget to set: an amount that does not depend on the budget the caller last read.
+    to_usd: Decimal | None = Field(default=None, gt=0)
 
 
 def figures(goal: dict, tasks: Any, events: Any) -> dict:
@@ -175,8 +177,18 @@ def register(
                 detail=f"the goal has spent {usd(spent)} of its {usd(old)} budget: nothing to resume",
             )
         add = body.add_usd if body else None
-        new = old + add if add is not None else Decimal(found["resume"]["to"])
-        how = f"{usd(old)} plus the {usd(add)} asked for" if add is not None else found["resume"]["how"]
+        target = body.to_usd if body else None
+        if target is not None:
+            if target <= old:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"the goal's budget is already {usd(old)}, so {usd(target)} is not a raise",
+                )
+            new, how = target, f"set to the {usd(target)} asked for"
+        elif add is not None:
+            new, how = old + add, f"{usd(old)} plus the {usd(add)} asked for"
+        else:
+            new, how = Decimal(found["resume"]["to"]), found["resume"]["how"]
         # No raise passes the most one goal may spend: the budget goes as far as the ceiling, and no further.
         ceiling = Decimal(goal.get("budget_ceiling") or config_store.goal_spend_ceiling())
         if new > ceiling:

@@ -68,6 +68,7 @@ def clean():
     with db.connect(autocommit=True) as conn:
         conn.execute("DELETE FROM costs.daily_cost")
         conn.execute("DELETE FROM costs.harvest")
+        conn.execute("DELETE FROM costs.counted_event")
 
 
 class Events:
@@ -131,6 +132,40 @@ def _events() -> Events:
 def _harvest(events: Events) -> int:
     with db.connect(autocommit=True) as conn:
         return model_source.harvest(conn, events, TASKS.get, GOALS.get)
+
+
+def _total() -> Decimal:
+    with db.connect(autocommit=True) as conn:
+        return conn.execute("SELECT coalesce(sum(usd), 0) FROM costs.daily_cost").fetchone()[0]
+
+
+def test_two_harvests_at_once_count_each_event_once(clean):
+    from concurrent.futures import ThreadPoolExecutor
+
+    events = _events()
+    with ThreadPoolExecutor(2) as pool:
+        counts = [f.result() for f in [pool.submit(_harvest, events) for _ in range(2)]]
+    assert sorted(counts) == [0, 4]
+    assert _total() == Decimal("4.51")
+
+
+def test_an_event_committed_below_the_cursor_is_counted_once(clean):
+    events = _events()
+    late = events.events.pop(1)  # position 2 commits after position 3
+    assert _harvest(events) == 3
+    events.events.insert(1, late)
+    assert _harvest(events) == 1
+    assert _harvest(events) == 0
+    assert _total() == Decimal("4.51")
+
+
+def test_a_stored_position_with_no_counted_events_is_not_counted_again(clean):
+    events = _events()
+    with db.connect(autocommit=True) as conn:
+        store.add(conn, model_source.SOURCE, [], 4)  # a position from before events were marked counted
+    events.add("attempt_finished", {"spent_usd": "1.00", "candidate": "claude:m"}, task_id="t-1")
+    assert _harvest(events) == 1
+    assert _total() == Decimal("1.00")
 
 
 def test_model_cost_is_harvested_once_from_the_events_that_record_it(clean):
