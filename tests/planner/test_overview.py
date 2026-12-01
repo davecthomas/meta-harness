@@ -562,3 +562,46 @@ def test_digest_sees_every_goal_remedies_and_the_latest_update():
     spent = [{**goals[0], "spend": {**goals[0]["spend"], "spent_usd": "2"}}, *goals[1:]]
     assert _digest(spent) == base, "spend within a band does not"
     assert _digest(goals, datetime.now(UTC)) == base, "the operator's last look does not"
+
+
+class PagedEvents:
+    """An event log that pages as the real one does: the last `limit` events before a position, oldest first."""
+
+    def __init__(self, events: list[dict]):
+        self.events = events
+        self.reads = 0
+
+    def read(self, from_position=0, limit=500, before_position=None, **filters):
+        self.reads += 1
+        kind = filters["event_type"]
+        found = [e for e in self.events if e["event_type"] == kind and from_position < e["position"] < before_position]
+        return {"events": found[-limit:]}
+
+
+def test_load_adds_up_the_whole_utc_day_past_one_page_and_leaves_out_the_day_before(monkeypatch):
+    now = datetime.now(UTC)
+    yesterday = (now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=1)).isoformat()
+    log: list[dict] = []
+    count = overview.LOAD_LIMIT + 120
+    for kind, key in ((overview.EVENT, "written_at"), (overview.ASKED, "answered_at")):
+        for _ in range(30):
+            log.append(
+                {"position": len(log) + 1, "event_type": kind, "time_utc": yesterday, "payload": {"usd_cost": "5"}}
+            )
+        for _ in range(count):
+            payload = {"usd_cost": "0.01", key: now.isoformat()}
+            log.append({"position": len(log) + 1, "event_type": kind, "time_utc": now.isoformat(), "payload": payload})
+    events = PagedEvents(log)
+    board = overview.Overview(events, None)
+    board.load()
+
+    assert board.spent_today() == Decimal("0.01") * count * 2
+    assert board.latest is not None and events.reads >= 4
+
+    async def no_model(*_):
+        pytest.fail("no model call past max_usd")
+
+    board.asker = no_model
+    monkeypatch.setattr(overview, "settings", lambda: {"max_usd": "1"})
+    with pytest.raises(overview.OverLimit):
+        asyncio.run(board.ask("What is moving?", "tester"))

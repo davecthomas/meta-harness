@@ -61,7 +61,7 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("open_pull_request",)
     if situation == "goal_not_active" or (situation == "failed" and facts.failure == "transient"):
         return ("open_goal",)
-    if situation in ("failed_long_ago", "failed_retries_used") or (
+    if situation in ("failed_long_ago", "failed_retries_used", "failed_restarts_used") or (
         situation == "failed" and facts.failure != "transient"
     ):
         return ("retry", "cancel")

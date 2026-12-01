@@ -2873,6 +2873,11 @@ operator's, told that a retry should now run. A task's retries share its three
 tries with its merges (`drives`). A retry after the worker's own restart,
 which every deploy causes, is not one of them. The control plane interrupted
 that run, so the task keeps its tries, and what it has spent still bounds it.
+These retries have a count of their own (`restart_retries`), capped at five,
+and an operator's retry sets it back to 0. The wait before each one grows with
+that count. After the fifth, the supervisor asks the operator, says how often
+the task was retried after a restart, and says to check that the worker is not
+restarting in a loop.
 
 A recovery waits until the task has stood with no workflow for three minutes.
 A status write still on its way is then not taken for a lost one. A recovered
