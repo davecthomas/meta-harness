@@ -111,7 +111,13 @@ with workflow.unsafe.imports_passed_through():
         run_base_checks,
         said_to_run,
     )
-    from meta_harness.run_service.budget_activities import BudgetHold, budget_hold, goal_budget
+    from meta_harness.run_service.budget_activities import (
+        BudgetHold,
+        ParallelRequest,
+        budget_hold,
+        goal_budget,
+        goal_parallel_budget,
+    )
     from meta_harness.run_service.prompt_activities import RunPromptRecord, loop_template, record_prompt
     from meta_harness.run_service import run_provenance
     from meta_harness.run_service.security_review import TEMPLATE as SECURITY_TEMPLATE
@@ -471,6 +477,54 @@ class RunTask:
             if answer and answer.startswith("raise:"):
                 limit = Decimal(answer.partition(":")[2])
 
+    async def _parallel_grant(self, picked: list[Candidate], limit: Decimal) -> tuple[list[Candidate], Decimal]:
+        """Reserves the parallel first runs' shares of what the goal has left, as _grant does for one run, and
+        returns the candidates that fit with each one's share. Shares are equal parts of the task's limit: a goal
+        with room for fewer starts the first of them. With room for none the task holds for budget, looks again
+        every BUDGET_RECHECK, and ends when an operator ends it or BUDGET_HOLD passes."""
+        runs = len(picked)
+        waited = timedelta(0)
+        held = False
+        while True:
+            share = (limit / runs).quantize(Decimal("0.0001"))
+            goal = await workflow.execute_activity(
+                goal_parallel_budget,
+                ParallelRequest(self._goal_id, runs, str(share)),
+                start_to_close_timeout=TASK_API_TIMEOUT,
+                retry_policy=TASK_API_RETRY,
+            )
+            if goal.fit < 0 or goal.fit >= 1:
+                if held:
+                    await self._budget_hold(False, "the budget was raised; carrying on with the parallel runs")
+                fit = runs if goal.fit < 0 else goal.fit
+                if fit < runs:
+                    workflow.logger.warning(
+                        "%s: goal %s has room for %d of %d parallel runs", self._where(), self._goal_id, fit, runs
+                    )
+                return picked[:fit], share
+            why = budget_request.goal_why(
+                self._goal_id, goal.spent_usd, goal.max_usd, goal.left_usd, goal.running, goal.granted_usd
+            )
+            if not held:
+                held = True
+                self._budget_answer = None
+                need = max(share, MIN_RUN_USD)
+                await self._budget_hold(True, budget_request.hold_reason("a parallel run", need, why))
+                workflow.logger.warning("%s is held for budget before its parallel runs: %s", self._where(), why)
+            wait = min(BUDGET_RECHECK, BUDGET_HOLD - waited)
+            try:
+                await workflow.wait_condition(lambda: self._budget_answer is not None, timeout=wait)
+            except asyncio.TimeoutError:
+                waited += wait
+            answer, self._budget_answer = self._budget_answer, None
+            if answer == "end" or (answer is None and waited >= BUDGET_HOLD):
+                ended = "an operator ended it" if answer else f"no one raised the budget in {BUDGET_HOLD}"
+                await self._budget_hold(False, f"{why}, and {ended}")
+                self._budget_ended = True
+                raise _failed(f"the goal had no budget left for the parallel runs, and {ended}", [])
+            if answer and answer.startswith("raise:"):
+                limit = Decimal(answer.partition(":")[2])
+
     async def _budget_hold(self, waiting: bool, reason: str) -> None:
         await self._hold(waiting, reason, "budget")
 
@@ -796,6 +850,8 @@ class RunTask:
             )
         picked = route_result.candidates[: request.attempts]
         share = (limit / len(picked)).quantize(Decimal("0.0001"))
+        if self._goal_id and self._holds() and workflow.patched("parallel-goal-budget"):
+            picked, share = await self._parallel_grant(picked, limit)
         runs = await asyncio.gather(
             *(
                 self._try(
