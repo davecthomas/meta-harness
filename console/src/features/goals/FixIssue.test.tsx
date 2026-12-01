@@ -255,11 +255,11 @@ test("on a goal's board only the marked, open issue offers Fix with AI", () => {
 });
 
 test("the issue picker marks the goal's issue and offers Fix with AI on it", async () => {
-  const other = { ref: "github:o/r#5", number: 5, title: "Typo", labels: [], updated_at: "2026-11-09T08:00:00Z", held_by: null };
+  const other = { ref: "github:o/r#5", number: 5, title: "Typo", labels: [], updated_at: "2026-11-09T08:00:00Z", held_by: null, status: "", repo: "o/r" };
   const asked = stub({
     "/v1/goals/g-1/issues": [{ status: 200, body: { issues: [MARKED] } }],
-    "/v1/repos/o/r/issues": [
-      { status: 200, body: { issues: [{ ref: REF, number: 4, title: MARKED.title, labels: [], updated_at: "2026-11-09T10:00:00Z", held_by: "g-1" }, other], total: 2, next_cursor: null } },
+    "/v1/trackers/issues/list": [
+      { status: 200, body: { issues: [{ ref: REF, number: 4, title: MARKED.title, labels: [], updated_at: "2026-11-09T10:00:00Z", held_by: "g-1", status: "", repo: "o/r" }, other], age_seconds: 0, error: "" } },
     ],
     [DRAFT_URL]: [{ status: 200, body: DRAFTS }],
     [ACCEPT_URL]: [{ status: 200, body: ACCEPTED }],

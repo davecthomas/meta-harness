@@ -752,6 +752,21 @@ or again if another approval was running. Any other refusal leaves the plan for 
   as a new version (`planner/sound.py`). If there is none, the plan waits for its owner.
 - If a plan can't be approved, YOLO plans again at most twice, then waits. Both limits cover all versions.
 
+### Picking issues
+
+Pick issues finds issues by key or text. It loads a list of open issues once when it opens, without their
+descriptions, and keeps it while the console is open. The console matches keys and titles itself
+(`features/goals/findIssues.ts`). For Jira, the planner also keeps this list for each site, account and project, and
+the Label field uses it too. After 10 minutes, the planner still shows the kept list and reads the project again in the
+background. If that fails, the picker says why and how old the list is (`JiraTracker.open_listing`).
+
+Descriptions are searched 300 ms after typing stops. Jira searches its own. For the other trackers, the planner reads
+the open issues and searches them. A search gets 15 seconds, and 4 can run at once. A person's new search cancels
+their old one. If the list doesn't have a full key, the planner reads that issue by
+itself. The planner only reads issues in the goal's Jira project or in repos the caller can read
+(`planner/issue_finder.py`). It converts Jira descriptions to Markdown on another thread, so its other requests don't
+wait.
+
 ### Checking issues
 
 Before making a task, a sweep holds an issue if:

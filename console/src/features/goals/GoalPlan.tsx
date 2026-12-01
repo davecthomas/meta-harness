@@ -7,6 +7,7 @@ import { api, type Goal, type GoalPlan as Plan, type PlanDraft, type PlanItem } 
 import { ApiError } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
+import { finder } from "./issueFinder";
 import { IssueDecisions, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
 import { APPROVE_PLAN, FixFacts, PLAN_CHANGED, REPLAN } from "./PlannerUpdates";
 import { reloadNeeds } from "../overview/needsYou";
@@ -169,14 +170,14 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
   useEffect(() => {
     let stale = false;
     const source = goalSource(goal);
-    Promise.all(goal.repos.map((name) => api.repoIssues(name, { limit: 500 }, source))).then(
-      (lists) => {
+    finder.list(goal.repos, source).then(
+      (found) => {
         if (stale) return;
-        if (lists.some((l) => !Array.isArray(l?.issues))) {
+        if (!Array.isArray(found?.issues)) {
           setUnreadable("the tracker sent no list of issues");
           return;
         }
-        const all = lists.flatMap((l) => l.issues).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        const all = [...found.issues].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
         setListed(all.map((i) => ({ ref: i.ref, title: i.title })));
       },
       (err) => !stale && setUnreadable(err instanceof Error ? err.message : String(err)),

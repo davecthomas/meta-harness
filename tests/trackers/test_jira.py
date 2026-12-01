@@ -747,7 +747,8 @@ async def test_a_projects_labels_are_read_without_the_issues_and_kept_for_every_
     found = await adapter.open_labels()
 
     assert found == [("jira:VL-1", ["mh", "bug"]), ("jira:VL-2", [])]
-    assert [body["fields"] for _, _, body in jira.asked] == [["labels"], ["labels"]], "no description is asked for"
+    listed = ["summary", "labels", "status", "updated"]
+    assert [body["fields"] for _, _, body in jira.asked] == [listed, listed], "no description is asked for"
     assert 'project = "VL" AND statusCategory != Done' in jira.asked[0][2]["jql"]
     # Another copy, for other repos of the same project, asks Jira nothing. Nor does changing what was given.
     found[0][1].append("mine")
@@ -796,6 +797,66 @@ async def test_a_background_read_that_fails_keeps_what_was_kept_and_is_tried_aga
         [refresh] = adapter.connections.refreshing[asyncio.get_running_loop()].values()
         await refresh
         assert len(jira.asked) == asked
+
+
+async def test_a_listing_says_how_old_it_is_and_why_it_could_not_be_read_again(monkeypatch):
+    from meta_harness.trackers import jira as module
+
+    item = {"summary": "A timer", "labels": ["ux"], "status": {"name": "Draft"}, "updated": "2026-12-01"}
+    jira = Jira({("POST", "/rest/api/2/search/jql"): {"issues": [{"key": "VL-7", "fields": item}], "isLast": True}})
+    adapter = tracker(jira)
+
+    [issue] = (await adapter.open_listing()).issues
+    assert (issue.ref, issue.number, issue.title, issue.status) == ("jira:VL-7", 7, "A timer", "Draft")
+
+    now = module.time.monotonic()
+    monkeypatch.setattr(module.time, "monotonic", lambda: now + module.LABELS_SECONDS + 1)
+    jira.answers[("POST", "/rest/api/2/search/jql")] = httpx.Response(403, json={"errorMessages": ["no"]})
+    assert (await adapter.open_listing()).error == ""
+    [refresh] = adapter.connections.refreshing[asyncio.get_running_loop()].values()
+    await refresh
+    old = await adapter.open_listing()
+    assert old.issues == (issue,) and old.age > module.LABELS_SECONDS and "403" in old.error
+
+
+async def test_only_so_many_projects_are_kept(monkeypatch):
+    from meta_harness.trackers import jira as module
+
+    monkeypatch.setattr(module, "LISTINGS_MOST", 2)
+    adapter = tracker(_labeled([("VL-1", [])]))
+    for project in ("AA", "BB", "CC"):
+        await adapter.bound(Source(repos=("o/r",), settings={"project": project})).open_listing()
+    assert {key[2] for key in adapter.connections.listed} == {"BB", "CC"}
+
+
+async def test_descriptions_are_searched_by_jira_and_the_text_cannot_change_the_query():
+    item = {"key": "VL-7", "fields": {"summary": "A timer"}}
+    jira = Jira({("POST", "/rest/api/2/search/jql"): {"issues": [item], "nextPageToken": "1"}})
+    adapter = tracker(jira)
+
+    found = await adapter.search_text('Pause" OR project = "SECRET tim', 1)
+
+    assert [issue.ref for issue in found] == ["jira:VL-7"]
+    [(_, _, body)] = jira.asked
+    assert body["jql"] == (
+        'project = "VL" AND statusCategory != Done AND description ~ "Pause" AND description ~ "OR" '
+        'AND description ~ "project" AND description ~ "SECRET" AND description ~ "tim*" ORDER BY updated DESC'
+    )
+    assert "description" not in body["fields"] and body["maxResults"] == 1, "one page of one issue, not read in full"
+    assert await adapter.search_text('"*~()', 5) == () and len(jira.asked) == 1, "no words, so nothing is asked"
+
+
+async def test_a_page_of_issues_is_converted_off_the_event_loop(monkeypatch):
+    """It kept the planner from answering anything else (2026-12-01)."""
+    import threading
+
+    jira = Jira({("POST", "/rest/api/2/search/jql"): {"issues": [{"key": "VL-1", "fields": {}}], "isLast": True}})
+    adapter, where = tracker(jira), []
+    monkeypatch.setattr(JiraTracker, "_issue", lambda self, data: where.append(threading.current_thread()))
+
+    await adapter._search("")
+
+    assert where and where[0] is not threading.main_thread()
 
 
 async def test_two_jira_accounts_and_two_projects_do_not_share_labels():

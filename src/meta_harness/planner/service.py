@@ -111,6 +111,7 @@ from meta_harness.planner import (
     unstick_api,
     sysadmin,
     invite_email,
+    issue_finder,
     public_pages,
     user_keys_api,
     yolo,
@@ -2342,6 +2343,7 @@ def create_app(
     specs.register(app, operator, load)
     cancel_issues.register(app, operator, load, tracker, tasks)
     spec_files.register(app, operator, readable, apps)
+    issue_finder.register(app, operator, readable, bound_tracker, goal_settings)
 
     async def spec_issue(ref: str, scheme: str | None, names: list[str], settings: dict[str, str]) -> Any:
         """An issue of a goal's tracker, read to draft the goal from: 422 says why it could not be read."""
