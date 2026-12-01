@@ -301,6 +301,10 @@ export function GoalPage() {
   // What the goal's runs have spent, once the board has added it up: newer than the planner's last look.
   // (spentNow: read with the board, newer than the figure the goal came with.)
 
+  // What the goal was created from, joined as "a and b" or "a, b and c". Empty when none is recorded.
+  const sources = (goal.source ?? []).map((x) => x.trim()).filter(Boolean);
+  const sourceText = sources.length > 1 ? sources.slice(0, -1).join(", ") + " and " + sources[sources.length - 1] : (sources[0] ?? "");
+
   return (
     <>
       <PageHeader
@@ -308,7 +312,24 @@ export function GoalPage() {
         description={
           <Stack gap={6}>
             {/* Named, so it is told apart from the narrative under it: this is what the goal is for. */}
-            <Text size="xs" fw={650} c="dimmed" tt="uppercase" style={{ letterSpacing: 0.4 }}>Goal summary</Text>
+            <Text
+              size="xs"
+              fw={650}
+              c="dimmed"
+              tt="uppercase"
+              data-testid="goal-summary-heading"
+              title={sourceText ? "Goal summary - Created from " + sourceText : undefined}
+              style={{ letterSpacing: 0.4, overflowWrap: "anywhere" }}
+            >
+              Goal summary
+              {sourceText && (
+                <>
+                  {" - Created from "}
+                  {/* The source is shown as it was recorded: a label or spec name keeps its case. */}
+                  <span style={{ textTransform: "none" }}>{sourceText}</span>
+                </>
+              )}
+            </Text>
             <DescriptionField {...editable} />
             {/* While the goal can still change: the rewritten description is saved as the goal's at once. */}
             {open && (
