@@ -2941,6 +2941,11 @@ fails keeps its size.
   that creates nothing clears `split_into`, so Run anyway is open again.
 - Run anyway and Split refuse an issue the goal removed (404). They read the issue first, and record and refuse a
   closed one (409).
+- Board, Table and Graph share one check for what was split and into what (`console/src/features/goals/splits.ts`).
+  - Board and Table link each split issue to its new issues, and each new issue to all its originals.
+  - Board and Graph use the same columns. A split issue with no task, or whose task is closed or canceled, is
+    Queued until work starts on a new issue, then Running. It is Done when it or all its new issues close.
+  - Graph draws a dashed arrow from a split issue to each new issue. An issue with several originals appears once.
 
 A split issue may also have been run as a single task. Its failed task, if it has no pull request, is closed once
 every part
