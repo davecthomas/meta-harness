@@ -203,6 +203,37 @@ async def test_a_run_that_never_had_a_grant_records_zero(gateway, store):
     assert Decimal(await _cleanup(_run_id())) == 0
 
 
+@pytest.fixture
+def no_store(monkeypatch):
+    def refused(*args, **kwargs):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(db, "connect", refused)
+
+
+async def test_with_no_store_a_run_that_never_had_a_grant_records_zero(gateway, no_store):
+    # The zero-cost end-to-end check runs with no Postgres: a run whose sandbox never started had no grant.
+    assert Decimal(await _cleanup(_run_id())) == 0
+
+
+async def test_with_no_store_a_failed_run_records_what_it_spent(gateway, no_store):
+    run_id = _run_id()
+    await _issued(gateway, run_id)
+    gateway.spend(run_id, "2.40")
+
+    await activities._revoke_grant("[test]", run_id)
+
+    assert Decimal(await _cleanup(run_id)) == Decimal("2.40"), "this worker kept the cost the first revoke learned"
+
+
+async def test_with_no_store_a_run_whose_cost_is_unknown_returns_none(gateway, no_store):
+    run_id = _run_id()
+    await _issued(gateway, run_id)
+    gateway.down = True
+
+    assert await _cleanup(run_id) is None
+
+
 async def test_a_run_whose_cost_is_unknown_counts_its_whole_spend_limit(env, caplog):  # noqa: F811 - the fixture
     first, second = test_workflow.TIERS["standard"]
     script = test_workflow.Script(ends={second.label: ("FINISHED", "completed")}, service_lost={first.label})

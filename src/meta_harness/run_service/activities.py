@@ -915,8 +915,8 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
     The cost is kept in the run service's store (run_cost) from the first answer that says it: what the
     grant had spent just before the revoke, then the revoke's own answer. A revoked grant is gone and the
     gateway answers $0 for it, so a second revoke, or a revoke whose reply was lost and sent again, reads
-    the cost kept. A kept cost never goes down. A failure here does not fail the run: the grant expires on
-    its own.
+    the cost kept. A kept cost never goes down. The worker process keeps a copy too (_COSTS_HERE), for when
+    the store cannot be reached. A failure here does not fail the run: the grant expires on its own.
     """
     seen: list[Decimal] = []
     live = await run_grants.get(run_id)
@@ -933,11 +933,23 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
         seen.append(Decimal(str(revoked["spent_usd"])))
         await _keep_cost(tag, run_id, seen[-1])
     kept = await _kept_cost(tag, run_id)
-    known = [*seen, *([kept[1]] if kept is not None and kept[1] is not None else [])]
+    here = _COSTS_HERE.get(run_id)
+    known = [
+        *seen,
+        *([kept[1]] if kept is not None and kept[1] is not None else []),
+        *([here] if here is not None else []),
+    ]
     if known:
         return str(max(known))
-    if kept is not None and not kept[0] and revoked is not None:
+    if revoked is not None and run_id not in _COSTS_HERE and (kept is None or not kept[0]):
         # No grant was written down for the run and the gateway has none: the run never had one.
+        if kept is None:
+            activity.logger.warning(
+                "%s the run service's store cannot be read, but this worker issued no grant for run %s and the "
+                "HTTP Gateway has none, so it counts $0",
+                tag,
+                run_id,
+            )
         return "0"
     activity.logger.error(
         "%s could not learn what run %s spent: the workflow counts its whole spend limit against its task and goal",
@@ -947,9 +959,20 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
     return None
 
 
+# What this worker process has kept, by run id, as run_cost has it: None for a grant whose cost is not yet known.
+# When the store cannot be read, a later revoke in the same process still reads the cost from here, and a run
+# missing from here and from the gateway never had a grant from this worker. The oldest entries go first.
+_COSTS_HERE: dict[str, Decimal | None] = {}
+_COSTS_HERE_MAX = 10_000
+
+
 async def _keep_cost(tag: str, run_id: str, spent: Decimal | None) -> None:
     """Keeps what the run spent in run_cost, never lowering what is kept. None writes down only that the
     run has a grant. A store that cannot be written loses nothing the caller still holds, so it is logged."""
+    before = _COSTS_HERE.get(run_id)
+    _COSTS_HERE[run_id] = before if spent is None or (before is not None and before >= spent) else spent
+    while len(_COSTS_HERE) > _COSTS_HERE_MAX:
+        del _COSTS_HERE[next(iter(_COSTS_HERE))]
     try:
         await asyncio.to_thread(_write_cost, run_id, spent)
     except Exception as err:  # noqa: BLE001 - the caller goes on with the cost it has in hand
