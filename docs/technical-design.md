@@ -4028,8 +4028,20 @@ until another is the default, and renaming it updates the default too.
 (`config/ai_models.py`, `docs/specs/ai-models.md`). Each job lists its models in
 the order tried.
 
-- A save is refused for a model outside `allowed`, an `allowed` model the
-  library does not know, or a required job with no model. A sandbox job's
+- Each job keeps its own `allowed` list in `jobs.<job>.allowed`. The router
+  keeps one in `router.allowed` for the classifiers, and each coding tier keeps
+  one in `router.tiers[].allowed`. There is no top-level `allowed`. A version
+  saved with one is converted when read (`ai_models.upgraded`, called from
+  `store._row`): each list is filled from the models that job names. The router
+  a service reads has no `allowed` lists (`ai_models.overlay`).
+- A list holds models of the job's kind. Classifiers take the classifier
+  engines and models (`classifier_engines`). Coding tiers, planning and the
+  reviews take `catalog()`, as do size, write, report and clean up. Find
+  similar goals takes `embedding_catalog()`. `GET /v1/config/ai-models` gives
+  each job's `known` list and `router_known`, so the console offers only those.
+- A save is refused for a model a job names that is not in that job's list (the
+  reason names the job and the model), a listed model the library does not
+  know for that kind of job, or a required job with no model. A sandbox job's
   profile must have the job's tool. Sizing with no model is off. Similar goals
   may have none, and takes at most one, because embeddings from two models
   cannot be compared.

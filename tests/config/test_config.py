@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, migrations
 from meta_harness.config import api as config_api
-from meta_harness.config import kinds, store
+from meta_harness.config import ai_models, kinds, store
 from meta_harness.run_service import routing
 from meta_harness.run_service.paths import REPO_ROOT
 
@@ -168,7 +168,7 @@ def test_the_worker_routes_with_the_active_versions_when_the_source_is_the_datab
     # The router a service reads is the models document's: the tiers kind is where it came from.
     models = client.get("/v1/config/ai_models").json()["document"]
     models["router"]["tiers"][0]["models"] = ["harness:pi-swift/claude:claude-sonnet-5"]
-    models["allowed"].append("claude:claude-sonnet-5")
+    models["router"]["tiers"][0]["allowed"].append("claude:claude-sonnet-5")
     saved = client.put("/v1/config/ai_models", json={"document": models})
     assert saved.status_code == 200, saved.text
 
@@ -586,7 +586,9 @@ def test_the_models_document_starts_as_what_each_service_read_and_changes_nothin
     seeded = client.get("/v1/config/ai_models").json()
 
     assert seeded["version"] == 1 and seeded["note"] == "from the models each service was reading"
-    assert seeded["document"]["router"] == before["tiers"]
+    router = seeded["document"]["router"]
+    assert router["allowed"] and all(t["allowed"] for t in router["tiers"])
+    assert ai_models.overlay("tiers", before["tiers"], seeded["document"]) == before["tiers"]
     assert store.current_document("tiers") == before["tiers"]
     assert store.current_document("task_policy") == before["task_policy"]
     now = store.current_document("planning")
@@ -605,7 +607,13 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
     from meta_harness.run_service import writing
 
     document = client.get("/v1/config/ai_models").json()["document"]
-    document["allowed"] += ["claude:claude-haiku-5-5", "openai-responses:gpt-5.6-luna"]
+    for key, model in (
+        ("report", "claude:claude-haiku-5-5"),
+        ("clean_up", "claude:claude-haiku-5-5"),
+        ("plan", "openai-responses:gpt-6-sol"),
+        ("pr_review", "openai-responses:gpt-6-sol"),
+    ):
+        document["jobs"][key]["allowed"].append(model)
     document["jobs"]["report"]["models"] = ["claude:claude-haiku-5-5"]
     document["jobs"]["clean_up"]["models"] = ["claude:claude-haiku-5-5"]
     document["jobs"]["size"]["models"] = []
@@ -633,21 +641,24 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
 @pytest.mark.parametrize(
     "change, reason",
     [
-        (lambda d: d["jobs"]["report"]["models"].append("claude:claude-fable-5"), "is not in the allowed models"),
-        (lambda d: d["allowed"].append("claude:no-such-model"), "the library does not know claude:no-such-model"),
+        (lambda d: d["jobs"]["report"]["models"].append("claude:claude-fable-5"), "is not in its allowed models"),
+        (
+            lambda d: d["jobs"]["report"]["allowed"].append("claude:no-such-model"),
+            "the library does not know claude:no-such-model",
+        ),
         (lambda d: d["jobs"]["plan"].update(models=[]), "Plan a goal has no model"),
         (lambda d: d["jobs"]["plan"].update(profile="pi-review"), "lacks the create_issue tool"),
         (lambda d: d["jobs"]["pr_review"].update(profile="pi-gone"), "which does not exist"),
         (
             lambda d: (
-                d["allowed"].append("openai:text-embedding-3-large"),
+                d["jobs"]["similar_goals"]["allowed"].append("openai:text-embedding-3-large"),
                 d["jobs"]["similar_goals"]["models"].append("openai:text-embedding-3-large"),
             ),
             "Find similar goals takes one model",
         ),
         (
-            lambda d: d["allowed"].remove("claude:claude-opus-5-5"),
-            "claude:claude-opus-5-5 is used and is not in the allowed models",
+            lambda d: d["jobs"]["plan"]["allowed"].remove("claude:claude-opus-5-5"),
+            "Plan a goal uses claude:claude-opus-5-5, which is not in its allowed models",
         ),
         (lambda d: d["jobs"].update(dance={"models": ["claude:claude-opus-5-5"]}), "jobs.dance is not a job"),
     ],

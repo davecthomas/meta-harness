@@ -3,9 +3,12 @@
 Each job is something a person recognizes: planning a goal, sizing an issue, cleaning up text before Muxxy
 posts it. A job's models are a list tried in order. The document holds:
 
-- `allowed`: every model this deployment may use. No job names a model outside it.
-- `router`: the ai-api-unified router section, the classifiers and the coding tiers.
-- `jobs`: every other job's models, and the harness profile of a job that runs in a sandbox.
+- `router`: the ai-api-unified router section, the classifiers and the coding tiers. Its `allowed` list holds
+  the models the classifiers may use, and each tier's own `allowed` list the models that tier may use.
+- `jobs`: every other job's `allowed` and `models`, and the harness profile of a job that runs in a sandbox.
+
+Each job keeps its own allowed list, and names no model outside it. An older document had one top-level
+`allowed` for every job; `upgraded` converts it, and the store applies that whenever it reads a version.
 
 A model is `<engine>:<model>`; a classifier may be an engine alone, which runs its own default model.
 
@@ -42,6 +45,9 @@ class Job:
     # for a job of single calls, from the payer's profile for the job (planner/user_keys_api.job_profile). A
     # job with no second try takes one model, so the page never shows a model that would not be tried.
     many: bool = False
+    # Where the job's allowed models come from: the completion models a harness run can use, or the embedding
+    # models.
+    embedding: bool = False
 
 
 # The jobs, in the order the page lists them. The coding tiers and the classifiers are the router's.
@@ -96,6 +102,7 @@ JOBS: tuple[Job, ...] = (
         "Turns a goal's text into numbers to compare",
         fallback=False,
         optional=True,
+        embedding=True,
     ),
 )
 BY_KEY = {job.key: job for job in JOBS}
@@ -150,13 +157,48 @@ def named(document: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(m for m in found if m))
 
 
+def _tier_models(tier: dict[str, Any]) -> list[str]:
+    return list(dict.fromkeys(m for m in (split(c)[1] for c in (tier.get("models") or [])) if m))
+
+
+def upgraded(document: dict[str, Any]) -> dict[str, Any]:
+    """The document with each allowed list in its router, tiers and jobs. A document with the old top-level
+    `allowed` gets each list filled from the models its job names, and the top-level list is dropped. A list
+    already there stays. A document without the old list comes back as it is."""
+    if not isinstance(document, dict) or "allowed" not in document:
+        return document
+    changed = json.loads(json.dumps(document))
+    del changed["allowed"]
+    router = changed.get("router")
+    if isinstance(router, dict):
+        router.setdefault("allowed", classifiers(router))
+        for tier in router.get("tiers") or []:
+            if isinstance(tier, dict):
+                tier.setdefault("allowed", _tier_models(tier))
+    jobs = changed.get("jobs")
+    for job in jobs.values() if isinstance(jobs, dict) else []:
+        if isinstance(job, dict):
+            job.setdefault("allowed", [str(m) for m in job.get("models") or []])
+    return changed
+
+
+def with_allowed(document: dict[str, Any]) -> dict[str, Any]:
+    """The document with every router list and job list equal to the models named now."""
+    router = json.loads(json.dumps(document["router"]))
+    router["allowed"] = classifiers(router)
+    for tier in router.get("tiers") or []:
+        tier["allowed"] = _tier_models(tier)
+    jobs = {key: {**job, "allowed": list(job["models"])} for key, job in document["jobs"].items()}
+    return {**document, "router": router, "jobs": jobs}
+
+
 def derive(
     tiers: dict[str, Any], planning: dict[str, Any], task_policy: dict[str, Any], planner: dict[str, Any]
 ) -> dict[str, Any]:
     """The models document, from the documents each service read its models from before this kind.
 
     `planner` is config/planner.json. A job whose model several settings named takes the first one's. Every
-    model named is allowed."""
+    model a job names is in that job's allowed list."""
     reviewers = list((task_policy.get("review") or {}).get("reviewers") or [])
     plan_reviewers = list((planning.get("adversarial_review") or {}).get("reviewers") or []) or reviewers
 
@@ -189,7 +231,7 @@ def derive(
         job = document["jobs"].get(key)
         if job and job["models"] and BY_KEY[key].many:
             job["models"] += [str(m) for m in more if str(m) not in job["models"]]
-    return {"allowed": named(document), **document}
+    return with_allowed(document)
 
 
 def planner_file() -> dict[str, Any]:
@@ -208,12 +250,11 @@ def seed() -> dict[str, Any]:
     return derive(read("tiers"), read("planning"), read("task_policy"), planner_file())
 
 
-def known() -> set[str]:
-    """Every model the library can run, price or classify with: what the allowed list is picked from."""
+def known_classifiers() -> set[str]:
+    """Every classifier engine, alone or with a model of its own: what the router's classifiers pick from."""
     from meta_harness.config.classifiers import classifier_engines
-    from meta_harness.config.models import catalog, embedding_catalog
 
-    found = {m["name"] for m in catalog()} | {m["name"] for m in embedding_catalog()}
+    found: set[str] = set()
     for engine in classifier_engines():
         if engine["engine"] == "none":
             continue
@@ -222,16 +263,59 @@ def known() -> set[str]:
     return found
 
 
+def known_for(job: Job) -> set[str]:
+    """The models a job's allowed list may hold."""
+    from meta_harness.config.models import catalog, embedding_catalog
+
+    return {m["name"] for m in (embedding_catalog() if job.embedding else catalog())}
+
+
+def known_for_tiers() -> set[str]:
+    """The models a coding tier's allowed list may hold: those a harness run can use."""
+    from meta_harness.config.models import catalog
+
+    return {m["name"] for m in catalog()}
+
+
+def known() -> set[str]:
+    """Every model the library can run, price or classify with."""
+    from meta_harness.config.models import embedding_catalog
+
+    return known_for_tiers() | {m["name"] for m in embedding_catalog()} | known_classifiers()
+
+
+def _check_allowed(label: str, allowed: Any, used: list[str], real: set[str], reasons: list[str]) -> None:
+    """One allowed list: each entry a model the library knows for the job, and every model in use in it."""
+    if not isinstance(allowed, list) or not all(isinstance(m, str) and m for m in allowed):
+        reasons.append(f"{label} needs an allowed list of models, each <engine>:<model>. Add the models it may use")
+        return
+    for model in allowed:
+        if model not in real:
+            reasons.append(
+                f"{label}: the library does not know {model} for this job. Remove it, or pick one of the models listed"
+            )
+    for model in used:
+        if model not in allowed:
+            reasons.append(
+                f"{label} uses {model}, which is not in its allowed models. Add it to the allowed models, or stop using it"
+            )
+
+
 def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
     """Problems with a models document, each with what to do."""
     from meta_harness.config.kinds import check_tiers
 
-    allowed, router, jobs = document.get("allowed"), document.get("router"), document.get("jobs")
-    if not isinstance(allowed, list) or not all(isinstance(m, str) and m for m in allowed):
-        return ["allowed must be a list of models, each <engine>:<model>. Add the models this deployment may use"]
+    document = upgraded(document)
+    router, jobs = document.get("router"), document.get("jobs")
     if not isinstance(router, dict) or not isinstance(jobs, dict):
         return ["the document needs a router section and a jobs section. Start again from the active version"]
     reasons = check_tiers(router, others)
+    _check_allowed("the classifiers", router.get("allowed"), classifiers(router), known_classifiers(), reasons)
+    for tier in router.get("tiers") or []:
+        if isinstance(tier, dict):
+            _check_allowed(
+                f"tier {tier.get('name')}", tier.get("allowed"), _tier_models(tier), known_for_tiers(), reasons
+            )
     profiles = (others.get("profiles") or {}).get("profiles", {})
     for key in jobs:
         if key not in BY_KEY:
@@ -252,6 +336,7 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
             )
         elif not job.many and len(models) > 1:
             reasons.append(f"{job.name} takes one model: it has no second model to try. Remove all but one")
+        _check_allowed(job.name, mine.get("allowed"), models, known_for(job), reasons)
         if job.tool:
             profile = str(mine.get("profile") or "")
             if profile not in profiles:
@@ -262,15 +347,6 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
                 reasons.append(
                     f"{job.name} runs on the profile {profile}, which lacks the {job.tool} tool. Pick a profile that has it"
                 )
-    permitted, real = set(allowed), known()
-    for model in allowed:
-        if model not in real:
-            reasons.append(f"allowed: the library does not know {model}. Remove it, or pick one of the models listed")
-    for model in named(document):
-        if model not in permitted:
-            reasons.append(
-                f"{model} is used and is not in the allowed models. Add it to the allowed models, or stop using it"
-            )
     return reasons
 
 
@@ -283,7 +359,14 @@ def overlay(kind: str, document: dict[str, Any], models: dict[str, Any]) -> dict
         return next(iter((jobs.get(job) or {}).get("models") or []), "")
 
     if kind == "tiers":
-        return models.get("router") or document
+        router = models.get("router")
+        if not router:
+            return document
+        # The allowed lists belong to the models document: the router a service reads has none.
+        return {
+            **{k: v for k, v in router.items() if k != "allowed"},
+            "tiers": [{k: v for k, v in t.items() if k != "allowed"} for t in router.get("tiers") or []],
+        }
     if kind == "task_policy":
         reviewers = pairs(jobs.get("pr_review") or {})
         if not reviewers:
@@ -348,8 +431,8 @@ def with_model(job: str, settings: dict[str, Any]) -> dict[str, Any]:
 
 def page() -> dict[str, Any]:
     """What the AI models page needs beside the document: each job's name, what it does, whether it runs in
-    a sandbox, whether it may have a fallback and whether it may have no model; and every model the allowed
-    list can be picked from."""
+    a sandbox, whether it may have a fallback and whether it may have no model; and, for each job and for the
+    router, every model its allowed list can be picked from."""
     return {
         "jobs": [
             {
@@ -360,10 +443,13 @@ def page() -> dict[str, Any]:
                 "fallback": j.fallback,
                 "optional": j.optional,
                 "many": j.many,
+                "known": sorted(known_for(j)),
             }
             for j in JOBS
         ],
         "known": sorted(known()),
+        # What the router's lists may hold: the classifiers' and any coding tier's.
+        "router_known": {"classifiers": sorted(known_classifiers()), "tiers": sorted(known_for_tiers())},
         # The embedding model in use when the document names none: the deployment's file's.
         "embedding": str(((planner_file().get("planning") or {}).get("similar_goals") or {}).get("model") or ""),
     }
