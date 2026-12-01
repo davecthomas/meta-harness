@@ -14,7 +14,7 @@ import { SummarySource } from "./SummarySource";
 import { FixIssue, withSizing } from "./FixIssue";
 import type { SizingRecord } from "./api";
 import { SplitNote } from "./SplitNote";
-import { inPlace, originals, replaced, splitColumn } from "./splits";
+import { finished, inPlace, originals, replaced, splitColumn } from "./splits";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -34,8 +34,10 @@ export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>
   const status = issue.task_status;
   // The issues it was split into run in its place, so it needs nothing from anyone.
   if (issue.state !== "closed" && issue.pr_state !== "merged" && replaced(issue)) return splitColumn(issue, all);
-  if (issue.state === "closed" || status === "closed" || issue.pr_state === "merged") return "done";
-  if (issue.refused_reason || (status && FAILED.has(status)) || issue.checks?.state === "failed") return "attention";
+  if (finished(issue)) return "done";
+  // After the merge, a task at work is waiting for the merge commit's checks or fixing them: it stays running.
+  const afterMerge = issue.pr_state === "merged" && (status === "running" || status === "taken_over");
+  if (issue.refused_reason || (status && FAILED.has(status)) || (issue.checks?.state === "failed" && !afterMerge)) return "attention";
   // Held by the planner for its size or its gaps: it waits for Run anyway or Split.
   if (issue.held_reason && !issue.task_id) return "attention";
   // A running task held for budget waits on an operator.
@@ -52,7 +54,7 @@ export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>
     return (inPlace(on) ?? []).some(blocked);
   };
   if (issue.depends_on.some(blocked)) return "attention";
-  if (issue.pr_url && issue.pr_state !== "closed") return "review";
+  if (issue.pr_url && issue.pr_state !== "closed" && issue.pr_state !== "merged") return "review";
   if (status === "running" || status === "taken_over") return "running";
   return "queued";
 }
