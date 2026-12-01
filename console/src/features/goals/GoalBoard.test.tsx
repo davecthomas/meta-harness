@@ -4,7 +4,11 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { IssueProgress, Task } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, standing } from "./GoalBoard";
+import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, standing, type Column } from "./GoalBoard";
+import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../../components/boxBorder";
+
+// A "#rrggbb" color as the browser reports a style that was set to it.
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 
 function issue(n: number, fields: Partial<IssueProgress> = {}): IssueProgress {
   return {
@@ -55,9 +59,9 @@ test("the dependency depth counts the longest chain to an issue, and a cycle doe
   expect(layout(cycle).depth.size).toBe(2);
 });
 
-function renderIn(element: React.ReactElement) {
+function renderIn(element: React.ReactElement, scheme: "light" | "dark" = "light") {
   return render(
-    <MantineProvider theme={theme}>
+    <MantineProvider theme={theme} forceColorScheme={scheme}>
       <MemoryRouter initialEntries={["/goals/g-1"]}>
         <Routes>
           <Route path="/goals/:goalId" element={element} />
@@ -87,6 +91,62 @@ test("the graph draws the order of work, says each issue's standing in words, an
   expect(screen.getByTestId("node-github:o/r#6").getAttribute("data-column")).toBe("attention");
   expect(screen.getByTestId("graph-legend").textContent).toContain("An arrow points from an issue to one that waits on it.");
   expect(screen.getByTestId("node-github:o/r#4").textContent).toContain("Done");
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`${scheme}: every card and node has the shared border, colored only for done and needs-you work, at 3:1 or more`, () => {
+    const colors = boxBorderColors[scheme];
+    const { unmount } = renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} />, scheme);
+    const cards = screen.getAllByTestId("issue-card");
+    expect(cards).toHaveLength(ISSUES.length);
+    for (const card of cards) {
+      expect(card.style.borderWidth).toBe(`${BOX_BORDER_WIDTH}px`);
+      expect(card.style.borderStyle).toBe("solid");
+      expect(card.style.borderColor).toBe(rgb(colors.neutral));
+      for (const bg of boxBackgrounds[scheme]) expect(contrast(card.style.borderColor, bg)).toBeGreaterThanOrEqual(3);
+    }
+    unmount();
+
+    renderIn(<GoalGraph issues={ISSUES} tasks={{}} />, scheme);
+    // The graph colors done work and work that needs the owner; the rest is neutral.
+    const expected: Record<Column, keyof typeof colors> = { queued: "neutral", running: "neutral", review: "neutral", done: "teal", attention: "red" };
+    const seen = new Set<string>();
+    for (const i of ISSUES) {
+      const node = screen.getByTestId(`node-${i.ref}`);
+      const column = node.getAttribute("data-column") as Column;
+      seen.add(column);
+      const rect = node.querySelector("rect")!;
+      expect(rect.getAttribute("stroke-width")).toBe(String(BOX_BORDER_WIDTH));
+      expect(rect.getAttribute("stroke")).toBe(colors[expected[column]]);
+      for (const bg of boxBackgrounds[scheme]) expect(contrast(rect.getAttribute("stroke")!, bg)).toBeGreaterThanOrEqual(3);
+      // The stroke is drawn inside the node, so no edge of the picture cuts it off.
+      expect(Number(rect.getAttribute("x"))).toBe(BOX_BORDER_WIDTH / 2);
+      expect(Number(rect.getAttribute("y"))).toBe(BOX_BORDER_WIDTH / 2);
+    }
+    expect(seen).toEqual(new Set(["queued", "running", "review", "done", "attention"]));
+  });
+}
+
+test("a card or node that opens its task has the strong border under the pointer, at the same width", () => {
+  renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} />);
+  const card = within(screen.getByTestId("column-queued")).getByTestId("issue-card");
+  expect(card.className).toContain("mantine-focus-auto");
+  fireEvent.mouseEnter(card);
+  expect(card.style.borderColor).toBe(rgb(boxBorderColors.light.strong));
+  expect(card.style.borderWidth).toBe(`${BOX_BORDER_WIDTH}px`);
+  fireEvent.mouseLeave(card);
+  expect(card.style.borderColor).toBe(rgb(boxBorderColors.light.neutral));
+});
+
+test("a node under the pointer has the strong border, and a done node keeps its color", () => {
+  renderIn(<GoalGraph issues={ISSUES} tasks={{}} />);
+  const queued = screen.getByTestId("node-github:o/r#1");
+  fireEvent.mouseEnter(queued);
+  expect(queued.querySelector("rect")!.getAttribute("stroke")).toBe(boxBorderColors.light.strong);
+  const done = screen.getByTestId("node-github:o/r#4");
+  fireEvent.mouseEnter(done);
+  expect(done.querySelector("rect")!.getAttribute("stroke")).toBe(boxBorderColors.light.teal);
+  expect(done.querySelector("rect")!.getAttribute("stroke-width")).toBe(String(BOX_BORDER_WIDTH));
 });
 
 test("a goal whose issues do not depend on each other says there is no order to draw", () => {

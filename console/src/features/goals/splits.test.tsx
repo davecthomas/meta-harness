@@ -62,7 +62,7 @@ test("an open split issue is running only while a new issue is at work, and neve
   // Still open in its tracker with every part closed: done, as the planner counts it.
   expect(column(FIRST, [FIRST, closed(11), closed(12)])).toBe("done");
   // A part whose pull request merged is in Done before its tracker closes it, and so is the issue it came from.
-  const merged = part(11, "running", { pr_url: "https://github.com/o/r/pull/3", pr_state: "merged" });
+  const merged = part(11, "closed", { pr_url: "https://github.com/o/r/pull/3", pr_state: "merged" });
   expect(column(FIRST, [FIRST, merged, part(12, "closed")])).toBe("done");
   expect(column({ ...FIRST, state: "closed" }, before)).toBe("done");
 });

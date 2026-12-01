@@ -3,8 +3,12 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MhEvent } from "../../api";
 import { theme } from "../../theme";
-import { About, TaskPath } from "./TaskPath";
+import { About, EDGES, TaskPath } from "./TaskPath";
 import { steps } from "./path";
+import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../../components/boxBorder";
+
+// A "#rrggbb" color as the browser reports a style that was set to it.
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 
 let n = 0;
 const ev = (event_type: string, minute: number, payload: Record<string, unknown> = {}, run_id: string | null = null): MhEvent => ({
@@ -27,10 +31,10 @@ const EVENTS = [
   ev("run_prompt", 16, { kind: "fix" }, "t:run-3"),
 ];
 
-function show(more: Partial<Parameters<typeof TaskPath>[0]> = {}) {
+function show(more: Partial<Parameters<typeof TaskPath>[0]> = {}, scheme: "light" | "dark" = "light") {
   const props = { events: EVENTS, onOpenRun: vi.fn(), onOpenReviews: vi.fn(), onPickRun: vi.fn(), ...more };
   render(
-    <MantineProvider theme={theme}>
+    <MantineProvider theme={theme} forceColorScheme={scheme}>
       <TaskPath {...props} />
     </MantineProvider>,
   );
@@ -157,8 +161,57 @@ test("a box's icon shows its kind and the box still carries how the step went", 
 test("a box's left edge shows its tone color, not the line color", () => {
   show({ planner: true });
   const paper = screen.getByTestId("step-t:run-1").querySelector("[data-tone]") as HTMLElement;
-  expect(paper.style.borderLeftColor).toBe("var(--mantine-color-teal-6)");
+  expect(paper.style.borderLeftColor).toBe(rgb(boxBorderColors.light.teal));
   expect(paper.style.borderLeftWidth).toBe("6px");
+});
+
+// The events above, with a wait for a person (a warning) and a failed run, so each tone has a box.
+const EVERY_TONE = [
+  ...EVENTS,
+  ev("attempt_finished", 30, { attempt: 3, tier: "complex", decision: "failed", spent_usd: "1" }, "t:run-3"),
+  ev("task_status_changed", 31, { from: "running", to: "blocked", reason: "it needs a person" }),
+];
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`${scheme}: each box has the shared border, its edge keeps its tone, and each border meets 3:1`, () => {
+    show({ events: EVERY_TONE }, scheme);
+    const colors = boxBorderColors[scheme];
+    const papers = Array.from(document.querySelectorAll("[data-tone]")) as HTMLElement[];
+    expect(new Set(papers.map((p) => p.dataset.tone))).toEqual(new Set(["ok", "bad", "warn", "plain"]));
+    for (const paper of papers) {
+      const now = paper.textContent?.includes("Now");
+      for (const side of ["Top", "Right", "Bottom"] as const) {
+        expect(paper.style[`border${side}Width`]).toBe(`${BOX_BORDER_WIDTH}px`);
+        expect(paper.style[`border${side}Color`]).toBe(rgb(now ? colors.blue : colors.neutral));
+      }
+      expect(paper.style.borderLeftColor).toBe(rgb(colors[EDGES[paper.dataset.tone as keyof typeof EDGES]]));
+      expect(parseFloat(paper.style.borderLeftWidth)).toBeGreaterThanOrEqual(BOX_BORDER_WIDTH);
+      for (const color of [paper.style.borderTopColor, paper.style.borderLeftColor]) {
+        for (const bg of boxBackgrounds[scheme]) expect(contrast(color, bg)).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+}
+
+test("a wait's box keeps its dashed border, and a box picked or under the pointer has the strong border", () => {
+  show();
+  const wait = screen.getAllByRole("button").find((b) => b.getAttribute("data-testid")?.startsWith("step-") && /Queued|Waiting/.test(b.textContent ?? ""))!;
+  const paper = wait.querySelector("[data-tone]") as HTMLElement;
+  expect(paper.style.borderTopStyle).toBe("dashed");
+  expect(paper.style.borderLeftStyle).toBe("solid");
+  const run = screen.getByTestId("step-t:run-1").querySelector("[data-tone]") as HTMLElement;
+  expect(run.style.borderTopStyle).toBe("solid");
+
+  const strong = rgb(boxBorderColors.light.strong);
+  fireEvent.mouseEnter(screen.getByTestId("step-t:run-1"));
+  expect(run.style.borderTopColor).toBe(strong);
+  fireEvent.mouseLeave(screen.getByTestId("step-t:run-1"));
+  expect(run.style.borderTopColor).toBe(rgb(boxBorderColors.light.neutral));
+  fireEvent.click(wait);
+  fireEvent.mouseLeave(wait);
+  expect(paper.style.borderTopColor).toBe(strong);
+  // Only the color changes: the box keeps its size.
+  expect(paper.style.borderTopWidth).toBe(`${BOX_BORDER_WIDTH}px`);
 });
 
 test("a left edge keeps its tone color after one box is picked and then another", () => {
@@ -170,4 +223,5 @@ test("a left edge keeps its tone color after one box is picked and then another"
   fireEvent.click(papers()[1]);
   expect(papers().map((p) => p.style.borderLeftColor)).toEqual(before);
   expect(before.some((c) => c.includes("gray-5"))).toBe(false);
+  expect(papers().map((p) => p.style.borderTopWidth)).toEqual(papers().map(() => `${BOX_BORDER_WIDTH}px`));
 });
