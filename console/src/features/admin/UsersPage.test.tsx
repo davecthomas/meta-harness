@@ -48,6 +48,8 @@ test("an admin invites a user, sets a role, and ends access with a second click"
   await waitFor(() => expect(asked).toHaveLength(1));
 
   fireEvent.change(screen.getByLabelText("Role of pat@example.com"), { target: { value: "admin" } });
+  expect(asked).toHaveLength(1);
+  fireEvent.click(await screen.findByRole("button", { name: "Make admin" }));
   await waitFor(() => expect(asked).toHaveLength(2));
 
   const pat = screen.getByTestId("user-pat@example.com");
@@ -61,6 +63,17 @@ test("an admin invites a user, sets a role, and ends access with a second click"
     { method: "PATCH", url: "/v1/admin/users/pat%40example.com", body: { role: "admin" } },
     { method: "DELETE", url: "/v1/admin/users/pat%40example.com", body: null },
   ]);
+});
+
+test("cancelling the Admin confirmation sends nothing and keeps the old role", async () => {
+  const asked = show();
+  await screen.findByTestId("user-pat@example.com");
+  const select = screen.getByLabelText("Role of pat@example.com") as HTMLSelectElement;
+  fireEvent.change(select, { target: { value: "admin" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Make admin" })).toBeNull());
+  expect(asked).toHaveLength(0);
+  expect(select.value).toBe("user");
 });
 
 test("each change to a user reads plainly in the audit", () => {
