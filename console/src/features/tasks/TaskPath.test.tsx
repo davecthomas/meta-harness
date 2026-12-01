@@ -160,3 +160,14 @@ test("a box's left edge shows its tone color, not the line color", () => {
   expect(paper.style.borderLeftColor).toBe("var(--mantine-color-teal-6)");
   expect(paper.style.borderLeftWidth).toBe("6px");
 });
+
+test("a left edge keeps its tone color after one box is picked and then another", () => {
+  show({ planner: true });
+  const papers = () => Array.from(document.querySelectorAll("[data-tone]")) as HTMLElement[];
+  const before = papers().map((p) => p.style.borderLeftColor);
+  expect(before.length).toBeGreaterThan(1);
+  fireEvent.click(papers()[0]);
+  fireEvent.click(papers()[1]);
+  expect(papers().map((p) => p.style.borderLeftColor)).toEqual(before);
+  expect(before.some((c) => c.includes("gray-5"))).toBe(false);
+});

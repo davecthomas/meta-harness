@@ -63,6 +63,7 @@ function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: bo
   const Icon = KIND_ICONS[kind];
   const color = COLORS[step.tone];
   const waiting = step.kind === "wait" || step.kind === "parked";
+  const edge = picked || step.now ? `var(--mantine-color-${step.now ? "blue" : "gray"}-6)` : LINE;
   return (
     <Tooltip label={<About step={step} />} multiline withArrow openDelay={250} position="bottom">
       <UnstyledButton onClick={onPick} aria-pressed={picked} data-testid={`step-${step.key}`} w="100%">
@@ -71,9 +72,15 @@ function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: bo
           withBorder
           data-tone={step.tone}
           style={{
-            borderStyle: waiting ? "dashed" : "solid",
-            borderWidth: EDGE,
-            borderColor: picked || step.now ? `var(--mantine-color-${step.now ? "blue" : "gray"}-6)` : LINE,
+            borderTopStyle: waiting ? "dashed" : "solid",
+            borderRightStyle: waiting ? "dashed" : "solid",
+            borderBottomStyle: waiting ? "dashed" : "solid",
+            borderTopWidth: EDGE,
+            borderRightWidth: EDGE,
+            borderBottomWidth: EDGE,
+            borderTopColor: edge,
+            borderRightColor: edge,
+            borderBottomColor: edge,
             borderLeftWidth: 6,
             borderLeftStyle: "solid",
             borderLeftColor: `var(--mantine-color-${color}-6)`,
