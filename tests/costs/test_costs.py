@@ -159,6 +159,15 @@ def test_an_event_committed_below_the_cursor_is_counted_once(clean):
     assert _total() == Decimal("4.51")
 
 
+def test_a_stored_position_with_no_counted_events_is_not_counted_again(clean):
+    events = _events()
+    with db.connect(autocommit=True) as conn:
+        store.add(conn, model_source.SOURCE, [], 4)  # a position from before events were marked counted
+    events.add("attempt_finished", {"spent_usd": "1.00", "candidate": "claude:m"}, task_id="t-1")
+    assert _harvest(events) == 1
+    assert _total() == Decimal("1.00")
+
+
 def test_model_cost_is_harvested_once_from_the_events_that_record_it(clean):
     events = _events()
     assert _harvest(events) == 4

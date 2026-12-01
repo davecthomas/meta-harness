@@ -81,7 +81,11 @@ def _harvest(
     counted = 0
     # The position is read under the source's lock, in the transaction that adds. Reading starts a margin
     # below it, and an event already counted is skipped, so one that committed late is counted once.
-    position = max(0, store.position(conn, SOURCE) - store.MARGIN)
+    position = store.position(conn, SOURCE)
+    # A position stored before any event was marked counted has no marks to dedupe against: its events up to
+    # the position were counted already, so reading starts at it.
+    if store.has_counted(conn, SOURCE):
+        position = max(0, position - store.MARGIN)
     while True:
         page = events.read(from_position=position, limit=PAGE, event_type=EVENT_TYPES)
         seen = page["events"]

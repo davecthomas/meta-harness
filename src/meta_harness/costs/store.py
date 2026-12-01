@@ -74,6 +74,12 @@ def claim(conn: psycopg.Connection, source: str, events: list[tuple[str, int]]) 
     return fresh
 
 
+def has_counted(conn: psycopg.Connection, source: str) -> bool:
+    """Whether any event of the source is marked counted."""
+    row = conn.execute("SELECT 1 FROM costs.counted_event WHERE source = %s LIMIT 1", (source,)).fetchone()
+    return row is not None
+
+
 def position(conn: psycopg.Connection, source: str) -> int:
     row = conn.execute("SELECT position FROM costs.harvest WHERE source = %s", (source,)).fetchone()
     return row[0] if row else 0
