@@ -712,10 +712,11 @@ ones, and gaps it doesn't cover.
 can't be approved. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
-**Spending.** Each planning run has a limit. Runs the planner starts itself share `max_unasked_usd`, $12 by default.
-They include continuations, resize runs, suggested fixes, and automatic reviews and their fixes. No more start once
-that limit or the goal's budget, without overage, is spent. The plan's page then asks the operator. A run or review an
-operator asks for restarts the count. **So do YOLO's replans and review fixes, which this limit doesn't stop.**
+**Spending.** Each planning run has a limit. Runs Muxxy starts itself share `max_unasked_usd`, $12 by default.
+They include continuations, resize runs, suggested fixes, automatic reviews and their fixes, and YOLO's replans and
+review fixes. Muxxy records whether a person or Muxxy requested each run. No more starts once that limit or the goal's
+budget, without overage, is spent. The plan's page then says why and asks the owner. A run or review a person asks for
+starts the count again.
 
 ### Reviewing the plan
 
@@ -743,8 +744,8 @@ Approval creates the plan's issues, then makes the goal `active`.
 - Approving a plan never replaces reading an outsider's issue.
 
 **YOLO** (`planner/yolo.py`) takes the Plan page's first button (`actions.plan_decision`) as the owner, with the
-button's usual checks. It tries each step once per version, or again if another approval was running. Any other
-refusal leaves the plan for the owner.
+button's usual checks. Its planning and review runs record Muxxy as requester. It tries each step once per version,
+or again if another approval was running. Any other refusal leaves the plan for the owner.
 
 - YOLO never raises a budget. It can approve a plan that may need more, but the budget still limits the work.
 - YOLO never approves a plan with an open blocking finding. It starts at most two fix runs, then saves any sound part
@@ -1545,6 +1546,19 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   retry, at most once an hour. Admins see the last day's problems and any settings using fallbacks in `GET /v1/needs`.
 - **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the
   [grant counter](#spend), not the gateway's cost log.
+
+### Goal page tabs
+
+The goal page's tabs are a registry, `GOAL_TABS` in `console/src/features/goals/tabs/index.ts`. Each entry is
+`{ id, label, component }` (`types.ts`), and the page draws its tab list and panels from it. A feature adds a tab
+with one file, the tab's component, and one line in that list. `GoalPage.tsx` holds no logic of any tab. A tab
+component takes `GoalTabProps`: the goal and what the page has read about it.
+
+- **URL:** the selected tab is the address's `?tab=<id>`, so a link, a reload, Back and Forward open it. An unknown
+  or missing value falls back to `openingTab(status)`: Plan while the goal is planning, Work while it is active,
+  otherwise Overview. The fallback writes nothing to the address. A `?do=` link opens the tab that holds its action.
+- **Hidden tabs:** every panel stays mounted and a hidden one is only `display: none`. Its effects, live updates and
+  fetches keep running, so a tab shows current data when chosen. The page keeps each tab's scroll position.
 
 ### Console rules
 
