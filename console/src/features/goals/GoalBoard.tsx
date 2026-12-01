@@ -287,7 +287,7 @@ const DASHES = "5 4";
 // A short line drawn as the graph draws its arrows, for the legend.
 function ArrowSample({ dashed = false }: { dashed?: boolean }) {
   return (
-    <svg width={28} height={10} aria-hidden="true">
+    <svg width={28} height={10} style={{ flexShrink: 0 }} aria-hidden="true">
       <line x1={0} y1={5} x2={28} y2={5} stroke="var(--mantine-color-dimmed)" strokeWidth={1.5} strokeDasharray={dashed ? DASHES : undefined} />
     </svg>
   );
@@ -353,13 +353,13 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
     <Stack gap="xs" mb="lg">
       <Group gap="lg" data-testid="graph-legend">
         {waits && (
-          <Group gap={6}>
+          <Group gap={6} wrap="nowrap">
             <ArrowSample />
             <Text size="sm" c="dimmed">An arrow points from an issue to one that waits on it.</Text>
           </Group>
         )}
         {splits && (
-          <Group gap={6}>
+          <Group gap={6} wrap="nowrap">
             <ArrowSample dashed />
             <Text size="sm" c="dimmed">A dashed arrow points from an issue to one it was split into.</Text>
           </Group>

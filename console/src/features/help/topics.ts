@@ -317,6 +317,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "For notices while Muxxy is open in your browser, turn on Browser notifications when something needs me in [Settings](/settings)." },
       { kind: "heading", text: "A goal's page" },
       { kind: "text", text: "The Goal Planner says how the goal is going. Issues and tasks has Board, Graph and Table views. Press Show and edit settings to change the goal's settings." },
+      { kind: "text", text: "Board and Table name the issues each split issue became, and the issues each new one came from. In Graph, a solid arrow goes from an issue to one that waits on it. A dashed arrow goes from a split issue to each new one." },
       {
         kind: "terms",
         items: [
