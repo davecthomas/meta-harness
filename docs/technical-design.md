@@ -6207,8 +6207,10 @@ The guard refuses a plan that deletes or replaces what the deployment cannot
 lose. That is the data disk, the network, a service account, the sign-in from
 GitHub Actions, a secret and the image repository. It is also the console's
 site, an enabled API, and the deploy account's own way in: its sign-in and its
-access to the Terraform state. New resources, changes in place, and removed
-grants and firewall rules apply. A refused plan fails the deploy before
+access to the Terraform state. It also refuses to create or update a
+`*_iam_policy` or `*_iam_binding`, to change any `attribute_condition`, and to
+delete any type other than an IAM member or a firewall rule. Other new
+resources and changes in place apply. A refused plan fails the deploy before
 anything changes, and its issue names the resources.
 
 The workflow signs in as `mh-deploy-sa` through workload identity federation,
