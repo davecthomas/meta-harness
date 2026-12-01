@@ -22,6 +22,10 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # The pi agent pins pi-ai, cross-spawn and minimatch exactly, and the harness server's overrides replace the
+      # last two to clear their advisories. Dependabot fails to update pi-coding-agent with them in place, so the
+      # pi packages move together in a pull request of their own, with the harness image's tests.
+      - dependency-name: "@earendil-works/*"
     groups:
       npm:
         patterns: ["*"]
