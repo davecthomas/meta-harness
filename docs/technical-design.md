@@ -158,8 +158,9 @@ first versions.
 - `ai_models` holds every model and the `router` section. Services take models from it, not from `tiers`.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
-- A saved version is active at once and records `config_changed` with who saved it. It applies from the next task
-  routed. A running task keeps what it started with. A rollback is a new version and gets the same checks.
+- A saved version is active at once and records `config_changed` with who saved it. Routing uses the
+  version active when it runs. A candidate it has already picked keeps its model and profile. Other changes can affect
+  running tasks, such as one to `remedies.rerun_checks`. A rollback is a new version and gets the same checks.
 - At startup, the planner adds new shipped entries as versions with origin `shipped`. An admin's change or removal
   stays. Locked skills always match their shipped files. Tiers are never added, since that would change routing.
   `config/store.py` has the rules.
