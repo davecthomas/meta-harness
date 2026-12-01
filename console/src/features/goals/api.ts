@@ -384,10 +384,10 @@ export const goalsApi = {
   patchGoal: (id: string, fields: Record<string, unknown>) =>
     call<Goal>(`/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(fields) }),
   // Raise the budget of a goal over it or stopped by it: by addUsd, or by an amount the planner works out.
-  resumeBudget: (id: string, addUsd?: number) =>
+  resumeBudget: (id: string, toUsd?: number) =>
     call<BudgetResume>(`/v1/goals/${id}/resume-budget`, {
       method: "POST",
-      body: JSON.stringify(addUsd === undefined ? {} : { add_usd: addUsd.toFixed(2) }),
+      body: JSON.stringify(toUsd === undefined ? {} : { to_usd: toUsd.toFixed(2) }),
     }),
   // Where the goal's money went: each task's spend, and the goal's by kind of run.
   goalSpend: (id: string) => call<GoalSpend>(`/v1/goals/${id}/spend`),

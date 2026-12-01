@@ -842,7 +842,7 @@ don't count. The task policy's `max_goal_usd` caps the budget plus overage: $100
   their next sweep, and budget resume is refused (409).
 - Services use a new policy within five seconds. If it can't be read, they use `block` and set each ceiling to $100.
 
-**Resume** (`POST /v1/goals/{id}/resume-budget`) adds `add_usd`, or works out an amount from spending and unfinished
+**Resume** (`POST /v1/goals/{id}/resume-budget`) sets the budget to `to_usd` (409 if that is at or below the current budget; the console sends this), adds `add_usd`, or works out an amount from spending and unfinished
 issues. It never passes `max_goal_usd`. It is refused if the goal would stay stopped (409). Resume and budget edits
 make tasks waiting for the budget check again at once.
 

@@ -292,6 +292,20 @@ def test_resume_takes_an_amount_and_refuses_one_that_leaves_the_goal_stopped(wor
     assert enough.status_code == 200 and Decimal(enough.json()["to"]) == Decimal("30")
     assert enough.json()["goal"]["status"] == "active"
 
+
+def test_resume_to_a_target_sets_that_budget_and_refuses_one_at_or_below_the_current(world):
+    client, events, tracker, tasks = world
+    goal = _goal(client, tracker, max_usd="60")
+    _spend(events, tasks, goal, "70")
+    _sweep(client, goal)
+
+    low = client.post(f"/v1/goals/{goal['id']}/resume-budget", json={"to_usd": "50"}, headers=OPERATOR)
+    assert low.status_code == 409
+    same = client.post(f"/v1/goals/{goal['id']}/resume-budget", json={"to_usd": "60"}, headers=OPERATOR)
+    assert same.status_code == 409
+    raised = client.post(f"/v1/goals/{goal['id']}/resume-budget", json={"to_usd": "75"}, headers=OPERATOR)
+    assert raised.status_code == 200 and Decimal(raised.json()["to"]) == Decimal("75")
+
     no_budget = _goal(client, tracker, max_usd=None)
     refused = client.post(f"/v1/goals/{no_budget['id']}/resume-budget", headers=OPERATOR)
     assert refused.status_code == 409 and "the goal has no budget" in refused.json()["detail"]
