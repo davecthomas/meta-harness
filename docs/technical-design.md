@@ -2417,7 +2417,7 @@ may spend is a hard cap.
 - An approval or exception the code host requires (`merge_blocked`).
 - A pull request no model could review, at every level (`merge_unreviewed`, reason `NO_REVIEWER`).
 - A merge refused at its current commit (`merge_refused`), unless the task is set aside.
-- A merge held for changes to `.github/` or `deploy/` (`merge_held`), unless the task is set aside. For a goal that
+- A merge held for changes to files with authority (`merge_held`), unless the task is set aside. For a goal that
   merges by itself, the supervisor first asks for the merge, once per commit. The security review runs then.
 - Merging with findings unfixed, merging when the goal does not merge by itself, or acting on a canceled task's open
   pull request. A canceled goal's pull requests stay open and ask nothing.
