@@ -415,18 +415,18 @@ def test_a_change_to_the_consoles_source_alone_runs_only_the_console_check():
 
 def test_the_checks_skip_only_on_an_explicit_answer_and_never_on_main():
     workflow = (ROOT / ".github" / "workflows" / "e2e.yml").read_text()
-    guard = "if: ${{ always() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}"
+    guard = "if: ${{ !cancelled() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}"
     assert workflow.count(guard) == 3, "the end-to-end check, the sandbox check's parts and their one result"
     for job in ("  e2e:", "  image-check-parts:", "  image-checks:"):
         assert guard in workflow.split(job, 1)[1].split("\n    steps:", 1)[0], job
-    docs = "if: ${{ always() && needs.scope.outputs.slow != 'docs' && needs.scope.outputs.slow != 'console' }}"
+    docs = "if: ${{ !cancelled() && needs.scope.outputs.slow != 'docs' && needs.scope.outputs.slow != 'console' }}"
     assert docs in workflow.split("  harness-server:", 1)[1].split("\n    steps:", 1)[0]
     # Anything but a pull request, a push to main among them, runs them: the deploy waits for all five checks.
     assert 'slow=run\n          if [ "$EVENT" = pull_request ]; then' in workflow
     control = (ROOT / ".github" / "workflows" / "control-plane.yml").read_text()
-    guard = "if: ${{ always() && needs.scope.outputs.scope != 'docs' }}"
+    guard = "if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}"
     assert guard in control.split("  console:", 1)[1].split("\n    steps:", 1)[0], "the console check"
-    tests = "if: ${{ always() && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}"
+    tests = "if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}"
     assert tests in control.split("  test:", 1)[1].split("\n    steps:", 1)[0], "the control plane tests"
     assert 'scope=run\n          if [ "$EVENT" = pull_request ]; then' in control
     deploy = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
@@ -776,6 +776,15 @@ def _runs(*ended: tuple[str, str]) -> list[dict]:
         {"head_sha": sha, "conclusion": how, "created_at": f"2026-12-01T10:{minute:02}:00Z"}
         for minute, (sha, how) in enumerate(ended)
     ]
+
+
+def test_a_canceled_run_stops_its_jobs():
+    """With always(), a job runs on after its run is canceled, and the next version's checks wait for it."""
+    for name in ("control-plane.yml", "e2e.yml"):
+        workflow = (ROOT / ".github" / "workflows" / name).read_text()
+        kept = re.findall(r"^ +if: .*always\(\).*$", workflow, re.M)
+        assert not kept, f"{name}: {kept}"
+        assert "cancel-in-progress: true" in workflow
 
 
 def test_only_docs_the_deployment_never_reads_count_as_documentation():

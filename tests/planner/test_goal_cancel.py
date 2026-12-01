@@ -63,6 +63,20 @@ def _tasks_by_ref(tasks) -> dict[str, dict]:
     return {task["external_ref"]: task for task in tasks.tasks.values()}
 
 
+def test_the_fake_tasks_never_share_an_id(monkeypatch):
+    import uuid
+
+    same, other = uuid.UUID(int=1 << 100), uuid.UUID(int=2 << 100)
+    made = iter([same, same, other])
+    monkeypatch.setattr(uuid, "uuid4", lambda: next(made))
+    tasks = Tasks()
+
+    first = tasks.create(external_ref="ref-1", goal_id="g-ids", title="One")
+    second = tasks.create(external_ref="ref-2", goal_id="g-ids", title="Two")
+
+    assert first["id"] != second["id"] and len(tasks.tasks) == 2
+
+
 def test_canceling_a_goal_ends_every_task_of_a_goal_with_more_than_a_thousand():
     import asyncio
 
