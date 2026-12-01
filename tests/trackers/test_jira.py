@@ -521,6 +521,21 @@ def _site_lists(statuses=("To Do", "Done"), types=("Task", "Story")) -> Jira:
     )
 
 
+async def test_a_created_issue_is_returned_when_the_read_back_fails():
+    jira = Jira(
+        {
+            ("POST", "/rest/api/2/issue"): httpx.Response(201, json={"key": "VL-9"}),
+            ("GET", "/rest/api/2/issue/VL-9"): httpx.Response(500, json={"errorMessages": ["down"]}),
+        }
+    )
+    adapter = tracker(jira)
+
+    made = await adapter.create_issue("o/r", "Split 1", "Body.", ["mh"])
+
+    assert (made.ref, made.title, made.body, made.number) == ("jira:VL-9", "Split 1", "Body.", 9)
+    assert made.labels == ["mh", "ai:muxxy"]
+
+
 def _adapter(jira: Jira, issue_type: str = "Task", named: str = "Done") -> JiraTracker:
     spec = {"issue_type": issue_type, "statuses": {"done": named}}
     site = Site(site=SITE, projects={"VL": spec})
