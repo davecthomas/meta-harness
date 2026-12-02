@@ -152,7 +152,7 @@ async def test_a_merge_out_of_fix_rounds_says_the_security_review_stopped_it(env
     result = await _run(Task(env, script))
 
     assert result.outcome == "review_unresolved" and script.merge_requests == []
-    assert "a security review did not pass it: It leaks a secret." in result.outcome_reason
+    assert "A security review did not pass pull request #7: It leaks a secret. No fix" in result.outcome_reason
     assert "No fix round was left" in result.outcome_reason
 
 
@@ -164,5 +164,6 @@ async def test_a_merge_with_no_verdict_merges_nothing_and_is_the_task_managers(e
     result = await _run(task)
 
     assert result.outcome == "review_unresolved" and script.merge_requests == [] and script.security_kept == []
-    assert f"gave no verdict: {REVIEWER_B.label} gave no verdict" in result.outcome_reason and task.holds == []
+    assert "gave no verdict, so it did not merge" in result.outcome_reason and task.holds == []
+    assert REVIEWER_B.label not in result.outcome_reason, "no model in what a person reads"
     assert [r.candidate.label for r in script.runs if r.prompt == "security"] == [REVIEWER_A.label, REVIEWER_B.label]

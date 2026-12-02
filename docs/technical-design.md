@@ -584,6 +584,12 @@ it goes on without a person, and which known problems it must prevent.
     itself, and repeats nothing they will run. It shows where each change stands on its path to live, and counts a change
     done when the repo's own process says it is live. What they find that no task covers becomes work
     (`docs/specs/work-with-repo-ci.md`).
+12. **A stop caused by a system outside Muxxy waits for it. It asks nobody and spends nothing.** GitHub Actions, the
+    code host, a model provider, the tracker and Muxxy's own Temporal and database are named in one registry
+    (`outside.py`). A task stopped by one that is down has the owner `outside` at every level. It is told so in one
+    sentence, is never set aside, and none of its tries or clocks run until the system is back. Then it is tried
+    once more, which is none of its tries. What only a person can give is the opposite case: a GitHub connection,
+    a model key or the GitHub App's access is asked of that person at every level, with a button to the fix.
 
 ### What is tried, in order
 
@@ -626,7 +632,10 @@ and its owner is asked.
 These go to a person at every level:
 
 - the goal's budget, the kill switch, a goal that is not running, and a review a person took over
-- access only a person can give: a GitHub connection, an approval the code host requires, or a model able to review
+- access only a person can give: a GitHub connection, a model key, the GitHub App's access to the repository, an
+  approval the code host requires, or a model able to review
+
+A task that waits on an outside system is never set aside: it goes on when the system is back.
 
 Assertive still has a person approve the plan.
 
@@ -734,7 +743,9 @@ result or edit is a new plan version. A plan has drafts of new issues, decisions
 ones, and gaps it doesn't cover.
 
 `plans.validate` checks the plan, and `planner/draft_sizes.py` sizes its drafts. A plan with any reason in `invalid`
-can't be approved. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
+can't be approved. Those reasons go back to the planning model, so they name its draft ids. People read
+`plans.said` instead, served as `invalid_said`: tasks by title, issues by key. The Plan page, the decision bar and
+Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
 **Spending.** Each planning run has a limit. Runs Muxxy starts itself share `max_unasked_usd`, $12 by default.
@@ -972,12 +983,28 @@ old one.
 ### Needs and reports
 
 `planner/needs.py` alone decides what needs a person. A model can word a need, but can't decide whether one exists or
-choose its button. Each user's Overview reports and answers cover only their own goals and share `overview.max_usd`
+choose its button. A goal update's needs pass the same YOLO filter (`needs.without_steps_muxxy_takes`), so no page
+asks for a step Muxxy is taking itself. A need's sentence comes from the task's facts, never its raw recorded reason.
+Updates, Overview reports and answers, narratives and next steps are written in the planner's voice
+(`planner/voice.py`). Each user's Overview reports and answers cover only their own goals and share `overview.max_usd`
 each UTC day. Operator keys that name no user cover all goals, with their own limit. Earlier costs that day count,
 even after a restart. At the limit, no model is called. Suggested next goals and narratives share `narratives.max_usd`
 a day.
 
 The Overview treats a person's question as data. Its model must follow no instruction in the question.
+
+Work held by an outside system is never a need. A task whose owner is `outside` is left out, and so is an issue held
+because the code host did not answer. A goal whose remaining work all waits on one has the standing `outside`, with
+the system's id in its `outside` field. A service problem whose message names an outside system is left out while that
+system is down, and when it last happened before the system came back (`actions.waits_out`). A problem with one of
+Muxxy's own systems stays the sysadmin's. `GET /v1/outside` (`planner/outside_api.py`) answers every page: the
+systems that are down, each with its id, name, sentence, status page, since when, and how much of the caller's own
+work it holds.
+
+`GET /v1/needs` serves the held work apart, as `waiting`: each item has a need's shape and `held_by`, the system's
+id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the held tasks. Repo health gives each
+repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base. Each pull request
+in `GET /v1/activity` has `held_by`.
 
 ## Routing
 
@@ -1194,6 +1221,9 @@ request makes the fix, in a new clone.
 - **Checks:** failed GitHub Actions jobs rerun up to `remedies.rerun_checks` before a fix. If no checks appear within
   five minutes, the review can start (`wait_checks`). While GitHub has workflows it hasn't started, the task's page
   says it waits for GitHub to start the checks, and shows no total.
+- **Required checks:** the base branch's required checks come from its protection and rulesets
+  (`code_host.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
+  `missing`. `wait_checks` waits up to 15 minutes for one to start.
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found.
 - **Reviewers:** they're tried in order, leaving out the author's model on any provider and any missing profile. They
@@ -1206,6 +1236,9 @@ request makes the fix, in a new clone.
   its budget hold ends, or an activity fails after its retries. The pull request stays open.
 - **Ready to merge:** the task ends `ready` if it has no goal, `auto_merge` is off or GitHub refuses the merge. If no
   reviewer is available, it ends `ready` and unreviewed. Only an operator can merge it.
+- **Merge reasons:** the reason names the pull request by its number and says what happens next. It never holds a
+  commit, a model, GitHub's refusal or its API path, which go to the log. A refusal for required checks that haven't
+  started reads "Ready to merge pull request #N once GitHub runs its required checks."
 
 At Chill and Standard, an operator can dismiss findings during `hold_minutes` (0 by default). Assertive and YOLO skip
 this hold. At any level, an operator can take over one round, and only they can release it. Their verdict replaces the
@@ -1248,7 +1281,12 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   fix, apart from set-aside ones. Each commit gets one, unless different code-host checks fail or the second try below
   applies (`planner/base_fix.py`).
 - **If a code-host fix fails:** Chill and Standard ask the operator. Assertive and YOLO try once more on the strongest
-  tier, then report the failure. No more fixes for it start unasked. If the first fix can't start, every level asks.
+  tier, then report the failure. No more fixes for it start unasked. If the tracker refuses the first fix for good,
+  every level asks. If the tracker did not answer, nobody is asked and the next sweep tries again.
+- **During a GitHub Actions outage:** failed checks on the base are held (`base_repair.held_by`). They are not rerun,
+  not counted as failing, and no fix task starts for them. When Actions is back they run once more, and that result
+  is the first that counts. Repo health serves the hold as `held_by`. A pull request's failed checks are not rerun
+  during the outage either.
 
 ### After the merge
 
@@ -1414,6 +1452,11 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 - **Paths:** a task waits if another without a pull request holds the same path, or one above or below it. Tasks
   with no paths, or only resuming a merge, skip this check.
 - **Start failure:** the scheduler frees the task's locks and tries again.
+- **Outside system** (hold kind `outside`): while a system a run needs is down, no task starts. `outside.RUN_NEEDS`
+  lists them: Temporal, the database, GitHub's API, pull requests and Git, the model gateway and provider, and the
+  machine that runs tasks. The hold's reason is the system's sentence, and `detail.system` its id. A start that fails
+  because Temporal did not answer is this hold too. GitHub Actions being down holds no start: a run needs it only at
+  its end.
 
 Unrenewed path locks expire after 6 hours. A lock per repo stops two schedulers taking the same path.
 
@@ -1437,6 +1480,39 @@ one owner:
 - `planner`: a sweep (a regular goal check) or issue split handles it, or it's finished or set aside.
 - `supervisor`: it acts or watches.
 - `operator`: a person must act, and the saved reason says how.
+- `outside`: it waits on a system outside Muxxy that is down. The situation is `waits_on_outside`, the standing's
+  `system` and `outside` name the system, and the reason is its one sentence (`outside.says`).
+
+**Outside systems.** `outside.py` is the one registry: `github_actions`, `github_api`, `github_pulls`, `github_git`,
+`github_webhooks`, `tracker_github_issues`, `tracker_jira`, `model_provider`, `model_gateway`, `sandbox_host`, and
+Muxxy's own `temporal`, `database` and `event_service`. `classify` reads an exception or a recorded reason to the
+system it names. It reads the exception's type and facts first (`retryable`, an HTTP status), then a mark the
+recording code left (`outside.mark`), then the words. A refusal for good, such as a 404, names no system.
+
+- **Down.** GitHub's parts are read from its status page once a minute (`github_status.py`). Every other system is
+  observed: each HTTP call that gives up after its retries counts against its host's system, as do the Temporal and
+  sandbox failures the code reports. `MH_OUTSIDE_GIVE_UPS` (3) give-ups within `MH_OUTSIDE_WINDOW_SECONDS` (300) with
+  no success between put it down. The first success brings it back. A down system nothing has tried for a whole
+  window is tried by one task. Services share what they see as `outside_observed` events. Unknown or unreadable
+  counts as up. A bad value for either setting falls back to its default (`fallback.py`).
+- **Waiting.** A failed or unresolved task whose reason names a down system waits on it. So does a merge waiting on
+  checks while Actions is down, one the code host will not describe while GitHub is down, and any task whose
+  workflow Temporal cannot be asked about. The supervisor starts no retry, stronger model, fix round, start-over or
+  review while a system a run needs is down.
+- **Clocks.** The wait counts toward no limit: not the three send-backs, the day after which a failure or a merge
+  wait goes to a person, or the wait for missing checks. Each starts when the system is back.
+- **Recovery.** `retry_after_outside` sends the task back once, uncounted. Later failures follow the usual rules.
+- **Ours.** Temporal, the database and the event service are Muxxy's own. A person is told the same thing, and the
+  sysadmin still gets the problem.
+
+**What only a person can give.** `failures.permission` reads these from the failure. Each goes to the person at
+every level, is never set aside and is never tried on a stronger model:
+
+| Situation | What is missing | Move |
+|---|---|---|
+| `needs_github_connection` | GitHub refused the connection the goal works through | `reconnect_github` |
+| `needs_model_key` | the goal's owner has no model key | `add_model_key` |
+| `needs_github_app` | the GitHub App is not installed on the repository, or lacks access | `install_app` |
 
 A goal is **swept** while `active` or `budget_exhausted`. There, a blocked task goes to an operator if its dependency
 needs one, is set aside or is in no goal. It also goes to one if it depends on its own issue. [How Muxxy
@@ -1444,11 +1520,32 @@ decides](#how-muxxy-decides) says when work is set aside instead.
 
 If the code host doesn't answer, the supervisor never assumes a pull request merged or closed.
 
+**Required checks that never started** (`checks_missing`), as when a GitHub Actions outage leaves only a
+third-party app's check:
+
+- `waits_on_outside`, system `github_actions`: GitHub's status page says Actions is down. The task waits and
+  nobody is asked. A page that cannot be read counts as up.
+- `checks_missing_waiting`: Actions is up. The supervisor waits `MH_CHECKS_MISSING_SECONDS` (600) for the checks to
+  start. The wait starts again after an outage or a restart.
+- `checks_missing`: still missing after that. `restart_checks` closes and reopens the pull request, once per head
+  commit.
+- `checks_missing_restarted`: still missing after the restart and another wait. The ask names the missing checks and
+  offers Restart checks. A goal that asks nobody sets the task aside.
+
+Every operator's situation offers a move, a button that does the whole step, unless the task's page holds the control
+(`rules.ON_THE_PAGE`). No ask tells a person to open something.
+
+The Restart checks move is `POST /v1/tasks/{id}/restart-checks` (`planner/restart_checks_api.py`). The planner
+closes and reopens the pull request, records `pull_request_checks_restarted`, and notes the restart where the
+supervisor keeps its own. The edge sends this one task path to the planner, which holds the code host's access. It
+answers 409 when the task has no open pull request, and while GitHub Actions is down.
+
 **Only a person decides:**
 
 - raising a goal's budget, resuming or canceling a goal, or approving its plan, except when YOLO approves it
 - a review they took over, or a review hold
-- a workflow-file change held for approval, or an approval or exception the code host requires
+- a workflow-file change held for approval, or an approval or exception the code host requires once every required
+  check has passed. A required check that never started is never a person's: see below.
 - a pull request no model could review, at every level
 - unless set aside, a merge refused at its current commit or held for files with authority. For those files, if the
   goal merges by itself, the supervisor first requests a merge once per commit, with a security review.
@@ -1499,6 +1596,7 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `raise_limit`, `end_hold` | Raise a limit, or end a hold | Budget holds |
 | `auto_split` | Split an issue that's too large | Policy, per issue; failures count |
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
+| `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
 
 **The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
 held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
@@ -1592,6 +1690,8 @@ Build every HTTP client with `retrying.transport()` or `retrying.async_transport
   PUT, DELETE or a POST marked `safe`. A safe POST only reads, or has its own ID.
 - **Limits:** the default is five tries in 45 seconds. `retrying.py` has the other policies.
 - **Logs:** a retry logs a warning, and a final failure logs an error. Never log a query string.
+- **Outages:** each final failure, and each answer after one, is counted for the outside system its host belongs to
+  (`outside.observe_url`). [Who acts on a task](#who-acts-on-a-task) says when that makes the system down.
 
 ### Events
 
@@ -1896,7 +1996,12 @@ name used more than once in the code has its module beside it.
 | `AsyncRetryTransport` | `httpx.AsyncBaseTransport` | Retries transient failures of async HTTP clients. |
 | `GitHubApps` | none | Gets installation tokens and makes GitHub REST calls. |
 | `Migration` | none (dataclass) | Identifies a component's database migration file. |
+| `Down` | none (dataclass) | Names an outside system that is down, since when, and how that is known. |
+| `Health` | `dict` | Holds every outside system's state at one reading. |
 | `Policy` | none (dataclass) | Sets HTTP retry attempts, delays and the overall deadline. |
+| `Seen` | none (dataclass) | Records one give-up or success of an outside system. |
+| `State` | none (dataclass) | Says whether one outside system is down, since when, and when it recovered. |
+| `System` | none (dataclass) | Names one outside system, what it holds up and its status page. |
 | `Reporter` | `logging.Handler` | Sends reportable log records as `service_problem` events. |
 | `RetryTransport` | `httpx.BaseTransport` | Retries transient failures of synchronous HTTP clients. |
 | `Settings` | none (dataclass) | Holds the GitHub user connection's client credentials and token key. |

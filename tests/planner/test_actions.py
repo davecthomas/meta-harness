@@ -98,10 +98,13 @@ def test_each_action_says_what_its_button_is_for_from_the_records():
     )
     assert accept["changes"] == ["Adds: track compaction after release"]
     assert approve["what"] == "The plan is ready, with 3 new tasks. None of its tasks start until you approve it."
+    drafts = [{"draft_id": "api", "title": "Add the export API"}]
     [stuck] = actions.for_goal(
-        planning, [], [], {**plan, "invalid": ["the task api is too large for one pull request."]}
+        planning, [], [], {**plan, "drafts": drafts, "invalid": ["the task api is too large for one pull request."]}
     )
-    assert stuck["what"] == "The plan can't be approved yet: the task api is too large for one pull request."
+    assert stuck["what"] == (
+        'The plan can\'t be approved yet. "Add the export API" is too big for one pull request. Plan again to fix it.'
+    )
 
     links = [
         {"ref": "mh:i-1", "state": "open", "task_id": "t-1", "title": "Export as CSV"},
@@ -114,8 +117,8 @@ def test_each_action_says_what_its_button_is_for_from_the_records():
     ]
     said = [a["what"] for a in actions.for_goal({"id": "g-1", "status": "active", "auto_merge": False}, links, tasks)]
     assert said == [
-        "CSV export: its pull request passed checks and review.",
-        "Import failed: ran out of turns.",
+        "CSV export: PR #7 passed checks and review.",
+        "Import failed: ran out of turns. Retry runs it again.",
         "Search has not started: Muxxy judged it too large for one pull request.",
     ]
     spent = actions.for_goal({"id": "g-1", "status": "budget_exhausted", "max_usd": "40.00"}, [], [])

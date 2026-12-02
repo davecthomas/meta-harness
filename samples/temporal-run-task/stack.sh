@@ -464,7 +464,7 @@ cmd_run() {
         || { log "expected branch mh/$task_id with hello.txt in $origin"; exit 1; }
       "$PY" -m meta_harness.cli task get "$task_id" | grep -q '"status": "ready"' \
         || { log "expected task $task_id to be ready with its pull request"; exit 1; }
-      "$PY" -m meta_harness.cli task get "$task_id" | grep -q 'came back clean' \
+      "$PY" -m meta_harness.cli task get "$task_id" | grep -q 'The review passed' \
         || { log "expected task $task_id to be ready because its review came back clean"; exit 1; }
       check_task_events "$task_id"
       log "task $task_id is ready, branch mh/$task_id holds hello.txt, and the event service has its events"

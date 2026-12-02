@@ -18,6 +18,10 @@ person waits on is given the `PATIENT` policy, whose deadline fits a rate limit'
 logged as a warning, a call that recovers at info, and one that gives up as an error, so a recurring failure
 shows in the logs even when no caller reports it. A query string is never logged: it can hold a value a caller
 would not want there.
+
+Each give-up, and each answer after one, is also counted for the outside system its host belongs to
+(outside.py): three give-ups in five minutes with no answer between mean that system is down, and work that
+needs it waits for it instead of failing into it.
 """
 
 import asyncio
@@ -30,7 +34,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from meta_harness import user_keys
+from meta_harness import outside, user_keys
 
 log = logging.getLogger("meta_harness.retrying")
 
@@ -106,6 +110,7 @@ class _Tries:
         self.started = time.monotonic()
         self.attempt = 0
         self.where = f"{request.method} {request.url.host}{request.url.path}"
+        self.url = f"{request.url.scheme}://{request.url.host}" + (f":{request.url.port}" if request.url.port else "")
 
     def _wait(self, why: str, asked: float | None) -> float | None:
         """The wait before the next try, logged; None, also logged, when this call has run out of tries."""
@@ -113,6 +118,7 @@ class _Tries:
         wait = asked if asked is not None else backoff(self.policy, self.attempt)
         if self.attempt >= self.policy.attempts or wait >= left:
             log.error("%s failed after %d tries in %.1fs: %s", self.where, self.attempt, self.elapsed(), why)
+            outside.observe_url(self.url, False, why)
             return None
         log.warning(
             "%s: %s; try %d of %d failed, trying again in %.1fs",
@@ -131,6 +137,7 @@ class _Tries:
         why = f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
         if not (isinstance(err, NOT_SENT) or self.repeatable):
             log.error("%s failed and is not safe to repeat: %s", self.where, why)
+            outside.observe_url(self.url, False, why)
             return None
         return self._wait(why, None)
 
@@ -143,6 +150,7 @@ class _Tries:
         return False, None
 
     def finished(self) -> None:
+        outside.observe_url(self.url, True)
         if self.attempt > 1:
             log.info("%s succeeded on try %d after %.1fs", self.where, self.attempt, self.elapsed())
 

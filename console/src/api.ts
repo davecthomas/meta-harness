@@ -191,12 +191,16 @@ export interface GoalStanding {
   ask: string;
   yours: { task_id: string; title: string; reason: string; ask: string; since: string }[];
   moving: number;
+  // The outside system the goal waits on while it is down (GET /v1/outside names it); null when none.
+  outside?: string | null;
 }
 
 // Who has an open task, from the supervisor's last pass: its workflow, the scheduler, the planner's sweep,
 // the supervisor itself, or an operator, who is told what to do in `ask`.
 export interface TaskStanding {
-  owner: "workflow" | "scheduler" | "planner" | "supervisor" | "operator";
+  // outside: a system outside Muxxy is down and the task waits for it. system names which (GET /v1/outside).
+  owner: "workflow" | "scheduler" | "planner" | "supervisor" | "operator" | "outside";
+  system?: string | null;
   situation: string;
   reason: string;
   ask: string | null;
@@ -241,6 +245,22 @@ export interface KillSwitch {
 }
 
 // The calls every feature shares; each feature's own calls are in features/<feature>/api.ts.
+// A system outside Muxxy that is down now, from GET /v1/outside. says: one plain sentence on what that means
+// here. held: how many tasks and checks wait for it.
+export interface OutsideSystem {
+  id: string;
+  name: string;
+  since: string;
+  says: string;
+  url?: string;
+  held: number;
+}
+
+export interface Outside {
+  down: OutsideSystem[];
+  checked_at: string;
+}
+
 export const api = {
   version: () => call<{ version: string; commit: string | null }>("/v1/version"),
   // view: for a sysadmin only, whether they see the console as themselves or as a regular user.
@@ -287,6 +307,8 @@ export const api = {
       "/v1/search" + query({ q }),
     ),
   killSwitch: () => call<KillSwitch>("/v1/kill-switch"),
+  // The outside systems that are down now; an empty list when all is well.
+  outside: () => call<Outside>("/v1/outside"),
   setKillSwitch: (engaged: boolean, reason: string) =>
     call<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ engaged, reason }) }),
   // stop: the kill switch on. drain: no new task starts, running ones finish. off: neither.

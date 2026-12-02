@@ -282,71 +282,228 @@ def validate(
     a body that states its acceptance checks, and a repo of the goal. Each decision is on an issue the plan was
     made over; a split names the drafts that replace the issue. Whatever a task waits on is a draft or an issue
     of the plan that it does not leave out, and nothing waits on itself, directly or around a cycle.
+
+    The reasons are written for the planning model, which is sent back with them: they name its draft ids
+    and the exact form it got wrong. A person reads `said` instead.
     """
+    return [model for model, _ in problems(drafts, repos, items, issues)]
+
+
+def issue_name(ref: str, issues: list[dict[str, Any]] | None = None) -> str:
+    """An issue as a person names it: its key in its tracker (VL-12, owner/repo#3), or for a task kept in
+    Muxxy alone, which has no key anywhere else, its title."""
+    scheme, colon, key = ref.partition(":")
+    if not colon:
+        return ref or "an issue"
+    if scheme == "mh" or not key:
+        title = next((str(i.get("title") or "") for i in issues or [] if i.get("ref") == ref), "")
+        return f'"{title}"' if title else "one of Muxxy's tasks"
+    return key
+
+
+def _draft_name(draft: dict[str, Any]) -> str:
+    """A new task as a person names it: its title."""
+    return f'"{draft["title"]}"' if draft.get("title") else "a new task with no title"
+
+
+def _listed(names: list[str]) -> str:
+    """Names as a person lists them: a, b and c."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def problems(
+    drafts: list[dict[str, Any]],
+    repos: list[str],
+    items: list[dict[str, Any]] | None = None,
+    issues: list[dict[str, Any]] | None = None,
+) -> list[tuple[str, str]]:
+    """Why the plan cannot be approved, each as (what the planning model is told, what a person reads). The
+    person's reason names a new task by its title and an issue by its key, never an internal id, and says
+    what went wrong in plain words. One fact is told once to a person, however many ids it touched."""
     items, issues = items or [], issues or []
     refs = {issue["ref"] for issue in issues}
     kept = [item for item in items if item["decision"] == KEEP and item["ref"] in refs]
     if not drafts and not kept:
-        return ["the plan runs nothing: it has no new task and keeps no issue" if issues else "the plan has no drafts"]
-    reasons: list[str] = []
+        if issues:
+            return [
+                (
+                    "the plan runs nothing: it has no new task and keeps no issue",
+                    "The plan leaves out every issue and adds no new task, so it would do nothing.",
+                )
+            ]
+        return [("the plan has no drafts", "The plan has no tasks.")]
+    found: list[tuple[str, str]] = []
     allowed = {name.lower() for name in repos}
     ids = [d["draft_id"] for d in drafts]
+    by_id = {d["draft_id"]: d for d in drafts}
     for draft_id in sorted({i for i in ids if ids.count(i) > 1}):
-        reasons.append(f"draft id {draft_id!r} is used by {ids.count(draft_id)} drafts")
+        found.append(
+            (
+                f"draft id {draft_id!r} is used by {ids.count(draft_id)} drafts",
+                f"The planner wrote {ids.count(draft_id)} tasks under one name, so Muxxy can't tell them apart.",
+            )
+        )
     known = set(ids)
     out = {item["ref"]: item["decision"] for item in items if item["decision"] in (SPLIT, LEAVE_OUT)}
 
-    def waits_on(name: str, dep: str) -> None:
+    def named(ref: str) -> str:
+        """Whatever a task names: a new task by its title, an issue by its key."""
+        return _draft_name(by_id[ref]) if ref in by_id else issue_name(ref, issues)
+
+    def waits_on(name: str, said: str, dep: str) -> None:
         if dep in out:
             how = "leaves out" if out[dep] == LEAVE_OUT else "splits: wait on the tasks that replace it"
-            reasons.append(f"{name}: waits on {dep}, which the plan {how}")
+            plainly = "leaves out" if out[dep] == LEAVE_OUT else "splits into other tasks"
+            found.append(
+                (
+                    f"{name}: waits on {dep}, which the plan {how}",
+                    f"{said} waits on {named(dep)}, which the plan {plainly}.",
+                )
+            )
         elif dep not in known and dep not in refs and not EXISTING_REF.match(dep):
-            reasons.append(f"{name}: depends on {dep}, which is no draft and no issue (owner/repo#number)")
+            found.append(
+                (
+                    f"{name}: depends on {dep}, which is no draft and no issue (owner/repo#number)",
+                    f"{said} waits on something that isn't in the plan.",
+                )
+            )
 
     for draft in drafts:
         name = draft["draft_id"] or "(no id)"
+        said = _draft_name(draft)
         if not DRAFT_ID.match(draft["draft_id"]):
-            reasons.append(f"{name}: a draft id is lowercase letters, digits and hyphens, at most 40")
+            found.append(
+                (
+                    f"{name}: a draft id is lowercase letters, digits and hyphens, at most 40",
+                    f"The planner wrote {said} in a form Muxxy can't read.",
+                )
+            )
         if not draft["title"]:
-            reasons.append(f"{name}: needs a title")
+            found.append((f"{name}: needs a title", "A new task has no title."))
         if not CHECKS_HEADING.search(draft["body"]):
-            reasons.append(f"{name}: its body needs a '## Acceptance checks' section")
+            found.append(
+                (
+                    f"{name}: its body needs a '## Acceptance checks' section",
+                    f"{said} doesn't say how to check it's done.",
+                )
+            )
         if draft["repo"].lower() not in allowed:
-            reasons.append(f"{name}: repo {draft['repo'] or '(none)'} is not one of the goal's ({', '.join(repos)})")
+            where = (
+                f"is for {draft['repo']}, which isn't one of this goal's repos" if draft["repo"] else "names no repo"
+            )
+            found.append(
+                (
+                    f"{name}: repo {draft['repo'] or '(none)'} is not one of the goal's ({', '.join(repos)})",
+                    f"{said} {where}.",
+                )
+            )
         for dep in draft["depends_on"]:
             if dep == draft["draft_id"]:
-                reasons.append(f"{name}: depends on itself")
+                found.append((f"{name}: depends on itself", f"{said} waits on itself."))
             else:
-                waits_on(name, dep)
+                waits_on(name, said, dep)
     seen: set[str] = set()
     for item in items:
         ref = item["ref"] or "(no ref)"
+        said = issue_name(item["ref"], issues) if item["ref"] else "an issue"
         if item["ref"] not in refs:
-            reasons.append(f"{ref}: is not one of the goal's issues, so the plan cannot decide on it")
+            found.append(
+                (
+                    f"{ref}: is not one of the goal's issues, so the plan cannot decide on it",
+                    f"The plan decides on {said}, which isn't one of this goal's issues.",
+                )
+            )
             continue
         if item["ref"] in seen:
-            reasons.append(f"{ref}: has more than one decision")
+            found.append((f"{ref}: has more than one decision", f"The plan decides on {said} more than once."))
         seen.add(item["ref"])
         if item["decision"] not in DECISIONS:
-            reasons.append(f"{ref}: its decision is {item['decision']!r}, not one of {', '.join(DECISIONS)}")
+            found.append(
+                (
+                    f"{ref}: its decision is {item['decision']!r}, not one of {', '.join(DECISIONS)}",
+                    f"The plan doesn't say whether to keep {said}, split it or leave it out.",
+                )
+            )
         if item["decision"] == SPLIT:
             if not item["replaced_by"]:
-                reasons.append(f"{ref}: is split, so name the new tasks that replace it")
-            reasons += [
-                f"{ref}: is replaced by {d}, which is no draft of the plan"
-                for d in item["replaced_by"]
-                if d not in known
+                found.append(
+                    (
+                        f"{ref}: is split, so name the new tasks that replace it",
+                        f"The planner split {said} but didn't say which tasks replace it.",
+                    )
+                )
+            missing = [d for d in item["replaced_by"] if d not in known]
+            found += [
+                (
+                    f"{ref}: is replaced by {d}, which is no draft of the plan",
+                    f"The planner split {said} into smaller tasks but didn't write them.",
+                )
+                for d in missing
             ]
         if item["decision"] != KEEP:
             continue
         for dep in item["depends_on"]:
             if dep == item["ref"]:
-                reasons.append(f"{ref}: depends on itself")
+                found.append((f"{ref}: depends on itself", f"{said} waits on itself."))
             else:
-                waits_on(ref, dep)
+                waits_on(ref, said, dep)
     if cycle := _cycle(drafts, kept):
-        reasons.append(f"the plan's tasks depend on each other in a cycle: {' -> '.join(cycle)}")
-    return reasons
+        loop = list(dict.fromkeys(named(node) for node in cycle))
+        found.append(
+            (
+                f"the plan's tasks depend on each other in a cycle: {' -> '.join(cycle)}",
+                f"{_listed(loop)} wait on each other in a loop, so none of them can start.",
+            )
+        )
+    return [(model, plain[:1].upper() + plain[1:]) for model, plain in found]
+
+
+# The reasons a plan is saved with that do not come from `problems`: a planning run that stopped, and a task
+# sized too large or missing parts (draft_sizes.reasons).
+_STOPPED = re.compile(r"^planning stopped at its (?P<limit>.+?) limit with (?P<n>\d+) tasks? drafted")
+_ENDED = re.compile(r"^the planning task ended (?P<status>\w+)")
+_SIZED = re.compile(r"^the task (?P<id>\S+) (?P<said>(?:is too large|lacks ).+?)(?:\. (?:Split it|Edit it).*|\.)?$")
+_LACKS_SAID = {
+    "acceptance checks": "doesn't say how to check it's done",
+    "a Paths: line": "doesn't name the files it changes",
+    "an outcome a test can prove": "doesn't say what a test can prove",
+}
+# What a person reads for a reason no rule here knows, such as one an older planner saved.
+UNKNOWN = "The planner left a problem in the plan that it has to fix."
+
+
+def _said_other(reason: str, drafts: list[dict[str, Any]]) -> str:
+    """A person's reason for one the plan was saved with that `problems` did not make."""
+    if found := _STOPPED.match(reason):
+        n = int(found["n"])
+        return (
+            f"Planning hit its {found['limit']} limit after writing {n} task{'' if n == 1 else 's'}, "
+            "so the plan isn't finished."
+        )
+    if found := _ENDED.match(reason):
+        how = {"failed": "failed", "canceled": "was canceled"}.get(found["status"], "stopped")
+        return f"The planning run {how} before it finished the plan."
+    if found := _SIZED.match(reason):
+        draft = next((d for d in drafts if d["draft_id"] == found["id"]), None)
+        name = _draft_name(draft) if draft else "A new task"
+        large, _, lacks = found["said"].rpartition("lacks ") if "lacks " in found["said"] else (found["said"], "", "")
+        parts = ["is too big for one pull request"] if "is too large" in large else []
+        parts += [plain for what, plain in _LACKS_SAID.items() if what in lacks]
+        return f"{name} {_listed(parts) if parts else 'needs another look'}."
+    return UNKNOWN
+
+
+def said(plan: dict[str, Any] | None, repos: list[str]) -> list[str]:
+    """Why the plan cannot be approved, for a person: each reason it was saved with (`invalid`, written for
+    the planning model) in plain words, naming tasks by title and issues by key, each fact once. Empty when
+    it can be approved. repos: the goal's."""
+    if not plan or not plan.get("invalid"):
+        return []
+    drafts = [clean(d) for d in plan.get("drafts") or []]
+    items = [clean_item(i) for i in plan.get("items") or []]
+    issues = [clean_issue(i) for i in plan.get("issues") or []]
+    plain = dict(problems(drafts, repos, items, issues))
+    return list(dict.fromkeys(plain.get(reason) or _said_other(str(reason), drafts) for reason in plan["invalid"]))
 
 
 def _cycle(drafts: list[dict[str, Any]], kept: list[dict[str, Any]] | None = None) -> list[str] | None:

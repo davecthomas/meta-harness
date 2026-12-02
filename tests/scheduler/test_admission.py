@@ -606,3 +606,63 @@ async def test_with_one_slot_left_it_goes_to_the_user_with_nothing_running(repo)
 
     assert first.started == [anas[0], bos], "one each, though Ana queued three first"
     assert first.held[anas[1]].startswith("2 tasks are running, the most Muxxy runs at once")
+
+
+# --- a system outside Muxxy that a run needs is down (meta_harness/outside.py) ---
+
+
+async def test_no_run_is_started_into_a_down_system_and_each_task_is_told_in_the_one_sentence(repo):
+    from meta_harness import outside
+    from meta_harness.scheduler import holds
+
+    assert "outside" in holds.KINDS
+    tasks, events = Tasks(), Events()
+    first, second = tasks.add(repo, paths=["a"]), tasks.add(repo, paths=["b"])
+    admission, started = _admission(tasks, events=events)
+    state = {"down": ["model_provider"]}
+
+    async def health() -> outside.Health:
+        return outside.Health({s: outside.State(s, down=True, since=0.0) for s in state["down"]})
+
+    admission.health = health
+    for _ in range(2):
+        result = await admission.pass_once()
+        assert result.started == [] and started == [], "nothing is spent on a run that would fail"
+        assert result.held == {first: outside.says("model_provider"), second: outside.says("model_provider")}
+    with db.connect(autocommit=True) as conn:
+        held = holds.for_tasks(conn, [first, second])
+    assert {h["kind"] for h in held.values()} == {"outside"}
+    assert {h["detail"]["system"] for h in held.values()} == {"model_provider"}
+    said_once = [p for t, p, f in events.emitted if t == "task_held"]
+    assert len(said_once) == 2 and {p["kind"] for p in said_once} == {"outside"}
+
+    # GitHub Actions being down holds no start: a run needs it only at its end, and waits there.
+    state["down"] = ["github_actions", "github_webhooks"]
+    assert sorted((await admission.pass_once()).started) == sorted([first, second])
+
+
+async def test_a_run_that_cannot_start_because_temporal_is_down_waits_on_it_and_is_counted_against_it(repo):
+    from meta_harness import outside
+
+    tasks = Tasks()
+    task = tasks.add(repo)
+
+    class RPCError(Exception):
+        pass
+
+    async def start(task_id):
+        raise RPCError("deadline exceeded")
+
+    admission = Admission(tasks, None, Events(), start, 5)
+    for _ in range(outside.GIVE_UPS):
+        result = await admission.pass_once()
+        assert result.started == []
+    assert result.held[task] == outside.says("temporal")
+    assert [d.system.id for d in await outside.down()] == ["temporal"]
+
+    async def refused(task_id):
+        raise ValueError("the task names no harness profile")
+
+    outside.forget()
+    admission.start = refused
+    assert "did not start" in (await admission.pass_once()).held[task], "a start that fails on its own is said as that"

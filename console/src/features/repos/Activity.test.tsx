@@ -33,6 +33,8 @@ function Where() {
 function show(answer: () => Promise<Response>) {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
+    // No outside system is down (components/Outside.tsx reads it beside the pull requests).
+    if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
     asked.push(url);
     return answer();
   });

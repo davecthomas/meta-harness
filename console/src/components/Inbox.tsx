@@ -25,7 +25,7 @@ export function reviewNotes(reviews: { review: ReviewRun; task: Task }[]): Revie
 }
 
 export function Inbox() {
-  const { items, error } = useNeedsYou();
+  const { items, waiting, error } = useNeedsYou();
   const [reviews, setReviews] = useState<ReviewNote[]>([]);
   const seen = useRef<Set<string> | null>(null);
   const notify = useRef(false);
@@ -82,6 +82,14 @@ export function Inbox() {
             <Anchor component={Link} to="/" size="sm" data-testid="inbox-all">
               See all {count} on the Overview
             </Anchor>
+          )}
+          {waiting.length > 0 && (
+            <>
+              <Divider label="Waiting on an outside service, nothing needed from you" labelPosition="left" />
+              {waiting.slice(0, SHOWN).map((w) => (
+                <Anchor key={w.key} component={Link} to={w.to} size="sm" c="dimmed" data-testid={`inbox-waiting-${w.key}`}>{w.title}</Anchor>
+              ))}
+            </>
           )}
           {reviews.length > 0 && (
             <>

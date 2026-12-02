@@ -65,7 +65,7 @@ export function ModelKeysSection({ embedded = false, onChanged }: { embedded?: b
 
   const ownKey = (found?.keys ?? []).some((key) => key.set);
   return (
-    <Paper p={embedded ? 0 : "md"} withBorder={!embedded} maw={720} mb={embedded ? 0 : "lg"} data-testid="model-keys">
+    <Paper p={embedded ? 0 : "md"} withBorder={!embedded} maw={720} mb={embedded ? 0 : "lg"} id={embedded ? undefined : "model-keys"} data-testid="model-keys">
       {!embedded && (
         <>
           <Title order={4} mb="sm">Model keys</Title>

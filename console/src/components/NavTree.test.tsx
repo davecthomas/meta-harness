@@ -5,6 +5,7 @@ import { IconUsers } from "@tabler/icons-react";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalHistory } from "../features/goals/GoalHistory";
 import { TaskHistory } from "../features/tasks/TaskHistory";
+import { forgetNeeds } from "../features/overview/needsYou";
 import { AdminMenu } from "./AdminMenu";
 import { theme } from "../theme";
 
@@ -131,31 +132,38 @@ test("the pane shows the first few of a long list and links to the page that has
 
 test("a goal's tasks show what needs you first, then work going on, then waiting, with finished ones folded away", async () => {
   const t = (id: string, name: string, status: string, extra: Record<string, unknown> = {}) => ({ ...task(id, `${name} title`, status), name, task_type: "bug", pr_url: null, ...extra });
+  forgetNeeds();
   vi.stubGlobal("fetch", (url: string) => {
+    // Which task needs you is the one list's to say: it asks about the stuck one, and not the held one.
+    if (url === "/v1/needs") return respond({ needs: [{ key: "task-t-u", asks: "Decide on the review", title: "Stuck one title", what: "Its review left findings.", ref: "", action: "settle_review", task_id: "t-u", goal_id: "g-1", goal: "Console UX", since: "", label: "" }] });
     if (url.startsWith("/v1/goals")) return respond({ goals: [goal("g-1", "Console UX", "active")], total: 1 });
     if (url.includes("goal_id=g-1"))
       return respond({
         tasks: [
           t("t-q", "Waiting one", "queued"),
           t("t-c", "Shipped one", "closed"),
+          t("t-h", "Held one", "failed", { standing: { owner: "outside", system: "actions", reason: "GitHub Actions is down." } }),
           t("t-r", "Working one", "running"),
           t("t-x", "Dropped one", "canceled"),
           t("t-u", "Stuck one", "review_unresolved"),
           t("t-p", "Plan run", "closed", { task_type: "plan" }),
         ],
-        total: 6,
+        total: 7,
       });
     return respond({ detail: "not stubbed" }, 404);
   });
   show(<GoalHistory />, "/goals/g-1");
 
   await screen.findByText("Working one");
+  await screen.findByRole("img", { name: "Needs you" });
   const shown = screen.getAllByRole("link").map((a) => a.textContent).filter((text) => text !== "Console UX");
-  expect(shown).toEqual(["Stuck one", "Working one", "Waiting one"]);
+  expect(shown).toEqual(["Stuck one", "Working one", "Waiting one", "Held one"]);
   expect(screen.queryByText("Plan run")).toBeNull();
 
-  // Each status reads from its icon's shape and its words on hover, not from a color alone.
-  expect(screen.getByRole("img", { name: "Review unresolved" })).toBeTruthy();
+  // Each status reads from its icon's shape and its words on hover, not from a color alone. A failed task an
+  // outside system holds shows as waiting on it, never as failed.
+  expect(screen.getByRole("img", { name: "Waiting on a service" })).toBeTruthy();
+  expect(screen.queryByRole("img", { name: "Failed" })).toBeNull();
   expect(screen.getByRole("img", { name: "Working" }).querySelector(".mh-spin")).toBeTruthy();
   expect(screen.getByRole("img", { name: "Queued" }).getAttribute("title")).toContain("It has not started");
 

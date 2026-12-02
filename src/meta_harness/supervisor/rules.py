@@ -11,8 +11,11 @@ answers one question for each: who has it?
     supervisor  no one else has it: the supervisor's own action moves it, or it waits on something only
                 the supervisor is watching, and looks again each pass (Decision.action)
     operator    it waits on a person, and `ask` says exactly what for
+    outside     it waits on a system outside Muxxy that is down (meta_harness/outside.py): GitHub Actions, the
+                code host, a model provider, the tracker, or one of Muxxy's own that is not answering. Nobody is
+                asked, nothing is spent on it and none of its tries or clocks run until that system is back
 
-There is no sixth answer. `decide` is total: every combination of a task's status, what it waits on, its
+There is no seventh answer. `decide` is total: every combination of a task's status, what it waits on, its
 workflow's state, its pull request's state and its goal's status gets an owner, and tests/supervisor walks
 all of them to prove it. A new status or sub-state with no rule fails that test, which is what keeps a task
 from being left with no one again.
@@ -22,9 +25,68 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
+from meta_harness import outside
 from meta_harness.supervisor import moves
 
-OWNERS = ("workflow", "scheduler", "planner", "supervisor", "operator")
+OWNERS = ("workflow", "scheduler", "planner", "supervisor", "operator", "outside")
+# The one situation of a task that waits on an outside system: which system is the decision's `system`.
+WAITS_ON_OUTSIDE = "waits_on_outside"
+# The supervisor's actions that start a run or reach the code host: none is taken while a system a run needs
+# is down, since it would spend into the outage and fail the same way.
+SPENDS = ("retry", "retry_stronger", "fix_again", "start_over", "review", "merge", "restart_checks")
+# Of those, the ones that only ask the code host for something and run no model.
+HOST_ONLY = ("merge", "restart_checks")
+# Situations a down system does not explain: the task is over, a person's decision or permission is what it
+# waits on, or Muxxy's own housekeeping moves it. Each stays what it is during an outage.
+NOT_OUTSIDE = (
+    "goal_ended",
+    "no_workflow",
+    "pull_request_ended",
+    "stopped_by_switch",
+    "canceled_with_pull_request",
+    "canceled",
+    "goal_not_active",
+    "budget_hold",
+    "budget_hold_raise",
+    "budget_hold_ceiling",
+    "budget_hold_ended",
+    "review_hold",
+    "operator_review",
+    "workflow_change",
+    "blocked_on_stuck",
+    "blocked_on_unheld",
+    "blocked_no_goal",
+    "parked_no_pull_request",
+    "ready",
+    "merge_held",
+    "merge_unreviewed",
+    "merge_blocked",
+    "needs_github_connection",
+    "needs_model_key",
+    "needs_github_app",
+)
+# What only a person can give (failures.PERMISSIONS): the situation, why, the ask, and the move whose button
+# takes them to the fix. Asked at every level of autonomy, never set aside, never tried on a stronger model.
+PERMISSIONS = {
+    "github_connection": (
+        "needs_github_connection",
+        "GitHub no longer accepts the connection this task works through",
+        "Reconnect GitHub, then retry the task.",
+        "reconnect_github",
+    ),
+    "model_key": (
+        "needs_model_key",
+        "the task has no model key to run with",
+        "Add a model key, then retry the task.",
+        "add_model_key",
+    ),
+    "github_app": (
+        "needs_github_app",
+        "Muxxy's GitHub App cannot reach this task's repository",
+        "Install Muxxy's GitHub App on the repository, or give it the access it lacks, then retry the task.",
+        "install_app",
+    ),
+}
 # Situations in which nothing is left to do for a task, and nobody has it: it was canceled, or its goal was and
 # the task ended or is parked. Their decisions are recorded under the planner, whose sweep closes what is left
 # of a goal, and a reader is told the task is over, not that the planner has work on it.
@@ -50,6 +112,7 @@ SETS_ASIDE = (
     "merge_refused",
     "merge_wait_stale",
     "merge_tries_used",
+    "checks_missing_restarted",
     "blocked_on_stuck",
     "blocked_on_unheld",
 )
@@ -86,6 +149,7 @@ ACTIONS = (
     "raise_limit",
     "start_over",
     "end_hold",
+    "restart_checks",
 )
 # Where the issues a blocked task waits on stand. open: each is being worked, or will be. stuck: one's task
 # failed, was canceled or ended unresolved, and waits on an operator. unheld: one is in no goal, so nothing
@@ -96,7 +160,11 @@ FAILURES = ("transient", "permanent")
 # The goals under which a task the supervisor retries would run: a task of any other goal would only be held.
 RUNNABLE = ("none", "active", "budget_exhausted")
 # How a parked task's open pull request stands for a merge (pulls.MERGEABLE).
-MERGEABLE = ("clean", "conflict", "checks_failed", "checks_pending", "blocked", "unknown")
+MERGEABLE = ("clean", "conflict", "checks_failed", "checks_pending", "checks_missing", "blocked", "unknown")
+# The operator's situations whose buttons are on the task's page already, beside its status: a budget hold, a
+# review hold, a review a person took, a workflow change to approve. Every other operator's situation offers
+# moves (moves.ranked), so each ask has a button that does it.
+ON_THE_PAGE = ("budget_hold", "budget_hold_ceiling", "review_hold", "operator_review", "workflow_change")
 
 
 # The supervisor's actions a goal on `ask` is asked about first: what the action does, in words, and the
@@ -151,8 +219,20 @@ class Facts:
     merge_refused_at_head: bool = False
     # Whether the task has waited in its situation longer than a wait of the supervisor's may last.
     stale: bool = False
-    # For a failed or unresolved task: whether what it failed on was the system's or its own.
+    # For a failed or unresolved task: whether what it failed on was the system's or its own. unread: no rule
+    # knows the failure and the model that reads such failures could not be asked yet.
     failure: str = "permanent"
+    # The outside system this task's stop is caused by, when that system is down now (outside.IDS): the task
+    # waits for it. Empty when none is, or the stop is not that system's doing.
+    outside: str = ""
+    # The systems a run needs that are down now (outside.RUN_NEEDS), whatever stopped this task: nothing that
+    # spends is started into one.
+    needs_down: tuple[str, ...] = ()
+    # Whether the system the task's stop was caused by has come back since: it is tried once more, which is
+    # none of its tries, and its clocks start from the recovery.
+    after_outside: bool = False
+    # What only a person can give that the task's failure lacked (failures.PERMISSIONS), or empty.
+    permission: str = ""
     # Whether the wait before the supervisor's next try of a failed task has passed.
     retry_due: bool = False
     # Whether the task failed longer ago than the supervisor retries by itself: an old failure is a person's.
@@ -189,6 +269,16 @@ class Facts:
     # For a failed task of a goal: its run stopped at its turn or time limit on the strongest tier, and the
     # planner may still split its issue (the task policy's `remedies.auto_split` tries).
     split_left: bool = False
+    # For a task with a pull request: its number, so what a person is told names it.
+    number: int = 0
+    # For a pull request whose base requires checks that have no run on its head (mergeable checks_missing):
+    # which they are, whether GitHub's status page says GitHub Actions is down, whether they have been missing
+    # longer than the supervisor waits for them to start (loop.CHECKS_MISSING_SECONDS), and whether the
+    # supervisor already restarted them at this head (remedies/restart_checks.py).
+    missing_checks: tuple[str, ...] = ()
+    actions_down: bool = False
+    missing_long: bool = False
+    checks_restarted: bool = False
 
 
 # How long after a failure on the system's side the supervisor retries the task: by how often it has already
@@ -273,12 +363,30 @@ class Decision:
     moves: tuple[str, ...] = ()
     # For a task parked at its pull request: what its reviews came to (moves.account).
     saw: str = ""
+    # For the owner `outside`: the id of the system the task waits on (outside.IDS). Empty otherwise.
+    system: str = ""
+
+
+def _pr(facts: Facts) -> str:
+    """The task's pull request by its number, as a person is told of it."""
+    return f"pull request #{facts.number}" if facts.number else "its pull request"
+
+
+def _pr_first(facts: Facts) -> str:
+    """_pr at the start of a sentence."""
+    named = _pr(facts)
+    return named[0].upper() + named[1:]
 
 
 def decide(facts: Facts) -> Decision:
     """Who has the task, what the supervisor does when it is the supervisor, and what an operator is offered
     when it is an operator's."""
     decision = _decide(facts)
+    waits = _waits_on(decision, facts)
+    if waits:
+        # A stop a down system caused waits for that system, at every level of autonomy: no person is asked, the
+        # task is not set aside, no move is offered and nothing is retried into the outage.
+        return waiting_on(waits, saw=moves.account(facts))
     asked_already = facts.merge_asked and decision.action == "merge"
     asks = facts.autonomy == "ask" and not asked_already
     if asks and decision.owner == "supervisor" and decision.action in ASKED_FIRST:
@@ -306,6 +414,38 @@ def decide(facts: Facts) -> Decision:
     ):
         decision = replace(decision, owner="planner", situation=SET_ASIDE, ask="")
     return replace(decision, moves=offered, saw=moves.account(facts))
+
+
+def waiting_on(system: str, saw: str = "") -> Decision:
+    """The decision for a task that waits on this outside system: nothing is done, and the reason is the one
+    sentence a person reads about it (outside.says)."""
+    return Decision("outside", WAITS_ON_OUTSIDE, outside.says(system), action="wait", saw=saw, system=system)
+
+
+def _waits_on(decision: Decision, facts: Facts) -> str:
+    """The outside system the task waits on, given what the rules decided without looking at outages; empty when
+    it waits on none. The system that caused its stop comes first. Otherwise a system a run needs holds any step
+    that would spend, and a queued task's start."""
+    if decision.owner == "outside":
+        return ""
+    if decision.owner in ("workflow", "planner") or decision.situation in NOT_OUTSIDE:
+        return ""
+    if facts.outside:
+        return facts.outside
+    if not facts.needs_down:
+        return ""
+    if decision.action in HOST_ONLY and not (decision.action == "merge" and facts.mergeable != "clean"):
+        # Asking the code host for a merge it would take, or to start checks again, runs no model.
+        return next((s for s in facts.needs_down if s in ("temporal", "database") or s.startswith("github_")), "")
+    if decision.action in SPENDS or decision.owner == "scheduler":
+        return facts.needs_down[0]
+    return ""
+
+
+def _permission(facts: Facts) -> Decision:
+    """A task that lacks what only a person can give: asked of them at every level, with the fix as a move."""
+    situation, reason, ask, _ = PERMISSIONS[facts.permission]
+    return Decision("operator", situation, reason, ask=ask)
 
 
 def _decide(facts: Facts) -> Decision:
@@ -345,7 +485,8 @@ def _decide(facts: Facts) -> Decision:
                 "operator",
                 "canceled_with_pull_request",
                 "the task was canceled and its pull request is still open",
-                ask="Merge or close the pull request on the code host. Muxxy does neither for a canceled task.",
+                ask=f"{_pr_first(facts)} is still open. Merge it or close it on GitHub: Muxxy does neither for a canceled "
+                "task.",
             )
         return Decision("planner", "canceled", "the task was canceled: nothing is left to do for it")
     raise ValueError(f"no rule for a {status} task")
@@ -355,6 +496,23 @@ def _failed(facts: Facts) -> Decision:
     if facts.goal in ("canceled", "met"):
         ended = "was canceled" if facts.goal == "canceled" else "was completed"
         return Decision("planner", "failed_goal_ended", f"the task failed, and its goal {ended}: nothing is left to do")
+    if facts.permission in PERMISSIONS:
+        return _permission(facts)
+    if facts.after_outside and facts.goal in RUNNABLE:
+        # What stopped it was down and is back: one more try, which is none of the task's own.
+        return Decision(
+            "supervisor",
+            "retry_after_outside",
+            "the system this task waited on is back, so the Task Manager runs it again",
+            action="retry",
+        )
+    if facts.failure == "unread":
+        return Decision(
+            "supervisor",
+            "failure_unread",
+            "Muxxy could not yet read why the task failed, and reads it again shortly",
+            action="wait",
+        )
     if facts.failure == "transient" and facts.goal in RUNNABLE:
         if facts.failed_long_ago:
             return Decision(
@@ -375,7 +533,7 @@ def _failed(facts: Facts) -> Decision:
                 "operator",
                 "failed_retries_used",
                 "the task failed again because of a problem outside it, after the Task Manager retried it as often as it may",
-                ask="Something outside the task keeps failing. Read its last runs and the logs they link, then retry it.",
+                ask="Retry it, or cancel it if you no longer want the work.",
             )
         if not facts.retry_due:
             return Decision(
@@ -421,7 +579,9 @@ def _running(facts: Facts) -> Decision:
         )
         return Decision("supervisor", "no_workflow", why, action="recover")
     if facts.workflow == "unknown":
-        return Decision("workflow", "workflow_unknown", "Muxxy could not check whether the task is still running")
+        # Temporal could not be asked: the task is not known to be moving, and nobody can move it until it
+        # answers. It is Muxxy's own system, so nobody is asked.
+        return waiting_on("temporal")
     if facts.cancel_requested:
         return Decision("workflow", "stopping", "it was asked to cancel, and its run is stopping")
     if facts.goal == "canceled":
@@ -510,6 +670,10 @@ def _queued(facts: Facts) -> Decision:
             else "the scheduler started it, and nothing is running it"
         )
         return Decision("supervisor", "no_workflow", why, action="recover")
+    if facts.admitted and facts.workflow == "unknown":
+        return waiting_on("temporal")
+    if facts.admitted and facts.workflow == "unknown":
+        return waiting_on("temporal")
     if facts.admitted:
         return Decision("workflow", "starting", "the scheduler started it, and it is about to run")
     if facts.goal in ("paused", "stalled", "planning"):
@@ -535,7 +699,8 @@ def _blocked(facts: Facts) -> Decision:
             "operator",
             "blocked_on_stuck",
             f"it waits on {facts.blocker or 'an issue'}, whose task has stopped",
-            ask="Open that issue's task and retry or fix it: this one is queued once that issue closes.",
+            ask=f"Retry or fix the task of {facts.blocker or 'that issue'} from the goal's page: this one is queued "
+            "once that issue closes.",
         )
     if facts.goal in SWEPT and facts.dependency == "unheld":
         return Decision(
@@ -553,7 +718,7 @@ def _blocked(facts: Facts) -> Decision:
             "operator",
             "blocked_no_goal",
             "it waits on other issues and has no goal, so nothing will queue it when they close",
-            ask="Cancel it, or make it again without the dependency once the other issues are done.",
+            ask="Cancel it. Make it again without the dependency once the other issues are done.",
         )
     return Decision(
         "operator",
@@ -592,7 +757,16 @@ def _parked(facts: Facts) -> Decision:
             "operator",
             "parked_no_pull_request",
             "its run ended with changes to merge, and it has no pull request",
-            ask="Mark it done or cancel it on its page.",
+            ask="Start it over to open a pull request for its work, or cancel it.",
+        )
+    if facts.status == "review_unresolved" and facts.permission in PERMISSIONS:
+        return _permission(facts)
+    if facts.status == "review_unresolved" and facts.after_outside and facts.goal in SWEPT:
+        return Decision(
+            "supervisor",
+            "retry_after_outside",
+            "the system its review waited on is back, so the Task Manager sends it back to review",
+            action="review",
         )
     stopped = facts.status == "review_unresolved" and facts.failure == "transient" and not facts.failed_long_ago
     if stopped and facts.goal in SWEPT:
@@ -680,14 +854,14 @@ def _parked(facts: Facts) -> Decision:
             "merge_held",
             "its review passed, and its pull request changes files that run with Muxxy's own access once merged, "
             "so a person merges it",
-            ask="Read the change on the pull request, then press Merge on the task's page.",
+            ask=f"Check the change in {_pr(facts)}, then press Merge on the task's page.",
         )
     if facts.unreviewed:
         return Decision(
             "operator",
             "merge_unreviewed",
             "no model could review its pull request, so a person decides whether it merges",
-            ask="Review the change on the pull request, then press Merge on the task's page. A sysadmin can add "
+            ask=f"Review the change in {_pr(facts)}, then press Merge on the task's page. A sysadmin can add "
             "another model under AI models, Review a pull request.",
         )
     if (facts.auto_merge and facts.goal in SWEPT) or (facts.merge_asked and facts.goal in RUNNABLE):
@@ -698,7 +872,7 @@ def _parked(facts: Facts) -> Decision:
         "its review passed and its pull request is open, and its goal does not merge pull requests itself"
         if facts.goal != "none"
         else "its review passed and its pull request is open, and it has no goal to merge it",
-        ask="Merge the pull request, on the code host or with Merge on the task's page.",
+        ask=f"Merge {_pr(facts)}: its review passed.",
     )
 
 
@@ -711,29 +885,35 @@ def _start_over(situation: str, why: str) -> Decision:
 def _to_merge(facts: Facts) -> Decision:
     """A ready task of a goal that merges by itself: its workflow ended without merging, so the supervisor
     sees the merge through. It asks for the merge when the code host would take it, sends a conflict or a
-    failed check back for a fix, and waits on checks that have not reported. It hands the task to an
-    operator when the code host wants something only a person gives, when its own tries are used up, or
-    when a wait has gone on too long."""
+    failed check back for a fix, waits on checks that have not reported, and starts again checks that never
+    started. It hands the task to an operator only when the code host wants something only a person gives,
+    when its own tries are used up, or when a wait has gone on too long, and offers a button that does the
+    next step."""
     how = facts.mergeable
+    if how == "checks_missing":
+        return _checks_missing(facts)
     if how == "blocked":
         return Decision(
             "operator",
             "merge_blocked",
-            "its checks passed and the code host still refuses the merge: a rule on the branch is not met yet",
-            ask="Open the pull request: give the approval or lift the rule it names, then press Merge on the task's page.",
+            f"every check {_pr(facts)} needs passed, and GitHub still refuses the merge: a rule on its branch is not "
+            "met yet",
+            ask=f"GitHub wants something only a person gives before {_pr(facts)} merges, such as an approval. Give "
+            "it on GitHub, then press Merge on the task's page.",
         )
     if how in ("checks_pending", "unknown"):
         waiting = (
-            "some of its pull request's checks have not finished"
+            f"some of the checks of {_pr(facts)} have not finished"
             if how == "checks_pending"
-            else "the code host has not said whether its pull request can merge"
+            else f"the code host has not said whether {_pr(facts)} can merge"
         )
         if facts.stale:
             return Decision(
                 "operator",
                 "merge_wait_stale",
                 f"{waiting}, and that has not changed in a day",
-                ask="Open the pull request and see what its checks are waiting for. Rerun them, or merge it yourself.",
+                ask=f"Press Restart checks to start the checks of {_pr(facts)} again, or press Merge to try the "
+                "merge now.",
             )
         return Decision("supervisor", "merge_waiting", f"{waiting}, so the merge waits", action="wait")
     if how == "clean":
@@ -741,14 +921,16 @@ def _to_merge(facts: Facts) -> Decision:
         # are for work that failed, and on a busy base they are soon used up by the base moving under it. So it
         # is asked for whatever the count says, once per commit: refused at this commit already, it is a
         # person's.
-        at = f" at {facts.head[:12]}" if facts.head else ""
         if facts.merge_refused_at_head:
             return Decision(
                 "operator",
                 "merge_refused",
-                f"the code host says its pull request can merge{at}, and refused the merge when the Task Manager asked",
-                ask="Open the pull request to see what it still wants, then press Merge on the task's page.",
+                f"GitHub says {_pr(facts)} can merge, and refused the merge when the Task Manager asked",
+                ask=f"Press Merge to try the merge of {_pr(facts)} again. If GitHub refuses it again, it says why "
+                "on the task's page.",
             )
+        # The commit is in the reason, so the ledger knows the merge was asked for at it (loop._merge_refused_at).
+        at = f" at {facts.head[:12]}" if facts.head else ""
         return Decision("supervisor", "merge_due", f"its pull request can merge now{at}", action="merge")
     what = {
         "conflict": ("merge_conflict", "its pull request conflicts with the default branch", "merge"),
@@ -761,6 +943,40 @@ def _to_merge(facts: Facts) -> Decision:
             "operator",
             "merge_tries_used",
             f"{what[1]}, and the Task Manager has already sent it back as often as it may",
-            ask="Read the task's last runs for why it keeps coming back, then merge it, retry it or fix it yourself.",
+            ask=f"{_pr_first(facts)} keeps coming back. Choose what happens to it: merge it, retry it or cancel "
+            "the task.",
         )
     return Decision("supervisor", what[0], what[1], action=what[2])
+
+
+def _checks_missing(facts: Facts) -> Decision:
+    """A pull request whose base requires checks that never started on its head: GitHub has not run them, which
+    no person can fix by approving anything. During a GitHub Actions outage the task waits on it, as any task
+    stopped by an outside system does (waiting_on). Once Actions is up and the checks have been missing for a while, it restarts them, once per commit. Only if they still
+    have not started after that, and another wait, is a person asked, with the restart as a button."""
+    names = ", ".join(facts.missing_checks) or "its required checks"
+    if facts.actions_down:
+        return waiting_on("github_actions")
+    if not facts.missing_long:
+        return Decision(
+            "supervisor",
+            "checks_missing_waiting",
+            f"GitHub has not started the checks {_pr(facts)} needs ({names}) yet, so the merge waits for them",
+            action="wait",
+        )
+    if not facts.checks_restarted:
+        return Decision(
+            "supervisor",
+            "checks_missing",
+            f"GitHub never started the checks {_pr(facts)} needs ({names}), so the Task Manager closes and reopens "
+            "it to start them",
+            action="restart_checks",
+        )
+    return Decision(
+        "operator",
+        "checks_missing_restarted",
+        f"GitHub has not started the checks {_pr(facts)} needs ({names}), even after the Task Manager closed and "
+        "reopened it",
+        ask=f"GitHub still has not run {names} on {_pr(facts)}. Press Restart checks to have it start them again, "
+        "or start the task over.",
+    )

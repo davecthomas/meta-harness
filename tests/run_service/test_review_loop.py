@@ -6,6 +6,7 @@ fixes, or review_unresolved at a limit.
 """
 
 import asyncio
+import re
 import uuid
 from dataclasses import dataclass, field
 
@@ -317,6 +318,8 @@ class Script:
         async def merge_pr(request: MergeRequest) -> MergeResult:
             self.merge_requests.append(request)
             answer = self.merges.pop(0) if self.merges else "merged"
+            if isinstance(answer, MergeResult):
+                return answer
             # A tuple is (state, new head), with "same" third when the pull request's own diff did not change.
             state, head, *same = answer if isinstance(answer, tuple) else (answer, request.head_sha)
             return MergeResult(
@@ -457,7 +460,7 @@ async def test_changes_go_to_a_fix_on_the_author_and_the_new_head_is_checked_and
     assert fix_prompt.round_no == 1
     assert script.waited_on == ["c0", "c1"]
     assert [(p.round_no, p.head_sha) for p in script.posted] == [(1, "c0"), (2, "c1")]
-    assert "round 2" in result.outcome_reason
+    assert result.outcome_reason.startswith("The review passed.")
 
 
 async def test_failed_checks_go_to_a_fix_with_the_check_output_before_any_review(env):
@@ -546,7 +549,7 @@ async def test_a_clean_pull_request_merges_at_the_reviewed_commit_when_its_goal_
     assert script.goals_asked == ["g-1"]
     merge = script.merge_requests[0]
     assert (merge.head_sha, merge.base, merge.branch) == ("c0", "main", BRANCH)
-    assert "merged as m1" in result.outcome_reason
+    assert result.outcome_reason.startswith("The review passed. Pull request #7 merged")
 
 
 async def test_a_failed_check_on_the_merge_commit_becomes_a_fix_pull_request_that_merges(env):
@@ -647,7 +650,49 @@ async def test_with_auto_merge_off_a_clean_pull_request_waits_for_an_operator(en
 
     assert result.outcome == "clean"
     assert script.merge_requests == []
-    assert "auto_merge off" in result.outcome_reason
+    assert "Its goal leaves merging to you, so press Merge" in result.outcome_reason
+
+
+@pytest.mark.parametrize(
+    ("checks", "said"),
+    [
+        ("missing", "Ready to merge pull request #7 once GitHub runs its required checks. They haven't started yet."),
+        ("pending", "Ready to merge pull request #7 once its required checks finish. They are still running."),
+    ],
+)
+async def test_a_merge_refused_for_required_checks_says_so_in_plain_words(env, checks, said):
+    """PR #903, 2026-12-02: GitHub Actions was down, GitHub refused the merge for its 5 required checks, and the
+    task's reason was the review's model and commit, then the API path and JSON body of GitHub's refusal."""
+    refused = MergeResult(
+        state="blocked",
+        head_sha="c0",
+        detail='GitHub PUT /repos/o/r/pulls/7/merge answered 405: {"message":"5 of 5 required status checks are '
+        'expected."} (mergeable_state blocked)',
+        checks=checks,
+        missing=["e2e", "tests"] if checks == "missing" else [],
+    )
+    script = Script(verdicts=[CLEAN], auto_merge=True, merges=[refused])
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "clean" and result.outcome_reason == said
+    for leaked in ("/repos/", "{", "mergeable_state", "harness:", "c0"):
+        assert leaked not in result.outcome_reason
+    assert not re.search(r"\b[0-9a-f]{7,40}\b", result.outcome_reason)
+    from meta_harness.supervisor import failures
+
+    assert failures.merge_waits_on_checks(result.outcome_reason), "the Task Manager reads it as a wait on checks"
+
+
+async def test_a_merge_refused_for_a_rule_a_person_meets_names_the_pull_request_and_not_the_refusal(env):
+    refused = MergeResult(state="blocked", head_sha="c0", detail="405: At least 1 approving review is required")
+    script = Script(verdicts=[CLEAN], auto_merge=True, merges=[refused])
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "clean"
+    assert result.outcome_reason.startswith("The review passed. GitHub would not merge pull request #7 yet")
+    assert "405" not in result.outcome_reason and "approving review" not in result.outcome_reason
 
 
 async def test_a_task_with_no_goal_never_merges_and_never_asks(env):
@@ -679,7 +724,7 @@ async def test_the_base_brought_in_without_changing_the_diff_reruns_the_checks_a
     assert script.waited_on == ["c0", "c9"], "the new head's checks run"
     assert [p.head_sha for p in script.posted] == ["c0"], "and it is not reviewed again"
     assert [m.head_sha for m in script.merge_requests] == ["c0", "c9"]
-    assert "main was brought in without changing the pull request's diff" in result.outcome_reason
+    assert result.outcome_reason.startswith("The review passed. Pull request #7 merged")
 
 
 async def test_a_standing_clean_review_is_dropped_when_the_new_heads_checks_fail(env):
@@ -737,7 +782,8 @@ async def test_a_base_that_reruns_did_not_repair_ends_the_wait_at_once(env):
 
     assert result.outcome == "clean" and not script.merge_requests, "nothing merges onto a broken base"
     assert len(script.base_asked) == 2, "it does not wait out the 30 minutes"
-    assert f"{WAITS_FOR_BASE}: main's checks at b0b0b0b0b0b0 (deploy) failed" in result.outcome_reason
+    assert f"{WAITS_FOR_BASE}: main's checks (deploy) failed" in result.outcome_reason
+    assert "b0b0b0b0b0b0" not in result.outcome_reason, "no commit in what a person reads"
 
 
 async def test_a_wait_for_checks_that_do_not_end_gives_the_tasks_place_up(env):
@@ -936,7 +982,7 @@ async def test_a_review_whose_findings_are_all_marked_follow_ups_merges_with_no_
     assert result.outcome == "merged"
     assert _kinds(result) == ["standard", "review"], "no fix run for a follow-up"
     assert [p.follow_ups for p in script.posted] == [[0]]
-    assert "raised only follow-ups" in result.outcome_reason
+    assert "The review passed with follow-ups only." in result.outcome_reason
 
 
 async def test_a_fix_run_gets_the_blocking_findings_and_not_the_ones_marked_follow_ups(env):

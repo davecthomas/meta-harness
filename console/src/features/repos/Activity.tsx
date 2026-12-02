@@ -6,6 +6,7 @@ import { api } from "../../api";
 import { when } from "../../components/ui";
 import type { PullRequestCell, PullRequests, RepoActivity } from "./api";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
+import { heldBy, useOutside } from "../../components/Outside";
 
 // What each pull request state means, and its color: the two that need an operator are the strongest. Blocked
 // and waiting count the pull requests whose tasks the Task Manager says the operator has, as Needs you does.
@@ -18,11 +19,16 @@ export const PR_STATES = [
   { key: "merged", label: "Merged", color: "var(--mantine-color-teal-3)" },
   { key: "closed", label: "Closed", color: "var(--mantine-color-gray-5)" },
 ] as const;
-const STATE_COLOR = Object.fromEntries(PR_STATES.map((s) => [s.key, s.color])) as Record<string, string>;
+// A pull request whose task an outside system holds: it asks nothing of anyone, whatever state it was in.
+const HELD = { key: "held", label: "Waiting on a service", color: "var(--mantine-color-gray-4)" } as const;
+const STATE_COLOR = Object.fromEntries([...PR_STATES, HELD].map((s) => [s.key, s.color])) as Record<string, string>;
+// The state a cell draws: held, for a task in the set an outside system holds.
+const drawn = (pr: PullRequestCell, held: ReadonlySet<string>): string => (held.has(pr.task_id) ? HELD.key : pr.state);
 const CELL = 14;
 
-function Cell({ pr, open }: { pr: PullRequestCell; open: (pr: PullRequestCell) => void }) {
-  const state = pr.state.replace("_", " ");
+function Cell({ pr, open, held }: { pr: PullRequestCell; open: (pr: PullRequestCell) => void; held: ReadonlySet<string> }) {
+  const shown = drawn(pr, held);
+  const state = shown === HELD.key ? "waiting on a service" : pr.state.replace("_", " ");
   const label = (
     <Stack gap={2}>
       <Text size="xs" fw={600}>{pr.title}</Text>
@@ -36,23 +42,23 @@ function Cell({ pr, open }: { pr: PullRequestCell; open: (pr: PullRequestCell) =
       <Box
         role="link"
         tabIndex={0}
-        aria-label={`${pr.title}: ${pr.state}`}
+        aria-label={`${pr.title}: ${state}`}
         data-testid={`cell-${pr.task_id}`}
-        data-state={pr.state}
+        data-state={shown}
         onClick={() => open(pr)}
         onKeyDown={(e) => e.key === "Enter" && open(pr)}
-        style={{ width: CELL, height: CELL, borderRadius: 3, background: STATE_COLOR[pr.state], cursor: "pointer" }}
+        style={{ width: CELL, height: CELL, borderRadius: 3, background: STATE_COLOR[shown], cursor: "pointer" }}
       />
     </Tooltip>
   );
 }
 
 // One repo's pull requests, oldest on the left, colored by state, with how many are in each state.
-function RepoPullRequests({ repo, prs }: { repo: RepoActivity; prs: PullRequestCell[] }) {
+function RepoPullRequests({ repo, prs, held }: { repo: RepoActivity; prs: PullRequestCell[]; held: ReadonlySet<string> }) {
   const navigate = useNavigate();
   const open = (pr: PullRequestCell) =>
     navigate(`/tasks/${pr.task_id}` + (pr.latest_run_id ? `?run=${encodeURIComponent(pr.latest_run_id)}` : ""));
-  const count = (state: string) => prs.filter((p) => p.state === state).length;
+  const count = (state: string) => prs.filter((p) => drawn(p, held) === state).length;
   return (
     <Paper p="md" radius="md" withBorder data-testid={`repo-activity-${repo.repo}`}>
       <Group justify="space-between" gap="xs" mb="sm">
@@ -62,10 +68,10 @@ function RepoPullRequests({ repo, prs }: { repo: RepoActivity; prs: PullRequestC
         <Text size="xs" c="dimmed">{repo.total} pull request{repo.total === 1 ? "" : "s"} · last contribution {when(repo.contributed_at)}</Text>
       </Group>
       <Group gap={3}>
-        {prs.map((pr) => <Cell key={pr.task_id} pr={pr} open={open} />)}
+        {prs.map((pr) => <Cell key={pr.task_id} pr={pr} open={open} held={held} />)}
       </Group>
       <Group gap="md" mt="sm">
-        {PR_STATES.map((s) => (
+        {[...PR_STATES, ...(count(HELD.key) ? [HELD] : [])].map((s) => (
           <Group key={s.key} gap={4}>
             <Box w={10} h={10} style={{ borderRadius: 2, background: s.color }} />
             <Text size="xs">{s.label} {count(s.key)}</Text>
@@ -100,6 +106,17 @@ export function Activity() {
     );
   useEffect(load, []);
   useWorkChanged(load);
+  // While an outside system is down, the tasks it holds: their cells are drawn as waiting on it.
+  const down = useOutside().length;
+  const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!down) return setHeld(new Set());
+    let stale = false;
+    api.tasks({ hasIt: "outside" }, 0, 200).then((page) => !stale && setHeld(new Set(page.items.filter((t) => heldBy(t)).map((t) => t.id))), () => undefined);
+    return () => {
+      stale = true;
+    };
+  }, [down, found]);
   if (!found && !failed) return <Center h={200}><Loader aria-label="Loading the pull requests" /></Center>;
   return (
     <>
@@ -113,7 +130,7 @@ export function Activity() {
       )}
       <Stack gap="md">
         {found?.repos.map((repo) => (
-          <RepoPullRequests key={repo.repo} repo={repo} prs={found.prs.filter((pr) => pr.repo === repo.repo)} />
+          <RepoPullRequests key={repo.repo} repo={repo} prs={found.prs.filter((pr) => pr.repo === repo.repo)} held={held} />
         ))}
       </Stack>
     </>

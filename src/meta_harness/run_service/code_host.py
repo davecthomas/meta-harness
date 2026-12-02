@@ -38,7 +38,7 @@ import re
 import httpx
 import shutil
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
@@ -835,19 +835,97 @@ async def check_details(repo: str, ref: str) -> list[dict[str, Any]]:
 
 @dataclass
 class ChecksState:
-    # pending (a check has not completed), passed, failed, or none (the commit has no checks yet).
+    # pending (a check has not completed), passed, failed, missing (every check that ran has completed, and a
+    # check the base branch requires has no run on the commit at all), or none (the commit has no checks yet).
     state: str
     failed: list[str]
+    # The checks the base branch requires that have no run on the commit, in any state.
+    missing: list[str] = field(default_factory=list)
 
 
-def checks_state(runs: list[CheckRun]) -> ChecksState:
-    """How a commit's checks stand: pending until every one completes, then passed or failed."""
+def checks_state(runs: list[CheckRun], required: Collection[str] = ()) -> ChecksState:
+    """How a commit's checks stand: pending until every one completes, then failed, missing or passed.
+
+    required names the checks the base branch requires (required_checks). A required check with no run is not
+    a pass: during a GitHub Actions outage a commit can carry only a third-party app's run, which passes, while
+    none of the checks GitHub waits for ever started. A failure says more than a missing check, so it comes
+    first."""
+    missing = sorted(set(required) - {r.name for r in runs})
     if not runs:
-        return ChecksState("none", [])
+        return ChecksState("missing" if missing else "none", [], missing)
     if any(r.status != "completed" for r in runs):
-        return ChecksState("pending", [])
+        return ChecksState("pending", [], missing)
     failed = [r.name for r in runs if r.conclusion not in PASSING_CONCLUSIONS]
-    return ChecksState("failed" if failed else "passed", failed)
+    if failed:
+        return ChecksState("failed", failed, missing)
+    return ChecksState("missing" if missing else "passed", [], missing)
+
+
+async def required_checks(repo: str, branch: str) -> list[str]:
+    """The checks a branch requires before a pull request into it merges: its branch protection's required
+    status checks, and those of the repo's rulesets that apply to it. Reading either needs only the repo's
+    contents or metadata. A branch with neither, or whose rules cannot be read, requires none here, so its
+    checks are judged by the runs alone, as they were before this was read."""
+    if is_local(repo) or not branch:
+        return []
+    names: set[str] = set()
+    try:
+        found = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/branches/{branch}") or {}
+        required = ((found.get("protection") or {}).get("required_status_checks")) or {}
+        names |= {str(c) for c in required.get("contexts") or [] if c}
+        names |= {str(c.get("context")) for c in required.get("checks") or [] if c.get("context")}
+    except CodeHostError as err:
+        log.warning("%s: the checks %s requires could not be read from its protection: %s", repo, branch, err)
+    try:
+        rules = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/rules/branches/{branch}") or []
+        for rule in rules if isinstance(rules, list) else []:
+            if rule.get("type") != "required_status_checks":
+                continue
+            for check in (rule.get("parameters") or {}).get("required_status_checks") or []:
+                if check.get("context"):
+                    names.add(str(check["context"]))
+    except CodeHostError as err:
+        log.warning("%s: the checks %s requires could not be read from its rulesets: %s", repo, branch, err)
+    return sorted(names)
+
+
+async def head_checks(repo: str, sha: str, base: str) -> ChecksState:
+    """How a pull request's head commit's checks stand against what its base branch requires."""
+    return checks_state(await check_runs(repo, sha), await required_checks(repo, base))
+
+
+async def restart_checks(repo: str, number: int) -> None:
+    """Closes and reopens an open pull request, which is GitHub's way to start its workflows again from
+    nothing: a reopened pull request runs every workflow that runs on one, where a re-run needs a run to
+    exist first. For a pull request whose required checks never started, as in a GitHub Actions outage.
+    Leaves a pull request that is not open alone."""
+    pull = await _github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
+    if pull.get("state") != "open" or pull.get("merged"):
+        return
+    path = f"/repos/{repo}/pulls/{number}"
+    await _github(repo, REVIEW, "PATCH", path, json={"state": "closed"})
+    # A pull request left closed would end its task, so the reopen is tried again: repeating it is harmless.
+    for attempt in range(REOPEN_TRIES):
+        try:
+            await _github(repo, REVIEW, "PATCH", path, json={"state": "open"})
+            return
+        except CodeHostError as err:
+            if not err.retryable or attempt == REOPEN_TRIES - 1:
+                log.error(
+                    "%s: pull request %s was closed to restart its checks and could not be reopened: %s. "
+                    "Reopen it on GitHub",
+                    repo,
+                    number,
+                    err,
+                )
+                raise
+            log.warning("%s: reopening pull request %s failed, trying again: %s", repo, number, err)
+            await asyncio.sleep(REOPEN_WAIT_SECONDS * 2**attempt)
+
+
+# How often a pull request closed to restart its checks is asked to reopen, and the first wait between tries.
+REOPEN_TRIES = 4
+REOPEN_WAIT_SECONDS = 2.0
 
 
 @dataclass

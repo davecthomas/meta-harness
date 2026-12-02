@@ -14,6 +14,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
+from meta_harness import said as plain_words
 from meta_harness import outbound
 from meta_harness import db
 from meta_harness.planner import assignees, store
@@ -25,6 +26,8 @@ from meta_harness.trackers.router import WithOwn
 log = logging.getLogger("meta_harness.planner.tracker_progress")
 
 # Every status a task may have: the sweep reads all the goal's tasks at once.
+# How a tracker's readers are written to: they are not the task's owner, so the owner's own voice is not used.
+TRACKER_VOICE = {"tone": "balanced", "detail": "medium"}
 TASK_STATUSES = [
     "queued",
     "blocked",
@@ -58,6 +61,9 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
     shows right."""
     status, pr_url = task["status"], task.get("pr_url") or ""
     why = (task.get("status_reason") or "").strip()
+    # A tracker's readers are not the task's owner: what they are told is plain words in an even voice, with
+    # no commit hash, model id or code host's answer (said.py).
+    plain = plain_words.inline(why, TRACKER_VOICE)
     if status in ("running", "taken_over"):
         started = Told("in_progress", IN_PROGRESS, f"The meta-harness started work on this issue (task {task['id']}).")
         if not before or before in ("failed", "canceled"):
@@ -79,9 +85,9 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
     if status == "closed":
         return Told("done", DONE, f"Done: the pull request merged. {pr_url}".strip())
     if status == "failed":
-        return Told("failed", None, f"The task failed: {why or 'no reason was recorded'}. An operator can retry it.")
+        return Told("failed", None, f"The task failed: {plain or 'no reason was recorded'}. An operator can retry it.")
     if status == "canceled":
-        return Told("canceled", None, f"The task was canceled: {why or 'no reason was recorded'}.")
+        return Told("canceled", None, f"The task was canceled: {plain or 'no reason was recorded'}.")
     return None
 
 

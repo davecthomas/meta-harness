@@ -4,6 +4,7 @@ import { Anchor, Badge, Group, Paper, Text } from "@mantine/core";
 import { api, type MhEvent, type Task } from "../api";
 import { statusColor } from "../theme";
 import { statusLabel } from "./status";
+import { heldBy } from "./Outside";
 import { useEventStream, useSettled } from "../hooks";
 import { PrLink } from "./ui";
 import { describe, fold, taskOf, type Line, type TileFacts } from "../terminal";
@@ -156,7 +157,8 @@ export function TileGrid(props: { tasks: Task[]; size: TileSize; onStreamState?:
     <div className={`tiles up-${props.size}`} data-visible={visible.length} data-streaming={settled.length}>
       {props.tasks.map((t) => {
         const f = facts[t.id] ?? EMPTY;
-        const status = f.status ?? t.status;
+        // A task an outside system holds says that, whatever its own status (components/Outside.tsx).
+        const status = heldBy(t) ? "waits_outside" : f.status ?? t.status;
         return (
           <Paper component="section" className="tile" p={0} key={t.id} data-task-id={t.id} ref={watch}>
             <header>

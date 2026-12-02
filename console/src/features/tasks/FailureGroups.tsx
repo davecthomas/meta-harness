@@ -18,18 +18,22 @@ export interface FailedItem {
   reason: string | null;
   waitingOn?: string | null;
   refused?: string | null;
+  // Whether a retry from here is offered for it: the list of needs asks for one (needsYou.ts).
+  retry?: boolean;
   max_usd?: string | null;
   // For one task's recommended way out (nextSteps.ts).
   complexity?: string | null;
   prUrl?: string | null;
 }
 
+// The needs (planner/actions.py) about work that failed, which a retry from here answers: a failed task's, and
+// a review no fix settled.
+export const FAILED_NEEDS = ["retry", "settle_review"];
+
 export interface FailureGroup {
   diagnosis: Diagnosis;
   items: FailedItem[];
 }
-
-const RETRYABLE = ["failed", "review_unresolved"];
 
 // The items by what went wrong, in the order each kind first appears. An item with nothing wrong is left out.
 export function groupFailures(items: FailedItem[]): FailureGroup[] {
@@ -47,7 +51,7 @@ export function groupFailures(items: FailedItem[]): FailureGroup[] {
 function Failure({ group, onChanged }: { group: FailureGroup; onChanged?: () => void }) {
   const [open, setOpen] = useState(false);
   const { diagnosis, items } = group;
-  const retryable = items.flatMap((i) => (i.taskId && i.status && RETRYABLE.includes(i.status) && !i.waitingOn ? [{ id: i.taskId, max_usd: i.max_usd }] : []));
+  const retryable = items.flatMap((i) => (i.taskId && i.retry ? [{ id: i.taskId, max_usd: i.max_usd }] : []));
   const single = items.length === 1 ? items[0] : null;
   return (
     <Stack gap={4} data-testid={`failure-${diagnosis.kind.split(":")[0]}`}>

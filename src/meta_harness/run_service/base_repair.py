@@ -24,7 +24,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db
+from meta_harness import db, outside
 from meta_harness.run_service import code_host
 
 log = logging.getLogger("meta_harness.run_service")
@@ -203,6 +203,23 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
         await asyncio.to_thread(_seen, repo, base, sha, HEALTHY, goal_id)
         return Base(HEALTHY, sha)
     names = sorted({r.name for r in failed})
+    if (await outside.health()).is_down(HELD_BY):
+        # Checks that failed while GitHub Actions is down say nothing about the branch, and a rerun now starts
+        # nothing or fails the same way. They are held: not rerun, not counted as failing, and no fix task is
+        # started for them until they have run again after Actions is back.
+        await asyncio.to_thread(_seen, repo, base, sha, RUNNING, goal_id)
+        await asyncio.to_thread(_hold, repo, sha, HELD_BY)
+        return Base(RUNNING, sha, names)
+    if await asyncio.to_thread(_release, repo, sha):
+        # Held through an outage that is over: the failed jobs run once more, however often they ran before,
+        # and what they say then is the first that counts.
+        try:
+            again, _ = await _rerun(repo, base, sha, failed, None)
+        except _Moved:
+            return Base(RUNNING, sha, names)
+        if again:
+            await asyncio.to_thread(_rerunning, repo, sha)
+            return Base(RERUNNING, sha, names, reran=sorted(set(again)))
     if not await asyncio.to_thread(_claim, repo, base, sha, goal_id):
         kept = await asyncio.to_thread(_touch, repo, sha)
         return Base(kept, sha, names)
@@ -216,6 +233,45 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
     evidence = await _evidence(repo, failed)
     await asyncio.to_thread(_seen, repo, base, sha, FAILED, goal_id, evidence)
     return Base(FAILED, sha, names)
+
+
+# The outside system whose outage holds a base's failed checks.
+HELD_BY = "github_actions"
+
+
+def _hold(repo: str, sha: str, system: str) -> None:
+    """Marks the commit's failed checks as held by an outside system's outage."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE run_service.base_repair SET held_by = %s WHERE repo = %s AND commit_sha = %s",
+            (system, repo.lower(), sha),
+        )
+
+
+def _release(repo: str, sha: str) -> bool:
+    """Ends the hold on the commit's failed checks. True for the one caller that ended it."""
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "UPDATE run_service.base_repair SET held_by = NULL WHERE repo = %s AND commit_sha = %s "
+            "AND held_by IS NOT NULL RETURNING 1",
+            (repo.lower(), sha),
+        ).fetchone()
+    return row is not None
+
+
+def _rerunning(repo: str, sha: str) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE run_service.base_repair SET state = 'rerunning', rerun_at = now(), looked_at = now() "
+            "WHERE repo = %s AND commit_sha = %s",
+            (repo.lower(), sha),
+        )
+
+
+def held_by(repo: str) -> str:
+    """The outside system the base's failed checks are held by, or "" when they are not held."""
+    row = current(repo)
+    return str((row or {}).get("held_by") or "")
 
 
 def _touch(repo: str, sha: str) -> str:

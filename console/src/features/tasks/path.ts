@@ -1,5 +1,6 @@
 import type { MhEvent } from "../../api";
 import { moneyText, usd } from "../../money";
+import { say, sayInline } from "../../said";
 import { heldLine } from "./hold";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
@@ -20,6 +21,8 @@ export interface Step {
   title: string;
   // Why, or how it ended, in a sentence. Empty when the title says it all.
   detail: string;
+  // The detail as the log wrote it, when the words shown differ: one click away, under Details.
+  raw?: string;
   tone: Tone;
   start: string;
   // Null while the step is still going.
@@ -78,6 +81,9 @@ export const STEP_EVENTS = [
   "review_submitted",
   "plan_updated",
 ];
+
+// What a pull request's checks say, as a person would.
+const CHECKS: Record<string, string> = { passed: "Checks passed", failed: "Checks failed", pending: "Checks running", none: "Checks haven't started", missing: "Checks haven't started" };
 
 const PARKED: Record<string, string> = {
   ready: "Ready to merge",
@@ -254,7 +260,7 @@ export function steps(events: MhEvent[]): Step[] {
           const end = add({ key: `p${e.position}`, kind: "end", column: 4, title: ENDS[to][0], detail: reason, tone: ENDS[to][1], start: time, end: time });
           ended = to === "failed" ? end : null;
         }
-        else waitFor({ key: `p${e.position}`, column: 4, title: PARKED[to] ?? to, detail: reason, tone: "warn", start: time }, "parked");
+        else waitFor({ key: `p${e.position}`, column: 4, title: `${PARKED[to] ?? to}${to === "ready" && pullNumber(pull) ? ` pull request #${pullNumber(pull)}` : ""}`, detail: reason, tone: "warn", start: time, url: pull || undefined }, "parked");
         break;
       }
       case "task_retried":
@@ -343,7 +349,7 @@ export function steps(events: MhEvent[]): Step[] {
         break;
       case "pull_request_checks":
         add({
-          key: `p${e.position}`, kind: "checks", column: 2, title: `Checks ${p.state}`, detail: (p.failed ?? []).join(", "),
+          key: `p${e.position}`, kind: "checks", column: 2, title: CHECKS[String(p.state)] ?? "Checks", detail: (p.failed ?? []).join(", "),
           tone: p.state === "passed" ? "ok" : p.state === "failed" ? "bad" : "plain", start: lastEnd(time), end: time, url: pull ? `${pull}/checks` : undefined,
         });
         break;
@@ -408,7 +414,7 @@ export function steps(events: MhEvent[]): Step[] {
         note(summaryLine(p));
         break;
       case "pull_request_merged":
-        add({ key: `p${e.position}`, kind: "merged", column: 4, title: "Merged", detail: `as ${String(p.merge_sha ?? "").slice(0, 12)}${e.actor ? ` by ${actorName(e.actor)}` : ""}`, tone: "ok", start: time, end: time, url: String(p.pr_url ?? pull) });
+        add({ key: `p${e.position}`, kind: "merged", column: 4, title: "Merged", detail: e.actor ? `by ${actorName(e.actor)}` : "", raw: `as ${String(p.merge_sha ?? "").slice(0, 12)}`, tone: "ok", start: time, end: time, url: String(p.pr_url ?? pull) });
         break;
       case "merge_checks":
         add({
@@ -443,6 +449,17 @@ export function steps(events: MhEvent[]): Step[] {
   }
   const last = out.at(-1);
   if (last && !(last.kind === "end" && last.title !== "Pull request closed")) last.now = true;
+  // Every step's words go through the one writer (said.ts): plain, in the owner's voice, with what the log
+  // wrote kept for Details.
+  const same = (a: string, b: string) => a.replace(/[.…]$/, "").toLowerCase() === b.replace(/[.…]$/, "").toLowerCase();
+  for (const step of out) {
+    const plain = sayInline(step.detail);
+    if (same(plain, step.detail)) continue;
+    step.raw ??= step.detail;
+    step.detail = plain;
+  }
+  // A step's notes are whole sentences from the same sources, so they are said the same way.
+  for (const step of out) step.notes = step.notes.map((n) => (same(say(n), n) ? n : say(n)));
   return out;
 }
 
@@ -451,7 +468,7 @@ function backBecause(left: Step, first: Step): string {
   if (left.kind === "review" && left.verdict === "changes") return `${left.findings} finding${left.findings === 1 ? "" : "s"} to fix`;
   if (first.kind === "wait") return first.title;
   if (left.tone === "bad") return `${left.title.toLowerCase()}: back to fix it`;
-  return first.runKind === "fix" ? "back for a fix" : "back again";
+  return first.runKind === "fix" ? "back for a fix" : "another try";
 }
 
 // The steps as rows: each row runs left to right through the stages, and a step in an earlier stage than
