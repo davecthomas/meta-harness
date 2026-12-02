@@ -68,11 +68,42 @@ apply_migrations() {
   sudo -u mh -H bash -c "set -a; . /etc/meta-harness/env; set +a; cd $MH && .venv/bin/mh migrate"
 }
 
+# egress_expected: the settings the egress proxy should run with now, as stack.sh egress-settings prints them,
+# with the environment and the Makefile the mh-egress unit uses.
+egress_expected() {
+  sudo -u mh -H bash -c "set -a; . /etc/meta-harness/env; set +a; cd $MH/samples/temporal-run-task && make -s --eval='egress-settings: ; @./stack.sh egress-settings' egress-settings UV=/usr/local/bin/uv"
+}
+
+# egress_running: the same lines for the running proxy: the ID of its image and its allowlists.
+egress_running() {
+  echo "image=$(docker inspect --format '{{.Image}}' mh-egress-proxy)"
+  docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' mh-egress-proxy | grep -E '^(EGRESS_ALLOW|CONTROL_ALLOW)='
+}
+
+# verify_egress: fails when the running egress proxy does not run the expected image and allowlists, and logs
+# each setting that differs.
+verify_egress() {
+  local expected running line name ok=true
+  expected=$(egress_expected) || { log "could not work out the expected egress proxy settings"; return 1; }
+  running=$(egress_running) || { log "the egress proxy is not running"; return 1; }
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    name=${line%%=*}
+    if ! grep -qxF -- "$line" <<<"$running"; then
+      log "the egress proxy's $name differs: expected '${line#*=}', running '$(grep -- "^$name=" <<<"$running" | head -n 1 | cut -d= -f2-)'"
+      ok=false
+    fi
+  done <<<"$expected"
+  [ "$ok" = true ] || return 1
+  log "the egress proxy runs the expected image and allowlists"
+}
+
 # An in-place update. Postgres and Temporal keep running, the migrations are applied beside the running
 # services (a migration only adds, so the old code runs against the new schema), the sandbox images are
-# rebuilt only when their sources changed, the egress proxy and the HTTP Gateway restart only when they
-# changed (a restart drops a running sandbox's model calls), and the control-plane services restart one at a
-# time, each healthy before the next, so at most one is down at once.
+# rebuilt only when their sources changed, the egress proxy (when its code, unit or the Makefile changed)
+# and the HTTP Gateway restart only when they changed (a restart drops a running sandbox's model calls), and
+# the control-plane services restart one at a time, each healthy before the next, so at most one is down at
+# once. The update fails, and rolls back, when the proxy then runs another image or allowlist than expected.
 update_services() {
   systemctl start mh-postgres mh-temporal
   apply_migrations
@@ -80,9 +111,11 @@ update_services() {
     log "the sandbox images changed: rebuilding (running sandboxes keep their images)"
     restart mh-images
   fi
-  if changed samples/temporal-run-task/egress-proxy deploy/vm/units/mh-egress.service; then
+  # start_egress replaces a running proxy whose image or allowlist differs, so the restart applies them.
+  if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service; then
     restart mh-egress
   fi
+  verify_egress
   if [ "$(git -C "$GW" rev-parse HEAD)" != "$GW_PREVIOUS" ] || changed deploy/vm/units/mh-gateway.service; then
     restart mh-gateway
   fi

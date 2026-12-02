@@ -1715,9 +1715,15 @@ A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal
 3. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
    60 seconds.
 
-**A running egress proxy stays in place.** Updates and rollbacks keep its old image and allowlist, even if they
-restart its unit (`start_egress` in `stack.sh`). **Don't rely on an update to tighten a running proxy's allowlist.**
-If the proxy stops, the runs using it end. A VM boot or `make egress` starts one with the current settings.
+**When a deploy replaces the egress proxy.** `update_services` restarts `mh-egress` when the proxy code
+(`samples/temporal-run-task/egress-proxy`), its unit or `samples/temporal-run-task/Makefile` (which holds
+`EGRESS_ALLOW` and the image name) changed. `start_egress` in `stack.sh` then compares the running proxy with what
+it would start: the image ID behind `$EGRESS_IMAGE`, `EGRESS_ALLOW` and `CONTROL_ALLOW`. A digest of them is a
+label on the container. When they match, the proxy stays; when any differs, `start_egress` removes the container
+and starts a new one. An update that changes none of those files leaves the proxy running. After the update, the
+deploy reads the running proxy's image ID and settings and compares them with the expected ones. A difference
+fails the update, the log names each setting that differs, and the rollback runs. Replacing the proxy ends the
+runs using it; waiting for active runs, and restarting a stopped proxy, are not part of the update.
 
 **Rollback:** once `boot.sh` sets its rollback trap, a failed step restores the earlier Muxxy and gateway commits,
 dependencies and units. It then restarts what the update restarted (`deploy/vm/services.sh`).
