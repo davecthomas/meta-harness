@@ -25,27 +25,36 @@ WORDS = {"low": 30, "medium": 50, "high": 120}
 KNOWN: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
     (
         re.compile(r"required status checks? (?:is|are) expected", re.I),
-        lambda m: "GitHub hasn't run this pull request's required checks yet, so it can't merge. "
-        "Muxxy starts them again once GitHub Actions is running.",
+        lambda m: (
+            "GitHub hasn't run this pull request's required checks yet, so it can't merge. "
+            "Muxxy starts them again once GitHub Actions is running."
+        ),
     ),
     (
         re.compile(r"GitHub Actions is having an outage", re.I),
-        lambda m: "GitHub Actions is having an outage, so this pull request's checks haven't started. "
-        "Muxxy starts them when GitHub recovers. Nothing is needed from you.",
+        lambda m: (
+            "GitHub Actions is having an outage, so this pull request's checks haven't started. "
+            "Muxxy starts them when GitHub recovers. Nothing is needed from you."
+        ),
     ),
 ]
 
 # Pieces of a log reason a person never needs, each with what takes its place.
 _SCRUB: list[tuple[re.Pattern[str], str]] = [
     # A code host's answer: "GitHub PUT /repos/o/r/pulls/9/merge answered 405: {...}".
-    (re.compile(r"GitHub (?:GET|PUT|POST|PATCH|DELETE) /\S+ answered \d{3}:?\s*(?:\{.*\})?", re.S), "GitHub refused it"),
+    (
+        re.compile(r"GitHub (?:GET|PUT|POST|PATCH|DELETE) /\S+ answered \d{3}:?\s*(?:\{.*\})?", re.S),
+        "GitHub refused it",
+    ),
     # JSON bodies.
     (re.compile(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", re.S), ""),
     # "(mergeable_state blocked)" and the like.
     (re.compile(r"\(\s*[a-z]+(?:_[a-z]+)+ [\w-]+\s*\)"), ""),
-    # A harness profile and model: "harness:pi-review/claude:claude-opus-5-5".
-    (re.compile(r"\s*\bby [\w.-]+:[\w.-]+/[\w.-]+:[\w.:-]+"), ""),
-    (re.compile(r"\b[\w.-]+:[\w.-]+/[\w.-]+:[\w.:-]+"), "the model"),
+    # A bare request line: "GET /repos/o/r/pulls/9".
+    (re.compile(r"\b(?:GET|PUT|POST|PATCH|DELETE) /\S+"), ""),
+    # A harness profile and model, with the word that leads to it: "by harness:pi-review/claude:claude-opus-5-5".
+    (re.compile(r"\s*\b(?:by|on|with|from) [\w.-]+:[\w.-]+/[\w.-]+:[\w.:-]+"), ""),
+    (re.compile(r"\s*\b[\w.-]+:[\w.-]+/[\w.-]+:[\w.:-]+"), ""),
     # Commit hashes, with the "at" before them.
     (re.compile(r",?\s*\b(?:at|on|from|to) (?:commit )?[0-9a-f]{7,40}\b"), ""),
     (re.compile(r"\b[0-9a-f]{12,40}\b"), ""),
@@ -91,6 +100,7 @@ def _scrub(text: str) -> str:
     text = _SNAKE.sub(lambda m: m.group(0).replace("_", " "), text)
     text = re.sub(r"\(\s*\)", "", text)
     text = re.sub(r"\s+([,.;:])", r"\1", text)
+    text = re.sub(r"\b(?:at|on|by|with|from)\s*(?=[;.,]|$)", "", text)
     text = re.sub(r"[,:]\s*(?=[;.]|$)", "", text)
     return re.sub(r"\s{2,}", " ", text).strip(" ;,:")
 

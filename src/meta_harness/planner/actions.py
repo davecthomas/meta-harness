@@ -11,6 +11,7 @@ This module reads only what it is given: it calls nothing outside it.
 
 import re
 
+from meta_harness import said as plain_words
 from meta_harness.planner import aside, plans, ready, splits, yolo
 from meta_harness.run_service.shared import NO_REVIEWER
 
@@ -563,18 +564,11 @@ def invalid_said(goal: dict, plan: dict | None) -> list[str]:
     return list((plan or {}).get("invalid_said") or plans.said(plan, list(goal.get("repos") or [])))
 
 
-# What a reason written by a machine may hold that a person never reads: a commit id, a code host's API path,
-# JSON, a code host's raw merge state, a harness or model id.
-_RAW = re.compile(
-    r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b|/repos/|[{}\[\]]|mergeable_state|\bharness:|\b(?:claude|openai|gemini|bedrock):",
-    re.IGNORECASE,
-)
-
-
 def _plain(text: object) -> str:
-    """A rule-written reason to show as it is, shortened; "" when it holds anything a person never reads."""
-    line = _short(text)
-    return "" if _RAW.search(line) else line
+    """A reason written for the log, as a person reads it (said.py): no commit id, API path, JSON or model id."""
+    line = plain_words.say(str(text or "")).text.rstrip(".")
+    # It goes inside a sentence, after the task's name.
+    return line[:1].lower() + line[1:] if line[1:2].islower() else line
 
 
 def _pr(task: dict | None) -> str:
@@ -646,7 +640,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "retry":
         # Said from the facts: a task's recorded reason holds API paths, commit ids and model ids.
         after = f" after opening {pr}" if pr else ""
-        return f"{name} failed{after}. Retry it, or open it to see what went wrong."
+        why = _plain((task or {}).get("status_reason"))
+        return f"{name} failed{after}{': ' + why if why else ''}. Retry runs it again."
     if action == "split_or_run":
         why = _held_said((link or {}).get("held_reason"))
         return f"{name} has not started{': ' + why if why else ''}."
@@ -663,7 +658,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return f"{name} waits on your answer."
     standing = (task or {}).get("standing") or {}
     if action == "open_task" and (reason := _plain(standing.get("reason"))):
-        ask = f" {ask_said}." if (ask_said := _plain(standing.get("ask"))) else ""
+        ask_said = plain_words.say(str(standing.get("ask") or "")).text
+        ask = f" {ask_said}" if ask_said else ""
         return f"{name}: {reason}.{ask}"
     if action == "open_issue":
         why = _held_said((link or {}).get("refused_reason") or (link or {}).get("held_reason"))

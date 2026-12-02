@@ -223,9 +223,9 @@ def test_a_tasks_sentence_is_written_from_its_facts_not_its_recorded_reason():
 
     said = [n["what"] for n in actions.for_goal(goal, links, tasks, most=10)]
 
-    assert "Export failed after opening PR #12. Retry it, or open it to see what went wrong." in said
+    assert "Export failed after opening PR #12: merge refused. Retry runs it again." in said
     assert "Import reached its spend limit." in said
-    assert "Billing needs a look." in said
+    assert "Billing: merge refused. Merge refused." in said
     assert "Search has not started: it waits for you to decide." in said
     for text in said:
         assert not RAW.search(text), text
