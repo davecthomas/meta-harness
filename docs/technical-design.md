@@ -1164,6 +1164,9 @@ request makes the fix, in a new clone.
 - **Checks:** failed GitHub Actions jobs rerun up to `remedies.rerun_checks` before a fix. If no checks appear within
   five minutes, the review can start (`wait_checks`). While GitHub has workflows it hasn't started, the task's page
   says it waits for GitHub to start the checks, and shows no total.
+- **Required checks:** the base branch's required checks come from its protection and rulesets
+  (`code_host.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
+  `missing`. `wait_checks` waits up to 15 minutes for one to start.
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found.
 - **Reviewers:** they're tried in order, leaving out the author's model on any provider and any missing profile. They
@@ -1176,6 +1179,9 @@ request makes the fix, in a new clone.
   its budget hold ends, or an activity fails after its retries. The pull request stays open.
 - **Ready to merge:** the task ends `ready` if it has no goal, `auto_merge` is off or GitHub refuses the merge. If no
   reviewer is available, it ends `ready` and unreviewed. Only an operator can merge it.
+- **Merge reasons:** the reason names the pull request by its number and says what happens next. It never holds a
+  commit, a model, GitHub's refusal or its API path, which go to the log. A refusal for required checks that haven't
+  started reads "Ready to merge pull request #N once GitHub runs its required checks."
 
 At Chill and Standard, an operator can dismiss findings during `hold_minutes` (0 by default). Assertive and YOLO skip
 this hold. At any level, an operator can take over one round, and only they can release it. Their verdict replaces the
@@ -1414,11 +1420,27 @@ decides](#how-muxxy-decides) says when work is set aside instead.
 
 If the code host doesn't answer, the supervisor never assumes a pull request merged or closed.
 
+**Required checks that never started** (`checks_missing`), as when a GitHub Actions outage leaves only a
+third-party app's check:
+
+- `checks_outage`: GitHub's status page says Actions is down (`github_status.py`). The supervisor waits and asks
+  nobody. A page it can't read counts as up.
+- `checks_missing_waiting`: Actions is up. The supervisor waits `MH_CHECKS_MISSING_SECONDS` (600) for the checks to
+  start. The wait starts again after an outage or a restart.
+- `checks_missing`: still missing after that. `restart_checks` closes and reopens the pull request, once per head
+  commit.
+- `checks_missing_restarted`: still missing after the restart and another wait. The ask names the missing checks and
+  offers Restart checks. A goal that asks nobody sets the task aside.
+
+Every operator's situation offers a move, a button that does the whole step, unless the task's page holds the control
+(`rules.ON_THE_PAGE`). No ask tells a person to open something.
+
 **Only a person decides:**
 
 - raising a goal's budget, resuming or canceling a goal, or approving its plan, except when YOLO approves it
 - a review they took over, or a review hold
-- a workflow-file change held for approval, or an approval or exception the code host requires
+- a workflow-file change held for approval, or an approval or exception the code host requires once every required
+  check has passed. A required check that never started is never a person's: see below.
 - a pull request no model could review, at every level
 - unless set aside, a merge refused at its current commit or held for files with authority. For those files, if the
   goal merges by itself, the supervisor first requests a merge once per commit, with a security review.
@@ -1469,6 +1491,7 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `raise_limit`, `end_hold` | Raise a limit, or end a hold | Budget holds |
 | `auto_split` | Split an issue that's too large | Policy, per issue; failures count |
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
+| `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
 
 ## REST API
 

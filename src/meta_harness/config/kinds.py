@@ -283,6 +283,8 @@ REMEDY_TRIES = {
     "auto_split": 1,
     "rerun_checks": 1,
     "start_over": 1,
+    # Closing and reopening a pull request whose required checks never started, once per head commit.
+    "restart_checks": 1,
 }
 
 

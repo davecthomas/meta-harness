@@ -289,7 +289,7 @@ async def test_a_retried_task_still_at_the_commit_its_last_review_passed_is_not_
 
     assert result.outcome == "merged" and not script.runs, "no review: the commit had passed one"
     assert script.waited_on == ["c5"] and [m.head_sha for m in script.merge_requests] == ["c5"]
-    assert "review round 2" in result.outcome_reason
+    assert result.outcome_reason.startswith("The review passed.")
 
 
 async def test_a_retried_task_whose_head_moved_past_its_clean_review_is_reviewed(env):  # noqa: F811

@@ -9,6 +9,8 @@ import pytest
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.rules import (
     ACTIONS,
+    ON_THE_PAGE,
+    OUTAGE,
     DEPENDENCIES,
     FAILURES,
     GOALS,
@@ -68,6 +70,14 @@ def _every() -> Iterator[Facts]:
     for facts in _base():
         if facts.waiting_on == "budget":
             yield dataclasses.replace(facts, raise_left=True)
+    # Whether GitHub Actions is down, and the wait for and restart of required checks that never started, are
+    # read only for a pull request whose required checks are missing.
+    for facts in _base():
+        if facts.mergeable == "checks_missing":
+            for down, long, restarted in itertools.product(flags, flags, flags):
+                yield dataclasses.replace(
+                    facts, actions_down=down, missing_long=long, checks_restarted=restarted, number=903
+                )
 
 
 def test_the_rules_cover_every_status_a_task_can_be_left_in():
@@ -140,7 +150,7 @@ def test_a_parked_task_whose_pull_request_ended_is_ended_by_the_sweep_or_by_the_
                 decision = decide(Facts(status, pull=pull, goal=goal))
                 assert (decision.owner, decision.action) == ("supervisor", "end_at_pull_request"), goal
     ready = decide(Facts("ready", pull="open", goal="active"))
-    assert ready.owner == "operator" and "Merge the pull request" in ready.ask
+    assert ready.owner == "operator" and ready.ask.startswith("Merge its pull request")
     assert "does not merge pull requests itself" in ready.reason
     assert decide(Facts("ready", pull="unknown", goal="none")).owner == "operator", "no one is moved on an unknown"
 
@@ -180,7 +190,7 @@ def test_a_ready_task_held_for_an_operator_is_a_persons_where_a_person_merges():
         assert "Merge on the task's page" in held.ask
     from meta_harness.supervisor import moves
 
-    assert moves.ranked("merge_held", _ready("clean", held_for_operator=True)) == ("open_pull_request", "merge")
+    assert moves.ranked("merge_held", _ready("clean", held_for_operator=True)) == ("merge", "open_pull_request")
 
 
 @pytest.mark.parametrize("autonomy", ["ask", "standard", "full", "yolo"])
@@ -205,7 +215,7 @@ def test_a_clean_pull_request_is_merged_whatever_the_tries_and_once_per_commit()
     assert (refused.owner, refused.situation) == ("operator", "merge_refused")
     from meta_harness.supervisor import failures, moves
 
-    assert moves.ranked("merge_refused", _ready("clean")) == ("open_pull_request", "merge")
+    assert moves.ranked("merge_refused", _ready("clean")) == ("merge", "open_pull_request")
     assert failures.merge_waits_on_checks('405: {"message":"Required status check \\"zero-cost\\" is in progress."}')
     assert not failures.merge_waits_on_checks("405: At least 1 approving review is required")
 
@@ -513,3 +523,55 @@ def test_a_hold_for_a_tasks_own_limit_ends_where_nobody_is_asked_and_one_for_its
         assert decide(yolo).action == "end_hold"
         assert decide(dataclasses.replace(yolo, own_limit=False)).owner == "operator", "the budget is the owner's"
     assert decide(dataclasses.replace(held, autonomy="standard")).owner == "operator"
+
+
+def test_every_ask_has_a_button_that_does_it_and_none_asks_to_open_something():
+    """A person is asked only for a decision that is theirs, and each ask comes with the button that acts on it:
+    reading is never the action (docs/technical-design.md, How Muxxy decides)."""
+    from meta_harness.supervisor import moves
+
+    for facts in _every():
+        decision = decide(facts)
+        if decision.owner != "operator":
+            continue
+        assert decision.moves or decision.situation in ON_THE_PAGE, f"{decision.situation}: an ask with no button"
+        assert set(decision.moves) <= set(moves.MOVES), decision.moves
+        assert not decision.ask.startswith("Open"), f"{decision.situation}: {decision.ask}"
+
+
+def _missing(**facts) -> Facts:
+    return _ready("checks_missing", number=903, missing_checks=("console", "e2e"), **facts)
+
+
+@pytest.mark.parametrize("autonomy", ["ask", "standard", "full", "yolo"])
+def test_required_checks_that_never_started_in_an_actions_outage_are_waited_out_and_nobody_is_asked(autonomy):
+    """PR #903, 2026-12-02: GitHub Actions was down, and the owner was asked to approve the pull request."""
+    for long, restarted in itertools.product((False, True), (False, True)):
+        waits = decide(_missing(actions_down=True, missing_long=long, checks_restarted=restarted, autonomy=autonomy))
+        assert (waits.owner, waits.action, waits.situation) == ("supervisor", "wait", "checks_outage")
+        assert waits.reason == OUTAGE and not waits.ask
+
+
+def test_required_checks_that_never_started_are_waited_for_then_restarted_once_then_a_persons():
+    waiting = decide(_missing())
+    assert (waiting.owner, waiting.action, waiting.situation) == ("supervisor", "wait", "checks_missing_waiting")
+    assert "pull request #903" in waiting.reason and "console, e2e" in waiting.reason
+
+    restart = decide(_missing(missing_long=True))
+    assert (restart.owner, restart.action, restart.situation) == ("supervisor", "restart_checks", "checks_missing")
+    assert decide(_missing(checks_restarted=True)).action == "wait", "after the restart, another wait"
+
+    asked = decide(_missing(missing_long=True, checks_restarted=True))
+    assert (asked.owner, asked.situation) == ("operator", "checks_missing_restarted")
+    assert asked.moves[0] == "restart_checks" and "pull request #903" in asked.ask and "console, e2e" in asked.ask
+    assert "approv" not in asked.ask
+    aside = decide(_missing(missing_long=True, checks_restarted=True, autonomy="yolo"))
+    assert aside.situation == "set_aside" and aside.moves == asked.moves
+
+
+def test_a_pull_request_github_blocks_for_missing_checks_is_not_read_as_a_rule_only_a_person_meets():
+    blocked = {"mergeable": True, "mergeable_state": "blocked"}
+    assert pulls.mergeable(blocked, "missing") == "checks_missing"
+    assert pulls.mergeable(blocked, "passed") == "blocked", "every required check passed: a person's rule"
+    assert pulls.mergeable({"mergeable": False, "mergeable_state": "dirty"}, "missing") == "conflict"
+    assert decide(_ready("blocked", number=903)).ask.startswith("GitHub wants something only a person gives")

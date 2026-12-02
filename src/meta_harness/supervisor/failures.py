@@ -95,8 +95,13 @@ def clean_blocked(reason: str | None) -> bool:
 
 # A merge the code host refused only because a required check on the head had not finished: the merge was asked
 # for a moment too early, usually just after the base was brought in and the checks started over.
+# The workflow's own words for it (run_service/workflows.py, _refused) come second, and the words for required
+# checks that never started third: the Task Manager judges those by its own read of the checks.
 _CHECK_RUNNING = re.compile(
-    r"Required status check .{0,200}? is (?:in progress|expected|queued|pending)", re.IGNORECASE
+    r"Required status check .{0,200}? is (?:in progress|expected|queued|pending)"
+    r"|once its required checks finish"
+    r"|once GitHub runs its required checks",
+    re.IGNORECASE,
 )
 
 
