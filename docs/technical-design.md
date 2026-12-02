@@ -440,6 +440,10 @@ a goal's open issues that have not started why. It saves the reason, with a `[po
 took the comment. A reason saved without the mark by an older version was skipped on GitHub, so the next sweep posts it
 once if it still applies, and saves it with the mark.
 
+A cancel that closes a goal's issues (`planner/cancel_issues.py`) does the same: the comment that says why goes with
+`progress=False`, so it reaches GitHub under `WithOwn`. The issue is closed and saved as closed only after the tracker
+took the comment. A skipped or failed comment leaves the issue open and names it in the answer's `errors`.
+
 Closing is a decision on the issue, so `WithOwn` sends a `done` status to the issue's own tracker, GitHub included.
 Other statuses and progress comments stay skipped on GitHub. `tracker_progress` and `epics` save an update as made
 only when the tracker took it: a status, link or comment that was skipped is not saved, and an epic is closed on
