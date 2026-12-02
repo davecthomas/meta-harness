@@ -2730,5 +2730,104 @@
       "number"
     ],
     "type": "object"
+  },
+  "task_status_changed v2": {
+    "additionalProperties": true,
+    "properties": {
+      "from": {
+        "type": "string"
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason_facts": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "reason_kind": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "said": {
+        "properties": {
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "raw": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "voices": {
+            "type": "object"
+          }
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "to": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "from",
+      "to"
+    ],
+    "type": "object"
+  },
+  "task_standing v3": {
+    "additionalProperties": true,
+    "properties": {
+      "ask": {
+        "type": "string"
+      },
+      "facts": {
+        "type": "object"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "owner": {
+        "enum": [
+          "workflow",
+          "scheduler",
+          "planner",
+          "supervisor",
+          "operator",
+          "outside"
+        ]
+      },
+      "reason": {
+        "type": "string"
+      },
+      "said": {
+        "type": "object"
+      },
+      "situation": {
+        "type": "string"
+      },
+      "system": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "owner",
+      "situation",
+      "reason"
+    ],
+    "type": "object"
   }
 }

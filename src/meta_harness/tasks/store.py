@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import owners
+from meta_harness import owners, said
 from meta_harness.money import usd
 
 TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs", "plan", "review", "fix", "smoke"}
@@ -51,7 +51,7 @@ COLUMNS = (
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
     "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
-    "stopped_by_switch, restart_retries"
+    "stopped_by_switch, restart_retries, reason_kind, reason_facts"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
@@ -247,7 +247,7 @@ def renew(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> 
         if row["stopped_by_switch"] and row["task_type"] != "plan" and row["goal_id"] == task.goal_id:
             return None
         cur.execute(
-            "UPDATE tasks.task SET status = %s, status_reason = %s, resume = %s, resume_by = NULL, "
+            "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = NULL, "
             "retries = retries + 1, "
             "cancel_requested = false, stopped_by_switch = false, waiting_on = NULL, updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, title = %s, description = %s, acceptance_checks = %s, paths = %s, "
@@ -390,7 +390,7 @@ def set_status(
     that leaves running stops waiting). Returns (task, previous status)."""
     if status not in TRANSITIONS:
         raise TaskError(f"unknown status {status!r}")
-    allowed = {"pr_url", "head_sha", "owner", "waiting_on"}
+    allowed = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts"}
     if set(fields) - allowed:
         raise TaskError(f"set_status takes only {sorted(allowed)}")
     if fields.get("waiting_on") and fields["waiting_on"] not in WAITING_ON:
@@ -408,6 +408,11 @@ def set_status(
         if status != previous and status not in TRANSITIONS[previous]:
             raise TaskError(f"a {previous} task cannot become {status}")
         sets = ["status = %s", "status_reason = %s", "updated_at = now()"]
+        # A reason with no kind is cleaned when a person reads it: the kind of an earlier change must not stay.
+        fields["reason_kind"] = fields.get("reason_kind") or None
+        fields["reason_facts"] = (
+            Jsonb(fields["reason_facts"]) if fields.get("reason_kind") and fields.get("reason_facts") else None
+        )
         if status != previous:
             sets.append("status_changed_at = now()")
         if status not in ("running", "canceled"):
@@ -463,6 +468,10 @@ def _jsonable(row: dict) -> dict:
         row["max_usd"] = str(row["max_usd"])
     if "spent_carried_usd" in row:
         row["spent_carried_usd"] = str(row["spent_carried_usd"])
+    if "status_reason" in row:
+        # What a person reads for the task's last status change: its kind's sentence at every voice, or the
+        # reason cleaned (said.py `served`).
+        row["said"] = said.served(row["status_reason"], row.get("reason_kind"), row.get("reason_facts"))
     return row
 
 
@@ -554,7 +563,7 @@ def requeue(
         if complexity:
             what += " with a stronger model"
         cur.execute(
-            "UPDATE tasks.task SET status = 'queued', status_reason = %s, resume = %s, resume_by = 'operator', "
+            "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = 'operator', "
             "retries = retries + 1, stopped_by_switch = false, "
             "cancel_requested = false, waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, complexity = coalesce(%s, complexity) "
@@ -614,7 +623,7 @@ def drive(
         # A retried task resumes at its pull request when it has one, and starts over when it has none.
         resume = action if action != "retry" else ("review" if row["pr_url"] else None)
         cur.execute(
-            "UPDATE tasks.task SET status = 'queued', status_reason = %s, resume = %s, resume_by = 'supervisor', "
+            "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = 'supervisor', "
             "retries = retries + 1, "
             "drives = CASE WHEN %s THEN 0 ELSE drives + %s END, "
             "restart_retries = CASE WHEN %s THEN 0 ELSE restart_retries + %s END, cancel_requested = false, waiting_on = NULL, "
@@ -679,7 +688,7 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
             reason = f"{why}, so the Task Manager sent it back to the queue (recovery {row['recoveries'] + 1})"
         recovered = 1 if status == "queued" else 0
         cur.execute(
-            "UPDATE tasks.task SET status = %s, status_reason = %s, resume = %s, resume_by = NULL, "
+            "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = NULL, "
             "waiting_on = NULL, "
             "retries = retries + %s, recoveries = recoveries + %s, spent_carried_usd = %s, "
             "cancel_requested = false, updated_at = now(), status_changed_at = now() "

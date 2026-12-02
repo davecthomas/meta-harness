@@ -134,7 +134,9 @@ async def load_task(task_id: str) -> TaskSpec:
 @activity.defn
 async def set_task_status(request: TaskStatusRequest) -> str:
     """Moves the task. Returns the status it has now; a repeat of the same move is a no-op."""
-    fields = {"pr_url": request.pr_url} if request.pr_url else {}
+    fields: dict = {"pr_url": request.pr_url} if request.pr_url else {}
+    if request.reason_kind:
+        fields.update(reason_kind=request.reason_kind, reason_facts=request.reason_facts or {})
     try:
         task = await asyncio.to_thread(
             lambda: _tasks().set_status(request.task_id, request.status, request.reason or None, **fields)

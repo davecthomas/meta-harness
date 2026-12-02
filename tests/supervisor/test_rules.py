@@ -208,7 +208,7 @@ def test_a_ready_task_no_model_reviewed_is_a_persons_to_merge_at_every_level(aut
     facts = dataclasses.replace(_ready(how, unreviewed=True, autonomy=autonomy), auto_merge=auto)
     waits = decide(facts)
     assert (waits.owner, waits.situation, waits.action) == ("operator", "merge_unreviewed", "")
-    assert "no model could review" in waits.reason and "Review the change" in waits.ask
+    assert "no model could review" in waits.reason and "press Merge" in waits.ask
     assert moves.ranked(waits.situation, facts) == ("open_pull_request", "merge")
 
 

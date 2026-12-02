@@ -39,7 +39,7 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
-from meta_harness import acting, db, fallback, outside, owners, user_keys
+from meta_harness import acting, db, fallback, outside, owners, said, user_keys
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness.run_service import code_host
 from meta_harness.run_service.activities import HELD_FOR_OPERATOR
@@ -215,11 +215,14 @@ class Supervisor:
                         "reason": decision.reason,
                         "ask": decision.ask,
                         **({"system": decision.system} if decision.system else {}),
+                        "kind": decision.kind,
+                        "facts": decision.facts,
+                        "said": said.served(decision.reason, decision.kind, decision.facts),
                     },
                     task_id=task["id"],
                     actor="supervisor",
-                    # The version that knows the owner `outside` and its system.
-                    schema_version=2,
+                    # The version that carries the decision's kind and facts and what a person reads (said.py).
+                    schema_version=3,
                 )
             if decision.action and _due(decision, earlier if not changed else None, now):
                 await self._act(task, goal, pull, decision, result)

@@ -21,7 +21,7 @@ all of them to prove it. A new status or sub-state with no rule fails that test,
 from being left with no one again.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -365,11 +365,20 @@ class Decision:
     saw: str = ""
     # For the owner `outside`: the id of the system the task waits on (outside.IDS). Empty otherwise.
     system: str = ""
+    # The sentence a person reads for this decision (said.py KINDS), and the facts it names: a pull request's
+    # number, an issue's key, a goal's status. Stable, so the words can change without a rule changing.
+    kind: str = ""
+    facts: dict[str, Any] = field(default_factory=dict, hash=False)
 
 
 def _pr(facts: Facts) -> str:
     """The task's pull request by its number, as a person is told of it."""
     return f"pull request #{facts.number}" if facts.number else "its pull request"
+
+
+def _named(facts: Facts) -> dict[str, Any]:
+    """What a person's sentence names of the task: its pull request's number, when it has one."""
+    return {"number": facts.number} if facts.number else {}
 
 
 def _pr_first(facts: Facts) -> str:
@@ -402,6 +411,8 @@ def decide(facts: Facts) -> Decision:
             owner="operator",
             action="",
             ask=ask,
+            kind="asked_first",
+            facts={"does": does, **_named(facts)},
             moves=tuple(dict.fromkeys(offered)),
             saw=moves.account(facts),
         )
@@ -412,14 +423,23 @@ def decide(facts: Facts) -> Decision:
         and facts.autonomy in ASKS_NOBODY
         and facts.goal == "active"
     ):
-        decision = replace(decision, owner="planner", situation=SET_ASIDE, ask="")
+        decision = replace(decision, owner="planner", situation=SET_ASIDE, ask="", kind=SET_ASIDE)
     return replace(decision, moves=offered, saw=moves.account(facts))
 
 
 def waiting_on(system: str, saw: str = "") -> Decision:
     """The decision for a task that waits on this outside system: nothing is done, and the reason is the one
     sentence a person reads about it (outside.says)."""
-    return Decision("outside", WAITS_ON_OUTSIDE, outside.says(system), action="wait", saw=saw, system=system)
+    return Decision(
+        "outside",
+        WAITS_ON_OUTSIDE,
+        outside.says(system),
+        action="wait",
+        saw=saw,
+        system=system,
+        kind=WAITS_ON_OUTSIDE,
+        facts={"system": system},
+    )
 
 
 def _waits_on(decision: Decision, facts: Facts) -> str:
@@ -445,7 +465,7 @@ def _waits_on(decision: Decision, facts: Facts) -> str:
 def _permission(facts: Facts) -> Decision:
     """A task that lacks what only a person can give: asked of them at every level, with the fix as a move."""
     situation, reason, ask, _ = PERMISSIONS[facts.permission]
-    return Decision("operator", situation, reason, ask=ask)
+    return Decision("operator", situation, reason, ask=ask, kind=situation)
 
 
 def _decide(facts: Facts) -> Decision:
@@ -468,6 +488,8 @@ def _decide(facts: Facts) -> Decision:
                 "planner",
                 "canceled",
                 "the task and its goal were canceled, and its pull request stays open on the code host",
+                kind="canceled_pull_open",
+                facts=_named(facts),
             )
         if (
             facts.stopped_by_switch
@@ -478,7 +500,8 @@ def _decide(facts: Facts) -> Decision:
                 "operator",
                 "stopped_by_switch",
                 "the kill switch stopped it",
-                ask="Retry it to continue",
+                ask="Retry it to continue.",
+                kind="stopped_by_switch",
             )
         if facts.pull == "open":
             return Decision(
@@ -487,15 +510,23 @@ def _decide(facts: Facts) -> Decision:
                 "the task was canceled and its pull request is still open",
                 ask=f"{_pr_first(facts)} is still open. Merge it or close it on GitHub: Muxxy does neither for a canceled "
                 "task.",
+                kind="canceled_with_pull_request",
+                facts=_named(facts),
             )
-        return Decision("planner", "canceled", "the task was canceled: nothing is left to do for it")
+        return Decision("planner", "canceled", "the task was canceled: nothing is left to do for it", kind="canceled")
     raise ValueError(f"no rule for a {status} task")
 
 
 def _failed(facts: Facts) -> Decision:
     if facts.goal in ("canceled", "met"):
         ended = "was canceled" if facts.goal == "canceled" else "was completed"
-        return Decision("planner", "failed_goal_ended", f"the task failed, and its goal {ended}: nothing is left to do")
+        return Decision(
+            "planner",
+            "failed_goal_ended",
+            f"the task failed, and its goal {ended}: nothing is left to do",
+            kind="failed_goal_ended",
+            facts={"ended": ended},
+        )
     if facts.permission in PERMISSIONS:
         return _permission(facts)
     if facts.after_outside and facts.goal in RUNNABLE:
@@ -505,6 +536,7 @@ def _failed(facts: Facts) -> Decision:
             "retry_after_outside",
             "the system this task waited on is back, so the Task Manager runs it again",
             action="retry",
+            kind="retry_after_outside",
         )
     if facts.failure == "unread":
         return Decision(
@@ -512,6 +544,7 @@ def _failed(facts: Facts) -> Decision:
             "failure_unread",
             "Muxxy could not yet read why the task failed, and reads it again shortly",
             action="wait",
+            kind="failure_unread",
         )
     if facts.failure == "transient" and facts.goal in RUNNABLE:
         if facts.failed_long_ago:
@@ -520,13 +553,16 @@ def _failed(facts: Facts) -> Decision:
                 "failed_long_ago",
                 "the task failed because of a problem outside it, too long ago for the Task Manager to retry it without asking",
                 ask="Retry it if you still want the work: it should run now. Otherwise close its issue.",
+                kind="failed_long_ago",
             )
         if not facts.drives_left and facts.restarted:
             return Decision(
                 "operator",
                 "failed_restarts_used",
                 f"the task failed again because the worker restarted, after the Task Manager retried it {facts.restart_retries} times for that",
-                ask="Check that the worker is not restarting in a loop, then retry the task from its page.",
+                ask="Retry it once the worker stays up, or cancel it if you no longer want the work.",
+                kind="failed_restarts_used",
+                facts={"retries": facts.restart_retries},
             )
         if not facts.drives_left:
             return Decision(
@@ -534,6 +570,7 @@ def _failed(facts: Facts) -> Decision:
                 "failed_retries_used",
                 "the task failed again because of a problem outside it, after the Task Manager retried it as often as it may",
                 ask="Retry it, or cancel it if you no longer want the work.",
+                kind="failed_retries_used",
             )
         if not facts.retry_due:
             return Decision(
@@ -541,14 +578,22 @@ def _failed(facts: Facts) -> Decision:
                 "retry_waiting",
                 "the task failed because of a problem outside it, and the Task Manager retries it after a wait",
                 action="wait",
+                kind="retry_waiting",
             )
-        return Decision("supervisor", "retry_due", "the task failed because of a problem outside it", action="retry")
+        return Decision(
+            "supervisor",
+            "retry_due",
+            "the task failed because of a problem outside it",
+            action="retry",
+            kind="retry_due",
+        )
     if facts.failure == "permanent" and facts.goal in SWEPT and facts.split_left and not facts.stronger_left:
         return Decision(
             "planner",
             "failed_too_large",
             "its run failed on the strongest model. The Goal Planner splits its issue into smaller ones, which run "
             "in its place",
+            kind="failed_too_large",
         )
     if facts.failure == "permanent" and facts.goal in RUNNABLE and facts.stronger_left and not facts.failed_long_ago:
         return Decision(
@@ -556,6 +601,7 @@ def _failed(facts: Facts) -> Decision:
             "failed_try_stronger",
             "the task failed on its own work, and a stronger model has not tried it yet",
             action="retry_stronger",
+            kind="failed_try_stronger",
         )
     return Decision(
         "operator",
@@ -566,6 +612,8 @@ def _failed(facts: Facts) -> Decision:
         ask="Retry it, or cancel it if you no longer want the work."
         if facts.failure == "permanent"
         else "Resume the goal, then retry the task.",
+        kind="failed" if facts.failure == "permanent" else "failed_goal_held",
+        facts={"goal": facts.goal},
     )
 
 
@@ -577,18 +625,28 @@ def _running(facts: Facts) -> Decision:
             if facts.workflow == "ended"
             else "the task is marked running and nothing is running it"
         )
-        return Decision("supervisor", "no_workflow", why, action="recover")
+        return Decision(
+            "supervisor",
+            "no_workflow",
+            why,
+            action="recover",
+            kind="no_workflow_ended" if facts.workflow == "ended" else "no_workflow_none",
+        )
     if facts.workflow == "unknown":
         # Temporal could not be asked: the task is not known to be moving, and nobody can move it until it
         # answers. It is Muxxy's own system, so nobody is asked.
         return waiting_on("temporal")
     if facts.cancel_requested:
-        return Decision("workflow", "stopping", "it was asked to cancel, and its run is stopping")
+        return Decision("workflow", "stopping", "it was asked to cancel, and its run is stopping", kind="stopping")
     if facts.goal == "canceled":
         # A canceled goal's work stops, whatever its task was doing: mid-run, or waiting on a budget nobody
         # will raise now. Its pull request, if it has one, stays open on the code host.
         return Decision(
-            "supervisor", "goal_ended", "its goal was canceled, so its run is stopped", action="cancel_for_goal"
+            "supervisor",
+            "goal_ended",
+            "its goal was canceled, so its run is stopped",
+            action="cancel_for_goal",
+            kind="goal_ended_running",
         )
     if facts.waiting_on == "budget" and facts.raise_left:
         return Decision(
@@ -597,6 +655,7 @@ def _running(facts: Facts) -> Decision:
             "the task reached its spend limit. The Task Manager can raise it enough for the next run, to at most twice "
             "the limit and within its goal's budget",
             action="raise_limit",
+            kind="budget_hold_raise",
         )
     if facts.waiting_on == "budget" and facts.over_ceiling and facts.goal in SWEPT and facts.autonomy != "ask":
         # The ceiling is a hard cap, so nothing lifts this hold. Waiting out its day only holds a running
@@ -606,6 +665,7 @@ def _running(facts: Facts) -> Decision:
             "budget_hold_ceiling",
             "its next run needs more than any one task may spend, so raising its limit cannot help",
             action="end_hold",
+            kind="budget_hold_ceiling_ended",
         )
     if facts.waiting_on == "budget" and facts.own_limit and facts.goal in SWEPT and facts.autonomy in ASKS_NOBODY:
         # Its own limit, which the Task Manager may not raise further. Waiting a day for a person only holds
@@ -615,6 +675,7 @@ def _running(facts: Facts) -> Decision:
             "budget_hold_ended",
             "it reached its spend limit, and the Task Manager may not raise it further",
             action="end_hold",
+            kind="budget_hold_ended",
         )
     if facts.waiting_on == "budget" and facts.over_ceiling:
         return Decision(
@@ -624,6 +685,7 @@ def _running(facts: Facts) -> Decision:
             "cannot be raised",
             ask="End the task: its pull request stays open, and you can retry the task or start it over. Or first "
             "raise the most one task may spend, in the task policy.",
+            kind="budget_hold_ceiling",
         )
     if facts.waiting_on == "budget":
         return Decision(
@@ -631,6 +693,7 @@ def _running(facts: Facts) -> Decision:
             "budget_hold",
             "the task is paused: it reached its spend limit, or its goal reached its budget",
             ask="Raise its spend limit or its goal's budget to carry on, or end the task.",
+            kind="budget_hold",
         )
     if facts.waiting_on == "review":
         return Decision(
@@ -638,6 +701,7 @@ def _running(facts: Facts) -> Decision:
             "review_hold",
             "its review asks for changes, and the fix run waits so you can read the findings first",
             ask="Dismiss findings that are wrong, or let the fix run start now.",
+            kind="review_hold",
         )
     if facts.waiting_on == "operator_review":
         return Decision(
@@ -645,6 +709,7 @@ def _running(facts: Facts) -> Decision:
             "operator_review",
             "a person took over this review round, and the task waits for their verdict",
             ask="Submit the review's verdict, or give the review back to the agent.",
+            kind="operator_review",
         )
     if facts.waiting_on == "workflow_change":
         return Decision(
@@ -652,16 +717,22 @@ def _running(facts: Facts) -> Decision:
             "workflow_change",
             "it changed a workflow file, which GitHub runs with the repository's secrets as soon as it is pushed. "
             "Nothing is pushed until you approve the change",
-            ask="Read the change on the task's page, then press Approve and push, or cancel the task.",
+            ask="Approve and push the change on the task's page if it is right, or cancel the task.",
+            kind="workflow_change",
         )
-    return Decision("workflow", "working", "the task is running")
+    return Decision("workflow", "working", "the task is running", kind="working")
 
 
 def _queued(facts: Facts) -> Decision:
     if facts.goal in ("canceled", "met"):
         ended = "was canceled" if facts.goal == "canceled" else "was completed"
         return Decision(
-            "supervisor", "goal_ended", f"its goal {ended}, so it will never start", action="cancel_for_goal"
+            "supervisor",
+            "goal_ended",
+            f"its goal {ended}, so it will never start",
+            action="cancel_for_goal",
+            kind="goal_ended_not_started",
+            facts={"ended": ended},
         )
     if facts.admitted and facts.workflow in ("ended", "none"):
         why = (
@@ -669,13 +740,11 @@ def _queued(facts: Facts) -> Decision:
             if facts.workflow == "ended"
             else "the scheduler started it, and nothing is running it"
         )
-        return Decision("supervisor", "no_workflow", why, action="recover")
-    if facts.admitted and facts.workflow == "unknown":
-        return waiting_on("temporal")
+        return Decision("supervisor", "no_workflow", why, action="recover", kind="no_workflow_admitted")
     if facts.admitted and facts.workflow == "unknown":
         return waiting_on("temporal")
     if facts.admitted:
-        return Decision("workflow", "starting", "the scheduler started it, and it is about to run")
+        return Decision("workflow", "starting", "the scheduler started it, and it is about to run", kind="starting")
     if facts.goal in ("paused", "stalled", "planning"):
         return Decision(
             "operator",
@@ -684,15 +753,22 @@ def _queued(facts: Facts) -> Decision:
             ask="Resume the goal to let it start, or cancel the goal to end its tasks."
             if facts.goal != "planning"
             else "Approve the goal's plan to let it start.",
+            kind="goal_planning" if facts.goal == "planning" else "goal_not_active",
+            facts={"goal": facts.goal},
         )
-    return Decision("scheduler", "queued", "it is queued: the scheduler starts it, or says why it waits")
+    return Decision("scheduler", "queued", "it is queued: the scheduler starts it, or says why it waits", kind="queued")
 
 
 def _blocked(facts: Facts) -> Decision:
     if facts.goal in ("canceled", "met"):
         ended = "was canceled" if facts.goal == "canceled" else "was completed"
         return Decision(
-            "supervisor", "goal_ended", f"its goal {ended}, so it will never start", action="cancel_for_goal"
+            "supervisor",
+            "goal_ended",
+            f"its goal {ended}, so it will never start",
+            action="cancel_for_goal",
+            kind="goal_ended_not_started",
+            facts={"ended": ended},
         )
     if facts.goal in SWEPT and facts.dependency == "stuck":
         return Decision(
@@ -701,6 +777,8 @@ def _blocked(facts: Facts) -> Decision:
             f"it waits on {facts.blocker or 'an issue'}, whose task has stopped",
             ask=f"Retry or fix the task of {facts.blocker or 'that issue'} from the goal's page: this one is queued "
             "once that issue closes.",
+            kind="blocked_on_stuck",
+            facts={"key": facts.blocker},
         )
     if facts.goal in SWEPT and facts.dependency == "unheld":
         return Decision(
@@ -708,10 +786,15 @@ def _blocked(facts: Facts) -> Decision:
             "blocked_on_unheld",
             f"it waits on {facts.blocker or 'an issue'}, which is in no goal, so nothing is working on it",
             ask="Add that issue to a goal, or close it if it is done: this one is queued once it closes.",
+            kind="blocked_on_unheld",
+            facts={"key": facts.blocker},
         )
     if facts.goal in SWEPT:
         return Decision(
-            "planner", "blocked", "it waits on other issues, and the Goal Planner queues it once they close"
+            "planner",
+            "blocked",
+            "it waits on other issues, and the Goal Planner queues it once they close",
+            kind="blocked",
         )
     if facts.goal == "none":
         return Decision(
@@ -719,6 +802,7 @@ def _blocked(facts: Facts) -> Decision:
             "blocked_no_goal",
             "it waits on other issues and has no goal, so nothing will queue it when they close",
             ask="Cancel it. Make it again without the dependency once the other issues are done.",
+            kind="blocked_no_goal",
         )
     return Decision(
         "operator",
@@ -727,6 +811,8 @@ def _blocked(facts: Facts) -> Decision:
         ask="Resume the goal, or cancel it to end its tasks."
         if facts.goal != "planning"
         else "Approve the goal's plan.",
+        kind="goal_planning" if facts.goal == "planning" else "goal_not_active",
+        facts={"goal": facts.goal},
     )
 
 
@@ -737,6 +823,8 @@ def _parked(facts: Facts) -> Decision:
             "planner",
             "goal_ended",
             "its goal was canceled, so nothing more is done for it: its pull request stays open on the code host",
+            kind="canceled_pull_open",
+            facts=_named(facts),
         )
     if facts.pull in ("merged", "closed"):
         # A swept goal's sweep records the end; for any other task nothing would, so the supervisor does.
@@ -745,12 +833,16 @@ def _parked(facts: Facts) -> Decision:
                 "planner",
                 "pull_request_ended",
                 f"its pull request was {facts.pull}, and the Goal Planner ends the task",
+                kind="pull_request_ended",
+                facts={"state": facts.pull, **_named(facts)},
             )
         return Decision(
             "supervisor",
             "pull_request_ended",
             f"its pull request was {facts.pull}, so the Task Manager ends the task",
             action="end_at_pull_request",
+            kind="pull_request_ended",
+            facts={"state": facts.pull, **_named(facts)},
         )
     if facts.pull == "none":
         return Decision(
@@ -758,6 +850,7 @@ def _parked(facts: Facts) -> Decision:
             "parked_no_pull_request",
             "its run ended with changes to merge, and it has no pull request",
             ask="Start it over to open a pull request for its work, or cancel it.",
+            kind="parked_no_pull_request",
         )
     if facts.status == "review_unresolved" and facts.permission in PERMISSIONS:
         return _permission(facts)
@@ -767,6 +860,8 @@ def _parked(facts: Facts) -> Decision:
             "retry_after_outside",
             "the system its review waited on is back, so the Task Manager sends it back to review",
             action="review",
+            kind="retry_after_outside_review",
+            facts=_named(facts),
         )
     stopped = facts.status == "review_unresolved" and facts.failure == "transient" and not facts.failed_long_ago
     if stopped and facts.goal in SWEPT:
@@ -777,6 +872,8 @@ def _parked(facts: Facts) -> Decision:
                 "review_stopped",
                 "its review was stopped by a problem outside the task, not by its findings",
                 action="review",
+                kind="review_stopped",
+                facts=_named(facts),
             )
         if facts.drives_left:
             return Decision(
@@ -784,6 +881,8 @@ def _parked(facts: Facts) -> Decision:
                 "retry_waiting",
                 "its review was stopped by a problem outside the task, and the Task Manager sends it back to review after a wait",
                 action="wait",
+                kind="retry_waiting_review",
+                facts=_named(facts),
             )
     if facts.status == "review_unresolved" and facts.clean_review:
         # The review passed: what is left is the conflict, which a fresh set of fix rounds resolves first. A
@@ -793,20 +892,25 @@ def _parked(facts: Facts) -> Decision:
             if facts.mergeable in ("conflict", "unknown")
             else "its last review passed the commit its pull request is at, and it has not merged"
         )
+        conflicted = facts.mergeable in ("conflict", "unknown")
         if facts.goal in SWEPT and facts.drives_left:
             return Decision(
                 "supervisor",
                 "review_clean_conflict",
                 passed,
                 action="merge" if facts.auto_merge else "review",
+                kind="review_clean_conflict_resolve" if conflicted else "review_clean_unmerged_merge",
+                facts=_named(facts),
             )
         return Decision(
             "operator",
             "review_clean_conflict",
             passed,
             ask="Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes."
-            if facts.mergeable in ("conflict", "unknown")
+            if conflicted
             else "Merge it: its review passed.",
+            kind="review_clean_conflict" if conflicted else "review_clean_unmerged",
+            facts=_named(facts),
         )
     if facts.status == "review_unresolved" and facts.goal in SWEPT and facts.fix_again_left and facts.drives_left:
         return Decision(
@@ -814,6 +918,8 @@ def _parked(facts: Facts) -> Decision:
             "review_unresolved_fix_again",
             "its review still has findings that the fixes did not resolve, and a stronger model has not tried them",
             action="fix_again",
+            kind="review_unresolved_fix_again",
+            facts=_named(facts),
         )
     if facts.status == "review_unresolved" and facts.mergeable == "conflict":
         # Resolving a conflict needs no person: the review loop brings the base in and resolves it before it
@@ -824,26 +930,39 @@ def _parked(facts: Facts) -> Decision:
                 "review_unresolved_conflict",
                 "its review ended without passing, and its pull request conflicts with the default branch",
                 action="review",
+                kind="review_unresolved_conflict_fix",
+                facts=_named(facts),
             )
         if facts.goal in SWEPT and facts.start_over_left:
             return _start_over(
                 "review_unresolved_conflict",
                 "its pull request conflicts with the default branch, and the fix runs did not resolve the conflict",
+                "start_over_conflict",
+                facts,
             )
         return Decision(
             "operator",
             "review_unresolved_conflict",
             "its review ended without passing, and its pull request conflicts with the default branch",
             ask="Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes.",
+            kind="review_unresolved_conflict",
+            facts=_named(facts),
         )
     if facts.status == "review_unresolved" and facts.goal in SWEPT and facts.start_over_left:
-        return _start_over("review_unresolved", "its review ended without passing, and its fix rounds are used up")
+        return _start_over(
+            "review_unresolved",
+            "its review ended without passing, and its fix rounds are used up",
+            "start_over_unresolved",
+            facts,
+        )
     if facts.status == "review_unresolved":
         return Decision(
             "operator",
             "review_unresolved",
             "its review ended without passing, and its pull request is open",
             ask="Retry it, with a stronger model when one has not tried, or merge it as it is.",
+            kind="review_unresolved",
+            facts=_named(facts),
         )
     merges_itself = facts.auto_merge and facts.goal in SWEPT
     if facts.held_for_operator and (not merges_itself or facts.merge_refused_at_head):
@@ -854,15 +973,19 @@ def _parked(facts: Facts) -> Decision:
             "merge_held",
             "its review passed, and its pull request changes files that run with Muxxy's own access once merged, "
             "so a person merges it",
-            ask=f"Check the change in {_pr(facts)}, then press Merge on the task's page.",
+            ask=f"If the change in {_pr(facts)} to those files is right, press Merge on the task's page.",
+            kind="merge_held",
+            facts=_named(facts),
         )
     if facts.unreviewed:
         return Decision(
             "operator",
             "merge_unreviewed",
             "no model could review its pull request, so a person decides whether it merges",
-            ask=f"Review the change in {_pr(facts)}, then press Merge on the task's page. A sysadmin can add "
+            ask=f"If the change in {_pr(facts)} is what you want, press Merge on the task's page. A sysadmin can add "
             "another model under AI models, Review a pull request.",
+            kind="merge_unreviewed",
+            facts=_named(facts),
         )
     if (facts.auto_merge and facts.goal in SWEPT) or (facts.merge_asked and facts.goal in RUNNABLE):
         return _to_merge(facts)
@@ -873,13 +996,15 @@ def _parked(facts: Facts) -> Decision:
         if facts.goal != "none"
         else "its review passed and its pull request is open, and it has no goal to merge it",
         ask=f"Merge {_pr(facts)}: its review passed.",
+        kind="ready",
+        facts=_named(facts),
     )
 
 
-def _start_over(situation: str, why: str) -> Decision:
+def _start_over(situation: str, why: str, kind: str, facts: Facts) -> Decision:
     """The last step the supervisor takes by itself for a task parked at a pull request that is going nowhere:
     start it over on the base as it is now, once (remedies/start_over.py)."""
-    return Decision("supervisor", situation, why, action="start_over")
+    return Decision("supervisor", situation, why, action="start_over", kind=kind, facts=_named(facts))
 
 
 def _to_merge(facts: Facts) -> Decision:
@@ -900,6 +1025,8 @@ def _to_merge(facts: Facts) -> Decision:
             "met yet",
             ask=f"GitHub wants something only a person gives before {_pr(facts)} merges, such as an approval. Give "
             "it on GitHub, then press Merge on the task's page.",
+            kind="merge_blocked",
+            facts=_named(facts),
         )
     if how in ("checks_pending", "unknown"):
         waiting = (
@@ -914,8 +1041,17 @@ def _to_merge(facts: Facts) -> Decision:
                 f"{waiting}, and that has not changed in a day",
                 ask=f"Press Restart checks to start the checks of {_pr(facts)} again, or press Merge to try the "
                 "merge now.",
+                kind="merge_wait_stale",
+                facts={"on": how, **_named(facts)},
             )
-        return Decision("supervisor", "merge_waiting", f"{waiting}, so the merge waits", action="wait")
+        return Decision(
+            "supervisor",
+            "merge_waiting",
+            f"{waiting}, so the merge waits",
+            action="wait",
+            kind="merge_waiting",
+            facts={"on": how, **_named(facts)},
+        )
     if how == "clean":
         # Asking for a merge the code host would take spends nothing and is none of the task's tries: its tries
         # are for work that failed, and on a busy base they are soon used up by the base moving under it. So it
@@ -928,16 +1064,27 @@ def _to_merge(facts: Facts) -> Decision:
                 f"GitHub says {_pr(facts)} can merge, and refused the merge when the Task Manager asked",
                 ask=f"Press Merge to try the merge of {_pr(facts)} again. If GitHub refuses it again, it says why "
                 "on the task's page.",
+                kind="merge_refused",
+                facts=_named(facts),
             )
         # The commit is in the reason, so the ledger knows the merge was asked for at it (loop._merge_refused_at).
         at = f" at {facts.head[:12]}" if facts.head else ""
-        return Decision("supervisor", "merge_due", f"its pull request can merge now{at}", action="merge")
+        return Decision(
+            "supervisor",
+            "merge_due",
+            f"its pull request can merge now{at}",
+            action="merge",
+            kind="merge_due",
+            facts=_named(facts),
+        )
     what = {
         "conflict": ("merge_conflict", "its pull request conflicts with the default branch", "merge"),
         "checks_failed": ("merge_checks_failed", "its pull request's checks failed after its review", "review"),
     }[how]
     if not facts.drives_left and how == "conflict" and facts.start_over_left:
-        return _start_over("merge_conflict", f"{what[1]}, and the fix runs did not resolve the conflict")
+        return _start_over(
+            "merge_conflict", f"{what[1]}, and the fix runs did not resolve the conflict", "start_over_conflict", facts
+        )
     if not facts.drives_left:
         return Decision(
             "operator",
@@ -945,8 +1092,17 @@ def _to_merge(facts: Facts) -> Decision:
             f"{what[1]}, and the Task Manager has already sent it back as often as it may",
             ask=f"{_pr_first(facts)} keeps coming back. Choose what happens to it: merge it, retry it or cancel "
             "the task.",
+            kind="merge_tries_used",
+            facts={"on": how, **_named(facts)},
         )
-    return Decision("supervisor", what[0], what[1], action=what[2])
+    return Decision(
+        "supervisor",
+        what[0],
+        what[1],
+        action=what[2],
+        kind="merge_conflict" if how == "conflict" else "merge_checks_failed",
+        facts=_named(facts),
+    )
 
 
 def _checks_missing(facts: Facts) -> Decision:
@@ -963,6 +1119,8 @@ def _checks_missing(facts: Facts) -> Decision:
             "checks_missing_waiting",
             f"GitHub has not started the checks {_pr(facts)} needs ({names}) yet, so the merge waits for them",
             action="wait",
+            kind="checks_missing_waiting",
+            facts={"checks": list(facts.missing_checks), **_named(facts)},
         )
     if not facts.checks_restarted:
         return Decision(
@@ -971,6 +1129,8 @@ def _checks_missing(facts: Facts) -> Decision:
             f"GitHub never started the checks {_pr(facts)} needs ({names}), so the Task Manager closes and reopens "
             "it to start them",
             action="restart_checks",
+            kind="checks_missing",
+            facts={"checks": list(facts.missing_checks), **_named(facts)},
         )
     return Decision(
         "operator",
@@ -979,4 +1139,116 @@ def _checks_missing(facts: Facts) -> Decision:
         "reopened it",
         ask=f"GitHub still has not run {names} on {_pr(facts)}. Press Restart checks to have it start them again, "
         "or start the task over.",
+        kind="checks_missing_restarted",
+        facts={"checks": list(facts.missing_checks), **_named(facts)},
     )
+
+
+@dataclass(frozen=True)
+class Rule:
+    """What a kind of decision is: the situations that record it, who has the task, the obvious step it takes
+    without asking (first principle 4: a conflict, a flaky check, a merge that passed, a retry after a system
+    failure, a stronger model), and the fact that bounds a step it repeats (principle 5)."""
+
+    situations: tuple[str, ...]
+    owners: tuple[str, ...]
+    obvious: str = ""
+    limit: str = ""
+
+
+# Each limit's fact, and its value once the limit is used up: a step it bounds is not taken then.
+LIMITS = {
+    "drives_left": False,
+    "after_outside": False,
+    "stronger_left": False,
+    "fix_again_left": False,
+    "start_over_left": False,
+    "raise_left": False,
+    "merge_refused_at_head": True,
+    "checks_restarted": True,
+}
+# The steps that repeat something already tried: each has a limit.
+REPEATS = ("retry", "review", "retry_stronger", "fix_again", "start_over", "restart_checks", "merge", "raise_limit")
+# The obvious steps principle 4 names.
+OBVIOUS = ("conflict", "flaky_check", "merge", "system_retry", "stronger")
+
+_OP, _SUP, _PLAN, _WF = ("operator",), ("supervisor",), ("planner",), ("workflow",)
+# Every kind of decision `decide` makes (said.py KINDS holds its sentence). A rule that records a kind missing
+# here, or a kind here that no facts reach, fails tests/test_principles.py.
+RULES: dict[str, Rule] = {
+    # The goal asks before the supervisor acts: whatever the situation, the step is offered as the first button.
+    "asked_first": Rule(("*",), _OP),
+    SET_ASIDE: Rule((SET_ASIDE,), _PLAN),
+    WAITS_ON_OUTSIDE: Rule((WAITS_ON_OUTSIDE,), ("outside",)),
+    "needs_github_connection": Rule(("needs_github_connection",), _OP),
+    "needs_model_key": Rule(("needs_model_key",), _OP),
+    "needs_github_app": Rule(("needs_github_app",), _OP),
+    "canceled_pull_open": Rule(("canceled", "goal_ended"), _PLAN),
+    "stopped_by_switch": Rule(("stopped_by_switch",), _OP),
+    "canceled_with_pull_request": Rule(("canceled_with_pull_request",), _OP),
+    "canceled": Rule(("canceled",), _PLAN),
+    "failed_goal_ended": Rule(("failed_goal_ended",), _PLAN),
+    "retry_after_outside": Rule(("retry_after_outside",), _SUP, "system_retry", "after_outside"),
+    "failure_unread": Rule(("failure_unread",), _SUP),
+    "failed_long_ago": Rule(("failed_long_ago",), _OP),
+    "failed_restarts_used": Rule(("failed_restarts_used",), _OP),
+    "failed_retries_used": Rule(("failed_retries_used",), _OP),
+    "retry_waiting": Rule(("retry_waiting",), _SUP),
+    "retry_due": Rule(("retry_due",), _SUP, "system_retry", "drives_left"),
+    "failed_too_large": Rule(("failed_too_large",), _PLAN),
+    "failed_try_stronger": Rule(("failed_try_stronger",), _SUP, "stronger", "stronger_left"),
+    "failed": Rule(("failed",), _OP),
+    "failed_goal_held": Rule(("failed",), _OP),
+    "no_workflow_ended": Rule(("no_workflow",), _SUP),
+    "no_workflow_none": Rule(("no_workflow",), _SUP),
+    "no_workflow_admitted": Rule(("no_workflow",), _SUP),
+    "stopping": Rule(("stopping",), _WF),
+    "goal_ended_running": Rule(("goal_ended",), _SUP),
+    "goal_ended_not_started": Rule(("goal_ended",), _SUP),
+    "budget_hold_raise": Rule(("budget_hold_raise",), _SUP, "", "raise_left"),
+    "budget_hold_ceiling_ended": Rule(("budget_hold_ceiling",), _SUP),
+    "budget_hold_ended": Rule(("budget_hold_ended",), _SUP),
+    "budget_hold_ceiling": Rule(("budget_hold_ceiling",), _OP),
+    "budget_hold": Rule(("budget_hold",), _OP),
+    "review_hold": Rule(("review_hold",), _OP),
+    "operator_review": Rule(("operator_review",), _OP),
+    "workflow_change": Rule(("workflow_change",), _OP),
+    "working": Rule(("working",), _WF),
+    "starting": Rule(("starting",), _WF),
+    "goal_planning": Rule(("goal_not_active",), _OP),
+    "goal_not_active": Rule(("goal_not_active",), _OP),
+    "queued": Rule(("queued",), ("scheduler",)),
+    "blocked_on_stuck": Rule(("blocked_on_stuck",), _OP),
+    "blocked_on_unheld": Rule(("blocked_on_unheld",), _OP),
+    "blocked": Rule(("blocked",), _PLAN),
+    "blocked_no_goal": Rule(("blocked_no_goal",), _OP),
+    "pull_request_ended": Rule(("pull_request_ended",), ("planner", "supervisor")),
+    "parked_no_pull_request": Rule(("parked_no_pull_request",), _OP),
+    "retry_after_outside_review": Rule(("retry_after_outside",), _SUP, "system_retry", "after_outside"),
+    "review_stopped": Rule(("review_stopped",), _SUP, "system_retry", "drives_left"),
+    "retry_waiting_review": Rule(("retry_waiting",), _SUP),
+    "review_clean_conflict_resolve": Rule(("review_clean_conflict",), _SUP, "conflict", "drives_left"),
+    "review_clean_unmerged_merge": Rule(("review_clean_conflict",), _SUP, "merge", "drives_left"),
+    "review_clean_conflict": Rule(("review_clean_conflict",), _OP),
+    "review_clean_unmerged": Rule(("review_clean_conflict",), _OP),
+    "review_unresolved_fix_again": Rule(("review_unresolved_fix_again",), _SUP, "stronger", "fix_again_left"),
+    "review_unresolved_conflict_fix": Rule(("review_unresolved_conflict",), _SUP, "conflict", "drives_left"),
+    "start_over_conflict": Rule(("review_unresolved_conflict", "merge_conflict"), _SUP, "conflict", "start_over_left"),
+    "review_unresolved_conflict": Rule(("review_unresolved_conflict",), _OP),
+    "start_over_unresolved": Rule(("review_unresolved",), _SUP, "", "start_over_left"),
+    "review_unresolved": Rule(("review_unresolved",), _OP),
+    "merge_held": Rule(("merge_held",), _OP),
+    "merge_unreviewed": Rule(("merge_unreviewed",), _OP),
+    "ready": Rule(("ready",), _OP),
+    "merge_blocked": Rule(("merge_blocked",), _OP),
+    "merge_wait_stale": Rule(("merge_wait_stale",), _OP),
+    "merge_waiting": Rule(("merge_waiting",), _SUP),
+    "merge_refused": Rule(("merge_refused",), _OP),
+    "merge_due": Rule(("merge_due",), _SUP, "merge", "merge_refused_at_head"),
+    "merge_tries_used": Rule(("merge_tries_used",), _OP),
+    "merge_conflict": Rule(("merge_conflict",), _SUP, "conflict", "drives_left"),
+    "merge_checks_failed": Rule(("merge_checks_failed",), _SUP, "flaky_check", "drives_left"),
+    "checks_missing_waiting": Rule(("checks_missing_waiting",), _SUP),
+    "checks_missing": Rule(("checks_missing",), _SUP, "flaky_check", "checks_restarted"),
+    "checks_missing_restarted": Rule(("checks_missing_restarted",), _OP),
+}

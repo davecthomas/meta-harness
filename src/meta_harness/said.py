@@ -1,14 +1,17 @@
-"""What Muxxy says to a person about its work: the one place that turns a reason written for the log into words
-for the owner.
+"""What Muxxy says to a person about its work: one sentence for each situation, in the owner's words.
 
-Workflows, the Task Manager and the planner record why something happened in a sentence written for whoever
-reads the log: it may carry a commit hash, a model's id, a code host's API path and the JSON it answered, a
-field name or an exception's text. A person needs to know what happened and what comes next, in plain words,
-at the length and tone their voice setting asks for (planner/voice.py). `say` gives both: the plain words to
-show, and the raw reason, which the console keeps one click away under Details.
+Workflows and the Task Manager record each status change and each decision with a kind (a stable id) and its
+facts (a pull request's number, an issue's key, a round, check names, an amount), beside a reason written for
+whoever reads the log. `KINDS` holds what a person reads for each kind: what happened, and what comes next, in
+two sentences at low detail. `say` writes it at the length and tone of the reader's voice (planner/voice.py)
+and keeps the raw reason, which the console shows one click away under Details.
 
-The console has the same rules in `console/src/said.ts`, for the reasons it reads from events.
-`tests/said_cases.json` holds the cases both must meet, so the two cannot drift apart.
+A record from before kinds, or a reason with no kind, is cleaned instead: the cleaner takes out what it knows
+a person never needs (a commit hash, a model's id, an API path, JSON, a field name, an exception's name). The
+console keeps the same cleaner in `console/src/said.ts` for such old events, and draws every sentence with a
+kind from `served`, which the task read and the status events carry. `tests/said_cases.json` holds the cases
+both cleaners must meet, so the two cannot drift apart. tests/test_principles.py holds every kind to the first
+principles.
 """
 
 import re
@@ -87,6 +90,397 @@ class Said:
         return {"text": self.text, "raw": self.raw}
 
 
+@dataclass(frozen=True)
+class Kind:
+    """What a person reads for one kind of status change or decision. `what` says what happened and `next` what
+    comes next, together at most two sentences: that is the low detail. `more` is one sentence medium and high
+    detail add. Each is a template over the record's facts (`_Facts`)."""
+
+    what: str
+    next: str
+    more: str = ""
+
+
+# Every kind a workflow or the Task Manager records, with its sentences. Written in full words: a casual voice
+# gets contractions, a formal one keeps them out. tests/test_principles.py fails a kind recorded anywhere that is
+# missing here, and a sentence that leaks what was written for the log or runs past two sentences at low detail.
+KINDS: dict[str, Kind] = {
+    # --- The Task Manager's decisions (supervisor/rules.py) ---
+    "asked_first": Kind(
+        "Muxxy would {does} next.",
+        "Its goal asks before Muxxy acts, so the first button does it.",
+    ),
+    "set_aside": Kind(
+        "Muxxy tried every step it takes by itself, so it set this task aside.",
+        "The goal goes on without it, and its buttons stay here for you.",
+    ),
+    "waits_on_outside": Kind("{outside}", ""),
+    "needs_github_connection": Kind(
+        "GitHub no longer accepts the connection this task works through.",
+        "Reconnect GitHub, then retry the task.",
+    ),
+    "needs_model_key": Kind("The task has no model key to run with.", "Add a model key, then retry the task."),
+    "needs_github_app": Kind(
+        "Muxxy's GitHub App cannot reach this task's repository.",
+        "Install the app on the repository, or give it the access it lacks, then retry the task.",
+    ),
+    "canceled_pull_open": Kind(
+        "The task and its goal were canceled.", "{Pr} stays open on GitHub, and Muxxy does nothing more for it."
+    ),
+    "stopped_by_switch": Kind("The kill switch stopped this task.", "Retry it to carry on."),
+    "canceled_with_pull_request": Kind(
+        "The task was canceled, and {pr} is still open.",
+        "Merge it or close it on GitHub: Muxxy does neither for a canceled task.",
+    ),
+    "canceled": Kind("The task was canceled.", "Nothing is left to do for it."),
+    "failed_goal_ended": Kind("The task failed, and its goal {ended}.", "Nothing is left to do for it."),
+    "retry_after_outside": Kind(
+        "The system this task was waiting on is back.", "Muxxy runs it again now, and that try is not one of its own."
+    ),
+    "failure_unread": Kind("Muxxy has not read why the task failed yet.", "It reads it again shortly."),
+    "failed_long_ago": Kind(
+        "The task failed on a problem outside it, too long ago for Muxxy to retry it by itself.",
+        "Retry it if you still want the work, or close its issue.",
+    ),
+    "failed_restarts_used": Kind(
+        "The task failed again because Muxxy's worker restarted, after {retries} retries for that.",
+        "Retry it once the worker stays up, or cancel it.",
+    ),
+    "failed_retries_used": Kind(
+        "The task failed again on a problem outside it, and Muxxy has retried it as often as it may.",
+        "Retry it, or cancel it if you no longer want the work.",
+    ),
+    "retry_waiting": Kind(
+        "The task failed on a problem outside it.",
+        "Muxxy retries it after a short wait.",
+        "Nothing is needed from you.",
+    ),
+    "retry_due": Kind("The task failed on a problem outside it.", "Muxxy retries it now."),
+    "failed_too_large": Kind(
+        "The task failed on the strongest model.", "Muxxy splits its issue into smaller ones, which run in its place."
+    ),
+    "failed_try_stronger": Kind("The task failed on its own work.", "Muxxy tries it once more with a stronger model."),
+    "failed": Kind(
+        "The task failed, and another try would fail the same way.",
+        "Retry it, or cancel it if you no longer want the work.",
+    ),
+    "failed_goal_held": Kind(
+        "The task failed on a problem outside it, and its goal is {goal}, so a retry would not start.",
+        "Resume the goal, then retry the task.",
+    ),
+    "no_workflow_ended": Kind(
+        "The task's run ended without saying how the task ended.", "Muxxy picks it up again where it stopped."
+    ),
+    "no_workflow_none": Kind(
+        "The task is marked running, and nothing is running it.", "Muxxy picks it up again where it stopped."
+    ),
+    "no_workflow_admitted": Kind(
+        "The task was started, and its run went away before it began.", "Muxxy picks it up again."
+    ),
+    "stopping": Kind("The task was asked to cancel.", "Its run is stopping."),
+    "goal_ended_running": Kind("The task's goal was canceled.", "Muxxy stops its run."),
+    "goal_ended_not_started": Kind("The task's goal {ended}.", "Muxxy cancels the task, which never started."),
+    "budget_hold_raise": Kind(
+        "The task reached its spend limit.",
+        "Muxxy raises it enough for the next run, to at most twice the limit and within the goal's budget.",
+    ),
+    "budget_hold_ceiling_ended": Kind(
+        "The task's next run needs more than any one task may spend.",
+        "Muxxy ends the wait, and the task goes on from where it stands.",
+    ),
+    "budget_hold_ended": Kind(
+        "The task reached its spend limit, and Muxxy may not raise it further.",
+        "Muxxy ends the wait, and the task goes on from where it stands.",
+    ),
+    "budget_hold_ceiling": Kind(
+        "The task is paused: its next run needs more than any one task may spend.",
+        "End the task, or first raise the most one task may spend in the task policy.",
+    ),
+    "budget_hold": Kind(
+        "The task is paused at its spend limit or its goal's budget.",
+        "Raise the limit or the budget to carry on, or end the task.",
+    ),
+    "review_hold": Kind(
+        "The review asks for changes, and the fix run waits for you.",
+        "Dismiss findings that are wrong, or let the fix run start now.",
+    ),
+    "operator_review": Kind(
+        "You took over this review round.", "Submit your verdict, or give the review back to the agent."
+    ),
+    "workflow_change": Kind(
+        "The task changed a workflow file, which GitHub runs with the repository's secrets once it is pushed.",
+        "Approve and push the change if it is right, or cancel the task.",
+    ),
+    "working": Kind("The task is running.", "Muxxy says when it needs anything."),
+    "starting": Kind("The task was started.", "Its run begins in a moment."),
+    "goal_planning": Kind("The task's goal is still planning.", "Approve the goal's plan to let it start."),
+    "goal_not_active": Kind(
+        "The task's goal is {goal}, so the task does not start.", "Resume the goal to let it start."
+    ),
+    "queued": Kind("The task is queued.", "Muxxy starts it as soon as there is room."),
+    "blocked_on_stuck": Kind(
+        "The task waits on {key}, whose task has stopped.",
+        "Retry or fix that task from the goal's page, and this one is queued once {key} closes.",
+    ),
+    "blocked_on_unheld": Kind(
+        "The task waits on {key}, which is in no goal, so nothing is working on it.",
+        "Add {key} to a goal, or close it if it is done.",
+    ),
+    "blocked": Kind("The task waits on other issues.", "Muxxy queues it once they close."),
+    "blocked_no_goal": Kind(
+        "The task waits on other issues and has no goal, so nothing will queue it.",
+        "Cancel it, and make it again without the dependency once the other issues are done.",
+    ),
+    "pull_request_ended": Kind("{Pr} was {state}.", "Muxxy ends the task."),
+    "parked_no_pull_request": Kind(
+        "The task's run ended with work to merge, and it has no pull request.",
+        "Start it over to open one, or cancel it.",
+    ),
+    "retry_after_outside_review": Kind(
+        "The system the review of {pr} was waiting on is back.", "Muxxy sends it back to review now."
+    ),
+    "review_stopped": Kind(
+        "The review of {pr} stopped on a problem outside the task, not on its findings.",
+        "Muxxy sends it back to review now.",
+    ),
+    "retry_waiting_review": Kind(
+        "The review of {pr} stopped on a problem outside the task.", "Muxxy sends it back to review after a wait."
+    ),
+    "review_clean_conflict_resolve": Kind(
+        "The review of {pr} passed, and a conflict with the default branch kept it from merging.",
+        "Muxxy resolves the conflict, and it merges once a review passes.",
+    ),
+    "review_clean_unmerged_merge": Kind(
+        "The last review of {pr} passed, and it has not merged.", "Muxxy merges it once its checks pass."
+    ),
+    "review_clean_conflict": Kind(
+        "The review of {pr} passed, and a conflict with the default branch kept it from merging.",
+        "Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes.",
+    ),
+    "review_clean_unmerged": Kind("The last review of {pr} passed, and it has not merged.", "Merge it."),
+    "review_unresolved_fix_again": Kind(
+        "The fixes did not settle the review of {pr}.", "Muxxy gives it one more set of fix rounds on a stronger model."
+    ),
+    "review_unresolved_conflict_fix": Kind(
+        "The review of {pr} did not pass, and it conflicts with the default branch.",
+        "Muxxy resolves the conflict and sends it back to review.",
+    ),
+    "start_over_conflict": Kind(
+        "{Pr} conflicts with the default branch, and its fix runs did not resolve it.",
+        "Muxxy closes it and starts the task over from the current default branch.",
+    ),
+    "review_unresolved_conflict": Kind(
+        "The review of {pr} did not pass, and it conflicts with the default branch.",
+        "Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes.",
+    ),
+    "start_over_unresolved": Kind(
+        "The review of {pr} did not pass, and its fix rounds are used up.",
+        "Muxxy closes it and starts the task over from the current default branch.",
+    ),
+    "review_unresolved": Kind(
+        "The review of {pr} did not pass, and its fix rounds are used up.",
+        "Retry it, with a stronger model if one has not tried, or merge it as it is.",
+    ),
+    "merge_held": Kind(
+        "The review of {pr} passed, and it changes files that run with Muxxy's own access once merged.",
+        "Press Merge if the change to those files is right.",
+    ),
+    "merge_unreviewed": Kind(
+        "No model could review {pr}, so you decide whether it merges.",
+        "Press Merge if the change is what you want.",
+        "A sysadmin can add another model under AI models, Review a pull request.",
+    ),
+    "ready": Kind("The review of {pr} passed, and its goal leaves merging to you.", "Merge it."),
+    "merge_blocked": Kind(
+        "Every check {pr} needs passed, and GitHub still refuses the merge.",
+        "Give what GitHub wants on the pull request, such as an approval, then press Merge.",
+    ),
+    "merge_wait_stale": Kind(
+        "The merge of {pr} has waited a day on {on}.", "Press Restart checks to start its checks again, or Merge."
+    ),
+    "merge_waiting": Kind("The merge of {pr} waits on {on}.", "Muxxy merges it once they are done."),
+    "merge_refused": Kind(
+        "GitHub says {pr} can merge, and refused the merge when Muxxy asked.",
+        "Press Merge to try again: if GitHub refuses, the task's page says why.",
+    ),
+    "merge_due": Kind("{Pr} can merge now.", "Muxxy merges it."),
+    "merge_tries_used": Kind(
+        "{Pr} keeps coming back, and Muxxy has sent it back as often as it may.",
+        "Merge it, retry it or cancel the task.",
+    ),
+    "merge_conflict": Kind(
+        "{Pr} conflicts with the default branch.", "Muxxy resolves the conflict and merges it once a review passes."
+    ),
+    "merge_checks_failed": Kind(
+        "The checks of {pr} failed after its review.", "Muxxy runs them again, and fixes what still fails."
+    ),
+    "checks_missing_waiting": Kind(
+        "GitHub has not started the checks {pr} needs ({checks}) yet.", "The merge waits for them."
+    ),
+    "checks_missing": Kind(
+        "GitHub never started the checks {pr} needs ({checks}).", "Muxxy closes and reopens it to start them."
+    ),
+    "checks_missing_restarted": Kind(
+        "GitHub has not run {checks} on {pr}, even after Muxxy closed and reopened it.",
+        "Press Restart checks to try again, or start the task over.",
+    ),
+    # --- What a task's run says as it moves (run_service/workflows.py) ---
+    "run_started": Kind("The task's run started.", "Muxxy says when it needs anything.", "This is try {retries}."),
+    "attempts_to_pick": Kind("{count} attempts finished.", "Compare them and pick one to go on with."),
+    "security_checking": Kind(
+        "The task changed {files}.", "Another model checks the change for security before it is pushed."
+    ),
+    "security_fixing": Kind(
+        "A security review did not pass the change to {files}.", "A fix run is working on what it found."
+    ),
+    "back_to_review": Kind("{Pr} is open again.", "Its checks and a review come next."),
+    "waiting_for_checks": Kind("{Pr} is open.", "Muxxy waits for its checks."),
+    "reviewing": Kind("The checks of {pr} passed.", "Review {round} is running."),
+    "fixing_checks": Kind("Checks failed on {pr}: {checks}.", "A fix run is working on them."),
+    "fixing_findings": Kind("Review {round} of {pr} asked for changes.", "A fix run is making them."),
+    "fixing_security": Kind("A security review asked for changes to {pr}.", "A fix run is making them."),
+    "merge_checks_waiting": Kind("{Pr} merged.", "Muxxy waits for the checks on the default branch."),
+    "merge_checks_fixing": Kind(
+        "{Pr} merged, and then {checks} failed on the default branch.", "A fix run is working on it."
+    ),
+    "waiting_for_base": Kind(
+        "The review of {pr} passed, and the default branch's checks {how}.", "Muxxy merges it once they pass."
+    ),
+    "resolving_conflict": Kind("{Pr} conflicts with the default branch.", "A fix run is resolving the conflict."),
+    "conflict_resolved": Kind(
+        "The conflict of {pr} with the default branch is resolved.", "Its checks and a review come next."
+    ),
+    "run_canceled": Kind("The task was canceled.", "Its run stopped."),
+    "run_error": Kind(
+        "The task's run stopped on an error Muxxy did not expect.", "The Task Manager reads it and takes the next step."
+    ),
+    "run_code_host_error": Kind(
+        "GitHub refused what the task's run asked of it.", "The Task Manager reads why and takes the next step."
+    ),
+    "run_no_model_key": Kind("The task has no model key to run with.", "Add a model key, then retry the task."),
+    "run_config_error": Kind(
+        "The task's run could not start: its harness profile or model is not set up.",
+        "A sysadmin fixes the setting, then the task is retried.",
+    ),
+    "run_system_down": Kind(
+        "A system the task's run needs stopped answering.", "The Task Manager retries it once that system is back."
+    ),
+    "goal_budget_ended": Kind(
+        "The goal had no budget left for the task's runs, and {ended}.", "Raise the goal's budget, then retry the task."
+    ),
+    "spend_limit_used": Kind(
+        "The task spent its {usd} spend limit after {runs} runs.",
+        "The Task Manager decides what comes next: a raise within its rules, or you.",
+    ),
+    "run_ended_for_good": Kind(
+        "Run {run} stopped, and the task cannot go on from it.", "The Task Manager takes the next step."
+    ),
+    "every_candidate_failed": Kind(
+        "Every model the task could run on failed, after {runs} runs.",
+        "The Task Manager retries it if the cause was outside the task.",
+    ),
+    "nothing_changed": Kind(
+        "Run {run} finished and changed nothing.", "The Task Manager takes the next step, a stronger model first."
+    ),
+    "no_attempt_finished": Kind(
+        "None of the task's {count} attempts finished.", "The Task Manager takes the next step."
+    ),
+    "workflow_change_insecure": Kind(
+        "A security review did not pass the change to {files}, so nothing was pushed.",
+        "The Task Manager takes the next step.",
+    ),
+    "workflow_change_no_verdict": Kind(
+        "The security review of the change to {files} gave no verdict, so nothing was pushed.",
+        "The Task Manager takes the next step.",
+    ),
+    "workflow_change_not_approved": Kind(
+        "Nobody approved the change to {files} within a day, so nothing was pushed.",
+        "Retry the task to ask again, or cancel it.",
+    ),
+    "fix_spend_used": Kind(
+        "The task spent its spend limit before fix round {round} of {pr}.", "The Task Manager takes the next step."
+    ),
+    "fix_unfinished": Kind("Fix round {round} of {pr} did not finish.", "The Task Manager takes the next step."),
+    "fix_changed_nothing": Kind("Fix round {round} of {pr} changed nothing.", "The Task Manager takes the next step."),
+    "conflict_unresolved": Kind(
+        "{Pr} conflicts with the default branch, and {rounds} fix runs did not resolve it.",
+        "The Task Manager starts it over or asks you.",
+    ),
+    "security_no_verdict": Kind(
+        "The security review of {pr} gave no verdict, so it did not merge.", "The Task Manager takes it on."
+    ),
+    "review_no_verdict": Kind("Review {round} of {pr} gave no verdict.", "The Task Manager takes the next step."),
+    "insecure_no_round": Kind(
+        "A security review did not pass {pr}, and no fix round was left.", "The Task Manager takes the next step."
+    ),
+    "clean_conflict_no_round": Kind(
+        "The review of {pr} passed, and it conflicts with the default branch with no fix round left.",
+        "The Task Manager resolves the conflict next.",
+    ),
+    "fix_rounds_used": Kind(
+        "The review of {pr} used its {rounds} fix rounds without passing.", "The Task Manager takes the next step."
+    ),
+    "review_loop_stopped": Kind(
+        "The review of {pr} stopped on an error.", "The Task Manager sends it back to review if the cause was outside."
+    ),
+    "unreviewed": Kind("No model could review {pr}.", "Press Merge if the change is what you want."),
+    "ready_for_merge": Kind("The review of {pr} passed, and its goal leaves merging to you.", "Press Merge."),
+    "ready_no_goal": Kind("The review of {pr} passed, and it has no goal that merges it.", "Press Merge."),
+    "held_for_operator": Kind(
+        "The review of {pr} passed, and it changes files that run with Muxxy's own access once merged.",
+        "Press Merge if the change to those files is right.",
+    ),
+    "merge_refused_by_github": Kind(
+        "The review of {pr} passed, and GitHub would not merge it.", "The Task Manager sees the merge through."
+    ),
+    "base_failing": Kind(
+        "The review of {pr} passed, and the default branch's checks fail.",
+        "Muxxy is repairing the default branch, and merges this once it passes.",
+    ),
+    "base_pending": Kind(
+        "The review of {pr} passed, and the default branch's checks {how} after {minutes} minutes.",
+        "The Task Manager merges it once they pass.",
+    ),
+    "merged": Kind("{Pr} merged.", "Its checks on the default branch {checks_found}."),
+    "merged_before": Kind("{Pr} had already merged.", "The task is done."),
+    "already_done": Kind("The default branch already has this work.", "The task is done."),
+    "planned": Kind("The planning run finished.", "The planner reads its drafts into the goal's plan."),
+    "smoke_finished": Kind("The smoke run finished.", "The deploy goes on."),
+    "run_finished": Kind("The run finished.", "Nothing more is needed."),
+    "merge_checks_pending": Kind(
+        "{Pr} merged, and its checks on the default branch did not finish in 120 minutes.",
+        "The Task Manager takes the next step.",
+    ),
+    "merge_checks_fix_nothing": Kind(
+        "{Pr} merged, and {checks} failed on the default branch, and its fix changed nothing.",
+        "The Task Manager takes the next step.",
+    ),
+    "merge_checks_no_output": Kind(
+        "{Pr} merged, and {checks} failed on the default branch with no output to fix.",
+        "The Task Manager runs the checks again.",
+    ),
+    "merge_checks_rounds_used": Kind(
+        "{Pr} merged, and {checks} still fail on the default branch with the fix rounds used up.",
+        "The Task Manager takes the next step.",
+    ),
+    "merge_checks_spend_used": Kind(
+        "{Pr} merged, and {checks} failed on the default branch with the spend limit used up.",
+        "The Task Manager takes the next step.",
+    ),
+    "merge_checks_fix_unfinished": Kind(
+        "{Pr} merged, and the fix for {checks} on the default branch did not finish.",
+        "The Task Manager takes the next step.",
+    ),
+    "merge_fix_unresolved": Kind(
+        "The fix for {checks} after {pr} did not merge.", "The Task Manager takes the next step."
+    ),
+}
+
+# The kinds the Task Manager records (supervisor/rules.py), and those a task's run records (run_service/workflows.py).
+RUN_KINDS = frozenset(list(KINDS)[list(KINDS).index("run_started") :])
+DECISION_KINDS = frozenset(KINDS) - RUN_KINDS
+
+
 def _scrub(text: str) -> str:
     """The reason with every piece a person never needs taken out."""
     for pattern, put in _SCRUB:
@@ -140,9 +534,96 @@ def _sentence(text: str) -> str:
 _OUTSIDE = frozenset(outside.says(system) for system in outside.SYSTEMS)
 
 
-def say(raw: str | None, voice: dict[str, Any] | None = None) -> Said:
-    """The plain words for a reason written for the log, at this voice (planner/voice.py `of`)."""
+_ON = {
+    "checks_pending": "checks that have not finished",
+    "unknown": "GitHub, which has not said whether it can merge",
+    "conflict": "a conflict with the default branch",
+    "checks_failed": "checks that failed",
+}
+_FOUND = {
+    "passed": "passed",
+    "none": "had nothing to run",
+    "inherited": "passed, but for checks the default branch had already broken",
+}
+
+
+class _Facts(dict):
+    """A record's facts as a sentence names them, with plain words for any the record lacks."""
+
+    def __missing__(self, key: str) -> str:
+        number = self.get("number")
+        if key == "pr":
+            return f"pull request #{number}" if number else "its pull request"
+        if key == "Pr":
+            return f"Pull request #{number}" if number else "Its pull request"
+        if key == "outside":
+            return outside.says(str(self.get("system") or "temporal"))
+        if key == "checks_found":
+            return _FOUND.get(str(self.get("found") or "passed"), "passed")
+        if key == "on_words":
+            return _ON.get(str(self.get("on") or ""), "its checks")
+        defaults = {
+            "checks": "its checks",
+            "files": "a workflow file",
+            "key": "another issue",
+            "round": "",
+            "rounds": "all its",
+            "runs": "its",
+            "run": "the last",
+            "usd": "its",
+            "minutes": "the policy's",
+            "count": "Several",
+            "retries": "several",
+            "goal": "not running",
+            "ended": "ended",
+            "state": "closed",
+            "does": "take the next step",
+            "how": "have not passed",
+            "on": "its checks",
+        }
+        return defaults.get(key, "")
+
+
+def _filled(template: str, facts: dict[str, Any]) -> str:
+    """A template with its facts named in words: lists joined, the merge's wait said plainly."""
+    named = _Facts()
+    for key, value in (facts or {}).items():
+        if isinstance(value, list | tuple):
+            value = ", ".join(str(v) for v in value if str(v))
+        if value not in (None, ""):
+            named[key] = str(value)
+    if "on" in named:
+        named["on"] = _ON.get(named["on"], named["on"])
+    return re.sub(r"\s{2,}", " ", template.format_map(named)).strip()
+
+
+def kind_text(kind: str, facts: dict[str, Any] | None, voice: dict[str, Any] | None = None) -> str:
+    """The sentence for a kind at this voice: what happened and what comes next, with one sentence more at
+    medium and high detail."""
+    chosen = voices.of({"voice": voice or {}})
+    known = KINDS[kind]
+    parts = [known.what, known.next]
+    if chosen["detail"] != "low" and known.more:
+        parts.append(known.more)
+    text = " ".join(_sentence(_filled(part, facts or {})) for part in parts if part)
+    if kind == "waits_on_outside":
+        # The sentence about an outside system that is down is written for a person already, by outside.py: its
+        # first two sentences say what waits and that Muxxy picks up, which is all a person needs.
+        return " ".join(re.split(r"(?<=[.])\s+", text)[:2])
+    return _tone(text, chosen["tone"])
+
+
+def say(
+    raw: str | None,
+    voice: dict[str, Any] | None = None,
+    kind: str | None = None,
+    facts: dict[str, Any] | None = None,
+) -> Said:
+    """What a person reads for a status change or decision, at this voice (planner/voice.py `of`): the kind's
+    sentence when it has one, and the raw reason, cleaned, for an old record that has none."""
     raw = (raw or "").strip()
+    if kind in KINDS:
+        return Said(kind_text(kind, facts, voice), raw)
     if not raw:
         return Said("", "")
     chosen = voices.of({"voice": voice or {}})
@@ -185,3 +666,24 @@ LEAKS = [
 def leaks(text: str) -> list[str]:
     """The pieces of text a person should never be shown, empty when it is clean."""
     return [m.group(0) for pattern in LEAKS for m in [pattern.search(text)] if m]
+
+
+def served(raw: str | None, kind: str | None = None, facts: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What the task read and a status event carry, so the console draws the server's words at its reader's
+    voice: the words at the default voice, at every voice by "tone.detail", the kind, and the raw reason."""
+    every = {
+        f"{tone}.{detail}": say(raw, {"tone": tone, "detail": detail}, kind, facts).text
+        for tone in voices.TONES
+        for detail in voices.DETAILS
+    }
+    return {
+        "text": say(raw, None, kind, facts).text,
+        "raw": (raw or "").strip(),
+        "kind": kind if kind in KINDS else None,
+        "voices": every,
+    }
+
+
+def sentences(text: str) -> int:
+    """How many sentences a text runs to: a stop followed by a space or the end ends one."""
+    return len([part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part])

@@ -591,6 +591,13 @@ it goes on without a person, and which known problems it must prevent.
     once more, which is none of its tries. What only a person can give is the opposite case: a GitHub connection,
     a model key or the GitHub App's access is asked of that person at every level, with a button to the fix.
 
+`tests/test_principles.py` holds principles 1, 4, 5, 6, 9, 10 and 12 over every situation, read from the code. It
+walks every combination of a task's facts, then changes each fact from each distinct decision until no change
+reaches a new one, at every level of autonomy. `supervisor/rules.py` `RULES` lists each kind of decision: its
+owners, the obvious step it takes and the fact that limits a step it repeats. A decision whose kind is missing
+there, an operator's ask with no button or one that asks a person to read, a repeated step with no limit, or a stop
+an outside system caused that is not left to wait, fails a test. So does a status a workflow writes with no kind.
+
 ### What is tried, in order
 
 For a task that is not moving, the first action that applies is taken. When it is a person's to take, it is the one
@@ -985,6 +992,15 @@ old one.
 `planner/needs.py` alone decides what needs a person. A model can word a need, but can't decide whether one exists or
 choose its button. A goal update's needs pass the same YOLO filter (`needs.without_steps_muxxy_takes`), so no page
 asks for a step Muxxy is taking itself. A need's sentence comes from the task's facts, never its raw recorded reason.
+
+Each status change a workflow writes and each Task Manager decision has a kind and its facts beside its reason:
+`reason_kind` and `reason_facts` on the task, and `kind` and `facts` on the decision. The facts are small: a pull
+request's number, an issue's key, a round, check names. `said.py` `KINDS` holds one sentence for each kind: what
+happened and what comes next, two sentences at most at low detail, at each tone and detail. The task read, the
+`task_status_changed` v2 event and the `task_standing` v3 event carry `said`: the words at the default voice and at
+every voice, the kind and the raw reason. `said.ts` `sayServed` picks the reader's voice from them. A reason with no kind,
+from an older record, is cleaned instead, by the same rules in `said.py` and `said.ts` (`tests/said_cases.json`).
+The raw reason stays under Details.
 Updates, Overview reports and answers, narratives and next steps are written in the planner's voice
 (`planner/voice.py`). Each user's Overview reports and answers cover only their own goals and share `overview.max_usd`
 each UTC day. Operator keys that name no user cover all goals, with their own limit. Earlier costs that day count,
