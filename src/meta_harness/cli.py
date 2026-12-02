@@ -29,7 +29,12 @@ def _serve_logs(tag: str) -> None:
         from meta_harness import problems
         from meta_harness.events.client import EventClient
 
-        problems.install(tag, EventClient(source=tag).emit)
+        client = EventClient(source=tag)
+        problems.install(tag, client.emit)
+        # What this service sees of the systems outside Muxxy is shared with the others (outside.py).
+        from meta_harness import outside
+
+        outside.install(client.emit, client.read)
 
 
 @click.group()

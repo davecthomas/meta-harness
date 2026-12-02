@@ -215,6 +215,9 @@ def gather(
                 "deploy_check": (entry.deploy_check if entry else "") or repos.found_deploy_check(times),
                 "deploy_check_found": not (entry and entry.deploy_check) and bool(repos.found_deploy_check(times)),
                 "base": {**base, "found_by": titles.get(base["goal_id"], "")} if base else None,
+                # The outside system the base's failed checks are held by: they failed during its outage and
+                # count for nothing until they have run again (run_service/base_repair.py). None when not held.
+                "held_by": base_repair.held_by(key) or None,
                 "fix": _fix(name) if base and base["state"] == "failing" else None,
                 # The slowest check: they run side by side, so the wait is its.
                 "usual_seconds": max(times.values()) if times else None,

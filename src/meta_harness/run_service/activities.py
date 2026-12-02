@@ -56,7 +56,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
-from meta_harness import charter, db, outbound
+from meta_harness import charter, db, outbound, outside
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
     base_repair,
@@ -155,7 +155,10 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         repo = request.repo or (ticket.repo if ticket else "")
         code_host.check_repo(repo)
     except code_host.CodeHostError as err:
-        raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=not err.retryable) from err
+        # A code host that did not answer is named as the outside system it is, so the failure is not read as
+        # a wrong setting (outside.mark).
+        named = outside.mark(str(err), outside.classify(err))
+        raise ApplicationError(named, type="HarnessConfigError", non_retryable=not err.retryable) from err
     if request.title:
         title, description, checks = request.title, request.task.strip() or request.title, request.checks
     elif ticket:
@@ -803,7 +806,8 @@ async def _clone(
     try:
         checked_out = await code_host.clone(repo, workspace, git_dir, branch, merge_base, merge_message, onto)
     except code_host.CodeHostError as err:
-        raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
+        named = outside.mark(str(err), outside.classify(err))
+        raise ApplicationError(named, type="CodeHostError", non_retryable=not err.retryable) from err
     if not existed:
         print(f"{tag} cloned {repo} ({checked_out}) into {workspace}", flush=True)
 
@@ -816,6 +820,7 @@ async def _lease(
     try:
         box = await sandbox.ensure(run_id, ref, image, resources, services)
     except sandbox.SandboxError as err:
+        outside.gave_up("sandbox_host", str(err))
         raise ApplicationError(str(err), type="SandboxUnavailable", non_retryable=True) from err
     if box.created:
         print(
@@ -897,6 +902,7 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
         if err.status in (400, 401, 409, 422):
             await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
             raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
+        outside.gave_up("model_gateway", str(err))
         raise ApplicationError(str(err), type="GatewayUnavailable") from err
     if grant["created"]:
         print(
@@ -1247,6 +1253,11 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
     most = remedy_tries(routing.task_policy(), "rerun_checks")
     failed = [r for r in runs if r.conclusion not in PASSING_CONCLUSIONS and r.actions_run]
     if not most or not failed:
+        return []
+    if (await outside.health()).is_down("github_actions"):
+        # A re-run during an outage of GitHub Actions starts nothing, or fails as the first did, and uses up
+        # the one re-run a check gets. The failure stands for now, and is judged once Actions is back.
+        activity.logger.warning("wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again")
         return []
     rerun: list[str] = []
     for run_id in sorted({r.actions_run for r in failed if r.actions_run}):

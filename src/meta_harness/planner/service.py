@@ -65,6 +65,7 @@ from meta_harness.github_app import GitHubApps
 from meta_harness.run_service import code_host
 from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness.planner import (
+    outside_api,
     acts_as_api,
     activity,
     aside_api,
@@ -2406,6 +2407,7 @@ def create_app(
     overview.register(app, operator, app.state.overview)
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))
     needs.register(app, operator, tasks, events)
+    outside_api.register(app, operator, tasks)
 
     async def start_goal(fields: dict, who: str) -> dict:
         """Creates a goal as POST /v1/goals does, for one started from a next step."""
