@@ -347,9 +347,10 @@ could try to mislead it. Neither can be trusted with credentials or the host.
 control listener, which accepts connections only from the host.
 
 **When they fail.** If a sandbox cannot start, Muxxy tries the next candidate. By default, the worker checks the proxy
-and test database every 15 seconds. If one stops, it ends the run, records why and tries the next candidate. Nothing
-restarts a stopped proxy by itself. No run can start until it is running again. [Deployment](#deployment) says when an
-update replaces it.
+and test database every 15 seconds. If one stops, it ends the run, records why and tries the next candidate. Docker
+restarts a stopped proxy by itself: the container runs with `--restart unless-stopped`, set in `start_egress`. Runs
+fail only until it is back up. `make down` removes the container, so a stopped local stack stays stopped.
+[Deployment](#deployment) says when an update replaces it.
 
 ## Postgres
 
