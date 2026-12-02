@@ -282,3 +282,33 @@ test("a raise that did not happen brings the buttons back with the reason", () =
   expect(screen.getByTestId("grant-request")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
 });
+
+test("on an open page the task is read again when the 2 minutes end, and the buttons come back", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+  const until = "2026-11-18T10:02:00Z";
+  const raising = { ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit.", until } } } as Task;
+  const later = { ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task;
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    urls.push(url);
+    return Promise.resolve(new Response(JSON.stringify(later), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  function Page() {
+    const [task, setTask] = useState<Task>(raising);
+    return (
+      <MantineProvider theme={theme}>
+        <MemoryRouter>
+          <BudgetHold task={task} onAnswered={setTask} />
+        </MemoryRouter>
+      </MantineProvider>
+    );
+  }
+  render(<Page />);
+  expect(screen.queryByTestId("grant-request")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(121_000);
+  });
+  expect(urls.length).toBe(1);
+  expect(screen.getByTestId("grant-request")).toBeTruthy();
+});

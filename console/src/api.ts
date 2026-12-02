@@ -130,7 +130,7 @@ export interface BudgetRequest {
   over_ceiling?: boolean;
   // The Task Manager's raise of the task's own limit (raise_limit.for_page): raising while it is about to
   // (the hold shows no raise buttons), false with the reason once it has not within 2 minutes.
-  manager?: { raising: boolean; says: string };
+  manager?: { raising: boolean; says: string; until?: string | null };
   goal_id?: string;
   share_usd?: string;
   running?: number;

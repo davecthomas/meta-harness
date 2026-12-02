@@ -33,6 +33,18 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
   useEffect(() => {
     setLimit(askedTo ? Number(askedTo) : Math.ceil(current * 1.5) || 10);
   }, [current, askedTo]);
+  // While the Task Manager is about to raise, read the task again when its 2 minutes end, so the buttons come
+  // back on an open page if the raise never happened.
+  const raising = manager?.raising === true;
+  const until = manager?.until;
+  useEffect(() => {
+    if (!raising) return;
+    const end = until ? Date.parse(until) : NaN;
+    const wait = Number.isNaN(end) ? 120_000 : Math.max(0, end - Date.now());
+    const timer = setTimeout(reread, wait + 1000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raising, until, task.id]);
   if (task.status !== "running" || task.waiting_on !== "budget") return null;
   const forGoal = (task.status_reason ?? "").includes("goal ") && task.goal_id !== null;
 

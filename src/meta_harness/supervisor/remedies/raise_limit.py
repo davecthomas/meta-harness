@@ -94,8 +94,8 @@ def will_raise(task: dict, goal: dict | None) -> bool:
 
 def for_page(task: dict, goal: dict | None, now: datetime | None = None) -> dict | None:
     """What the budget hold shows about the Task Manager's raise, served with the task; None when it will not
-    raise this task's limit. While it is about to, `raising` is true and `says` names it: the hold shows no
-    buttons that raise or choose. Once the hold is older than RAISES_WITHIN with no raise, `raising` is false
+    raise this task's limit. While it is about to, `raising` is true and `says` names it and `until` is when the
+    window ends, so the page reads the task again then: the hold shows no buttons that raise or choose. Once the hold is older than RAISES_WITHIN with no raise, `raising` is false
     and `says` gives the reason the buttons are back."""
     if task.get("waiting_on") != "budget" or not will_raise(task, goal):
         return None
@@ -104,7 +104,8 @@ def for_page(task: dict, goal: dict | None, now: datetime | None = None) -> dict
     if started is not None and started.tzinfo is None:
         started = started.replace(tzinfo=UTC)
     if started is None or (now or datetime.now(UTC)) - started < RAISES_WITHIN:
-        return {"raising": True, "says": RAISING}
+        until = (started + RAISES_WITHIN).isoformat() if started is not None else None
+        return {"raising": True, "says": RAISING, "until": until}
     return {"raising": False, "says": NOT_RAISED}
 
 

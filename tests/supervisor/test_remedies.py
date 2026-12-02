@@ -253,7 +253,11 @@ def test_the_page_hides_the_buttons_while_the_raise_is_coming_and_returns_them_w
     now = datetime.now(UTC)
     fresh = _hold(updated_at=now.isoformat())
     # Before: the raise is coming.
-    assert raise_limit.for_page(fresh, None, now) == {"raising": True, "says": raise_limit.RAISING}
+    assert raise_limit.for_page(fresh, None, now) == {
+        "raising": True,
+        "says": raise_limit.RAISING,
+        "until": (now + raise_limit.RAISES_WITHIN).isoformat(),
+    }
     # During: still within 2 minutes.
     assert raise_limit.for_page(fresh, None, now + timedelta(seconds=119))["raising"] is True
     # A raise that never happens: the buttons come back with the reason.
