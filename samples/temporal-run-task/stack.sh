@@ -58,15 +58,28 @@ check_docker() {
   docker info >/dev/null 2>&1 || { log "Docker is not running. Start Docker Desktop and try again."; exit 1; }
 }
 
+# with_retries CMD...: runs CMD up to 3 times, 10 seconds apart, until it succeeds. A base image's registry
+# can drop one request: in CI ghcr.io answered the HEAD of uv's manifest with EOF, and the next build in the
+# same job pulled it.
+with_retries() {
+  local try
+  for try in 1 2 3; do
+    "$@" && return 0
+    [ "$try" -lt 3 ] || return 1
+    log "$1 $2 failed (try $try of 3); trying again in 10 seconds" >&2
+    sleep 10
+  done
+}
+
 # The per-run sandbox image and the egress proxy image. Docker's layer cache makes a
 # rebuild with no changes take a second or two.
 build_image() {
   log "building the per-run sandbox image $HARNESS_IMAGE from $HARNESS_DIR"
-  docker build --quiet --tag "$HARNESS_IMAGE" "$HARNESS_DIR" >/dev/null || {
+  with_retries docker build --quiet --tag "$HARNESS_IMAGE" "$HARNESS_DIR" >/dev/null || {
     log "docker build failed. To see why, run: docker build -t $HARNESS_IMAGE $HARNESS_DIR"
     exit 1
   }
-  docker build --quiet --tag "$EGRESS_IMAGE" egress-proxy >/dev/null || {
+  with_retries docker build --quiet --tag "$EGRESS_IMAGE" egress-proxy >/dev/null || {
     log "docker build failed. To see why, run: docker build -t $EGRESS_IMAGE egress-proxy"
     exit 1
   }
