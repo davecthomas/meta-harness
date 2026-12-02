@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
 import { IconCheck, IconGitMerge, IconRefresh } from "@tabler/icons-react";
-import { api, type IssueProgress, type Task } from "../../api";
+import { api, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { tasksApi } from "../tasks/api";
 import { retryLimit } from "../tasks/Remedies";
@@ -11,31 +11,30 @@ import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
 import { HeldActions } from "./sizing";
 
-// The buttons for a need about a task or an issue, from what it is now, not from what the update said when it
-// was written: a review no fix settled is merged as is or sent back for another fix right here, a failed task
-// is retried, an issue held for its size is split or run as one. A need already settled says so.
+// The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
+// it from the records): a review no fix settled is merged as is or sent back for another fix right here, a
+// failed task is retried, an issue held for its size is split or run as one. No status is read here.
 
 const findings = (taskId: string) => `/tasks/${taskId}?tab=reviews`;
 
-export function TaskNeedAction({ taskId, onDone }: { taskId: string; onDone: () => void }) {
-  const [task, setTask] = useState<Task | null>(null);
+export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; action: NeedAction | ""; onDone: () => void }) {
+  // The task is read only for the spend limit a retry starts from. Which buttons show is the need's action.
+  const [limit, setLimit] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     // An answer that comes after the button is gone, or for another task, is dropped.
     let stale = false;
-    tasksApi.task(taskId).then((found) => !stale && setTask(found), () => !stale && setTask(null));
+    tasksApi.task(taskId).then((found) => !stale && setLimit(found.max_usd ?? null), () => !stale && setLimit(null));
     return () => {
       stale = true;
     };
   }, [taskId]);
   const open = <Button size="xs" variant="default" component={Link} to={`/tasks/${taskId}`}>Open the task</Button>;
-  if (!task) return open;
   const run = (act: () => Promise<unknown>) => async () => {
     try {
       await act();
       setError(null);
       onDone();
-      setTask(await tasksApi.task(taskId));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -53,35 +52,29 @@ export function TaskNeedAction({ taskId, onDone }: { taskId: string; onDone: () 
     />
   );
   const retry = (label: string) => (
-    <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} onClick={run(() => tasksApi.retryTask(taskId, retryLimit(task, false)))}>
+    <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} onClick={run(() => tasksApi.retryTask(taskId, retryLimit({ max_usd: limit }, false)))}>
       {label}
     </Button>
   );
   let buttons;
-  switch (task.status) {
-    case "review_unresolved":
-      buttons = task.pr_url ? (
+  switch (action) {
+    case "settle_review":
+      buttons = (
         <>
           {merge("Merge as is")}
           {retry("Try another fix")}
           <Button size="xs" variant="default" component={Link} to={findings(taskId)}>See the findings</Button>
         </>
-      ) : (
-        <>{retry("Try again")}{open}</>
       );
       break;
-    case "ready":
+    case "merge":
       buttons = <>{merge("Merge")}<Button size="xs" variant="default" component={Link} to={reviewLink(taskId)}>See the changes</Button></>;
       break;
-    case "failed":
-    case "canceled":
+    case "retry":
       buttons = <>{retry("Retry")}{open}</>;
       break;
-    case "closed":
-      return <Text size="sm" c="dimmed">Done already.</Text>;
     default:
-      // Running or waiting again: the agent has it, and its page shows where it is.
-      return <Group gap="xs"><Text size="sm" c="dimmed">Under way again.</Text>{open}</Group>;
+      buttons = open;
   }
   return (
     <Group gap="xs" wrap="wrap">
@@ -93,7 +86,7 @@ export function TaskNeedAction({ taskId, onDone }: { taskId: string; onDone: () 
 
 // Split or run as one, for an issue the planner held for its size.
 // fallback: shown until the issue is read, and when it cannot be, so the need always has a button.
-export function HeldIssueAction({ goalId, issueRef, label, fallback, onDone }: { goalId: string; issueRef: string; label: string | null; fallback: ReactNode; onDone: () => void }) {
+export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onDone }: { goalId: string; issueRef: string; action: NeedAction | ""; label: string | null; fallback: ReactNode; onDone: () => void }) {
   const [issue, setIssue] = useState<IssueProgress | null>(null);
   useEffect(() => {
     // An answer that comes after the button is gone is dropped. One with no list of issues shows the fallback.
@@ -107,7 +100,7 @@ export function HeldIssueAction({ goalId, issueRef, label, fallback, onDone }: {
     };
   }, [goalId, issueRef]);
   if (!issue) return <>{fallback}</>;
-  if (issue.task_id) return <TaskNeedAction taskId={issue.task_id} onDone={onDone} />;
+  if (issue.task_id) return <TaskNeedAction taskId={issue.task_id} action={action} onDone={onDone} />;
   // Not held, or held for nothing there is a choice about: what the update offered.
   if (!issue.held_reason) return <>{fallback}</>;
   return <HeldActions goalId={goalId} label={label} issue={issue} onChanged={onDone} />;
@@ -215,10 +208,10 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "settle_review":
     case "retry":
     case "open_task":
-      return task ? <TaskNeedAction taskId={task} onDone={onDone} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
+      return task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
     case "split_or_run": {
       const issues = <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
-      return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} label={label} fallback={issues} onDone={onDone} /> : issues;
+      return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} onDone={onDone} /> : issues;
     }
     // Issues that are not in the status their project needs: which of them to include anyway.
     case "choose_issues":
@@ -273,7 +266,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       );
       // A need about an issue reads the issue as it is now, whatever the update said when it was written: a
       // held one is split or run as one right here, one with a task gets its task's buttons.
-      return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} label={label} fallback={open} onDone={onDone} /> : open;
+      return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={open} onDone={onDone} /> : open;
     }
   }
 }
