@@ -59,8 +59,13 @@ def store(monkeypatch):
         return False
 
     monkeypatch.setattr(sweep, "_complete", complete)
-    # It reads the database, which these tests run without.
+    async def without(issues):
+        return issues
+
+    # Both read the database, which these tests run without. Reading it anyway passed only where an earlier test
+    # on the same worker had migrated it, so the sandbox's order failed it.
     monkeypatch.setattr(sweep.epics, "close", close)
+    monkeypatch.setattr(sweep.epics, "without", without)
     return state
 
 
