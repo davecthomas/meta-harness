@@ -5,12 +5,12 @@ import { Box, Group, Paper, Text } from "@mantine/core";
 // goal's page and the Task Manager on a task's. Each has a mark and a color of its own, shown in the corner
 // of whatever it says, so a reader knows whose words they are before reading them.
 
-export type Speaker = "planner" | "shepherd";
+export type Speaker = "planner" | "manager";
 
 export const VOICES: Record<Speaker, { name: string; color: string }> = {
   planner: { name: "Goal Planner", color: "indigo" },
-  // The brand's purple, as the octopus is. `shepherd` is the name the code has always had for it.
-  shepherd: { name: "Task Manager", color: "grape" },
+  // The brand's purple, as the octopus is.
+  manager: { name: "Task Manager", color: "grape" },
 };
 
 // The Goal Planner's mark: a target with an arrow in it, since it aims the work at a goal. The owner picked
@@ -29,7 +29,6 @@ function PlannerGlyph() {
 
 // The Task Manager's mark: one arm of the octopus, curled at its tip, with its suckers. The octopus is the
 // brand's symbol, and an arm is what it does its work with: this one keeps every task moving to its merge.
-// It was a shepherd's crook while the part was called the Task Shepherd.
 function ManagerGlyph() {
   return (
     <>

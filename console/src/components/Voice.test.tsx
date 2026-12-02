@@ -5,20 +5,20 @@ import { theme } from "../theme";
 import { VOICES, VoiceMark, VoicePanel } from "./Voice";
 
 test("each speaker has its own name, color and mark", () => {
-  render(<MantineProvider theme={theme}><VoiceMark who="planner" /><VoiceMark who="shepherd" /></MantineProvider>);
+  render(<MantineProvider theme={theme}><VoiceMark who="planner" /><VoiceMark who="manager" /></MantineProvider>);
 
   expect(screen.getByRole("img", { name: "Goal Planner" })).toBeTruthy();
   expect(screen.getByRole("img", { name: "Task Manager" })).toBeTruthy();
-  expect(VOICES.planner.color).not.toBe(VOICES.shepherd.color);
-  const drawn = ["planner", "shepherd"].map((who) => screen.getByTestId(`voice-mark-${who}`).querySelector("svg")!.innerHTML);
+  expect(VOICES.planner.color).not.toBe(VOICES.manager.color);
+  const drawn = ["planner", "manager"].map((who) => screen.getByTestId(`voice-mark-${who}`).querySelector("svg")!.innerHTML);
   expect(drawn[0]).not.toBe(drawn[1]);
 });
 
 test("a speaker's panel carries its mark and its name over what it says", () => {
-  render(<MantineProvider theme={theme}><VoicePanel who="shepherd" note="looked just now" testId="said">I have this one.</VoicePanel></MantineProvider>);
+  render(<MantineProvider theme={theme}><VoicePanel who="manager" note="looked just now" testId="said">I have this one.</VoicePanel></MantineProvider>);
 
   const panel = screen.getByTestId("said");
-  expect(panel.querySelector('[data-testid="voice-mark-shepherd"]')).toBeTruthy();
+  expect(panel.querySelector('[data-testid="voice-mark-manager"]')).toBeTruthy();
   expect(panel.textContent).toContain("Task Manager · looked just now");
   expect(panel.textContent).toContain("I have this one.");
 });

@@ -69,7 +69,7 @@ export function Overview() {
       </SimpleGrid>
 
       <div ref={needsYou} />
-      <SectionTitle><Group gap="xs" wrap="nowrap"><VoiceMark who="shepherd" size={24} />Needs you</Group></SectionTitle>
+      <SectionTitle><Group gap="xs" wrap="nowrap"><VoiceMark who="manager" size={24} />Needs you</Group></SectionTitle>
       <SupervisorHealth />
       {error && (
         <ErrorAlert

@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Task, TaskStanding } from "../../api";
 import { theme } from "../../theme";
-import { ShepherdPanel } from "./ShepherdPanel";
+import { TaskManagerPanel } from "./TaskManagerPanel";
 import { TaskFailure } from "./TaskFailure";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -32,9 +32,9 @@ function show(over: Partial<TaskStanding>, status = "review_unresolved", failure
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <ShepherdPanel task={task} status={status}>
+        <TaskManagerPanel task={task} status={status}>
           {failure && <TaskFailure task={task} status={status} events={[]} />}
-        </ShepherdPanel>
+        </TaskManagerPanel>
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -44,8 +44,8 @@ function show(over: Partial<TaskStanding>, status = "review_unresolved", failure
 test("a task that waits on a person says so under the Task Manager's mark, with what it saw", () => {
   show({});
 
-  const panel = screen.getByTestId("shepherd-panel");
-  expect(screen.getByTestId("voice-mark-shepherd").getAttribute("aria-label")).toBe("Task Manager");
+  const panel = screen.getByTestId("task-manager-panel");
+  expect(screen.getByTestId("voice-mark-manager").getAttribute("aria-label")).toBe("Task Manager");
   expect(panel.textContent).toContain("I need you on this one.");
   expect(panel.textContent).toContain("Its review loop ended without a clean review, and its pull request conflicts with its base.");
   expect(panel.textContent).toContain("4 of its 12 reviews passed, and the last left 2 findings open.");
@@ -66,7 +66,7 @@ test("a task the Goal Planner's sweep will move still says the Goal Planner has 
 test("the moves are buttons in the supervisor's order, the first one filled and marked as recommended", () => {
   show({});
 
-  const buttons = Array.from(screen.getByTestId("shepherd-moves").querySelectorAll("button, a")).map((b) => b.textContent);
+  const buttons = Array.from(screen.getByTestId("task-manager-moves").querySelectorAll("button, a")).map((b) => b.textContent);
   expect(buttons).toEqual(["Resolve the conflict and merge (recommended)", "Retry with a stronger model", "Cancel the task"]);
   expect(screen.getByRole("button", { name: "Resolve the conflict and merge (recommended)" }).getAttribute("data-variant")).toBe("filled");
   expect(screen.queryByText(/Read the last review/)).toBeNull();
@@ -94,7 +94,7 @@ test("Retry with a stronger model sends the task back on the stronger tier", asy
 test("the failure's own message sits inside the panel and offers no second set of buttons", () => {
   show({}, "review_unresolved", true);
 
-  const panel = screen.getByTestId("shepherd-panel");
+  const panel = screen.getByTestId("task-manager-panel");
   expect(panel.textContent).toContain("The review loop ended without a clean review");
   expect(screen.queryByText("What to do:")).toBeNull();
   expect(screen.getAllByRole("button", { name: /Retry with a stronger model/ })).toHaveLength(1);
@@ -103,15 +103,15 @@ test("the failure's own message sits inside the panel and offers no second set o
 test("a task the Task Manager is moving says what it is doing, in the first person, with no buttons", () => {
   show({ owner: "supervisor", situation: "merge_due", reason: "the code host would take its merge now", ask: null, attempts: 2, moves: [], saw: "" }, "ready");
 
-  const panel = screen.getByTestId("shepherd-panel");
+  const panel = screen.getByTestId("task-manager-panel");
   expect(panel.textContent).toContain("I have this one.");
   expect(panel.textContent).toContain("The code host would take its merge now. I have acted on it 2 times. I will check again within a minute.");
-  expect(screen.queryByTestId("shepherd-moves")).toBeNull();
+  expect(screen.queryByTestId("task-manager-moves")).toBeNull();
 });
 
 test("a running task gets one quiet line, and an ask with no ranked moves still says what to do", () => {
   show({ owner: "workflow", situation: "working", reason: "its RunTask workflow is running", ask: null, moves: [], saw: "" }, "running");
-  expect(screen.getByTestId("shepherd-panel").textContent).toContain("Nothing for you to do: the task is running.");
+  expect(screen.getByTestId("task-manager-panel").textContent).toContain("Nothing for you to do: the task is running.");
 
   show({ situation: "budget_hold", reason: "its workflow is held: the task reached its spend limit, or its goal's budget", ask: "Raise its spend limit or its goal's budget to carry on, or end the task.", moves: [], saw: "" }, "running");
   expect(screen.getAllByText(/Raise its spend limit or its goal's budget/)).toHaveLength(1);
@@ -120,12 +120,12 @@ test("a running task gets one quiet line, and an ask with no ranked moves still 
 test("a closed task has no panel", () => {
   show({}, "closed");
 
-  expect(screen.queryByTestId("shepherd-panel")).toBeNull();
+  expect(screen.queryByTestId("task-manager-panel")).toBeNull();
 });
 
 test("a task its goal set aside says so, asks nothing, and keeps its buttons", () => {
   show({ owner: "planner", situation: "set_aside", ask: null, reason: "its review ended without passing", moves: ["retry", "cancel"] });
-  const panel = screen.getByTestId("shepherd-panel");
+  const panel = screen.getByTestId("task-manager-panel");
   expect(panel.textContent).toContain("I set this one aside. The goal goes on without it.");
   expect(panel.textContent).not.toContain("I need you");
   expect(screen.getAllByRole("button").length).toBeGreaterThan(0);
