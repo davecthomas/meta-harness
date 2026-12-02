@@ -158,6 +158,18 @@ def say(raw: str | None, voice: dict[str, Any] | None = None) -> Said:
     return Said(_sentence(_tone(text, chosen["tone"])), raw)
 
 
+# Names that keep their capital inside a sentence.
+_NAMES = ("GitHub", "Muxxy", "Jira")
+
+
+def inline(raw: str | None, voice: dict[str, Any] | None = None) -> str:
+    """The same words to go inside a sentence, after a name or a title: no capital, no stop."""
+    line = say(raw, voice).text.rstrip(".…")
+    if line[:1].isupper() and line[1:2].islower() and not line.startswith(_NAMES):
+        return line[0].lower() + line[1:]
+    return line
+
+
 # What a reason shown to a person may never hold, whatever its voice: the test of `say` and of every path.
 LEAKS = [
     re.compile(r"\b[0-9a-f]{12,40}\b"),

@@ -566,9 +566,7 @@ def invalid_said(goal: dict, plan: dict | None) -> list[str]:
 
 def _plain(text: object) -> str:
     """A reason written for the log, as a person reads it (said.py): no commit id, API path, JSON or model id."""
-    line = plain_words.say(str(text or "")).text.rstrip(".")
-    # It goes inside a sentence, after the task's name.
-    return line[:1].lower() + line[1:] if line[1:2].islower() else line
+    return plain_words.inline(str(text or ""))
 
 
 def _pr(task: dict | None) -> str:
