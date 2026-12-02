@@ -59,6 +59,7 @@ def store(monkeypatch):
         return False
 
     monkeypatch.setattr(sweep, "_complete", complete)
+
     async def without(issues):
         return issues
 
