@@ -258,7 +258,12 @@ export function GoalPage() {
   async function saveField(fields: Partial<Goal>) {
     const saving = api.patchGoal(goalId, fields);
     // Improve waits for this, so it reads the description as saved.
-    lastSave.current = saving.then((saved) => saved.statement, () => undefined);
+    const pending = saving.then((saved) => saved.statement, () => undefined);
+    lastSave.current = pending;
+    // Once it settles, Improve reads the current statement again, so a later Accept or Undo is not hidden.
+    void pending.then(() => {
+      if (lastSave.current === pending) lastSave.current = Promise.resolve(undefined);
+    });
     const saved = await saving;
     setGoal((now) => (now ? { ...now, ...saved, issues: now.issues } : now));
     goalChanged(goalId);
