@@ -118,7 +118,7 @@ class RaiseLimit(Remedy):
     def tries(self, task: dict) -> int:
         return ledger.tries(task["id"], self.id)
 
-    async def apply(self, ctx: Context) -> Outcome:
+    async def apply(self, ctx: Context) -> Outcome | None:
         to = raise_to(ctx.task, ctx.goal)
         if to is None:
             raise ValueError("the raise this hold needs is more than the Task Manager may make")
