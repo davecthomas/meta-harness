@@ -1997,6 +1997,7 @@ def create_app(
     async def goal_issues(goal_id: str, who: str = Depends(operator)) -> dict:
         """Each of the goal's issues with its task's status, pull request URL, pull request state and checks,
         the goal's status, and for a goal no sweep covers, when its issues' states were read from the tracker.
+        Each held issue Muxxy splits itself says so (muxxy_split, auto_split.mark).
 
         The task's facts come from the Task API and the events recorded on it, never from the task
         service's tables.
@@ -2005,6 +2006,8 @@ def create_app(
         states = await current_states(goal)
         shown = await asyncio.to_thread(issues_view, goal_id)
         await read_missing_titles(goal, shown)
+        # Whether Muxxy is splitting each held issue itself, so its card hides Split and Run anyway.
+        await asyncio.to_thread(auto_split.mark, goal, shown)
         return {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown}
 
     async def read_missing_titles(goal: dict, shown: list[dict]) -> None:
