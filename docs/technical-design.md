@@ -763,6 +763,8 @@ or again if another approval was running. Any other refusal leaves the plan for 
   will make a try (`planner.auto_split_promise`). If the issue isn't split by then, the buttons and the need come
   back with the reason. Muxxy and a pressed button both claim the split (`store.claim_split`, `store.run_anyway`),
   so only one split happens. If the person wins, Muxxy drops its try and does not count it.
+  A Split window the operator opened before Muxxy's try stays open with its drafts until they close it. It warns
+  that Muxxy's split may go first, and a refused Create (409) says the drafts were not saved.
 
 ### Picking issues
 
