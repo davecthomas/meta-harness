@@ -56,6 +56,9 @@ class Tasks:
         found = [t for t in self.tasks.values() if not statuses or t["status"] in statuses]
         return {"tasks": found[offset : offset + limit], "total": len(found)}
 
+    def get(self, task_id):
+        return self.tasks[task_id]
+
     def recover(self, task_id, why, spent_usd="0"):
         if self.refuse:
             raise TaskApiError(503, self.refuse)
@@ -80,9 +83,6 @@ class Tasks:
     def budget(self, task_id, action, max_usd=None, actor=None):
         self.budgeted = [*getattr(self, "budgeted", []), (task_id, action, max_usd)]
         self.tasks[task_id].update(waiting_on=None, max_usd=max_usd)
-        return self.tasks[task_id]
-
-    def get(self, task_id):
         return self.tasks[task_id]
 
     def cancel(self, task_id, reason="", actor=None):
@@ -620,3 +620,29 @@ def test_the_moves_and_the_account_are_saved_with_a_tasks_standing_and_served():
     assert served["t-moves"]["moves"] == ["resolve_and_merge", "start_over", "cancel"]
     assert served["t-moves"]["saw"].startswith("4 of its 12 reviews passed")
     assert (served["t-working"]["moves"], served["t-working"]["saw"]) == ([], "")
+
+
+async def test_a_manual_retry_sent_as_the_remedy_runs_leaves_one_retry(world):
+    supervisor, tasks, events, _, _ = world
+    now = datetime.now(UTC)
+    task = tasks.add(
+        "failed",
+        status_reason="TaskFailed: every candidate failed (3 runs)",
+        status_changed_at=(now - timedelta(minutes=10)).isoformat(),
+    )
+    sent: list[str] = []
+
+    def manual_first(task_id, action, why, spent_usd="0", counted=True, complexity=None):
+        # The operator's retry reaches the Task API between the supervisor's read and its drive.
+        sent.append("operator")
+        tasks.tasks[task_id].update(status="queued", drives=0, retries=1)
+        raise TaskApiError(409, "a queued task has not failed")
+
+    tasks.drive = manual_first
+
+    result = await supervisor.pass_once(now)
+
+    assert sent == ["operator"] and task["status"] == "queued" and task["retries"] == 1
+    assert result.driven == [] and result.errors == []
+    assert [row for row in events.stored if row.get("event_type") == "remedy_applied"] == []
+    assert not [e for e in events.emitted if e[0] == "remedy_applied"], "no second retry is recorded"
