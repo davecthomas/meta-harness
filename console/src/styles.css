@@ -130,7 +130,8 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
    in a new tab with Cmd-click or a middle click. Its links, buttons and fields sit above that area and do only
    their own action. The card shows the focus ring while its title link has the keyboard. */
 .mh-card-link { position: relative; }
-.mh-card-link .mh-card-link-target::after { content: ""; position: absolute; inset: 0; z-index: 0; }
+.mh-card-link .mh-card-link-target { cursor: pointer; }
+.mh-card-link .mh-card-link-target::after { content: ""; position: absolute; inset: 0; z-index: 0; cursor: pointer; }
 .mh-card-link :is(a, button, input, select, textarea, [role="button"], [role="checkbox"], [tabindex]):not(.mh-card-link-target) {
   position: relative;
   z-index: 1;
