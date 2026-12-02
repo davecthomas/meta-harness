@@ -397,4 +397,3 @@ def test_a_sysadmin_does_not_see_another_users_goals(edge):
 
     assert edge.get(f"/v1/goals/{made.json()['id']}", headers=root).status_code == 404
     assert all(n["goal_id"] != made.json()["id"] for n in edge.get("/v1/needs", headers=root).json()["needs"])
-
