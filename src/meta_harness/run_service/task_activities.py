@@ -197,8 +197,8 @@ def _insert_run(record: AttemptRecord) -> None:
     with db.connect(autocommit=True) as conn, conn.transaction():
         conn.execute(
             "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
-            "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
             (
                 a.run_id,
                 record.task_id,
@@ -216,6 +216,7 @@ def _insert_run(record: AttemptRecord) -> None:
                 h.tokens_out if h else None,
                 Decimal(a.spent_usd),
                 Jsonb(h.files_changed if h else []),
+                a.pr_review,
             ),
         )
 
