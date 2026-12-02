@@ -87,7 +87,7 @@ def test_each_stuck_task_takes_its_first_recommended_step_and_the_rest_are_left_
     capped = _task(tasks, goal_id, "capped", waiting_on="budget", budget_request=asks | {"over_ceiling": True})
     for_goal = _task(tasks, goal_id, "goal budget", waiting_on="budget", budget_request={"for": "goal"})
     _task(tasks, goal_id, "working", owner="workflow")
-    _task(tasks, goal_id, "shepherd has it", owner="supervisor")
+    _task(tasks, goal_id, "the Task Manager has it", owner="supervisor")
 
     would = client.get(f"/v1/goals/{goal_id}/unstick", headers=OPERATOR).json()
 

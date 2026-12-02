@@ -57,7 +57,7 @@ def test_a_plan_waiting_for_approval_needs_the_operator_everywhere_at_once(world
     assert not [n for n in _mine(client, goal["id"]) if n["action"] == "approve_plan"], "approved: asked no more"
 
 
-def test_a_tasks_place_in_the_list_is_the_task_shepherds_word_not_its_status():
+def test_a_tasks_place_in_the_list_is_the_task_managers_word_not_its_status():
     failed = {"id": "t-1", "status": "failed", "pr_url": None}
     mine = {"owner": "operator", "situation": "failed", "reason": "it failed twice", "since": "2026-11-23T10:00:00Z"}
     its = {"owner": "supervisor", "situation": "retrying", "reason": "it retries", "since": "2026-11-23T10:00:00Z"}

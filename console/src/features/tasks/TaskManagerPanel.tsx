@@ -121,7 +121,7 @@ function Moves({ task, moves, onChanged }: { task: Task; moves: string[]; onChan
   const spends = offered.some((id) => id === "retry" || id === "retry_stronger");
   return (
     <Stack gap={6} mt="xs">
-      <Group gap="sm" data-testid="shepherd-moves">
+      <Group gap="sm" data-testid="task-manager-moves">
         {offered.map((id, n) => {
           const move = known[id];
           const first = n === 0;
@@ -164,7 +164,7 @@ function Moves({ task, moves, onChanged }: { task: Task; moves: string[]; onChan
   );
 }
 
-export function ShepherdPanel({ task, status, children, onChanged }: {
+export function TaskManagerPanel({ task, status, children, onChanged }: {
   task: Task;
   status: string;
   // What the task's failure says in full, shown under the Task Manager's words.
@@ -178,7 +178,7 @@ export function ShepherdPanel({ task, status, children, onChanged }: {
   const aside = standing.situation === "set_aside";
   const moves = yours || aside ? standing.moves ?? [] : [];
   return (
-    <VoicePanel who="shepherd" note={`last checked ${when(standing.checked_at)}`} testId="shepherd-panel">
+    <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
       <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3}>{standing.over ? OVER : aside ? SET_ASIDE : OPENING[standing.owner] ?? ""}</Text>
       <Text size="sm" mt={2}>
         {sentence(standing.owner === "workflow" && task.status_reason ? task.status_reason : standing.reason)}

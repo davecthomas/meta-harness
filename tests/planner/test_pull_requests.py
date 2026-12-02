@@ -444,17 +444,17 @@ async def test_an_ended_goals_parked_tasks_end_with_their_pull_requests(ends):
     assert ends == {"t-r": "merged", "t-u": "closed"}
 
 
-def test_a_pull_request_waits_on_the_operator_only_when_the_task_shepherd_says_the_operator_has_its_task():
+def test_a_pull_request_waits_on_the_operator_only_when_the_task_manager_says_the_operator_has_its_task():
     from meta_harness.planner import activity
 
     def state(status, standing=None):
         return activity.pr_state({"status": status, "standing": standing}, [])
 
     yours = {"owner": "operator", "over": False}
-    shepherds = {"owner": "supervisor", "over": False}
+    managers = {"owner": "supervisor", "over": False}
     over = {"owner": "planner", "over": True}
     assert (state("ready", yours), state("failed", yours)) == ("waiting", "blocked")
-    assert (state("ready", shepherds), state("failed", shepherds)) == ("in_review", "in_review"), (
+    assert (state("ready", managers), state("failed", managers)) == ("in_review", "in_review"), (
         "the Task Manager is merging or retrying it: nothing waits on a person"
     )
     assert (state("canceled", over), state("failed", over)) == ("left_open", "left_open"), (

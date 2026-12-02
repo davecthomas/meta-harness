@@ -14,7 +14,7 @@ import { WaitingToStart } from "./WaitingToStart";
 import { ReviewBanner } from "./reviewing";
 import { OperatorReview } from "./OperatorReview";
 import { TaskActions } from "./TaskActions";
-import { ShepherdPanel } from "./ShepherdPanel";
+import { TaskManagerPanel } from "./TaskManagerPanel";
 import { TaskFailure, TITLES } from "./TaskFailure";
 import { NowLine, TaskPath, waitsForChecks } from "./TaskPath";
 import { steps } from "./path";
@@ -347,9 +347,9 @@ export function TaskPage() {
       <BudgetHold task={{ ...task, status }} onAnswered={setTask} />
       <WorkflowApproval task={{ ...task, status }} onChanged={setTask} />
       <WaitingToStart task={{ ...task, status }} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />
-      <ShepherdPanel task={task} status={status} onChanged={() => void api.task(taskId).then(setTask, () => undefined)}>
+      <TaskManagerPanel task={task} status={status} onChanged={() => void api.task(taskId).then(setTask, () => undefined)}>
         {TITLES[status] && <TaskFailure task={task} status={status} events={events} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />}
-      </ShepherdPanel>
+      </TaskManagerPanel>
       {/* The task's facts, folded away: the timeline below is what the page is for. The fold's own line keeps
           the way back to the goal. Whoever opens it finds it open on the next task too. */}
       <Paper withBorder p="sm" mb="md" data-testid="task-details">
