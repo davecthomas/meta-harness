@@ -36,7 +36,7 @@ from meta_harness.config import ai_models
 from meta_harness import db, outbound, owners
 from meta_harness.events.client import stable_event_id
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import assignees, drafting, overview, planning, plans, store, updates
+from meta_harness.planner import assignees, drafting, overview, planning, plans, store, updates, voice
 from meta_harness.supervisor import ledger
 
 log = logging.getLogger("meta_harness.planner")
@@ -202,11 +202,17 @@ def _key(*parts: str) -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
+def voiced() -> str:
+    """The planner's tone and technical detail (voice.py), for writing a person reads that has its own length:
+    a narrative and a goal's next steps."""
+    return voice.instructions(planning.settings(), "update").split(" Length: ")[0]
+
+
 def _for_reader(prompt: str, reader: str) -> str:
-    """The system prompt: the task, then the writing rules, then the reader. The reader comes last because it
-    decides what to leave out (a product manager's leaves out code), and an instruction buried under the rules
-    was ignored: the Product narrative talked about code."""
-    return f"{writing_rules.after(prompt)}\n\nThe reader, whom everything above serves: {reader}"
+    """The system prompt: the task, the planner's voice, then the writing rules, then the reader. The reader
+    comes last because it decides what to leave out (a product manager's leaves out code), and an instruction
+    buried under the rules was ignored: the Product narrative talked about code."""
+    return f"{writing_rules.after(f'{prompt} {voiced()}')}\n\nThe reader, whom everything above serves: {reader}"
 
 
 # What writes a narrative: (system prompt, prompt) to (text, model, cost).
@@ -267,7 +273,8 @@ class Narratives:
             log.info("the narrative of %s for %s was written in %.0f s", scope, name, time.monotonic() - started)
         except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
             log.warning("the narrative of %s for %s could not be written: %s", scope, name, err)
-            self._failed[key] = (digest, f"it could not be written just now ({err}); open this again in a minute")
+            # The error is in the log; a person reads what happened and what to do.
+            self._failed[key] = (digest, "it couldn't be written just now. Open this again in a minute")
 
     async def _fresh(self, scope: str, name: str, digest: str, system: str, prompt: str, label: str) -> dict[str, Any]:
         """The stored narrative when it was written from these facts. Else what is stored, marked `writing`,
@@ -282,11 +289,11 @@ class Narratives:
         config = settings()
         why = ""
         if not config["enabled"]:
-            why = "narratives are turned off in the planning configuration (Configuration, Planning)"
+            why = "narratives are turned off. Turn them on in Configuration, Planning"
         elif await asyncio.to_thread(_spent_today) >= Decimal(str(config["max_usd"])):
             why = (
-                f"narratives have cost their ${Decimal(str(config['max_usd'])):.2f} for today: raise "
-                "narratives.max_usd in the planning configuration, or read this again tomorrow"
+                f"narratives have used today's ${Decimal(str(config['max_usd'])):.2f} limit. Raise it in "
+                "Configuration, Planning, or read this again tomorrow"
             )
         elif (failed := self._failed.get(key)) and failed[0] == digest:
             # Said once: the read after this one tries again.
@@ -349,7 +356,9 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     """Adds the routes. load(goal_id) reads the goal or answers 404."""
 
     def refused(err: NarrativeError) -> HTTPException:
-        return HTTPException(status_code=503, detail=f"there is no narrative to show yet: {err}. Try again in a minute")
+        # Its reason says what to do when it knows; else the refusal does.
+        then = "" if "again" in str(err) else ". Try again in a minute"
+        return HTTPException(status_code=503, detail=f"there is no narrative to show yet: {err}{then}")
 
     @app.get("/v1/overview/personas")
     def readers(who: str = Depends(operator)) -> dict:

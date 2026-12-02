@@ -89,11 +89,36 @@ test("the plan shows each draft in the order the work can be done, with its chec
   expect(screen.getByRole("link", { name: "The planning task's run" }).getAttribute("href")).toBe("/tasks/t-plan");
 });
 
-test("an invalid plan lists its reasons and can't be approved", async () => {
-  show(planned({ invalid: ["api: depends on ghost, which is no draft and no issue (owner/repo#number)"] }));
+test("an invalid plan lists its reasons in plain words and can't be approved", async () => {
+  show(planned({ invalid: ["api: depends on ghost, which is no draft and no issue (owner/repo#number)"], invalid_said: ['"Build api" waits on something that isn\'t in the plan.'] }));
   expect(await screen.findByText("This plan can't be approved yet")).toBeTruthy();
-  expect(screen.getByText(/depends on ghost/)).toBeTruthy();
+  expect(screen.getByText(/"Build api" waits on something that isn't in the plan/)).toBeTruthy();
+  // What the planning model is told, with its draft ids, is not what a person reads.
+  expect(screen.queryByText(/depends on ghost/)).toBeNull();
   expect((screen.getByRole("button", { name: "Approve the plan" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("while the planner writes a new version, the last version's problems are not shown", async () => {
+  const invalid = { invalid: ["jira:VL-1: is replaced by gone-draft, which is no draft of the plan"], invalid_said: ["The planner split VL-1 into smaller tasks but didn't write them."] };
+  show(planned(invalid, { planning_task_id: "t-plan-2", planning_asked_at: "2026-11-10T10:05:00Z" } as Partial<Plan>));
+  await screen.findByTestId("plan-drafting");
+  expect(screen.queryByTestId("plan-invalid")).toBeNull();
+  expect(screen.queryByText(/split VL-1/)).toBeNull();
+  cleanup();
+
+  // At YOLO the drafting line says, once, that the last version had problems and Muxxy is planning again.
+  show(planned(invalid, { planning_task_id: "t-plan-2", planning_asked_at: "2026-11-10T10:05:00Z" } as Partial<Plan>), { ...GOAL, autonomy: "yolo" } as Goal);
+  const drafting = await screen.findByTestId("plan-drafting");
+  expect(drafting.textContent).toContain("Version 1 had problems, so Muxxy is planning again.");
+  expect(screen.queryByTestId("plan-invalid")).toBeNull();
+});
+
+test("at YOLO, a version Muxxy is about to plan again says so in place of asking", async () => {
+  const invalid = { invalid: ["x"], invalid_said: ["The planner split VL-1 into smaller tasks but didn't write them."] };
+  show(planned(invalid, { decision: { state: "cannot_approve", says: "Muxxy is planning again.", buttons: [], acts: "replan" } } as Partial<Plan>), { ...GOAL, autonomy: "yolo" } as Goal);
+  const box = await screen.findByTestId("plan-invalid");
+  expect(within(box).getByText("This version had problems. Muxxy is planning again.")).toBeTruthy();
+  expect(within(box).getByText(/split VL-1/)).toBeTruthy();
 });
 
 test("an edit is held until saved as the next version, and the plan can't be approved before that", async () => {

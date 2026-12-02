@@ -712,7 +712,9 @@ result or edit is a new plan version. A plan has drafts of new issues, decisions
 ones, and gaps it doesn't cover.
 
 `plans.validate` checks the plan, and `planner/draft_sizes.py` sizes its drafts. A plan with any reason in `invalid`
-can't be approved. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
+can't be approved. Those reasons go back to the planning model, so they name its draft ids. People read
+`plans.said` instead, served as `invalid_said`: tasks by title, issues by key. The Plan page, the decision bar and
+Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
 **Spending.** Each planning run has a limit. Runs Muxxy starts itself share `max_unasked_usd`, $12 by default.
@@ -942,7 +944,10 @@ old one.
 ### Needs and reports
 
 `planner/needs.py` alone decides what needs a person. A model can word a need, but can't decide whether one exists or
-choose its button. Each user's Overview reports and answers cover only their own goals and share `overview.max_usd`
+choose its button. A goal update's needs pass the same YOLO filter (`needs.without_steps_muxxy_takes`), so no page
+asks for a step Muxxy is taking itself. A need's sentence comes from the task's facts, never its raw recorded reason.
+Updates, Overview reports and answers, narratives and next steps are written in the planner's voice
+(`planner/voice.py`). Each user's Overview reports and answers cover only their own goals and share `overview.max_usd`
 each UTC day. Operator keys that name no user cover all goals, with their own limit. Earlier costs that day count,
 even after a restart. At the limit, no model is called. Suggested next goals and narratives share `narratives.max_usd`
 a day.

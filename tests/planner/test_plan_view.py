@@ -87,7 +87,7 @@ def test_each_state_of_a_plan_has_its_sentence_and_its_buttons_the_recommended_o
     blocked = said(GOAL, _plan(invalid=["the task api is too large for one pull request.", "another"]))
     assert blocked["state"] == "cannot_approve"
     assert blocked["says"] == (
-        "This plan cannot be approved yet: the task api is too large for one pull request. And 1 more."
+        'This plan can\'t be approved yet: it has 2 problems. "Build api" is too big for one pull request.'
     )
     assert [b["action"] for b in blocked["buttons"]] == ["replan"]
     waiting = said(GOAL, _plan(), suggestion={"fixes": [{"gap": "g", "change": "c"}]})
