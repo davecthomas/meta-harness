@@ -42,10 +42,11 @@ import json
 import os
 import time
 from contextlib import asynccontextmanager
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -784,7 +785,7 @@ def create_app(
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 
-    async def operator(
+    async def operator_async(
         key: str = Depends(auth.bearer),
         actor: str | None = Header(default=None, alias="X-MH-Actor"),
         role: str | None = Header(default=None, alias="X-MH-Role"),
@@ -800,6 +801,8 @@ def create_app(
             owners.ask_as(actor, role)
             return actor or label
         raise HTTPException(status_code=401, detail="unknown API key")
+
+    operator = cast(Callable[..., str], operator_async)
 
     def load(goal_id: str) -> dict:
         try:
