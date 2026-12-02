@@ -1,12 +1,13 @@
-"""Whether GitHub Actions is up, from GitHub's public status page.
+"""Which parts of GitHub are up, from GitHub's public status page.
 
 A pull request whose required checks never started is not something a person can fix while GitHub Actions
-itself is down: GitHub starts no workflow then, and a restart of the checks only starts none again. The Task
-Manager reads this before it restarts a pull request's checks or asks anyone about them, and waits out an
-outage instead (supervisor/rules.py, checks_outage).
+itself is down: GitHub starts no workflow then, and a restart of the checks only starts none again. The same
+holds for every part of GitHub Muxxy works through: its API, pull requests, Git, webhooks and issues. The
+registry of outside systems (outside.py) reads each part here, and the Task Manager, the planner and the
+scheduler wait out an outage instead of retrying into it or asking a person about it.
 
-The status page is public and needs no credential. A page that cannot be read, or that does not list Actions,
-reads as up: the checks are then judged as they were before this was read, and nothing waits on a guess.
+The status page is public and needs no credential. A page that cannot be read, or that does not list a part,
+reads as up: the work is then judged as it was before this was read, and nothing waits on a guess.
 """
 
 import logging
@@ -20,22 +21,30 @@ log = logging.getLogger("meta_harness.github_status")
 
 COMPONENTS_URL = "https://www.githubstatus.com/api/v2/components.json"
 ACTIONS = "Actions"
+# The parts of GitHub the status page lists that Muxxy works through.
+COMPONENTS = ("Actions", "Pull Requests", "API Requests", "Webhooks", "Git Operations", "Issues")
 OPERATIONAL = "operational"
 # How long one reading of the status page stands, so a pass over many tasks reads it once.
 FRESH_SECONDS = 60.0
 
-_read: tuple[float, bool] | None = None
+_read: tuple[float, dict[str, str]] | None = None
+
+
+async def components(transport: httpx.AsyncBaseTransport | None = None) -> dict[str, str]:
+    """Each listed part of GitHub that is not operational, with the status the page gives it: a partial or
+    major outage, degraded performance or maintenance. Empty when all are up or the page cannot be read."""
+    global _read
+    if _read is not None and time.monotonic() - _read[0] < FRESH_SECONDS:
+        return dict(_read[1])
+    found = await _components(transport)
+    _read = (time.monotonic(), found)
+    return dict(found)
 
 
 async def actions_down(transport: httpx.AsyncBaseTransport | None = None) -> bool:
-    """Whether GitHub's status page says GitHub Actions is not operational: a partial or major outage,
-    degraded performance or maintenance. False when the page cannot be read or does not list Actions."""
-    global _read
-    if _read is not None and time.monotonic() - _read[0] < FRESH_SECONDS:
-        return _read[1]
-    down = await _actions_down(transport)
-    _read = (time.monotonic(), down)
-    return down
+    """Whether GitHub's status page says GitHub Actions is not operational. False when the page cannot be read
+    or does not list Actions."""
+    return ACTIONS in await components(transport)
 
 
 def forget() -> None:
@@ -44,7 +53,7 @@ def forget() -> None:
     _read = None
 
 
-async def _actions_down(transport: httpx.AsyncBaseTransport | None) -> bool:
+async def _components(transport: httpx.AsyncBaseTransport | None) -> dict[str, str]:
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(5.0, connect=3.0),
@@ -52,14 +61,16 @@ async def _actions_down(transport: httpx.AsyncBaseTransport | None) -> bool:
         ) as http:
             response = await http.get(COMPONENTS_URL)
         response.raise_for_status()
-        components = response.json().get("components") or []
+        listed = response.json().get("components") or []
     except (httpx.HTTPError, ValueError, AttributeError) as err:
-        log.warning("GitHub's status page could not be read, so GitHub Actions is taken as up: %s", err)
-        return False
-    for component in components:
-        if isinstance(component, dict) and component.get("name") == ACTIONS:
-            status = str(component.get("status") or OPERATIONAL)
-            if status != OPERATIONAL:
-                log.warning("GitHub's status page says GitHub Actions is %s", status)
-            return status != OPERATIONAL
-    return False
+        log.warning("GitHub's status page could not be read, so GitHub is taken as up; it is read again: %s", err)
+        return {}
+    found: dict[str, str] = {}
+    for component in listed:
+        if not isinstance(component, dict) or component.get("name") not in COMPONENTS:
+            continue
+        status = str(component.get("status") or OPERATIONAL)
+        if status != OPERATIONAL:
+            log.info("GitHub's status page says %s is %s", component["name"], status)
+            found[str(component["name"])] = status
+    return found

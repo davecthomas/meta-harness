@@ -1522,11 +1522,13 @@ class RunTask:
                     f"{reason}; {names} failed on the merge commit, and its fix changed nothing",
                 )
             if told and not any(f.summary.strip() for f in checks.failed):
-                # A fix run changes code, and a check that says nothing gives it nothing to change: a deploy
-                # that failed with no output is for an operator, with the check's run on the code host.
+                # A fix run changes code, and a check that says nothing gives it nothing to change. A check that
+                # fails with no output is its runner's failure more often than the code's, so the Task Manager
+                # reads this as GitHub Actions' (outside.classify): it waits while Actions is down, and retries.
+                # Reading the check's run is never what a person is asked to do.
                 return "merge_checks_failed", (
                     f"{reason}; {names} failed on the merge commit {loop.merge_sha[:12]} with no output a fix run "
-                    "could act on, so no fix run started. See the check's run on the code host"
+                    "could act on, so no fix run started"
                 )
             if rounds >= loop.max_rounds:
                 return "merge_checks_failed", (

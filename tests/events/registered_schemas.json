@@ -2632,5 +2632,83 @@
       "reason"
     ],
     "type": "object"
+  },
+  "outside_observed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "ok": {
+        "type": "boolean"
+      },
+      "source": {
+        "type": "string"
+      },
+      "system": {
+        "type": "string"
+      },
+      "why": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "system",
+      "ok",
+      "source"
+    ],
+    "type": "object"
+  },
+  "task_standing v2": {
+    "additionalProperties": true,
+    "properties": {
+      "ask": {
+        "type": "string"
+      },
+      "owner": {
+        "enum": [
+          "workflow",
+          "scheduler",
+          "planner",
+          "supervisor",
+          "operator",
+          "outside"
+        ]
+      },
+      "reason": {
+        "type": "string"
+      },
+      "situation": {
+        "type": "string"
+      },
+      "system": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "owner",
+      "situation",
+      "reason"
+    ],
+    "type": "object"
+  },
+  "pull_request_checks_restarted v1": {
+    "additionalProperties": true,
+    "properties": {
+      "head_sha": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer"
+      },
+      "repo": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "type": "object"
   }
 }

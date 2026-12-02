@@ -85,7 +85,12 @@ def _configure_logging() -> None:
     from meta_harness import problems
     from meta_harness.events.client import EventClient
 
-    problems.install("run service", EventClient(source="worker").emit)
+    client = EventClient(source="worker")
+    problems.install("run service", client.emit)
+    # What the worker sees of the systems outside Muxxy is shared with the other services (outside.py).
+    from meta_harness import outside
+
+    outside.install(client.emit, client.read)
     workflow.logger.workflow_info_on_message = False
     activity.logger.activity_info_on_message = False
 

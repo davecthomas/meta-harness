@@ -10,7 +10,9 @@ This module reads only what it is given: it calls nothing outside it.
 """
 
 import re
+from datetime import datetime
 
+from meta_harness import outside
 from meta_harness import said as plain_words
 from meta_harness.planner import aside, plans, ready, splits, yolo
 from meta_harness.run_service.shared import NO_REVIEWER
@@ -63,6 +65,9 @@ def actionable(
             action = "merge"
         elif task and status == "failed":
             action = "retry"
+        elif not task and link and outside.marked(link.get("held_reason")) is not None:
+            # It waits on a system outside Muxxy, which no answer of a person's lifts.
+            continue
         elif not task and link and link.get("held_reason") and not splits.was_split(link):
             action = "split_or_run"
         elif wanted == "approve_plan" and planning:
@@ -339,6 +344,9 @@ def for_goal(
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
             continue
         if task is None:
+            if outside.marked(link.get("held_reason")) is not None:
+                # Held for a system outside Muxxy that did not answer (sweep.py): nobody's to decide.
+                continue
             if (link.get("held_reason") or link.get("refused_reason")) and not splits.was_split(link):
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
             continue
@@ -416,6 +424,19 @@ def for_bases(bases: list[dict]) -> list[dict]:
     ]
 
 
+# Whether a task is a person's to move, by who has it (the Task Manager's rules.OWNERS). Only the operator's
+# is: a task that waits on an outside system is nobody's, and is never in what needs anyone. Every owner is
+# here: tests/supervisor fails one that is not.
+ASKED_OF = {
+    "workflow": False,
+    "scheduler": False,
+    "planner": False,
+    "supervisor": False,
+    "operator": True,
+    "outside": False,
+}
+
+
 def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     """Whether the task is the operator's to move. The Task Manager looks at every open task and records who
     has it (`standing`): its word decides, so a failed task it is about to retry, or one of a goal that is
@@ -423,7 +444,8 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     judged by its status."""
     standing = task.get("standing")
     if standing:
-        return standing.get("owner") == "operator" and standing.get("situation") != "goal_not_active"
+        asked = ASKED_OF.get(str(standing.get("owner") or ""), False)
+        return asked and standing.get("situation") != "goal_not_active"
     status = task.get("status")
     ready = status == "ready" and bool(task.get("pr_url")) and not auto_merge
     return bool(task.get("waiting_on")) or status in ("failed", "review_unresolved") or ready
@@ -467,12 +489,34 @@ def for_settings(reports: list[dict]) -> list[dict]:
     return found
 
 
-def for_problems(found: list[dict]) -> list[dict]:
+def waits_out(problem: dict, health: "outside.Health | None") -> bool:
+    """Whether a reported problem is an outside system's outage, which no sysadmin can fix by reading a log:
+    its message names a system that is not Muxxy's own, and that system is down now, has gone quiet since, or
+    came back after the problem last happened. A problem with one of Muxxy's own systems stays the sysadmin's."""
+    system = outside.classify(str(problem.get("message") or ""))
+    if system is None or system.ours or health is None:
+        return False
+    state = health.of(system)
+    if state.down or state.unsettled:
+        return True
+    if state.recovered_at is None:
+        return False
+    try:
+        last = datetime.fromisoformat(str(problem.get("last_at") or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return last <= state.recovered_at
+
+
+def for_problems(found: list[dict], health: "outside.Health | None" = None) -> list[dict]:
     """What a service's reported problems need: one action for each problem of the last day (problems.recent),
     newest first. The words are the service's own message, which says what to do next, with how often it
-    happened; the button opens the logs at it."""
+    happened; the button opens the logs at it. A problem that is an outside system's outage is left out
+    (waits_out): health is which systems are down (outside.health)."""
     out = []
     for problem in found:
+        if waits_out(problem, health):
+            continue
         service = str(problem.get("service") or "a service")
         count = int(problem.get("count") or 1)
         times = "once" if count == 1 else f"{count} times"

@@ -12,8 +12,10 @@ Temporal, its pull request on the code host, its goal), asks rules.decide who ha
                           would take or that conflicts with its base, goes back for its merge; the merge
                           step resolves a conflict in a fix run first
     review                one whose checks failed after its review goes back through its review loop
-    wait                  one whose checks have not reported is looked at again next pass, and so is one whose
-                          required checks never started while GitHub Actions is down
+    wait                  one whose checks have not reported is looked at again next pass, and so is one that
+                          waits on an outside system that is down (meta_harness/outside.py): GitHub Actions, the
+                          code host, a model provider, the tracker, Temporal. Nothing is retried into an outage
+                          and none of the task's tries or clocks run through it
     restart_checks        one whose required checks never started, with GitHub Actions up, has its pull request
                           closed and reopened so GitHub starts them, once per head commit
     retry                 a failed task whose failure was the system's (failures.py) runs again, after a
@@ -37,7 +39,7 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
-from meta_harness import acting, db, fallback, github_status, owners, user_keys
+from meta_harness import acting, db, fallback, outside, owners, user_keys
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness.run_service import code_host
 from meta_harness.run_service.activities import HELD_FOR_OPERATOR
@@ -49,7 +51,14 @@ from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
 from meta_harness.supervisor.remedies.raise_limit import for_task, from_budget, over_ceiling, raise_to
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.run_service import routing
-from meta_harness.supervisor.rules import OPEN_STATUSES, SET_ASIDE, SWEPT, Decision, Facts, decide
+from meta_harness.supervisor.rules import (
+    OPEN_STATUSES,
+    SET_ASIDE,
+    SWEPT,
+    Decision,
+    Facts,
+    decide,
+)
 from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 from meta_harness.tasks.client import TaskApiError, TaskClient
 
@@ -81,6 +90,10 @@ CHECKS_MISSING_SECONDS = fallback.seconds("MH_CHECKS_MISSING_SECONDS", 600.0)
 # The wait for required checks to start, with GitHub Actions up. An outage is not part of it: once GitHub
 # recovers it may still start the workflows it held, so the wait starts again then.
 MISSING_WAITS = ("checks_missing_waiting",)
+# What _failure answers besides failures.kind's two: the model that reads an unknown failure could not be asked
+# (rules: failure_unread), or the goal's owner has no model key to ask it with (rules: needs_model_key).
+UNREAD = "unread"
+NO_KEY = "no_key"
 
 
 class Events(Protocol):
@@ -127,11 +140,15 @@ class TemporalWorkflows:
             described = await self._client.get_workflow_handle(task_id).describe()
         except RPCError as err:
             if err.status == RPCStatusCode.NOT_FOUND:
+                outside.worked("temporal")
                 return "none"
+            outside.gave_up("temporal", str(err))
             return "unknown"
-        except Exception:  # noqa: BLE001 - Temporal not reachable: the task's workflow is unknown, not gone
+        except Exception as err:  # noqa: BLE001 - Temporal not reachable: the task's workflow is unknown, not gone
             self._client = None
+            outside.gave_up("temporal", str(err))
             return "unknown"
+        outside.worked("temporal")
         return "running" if described.status in (None, WorkflowExecutionStatus.RUNNING) else "ended"
 
 
@@ -144,15 +161,20 @@ class Supervisor:
         host: Any = None,
         diagnoser: diagnose.Diagnoser | None = None,
         actions_down: Callable[[], Awaitable[bool]] | None = None,
+        health: Callable[[], Awaitable[outside.Health]] | None = None,
     ) -> None:
         self.tasks = tasks
         self.events = events
         self.diagnoser = diagnoser or diagnose.diagnose
         self.workflows = workflows
         self.host = host or code_host
-        # Whether GitHub Actions is down, from GitHub's status page: read only for a pull request whose required
-        # checks never started.
-        self.actions_down = actions_down or github_status.actions_down
+        # Which outside systems are down (outside.health), read once at the start of each pass. actions_down
+        # is a test's own word for GitHub Actions, over whatever the reading says.
+        self.health = health or outside.health
+        self.actions_down = actions_down
+        self._health = outside.Health()
+        # When the supervisor last let one task try each system that had gone quiet (outside.State.unsettled).
+        self._probed: dict[str, datetime] = {}
         self._pulls: dict[str, tuple[float, Any]] = {}
         # How each task's pull request stands for a merge, and the required checks its head has no run of.
         self._mergeable: dict[str, tuple[float, str, tuple[str, ...]]] = {}
@@ -161,6 +183,7 @@ class Supervisor:
         """Look at every open task once. Raises only when the tasks cannot be listed at all."""
         now = now or datetime.now(UTC)
         result = PassResult()
+        self._health = await self._read_health()
         found = await asyncio.to_thread(cost_facts.every_task, self.tasks, None, list(OPEN_STATUSES))
         before = await asyncio.to_thread(_standings)
         admitted = await asyncio.to_thread(_admitted)
@@ -195,14 +218,56 @@ class Supervisor:
                         "situation": decision.situation,
                         "reason": decision.reason,
                         "ask": decision.ask,
+                        **({"system": decision.system} if decision.system else {}),
                     },
                     task_id=task["id"],
                     actor="supervisor",
+                    # The version that knows the owner `outside` and its system.
+                    schema_version=2,
                 )
             if decision.action and _due(decision, earlier if not changed else None, now):
                 await self._act(task, goal, pull, decision, result)
         await asyncio.to_thread(_forget, [task["id"] for task in found])
         return result
+
+    async def _read_health(self) -> outside.Health:
+        """Which outside systems are down, for this pass. Unreadable reads as all up, as outside.py says."""
+        try:
+            health = await self.health()
+        except Exception as err:  # noqa: BLE001 - nothing waits on a guess
+            log.warning("which outside systems are down could not be read, so all are taken as up: %s", err)
+            health = outside.Health()
+        if self.actions_down is not None:
+            try:
+                down = bool(await self.actions_down())
+            except Exception as err:  # noqa: BLE001 - an unread status page reads as up
+                log.warning("whether GitHub Actions is down could not be read, so it is taken as up: %s", err)
+                down = False
+            health = outside.Health(health)
+            health["github_actions"] = outside.State("github_actions", down=down, source=outside.STATUS_PAGE)
+        return health
+
+    def _outside(self, task: dict, now: datetime) -> tuple[str, bool]:
+        """For a failed or unresolved task: the outside system its failure names when that system is down now,
+        and whether that system has come back since the task stopped (so it is tried once more, uncounted).
+
+        A system that went quiet with no success since (unsettled) is tried by one task at a time: that task
+        goes, the others still wait, and whether it works or fails settles the system for all of them."""
+        system = failures.outside(task.get("status_reason"))
+        if not system:
+            return "", False
+        state = self._health.of(system)
+        if state.down:
+            return system, False
+        changed = task.get("status_changed_at")
+        stopped = datetime.fromisoformat(str(changed)) if changed else None
+        if state.unsettled:
+            last = self._probed.get(system)
+            if last is not None and now - last < timedelta(seconds=outside.WINDOW_SECONDS):
+                return system, False
+            self._probed[system] = now
+            return "", True
+        return "", self._health.recovered_after(system, stopped) is not None
 
     async def _goal(self, goal_id: str | None, known: dict[str, dict | None]) -> dict | None:
         if not goal_id:
@@ -237,7 +302,15 @@ class Supervisor:
         may_merge = status == "ready" and ((auto_merge and goal["status"] in SWEPT) or merge_asked)
         if pull_state == "open" and (may_merge or status == "review_unresolved"):
             how = await self._how_mergeable(task, pull)
-        missing = await self._missing(task, pull, earlier, now) if how == "checks_missing" else {}
+        if how == "clean" and await asyncio.to_thread(_checks_never_ran, task, pull.head_sha if pull else ""):
+            # GitHub says it can merge and refuses each merge for a required check that has not run: the checks
+            # never started, whatever the pull request's state says.
+            how = "checks_missing"
+            # The refused asks were the wait: the checks are restarted now, once, and a person is asked only
+            # if the merge is refused the same way as often again after that.
+            missing = {**await self._missing(task, pull, earlier, now), "missing_long": True}
+        else:
+            missing = await self._missing(task, pull, earlier, now) if how == "checks_missing" else {}
         seen = Reviews()
         if pull_state == "open":
             seen = await asyncio.to_thread(reviews_seen, self.events, task["id"])
@@ -246,6 +319,24 @@ class Supervisor:
         restart_retries = int(task.get("restart_retries") or 0)
         restarted = status == "failed" and failures.restart(task.get("status_reason"))
         passed_head = bool(seen.clean_head) and pull is not None and seen.clean_head == pull.head_sha
+        stopped = status in ("failed", "review_unresolved")
+        failure = await self._failure(task) if stopped else "permanent"
+        permission = failures.permission(reason) if stopped else None
+        if failure == NO_KEY:
+            failure, permission = failures.PERMANENT, permission or "model_key"
+        waits_on, after_outside = self._outside(task, now) if stopped and not permission else ("", False)
+        if failure == UNREAD and self._health.is_down("model_gateway"):
+            waits_on = waits_on or "model_gateway"
+        # A merge that waits on checks waits on GitHub Actions while it is down, and one the code host will not
+        # describe waits on the code host while that is: neither is a wait a person can end.
+        if pull_state == "open" and how in ("checks_pending", "checks_missing"):
+            waits_on = waits_on or ("github_actions" if self._health.is_down("github_actions") else "")
+        if "unknown" in (pull_state, how if pull_state == "open" and (may_merge or stopped) else ""):
+            hosts = self._health.first_down(("github_api", "github_pulls"))
+            waits_on = waits_on or (hosts.id if hosts else "")
+        needs = tuple(system for system in outside.RUN_NEEDS if self._health.is_down(system))
+        if missing.get("actions_down") and not waits_on:
+            waits_on = "github_actions"
         return (
             Facts(
                 status=status,
@@ -270,7 +361,11 @@ class Supervisor:
                 drives_left=restart_retries < MAX_RESTART_RETRIES if restarted else drives < MAX_DRIVES,
                 restarted=restarted,
                 restart_retries=restart_retries,
-                failure=await self._failure(task) if status in ("failed", "review_unresolved") else "permanent",
+                failure=failure,
+                outside=waits_on,
+                needs_down=needs,
+                after_outside=after_outside,
+                permission=permission or "",
                 retry_due=_since_status(task, now)
                 >= RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)],
                 failed_long_ago=_since_status(task, now) > RETRY_WINDOW,
@@ -305,11 +400,7 @@ class Supervisor:
         a wait for them, so after a restart, or once an outage ends, it starts again."""
         cached = self._mergeable.get(task["id"])
         names = cached[2] if cached else ()
-        try:
-            down = bool(await self.actions_down())
-        except Exception as err:  # noqa: BLE001 - an unread status page reads as up, as github_status says
-            log.warning("task %s: whether GitHub Actions is down could not be read: %s", task["id"], err)
-            down = False
+        down = self._health.is_down("github_actions")
         waited = earlier is not None and (
             earlier.situation in ("checks_missing_restarted", SET_ASIDE)
             or (earlier.situation in MISSING_WAITS and now - earlier.since >= timedelta(seconds=CHECKS_MISSING_SECONDS))
@@ -338,9 +429,16 @@ class Supervisor:
             owner = await asyncio.to_thread(owners.owner_of_goal, task.get("goal_id"))
             with user_keys.paying_for(owner or None):
                 kind, why, model, cost = await self.diagnoser(reason)
-        except (diagnose.DiagnoseError, user_keys.NoKeys) as err:
-            log.warning("task %s: could not read its failure: %s. It is left to an operator", task["id"], err)
-            return failures.PERMANENT
+        except user_keys.NoKeys as err:
+            # The goal's owner has no model key: theirs to add, at every level (rules.PERMISSIONS).
+            log.info("task %s: its failure could not be read without a model key: %s", task["id"], err)
+            return NO_KEY
+        except diagnose.DiagnoseError as err:
+            # The model that reads failures did not answer. That says nothing about the task: it is read again
+            # next pass, and a gateway that keeps failing is counted as down (outside.py).
+            outside.gave_up("model_gateway", str(err))
+            log.info("task %s: its failure could not be read yet, and is read again next pass: %s", task["id"], err)
+            return UNREAD
         system = kind == failures.TRANSIENT
         self.events.emit(
             "failure_diagnosed",
@@ -615,7 +713,23 @@ def _merge_refused_at(task: dict, head: str) -> bool:
     ]
     if not asked:
         return False
-    return not failures.merge_waits_on_checks(task.get("status_reason")) or len(asked) >= MERGE_ASKS_PER_HEAD
+    # A refusal for a required check that has not run is GitHub's to clear, not a person's (_checks_never_ran).
+    return not failures.merge_waits_on_checks(task.get("status_reason"))
+
+
+def _checks_never_ran(task: dict, head: str) -> bool:
+    """Whether the task's merge was asked for MERGE_ASKS_PER_HEAD times at this commit and each time refused
+    only because a required check had not run: its checks never started."""
+    if not head or not failures.merge_waits_on_checks(task.get("status_reason")):
+        return False
+    asked = 0
+    # Newest first: only the asks since the checks were last restarted at this commit count.
+    for row in ledger.read(task_id=task["id"], limit=50):
+        if row["remedy"] == "restart_checks" and row["outcome"] != "failed" and row.get("finding") == head:
+            break
+        if row["remedy"] == "merge" and row["situation"] == "merge_due" and head[:12] in (row["because"] or ""):
+            asked += 1
+    return asked >= MERGE_ASKS_PER_HEAD
 
 
 def _restarted_at(task: dict, head: str) -> bool:

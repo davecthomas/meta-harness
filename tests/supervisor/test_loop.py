@@ -239,7 +239,8 @@ async def test_an_unreachable_temporal_moves_no_task(world):
     result = await supervisor.pass_once(start + GRACE * 4)
 
     assert result.recovered == [] and tasks.recovered == []
-    assert _standing(task["id"])["situation"] == "workflow_unknown"
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"], found["system"]) == ("outside", "waits_on_outside", "temporal")
 
 
 async def test_a_recovery_the_task_service_refuses_is_tried_again_after_a_longer_wait_each_time(world):
@@ -652,7 +653,11 @@ async def test_required_checks_github_never_started_are_waited_out_in_an_outage_
     for minutes in (0, 30, 120):
         await supervisor.pass_once(start + timedelta(minutes=minutes))
         outage = _standing(task["id"])
-        assert (outage["owner"], outage["situation"]) == ("supervisor", "checks_outage")
+        assert (outage["owner"], outage["situation"], outage["system"]) == (
+            "outside",
+            "waits_on_outside",
+            "github_actions",
+        )
         assert outage["reason"].startswith("GitHub Actions is having an outage") and not outage["ask"]
     assert host.restarted == [] and tasks.driven == []
 

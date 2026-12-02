@@ -7,13 +7,14 @@ supervisor's.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 import psycopg
 from psycopg.types.json import Jsonb
 from psycopg.rows import dict_row
 
-from meta_harness.supervisor.rules import Decision, over
+from meta_harness import outside
+from meta_harness.supervisor.rules import WAITS_ON_OUTSIDE, Decision, over
 
 
 @dataclass
@@ -43,10 +44,10 @@ def save(conn: psycopg.Connection, task_id: str, decision: Decision) -> bool:
     """Save where a pass found the task. A task still in the situation it was in keeps when it entered it and
     what the supervisor did there; one in a new situation starts again. Returns whether the situation is new."""
     row = conn.execute(
-        "INSERT INTO supervisor.standing (task_id, owner, situation, reason, ask, moves, saw) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s) "
+        "INSERT INTO supervisor.standing (task_id, owner, situation, reason, ask, moves, saw, system) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
         "ON CONFLICT (task_id) DO UPDATE SET owner = EXCLUDED.owner, reason = EXCLUDED.reason, ask = EXCLUDED.ask, "
-        "moves = EXCLUDED.moves, saw = EXCLUDED.saw, checked_at = now(), "
+        "moves = EXCLUDED.moves, saw = EXCLUDED.saw, system = EXCLUDED.system, checked_at = now(), "
         "since = CASE WHEN standing.situation = EXCLUDED.situation THEN standing.since ELSE now() END, "
         "attempts = CASE WHEN standing.situation = EXCLUDED.situation THEN standing.attempts ELSE 0 END, "
         "acted_at = CASE WHEN standing.situation = EXCLUDED.situation THEN standing.acted_at ELSE NULL END, "
@@ -61,6 +62,7 @@ def save(conn: psycopg.Connection, task_id: str, decision: Decision) -> bool:
             decision.ask or None,
             Jsonb(list(decision.moves)) if decision.moves else None,
             decision.saw or None,
+            decision.system or None,
         ),
     ).fetchone()
     return bool(row[0])
@@ -80,21 +82,26 @@ def forget(conn: psycopg.Connection, keep: list[str]) -> None:
 
 
 def for_tasks(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
-    """Each of these tasks' standing as the Task API serves it. A task with none is left out. An unreadable
-    table reads as no standing: a task's page still shows the task."""
+    """Each of these tasks' standing as the Task API serves it. A task with none is left out. `outside` is the
+    id of the outside system the task waits on, or None.
+
+    An unreadable table says who has none of these tasks, which is Muxxy's database not answering and no
+    person's to act on: each task then stands as waiting on the database, so no page reads a failed task as
+    its owner's to retry. A task's page still shows the task."""
     if not task_ids:
         return {}
     try:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 "SELECT task_id, owner, situation, reason, ask, since, checked_at, attempts, last_error, "
-                "coalesce(moves, '[]'::jsonb) AS moves, coalesce(saw, '') AS saw "
+                "coalesce(moves, '[]'::jsonb) AS moves, coalesce(saw, '') AS saw, system "
                 "FROM supervisor.standing WHERE task_id = ANY(%s)",
                 (task_ids,),
             )
             rows = cur.fetchall()
-    except psycopg.Error:
-        return {}
+    except psycopg.Error as err:
+        outside.gave_up("database", str(err))
+        return {task_id: unread() for task_id in task_ids}
     return {
         row["task_id"]: {
             **{
@@ -105,8 +112,30 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
             "checked_at": row["checked_at"].isoformat(),
             # Nobody has the task and nothing more is done for it: said as that, not as someone's.
             "over": over(row["owner"], row["situation"]),
+            "system": row["system"] or "",
+            "outside": (row["system"] or None) if row["owner"] == "outside" else None,
         }
         for row in rows
+    }
+
+
+def unread() -> dict:
+    """The standing of a task whose record could not be read: it waits on Muxxy's database, and nobody is asked."""
+    now = datetime.now(UTC).isoformat()
+    return {
+        "owner": "outside",
+        "situation": WAITS_ON_OUTSIDE,
+        "reason": outside.says("database"),
+        "ask": None,
+        "attempts": 0,
+        "last_error": None,
+        "moves": [],
+        "saw": "",
+        "since": now,
+        "checked_at": now,
+        "over": False,
+        "system": "database",
+        "outside": "database",
     }
 
 

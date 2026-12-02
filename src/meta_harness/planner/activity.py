@@ -10,6 +10,7 @@ Performance page's, from GET /v1/costs.
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from meta_harness.planner.needs import held_by
 from meta_harness.planner.progress import EventReader
 
 # Each repo shows at most this many pull requests, its newest, and says how many it leaves out. The limit is
@@ -138,6 +139,8 @@ def activity(tasks: list[dict], reader: EventReader, days: int, now: datetime | 
                 "state": pr_state(task, mine),
                 "state_at": (ended or {}).get("time_utc") or task["updated_at"],
                 "fix_rounds": sum(1 for e in attempts if e["payload"].get("tier") == "fix"),
+                # The outside system the pull request's task waits on (planner/needs.py held_by), or None.
+                "held_by": held_by(task),
             }
         )
     prs.sort(key=lambda p: (datetime.fromisoformat(p["opened_at"]), p["task_id"]))

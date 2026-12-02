@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from meta_harness import outside
 from meta_harness.planner import voice as voices
 
 # How many words a reason may run to at each level of detail. High keeps every clause, cleaned.
@@ -143,12 +144,18 @@ def _sentence(text: str) -> str:
     return text if text[-1] in ".?!…" else text + "."
 
 
+_OUTSIDE = frozenset(outside.says(system) for system in outside.SYSTEMS)
+
+
 def say(raw: str | None, voice: dict[str, Any] | None = None) -> Said:
     """The plain words for a reason written for the log, at this voice (planner/voice.py `of`)."""
     raw = (raw or "").strip()
     if not raw:
         return Said("", "")
     chosen = voices.of({"voice": voice or {}})
+    if raw in _OUTSIDE:
+        # The one sentence about an outside system that is down (outside.says) is written for a person already.
+        return Said(_tone(raw, chosen["tone"]), raw)
     for pattern, words in KNOWN:
         found = pattern.search(raw)
         if found:

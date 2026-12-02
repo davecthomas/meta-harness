@@ -6,11 +6,11 @@ from collections.abc import Iterator
 
 import pytest
 
+from meta_harness import outside
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.rules import (
     ACTIONS,
     ON_THE_PAGE,
-    OUTAGE,
     DEPENDENCIES,
     FAILURES,
     GOALS,
@@ -96,6 +96,8 @@ def test_every_combination_of_facts_has_an_owner_and_an_operator_is_always_told_
             assert not decision.action
         elif decision.owner == "supervisor":
             assert decision.action in ACTIONS, f"{facts}: the supervisor has it and does nothing"
+        elif decision.owner == "outside":
+            assert decision.action == "wait" and decision.system and not decision.ask and not decision.moves, facts
         else:
             assert not decision.ask and not decision.action, facts
 
@@ -104,7 +106,7 @@ def test_no_task_is_left_to_a_driver_that_is_not_there():
     for facts in _every():
         decision = decide(facts)
         if decision.owner == "workflow":
-            assert facts.workflow in ("running", "unknown"), f"{facts}: left to a workflow that is gone"
+            assert facts.workflow == "running", f"{facts}: left to a workflow that is gone or cannot be asked"
         if decision.owner == "scheduler":
             assert facts.status == "queued" and facts.goal in ("none", *SWEPT), facts
         if decision.owner == "planner" and facts.status in ("blocked", "ready", "review_unresolved"):
@@ -120,7 +122,10 @@ def test_a_running_task_with_no_workflow_is_recovered_whatever_it_was_waiting_on
                 decision = decide(Facts(status, workflow, waiting_on=waiting_on, cancel_requested=True))
                 assert (decision.owner, decision.action) == ("supervisor", "recover")
     assert decide(Facts("running", "running")).owner == "workflow"
-    assert decide(Facts("running", "unknown")).owner == "workflow", "an unreachable Temporal moves no one"
+    unknown = decide(Facts("running", "unknown"))
+    assert (unknown.owner, unknown.system, unknown.action) == ("outside", "temporal", "wait"), (
+        "an unreachable Temporal moves no one, and is nobody's to act on"
+    )
     assert decide(Facts("running", "running", waiting_on="budget")).situation == "budget_hold"
 
 
@@ -374,11 +379,15 @@ def test_only_the_named_failures_of_the_system_are_transient():
         "TaskFailed: run 2 finished, but pi changed nothing in o/r",
         "TaskFailed: run 1 on harness:a/b:c ended for good: ended ERROR (max_turns): out of turns",
         "the review loop used its 3 fix rounds",
-        "it has no RunTask workflow, for the 4th time: its workflows keep ending without finishing, so it was not started again",
         "deploy failed on the merge commit",
         "",
         None,
     ]
+    # Workflows that keep ending without finishing are Temporal's or the worker's doing, not the task's.
+    transient.append(
+        "it has no RunTask workflow, for the 4th time: its workflows keep ending without finishing, so it was "
+        "not started again"
+    )
     for reason in transient:
         assert failures.kind(reason) == "transient", reason
     for reason in permanent:
@@ -548,8 +557,9 @@ def test_required_checks_that_never_started_in_an_actions_outage_are_waited_out_
     """PR #903, 2026-12-02: GitHub Actions was down, and the owner was asked to approve the pull request."""
     for long, restarted in itertools.product((False, True), (False, True)):
         waits = decide(_missing(actions_down=True, missing_long=long, checks_restarted=restarted, autonomy=autonomy))
-        assert (waits.owner, waits.action, waits.situation) == ("supervisor", "wait", "checks_outage")
-        assert waits.reason == OUTAGE and not waits.ask
+        assert (waits.owner, waits.action, waits.situation) == ("outside", "wait", "waits_on_outside")
+        assert waits.system == "github_actions" and waits.reason == outside.says("github_actions")
+        assert not waits.ask and not waits.moves
 
 
 def test_required_checks_that_never_started_are_waited_for_then_restarted_once_then_a_persons():

@@ -10,7 +10,8 @@ from meta_harness.tasks.store import MAX_DRIVES
 
 
 # Situations whose send-back is none of the task's tries: nothing the task did failed.
-UNCOUNTED_SITUATIONS = ("merge_due",)
+# A try after the outside system the task waited on came back is one of them (rules, retry_after_outside).
+UNCOUNTED_SITUATIONS = ("merge_due", "retry_after_outside")
 
 
 class Drive(Remedy):

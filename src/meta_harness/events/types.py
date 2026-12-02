@@ -282,6 +282,32 @@ REGISTRY: list[EventType] = [
             ["service", "level", "signature", "message", "count"],
         ),
     ),
+    # A person pressed Restart checks: the task's pull request was closed and reopened so GitHub starts its
+    # checks again (planner/restart_checks_api.py)
+    EventType(
+        "pull_request_checks_restarted",
+        1,
+        _object(
+            {"repo": {"type": "string"}, "number": {"type": "integer"}, "head_sha": {"type": "string"}},
+            ["repo", "number"],
+        ),
+    ),
+    # A service saw a system outside Muxxy give up or answer again (outside.py): which system, whether it
+    # worked, and whether that was observed or read from its status page. Folded into which systems are down.
+    EventType(
+        "outside_observed",
+        1,
+        _object(
+            {
+                "system": {"type": "string"},
+                "ok": {"type": "boolean"},
+                "source": {"type": "string"},
+                "why": {"type": "string"},
+                "id": {"type": "string"},
+            },
+            ["system", "ok", "source"],
+        ),
+    ),
     # A service's startup: the settings with a safe default that were set badly, so it runs on the default
     # (fallback.py). The newest for a service is what needs the operator; an empty list clears it.
     EventType(
@@ -317,6 +343,22 @@ REGISTRY: list[EventType] = [
                 "situation": {"type": "string"},
                 "reason": {"type": "string"},
                 "ask": {"type": "string"},
+            },
+            ["owner", "situation", "reason"],
+        ),
+    ),
+    # The same, with the sixth owner: `outside`, a task that waits on a system outside Muxxy that is down, and
+    # which system that is (meta_harness/outside.py).
+    EventType(
+        "task_standing",
+        2,
+        _object(
+            {
+                "owner": {"enum": ["workflow", "scheduler", "planner", "supervisor", "operator", "outside"]},
+                "situation": {"type": "string"},
+                "reason": {"type": "string"},
+                "ask": {"type": "string"},
+                "system": {"type": "string"},
             },
             ["owner", "situation", "reason"],
         ),

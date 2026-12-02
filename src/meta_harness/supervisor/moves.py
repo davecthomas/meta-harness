@@ -37,6 +37,16 @@ MOVES = {
         "new pull request."
     ),
     "cancel": "Cancel the task. Its pull request stays open on the code host.",
+    # What only a person can give. Each button goes to where it is given.
+    "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub again.",
+    "add_model_key": "Open Settings at Model keys, to add a model key.",
+    "install_app": "Open GitHub at Muxxy's GitHub App, to install it on the repository or give it access.",
+}
+# The move that takes a person to what only they can give, by the situation that asks for it.
+PERMISSION_MOVES = {
+    "needs_github_connection": "reconnect_github",
+    "needs_model_key": "add_model_key",
+    "needs_github_app": "install_app",
 }
 
 
@@ -44,6 +54,8 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
     """The moves for an operator's task in this situation, best first. Empty where the task's page holds the
     control already (a budget hold, a review hold) or the failure's own message offers the way out."""
     conflict = facts.mergeable == "conflict"
+    if situation in PERMISSION_MOVES:
+        return (PERMISSION_MOVES[situation], "retry", "cancel")
     if situation == "review_clean_conflict":
         return ("resolve_and_merge" if facts.mergeable in ("conflict", "unknown") else "merge", "cancel")
     if situation == "review_unresolved_conflict":

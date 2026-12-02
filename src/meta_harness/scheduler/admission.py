@@ -39,7 +39,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
-from meta_harness import db, local_repos
+from meta_harness import db, local_repos, outside
 from meta_harness.events import pages
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
@@ -126,6 +126,7 @@ class Admission:
         max_running: int | Callable[[], int] = 2,
         cancel: Callable[[str], Awaitable[None]] | None = None,
         signal: Callable[[str, dict], Awaitable[None]] | None = None,
+        health: Callable[[], Awaitable[outside.Health]] | None = None,
     ) -> None:
         self.tasks = tasks
         self.goals = goals
@@ -134,6 +135,8 @@ class Admission:
         self.cancel = cancel
         self.signal = signal
         self.max_running = max_running
+        # Which outside systems are down (outside.health): no run is started into one it needs.
+        self.health = health or outside.health
         # Each task holding a lock, with its goal (None for a task with no goal), from the last release pass.
         self._running_goal: dict[str, str | None] = {}
         # Tasks whose pull request is open: their locks block no one (see _release_and_renew).
@@ -159,6 +162,14 @@ class Admission:
             )
             # A task being canceled is not waiting to start.
             found = {task["id"]: stopped for task in queued if not task.get("cancel_requested")}
+            await self._save_holds(found, result)
+            return result
+        down = await self._down()
+        if down is not None:
+            # A run started now would fail on the system that is down, after spending on the way there. Every
+            # queued task waits for it, and is told so in the one sentence about that system.
+            waits = Hold("outside", outside.says(down), {"system": down.id})
+            found = {task["id"]: waits for task in queued if not task.get("cancel_requested")}
             await self._save_holds(found, result)
             return result
         limit = self.max_running if isinstance(self.max_running, int) else await asyncio.to_thread(self.max_running)
@@ -194,10 +205,19 @@ class Admission:
                 await self.start(task["id"])
             except Exception as err:  # noqa: BLE001 - any failure to start: free the area and say why
                 await asyncio.to_thread(_unlock, task["id"])
+                system = outside.classify(err) or (
+                    outside.BY_ID["temporal"] if type(err).__module__.startswith("temporalio") else None
+                )
+                if system is not None:
+                    # What starts runs did not answer: counted against that system, and said as a wait on it.
+                    outside.gave_up(system, str(err))
+                    found[task["id"]] = Hold("outside", outside.says(system), {"system": system.id})
+                    continue
                 found[task["id"]] = Hold(
                     "start_failed", f"the task's run did not start: {err}. The scheduler tries again by itself"
                 )
                 continue
+            outside.worked("temporal")
             in_flight.add(task["id"])
             self._running_goal[task["id"]] = task.get("goal_id")
             if task.get("goal_id"):
@@ -212,6 +232,14 @@ class Admission:
             result.started.append(task["id"])
         await self._save_holds(found, result)
         return result
+
+    async def _down(self) -> outside.System | None:
+        """The first system a run needs that is down now; None when all are up or that cannot be read."""
+        try:
+            return (await self.health()).first_down(outside.RUN_NEEDS)
+        except Exception as err:  # noqa: BLE001 - nothing waits on a guess
+            log.warning("which outside systems are down could not be read, so all are taken as up: %s", err)
+            return None
 
     async def _save_holds(self, found: dict[str, Hold], result: AdmissionResult) -> None:
         """Saves why each task this pass did not start waits, and records task_held for each reason that is new
