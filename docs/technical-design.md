@@ -1620,7 +1620,9 @@ forwards the request with its service key. The receiving service checks the key 
   - `MH_TASK_API_KEYS`: task service. Only the caller's own tasks.
 - **Users:** the edge sets `X-MH-Actor` and `X-MH-Role`, and ignores the browser's values. A service calling the task
   or event service for a user must send `X-MH-For`. Without it, the answer covers every user. The
-  service sends `X-MH-For-Admin` only if it knows the user is an admin. Use `owners.py` to build both headers.
+  service sends `X-MH-For-Admin` only if it knows the user is an admin. Use `owners.py` to build both headers. The
+  planner reads `X-MH-Role` with `X-MH-Actor` on every edge request, so an admin's Needs you lists the services'
+  problems and defaulted settings, and says so when it cannot read them.
 - **What users see:** only their own goals, those goals' tasks and data, and events that name them as owner. Another
   user's goal returns 404. Through the task and event services, admins also see tasks and events that belong to no
   goal or user.
