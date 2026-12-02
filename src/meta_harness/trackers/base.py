@@ -81,6 +81,29 @@ class Issue:
 
 
 @dataclass(frozen=True)
+class Listed:
+    """An open issue as a list to pick from shows it. It has no description: reading one for every issue of a
+    large project takes many seconds."""
+
+    ref: str
+    number: int
+    title: str
+    labels: tuple[str, ...] = ()
+    status: str = ""
+    updated_at: str = ""
+
+
+@dataclass(frozen=True)
+class Listing:
+    """A tracker's open issues to pick from. age: how many seconds ago they were read. error: why the newest
+    read failed, when these are from an older one."""
+
+    issues: tuple[Listed, ...]
+    age: float = 0.0
+    error: str = ""
+
+
+@dataclass(frozen=True)
 class Source:
     """Where a goal's issues come from within its tracker: the goal's repos, which its issues' work is done
     in, and the settings the tracker asks of a goal (for Jira, its project)."""

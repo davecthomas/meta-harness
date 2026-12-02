@@ -55,6 +55,8 @@ from meta_harness.trackers.base import (
     STATUSES,
     TODO,
     Issue,
+    Listed,
+    Listing,
     Marked,
     Setting,
     Source,
@@ -79,6 +81,11 @@ PAGE = 100
 PEOPLE_SECONDS = 600.0
 # How long a project's open issues' labels are kept before they are read again, in the background.
 LABELS_SECONDS = 600.0
+# How many projects' open issues are kept, by site, account and project.
+LISTINGS_MOST = 50
+# What a list to pick from shows of each issue, and how many words of a search are used.
+LISTED = ["summary", "labels", "status", "updated"]
+SEARCH_WORDS = 8
 PAGES_AT_ONCE = 4
 # The goal setting that names the issue a plan's issues are created under: one of `choices("parent")`, by ref.
 PARENT = "parent"
@@ -151,9 +158,11 @@ class Connections:
         self.reading: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, ...], asyncio.Lock]] = (
             weakref.WeakKeyDictionary()
         )
-        # Each project's open issues with their labels and when they were read, by site, account and project
-        # (open_labels), and the reads under way in the background, which belong to their event loop.
-        self.labels: dict[tuple[str, str, str], tuple[float, list[tuple[str, list[str]]]]] = {}
+        # Each project's open issues without their descriptions and when they were read, by site, account and
+        # project (open_listing), and the reads under way in the background, which belong to their event loop.
+        self.listed: dict[tuple[str, str, str], tuple[float, tuple[Listed, ...]]] = {}
+        # Why the newest background read of a project failed, until one works.
+        self.failed: dict[tuple[str, str, str], str] = {}
         self.refreshing: weakref.WeakKeyDictionary[
             asyncio.AbstractEventLoop, dict[tuple[str, str, str], asyncio.Task]
         ] = weakref.WeakKeyDictionary()
@@ -439,47 +448,88 @@ class JiraTracker:
 
     async def open_labels(self) -> list[tuple[str, list[str]]]:
         """Each open issue of the goal's project, by ref, with its labels: what a list of the project's labels
-        is counted from. Reading every issue in full for it took 22 seconds for 1,500 issues, on every lookup.
-        So only the labels are asked for, and they are kept for LABELS_SECONDS, for every copy of this adapter
-        and by account, since two accounts may see different issues. Once they are older they are still
-        answered at once, and read again in the background. A failed read is not kept."""
+        is counted from."""
+        return [(issue.ref, list(issue.labels)) for issue in (await self.open_listing()).issues]
+
+    async def open_listing(self) -> Listing:
+        """The open issues of the goal's project without their descriptions, to pick from and to count labels.
+        Reading every issue in full took 22 seconds for 1,500 issues, on every lookup. So only what a list
+        shows is asked for, and it is kept for LABELS_SECONDS, for every copy of this adapter and by account,
+        since two accounts may see different issues. Once it is older it is still answered at once, and read
+        again in the background. A failed read is not kept: what was kept before it answers, with why."""
         shared, key = self.connections, (self._site().site, self.email, self._project())
-        at, kept = shared.labels.get(key, (0.0, None))
+        at, kept = shared.listed.get(key, (0.0, None))
         if kept is None:
             locks = shared.reading.setdefault(asyncio.get_running_loop(), {})
             async with locks.setdefault(("labels", *key), asyncio.Lock()):
                 # Another request may have read them while this one waited.
-                if key not in shared.labels:
-                    shared.labels[key] = (time.monotonic(), await self._read_labels(key[2]))
-            kept = shared.labels[key][1]
+                if key not in shared.listed:
+                    self._keep(key, await self._read_listing(key[2]))
+            at, kept = shared.listed[key]
         elif time.monotonic() - at >= LABELS_SECONDS:
             under_way = shared.refreshing.setdefault(asyncio.get_running_loop(), {})
             if key not in under_way:
 
                 async def refresh() -> None:
                     try:
-                        shared.labels[key] = (time.monotonic(), await self._read_labels(key[2]))
+                        self._keep(key, await self._read_listing(key[2]))
                     except TrackerError as err:
                         # What is kept still answers, and the next lookup tries again.
-                        log.warning("Jira: the labels of %s could not be read again: %s", key[2], err)
+                        shared.failed[key] = str(err)
+                        log.warning("Jira: the open issues of %s could not be read again: %s", key[2], err)
                     finally:
                         under_way.pop(key, None)
 
                 under_way[key] = asyncio.ensure_future(refresh())
-        return [(ref, list(labels)) for ref, labels in kept]
+        return Listing(kept, max(0.0, time.monotonic() - at), shared.failed.get(key, ""))
 
-    async def _read_labels(self, project: str) -> list[tuple[str, list[str]]]:
-        jql = f'project = "{project}" AND statusCategory != Done ORDER BY created ASC'
-        found: list[tuple[str, list[str]]] = []
+    def _keep(self, key: tuple[str, str, str], found: tuple[Listed, ...]) -> None:
+        """Keeps a project's open issues, and lets the oldest go once LISTINGS_MOST are kept."""
+        shared = self.connections
+        shared.failed.pop(key, None)
+        shared.listed.pop(key, None)
+        while len(shared.listed) >= LISTINGS_MOST:
+            shared.listed.pop(min(shared.listed, key=lambda k: shared.listed[k][0]))
+        shared.listed[key] = (time.monotonic(), found)
+
+    async def _read_listing(self, project: str) -> tuple[Listed, ...]:
+        return await self._list(f'project = "{project}" AND statusCategory != Done ORDER BY created ASC')
+
+    async def search_text(self, text: str, most: int) -> tuple[Listed, ...]:
+        """The newest open issues of the goal's project whose description has every word of the text, the last
+        of which may be unfinished, without their descriptions. Jira searches: nothing is read in full. Only
+        letters, digits and underscores are taken from the text, so it cannot change the query."""
+        words = re.findall(r"\w+", text)[:SEARCH_WORDS]
+        if not words:
+            return ()
+        each = [*(_quoted(word) for word in words[:-1]), _quoted(words[-1] + "*")]
+        having = " ".join(f"AND description ~ {word}" for word in each)
+        jql = f'project = "{self._project()}" AND statusCategory != Done {having} ORDER BY updated DESC'
+        return await self._list(jql, most)
+
+    async def _list(self, jql: str, most: int | None = None) -> tuple[Listed, ...]:
+        """The issues a query finds, as a list shows them: all of them, or the first `most`."""
+        found: list[Listed] = []
         token: str | None = None
         while True:
-            ask = {"jql": jql, "fields": ["labels"], "maxResults": PAGE, **({"nextPageToken": token} if token else {})}
+            size = PAGE if most is None else min(PAGE, most - len(found))
+            ask = {"jql": jql, "fields": LISTED, "maxResults": size, **({"nextPageToken": token} if token else {})}
             page = await self._call("POST", "/search/jql", json=ask)
             for item in page.get("issues") or []:
-                found.append((ref_for(item["key"]), list((item.get("fields") or {}).get("labels") or [])))
+                fields = item.get("fields") or {}
+                found.append(
+                    Listed(
+                        ref=ref_for(item["key"]),
+                        number=int(item["key"].rsplit("-", 1)[1]),
+                        title=fields.get("summary") or "",
+                        labels=tuple(fields.get("labels") or ()),
+                        status=str((fields.get("status") or {}).get("name") or ""),
+                        updated_at=fields.get("updated") or "",
+                    )
+                )
             token = page.get("nextPageToken")
-            if not token or page.get("isLast"):
-                return found
+            if not token or page.get("isLast") or (most is not None and len(found) >= most):
+                return tuple(found)
 
     async def list_assigned(self, repo: str) -> list[Issue]:
         """The open issues of the goal's project assigned to the Jira account the meta-harness signs in as,
@@ -502,7 +552,9 @@ class JiraTracker:
         while True:
             ask = {"jql": f"{jql} ORDER BY created ASC", "fields": FIELDS, "maxResults": PAGE}
             page = await self._call("POST", "/search/jql", json={**ask, **({"nextPageToken": token} if token else {})})
-            issues += [self._issue(item) for item in page.get("issues") or []]
+            # Off the event loop: turning a page of descriptions into Markdown there kept the planner from
+            # answering anything else.
+            issues += await asyncio.to_thread(lambda items: [self._issue(i) for i in items], page.get("issues") or [])
             token = page.get("nextPageToken")
             if not token or page.get("isLast"):
                 return issues

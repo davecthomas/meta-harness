@@ -1,0 +1,59 @@
+import { expect, test } from "vitest";
+import { close, index, keysIn, match } from "./findIssues";
+import type { FoundIssue } from "./issueFinder";
+
+const issue = (ref: string, title: string, updated_at = "2026-11-01"): FoundIssue => ({
+  ref, number: Number(ref.match(/\d+$/)![0]), title, labels: [], status: "", repo: "", updated_at, held_by: null,
+});
+const ALL = index([
+  issue("jira:VL-4321", "Goal page tabs", "2026-11-03"),
+  issue("jira:VL-432", "Pause the timer", "2026-11-01"),
+  issue("jira:VL-9", "Timer for 4321 goals", "2026-11-02"),
+  issue("github:o/r#853", "Docs deploy nothing"),
+]);
+const refs = (found: FoundIssue[]) => found.map((i) => i.ref);
+
+test.each([
+  ["VL-4321", "jira:VL-4321"],
+  ["vl-4321", "jira:VL-4321"],
+  ["jira:VL-4321", "jira:VL-4321"],
+  ["4321", "jira:VL-4321"],
+  ["#853", "github:o/r#853"],
+  ["853", "github:o/r#853"],
+  ["o/r#853", "github:o/r#853"],
+])("%s finds its issue first", (typed, ref) => expect(refs(match(ALL, typed))[0]).toBe(ref));
+
+test("an exact key comes before keys that start with it, and those before titles", () => {
+  expect(refs(match(ALL, "vl-432"))).toEqual(["jira:VL-432", "jira:VL-4321"]);
+  expect(refs(match(ALL, "4321"))).toEqual(["jira:VL-4321", "jira:VL-9"]);
+});
+
+test("every word must be in the title, in any order and any case, and only the last can be unfinished", () => {
+  expect(refs(match(ALL, "TIMER pau"))).toEqual(["jira:VL-432"]);
+  expect(refs(match(ALL, "timer"))).toEqual(["jira:VL-9", "jira:VL-432"]);
+  expect(refs(match(ALL, "tim pause"))).toEqual([]);
+  expect(refs(match(ALL, "!!!"))).toEqual([]);
+  expect(refs(match(ALL, ""))[0]).toBe("jira:VL-4321");
+});
+
+test("a typo has close titles, and a key or number never does", () => {
+  expect(refs(close(ALL, "tiemr"))).toEqual(["jira:VL-9", "jira:VL-432"]);
+  expect(refs(close(ALL, "deplyo nothing"))).toEqual(["github:o/r#853"]);
+  for (const text of ["vl-4322", "4322", "xyzzy", "tmr"]) expect(close(ALL, text)).toEqual([]);
+});
+
+test("text is keys only when every part is one", () => {
+  expect(keysIn("VL-1, vl-2\n#3 o/r#4 VL-1")).toEqual(["VL-1", "vl-2", "#3", "o/r#4"]);
+  expect(keysIn("fix VL-1")).toEqual([]);
+  expect(keysIn(" ")).toEqual([]);
+});
+
+test("5,000 issues are matched, and their close titles found, within 100 ms", () => {
+  const many = index(Array.from({ length: 5000 }, (_, n) => issue(`jira:VL-${n + 1}`, `Timer ${n} for goals whose planner pauses before review`)));
+  for (const find of [() => match(many, "goals planner pau"), () => close(many, "plannre revieww")]) {
+    find();
+    const before = performance.now();
+    expect(find().length).toBeGreaterThan(0);
+    expect(performance.now() - before).toBeLessThan(100);
+  }
+});

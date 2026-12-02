@@ -1,14 +1,22 @@
-import { useEffect, useMemo, useState } from "react";
-import { Anchor, Autocomplete, Badge, Button, Checkbox, Group, Modal, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Anchor, Autocomplete, Badge, Button, Checkbox, Group, Loader, Modal, MultiSelect, Select, Stack, Table, Text, Tooltip, type ComboboxItem } from "@mantine/core";
 import { LabelOption, useLabelSuggestions } from "./LabelField";
 import { IconPlus } from "@tabler/icons-react";
-import { api, issueUrl, type IssueProgress, type IssueSource, type LabelIssue, type SizingRecord } from "../../api";
+import { api, issueUrl, type IssueProgress, type IssueSource, type SizingRecord } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { FixIssue, fixable, withSizing } from "./FixIssue";
 import { SizingDoubts, gapText } from "./sizing";
+import { close, index, keyOf, keysIn, match } from "./findIssues";
+import { PAUSE_MS, finder, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
 
-type Row = LabelIssue & { repo: string };
 const PAGE = 50;
+// How many issues the field suggests at once. The table has the rest.
+const SUGGESTED = 20;
+
+function ageText(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return minutes < 120 ? `${minutes} minute${minutes === 1 ? "" : "s"} ago` : `${Math.round(minutes / 60)} hours ago`;
+}
 
 // What the goal's sizing marks on one of its issues in the list, and Fix with AI for it.
 // It stays mounted once fixed, to say what the fix added.
@@ -23,8 +31,10 @@ function MarkedRow(props: { goalId: string; issue: IssueProgress; onFixed: (sizi
   );
 }
 
-// Open issues across the configured repos, to add to a goal: pick a repo (or all), filter by label and
-// text, and check rows one at a time or a page at a time. An issue a goal already holds can't be picked.
+// Open issues to add to a goal, found by key or text: the field suggests them as they are typed, and each one
+// picked is a chip in it. The table shows the same issues, to check one at a time or a page at a time. An issue
+// a goal already holds can't be picked. The list is read once and kept, so typing asks the service for nothing
+// but a search of descriptions, once it pauses.
 export function IssuesPicker(props: {
   opened: boolean;
   onClose: () => void;
@@ -45,8 +55,11 @@ export function IssuesPicker(props: {
   const [repo, setRepo] = useState<string>("all");
   const [label, setLabel] = useState("");
   const [text, setText] = useState("");
-  const [rows, setRows] = useState<Row[]>([]);
-  const [total, setTotal] = useState(0);
+  // Issues read by key, which the kept list may not have yet, and why a typed or pasted key gave none.
+  const [byKey, setByKey] = useState<Record<string, FoundIssue>>({});
+  const [looked, setLooked] = useState<{ text: string; found: FoundKey[] } | null>(null);
+  const [refused, setRefused] = useState<string[]>([]);
+  const [adding, setAdding] = useState(false);
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<Set<string>>(new Set(props.chosen ?? []));
   const [busy, setBusy] = useState(false);
@@ -70,39 +83,70 @@ export function IssuesPicker(props: {
   useEffect(() => {
     if (!props.opened) return;
     setPicked(new Set(props.chosen ?? []));
+    setText("");
+    setRefused([]);
     if (props.repos.length) setAvailable(props.repos);
     else api.repos().then((r) => setAvailable(r.map((x) => x.name)), (err) => setError(String(err.message ?? err)));
   }, [props.opened, props.repos, props.chosen]);
 
-  // Read every chosen repo's matching issues, newest first; the table pages through them.
+  // Set while the field is being left: Mantine then clears its text, which would change the table's rows
+  // under a click on one of them.
+  const leaving = useRef(false);
+  const { list, failed, again } = useOpenIssues(props.opened, available, props.source);
+  const typed = text.trim();
+  const keys = useMemo(() => keysIn(typed), [typed]);
+  // A key is in no description worth searching for.
+  const described = useDescriptions(props.opened, keys.length ? "" : typed, available, props.source);
+
+  // One full key the list does not have, such as a new issue's, is read by itself once the typing pauses.
+  const indexed = useMemo(() => {
+    const all = new Map((list?.issues ?? []).map((i) => [i.ref, i]));
+    Object.values(byKey).forEach((i) => all.set(i.ref, i));
+    return index([...all.values()]);
+  }, [list, byKey]);
+  const matched = useMemo(() => match(indexed, text), [indexed, text]);
+  const full = keys.length === 1 && (!/^\d+$/.test(typed) || !matched.length);
+  const listed = full && matched.some((i) => keyOf(i.ref).toLowerCase() === typed.toLowerCase() || String(i.number) === typed.replace(/^#/, ""));
+  const lookUp = props.opened && available.length > 0 && (list !== null || failed !== "") && full && !listed && looked?.text !== typed;
   useEffect(() => {
-    if (!props.opened || !available.length) return;
+    if (!lookUp) return;
     let stale = false;
-    const repos = repo === "all" ? available : [repo];
-    setError(null);
-    Promise.all(
-      repos.map(async (name) => {
-        const found = await api.repoIssues(name, { label: label.trim() || undefined, q: text.trim() || undefined, limit: 500 }, props.source);
-        return found.issues.map((issue) => ({ ...issue, repo: name }));
-      }),
-    ).then(
-      (lists) => {
-        if (stale) return;
-        const all = lists.flat().sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-        setRows(all);
-        setTotal(all.length);
-        setPage(0);
-      },
-      (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
-    );
+    const pause = setTimeout(() => {
+      finder.find([typed], available, props.source).then(
+        ({ found }) => !stale && keep(found, typed),
+        (err) => !stale && setLooked({ text: typed, found: [{ key: typed, issue: null, why: err instanceof Error ? err.message : String(err) }] }),
+      );
+    }, PAUSE_MS);
     return () => {
       stale = true;
+      clearTimeout(pause);
     };
-  }, [props.opened, available, repo, label, text]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookUp, typed]);
+
+  function keep(found: FoundKey[], asked?: string) {
+    const usable = found.filter((f) => f.issue && !f.why).map((f) => f.issue!);
+    setByKey((now) => ({ ...now, ...Object.fromEntries(usable.map((i) => [i.ref, i])) }));
+    if (asked !== undefined) setLooked({ text: asked, found });
+  }
+
+  const inFilters = (row: FoundIssue) =>
+    // An issue whose repo is known only from its description is never filtered out by repo.
+    (repo === "all" || !row.repo || row.repo.toLowerCase() === repo.toLowerCase()) &&
+    (!label.trim() || row.labels.includes(label.trim()));
+  const { rows, near } = useMemo(() => {
+    const seen = new Set(matched.map((i) => i.ref));
+    const found = [...matched, ...described.issues.filter((i) => !seen.has(i.ref))].filter(inFilters);
+    if (found.length || !typed || described.searching) return { rows: found, near: false };
+    return { rows: close(indexed, typed).filter(inFilters), near: true };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matched, described.issues, described.searching, indexed, typed, repo, label]);
+  const total = rows.length;
+  useEffect(() => setPage(0), [text, repo, label]);
 
   const shown = useMemo(() => rows.slice(page * PAGE, page * PAGE + PAGE), [rows, page]);
   const labeled = useMemo(() => new Set(props.viaLabel ?? []), [props.viaLabel]);
-  const free = (row: Row) => !row.held_by || row.held_by === props.goalId;
+  const free = (row: FoundIssue) => !row.held_by || row.held_by === props.goalId;
   const pickable = shown.filter((row) => free(row) && !labeled.has(row.ref));
   // The picker's Label filter suggests the labels of the repo it shows, as the goal's Label field does.
   const filterRepos = useMemo(() => (repo === "all" ? available : [repo]), [repo, available]);
@@ -118,6 +162,47 @@ export function IssuesPicker(props: {
       return next;
     });
   }
+
+  // The goal's own issues stay out of the field: only what is picked now is a chip in it.
+  const chips = [...picked].filter((ref) => !labeled.has(ref) && !(props.goalId && props.chosen?.includes(ref)));
+  const option = (row: FoundIssue): ComboboxItem => ({ value: row.ref, label: keyOf(row.ref), disabled: !free(row) });
+  const suggestedRows = rows.filter((r) => !picked.has(r.ref) && !labeled.has(r.ref)).slice(0, SUGGESTED);
+  const byRef = new Map([...indexed.map((x) => x.issue), ...described.issues].map((i) => [i.ref, i]));
+  const choices = new Map([...suggestedRows.map(option), ...chips.map((ref) => ({ value: ref, label: keyOf(ref) }))].map((o) => [o.value, o]));
+
+  function choose(refs: string[]) {
+    const gone = chips.filter((ref) => !refs.includes(ref));
+    const added = refs.filter((ref) => !picked.has(ref));
+    // What the search found stays known once the text is cleared, so its chip and row stay too.
+    setByKey((now) => ({ ...now, ...Object.fromEntries(added.flatMap((ref) => (byRef.has(ref) ? [[ref, byRef.get(ref)!]] : []))) }));
+    gone.forEach((ref) => toggle(ref, false));
+    added.forEach((ref) => toggle(ref, true));
+    if (added.length) setText("");
+  }
+
+  async function addKeys(pasted: string[]) {
+    setAdding(true);
+    setRefused([]);
+    try {
+      const { found } = await finder.find(pasted, available, props.source);
+      keep(found);
+      const why: string[] = [];
+      for (const { key, issue, why: reason } of found) {
+        if (!issue || reason) why.push(reason || `${key} was not found`);
+        else if (!free(issue)) why.push(`${key} is already in goal ${issue.held_by}`);
+        else if (!labeled.has(issue.ref)) toggle(issue.ref, true);
+      }
+      setRefused(why);
+    } catch (err) {
+      setRefused([`${pasted.join(", ")} could not be read: ${err instanceof Error ? err.message : String(err)}. Paste them again.`]);
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  const lookedWhy = looked?.text === typed ? looked.found.map((f) => f.why).filter(Boolean) : [];
+  const loading = !list && !failed && available.length > 0;
+  const busyFinding = loading || adding || described.searching || lookUp;
 
   async function pick() {
     setBusy(true);
@@ -149,8 +234,62 @@ export function IssuesPicker(props: {
               return row ? <LabelOption row={row} /> : option.value;
             }}
           />
-          <TextInput label="Search" placeholder="Text in the title" value={text} onChange={(e) => setText(e.currentTarget.value)} />
         </Group>
+        <MultiSelect
+          label="Find issues by key or text"
+          data={[...choices.values()]}
+          // What matches is worked out above, best first.
+          filter={() => suggestedRows.length && near ? [{ group: "Close matches", items: suggestedRows.map(option) }] : suggestedRows.map(option)}
+          value={chips}
+          onChange={choose}
+          searchable
+          searchValue={text}
+          onFocus={() => {
+            leaving.current = false;
+          }}
+          onBlur={() => {
+            leaving.current = true;
+          }}
+          onSearchChange={(value) => {
+            if (!leaving.current) setText(value);
+            leaving.current = false;
+          }}
+          onPaste={(e) => {
+            const pasted = keysIn(e.clipboardData.getData("text"));
+            if (pasted.length < 2) return;
+            e.preventDefault();
+            void addKeys(pasted);
+          }}
+          renderOption={({ option: { value } }) => {
+            const row = byRef.get(value);
+            if (!row) return keyOf(value);
+            return (
+              <Stack gap={0}>
+                <Text size="sm" style={{ overflowWrap: "anywhere" }}>{row.title}</Text>
+                <Text size="xs" c="dimmed">{[keyOf(row.ref), row.status, free(row) ? "" : `in goal ${row.held_by}`].filter(Boolean).join(" · ")}</Text>
+              </Stack>
+            );
+          }}
+          maxDropdownHeight={320}
+          nothingFoundMessage={busyFinding ? "Searching…" : "No open issue matches."}
+          rightSection={busyFinding ? <Loader size="xs" aria-label="Searching" /> : undefined}
+        />
+        {failed && (
+          <Alert color="yellow" title="The issues could not be read">
+            <Stack gap="xs" align="flex-start">
+              <Text size="sm">{failed}</Text>
+              {list && <Text size="sm">{`These were read ${ageText(list.age_seconds)}.`}</Text>}
+              <Button size="xs" variant="default" onClick={again}>Try again</Button>
+            </Stack>
+          </Alert>
+        )}
+        <div role="status">
+          {described.failed && <Text size="sm" c="dimmed">{`Descriptions were not searched: ${described.failed}`}</Text>}
+          {described.more && <Text size="sm" c="dimmed">More descriptions match. Type another word to find them.</Text>}
+          {[...refused, ...lookedWhy].map((why) => <Text key={why} size="sm">{why}</Text>)}
+          {near && rows.length > 0 && <Text size="sm" fw={500}>Close matches</Text>}
+        </div>
+        <Table.ScrollContainer minWidth={520}>
         <Table striped highlightOnHover>
           <Table.Thead>
             <Table.Tr>
@@ -200,7 +339,8 @@ export function IssuesPicker(props: {
             ))}
           </Table.Tbody>
         </Table>
-        {total === 0 && <Text size="sm" c="dimmed">No open issue matches. Change the repo, label or search text.</Text>}
+        </Table.ScrollContainer>
+        {total === 0 && !busyFinding && !failed && <Text size="sm" c="dimmed">No open issue matches. Change the repo, label or search text.</Text>}
         <Group justify="space-between">
           <Group gap="xs">
             <Button size="xs" variant="default" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>

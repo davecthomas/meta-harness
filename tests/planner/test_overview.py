@@ -172,7 +172,9 @@ def test_past_max_usd_no_model_call_is_made_and_the_last_report_is_returned(worl
     assert written["written"] is True and first.spent_today() == Decimal("0.60")
 
     next(t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"])["status"] = "closed"
-    first.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    # A copy: the report in the event log keeps its own time. Moved back in it, the first 5 minutes of a UTC day
+    # counted the report's spend for the day before, and a restarted Overview called the model.
+    first.latest = {**first.latest, "written_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat()}
     limited = asyncio.run(first.report(since))
 
     assert writer.calls == 1, "past the day's limit no model is called"
