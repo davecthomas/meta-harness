@@ -4,7 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, GoalGraph, columnOf, layout, standing } from "./GoalBoard";
+import { GoalBoard, GoalGraph, layout } from "./GoalBoard";
 import { leftUnfinished } from "./GoalFailures";
 import { HeldActions } from "./sizing";
 import { originals } from "./splits";
@@ -18,8 +18,9 @@ function issue(n: number, fields: Partial<IssueProgress> = {}): IssueProgress {
   };
 }
 
-// What the planner says of a split issue whose parts run in its place (splits.view).
-const SPLIT = { was_split: true, replaced: true, split_why: "It holds two separate changes" };
+// What the planner says of a split issue whose parts run in its place (splits.view, board.py): where it stands
+// is the planner's (tests/planner/test_board.py), and the page draws it.
+const SPLIT = { was_split: true, replaced: true, split_in_place: true, split_why: "It holds two separate changes", says: "Split into 2: open" };
 // Two originals that share a new issue: 1 became 11 and 12, and 2 became 12 and 13.
 const FIRST = issue(1, { split_into: [ref(11), ref(12)], ...SPLIT });
 const SECOND = issue(2, { split_into: [ref(12), ref(13)], ...SPLIT });
@@ -27,7 +28,6 @@ const part = (n: number, status: string | null, fields: Partial<IssueProgress> =
   issue(n, { task_id: status ? `t-${n}` : null, task_status: status, ...fields });
 const closed = (n: number) => part(n, "closed", { state: "closed" });
 
-const column = (one: IssueProgress, all: IssueProgress[]) => columnOf(one, new Map(all.map((i) => [i.ref, i])));
 
 function renderIn(element: React.ReactElement) {
   return render(
@@ -49,100 +49,31 @@ test("a new issue names every issue it was split from", () => {
   expect(from.get(ref(1))).toBeUndefined();
 });
 
-test("an open split issue is running only while a new issue is at work, and never needs attention for its split", () => {
-  const before = [FIRST, part(11, null), part(12, "queued")];
-  expect(column(FIRST, before)).toBe("queued");
-  expect(column(FIRST, [FIRST, part(11, "running"), part(12, "queued")])).toBe("running");
-  expect(column(FIRST, [FIRST, part(11, "queued", { pr_url: "https://github.com/o/r/pull/3", pr_state: "open" }), part(12, "queued")])).toBe("running");
-  // Nothing is at work when one part is done or failed and the other waits.
-  expect(column(FIRST, [FIRST, closed(11), part(12, "queued")])).toBe("queued");
-  const failed = [FIRST, part(11, "failed"), part(12, "queued")];
-  expect(column(FIRST, failed)).toBe("queued");
-  expect(column(failed[1], failed)).toBe("stopped");
-  // Still open in its tracker with every part closed: done, as the planner counts it.
-  expect(column(FIRST, [FIRST, closed(11), closed(12)])).toBe("done");
-  // A part whose pull request merged is in Done before its tracker closes it, and so is the issue it came from.
-  const merged = part(11, "closed", { pr_url: "https://github.com/o/r/pull/3", pr_state: "merged" });
-  expect(column(FIRST, [FIRST, merged, part(12, "closed")])).toBe("done");
-  expect(column({ ...FIRST, state: "closed" }, before)).toBe("done");
-});
-
-test("an issue that waits on a split one stays in its own column: only its own need would move it", () => {
-  const waits = part(20, "blocked", { depends_on: [ref(1)] });
-  expect(column(waits, [FIRST, part(11, "running"), part(12, "queued"), waits])).toBe("queued");
-  expect(column(waits, [FIRST, part(11, "failed"), part(12, "queued"), waits])).toBe("queued");
-  const middle = issue(11, { split_into: [ref(21)], ...SPLIT });
-  expect(column(waits, [FIRST, middle, part(12, "queued"), part(21, "failed"), waits])).toBe("queued");
-});
-
-test("an issue both parts of a split were split into again counts once for each", () => {
-  const again = (n: number) => issue(n, { ...SPLIT, split_into: [ref(21)] });
-  const top = issue(1, { ...SPLIT, split_into: [ref(10)] });
-  const middle = issue(10, { ...SPLIT, split_into: [ref(11), ref(12)] });
-  expect(column(top, [top, middle, again(11), again(12), closed(21)])).toBe("done");
-});
-
 test("what an ended goal left unfinished leaves out a replaced issue, whose parts did its work", () => {
   const own = { ...FIRST, task_id: "t-1", task_status: "failed" };
   const bad = part(11, "failed");
   expect(leftUnfinished([own, { ...own, task_status: "running", task_waiting_on: "budget" }, bad])).toEqual([bad]);
-  const anyway = { ...own, replaced: false };
+  const anyway = { ...own, replaced: false, split_in_place: false };
   expect(leftUnfinished([anyway])).toEqual([anyway]);
 });
 
 test("a split with no record of what it became still gives its reason", () => {
-  const old = issue(6, { was_split: true, replaced: true, held_reason: "split into #61, #62, which run in its place. It closes once they are done" });
-  expect(column(old, [old])).toBe("queued");
-  expect(standing(old, "queued", new Map([[old.ref, old]]))).toBe("Split: open");
+  const old = issue(6, { was_split: true, replaced: true, split_in_place: true, column: "queued", says: "Split: open", held_reason: "split into #61, #62, which run in its place. It closes once they are done" });
   renderIn(<GoalBoard issues={[old]} tasks={{}} spend={{}} />);
   expect(screen.getByTestId("split-note").textContent).toBe("Split into #61, #62, which run in its place. It closes once they are done");
   expect(screen.queryByText(/Not started/)).toBeNull();
 });
 
-test("a closed issue that was held shows no gap, and all done is said only of the new issues", () => {
-  const gone = issue(7, { state: "closed", held_reason: "it has no acceptance checks", missing: ["acceptance_checks"] });
+test("a closed issue that was held shows no gap", () => {
+  const gone = issue(7, { state: "closed", held_reason: "it has no acceptance checks", missing: ["acceptance_checks"], column: "done" });
   renderIn(<GoalBoard issues={[gone]} tasks={{}} spend={{}} />);
   expect(screen.queryByTestId("issue-gap")).toBeNull();
-  const own = { ...FIRST, task_id: "t-1", task_status: "canceled", pr_state: "merged" as const };
-  expect(standing(own, "done", new Map([[own.ref, own]]))).toBe("Split into 2: open");
-});
-
-test("an issue split again is running once work starts at any level, and a cycle does not loop", () => {
-  const middle = issue(11, { split_into: [ref(21)], ...SPLIT });
-  expect(column(FIRST, [FIRST, middle, part(12, "queued"), part(21, "queued")])).toBe("queued");
-  expect(column(FIRST, [FIRST, middle, part(12, "queued"), part(21, "running")])).toBe("running");
-  expect(column(FIRST, [FIRST, middle, closed(12), closed(21)])).toBe("done");
-  const back = issue(11, { split_into: [ref(1)], ...SPLIT });
-  expect(column(FIRST, [FIRST, back, part(12, "queued")])).toBe("queued");
-});
-
-test("a task closed when its issue was split does not make the issue done, and one at work keeps its place", () => {
-  const parts = [part(11, "running"), part(12, "queued")];
-  const ended = { ...FIRST, task_id: "t-1", task_status: "closed" };
-  expect(column(ended, [ended, ...parts])).toBe("running");
-  const own = { ...FIRST, task_id: "t-1", task_status: "running" };
-  expect(column(own, [own, part(11, "queued"), part(12, "queued")])).toBe("running");
-  // The planner asks nothing about a replaced issue, whatever its own task is: the page says the same.
-  for (const asks of [{ task_status: "failed" }, { task_status: "review_unresolved" }, { task_status: "running", task_waiting_on: "budget" }]) {
-    const left = { ...FIRST, task_id: "t-1", ...asks };
-    expect(column(left, [left, ...parts])).toBe("running");
-    expect(standing(left, "running", new Map([[left.ref, left]]))).toBe("Split into 2: open");
-  }
-  // Run anyway made its own task count again.
-  const anyway = { ...FIRST, replaced: false, task_id: "t-1", task_status: "failed" };
-  expect(column(anyway, [anyway, ...parts])).toBe("stopped");
-});
-
-test("a part listed elsewhere on the page still counts", () => {
-  const all = [FIRST, closed(11), closed(12)];
-  expect(layout([FIRST], all).column.get(FIRST.ref)).toBe("done");
 });
 
 test("a held issue, and a split that has made no issues yet, are not split", () => {
   const held = issue(3, { held_reason: "sized large: it spans two services", size: "large", split_into: [], was_split: false, replaced: false });
   const asks = { key: "k", what: "Run anyway or split", ref: held.ref, action: "split_or_run" as const, asks: "Run anyway or split", title: "", since: "", goal_id: "g-1", goal: "", label: "" };
-  expect(column(held, [held])).toBe("queued");
-  renderIn(<GoalBoard issues={[held]} tasks={{}} spend={{}} needs={[asks]} actions={(i) => <HeldActions goalId="g-1" label={null} issue={i} onChanged={() => undefined} />} />);
+  renderIn(<GoalBoard issues={[{ ...held, column: "attention" }]} tasks={{}} spend={{}} needs={[asks]} actions={(i) => <HeldActions goalId="g-1" label={null} issue={i} onChanged={() => undefined} />} />);
   const card = within(screen.getByTestId("column-attention"));
   expect(card.getByTestId("held-reason").textContent).toContain("Not started: too large for one task");
   expect(card.getByRole("button", { name: "Split" })).toBeTruthy();
@@ -160,7 +91,7 @@ test("the board says what was split into what on a finished goal, and never that
   const all = [
     { ...FIRST, state: "closed" }, { ...SECOND, state: "closed" }, closed(11), closed(12), closed(13),
     issue(5, { state: "closed", held_reason: "sized large: it spans two services", size: "large" }),
-  ];
+  ].map((i) => ({ ...i, column: "done" as const }));
   renderIn(<GoalBoard issues={all} tasks={{}} spend={{}} />);
   const done = within(screen.getByTestId("column-done"));
   expect(screen.queryByText(/Not started/)).toBeNull();
@@ -182,13 +113,6 @@ test("Enter on a link or Why in a card stays on the goal's page", () => {
   // The card's own issue link, as well as those in its note.
   for (const link of screen.getAllByRole("link", { name: "o/r#1" })) fireEvent.keyDown(link, { key: "Enter" });
   expect(screen.queryByText("task page")).toBeNull();
-});
-
-test("a split issue's standing says how many it became and whether it is open", () => {
-  const byRef = new Map([[FIRST.ref, FIRST]]);
-  expect(standing(FIRST, "running", byRef)).toBe("Split into 2: open");
-  expect(standing(FIRST, "done", byRef)).toBe("Split into 2: all done");
-  expect(standing({ ...FIRST, state: "closed" }, "done", byRef)).toBe("Split into 2: closed");
 });
 
 test("the graph draws each split as a dashed arrow, and an issue with two originals once", () => {

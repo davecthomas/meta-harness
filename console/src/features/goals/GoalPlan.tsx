@@ -11,6 +11,7 @@ import { finder } from "./issueFinder";
 import { IssueDecisions, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
 import { APPROVE_PLAN, FixFacts, PLAN_CHANGED, REPLAN } from "./PlannerUpdates";
 import { reloadNeeds } from "../overview/needsYou";
+import { goalChanged } from "./goalSync";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
 
@@ -343,7 +344,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   }, [approving, load]);
   useEffect(() => {
     if (!watching || !shown) return;
-    if (shown.status !== "planning") {
+    // The plan's decision says when it is no longer being decided: the goal started.
+    if (shown.decision && !shown.decision.planning) {
       setWatching(false);
       setAsking(null);
       onApproved();
@@ -449,7 +451,11 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   }
   const change = (next: PlanDraft[]) => setEdited(next);
   const base = edited ?? plan?.drafts ?? [];
-  const canApprove = !!plan && plan.invalid.length === 0 && !dirty && !drafting;
+  // Whether the plan may be approved is its decision's: it offers Approve, as a button or beside a running review.
+  // Unsaved edits on this page are the one thing it cannot know.
+  const asks = shown.decision;
+  const offers = (action: string) => !!asks && (asks.buttons.some((b) => b.action === action) || asks.link?.action === action);
+  const canApprove = !!plan && offers("approve_plan") && !dirty && !drafting;
   // Why the plan can't be approved, in a person's words. The plan's own `invalid` is written for the planning
   // model, with its draft ids: it is shown only by a planner too old to serve the plain form.
   const reasons = plan ? plan.invalid_said ?? plan.invalid : [];
@@ -472,8 +478,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setEditing({ draft: { draft_id: "", repo: goal.repos[0], title: "", body: "\n\n## Acceptance checks\n\n- ", labels: [], depends_on: [] }, isNew: true })}>
                 Add a task
               </Button>
-              {!embedded && <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} disabled={dirty} onClick={() => setAsking("replan")}>Plan again</Button>}
-              {!embedded && <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} disabled={!canApprove} onClick={() => setAsking("approve")}>Approve the plan</Button>}
+              {!embedded && offers("replan") && <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} disabled={dirty} onClick={() => setAsking("replan")}>Plan again</Button>}
+              {!embedded && offers("approve_plan") && <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} disabled={!canApprove} onClick={() => setAsking("approve")}>Approve the plan</Button>}
             </Group>
           )
         }
@@ -501,15 +507,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Loader size="xs" />
             <Text size="sm">
               {planningFor(shown.planning_asked_at, now)}
-              {/* A YOLO goal plans again by itself when a version had problems: one line says so, and the old
-                  version's reasons are not shown while the new one is written. */}
-              {goal.autonomy === "yolo" && plan && plan.invalid.length > 0
-                ? `Version ${plan.version} had problems, so Muxxy is planning again. `
-                : plan && `Version ${plan.version} stays below until the new one is ready. The new one appears here without a reload. `}
-              {/* A YOLO goal approves its own plan (planner/yolo.py): it is not told to wait for an approval. */}
-              {goal.autonomy === "yolo"
-                ? "Muxxy approves the plan itself and starts its tasks. It stops only at the budget, or at a serious problem it cannot fix."
-                : plan ? "No task starts until you approve a plan." : "No task starts until you approve its plan."}
+              {/* What happens next at the goal's autonomy, as its plan's decision says (planner/actions.py): a YOLO
+                  goal plans again and approves its plan itself. */}
+              {shown.decision?.note}
             </Text>
             <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">Open the planner task</Anchor>
           </Group>
@@ -639,7 +639,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               : dirty
                 ? "You have changes to this plan that are not saved. Save them as its next version, then approve."
                 : plan
-                  ? `This plan can't be approved yet. ${reasons.join(" ")}`
+                  ? reasons.length ? `This plan can't be approved yet. ${reasons.join(" ")}` : asks?.says ?? "This plan can't be approved yet."
                   : "There is no plan to approve yet."}
           </Text>
           <Group justify="flex-end">
@@ -692,7 +692,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 
 // An approved plan, kept readable on the goal's page: what the planner said of it, and, when asked for, what it
 // decided for each issue and the new tasks it added. It is read only: the goal is running it.
-// onPlanAgain: the goal went back to planning; absent for a goal that has ended, which is not planned again.
+// Plan again is offered when the plan's decision offers it (planner/actions.py: an active or stalled goal's
+// approved plan), and a Plan again pressed elsewhere on the page (REPLAN) opens the same dialog.
+// onPlanAgain: called once the goal went back to planning; given where this section draws its own button.
 export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: () => void }) {
   const [shown, setShown] = useState<Plan | null>(null);
   const [open, setOpen] = useState(false);
@@ -707,6 +709,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
       await api.replan(goal.id, note.trim());
       setAsking(false);
       onPlanAgain?.();
+      goalChanged(goal.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -716,6 +719,13 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
   useEffect(() => {
     api.goalPlan(goal.id).then(setShown, () => setShown(null));
   }, [goal.id]);
+  const replan = shown?.decision?.buttons.find((b) => b.action === "replan") ?? null;
+  useEffect(() => {
+    if (!replan) return;
+    const open = () => setAsking(true);
+    window.addEventListener(REPLAN, open);
+    return () => window.removeEventListener(REPLAN, open);
+  }, [replan]);
   const plan = shown?.plan;
   if (!plan || !shown?.approved_at) return null;
   const drafts = inOrder(plan.drafts);
@@ -732,7 +742,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
         {(issues.length > 0 || drafts.length > 0) && (
           <Button size="compact-sm" variant="subtle" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Hide the plan" : "Show the plan"}</Button>
         )}
-        {onPlanAgain && <Button size="compact-sm" variant="subtle" leftSection={<IconRefresh size={14} />} onClick={() => setAsking(true)}>Plan again</Button>}
+        {onPlanAgain && replan && <Button size="compact-sm" variant="subtle" leftSection={<IconRefresh size={14} />} onClick={() => setAsking(true)}>{replan.label}</Button>}
       </Group>
       <Modal opened={asking} onClose={() => setAsking(false)} title="Plan the goal again">
         <Stack gap="md">

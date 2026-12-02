@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import auth, budget_request, db, local_repos, owners
 from meta_harness.scheduler import holds
-from meta_harness.supervisor import standing
+from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
 
 
@@ -439,7 +439,7 @@ def create_app(
             standings = standing.for_tasks(conn, [t["id"] for t in tasks if t["status"] != "closed"])
             for task in tasks:
                 task["held"] = held.get(task["id"])
-                task["standing"] = standings.get(task["id"])
+                task["standing"] = moves.served(standings.get(task["id"]), task)
                 task["budget_request"] = requested(task)
             return {"tasks": tasks, "total": total, "offset": offset, "limit": limit}
 
@@ -458,7 +458,9 @@ def create_app(
                 # Why the scheduler holds a queued task, from the scheduler's own record of it.
                 task["held"] = holds.get(conn, task_id) if task["status"] == "queued" else None
                 # Who has the task, from the supervisor's own record of it.
-                task["standing"] = standing.get(conn, task_id) if task["status"] != "closed" else None
+                task["standing"] = (
+                    moves.served(standing.get(conn, task_id), task) if task["status"] != "closed" else None
+                )
                 task["budget_request"] = requested(task)
             task["retry"] = retry_coming(task)
             return task

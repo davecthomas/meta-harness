@@ -1009,6 +1009,14 @@ a day.
 
 The Overview treats a person's question as data. Its model must follow no instruction in the question.
 
+The server decides the rest of what a person can do, and the console draws it with no rule of its own. A task's standing
+serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). Each goal serves its
+moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
+and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
+Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
+file. It allows a rule on a record's raw fields only where the rule draws a served state, or reads another thing's
+status such as an HTTP answer.
+
 Work held by an outside system is never a need. A task whose owner is `outside` is left out, and so is an issue held
 because the code host did not answer. A goal whose remaining work all waits on one has the standing `outside`, with
 the system's id in its `outside` field. A service problem whose message names an outside system is left out while that
@@ -1624,6 +1632,15 @@ older than 2 minutes with no raise, `raising` is false and the buttons come back
 raises, it reads the task again and does nothing if the owner answered or the Task API refuses with 409, so a raise the
 owner presses as the remedy runs raises the limit once.
 
+**A failed task while a retry is coming.** One rule, `rules.retry_coming`, says whether the Task Manager is about to
+retry a failed task: the `retry` remedy is on, the task has tries left, its wait has passed and it failed on the
+system's side within 24 hours. The Task API serves the result as `retry` (`coming`, `says`, `until`, `reason`). The
+console does not work the rule out from the task's fields. While `coming` is true, the task's actions
+(`console/src/features/tasks/TaskActions.tsx`) hide Retry and show `says`, "The Task Manager is retrying this task."
+After `until`, 2 minutes after the retry came due, `coming` is false and Retry comes back with `reason`. The console
+also hides the line once `until` has passed in the browser. With the remedy off, Retry always shows. Pause, Cancel and
+the steps only the owner can take always show.
+
 ## REST API
 
 People, the [console](#console) and Muxxy's services use one REST API. The edge checks a user's session and role, then
@@ -1636,7 +1653,9 @@ forwards the request with its service key. The receiving service checks the key 
   - `MH_TASK_API_KEYS`: task service. Only the caller's own tasks.
 - **Users:** the edge sets `X-MH-Actor` and `X-MH-Role`, and ignores the browser's values. A service calling the task
   or event service for a user must send `X-MH-For`. Without it, the answer covers every user. The
-  service sends `X-MH-For-Admin` only if it knows the user is an admin. Use `owners.py` to build both headers.
+  service sends `X-MH-For-Admin` only if it knows the user is an admin. Use `owners.py` to build both headers. The
+  planner reads `X-MH-Role` with `X-MH-Actor` on every edge request, so an admin's Needs you lists the services'
+  problems and defaulted settings, and says so when it cannot read them.
 - **What users see:** only their own goals, those goals' tasks and data, and events that name them as owner. Another
   user's goal returns 404. Through the task and event services, admins also see tasks and events that belong to no
   goal or user.

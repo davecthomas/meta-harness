@@ -11,8 +11,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 const issue = (ref: string, fields: Partial<IssueProgress>): IssueProgress =>
   ({ ref, title: ref, repo: "o/r", state: "open", depends_on: [], refused_reason: null, task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null, ...fields }) as IssueProgress;
-const STUCK = issue("github:o/r#1", { title: "Stuck one", task_id: "t-1", task_status: "failed", set_aside: "every try failed" });
-const COPY = issue("github:o/r#2", { title: "Copied one", held_reason: "a copy", set_aside: "it is the same work as #1" });
+// set_aside_retry: the planner offers Try again (planner/board.py), as it does while the goal is active or met.
+const STUCK = issue("github:o/r#1", { title: "Stuck one", task_id: "t-1", task_status: "failed", set_aside: "every try failed", set_aside_retry: true });
+const COPY = issue("github:o/r#2", { title: "Copied one", held_reason: "a copy", set_aside: "it is the same work as #1", set_aside_retry: true });
+const offered = (issues: IssueProgress[], retry: boolean) => issues.map((i) => ({ ...i, set_aside_retry: retry && !!i.set_aside }));
 
 function serve(status = 200, body: unknown = { did: "retried it" }, left: unknown = { plan: [], bases: [] }) {
   const sent: { url: string; body: unknown }[] = [];
@@ -24,7 +26,7 @@ function serve(status = 200, body: unknown = { did: "retried it" }, left: unknow
   return sent;
 }
 const show = (status: string, issues = [STUCK, COPY, issue("github:o/r#3", {})], onChanged = () => {}) =>
-  render(<MantineProvider theme={theme}><MemoryRouter><SetAsideIssues goalId="g-1" issues={issues} status={status} onChanged={onChanged} /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme}><MemoryRouter><SetAsideIssues goalId="g-1" issues={offered(issues, status !== "paused")} ended={status === "met"} onChanged={onChanged} /></MemoryRouter></MantineProvider>);
 
 test("each issue set aside is listed with why, and a stopped task is tried again at once", async () => {
   const sent = serve();

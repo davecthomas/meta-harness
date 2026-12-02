@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal } from "../../api";
 import { theme } from "../../theme";
-import { BudgetAlert, BudgetMark, BudgetRow, ResumeBudget, budgetStanding, budgetWords } from "./budget";
+import { BudgetAlert, BudgetMark, BudgetRow, ResumeBudget } from "./budget";
 import { GoalProgress } from "./GoalBoard";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -16,25 +16,15 @@ const goal = (fields: Partial<Goal> = {}) =>
     ...fields,
   }) as Goal;
 
-const inPage = (ui: React.ReactNode) => render(<MantineProvider theme={theme}><MemoryRouter>{ui}</MemoryRouter></MantineProvider>);
+// How the planner serves a goal over its budget, or stopped by it (planner/goal_moves.budget_alert).
+const OVER = { state: "over" as const, words: "over budget, stops at $11.00", title: "Over budget", says: "$10.40 spent of $10.00: over budget, stops at $11.00. The goal keeps running until it reaches that amount." };
+const BLOCKED = { state: "blocked" as const, words: "stopped by its budget", title: "Stopped by its budget", says: "$26.79 spent of $10.00: stopped by its budget. No new task starts, and running tasks pause before their next run." };
 
-test("a goal stands ok, over or blocked against its budget, by what its runs have spent", () => {
-  expect(budgetStanding(goal(), 9.99)).toBe("ok");
-  expect(budgetStanding(goal(), 10.4)).toBe("over");
-  expect(budgetWords(goal(), 10.4)).toBe("over budget, stops at $11.00");
-  expect(budgetStanding(goal(), 11)).toBe("blocked");
-  expect(budgetWords(goal({ status: "budget_exhausted" }), 3)).toBe("stopped by its budget");
-  const warns = goal({ budget_mode: "warn", budget_block_at: null });
-  expect(budgetStanding(warns, 500)).toBe("over");
-  expect(budgetWords(warns, 500)).toBe("over budget, and it keeps going");
-  expect(budgetStanding(goal({ max_usd: null }), 500)).toBe("ok");
-  // With no spend added up on the page, the planner's own answer.
-  expect(budgetStanding(goal({ budget_state: "over" }))).toBe("over");
-});
+const inPage = (ui: React.ReactNode) => render(<MantineProvider theme={theme}><MemoryRouter>{ui}</MemoryRouter></MantineProvider>);
 
 test("the spend line says where a goal past its budget stands", () => {
   const issues = [{ ref: "github:o/r#1", repo: "o/r", state: "open", depends_on: [], refused_reason: null, task_id: "t-1", task_status: "running", task_status_reason: null, pr_url: null, pr_state: null, checks: null }];
-  inPage(<GoalProgress issues={issues} spend={{ "t-1": 10.4 }} budget="10" goal={goal()} />);
+  inPage(<GoalProgress issues={issues} spend={{ "t-1": 10.4 }} budget="10" goal={goal({ budget_alert: OVER })} />);
   expect(screen.getByTestId("goal-progress").textContent).toContain("$10.40 spent of $10.00: over budget, stops at $11.00");
 });
 
@@ -42,11 +32,22 @@ test("a list marks a goal that is over its budget or stopped by it, and no other
   inPage(
     <>
       <BudgetMark goal={goal()} />
-      <BudgetMark goal={goal({ budget_state: "over" })} />
-      <BudgetMark goal={goal({ status: "budget_exhausted", budget_state: "blocked" })} />
+      <BudgetMark goal={goal({ budget_alert: OVER })} />
+      <BudgetMark goal={goal({ status: "budget_exhausted", budget_alert: BLOCKED })} />
     </>,
   );
   expect(screen.getAllByText(/budget$/).map((e) => e.textContent)).toEqual(["over budget", "stopped by budget"]);
+});
+
+test("the alert draws the planner's words and no button its moves leave out", () => {
+  inPage(<BudgetAlert goal={goal({ budget_alert: OVER, moves: ["sweep", "pause", "cancel"] })} onResumed={() => undefined} />);
+  expect(screen.getByTestId("budget-alert").textContent).toContain(OVER.says);
+  expect(screen.queryByRole("button", { name: "Raise budget" })).toBeNull();
+});
+
+test("a goal within its budget has no alert", () => {
+  const { container } = inPage(<BudgetAlert goal={goal()} onResumed={() => undefined} />);
+  expect(container.querySelector('[data-testid="budget-alert"]')).toBeNull();
 });
 
 test("a stopped goal's alert resumes it at the worked-out budget in one step", async () => {
@@ -57,7 +58,7 @@ test("a stopped goal's alert resumes it at the worked-out budget in one step", a
     return Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   const resumed = vi.fn();
-  const stopped = goal({ status: "budget_exhausted", budget_state: "blocked", spent_usd: "26.7900", budget_resume_to: "45.0000" });
+  const stopped = goal({ status: "budget_exhausted", budget_alert: BLOCKED, moves: ["raise_budget", "cancel"], spent_usd: "26.7900", budget_resume_to: "45.0000" });
   inPage(<BudgetAlert goal={stopped} onResumed={resumed} />);
 
   expect(screen.getByTestId("budget-alert").textContent).toContain("$26.79 spent of $10.00: stopped by its budget");
@@ -99,7 +100,9 @@ test("the budget and its overage share one row, with the most one goal may spend
 });
 
 test("under the track budget policy a goal over its budget keeps going, with nothing to resume", () => {
-  const tracked = goal({ budget_policy: "track", budget_block_at: null, budget_state: "over", spent_usd: "42" });
+  const says = "$42.00 spent of $10.00: over budget, and it keeps going. The budget policy only tracks spend, so nothing is stopped.";
+  // The planner offers no raise for a budget that stops nothing (goal_moves.for_goal).
+  const tracked = goal({ budget_policy: "track", budget_block_at: null, moves: ["sweep", "pause", "cancel"], budget_alert: { state: "over", words: "over budget, and it keeps going", title: "Over budget", says }, spent_usd: "42" });
   const { container } = inPage(
     <>
       <BudgetAlert goal={tracked} onResumed={() => undefined} />

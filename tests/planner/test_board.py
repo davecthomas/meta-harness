@@ -1,0 +1,268 @@
+"""Where each of a goal's issues stands on its Board, and what a person may do about it, decided by the planner."""
+
+import pytest
+
+from meta_harness.planner import board
+from meta_harness.planner.store import AUTONOMY
+from meta_harness.run_service.shared import ALREADY_DONE_REASON
+
+PR = "https://github.com/o/r/pull/7"
+
+
+def _row(ref: str = "github:o/r#1", **fields) -> dict:
+    return {
+        "ref": ref,
+        "title": "An issue",
+        "state": "open",
+        "depends_on": [],
+        "refused_reason": None,
+        "task_id": None,
+        "task_status": None,
+        "task_status_reason": None,
+        "task_waiting_on": None,
+        "pr_url": None,
+        "pr_state": None,
+        "checks": None,
+        "missing": [],
+        "doubts": [],
+        "held_reason": None,
+        "set_aside": None,
+        "split_into": [],
+        "replaced": False,
+        **fields,
+    }
+
+
+def _task(task_id: str, status: str, owner: str = "workflow", **fields) -> dict:
+    return {"id": task_id, "status": status, "standing": {"owner": owner, "situation": "x"}, **fields}
+
+
+def _place(rows, tasks=(), needs=(), status="active", autonomy="standard") -> dict[str, dict]:
+    goal = {"id": "g-1", "status": status, "autonomy": autonomy}
+    return {row["ref"]: row for row in board.place(goal, list(rows), list(tasks), list(needs))}
+
+
+@pytest.mark.parametrize("autonomy", AUTONOMY)
+def test_an_issue_is_in_needs_attention_only_when_the_list_of_needs_asks_about_it(autonomy):
+    failed = _row("github:o/r#1", task_id="t1", task_status="failed")
+    asked = _row("github:o/r#2", task_id="t2", task_status="failed")
+    need = {"ref": "", "task_id": "t2", "action": "retry", "asks": "Failed", "what": "It failed."}
+    found = _place(
+        [failed, asked],
+        [_task("t1", "failed", "supervisor"), _task("t2", "failed", "operator")],
+        [need],
+        autonomy=autonomy,
+    )
+    # The Task Manager retries the first itself: it is stopped, and offers nothing on the Board.
+    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == ("stopped", "Failed")
+    assert (found["github:o/r#2"]["column"], found["github:o/r#2"]["says"]) == ("attention", "Needs you: Failed")
+
+
+def test_an_issue_an_outside_system_holds_is_never_asked_about_nor_stopped_and_offers_nothing():
+    held = _row(
+        task_id="t1",
+        task_status="failed",
+        set_aside="it failed",
+        missing=["paths"],
+        pr_url=PR,
+        pr_state="open",
+    )
+    task = _task("t1", "failed", "outside")
+    task["standing"]["system"] = "github_actions"
+    need = {"ref": held["ref"], "task_id": "t1", "action": "retry", "asks": "Retry"}
+    row = _place([held], [task], [need])[held["ref"]]
+    assert row["held_by_system"] == "github_actions"
+    assert row["column"] == "review" and "GitHub Actions" in row["says"]
+    assert not row["fixable"] and not row["set_aside_retry"]
+    # An issue with no task, whose hold was marked with an outside system.
+    marked = _row("github:o/r#3", held_reason="the code host did not answer (outside_system github_api)")
+    assert _place([marked])["github:o/r#3"]["held_by_system"] == "github_api"
+
+
+def test_columns_follow_the_work_running_review_done_and_queued():
+    rows = [
+        _row("github:o/r#1", task_id="t1", task_status="running"),
+        _row("github:o/r#2", task_id="t2", task_status="ready", pr_url=PR, pr_state="open"),
+        _row("github:o/r#3", task_id="t3", task_status="closed", state="closed"),
+        _row("github:o/r#4", depends_on=["github:o/r#1"]),
+        _row("github:o/r#5", task_id="t5", task_status="canceled", state="closed"),
+    ]
+    found = _place(rows, [_task("t1", "running"), _task("t2", "ready", "planner")])
+    assert [found[r["ref"]]["column"] for r in rows] == ["running", "review", "done", "queued", "done"]
+    assert found["github:o/r#1"]["at_work"] and found["github:o/r#1"]["says"] == "Running now"
+    assert found["github:o/r#2"]["says"] == "In review: pull request #7"
+    assert found["github:o/r#4"]["says"] == "Waits on 1 issue to its left"
+
+
+def test_a_split_issue_stands_where_its_parts_do():
+    parent = _row("github:o/r#1", split_into=["github:o/r#2", "github:o/r#3"], replaced=True)
+    running = _row("github:o/r#2", task_id="t2", task_status="running")
+    done = _row("github:o/r#3", task_id="t3", task_status="closed", state="closed")
+    found = _place([parent, running, done])
+    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == ("running", "Split into 2: open")
+    running.update(task_status="closed", state="closed")
+    parent = _row("github:o/r#1", split_into=["github:o/r#2", "github:o/r#3"], replaced=True)
+    assert _place([parent, running, done])["github:o/r#1"]["column"] == "done"
+
+
+def test_an_ended_goal_says_what_each_issue_was_left_as():
+    rows = [_row("github:o/r#1", task_id="t1", task_status="failed"), _row("github:o/r#2")]
+    found = _place(rows, status="canceled")
+    assert found["github:o/r#1"]["says"] == "Left failed" and found["github:o/r#2"]["says"] == "Never started"
+
+
+@pytest.mark.parametrize("autonomy", AUTONOMY)
+def test_fix_with_ai_is_offered_on_an_open_marked_issue_and_says_when_its_task_has_read_it(autonomy):
+    plain = _place([_row(missing=["paths"])], autonomy=autonomy)["github:o/r#1"]
+    assert (plain["fixable"], plain["fix_note"]) == (True, None)
+    running = _place([_row(missing=["paths"], task_id="t1", task_status="running")], autonomy=autonomy)
+    assert running["github:o/r#1"]["fixable"] and "Its task is running" in running["github:o/r#1"]["fix_note"]
+    assert not _place([_row(missing=["paths"], state="closed")])["github:o/r#1"]["fixable"]
+    assert not _place([_row()])["github:o/r#1"]["fixable"]
+
+
+def test_removing_an_issue_says_what_happens_to_its_task():
+    effect = lambda **f: _place([_row(**f)])["github:o/r#1"]["remove_effect"]  # noqa: E731
+    assert effect()["text"] == "It has no task yet, so nothing is stopped."
+    assert (
+        effect(task_id="t", task_status="failed")["text"] == "Its task already ended (failed), so nothing is stopped."
+    )
+    assert effect(task_id="t", task_status="ready", pr_url=PR)["leaves_pull_request"] is True
+    assert effect(task_id="t", task_status="running")["text"].startswith("Its task is running")
+    assert effect(task_id="t", task_status="queued")["text"] == "Its task has not started: it is canceled."
+
+
+@pytest.mark.parametrize("autonomy", AUTONOMY)
+def test_a_set_aside_issue_offers_try_again_while_the_goal_is_active_or_met_at_every_autonomy(autonomy):
+    aside = _row(set_aside="it failed twice", task_id="t1", task_status="failed")
+    for status, offered in (("active", True), ("met", True), ("paused", False), ("canceled", False)):
+        assert _place([dict(aside)], status=status, autonomy=autonomy)["github:o/r#1"]["set_aside_retry"] is offered
+    assert not _place([_row()])["github:o/r#1"]["set_aside_retry"]
+
+
+def test_a_task_closed_because_its_work_was_already_there_says_where():
+    done = _row(task_id="t1", task_status="closed", task_status_reason=f"{ALREADY_DONE_REASON}src/app.py has it")
+    assert _place([done])["github:o/r#1"]["already_done"] == "src/app.py has it"
+    assert _place([_row(task_id="t1", task_status="closed")])["github:o/r#1"]["already_done"] is None
+
+
+# What a merged pull request does to a card (the console's mergedDone tests, now that the planner decides).
+def _merged(n: int = 1, **fields) -> dict:
+    return _row(
+        f"github:o/r#{n}",
+        **{"task_id": f"t-{n}", "task_status": "running", "pr_url": PR, "pr_state": "merged", **fields},
+    )
+
+
+def _column(row: dict, *others: dict, needs: tuple = ()) -> str:
+    return _place([row, *others], needs=needs)[row["ref"]]["column"]
+
+
+def test_a_task_still_running_after_its_merge_stays_running_until_it_ends_and_then_counts_as_done():
+    for state in ("open", "closed"):
+        assert _column(_merged(state=state)) == "running"
+        assert _column(_merged(state=state, task_status="closed")) == "done"
+    failed = {"head_sha": "a", "state": "failed", "failed": ["deploy"]}
+    assert _column(_merged(checks=failed)) == "running"
+    assert _column(_merged(task_status="failed", checks=failed)) == "stopped"
+    assert _column(_merged(task_status="taken_over")) == "running"
+    assert _column(_merged(task_status="review_unresolved")) == "stopped"
+
+
+def test_a_merged_issue_is_in_needs_attention_only_when_the_list_of_needs_asks():
+    assert _column(_merged(task_waiting_on="budget")) == "running"
+    need = {"ref": "", "task_id": "t-1", "action": "raise_budget", "asks": "Raise the budget"}
+    assert _column(_merged(task_waiting_on="budget"), needs=(need,)) == "attention"
+
+
+def test_an_issue_with_no_task_is_done_when_closed_or_merged_and_a_hand_merge_after_a_failure_has_stopped():
+    assert _column(_row(state="closed")) == "done"
+    assert _column(_row(pr_url=PR, pr_state="merged")) == "done"
+    assert _column(_row(pr_url=PR, pr_state="open")) == "review"
+    assert _column(_merged(state="closed", task_status="canceled", pr_url=None, pr_state=None)) == "done"
+    for status in ("failed", "canceled"):
+        assert _column(_merged(task_status=status)) == "stopped"
+
+
+def test_a_split_issue_is_not_done_while_one_of_its_parts_still_works_after_its_merge():
+    split = {"split_into": ["github:o/r#11", "github:o/r#12"], "was_split": True, "replaced": True}
+    assert _column(_row(**split), _merged(11), _merged(12, task_status="closed")) == "running"
+    assert _column(_row(**split), _merged(11, task_status="closed"), _merged(12, task_status="closed")) == "done"
+
+
+def _ref(n: int) -> str:
+    return f"github:o/r#{n}"
+
+
+# A split issue whose parts run in its place (splits.view), and its parts (the console's splits tests).
+SPLIT = {"was_split": True, "replaced": True}
+
+
+def _split(n: int, *parts: int, **fields) -> dict:
+    return _row(_ref(n), **{**SPLIT, "split_into": [_ref(p) for p in parts], **fields})
+
+
+def _part(n: int, status: str | None, **fields) -> dict:
+    return _row(_ref(n), **{"task_id": f"t-{n}" if status else None, "task_status": status, **fields})
+
+
+def _closed(n: int) -> dict:
+    return _part(n, "closed", state="closed")
+
+
+def test_an_open_split_issue_runs_only_while_a_part_is_at_work_and_is_done_once_every_part_is():
+    assert _column(_split(1, 11, 12), _part(11, None), _part(12, "queued")) == "queued"
+    assert _column(_split(1, 11, 12), _part(11, "running"), _part(12, "queued")) == "running"
+    opened = _part(11, "queued", pr_url=PR, pr_state="open")
+    assert _column(_split(1, 11, 12), opened, _part(12, "queued")) == "running"
+    assert _column(_split(1, 11, 12), _closed(11), _part(12, "queued")) == "queued"
+    assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "queued")) == "queued"
+    assert _column(_part(11, "failed"), _split(1, 11, 12), _part(12, "queued")) == "stopped"
+    assert _column(_split(1, 11, 12), _closed(11), _closed(12)) == "done"
+    merged = _part(11, "closed", pr_url=PR, pr_state="merged")
+    assert _column(_split(1, 11, 12), merged, _part(12, "closed")) == "done"
+    assert _column(_split(1, 11, 12, state="closed"), _part(11, None)) == "done"
+
+
+def test_an_issue_split_again_runs_once_work_starts_at_any_level_and_a_cycle_does_not_loop():
+    middle = _split(11, 21)
+    assert _column(_split(1, 11, 12), dict(middle), _part(12, "queued"), _part(21, "queued")) == "queued"
+    assert _column(_split(1, 11, 12), dict(middle), _part(12, "queued"), _part(21, "running")) == "running"
+    assert _column(_split(1, 11, 12), dict(middle), _closed(12), _closed(21)) == "done"
+    assert _column(_split(1, 11, 12), _split(11, 1), _part(12, "queued")) == "queued"
+    # Both parts split again into one issue: it counts once for each.
+    assert _column(_split(1, 10), _split(10, 11, 12), _split(11, 21), _split(12, 21), _closed(21)) == "done"
+
+
+def test_an_issue_that_waits_on_a_split_one_stays_in_its_own_column():
+    waits = _part(20, "blocked", depends_on=[_ref(1)])
+    assert _column(dict(waits), _split(1, 11, 12), _part(11, "running"), _part(12, "queued")) == "queued"
+    assert _column(dict(waits), _split(1, 11, 12), _part(11, "failed"), _part(12, "queued")) == "queued"
+
+
+def test_a_split_issues_own_task_does_not_move_it_unless_it_runs_or_was_run_anyway():
+    parts = (_part(11, "running"), _part(12, "queued"))
+    assert _column(_split(1, 11, 12, task_id="t-1", task_status="closed"), *parts) == "running"
+    own = _split(1, 11, 12, task_id="t-1", task_status="running")
+    assert _column(own, _part(11, "queued"), _part(12, "queued")) == "running"
+    for asks in ({"task_status": "failed"}, {"task_status": "review_unresolved"}, {"task_waiting_on": "budget"}):
+        left = _split(1, 11, 12, task_id="t-1", **{"task_status": "running", **asks})
+        found = _place([left, *(dict(p) for p in parts)])[_ref(1)]
+        assert (found["column"], found["says"], found["split_in_place"]) == ("running", "Split into 2: open", True)
+    anyway = _split(1, 11, 12, replaced=False, task_id="t-1", task_status="failed")
+    assert _column(anyway, *(dict(p) for p in parts)) == "stopped"
+
+
+def test_a_split_issues_line_says_how_many_it_became_and_whether_it_is_open():
+    old = _row(_ref(6), **SPLIT, held_reason="split into #61, #62, which run in its place")
+    assert (_place([old])[_ref(6)]["column"], _place([dict(old)])[_ref(6)]["says"]) == ("queued", "Split: open")
+    assert _place([_split(1, 11, 12), _part(11, "running")])[_ref(1)]["says"] == "Split into 2: open"
+    assert _place([_split(1, 11, 12), _closed(11), _closed(12)])[_ref(1)]["says"] == "Split into 2: all done"
+    assert _place([_split(1, 11, 12, state="closed")])[_ref(1)]["says"] == "Split into 2: closed"
+    own = _split(1, 11, 12, task_id="t-1", task_status="canceled", pr_state="merged")
+    assert _place([own])[_ref(1)]["says"] == "Split into 2: open"
+
+
+def test_fix_with_ai_is_offered_before_the_pull_request_merges_and_not_after():
+    assert _place([_row(missing=["paths"], pr_url=PR, pr_state="open")])["github:o/r#1"]["fixable"]
+    assert not _place([_row(missing=["paths"], pr_url=PR, pr_state="merged")])["github:o/r#1"]["fixable"]

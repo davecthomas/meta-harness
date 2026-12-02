@@ -6,7 +6,7 @@ import { Badge, Button, Card, Group, Paper, SimpleGrid, Stack, Text } from "@man
 import { VoiceMark } from "../../components/Voice";
 import { api, type MhEvent } from "../../api";
 import { ReviewsInProgress } from "../tasks/reviewing";
-import { ResumeBudget, budgetWords, spentOf } from "../goals/budget";
+import { ResumeBudget, budgetOf, spentOf } from "../goals/budget";
 import { WaitsOnOutside } from "../../components/Outside";
 import { useInfinite } from "../../hooks";
 import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, when } from "../../components/ui";
@@ -47,7 +47,7 @@ export function Overview() {
   // Which those are is the list's to say: a need that asks for a retry, or for a decision on a review.
   const broken = (items ?? []).filter((i) => i.task && FAILED_NEEDS.includes(i.need.action ?? ""));
   const failed = groupFailures(
-    broken.map(({ task }) => ({ key: task!.id, name: task!.title, taskId: task!.id, issueRef: task!.external_ref, status: task!.status, reason: task!.status_reason, retry: true, max_usd: task!.max_usd, complexity: task!.complexity, prUrl: task!.pr_url })),
+    broken.map(({ task }) => ({ key: task!.id, name: task!.title, taskId: task!.id, issueRef: task!.external_ref, diagnosis: task!.standing?.diagnosis, retry: true, max_usd: task!.max_usd, task })),
   );
   const rest = (items ?? []).filter((i) => !broken.includes(i));
 
@@ -134,7 +134,7 @@ function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => voi
           <Group gap="md">
             {task && <IssueLink issueRef={task.external_ref} />}
             {task?.pr_url && <PrLink url={task.pr_url} />}
-            {goal && budgetWords(goal) && <Text size="sm" c="dimmed">Spent ${spentOf(goal).toFixed(2)} of ${Number(goal.max_usd).toFixed(2)}: {budgetWords(goal)}</Text>}
+            {goal && budgetOf(goal).words && <Text size="sm" c="dimmed">Spent ${spentOf(goal).toFixed(2)} of ${Number(goal.max_usd).toFixed(2)}: {budgetOf(goal).words}</Text>}
             {item.since && <Text size="xs" c="dimmed">Waiting on you since {when(item.since)}</Text>}
           </Group>
         </Stack>

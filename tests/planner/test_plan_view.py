@@ -76,9 +76,10 @@ def test_a_plan_ready_to_approve_asks_one_thing_and_says_what_it_may_spend():
 def test_each_state_of_a_plan_has_its_sentence_and_its_buttons_the_recommended_one_first():
     said = lambda goal, plan, **more: actions.plan_decision(goal, plan, planning_usd="4.00", **more)  # noqa: E731
 
-    assert said({**GOAL, "plan_task_id": "t-1"}, None) == {
-        "state": "drafting", "says": "The planner task is writing the plan.", "buttons": []
-    }  # fmt: skip
+    drafting = said({**GOAL, "plan_task_id": "t-1"}, None)
+    assert (drafting["state"], drafting["says"], drafting["buttons"]) == (
+        "drafting", "The planner task is writing the plan.", []
+    )  # fmt: skip
     improving = said({**GOAL, "plan_task_id": "t-2"}, _plan())
     assert improving["state"] == "improving" and improving["buttons"] == [], "nothing is asked while it works"
     stopped = said(GOAL, _plan(stopped_at="turns", invalid=["planning stopped at its turns limit"]))

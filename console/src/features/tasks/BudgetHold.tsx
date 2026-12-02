@@ -8,6 +8,7 @@ import { RaiseGoalBudget } from "../goals/budget";
 import type { BudgetResume } from "../goals/api";
 import { moneyText } from "../../money";
 import { useBudgetAnswer } from "./budgetAnswer";
+import { offers } from "./TaskManagerPanel";
 
 const usd = (value: string | number) => `$${Number(value).toFixed(2)}`;
 
@@ -45,8 +46,12 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [raising, until, task.id]);
-  if (task.status !== "running" || task.waiting_on !== "budget") return null;
-  const forGoal = (task.status_reason ?? "").includes("goal ") && task.goal_id !== null;
+  // Shown while the served moves offer an answer to the hold (moves.served), or while the Task Manager is about to
+  // raise it (its words are shown then): none where Muxxy raises the limit or ends the hold itself at the goal's
+  // autonomy. Which budget it is is served too: the request's own `for`.
+  const raises = offers(task, "raise_task_budget");
+  if (!raises && !offers(task, "end_task") && !raising) return null;
+  const forGoal = task.budget_request?.for === "goal" && task.goal_id !== null;
 
   if (sent) {
     return (
@@ -135,11 +140,11 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
               />
             </Group>
           </Stack>
-        ) : asked?.over_ceiling ? (
+        ) : !raises ? (
           // The run needs more than one task may spend, so a raise would be refused: say so, with what can be done.
           <Stack gap="sm" data-testid="over-ceiling">
             <Text size="sm">
-              The task needs a limit of ${Number(asked.to_usd).toFixed(2)}, which is more than the ${Number(asked.ceiling_usd).toFixed(2)} a single task may spend, so you cannot raise it here.
+              The task needs {asked ? `a limit of $${Number(asked.to_usd).toFixed(2)}` : "a higher limit"}, which is more than {asked?.ceiling_usd ? `the $${Number(asked.ceiling_usd).toFixed(2)}` : "what"} a single task may spend, so you cannot raise it here.
               If you end the task, a pull request it opened stays open, and you can retry it later.
             </Text>
             <Group gap="sm" align="center">

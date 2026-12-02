@@ -15,7 +15,7 @@ const sentence = (text: string): string => {
   return /[.!?]$/.test(said) ? said : `${said}.`;
 };
 
-function Item({ goalId, issue, met, canRetry, onChanged }: { goalId: string; issue: IssueProgress; met: boolean; canRetry: boolean; onChanged: () => void }) {
+function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: IssueProgress; ended: boolean; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const url = issueUrl(issue.ref);
@@ -48,7 +48,7 @@ function Item({ goalId, issue, met, canRetry, onChanged }: { goalId: string; iss
           </Text>
           <Text size="sm">{sentence(issue.set_aside!)}</Text>
         </div>
-        {canRetry && (issue.task_id ? (
+        {issue.set_aside_retry && (issue.task_id ? (
           <Button {...button} loading={busy} onClick={() => void press()}>Try again</Button>
         ) : (
           // It was held for a person to decide about, so why is read before it runs.
@@ -56,7 +56,7 @@ function Item({ goalId, issue, met, canRetry, onChanged }: { goalId: string; iss
             {...button}
             label="Try again"
             title={`Run ${name}?`}
-            says={`${sentence(issue.set_aside!)} Running it starts an agent on the issue's text as it is now.${met ? " This reopens the goal." : ""}`}
+            says={`${sentence(issue.set_aside!)} Running it starts an agent on the issue's text as it is now.${ended ? " This reopens the goal." : ""}`}
             confirm="Run it"
             onConfirm={retry}
           />
@@ -69,7 +69,7 @@ function Item({ goalId, issue, met, canRetry, onChanged }: { goalId: string; iss
 
 // On the goal's page: what the goal goes on without, or ended without. Which issues those are is the planner's
 // to decide (planner/aside.py).
-export function SetAsideIssues({ goalId, issues, status, onChanged }: { goalId: string; issues: IssueProgress[]; status: string; onChanged: () => void }) {
+export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: string; issues: IssueProgress[]; ended: boolean; onChanged: () => void }) {
   const aside = issues.filter((i) => i.set_aside);
   const [left, setLeft] = useState<LeftOut | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -81,7 +81,7 @@ export function SetAsideIssues({ goalId, issues, status, onChanged }: { goalId: 
       (err) => { if (current) setFailed(errorText(err)); },
     );
     return () => { current = false; };
-  }, [goalId, issues, status]);
+  }, [goalId, issues, ended]);
   const plan = left?.plan ?? [];
   const bases = left?.bases ?? [];
   const count = aside.length + plan.length + bases.length;
@@ -104,7 +104,7 @@ export function SetAsideIssues({ goalId, issues, status, onChanged }: { goalId: 
           </div>
         ))}
         {aside.map((issue) => (
-          <Item key={issue.ref} goalId={goalId} issue={issue} met={status === "met"} canRetry={status === "active" || status === "met"} onChanged={onChanged} />
+          <Item key={issue.ref} goalId={goalId} issue={issue} ended={ended} onChanged={onChanged} />
         ))}
       </Stack>
     </Paper>

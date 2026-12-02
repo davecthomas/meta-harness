@@ -6,7 +6,7 @@ Registered by the planner service's create_app, which hands over what the routes
 """
 
 import asyncio
-from typing import Any, Awaitable, Callable
+from typing import Any, Callable
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -32,7 +32,7 @@ def waits_to_plan(goal: dict) -> bool:
 
 def register(
     app: FastAPI,
-    operator: Callable[..., Awaitable[str]],
+    operator: Callable[..., Any],
     load: Callable[[str], dict],
     events: Any,
     plan: Callable[[dict, str], Any],

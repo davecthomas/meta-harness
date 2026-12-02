@@ -13,11 +13,13 @@ import { shownStatus } from "./shownStatus";
 import { ConfirmButton } from "../../components/ConfirmButton";
 export { shownStatus };
 
-// Each tab: its key, its label, the statuses it shows, and whether the tasks have a pull request.
-// "Running" is every task whose workflow is working on it, first run or review loop (a running task with a
-// pull request shows as in review). "Pull request open" is the tasks waiting on someone: ready or
-// review_unresolved, with no workflow left. A task is under one tab, not both.
-const FILTERS: [string, string, string[], boolean | undefined][] = [
+// Each tab: its key, its label, the statuses it shows, whether the tasks have a pull request, and whether it
+// lists only the tasks that wait on a person. "Running" is every task whose workflow is working on it, first
+// run or review loop (a running task with a pull request shows as in review). "Pull request open" is the tasks
+// whose workflow ended at their pull request: ready or review_unresolved. Which of them waits on you is the Task
+// Manager's to say (has_it=operator), under "Waits on you".
+const FILTERS: [string, string, string[], boolean | undefined, boolean?][] = [
+  ["yours", "Waits on you", [], undefined, true],
   ["running", "Running", ["running", "taken_over"], undefined],
   ["waiting", "Queued or blocked", ["queued", "blocked"], undefined],
   ["ready", "Pull request open", ["ready", "review_unresolved"], undefined],
@@ -38,7 +40,8 @@ const STREAM_COLORS: Record<string, string> = { live: "teal", connecting: "yello
 const NONE: Record<string, ReactNode> = {
   running: <>No tasks are running. A task starts when an active goal has an open issue and Muxxy has room to run it. <Anchor component={Link} to="/goals">Goals</Anchor></>,
   waiting: "No tasks are waiting to start. A task waits here when Muxxy is already running as many tasks as it allows. It also waits when it depends on an issue that is still open.",
-  ready: "No pull requests are waiting for a person. A task shows here when its review passed and it is ready to merge, or when its review left findings for a person to handle.",
+  yours: "Nothing waits on you. A task shows here when the Task Manager hands it to you, with the button that moves it.",
+  ready: "No task has a pull request open with its run ended. A task shows here when its review passed, or when its review left findings.",
   ended: "No task has ended yet. A task ends when its pull request merges, it fails, or it is canceled.",
   all: <>No tasks yet. Muxxy makes a task for each open issue in an active goal. <Anchor component={Link} to="/goals/new">New goal</Anchor></>,
 };
@@ -49,7 +52,7 @@ export function TasksPage() {
   // No size in the URL: Auto, which follows how many tasks the tab lists. A size the operator picks stays.
   const picked_size = [1, 4, 16, 32].find((s) => String(s) === params.get("size")) as TileSize | undefined;
   const auto = picked_size === undefined;
-  const filter = FILTERS.find(([key]) => key === (params.get("show") ?? "running")) ?? FILTERS[0];
+  const filter = FILTERS.find(([key]) => key === (params.get("show") ?? "running")) ?? FILTERS[1];
   const [streamState, setStreamState] = useState("idle");
   // On "Pull request open": the tasks checked to clear, and what clearing could not do.
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -61,7 +64,7 @@ export function TasksPage() {
   const [verdicts, setVerdicts] = useState<Record<string, string>>({});
 
   const tasks = useInfinite(
-    (offset, limit) => api.tasks({ statuses: filter[2], pr: filter[3] }, offset, limit),
+    (offset, limit) => api.tasks({ statuses: filter[2], pr: filter[3], hasIt: filter[4] ? "operator" : undefined }, offset, limit),
     tiles ? (picked_size ?? 32) : 50,
     `${filter[0]}:${tiles}:${picked_size ?? "auto"}:${reload}`,
   );

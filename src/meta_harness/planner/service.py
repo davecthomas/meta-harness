@@ -42,10 +42,11 @@ import json
 import os
 import time
 from contextlib import asynccontextmanager
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -82,6 +83,8 @@ from meta_harness.planner import (
     epics,
     fix_issue,
     goal_costs,
+    goal_moves,
+    board,
     merge_checks,
     naming,
     narratives,
@@ -139,7 +142,7 @@ from meta_harness.planner.sweep import (
 from meta_harness.planner.tracker import Tracker, TrackerError, outside_author, parse_ref
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import ASSIGNEE, Source
-from meta_harness.supervisor import ledger
+from meta_harness.supervisor import explain, ledger
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
@@ -312,6 +315,22 @@ def supervisor_seconds() -> float:
     """How often the supervisor looks at every open task, from MH_SUPERVISOR_SECONDS: 60 when it is not set,
     0 to turn the supervisor off. A bad value falls back to 60, and says so (fallback.py)."""
     return fallback.seconds("MH_SUPERVISOR_SECONDS", 60.0)
+
+
+def supervisor_late(last_pass: dict | None, every_seconds: float, now: datetime | None = None) -> bool:
+    """Whether the supervisor is not keeping up: it is on, and it has not finished a pass, or its last one ended
+    longer ago than five of its periods (five minutes at least). The Overview says so, since the list of what
+    needs a person is the supervisor's and may then be missing something."""
+    if not every_seconds:
+        return False
+    at = (last_pass or {}).get("at")
+    try:
+        finished = datetime.fromisoformat(str(at)) if at else None
+    except ValueError:
+        finished = None
+    if finished is None:
+        return True
+    return ((now or datetime.now(UTC)) - finished).total_seconds() > max(300.0, every_seconds * 5)
 
 
 def _changed_settings(before: Any, after: Any, at: str = "") -> dict[str, dict[str, Any]]:
@@ -786,8 +805,10 @@ def create_app(
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 
-    async def operator(
-        key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")
+    async def operator_async(
+        key: str = Depends(auth.bearer),
+        actor: str | None = Header(default=None, alias="X-MH-Actor"),
+        role: str | None = Header(default=None, alias="X-MH-Role"),
     ) -> str:
         """Who is acting: the operator key's label, or for a service key (the console) the operator it names.
 
@@ -797,9 +818,11 @@ def create_app(
             owners.ask_as(None)
             return label
         if label := auth.label_for(key, services):
-            owners.ask_as(actor)
+            owners.ask_as(actor, role)
             return actor or label
         raise HTTPException(status_code=401, detail="unknown API key")
+
+    operator = cast(Callable[..., str], operator_async)
 
     def load(goal_id: str) -> dict:
         try:
@@ -1163,6 +1186,8 @@ def create_app(
                 "candidate": p.get("candidate"),
                 "decision": p.get("decision"),
                 "detail": p.get("detail"),
+                # What the attempt's failure was, in words, when a rule knows it (supervisor/explain.py).
+                "why": explain.named(p.get("detail")) if p.get("decision") != "finished" and p.get("detail") else None,
                 "spent_usd": p.get("spent_usd"),
                 "files": [],
                 "patch": "",
@@ -1857,6 +1882,8 @@ def create_app(
         standings(goals)
         # What each goal has cost, the same total as its Spend section; unknown, with why, when unreadable.
         goal_costs.give(goals, *app.state.goal_costs.get())
+        # What a person may do to each goal, and how it stands against its budget (goal_moves.py).
+        goal_moves.give(goals)
         return {"goals": goals, "total": total, "offset": offset, "limit": limit}
 
     def standings(goals: list[dict]) -> None:
@@ -1930,6 +1957,8 @@ def create_app(
         await asyncio.to_thread(standings, [goal])
         # What the goal has cost, the one figure every page shows for it: the same as on the goal list.
         goal_costs.give([goal], *await asyncio.to_thread(app.state.goal_costs.get))
+        # What a person may do to the goal now, and how it stands against its budget (goal_moves.py).
+        goal_moves.give([goal])
         # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
         await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
         return goal
@@ -2008,11 +2037,24 @@ def create_app(
         """
         goal = await asyncio.to_thread(load, goal_id)
         states = await current_states(goal)
-        shown = await asyncio.to_thread(issues_view, goal_id)
+        shown = await asyncio.to_thread(issues_view, goal_id, goal)
         await read_missing_titles(goal, shown)
         # Whether Muxxy is splitting each held issue itself, so its card hides Split and Run anyway.
         await asyncio.to_thread(auto_split.mark, goal, shown)
         return {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown}
+
+    @app.get("/v1/goals/{goal_id}/cancel-effects")
+    def goal_cancel_effects(goal_id: str, who: str = Depends(operator)) -> dict:
+        """What canceling the goal would do to each of its tasks, by the rule the cancel applies: the ids of
+        those canceled, those stopped, and those left with a pull request open (goal_moves.cancel_effect)."""
+        load(goal_id)
+        try:
+            found = tasks.list(None, goal_id, None)
+        except TaskApiError as err:
+            raise HTTPException(
+                status_code=502, detail=f"could not read the goal's tasks: {err}. Open the dialog again to retry"
+            ) from err
+        return {"goal_id": goal_id, **goal_moves.cancel_effect(found)}
 
     async def read_missing_titles(goal: dict, shown: list[dict]) -> None:
         """Give a row with no task and no title the issue's title, read from its tracker and kept on the link,
@@ -2030,7 +2072,9 @@ def create_app(
             with app.state.pool.connection() as conn:
                 store.set_link_title(conn, row["ref"], row["title"])
 
-    def issues_view(goal_id: str) -> list[dict]:
+    def issues_view(goal_id: str, goal: dict | None = None) -> list[dict]:
+        """The goal's issues with their tasks' facts and, given the goal, where each stands on its Board and
+        what a person may do about it (board.place)."""
         with app.state.pool.connection() as conn:
             links = store.links(conn, goal_id)
         task_ids = [link["task_id"] for link in links if link["task_id"]]
@@ -2050,7 +2094,16 @@ def create_app(
             raise HTTPException(
                 status_code=502, detail=f"could not read the tasks' events: {err}. Reload the page to try again"
             ) from err
-        return progress.issues_progress(links, found, recorded)
+        rows = progress.issues_progress(links, found, recorded)
+        if goal is None:
+            return rows
+        try:
+            # The goal's needs, from the one list (needs.py): what puts an issue in Needs attention.
+            asked = needs.of_goal(goal, found) if goal["status"] not in ("met", "canceled") else []
+        except Exception as err:  # noqa: BLE001 - the Board still shows, with nothing in Needs attention
+            log.warning("goal %s: could not read what it needs, for its Board: %s", goal_id, err)
+            asked = []
+        return board.place(goal, rows, found, asked)
 
     @app.get("/v1/goals/{goal_id}/spend")
     def goal_spend(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -2210,7 +2263,12 @@ def create_app(
             with app.state.pool.connection() as conn:
                 mine = {goal["id"] for goal in store.list_goals(conn, None)}
             failing = {goal_id: found for goal_id, found in failing.items() if goal_id in mine}
-        return {"every_seconds": supervise_seconds, "last_pass": app.state.supervised, "sweeps_failing": failing}
+        return {
+            "every_seconds": supervise_seconds,
+            "last_pass": app.state.supervised,
+            "sweeps_failing": failing,
+            "late": supervisor_late(app.state.supervised, supervise_seconds),
+        }
 
     @app.get("/v1/supervisor/remedies")
     def remedies_applied(

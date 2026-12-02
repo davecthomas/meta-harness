@@ -13,6 +13,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// The task as the Task API serves it: its standing's moves offer the hold's answers while it waits on budget
+// (moves.served), end_task alone past the ceiling, and its budget_request says whose budget it is.
+function asServed(task: Task): Task {
+  const held = task.status === "running" && task.waiting_on === "budget";
+  const ceiling = task.budget_request?.over_ceiling;
+  const forGoal = /and goal \S+ has spent/.test(task.status_reason ?? "");
+  const moves = held ? (ceiling ? ["end_task"] : ["raise_task_budget", "end_task"]) : ["cancel"];
+  return {
+    ...task,
+    budget_request: task.budget_request ?? (held && forGoal ? ({ for: "goal" } as Task["budget_request"]) : null),
+    standing: { owner: held ? "operator" : "workflow", situation: held ? "budget_hold" : "working", moves, recommended: held ? moves[0] : null } as Task["standing"],
+  };
+}
+
 const HELD = { id: "t-1", title: "Fix it", status: "running", waiting_on: "budget", max_usd: "10.00", goal_id: "g-1", status_reason: "fix run 4 needs about $1.00, and the task has $0.20 left of its $10.00 spend limit.", updated_at: "2026-11-18T10:00:00Z" } as Task;
 // When an answer with a new limit saved it; a later updated_at is the workflow writing the task.
 const ANSWERED_AT = "2026-11-18T10:00:05Z";
@@ -23,12 +37,12 @@ function show(task: Task) {
   const answered: Task[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
-    return Promise.resolve(new Response(JSON.stringify({ ...task, waiting_on: "budget" }), { status: 202, headers: { "Content-Type": "application/json" } }));
+    return Promise.resolve(new Response(JSON.stringify(asServed({ ...task, waiting_on: "budget" })), { status: 202, headers: { "Content-Type": "application/json" } }));
   });
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <BudgetHold task={task} onAnswered={(t) => answered.push(t)} />
+        <BudgetHold task={asServed(task)} onAnswered={(t) => answered.push(t)} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -100,14 +114,14 @@ function served(task: Task, reads: Partial<Task>[], other: (url: string) => Prom
     asked.push({ url, body });
     const elsewhere = other(url);
     if (elsewhere) return elsewhere;
-    if (url === "/v1/tasks/t-1/budget") return json({ ...task, ...(body.max_usd ? { max_usd: String(body.max_usd), updated_at: ANSWERED_AT } : {}) }, 202);
-    if (url === "/v1/tasks/t-1") return json({ ...task, ...reads[Math.min(read++, reads.length - 1)] });
+    if (url === "/v1/tasks/t-1/budget") return json(asServed({ ...task, ...(body.max_usd ? { max_usd: String(body.max_usd), updated_at: ANSWERED_AT } : {}) }), 202);
+    if (url === "/v1/tasks/t-1") return json(asServed({ ...task, ...reads[Math.min(read++, reads.length - 1)] } as Task));
     return json({ detail: "not here" }, 404);
   });
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <Page first={task} />
+        <Page first={asServed(task)} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -287,8 +301,10 @@ test("on an open page the task is read again when the 2 minutes end, and the but
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
   const until = "2026-11-18T10:02:00Z";
-  const raising = { ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit.", until } } } as Task;
-  const later = { ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task;
+  // While the Task Manager raises the limit it has the task, so no answer is served; once its 2 minutes end with
+  // no raise, the hold is the operator's again and its answers are served (moves.served).
+  const raising = { ...asServed(WITH_REQUEST), standing: { owner: "supervisor", situation: "budget_hold_raising", moves: [], recommended: null } as unknown as Task["standing"], budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit.", until } } } as Task;
+  const later = { ...asServed(WITH_REQUEST), budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task;
   const urls: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     urls.push(url);

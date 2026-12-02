@@ -146,6 +146,103 @@ def plan_decision(
     choosing: bool = False,
     yolo_stop: str | None = None,
 ) -> dict:
+    """The plan's decision (_decision), with what a page draws around it, so no page works any of it out from
+    the goal's status, its autonomy or the review's findings:
+
+        planning       whether the plan is still being decided: the goal is planning
+        findings       the review's finding ids as a page groups them: blocking (open and serious), advice (open,
+                       only advice) and fixed (fixed or revised)
+        review_first   whether the review still asks something (it runs, or left a problem open), so a page
+                       shows it before the tasks
+        review_button  the review section's own button, {action, label}, or None: offered while the goal plans
+                       and no review of this version is running or has finished
+        review_again   {says, action, label} when the review of this version did not finish and the plan can
+                       be approved, said in the decision's box with the button that runs it again; else None
+        note           while the planner drafts, what happens next at the goal's autonomy, in a sentence
+
+    An approved plan of an active or stalled goal offers Plan again: Muxxy plans again by itself only while a
+    goal is planning (yolo.py), so that step is always the owner's."""
+    decision = _decision(goal, plan, glance, suggestion, planning_usd, review, review_usd, choosing, yolo_stop)
+    return {**decision, **_around(goal, plan, review, review_usd, planning_usd, decision)}
+
+
+# The goals whose approved plan may be planned again: work still goes on under it.
+REPLANNABLE = ("active", "stalled")
+
+
+def _drafting_note(goal: dict, plan: dict | None) -> str:
+    """While the planner drafts: what stays on the page, and what happens once the plan is ready at the goal's
+    autonomy (a YOLO goal approves its own plan, and plans again by itself when a version had problems)."""
+    yolo = goal.get("autonomy") == "yolo"
+    if plan is None:
+        shown = ""
+    elif yolo and plan.get("invalid"):
+        shown = f"Version {plan.get('version')} had problems, so Muxxy is planning again. "
+    else:
+        shown = f"Version {plan.get('version')} stays below until the new one is ready. The new one appears here without a reload. "
+    if yolo:
+        return shown + (
+            "Muxxy approves the plan itself and starts its tasks. It stops only at the budget, or at a serious "
+            "problem it cannot fix."
+        )
+    return shown + (
+        "No task starts until you approve a plan." if plan is not None else "No task starts until you approve its plan."
+    )
+
+
+def _around(
+    goal: dict, plan: dict | None, review: dict | None, review_usd: object, planning_usd: object, decision: dict
+) -> dict:
+    """What a page draws beside the decision's sentence and buttons (plan_decision)."""
+    planning = goal["status"] == "planning"
+    findings = (review or {}).get("findings") or []
+    grouped = {
+        "blocking": [f.get("id") for f in findings if f.get("status") == "open" and f.get("severity") == "blocking"],
+        "advice": [f.get("id") for f in findings if f.get("status") == "open" and f.get("severity") == "advice"],
+        "fixed": [f.get("id") for f in findings if f.get("status") in ("fixed", "revised")],
+    }
+    state = (review or {}).get("state")
+    this_version = review is not None and plan is not None and review.get("version") == plan.get("version")
+    up_to = f" (up to {_usd(review_usd)})" if review_usd is not None else ""
+    review_button = None
+    if planning and plan is not None and state != "running" and (not this_version or state in ("failed", "canceled")):
+        review_button = {
+            "action": "review_plan",
+            "label": f"{'Review again' if this_version else 'Review this plan'}{up_to}",
+        }
+    approves = any(b["action"] == "approve_plan" for b in decision.get("buttons") or [])
+    review_again = None
+    if planning and approves and this_version and state in ("failed", "canceled"):
+        review_again = {
+            "says": "The plan review did not finish, so this plan has not been reviewed.",
+            "action": "review_plan",
+            "label": f"Review again{up_to}",
+        }
+    around: dict = {
+        "planning": planning,
+        "findings": grouped,
+        "review_first": state == "running" or bool(((review or {}).get("counts") or {}).get("open")),
+        "review_button": review_button,
+        "review_again": review_again,
+        "note": _drafting_note(goal, plan) if planning and goal.get("plan_task_id") else "",
+    }
+    if goal["status"] in REPLANNABLE and goal.get("plan_approved_at") and plan is not None:
+        again = f" (up to {_usd(planning_usd)})" if planning_usd is not None else ""
+        around["buttons"] = [{"action": "replan", "label": f"Plan again{again}"}]
+    return around
+
+
+def _decision(
+    goal: dict,
+    plan: dict | None,
+    glance: dict | None = None,
+    suggestion: dict | None = None,
+    planning_usd: object = None,
+    review: dict | None = None,
+    review_usd: object = None,
+    choosing: bool = False,
+    yolo_stop: str | None = None,
+) -> dict:
     """The plan's state and the one thing it asks of the operator now, from the goal's records: what the Plan
     page's decision bar says, in two sentences at most, and its buttons, the recommended one first.
 

@@ -32,7 +32,8 @@ const row = (id: string, cost: string | null, max: string | null, more: Partial<
 test("the words under a budget say how much is used, how far over, or that it stopped", () => {
   expect(budgetLine(row("a", "3.00", "30.00"))).toBe("10% used");
   expect(budgetLine(row("b", "34.10", "30.00"))).toBe("over by $4.10");
-  expect(budgetLine(row("c", "5.00", "5.00", { status: "budget_exhausted" }))).toBe("stopped at its budget");
+  // Stopped by its budget, as the planner serves it (goal_moves.budget_alert).
+  expect(budgetLine(row("c", "5.00", "5.00", { status: "budget_exhausted", budget_alert: { state: "blocked", words: "stopped by its budget", title: "", says: "" } }))).toBe("stopped at its budget");
   expect(budgetLine(row("d", "2.00", null))).toBe("no budget");
   expect(budgetLine(row("e", null, "10.00"))).toBe("used: unknown");
   expect(usedPercent(row("f", "15.00", "10.00"))).toBe(150);

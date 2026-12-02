@@ -1,29 +1,28 @@
 import { useState } from "react";
 import { Anchor, Code, Collapse, Group, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
-import { diagnose, type Diagnosis } from "./diagnosis";
+import type { Diagnosis, Task } from "../../api";
+import { moneyText } from "../../money";
 import { Remedies } from "./Remedies";
+import { offeredMoves, TaskMoves } from "./TaskManagerPanel";
 
 // Failed work, said once per kind of failure: what went wrong, why, what to do, the tasks it covers, and the
 // action that fixes them all. Ten tasks that failed the same way are one message with one Retry, not ten
 // copies of an error. A goal's page and the Overview both show their failures this way.
 
-// One thing that failed: a task, or an issue the planner refused, which has no task.
+// One thing that failed: a task, or an issue the planner refused, which has no task. What went wrong is the
+// server's (supervisor/explain.py): a task's standing.diagnosis, an issue's diagnosis.
 export interface FailedItem {
   key: string;
   name: string;
   taskId?: string | null;
   issueRef?: string;
-  status: string | null;
-  reason: string | null;
-  waitingOn?: string | null;
-  refused?: string | null;
+  diagnosis?: Diagnosis | null;
   // Whether a retry from here is offered for it: the list of needs asks for one (needsYou.ts).
   retry?: boolean;
   max_usd?: string | null;
-  // For one task's recommended way out (nextSteps.ts).
-  complexity?: string | null;
-  prUrl?: string | null;
+  // The task, when it is one: alone in its group, it offers its own served moves.
+  task?: Task | null;
 }
 
 // The needs (planner/actions.py) about work that failed, which a retry from here answers: a failed task's, and
@@ -39,7 +38,7 @@ export interface FailureGroup {
 export function groupFailures(items: FailedItem[]): FailureGroup[] {
   const found = new Map<string, FailureGroup>();
   for (const item of items) {
-    const diagnosis = diagnose(item);
+    const diagnosis = item.diagnosis;
     if (!diagnosis) continue;
     const group = found.get(diagnosis.kind);
     if (group) group.items.push(item);
@@ -67,14 +66,17 @@ function Failure({ group, onChanged }: { group: FailureGroup; onChanged?: () => 
       <Text size="sm">{diagnosis.cause}</Text>
       <Text size="sm"><Text span fw={600}>What to do:</Text> {diagnosis.fix}</Text>
       <Group gap="sm">
-        <Remedies
-          diagnosis={diagnosis}
-          tasks={retryable.length ? retryable : single?.taskId ? [{ id: single.taskId, max_usd: single.max_usd }] : []}
-          retry={retryable.length > 0}
-          issueRef={single?.issueRef}
-          steps={single?.taskId ? { status: single.status, complexity: single.complexity, pr_url: single.prUrl } : undefined}
-          onChanged={onChanged}
-        />
+        {single?.task?.standing?.recommended ? (
+          <TaskMoves task={single.task} moves={offeredMoves(single.task)} onChanged={onChanged} />
+        ) : (
+          <Remedies
+            diagnosis={diagnosis}
+            tasks={retryable.length ? retryable : single?.taskId ? [{ id: single.taskId, max_usd: single.max_usd }] : []}
+            retry={retryable.length > 0}
+            issueRef={single?.issueRef}
+            onChanged={onChanged}
+          />
+        )}
         {diagnosis.detail && (
           <Anchor component="button" type="button" size="xs" c="dimmed" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
             {open ? "Hide the recorded error" : "Show the recorded error"}
@@ -82,7 +84,7 @@ function Failure({ group, onChanged }: { group: FailureGroup; onChanged?: () => 
         )}
       </Group>
       <Collapse expanded={open}>
-        <Code block>{diagnosis.detail}</Code>
+        <Code block>{moneyText(diagnosis.detail)}</Code>
       </Collapse>
     </Stack>
   );

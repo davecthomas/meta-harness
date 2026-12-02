@@ -21,7 +21,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import db
-from meta_harness.supervisor import standing
+from meta_harness.supervisor import moves, standing
 from meta_harness.tasks.client import TaskApiError
 
 # The moves this action takes, and what each does in a few words. Any other first move is the operator's own.
@@ -44,6 +44,10 @@ LEFT_FOR = {
 }
 
 
+# Moves a person is always offered, whatever the task's situation: none of them moves it on.
+ALWAYS_OPEN = ("cancel",)
+
+
 def step_for(task: dict) -> tuple[str, str]:
     """(step, "") for a stuck task this action moves, or ("", why) for one it leaves. A task that is not an
     operator's is not stuck: ("", "")."""
@@ -55,7 +59,8 @@ def step_for(task: dict) -> tuple[str, str]:
         if not request or request.get("for") != "task":
             return "", "it waits on its goal's budget: raise the goal's budget on its page"
         return (END_HOLD, "") if request.get("over_ceiling") else (RAISE, "")
-    for move in stood.get("moves") or []:
+    # Cancel is always open to a person (moves.served): it is never the step that gets a stuck task moving.
+    for move in [m for m in stood.get("moves") or [] if m not in ALWAYS_OPEN]:
         if move in STEPS:
             return move, ""
         return "", LEFT_FOR.get(move, f"its next step ({move}) is yours to take on its page")
@@ -102,7 +107,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         found = tasks.list(None, goal_id, None)
         with db.connect(autocommit=True) as conn:
             stood = standing.for_tasks(conn, [task["id"] for task in found])
-        return [task | {"standing": stood.get(task["id"])} for task in found]
+        return [task | {"standing": moves.served(stood.get(task["id"]), task)} for task in found]
 
     @app.get("/v1/goals/{goal_id}/unstick")
     async def would_unstick(goal_id: str, who: str = Depends(operator)) -> dict:

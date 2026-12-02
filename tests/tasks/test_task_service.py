@@ -1003,6 +1003,12 @@ def test_an_uncounted_drive_is_none_of_the_tasks_tries_and_tasks_are_listed_by_w
         "a paused goal's tasks are its own"
     )
     assert yours["tasks"][0]["standing"]["ask"] == "Retry it."
+    # The page's buttons and its words come served with the standing (moves.served): it decides nothing.
+    # The retried task is queued again: a person may stop it, nothing was ranked for them, and nothing is wrong.
+    listed = yours["tasks"][0]["standing"]
+    read = api.get(f"/v1/tasks/{task['id']}", headers=_as(CALLER_KEY)).json()["standing"]
+    for served in (listed, read):
+        assert (served["moves"], served["recommended"], served["diagnosis"]) == (["cancel"], None, None)
     assert api.get("/v1/tasks?has_it=scheduler", headers=_as(CALLER_KEY)).json()["total"] == 1
     assert api.get("/v1/tasks?has_it=nobody", headers=_as(CALLER_KEY)).status_code == 422
 

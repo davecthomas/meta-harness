@@ -239,7 +239,9 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const review = plan.review ?? null;
-  const planning = goal.status === "planning";
+  // Which findings are which, and what the section offers, are the plan's decision's (planner/actions.py).
+  const decision = plan.decision;
+  const planning = !!decision?.planning;
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -254,9 +256,12 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
   };
   if (!planning && !review) return null;
   const findings = review?.findings ?? [];
-  const still = findings.filter((f) => f.status === "open" && f.severity === "blocking");
-  const advice = findings.filter((f) => f.status === "open" && f.severity === "advice");
-  const fixed = findings.filter((f) => f.status === "fixed" || f.status === "revised");
+  const groups = decision?.findings ?? { blocking: [], advice: [], fixed: [] };
+  const pick = (ids: string[]) => findings.filter((f) => ids.includes(f.id));
+  const still = pick(groups.blocking);
+  const advice = pick(groups.advice);
+  const fixed = pick(groups.fixed);
+  const reviewButton = decision?.review_button ?? null;
   const kinds = [...new Set(still.map((f) => f.kind || "other"))];
   const grouped = still.length > SHOWN_BEFORE_COUNTING;
   // Said with no model id: a person reads what the review found, not which model read the plan.
@@ -285,8 +290,8 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
                 disabled={busy}
                 onChange={(event) => void run(() => api.setPlanReview(goal.id, event.currentTarget.checked))}
               />
-              {review?.state !== "running" && (review?.version !== plan.plan?.version || review?.state === "failed" || review?.state === "canceled") && (
-                <Button size="xs" variant="default" disabled={busy} onClick={() => void run(() => api.reviewPlan(goal.id))}>{`${review?.version === plan.plan?.version ? "Review again" : "Review this plan"}${plan.review_usd ? ` (up to $${plan.review_usd})` : ""}`}</Button>
+              {reviewButton && (
+                <Button size="xs" variant="default" disabled={busy} onClick={() => void run(() => api.reviewPlan(goal.id))}>{reviewButton.label}</Button>
               )}
             </Group>
           )
@@ -450,11 +455,18 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     onShown?.(found);
   }, [onShown]);
 
-  // An approved plan's section reads the plan for itself, so the page reads it here for its decision and figures.
-  const approved = goal.status !== "planning";
+  // The plan's section answers null until it has read the plan: the plan already read here stays.
+  const fromSection = useCallback((found: Plan | null) => { if (found) shown(found); }, [shown]);
+
+  // The plan is read here for its decision, which says whether it is still being decided (decision.planning),
+  // and again whenever the goal changes. While it is, the plan's section reads it too, and keeps it current.
+  const [read, setRead] = useState(false);
   useEffect(() => {
-    if (approved) api.goalPlan(goalId).then(shown, () => shown(null));
-  }, [approved, goalId, shown]);
+    api.goalPlan(goalId).then(shown, (err) => {
+      shown(null);
+      setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to try again.`);
+    }).finally(() => setRead(true));
+  }, [goal, goalId, shown]);
 
   // A link from another page can ask for the approval or for Plan again on arrival (`?do=`): done once the
   // plan's section is listening, then taken off the address so a reload does not do it again. Another `do`
@@ -568,8 +580,8 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     }
   };
 
-  const planning = goal.status === "planning";
   const decision = plan?.decision;
+  const planning = !!decision?.planning;
   // Whether the plan's new tasks go to the goal's tracker: chosen in the decision box, over Approve, since it
   // is part of what approving does. Its default is the deployment's (Configuration, Planning).
   const newTasks = plan?.plan?.drafts?.length ?? 0;
@@ -583,9 +595,10 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
       label={`Add the ${newTasks === 1 ? "new task" : `${newTasks} new tasks`} to ${trackerTitle(goal.tracker ?? "github")} as ${newTasks === 1 ? "an issue" : "issues"}`}
     />
   ) : undefined;
-  const openFindings = (plan?.review?.findings ?? []).filter((f) => f.status === "open" && f.severity === "blocking");
-  const aboutFindings = planning && !!decision?.buttons.some((b) => b.action === "fix_findings") && openFindings.length > 0;
-  const reviewFirst = plan?.review?.state === "running" || (plan?.review?.counts.open ?? 0) > 0;
+  const blocking = decision?.findings?.blocking ?? [];
+  const openFindings = (plan?.review?.findings ?? []).filter((f) => blocking.includes(f.id));
+  const aboutFindings = !!decision?.buttons.some((b) => b.action === "fix_findings") && openFindings.length > 0;
+  const reviewFirst = !!decision?.review_first;
   const review = plan?.plan ? (
     <ReviewPart
       plan={plan}
@@ -600,14 +613,13 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   ) : null;
   // A review the goal asked for that did not finish is part of the decision: said in its box, over Approve,
   // with the button that runs it again.
-  const latestReview = plan?.review;
-  const reviewFailed = planning && approving && !!latestReview && latestReview.version === plan?.plan?.version && (latestReview.state === "failed" || latestReview.state === "canceled");
-  const reviewAgain = reviewFailed ? (
+  const again = decision?.review_again ?? null;
+  const reviewAgain = again ? (
     <Alert color="yellow" variant="light" p="sm" data-testid="plan-review-failed">
       <Group justify="space-between" wrap="wrap" gap="sm">
-        <Text size="sm">The plan review did not finish, so this plan has not been reviewed.</Text>
+        <Text size="sm">{again.says}</Text>
         <Button size="xs" variant="default" disabled={busy} onClick={() => void reviewAgainNow()}>
-          {`Review again${plan?.review_usd ? ` (up to $${plan.review_usd})` : ""}`}
+          {again.label}
         </Button>
       </Group>
     </Alert>
@@ -641,11 +653,13 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.
           One that is done and settled comes after them: the tasks are what the operator reads to decide. */}
       {reviewFirst && review}
-      {planning ? (
+      {!read && !plan ? (
+        <Group gap="xs" role="status"><Loader size="xs" /><Text size="sm">Reading the plan.</Text></Group>
+      ) : planning ? (
         <GoalPlan
           goal={goal}
           embedded
-          onShown={shown}
+          onShown={fromSection}
           onApproved={() => {
             void reloadNeeds();
             onApproved();

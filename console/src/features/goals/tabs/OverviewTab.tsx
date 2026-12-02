@@ -10,7 +10,7 @@ import { trackerTitle } from "../../../api";
 import type { GoalTabProps } from "./types";
 
 // The goal's introduction: where it was planned from, the planner's word, the story of its work and what comes next.
-export function OverviewTab({ goal, tasks, open, reload }: GoalTabProps) {
+export function OverviewTab({ goal, tasks, open, progress, reload }: GoalTabProps) {
   const watch = `${goal.status}:${Object.values(tasks).map((t) => t.status).join(",")}`;
   return (
     <>
@@ -22,7 +22,7 @@ export function OverviewTab({ goal, tasks, open, reload }: GoalTabProps) {
       <NextSteps goalId={goal.id} ended={!open} planning={goal.status === "planning"} watch={watch} />
       {/* An ended goal says what it left open in its tracker, with the button that closes it. */}
       {!open && <LeftOpenIssues goalId={goal.id} tracker={trackerTitle(goal.tracker ?? "github")} onClosed={reload} />}
-      <AlreadyDone goalId={goal.id} tasks={Object.values(tasks)} watch={goal.status} />
+      <AlreadyDone goalId={goal.id} issues={progress ?? []} watch={goal.status} />
     </>
   );
 }

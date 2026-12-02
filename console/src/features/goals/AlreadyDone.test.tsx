@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Task } from "../../api";
+import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
 import { AlreadyDone, found } from "./AlreadyDone";
 import type { GoalPlan } from "./api";
@@ -22,11 +22,13 @@ const PLAN = {
   gaps: ["Already done: the CSV writer is in src/csv.py.", "Nothing covers the audit log."],
 } as unknown as NonNullable<GoalPlan["plan"]>;
 
-const task = (id: string, status: string, reason: string, title = "Add a button"): Task => ({ id, status, status_reason: reason, title }) as unknown as Task;
+// The goal's issues as the planner serves them: already_done says where the work is, for a task a check closed.
+const issue = (task_id: string, already_done: string | null, title = "Add a button"): IssueProgress =>
+  ({ ref: `github:o/a#${task_id}`, task_id, title, already_done }) as unknown as IssueProgress;
 const TASKS = [
-  task("t-1", "closed", "the work is already on the base branch: app.tsx has the button, from pull request #5."),
-  task("t-2", "closed", "the pull request merged"),
-  task("t-3", "failed", "the work is already on the base branch: no"),
+  issue("t-1", "app.tsx has the button, from pull request #5."),
+  issue("t-2", null),
+  issue("t-3", null),
 ];
 
 test("the work a goal did not need to build is what the plan left out as done, and tasks a check closed", () => {
@@ -40,12 +42,12 @@ test("the work a goal did not need to build is what the plan left out as done, a
   expect(found(null, [])).toEqual([]);
 });
 
-function show(plan: unknown, tasks: Task[]) {
+function show(plan: unknown, tasks: IssueProgress[]) {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ goal_id: "g-1", status: "active", plan }), { status: 200, headers: { "Content-Type": "application/json" } })));
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <AlreadyDone goalId="g-1" tasks={tasks} />
+        <AlreadyDone goalId="g-1" issues={tasks} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -69,7 +71,7 @@ test("the goal's page counts it in one line, and lists each with where the work 
 });
 
 test("a goal with nothing already done shows nothing", async () => {
-  show(null, [task("t-2", "closed", "the pull request merged")]);
+  show(null, [issue("t-2", null)]);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(screen.queryByTestId("already-done")).toBeNull();
 });

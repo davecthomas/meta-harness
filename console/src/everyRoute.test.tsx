@@ -34,7 +34,7 @@ const PARAMS: Record<string, string> = { goalId: "g-1", taskId: "t-1", slug: "st
 const at = (path: string) => path.replace(/:(\w+)/g, (_, name: string) => PARAMS[name] ?? `missing-${name}`);
 
 // What the supervisor says of a task: a person's, with moves, or an outside system's, with none.
-const yours = (situation: string, moves: string[]) => ({ owner: "operator", situation, reason: "the review left findings no fix settled", ask: "Decide what happens to it.", since: NOW, checked_at: NOW, attempts: 0, last_error: null, moves });
+const yours = (situation: string, moves: string[]) => ({ owner: "operator", situation, reason: "the review left findings no fix settled", ask: "Decide what happens to it.", since: NOW, checked_at: NOW, attempts: 0, last_error: null, moves, recommended: moves[0] ?? null });
 const outside = { owner: "outside", system: SYSTEM, situation: "outside", reason: "GitHub Actions is having an outage, so its checks have not started.", ask: null, since: NOW, checked_at: NOW, attempts: 0, last_error: null };
 
 function tasks(world: World) {

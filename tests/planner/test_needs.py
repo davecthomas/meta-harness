@@ -1,6 +1,7 @@
 """What needs the operator is decided in one place, and every page reads that one answer."""
 
 import re
+import uuid
 from pathlib import Path
 
 import pytest
@@ -113,15 +114,14 @@ RAW_FIELD_RULES = re.compile(
     r"|switch\s*\(\s*(?:\w+\.)?status\b"
 )
 
-# Why a file that matches is let be. Three reasons only, and the third is a debt.
+# Why a file that matches is let be. Two reasons only: the decisions themselves are all served (VL-14909).
 OTHER = "another thing's status: "  # not a task's or a goal's: an HTTP answer's, a check's, a run's, a user's
 DISPLAY = "display only: "  # which words, icon, color or panel a served state draws; it asks nothing of anyone
-OWED = "needs a served decision: "  # the browser still decides; names the field a service should serve instead
 
 # Every console file with such a rule, by its path under console/src. A file not here that gains one fails
 # test_every_place_that_says_what_needs_the_operator_reads_the_one_list; so does an entry whose file no longer
-# has one, so the list shrinks as each OWED entry is served. Do not add an OWED entry for new code: serve the
-# decision (planner/needs.py, the supervisor's standing and moves) and draw it.
+# has one. There is no third reason: serve the decision (planner/needs.py, the supervisor's standing and moves, a
+# goal's moves, the plan's decision, an issue's column) and draw it.
 RAW_FIELD_RULES_ALLOWED = {
     "App.tsx": OTHER + "an HTTP answer's (401, 403), for the sign-in screen and the refusal",
     "api.ts": DISPLAY + "goalStatus names a paused goal that never started not_started, for its badge",
@@ -133,79 +133,33 @@ RAW_FIELD_RULES_ALLOWED = {
     "components/StatusIcon.tsx": DISPLAY + "which status's icon turns",
     "features/admin/UserStatsPage.tsx": OTHER + "a user's account",
     "features/admin/UsersPage.tsx": OTHER + "a user's account",
-    "features/goals/AlreadyDone.tsx": OWED
-    + "lists tasks closed as already done from task.status and the opening words of status_reason; wants task.already_done",
-    "features/goals/CancelGoal.tsx": OWED
-    + "the dialog counts what a cancel stops from each task's status; wants the counts from GET /v1/goals/{id}/cancel-effects",
-    "features/goals/FixIssue.tsx": OWED
-    + "hides Fix with AI while the issue's task runs, from issue.task_status; wants issue.fixable. Also an HTTP 409",
-    "features/goals/GoalBoard.tsx": OWED
-    + "an issue's column, its checks badge's color and its 'Checks failed' line come from task_status, checks.state and "
-    "status_reason; wants issue.column and issue.says. Needs attention and the outside state are read as served",
     "features/goals/GoalFailures.tsx": DISPLAY
     + "an ended goal's count of what it left unfinished, which asks nothing; what needs the operator is read from the list",
     "features/goals/GoalHistory.tsx": DISPLAY
     + "folds ended goals and finished tasks, and lists moving tasks before waiting ones; which need you is read from the list",
-    "features/goals/GoalPage.tsx": OWED
-    + "Pause, Start, Resume, Raise budget, Reopen and Cancel show by goal.status; wants goal.standing.moves",
-    "features/goals/GoalPlan.tsx": OWED
-    + "the embedded plan's Approve and Plan again go by goal.status and the plan's fields, and its note reads "
-    "goal.autonomy; wants the plan's served decision (plan.decision), as the plan page draws",
     "features/goals/GoalStanding.tsx": DISPLAY + "draws the served goal.standing.state; reads no status",
-    "features/goals/RemoveIssue.tsx": OWED + "the dialog's words go by the task's status; wants issue.remove_effect",
     "features/goals/RunningTimer.tsx": DISPLAY + "the timer's label by whether the goal ended or paused",
-    "features/goals/SetAside.tsx": OWED + "Try again shows by the goal's status; wants issue.set_aside_retry",
-    "features/goals/budget.tsx": OWED
-    + "the budget alert and Raise budget come from goal.status, budget_state and the browser's own sum of spend; wants "
-    "goal.standing.moves with raise_budget, and the alert's sentence",
-    "features/goals/splits.ts": OWED
-    + "whether a split issue's parts stand in for it, and which column it draws in, from task_status; wants issue.column",
     "features/goals/sizing.tsx": OTHER + "an HTTP 409, when a split was claimed first and its drafts are kept",
     "features/goals/tabs/OverviewTab.tsx": DISPLAY + "which panels a goal being planned shows",
-    "features/goals/tabs/PlanTab.tsx": OWED
-    + "Plan again shows for an active or stalled goal; wants plan.decision.buttons on an approved plan",
     "features/goals/tabs/SettingsTab.tsx": DISPLAY + "Met or Ended beside the date the goal closed",
     "features/goals/tabs/WorkTab.tsx": DISPLAY
     + "the view a goal opens on, a running row's edge and the empty list's words; Remove shows while the goal is open",
     "features/goals/tabs/index.ts": DISPLAY + "the tab a goal opens on",
     "features/performance/GoalCosts.tsx": DISPLAY + "met goals' costs are summed apart",
-    "features/plan/PlanPage.tsx": OWED
-    + "which review findings block, and whether Review again shows, come from finding.status and review.state; wants "
-    "plan.decision to carry both. Approval itself is drawn from plan.decision",
-    "features/tasks/BudgetHold.tsx": OWED
-    + "the budget hold shows for status running and waiting_on budget; wants standing.moves with raise_task_budget and "
-    "end_task",
     "features/tasks/Checks.tsx": OTHER + "a code host check's (queued, completed)",
-    "features/tasks/OperatorReview.tsx": OWED
-    + "the verdict form shows for waiting_on operator_review; wants standing.moves with give_verdict and release_review",
     "features/tasks/Plan.tsx": OTHER + "a step of the agent's own plan",
-    "features/tasks/Reviews.tsx": OWED
-    + "Send to fix now shows for waiting_on review; wants standing.moves with proceed_review",
     "features/tasks/SpendReport.tsx": OTHER + "how a run ended",
-    "features/tasks/TaskActions.tsx": OWED
-    + "Retry on a canceled task, and Mark done or Cancel on a parked one, go by status; wants standing.moves to carry "
-    "retry for a canceled task, and clear. Merge and Retry are read from the moves",
     "features/tasks/TaskFailure.tsx": DISPLAY
     + "red for a failed task and orange for an unresolved one, and how a run ended; drawn only for a task nothing holds",
     "features/tasks/TaskManagerPanel.tsx": DISPLAY
     + "the Task Manager's opening words by the served standing.owner; the buttons are the served moves",
-    "features/tasks/TaskPage.tsx": OWED
-    + "Cancel task shows for queued, blocked and running; wants standing.moves with cancel for a task Muxxy has. The "
-    "rest is which panels a running task shows",
+    "features/tasks/TaskPage.tsx": DISPLAY
+    + "which panels a task shows by its status: the spend line, the steering box and the plan while it runs. Cancel and "
+    "every other button are the served moves",
     "features/tasks/Timeline.tsx": OTHER + "how a run ended",
     "features/tasks/WaitLine.tsx": DISPLAY + "the line under a queued or blocked task",
-    "features/tasks/WaitingToStart.tsx": OWED
-    + "the panel for a queued or blocked task takes whose move a hold is from hold.ts; wants task.held.yours and its move",
-    "features/tasks/WorkflowApproval.tsx": OWED
-    + "the approval shows for waiting_on workflow_change; wants standing.moves with approve_workflow_change",
-    "features/tasks/budgetAnswer.ts": OWED + "as BudgetHold.tsx: wants standing.moves with raise_task_budget",
-    "features/tasks/diagnosis.ts": OWED
-    + "what went wrong and its remedies are worked out from the words of status_reason; wants task.standing.diagnosis "
-    "(summary, cause, fix) beside the moves",
-    "features/tasks/hold.ts": OWED
-    + "whether a hold is the operator's to lift is a table by its kind; wants task.held.yours and its move",
-    "features/tasks/nextSteps.ts": OWED
-    + "the recommended way out of a failure by status; wants standing.moves for every failed task, as drawn when served",
+    "features/tasks/WaitingToStart.tsx": DISPLAY
+    + "the panel for a queued or blocked task; whose move its hold is, and the move, are served (task.held)",
     "features/tasks/path.ts": DISPLAY + "a blocked task's step, and the agent's own plan steps",
     "features/tasks/reviewing.tsx": DISPLAY
     + "the banner that an agent is reviewing a running task, which asks nothing",
@@ -240,8 +194,12 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     # a failed task or a wait on an issue's own fields once put it there while Muxxy was fixing it (2026-12-01).
     goals = console / "features" / "goals"
     board = (goals / "GoalBoard.tsx").read_text()
-    assert re.findall(r'return "attention"', board) == ['return "attention"'], "one way into Needs attention"
-    assert 'if (need(issue)) return "attention";' in board
+    # The planner serves each issue's column (planner/board.py), and only a need puts one in Needs attention.
+    assert (
+        'return issue.column ?? "queued";' in board
+        and '"attention"' not in re.sub(r"//.*", "", board).split("function column")[-1].split("\n}")[0]
+    )
+    assert "if asked and not held:" in (planner / "board.py").read_text()
     for name in ("GoalBoard.tsx", "splits.ts"):
         assert (
             'checks?.state === "failed"' not in re.sub(r"//.*", "", (goals / name).read_text()).split("standing(")[0]
@@ -269,7 +227,7 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     gone = sorted(set(RAW_FIELD_RULES_ALLOWED) - set(found))
     assert not gone, f"these files no longer decide from raw fields: take them off RAW_FIELD_RULES_ALLOWED: {gone}"
     for name, why in RAW_FIELD_RULES_ALLOWED.items():
-        assert why.startswith((OTHER, DISPLAY, OWED)) and len(why.split(": ", 1)[1]) > 10, f"{name} needs its reason"
+        assert why.startswith((OTHER, DISPLAY)) and len(why.split(": ", 1)[1]) > 10, f"{name} needs its reason"
     # What an outside system holds is asked of one helper, which reads the served fields.
     outside = (console / "components" / "Outside.tsx").read_text()
     assert "export function heldBy(" in outside and "status_reason" not in outside
@@ -280,3 +238,119 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
         and re.search(r"owner\s*[!=]==\s*\"outside\"|standing\??\.outside\b|\brepo\??\.held_by\b", p.read_text())
     ]
     assert askers == ["components/Outside.tsx"], f"only heldBy reads what an outside system holds: {askers}"
+
+
+def _real_events():
+    """The planner over the real event service's access rules: an EventClient whose HTTP goes to that app."""
+    from meta_harness.events.client import EventClient, new_event
+    from meta_harness.events.service import create_app as events_app
+
+    events_key = {"ev-key": "planner"}
+    app = events_app(service_keys=events_key)
+    with TestClient(app, headers={"Authorization": "Bearer ev-key"}) as http:
+        reader = EventClient(base_url="http://events.test")
+        reader.http = http
+        reader.append(
+            [
+                new_event(
+                    "service_problem",
+                    "planner",
+                    {
+                        "service": "tasks",
+                        "level": "ERROR",
+                        "count": 2,
+                        "signature": f"sig-{uuid.uuid4().hex}",
+                        "message": "could not read the thing",
+                    },
+                ),
+                new_event(
+                    "settings_checked",
+                    "planner",
+                    {
+                        "service": f"svc-{uuid.uuid4().hex[:6]}",
+                        "defaulted": [{"setting": "MH_X", "value": "z", "default": "5", "fix": "Set MH_X to a number"}],
+                    },
+                ),
+            ]
+        )
+        yield reader
+
+
+@pytest.fixture
+def edge(migrated):  # noqa: F811
+    from meta_harness.planner.service import create_app
+
+    for reader in _real_events():
+        app = create_app(
+            reader, WritingTracker(), FakeTasks(), operator_keys={}, service_keys={"edge-key": "edge"},
+            sweep_seconds=0, titler=_no_title,
+        )  # fmt: skip
+        with TestClient(app) as client:
+            yield client
+
+
+def _as(who: str, role: str) -> dict:
+    return {"Authorization": "Bearer edge-key", "X-MH-Actor": who, "X-MH-Role": role}
+
+
+def _actions(client, who: str, role: str) -> set[str]:
+    response = client.get("/v1/needs", headers=_as(who, role))
+    assert response.status_code == 200
+    return {n["action"] for n in response.json()["needs"]}
+
+
+def test_a_sysadmin_sees_service_problems_and_bad_settings_and_another_user_sees_neither(edge):
+    assert {"fix_problem", "fix_setting"} <= _actions(edge, "root@example.com", "admin")
+    assert not {"fix_problem", "fix_setting"} & _actions(edge, "ana@example.com", "user")
+
+
+def test_the_planner_passes_the_role_on_for_an_admin_and_for_another_user(monkeypatch):
+    from meta_harness import owners
+    from meta_harness.planner.service import create_app
+
+    seen: list[dict] = []
+
+    class Spy(Events):
+        def read(self, *args, **kwargs):
+            seen.append(owners.for_headers())
+            return super().read(*args, **kwargs)
+
+    app = create_app(
+        Spy(), WritingTracker(), FakeTasks(), operator_keys={}, service_keys={"edge-key": "edge"},
+        sweep_seconds=0, titler=_no_title,
+    )  # fmt: skip
+    with TestClient(app) as client:
+        client.get("/v1/needs", headers=_as("root@example.com", "admin"))
+        admin_seen, seen[:] = list(seen), []
+        client.get("/v1/needs", headers=_as("ana@example.com", "user"))
+    assert admin_seen and all(h == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1"} for h in admin_seen)
+    assert seen and all(h == {"X-MH-For": "ana@example.com"} for h in seen)
+
+
+def test_an_unreadable_event_service_is_said_to_a_sysadmin_only():
+    from meta_harness.planner.service import create_app
+
+    class Broken(Events):
+        def read(self, *args, **kwargs):
+            raise RuntimeError("down")
+
+    app = create_app(
+        Broken(), WritingTracker(), FakeTasks(), operator_keys={}, service_keys={"edge-key": "edge"},
+        sweep_seconds=0, titler=_no_title,
+    )  # fmt: skip
+    with TestClient(app) as client:
+        titles = [n["title"] for n in client.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]]
+        assert "Cannot read reported problems" in titles and "Cannot read settings reports" in titles
+        assert client.get("/v1/needs", headers=_as("ana@example.com", "user")).json()["needs"] == []
+
+
+def test_a_sysadmin_does_not_see_another_users_goals(edge):
+    from .test_planning import REPO
+
+    body = {"statement": "Add exports", "repos": [REPO], "modality": "feature"}
+    made = edge.post("/v1/goals", json=body, headers=_as("ana@example.com", "user"))
+    assert made.status_code == 201, made.text
+    root = _as("root@example.com", "admin")
+
+    assert edge.get(f"/v1/goals/{made.json()['id']}", headers=root).status_code == 404
+    assert all(n["goal_id"] != made.json()["id"] for n in edge.get("/v1/needs", headers=root).json()["needs"])

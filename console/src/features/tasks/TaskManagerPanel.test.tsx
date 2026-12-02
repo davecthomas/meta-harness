@@ -12,8 +12,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 const PR = "https://github.com/o/r/pull/437";
 
+// The standing as the Task API serves it: recommended is the first move the supervisor ranked for a person
+// (moves.served), and null for a task anyone else has.
 function standing(over: Partial<TaskStanding>): TaskStanding {
-  return {
+  const made: TaskStanding = {
     owner: "operator", situation: "review_unresolved_conflict",
     reason: "its review loop ended without a clean review, and its pull request conflicts with its base",
     ask: "Resolve the conflict and merge: a fix run resolves it, and it merges once a review is clean.",
@@ -21,6 +23,8 @@ function standing(over: Partial<TaskStanding>): TaskStanding {
     moves: ["resolve_and_merge", "retry_stronger", "cancel"], saw: "4 of its 12 reviews passed, and the last left 2 findings open",
     ...over,
   };
+  const asked = made.owner === "operator" || made.situation === "set_aside";
+  return { recommended: asked ? made.moves?.[0] ?? null : null, ...made };
 }
 
 function show(over: Partial<TaskStanding>, status = "review_unresolved", failure = false) {

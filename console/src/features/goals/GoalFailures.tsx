@@ -29,12 +29,10 @@ export function groups(issues: IssueProgress[], tasks: Record<string, Task> = {}
       name: (i.task_id && tasks[i.task_id]?.title) || i.title || i.ref.replace(/^[a-z]+:/, ""),
       taskId: i.task_id,
       issueRef: i.ref,
-      status: i.task_status,
-      reason: i.task_status_reason,
-      waitingOn: i.task_waiting_on,
-      refused: i.refused_reason,
+      diagnosis: i.diagnosis,
       retry: FAILED_NEEDS.includes(need(i)?.action ?? ""),
       max_usd: i.task_id ? tasks[i.task_id]?.max_usd : undefined,
+      task: i.task_id ? tasks[i.task_id] : null,
     })),
   );
 }

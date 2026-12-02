@@ -9,9 +9,13 @@ import { WaitingToStart, waitReason } from "./WaitingToStart";
 afterEach(() => vi.unstubAllGlobals());
 
 const QUEUED = { id: "t-1", title: "Fix it", status: "queued", goal_id: "g-1", external_ref: "github:o/r#7" } as Task;
-const hold = (kind: TaskHold["kind"], reason: string, detail: Record<string, unknown> = {}): TaskHold => ({
-  kind, reason, detail, since: "2026-11-11T09:00:00Z", last_checked: "2026-11-11T13:00:00Z",
-});
+// A hold as the Task API serves it, with whose it is to lift (scheduler/holds.py whose).
+const LIFTED_BY: Record<string, TaskHold["move"]> = { goal_budget: "raise_goal_budget", goal_status: "open_goal", kill_switch: null };
+const hold = (kind: TaskHold["kind"], reason: string, detail: Record<string, unknown> = {}): TaskHold => {
+  const restarting = kind === "goal_status" && detail.status === "active";
+  const yours = kind in LIFTED_BY && !restarting;
+  return { kind, reason, detail, since: "2026-11-11T09:00:00Z", last_checked: "2026-11-11T13:00:00Z", yours, move: yours ? LIFTED_BY[kind] : null, restarting };
+};
 
 function show(task: Task) {
   const { container } = render(
@@ -82,14 +86,13 @@ test("a blocked task lists each issue it waits on with its state", async () => {
   expect(waitReason(blocked)).toBe("waiting for 2 issues to close");
 });
 
-test("a blocked task whose goal is canceled says so first, not what it waits on", async () => {
+test("a blocked task whose goal ended asks nothing here: the Task Manager cancels it, and its panel says so", async () => {
   const issues = [
     { ref: "github:o/r#5", repo: "o/r", state: "closed", depends_on: [], refused_reason: null, task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null },
   ];
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ goal_status: "canceled", issues }), { status: 200, headers: { "Content-Type": "application/json" } })));
   const notice = show({ ...QUEUED, status: "blocked", depends_on: ["github:o/r#5"] } as Task);
 
-  expect((await screen.findByTestId("goal-ended")).textContent).toContain("so it will not start");
-  expect(screen.getByRole("link", { name: "Open the goal" }).getAttribute("href")).toBe("/goals/g-1");
-  expect(notice?.textContent).not.toContain("It waits on");
+  expect(await screen.findByTestId("waits-on-github:o/r#5")).toBeTruthy();
+  expect(notice?.textContent).not.toContain("Cancel the task");
 });

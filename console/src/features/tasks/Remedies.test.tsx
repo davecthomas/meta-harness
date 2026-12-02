@@ -4,8 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Task } from "../../api";
 import { theme } from "../../theme";
+import type { Diagnosis } from "../../api";
 import { Remedies, RetryAll, retryAllPlan } from "./Remedies";
-import type { Diagnosis } from "./diagnosis";
 
 afterEach(() => vi.unstubAllGlobals());
 

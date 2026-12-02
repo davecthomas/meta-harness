@@ -8,6 +8,16 @@ import { OperatorReview, TakeOverReview } from "./OperatorReview";
 afterEach(() => vi.unstubAllGlobals());
 
 const TASK = { id: "t-1", title: "Fix it", status: "running", pr_url: "https://github.com/o/r/pull/9", review_claimed_by: null } as Task;
+// The task as the Task API serves it: its moves (moves.served) offer taking the review over, giving a held one
+// back, and the verdict once the agent's review has finished.
+function asServed(task: Task): Task {
+  const moves: string[] = [];
+  if (task.status === "running" && task.waiting_on === "operator_review") moves.push("give_verdict");
+  if (task.status === "running" && task.pr_url && !task.review_claimed_by && !task.waiting_on) moves.push("take_over_review");
+  if (task.status === "running" && task.review_claimed_by) moves.push("release_review");
+  return { ...task, standing: { owner: "workflow", situation: "working", moves, recommended: null } as Task["standing"] };
+}
+
 const ROUND = {
   round: 1, verdict: "changes", reviewer: "harness:pi-review/x:y", head_sha: "abc", summary: "Two things.", review_url: null, reviewed_at: null, run_id: null,
   findings: [{ n: 1, path: "pyproject.toml", line: 3, body: "Revert the version bump." }, { n: 2, path: "app.py", line: 9, body: "Off by one." }],
@@ -34,18 +44,18 @@ const inPage = (ui: React.ReactNode) => render(<MantineProvider theme={theme}>{u
 test("a running task with a pull request offers the review to take over, and a claimed one does not", async () => {
   const asked = served({ review_claimed_by: "dave" });
   const changed = vi.fn();
-  const { rerender } = inPage(<TakeOverReview task={TASK} onChanged={changed} />);
+  const { rerender } = inPage(<TakeOverReview task={asServed(TASK)} onChanged={changed} />);
   fireEvent.click(screen.getByRole("button", { name: "Take over this review" }));
   await waitFor(() => expect(changed).toHaveBeenCalled());
   expect(asked).toEqual([{ url: "/v1/tasks/t-1/review/claim", body: null }]);
 
-  rerender(<MantineProvider theme={theme}><TakeOverReview task={{ ...TASK, review_claimed_by: "dave" }} onChanged={changed} /></MantineProvider>);
+  rerender(<MantineProvider theme={theme}><TakeOverReview task={asServed({ ...TASK, review_claimed_by: "dave" })} onChanged={changed} /></MantineProvider>);
   expect(screen.queryByRole("button", { name: "Take over this review" })).toBeNull();
 });
 
 test("while the agent's review still runs, a claimed review says it will wait, and can be given back", async () => {
   const asked = served({});
-  inPage(<OperatorReview task={{ ...TASK, review_claimed_by: "dave" }} rounds={[]} onChanged={() => undefined} />);
+  inPage(<OperatorReview task={asServed({ ...TASK, review_claimed_by: "dave" })} rounds={[]} onChanged={() => undefined} />);
   expect(screen.getByTestId("operator-review").textContent).toContain("dave took over this review");
   expect(screen.queryByRole("button", { name: /Submit/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Give the review back to the agent" }));
@@ -55,7 +65,7 @@ test("while the agent's review still runs, a claimed review says it will wait, a
 test("the operator keeps the agent's right findings, adds their own, and submits the verdict", async () => {
   const asked = served({});
   const waits = { ...TASK, review_claimed_by: "dave", waiting_on: "operator_review" } as Task;
-  inPage(<OperatorReview task={waits} rounds={[ROUND]} onChanged={() => undefined} />);
+  inPage(<OperatorReview task={asServed(waits)} rounds={[ROUND]} onChanged={() => undefined} />);
   expect(screen.getByTestId("operator-review").textContent).toContain("This review is waiting for dave's verdict");
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Keep the agent's finding 1" }));
@@ -79,7 +89,7 @@ test("the operator keeps the agent's right findings, adds their own, and submits
 test("with every agent finding dropped and none added, the operator submits no change needed", async () => {
   const asked = served({});
   const waits = { ...TASK, review_claimed_by: "dave", waiting_on: "operator_review" } as Task;
-  inPage(<OperatorReview task={waits} rounds={[ROUND]} onChanged={() => undefined} />);
+  inPage(<OperatorReview task={asServed(waits)} rounds={[ROUND]} onChanged={() => undefined} />);
   fireEvent.click(screen.getByRole("button", { name: "Submit: no change needed" }));
   await waitFor(() => expect(asked).toHaveLength(1));
   expect(asked[0].body).toEqual({ verdict: "clean", keep: [], findings: [] });
@@ -87,7 +97,7 @@ test("with every agent finding dropped and none added, the operator submits no c
 
 const waiting = { ...TASK, review_claimed_by: "dave", waiting_on: "operator_review" } as Task;
 async function openPath() {
-  inPage(<OperatorReview task={waiting} rounds={[ROUND]} onChanged={() => undefined} />);
+  inPage(<OperatorReview task={asServed(waiting)} rounds={[ROUND]} onChanged={() => undefined} />);
   fireEvent.click(screen.getByRole("button", { name: "Add a finding" }));
   fireEvent.click(screen.getByRole("button", { name: "Edit Path of your finding 1" }));
   return screen.getByRole("combobox", { name: "Path of your finding 1" });

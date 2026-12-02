@@ -1,35 +1,26 @@
 import { useState } from "react";
 import { Anchor, Button, Group, Modal, Stack, Text } from "@mantine/core";
-import { api, type Task } from "../../api";
-import { statusLabel } from "../../components/status";
+import { api, type IssueProgress } from "../../api";
 
 // Remove an issue from its goal, after saying what that stops. The goal lets the issue go for good: it is not
 // taken in again by the goal's label, it no longer counts toward the goal being met, and another goal may
-// take it. Nothing changes on GitHub. A task that has not ended is canceled; one with a pull request open
-// has work done and waiting, so the dialog says the pull request stays open and asks for that plainly.
+// take it. Nothing changes on GitHub. What it does to the issue's task, and whether a pull request with work
+// done is left open, is the planner's to say (planner/board.py remove_effect); the dialog draws it.
 
-const LIVE = ["queued", "blocked", "running", "taken_over", "ready", "review_unresolved"];
+type Effect = NonNullable<IssueProgress["remove_effect"]>;
+// Before the goal's issues are read: nothing is said of a task, and no pull request is left open on purpose.
+const UNREAD: Effect = { text: "", leaves_pull_request: false };
 
-// What removing the issue does to its task, as a sentence, and whether its pull request is left open.
-export function removeEffect(task: Pick<Task, "status" | "pr_url"> | undefined): { text: string; leavesPullRequest: boolean } {
-  if (!task) return { text: "It has no task yet, so nothing is stopped.", leavesPullRequest: false };
-  if (!LIVE.includes(task.status)) return { text: `Its task already ended (${statusLabel(task.status).toLowerCase()}), so nothing is stopped.`, leavesPullRequest: false };
-  if (task.pr_url) return { text: "Its task is canceled. Its pull request is open with work done: it stays open on GitHub, for you to merge or close there.", leavesPullRequest: true };
-  if (task.status === "running") return { text: "Its task is running: the run is stopped and the task canceled. No pull request was opened.", leavesPullRequest: false };
-  return { text: "Its task has not started: it is canceled.", leavesPullRequest: false };
-}
-
-export function RemoveIssue({ goalId, issueRef, task, onRemoved }: { goalId: string; issueRef: string; task?: Pick<Task, "status" | "pr_url">; onRemoved: () => void }) {
+export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { goalId: string; issueRef: string; effect?: Effect; onRemoved: () => void }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const effect = removeEffect(task);
   const name = issueRef.replace(/^[a-z]+:/, "");
   async function remove() {
     setBusy(true);
     setError(null);
     try {
-      await api.removeIssue(goalId, issueRef, effect.leavesPullRequest);
+      await api.removeIssue(goalId, issueRef, effect.leaves_pull_request);
       setAsking(false);
       onRemoved();
     } catch (err) {
@@ -48,7 +39,7 @@ export function RemoveIssue({ goalId, issueRef, task, onRemoved }: { goalId: str
           <Text size="sm">
             The issue leaves this goal. The goal's label will not add it again, it no longer counts toward the goal being met, and another goal may take it. Nothing changes in its tracker. To bring it back, use Add issues.
           </Text>
-          <Text size="sm">{effect.text}</Text>
+          {effect.text && <Text size="sm">{effect.text}</Text>}
           {error && <Text size="sm" c="red">{error}</Text>}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setAsking(false)}>Not now</Button>

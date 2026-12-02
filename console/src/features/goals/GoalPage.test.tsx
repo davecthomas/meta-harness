@@ -23,6 +23,23 @@ afterEach(() => {
   forgetNeeds();
 });
 
+// The moves the planner serves for a goal in each status (planner/goal_moves.py, tests/planner/test_goal_moves.py).
+const SERVED_MOVES: Record<string, string[]> = {
+  not_started: ["start", "cancel"],
+  active: ["sweep", "pause", "cancel"],
+  paused: ["resume", "cancel"],
+  stalled: ["resume", "cancel"],
+  planning: ["cancel"],
+  budget_exhausted: ["cancel"],
+  met: ["reopen"],
+  canceled: ["reopen"],
+};
+// What the planner serves with a goal: its moves, and whether it is over or being planned.
+function servedGoal<T extends { status: string; started_at?: string | null }>(goal: T) {
+  const key = goal.status === "paused" && !goal.started_at ? "not_started" : goal.status;
+  return { ...goal, moves: SERVED_MOVES[key] ?? [], ended: ["met", "canceled"].includes(goal.status), planning: goal.status === "planning" };
+}
+
 const SAVED = {
   id: "g-1",
   statement: "Fix the save bugs",
@@ -58,9 +75,9 @@ test("a saved goal shows Not started with its label's open issues, and Start res
     if (init?.method === "POST") {
       posted.push(url);
       goal = { ...SAVED, status: "active", started_at: "2026-11-08T20:45:00Z" };
-      return respond(goal);
+      return respond(servedGoal(goal as typeof SAVED));
     }
-    if (url === "/v1/goals/g-1") return respond({ ...goal, issues: [] });
+    if (url === "/v1/goals/g-1") return respond(servedGoal({ ...(goal as typeof SAVED), issues: [] }));
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
     if (url === "/v1/repos/o/a/issues?label=bug&tracker=github")
       return respond({
@@ -100,7 +117,7 @@ test("the Goals list tells a goal not started from one paused after running", as
 });
 
 function goal(status: string) {
-  return {
+  return servedGoal({
     id: "g-1",
     statement: "Fix issue #55",
     repos: ["o/r"],
@@ -116,7 +133,7 @@ function goal(status: string) {
     started_at: "2026-11-08T20:41:00Z",
     closed_at: ["met", "canceled"].includes(status) ? "2026-11-09T10:00:00Z" : null,
     issues: [],
-  };
+  });
 }
 
 // The goal page over a fake API: GET returns the goal in `status`, and a POST action moves it to `after`.
@@ -323,15 +340,15 @@ test("the Goals list shows each goal's title, or the start of its description wh
 test("the board refreshes by itself: a card with no task shows its issue's title, then moves once its task runs", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
-  const active = { ...SAVED, status: "active", started_at: "2026-11-08T20:45:00Z" };
+  const active = servedGoal({ ...SAVED, status: "active", started_at: "2026-11-08T20:45:00Z" });
   const link = { ref: "github:o/a#1", repo: "o/a", state: "open", depends_on: [], refused_reason: null, picked: false };
-  const bare = { ...link, title: "Crash on save", task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null };
+  const bare = { ...link, title: "Crash on save", task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null, column: "queued" };
   let started = false;
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     if (url === "/v1/goals/g-1") return respond({ ...active, issues: [{ ...link, task_id: started ? "t-1" : null }] });
-    if (url === "/v1/goals/g-1/issues") return respond({ issues: [started ? { ...bare, task_id: "t-1", task_status: "running" } : bare] });
+    if (url === "/v1/goals/g-1/issues") return respond({ issues: [started ? { ...bare, task_id: "t-1", task_status: "running", column: "running", at_work: true } : bare] });
     if (url.startsWith("/v1/tasks")) return respond({ tasks: started ? [{ id: "t-1", title: "Crash on save", status: "running" }] : [], total: started ? 1 : 0 });
     if (url.startsWith("/v1/events")) return respond({ events: [], latest_position: 0 });
     if (url === "/v1/limits") return respond({ max_parallel: 8, max_sandboxes: 8 });
@@ -467,7 +484,7 @@ test("a goal being planned shows its plan where the operator lands, with the dec
     goal_id: "g-1",
     status: "planning",
     plan: { version: 2, source: "planner", created_at: "2026-11-25T12:00:00Z", drafts: [{ ref: "draft:1", title: "Return the review's limit", body: "Add review_usd.", repo: "o/r", depends_on: [], labels: [] }], gaps: [], invalid: [], issues: [], items: [] },
-    decision: { state: "ready", says: "1 task in 1 repo. Running it may spend up to $3 of your $100 budget.", buttons: [{ action: "approve_plan", label: "Approve and start" }, { action: "replan", label: "Plan again (up to $4)" }] },
+    decision: { state: "ready", says: "1 task in 1 repo. Running it may spend up to $3 of your $100 budget.", planning: true, buttons: [{ action: "approve_plan", label: "Approve and start" }, { action: "replan", label: "Plan again (up to $4)" }] },
     glance: null,
     changes: null,
     review: null,
@@ -500,7 +517,7 @@ test("a goal being planned has no narrative yet and no empty tasks section under
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
-    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "The planner task is writing the plan.", buttons: [] } });
+    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "The planner task is writing the plan.", buttons: [], planning: true } });
     return respond({ ...goal("planning"), planned: true, issues: [] });
   });
   render(
@@ -526,7 +543,7 @@ test("a review's open problems are in the decision's box, over Fix and Approve, 
     goal_id: "g-1",
     status: "planning",
     plan: { version: 2, source: "planner", created_at: "2026-11-25T12:00:00Z", drafts: [{ ref: "draft:1", title: "Dismiss a gap", body: "Add it.", repo: "o/r", depends_on: [], labels: [] }], gaps: [], invalid: [], issues: [], items: [] },
-    decision: { state: "ready", says: "The review found 1 problem, and 1 is still open.", buttons: [{ action: "fix_findings", label: "Fix it (up to $4)" }, { action: "approve_plan", label: "Approve with 1 open" }] },
+    decision: { state: "ready", says: "The review found 1 problem, and 1 is still open.", planning: true, review_first: true, findings: { blocking: ["f-1"], advice: [], fixed: [] }, buttons: [{ action: "fix_findings", label: "Fix it (up to $4)" }, { action: "approve_plan", label: "Approve with 1 open" }] },
     glance: { tasks: 1, unsized: 0, repos: ["o/r"], may_spend_usd: "3", budget_usd: "100", can_start: 1, open_questions: 0 },
     changes: null,
     review: { reviewer: "harness:pi-review/openai:gpt-6-sol", model: "gpt-6-sol", rounds: 1, state: "done", version: 2, task_id: "t-r", summary: "", findings: [finding], counts: { found: 1, fixed: 0, open: 1 } },
@@ -563,7 +580,7 @@ test("the figures are not said again under a decision that already says what the
     goal_id: "g-1",
     status: "planning",
     plan: { version: 2, source: "planner", created_at: "2026-11-25T12:00:00Z", drafts: [{ ref: "draft:1", title: "Dismiss a gap", body: "Add it.", repo: "o/r", depends_on: [], labels: [] }], gaps: [], invalid: [], issues: [], items: [] },
-    decision: { state: "ready", says: "1 task in 1 repo. Running it may spend up to $3 of your $100 budget.", buttons: [{ action: "fix_findings", label: "Fix it (up to $4)" }, { action: "approve_plan", label: "Approve with 1 open" }] },
+    decision: { state: "ready", says: "1 task in 1 repo. Running it may spend up to $3 of your $100 budget.", planning: true, buttons: [{ action: "fix_findings", label: "Fix it (up to $4)" }, { action: "approve_plan", label: "Approve with 1 open" }] },
     glance: { tasks: 1, unsized: 0, repos: ["o/r"], may_spend_usd: "3", budget_usd: "100", can_start: 1, open_questions: 0 },
     changes: null,
     review: { reviewer: "harness:pi-review/openai:gpt-6-sol", model: "gpt-6-sol", rounds: 1, state: "done", version: 2, task_id: "t-r", summary: "", findings: [finding], counts: { found: 1, fixed: 0, open: 1 } },
@@ -589,7 +606,7 @@ test("the figures are not said again under a decision that already says what the
 async function summaryHeading(source: string[] | null | undefined) {
   vi.stubGlobal("fetch", (url: string) => {
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
-    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "Drafting.", buttons: [] } });
+    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "Drafting.", buttons: [], planning: true } });
     return respond({ ...goal("planning"), source, planned: true, issues: [] });
   });
   renderAt("/goals/g-1", <GoalPage />);
@@ -614,7 +631,13 @@ test.each([
 
 // The selected tab is in the address as ?tab=<id>.
 function renderTabs(path: string, status = "paused") {
-  vi.stubGlobal("fetch", (url: string) => (url.startsWith("/v1/tasks") ? respond({ tasks: [], total: 0 }) : respond({ ...goal(status), planned: true, issues: [] })));
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    // The plan's decision says whether it is still being decided.
+    const planning = status === "planning";
+    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ ...goal(status), planned: true, issues: [], decision: { state: planning ? "ready" : "approved", says: "", buttons: [], planning } });
+    return respond({ ...goal(status), planned: true, issues: [] });
+  });
   const seen = { at: "", go: (_n: number) => {} };
   function Where() {
     const location = useLocation();

@@ -11,7 +11,8 @@ let n = 0;
 const ev = (event_type: string, run_id: string, payload: Record<string, unknown> = {}, task_id = "t-1"): MhEvent => ({
   position: ++n, event_id: String(n), event_type, time_utc: "2026-11-11T14:00:00Z", source: "", actor: null, run_id, task_id, payload,
 });
-const TASK = { id: "t-1", title: "Fix it", status: "running", pr_url: "https://github.com/o/r/pull/9" } as Task;
+// As the Task API serves it: a running review nobody holds may be taken over (moves.served).
+const TASK = { id: "t-1", title: "Fix it", status: "running", pr_url: "https://github.com/o/r/pull/9", standing: { owner: "workflow", situation: "working", moves: ["take_over_review", "cancel"], recommended: null } } as unknown as Task;
 
 test("a review run that has started and not ended is in progress, and only the task's newest", () => {
   const events = [

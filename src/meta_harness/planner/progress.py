@@ -11,6 +11,7 @@ summary is from `pull_request_summary`.
 from typing import Any, Protocol
 
 from meta_harness.planner import ready, splits
+from meta_harness.supervisor import explain
 
 PR_EVENT_TYPES = (
     "pull_request_opened",
@@ -121,6 +122,8 @@ def issues_progress(links: list[dict], tasks: list[dict], events: list[dict]) ->
                 "task_status_reason": task.get("status_reason") if task else None,
                 # "budget" while the running task is held for budget, waiting on an operator.
                 "task_waiting_on": task.get("waiting_on") if task else None,
+                # What went wrong with it, said for a person (supervisor/explain.py); None when nothing did.
+                "diagnosis": explain.for_issue(link, task),
                 **view,
             }
         )

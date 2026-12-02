@@ -3,8 +3,8 @@
 // Fix with AI on an issue the sizing marks as missing something or doubted: the planner drafts each marked part
 // (POST /v1/goals/{id}/issues/fix-draft), the operator edits the draft beside what the issue has now, and Accept
 // writes the edited parts to the issue (fix-accept), which is then sized again. Discard sends nothing.
-// While the issue's task has not ended, its run has read the issue already: the card says so, both routes
-// answer 409, and an accept refused so is kept by the planner. Once the task ends, fix-draft offers that kept
+// While the issue's task has not ended, its run has read the issue already: the card says so (the planner's
+// fix_note), both routes answer 409, and an accept refused so is kept by the planner. Once the task ends, fix-draft offers that kept
 // draft for the next run, and Draft again asks the model anew (fresh).
 // The routes are src/meta_harness/planner/fix_issue.py.
 
@@ -14,6 +14,7 @@ import { Alert, Button, Group, Modal, SimpleGrid, Stack, Text, Textarea } from "
 import { IconSparkles } from "@tabler/icons-react";
 import { api, ApiError, type FixDraft, type IssueGap, type IssueProgress, type SizingRecord } from "../../api";
 import { doubtText } from "./sizing";
+import { conflicted } from "../../client";
 
 const PART_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "Acceptance checks",
@@ -23,27 +24,20 @@ const PART_WORDS: Record<IssueGap, string> = {
 
 // The issue as Fix with AI needs it: its ref, title, marks, and the paths and checks it names now.
 export type FixableIssue = Pick<IssueProgress, "ref" | "title" | "state" | "missing" | "doubts" | "paths" | "checks_named"> &
-  Partial<Pick<IssueProgress, "task_id" | "task_status" | "pr_state">>;
+  Partial<Pick<IssueProgress, "task_id" | "fixable" | "fix_note">>;
 
-// The task statuses the planner counts as ended (TASK_ENDED in fix_issue.py): only then does a change reach a run.
-const TASK_ENDED = new Set(["closed", "failed", "canceled"]);
-
-// The status of the issue's task when it has not ended, else null.
-export function runningStatus(issue: FixableIssue): string | null {
-  if (!issue.task_id || !issue.task_status) return null;
-  return TASK_ENDED.has(issue.task_status) ? null : issue.task_status;
-}
-
-// Whether the sizing marks anything on the issue for Fix with AI to draft. A closed issue, or one whose pull request merged, is not changed.
+// Whether Fix with AI is offered on the issue: the planner decides (planner/board.py fix_offer).
 export function fixable(issue: FixableIssue): boolean {
-  if (issue.state === "closed" || issue.pr_state === "merged") return false;
-  return (issue.missing ?? []).length > 0 || (issue.doubts ?? []).length > 0;
+  return Boolean(issue.fixable);
 }
 
-// The issue with the sizing fix-accept recorded, so its card shows the new size and marks at once.
+// The issue with the sizing fix-accept recorded, so its card shows the new size and marks at once. Whether Fix
+// with AI is offered again is the planner's to say at the next read of the goal's issues.
 export function withSizing<T extends FixableIssue & Partial<IssueProgress>>(issue: T, sizing: SizingRecord): T {
   return {
     ...issue,
+    fixable: false,
+    fix_note: null,
     size: sizing.size,
     size_reasons: sizing.reasons ?? [],
     missing: sizing.missing ?? [],
@@ -60,6 +54,9 @@ function currentText(issue: FixableIssue, part: IssueGap): string | null {
   if (part === "paths" && issue.paths?.length) return `Paths: ${issue.paths.join(", ")}`;
   return null;
 }
+
+// A refusal from the fix routes because the issue's task has read it and is running: the draft waits.
+const busyNow = conflicted;
 
 function message(err: unknown): string {
   if (err instanceof ApiError) return err.detail;
@@ -89,7 +86,6 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
   // Set while an accept is on its way, so a second click before the page redraws sends nothing.
   const sending = useRef(false);
   if (!fixable(issue) && !drafts) return done ? <Text size="xs" c="teal" data-testid="fix-done">{done}</Text> : null;
-  const status = runningStatus(issue);
 
   // fresh: draft with the model again, past a kept draft.
   async function draft(fresh = false) {
@@ -105,7 +101,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
       setWaiting(null);
       setSaveError(null);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && !drafts) setLater(err.detail);
+      if (busyNow(err) && !drafts) setLater(err.detail);
       else if (drafts) setSaveError(`Could not draft again: ${message(err)}. The draft shown is unchanged.`);
       else setFailed(`Fix with AI failed: ${message(err)}. Nothing was changed. Try again.`);
     } finally {
@@ -140,7 +136,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
       );
       props.onAccepted?.(made.sizing);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) setWaiting(err.detail);
+      if (busyNow(err)) setWaiting(err.detail);
       else setSaveError(`Could not accept: ${message(err)}`);
     } finally {
       sending.current = false;
@@ -157,11 +153,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
             Fix with AI
           </Button>
         </Group>
-        {status && !later && (
-          <Text size="xs" c="orange" data-testid="fix-running">
-            Its task is {status.replace(/_/g, " ")} and has already read the issue. If you accept a draft now, Muxxy saves it for the task's next run.
-          </Text>
-        )}
+        {issue.fix_note && !later && <Text size="xs" c="orange" data-testid="fix-running">{issue.fix_note}</Text>}
         {later && <Text size="xs" c="orange" data-testid="fix-later">{later.replace(/\.$/, "")}.</Text>}
         {failed && <Text size="xs" c="red" data-testid="fix-failed">{failed}</Text>}
         {done && <Text size="xs" c="teal" data-testid="fix-done">{done}</Text>}

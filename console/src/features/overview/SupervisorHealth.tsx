@@ -17,10 +17,10 @@ export function supervisorTrouble(state: SupervisorState, now = Date.now()): str
   const pass = state.last_pass;
   if (state.every_seconds === 0) return ["The Task Manager is turned off (MH_SUPERVISOR_SECONDS is 0): nothing checks that tasks are still moving."];
   if (pass?.error) trouble.push(`The Task Manager's last check of the tasks failed: ${pass.error}`);
+  // Whether it is late is the planner's to say (late); the minutes are only said.
   const at = pass?.at ? Date.parse(pass.at) : NaN;
-  const late = Math.max(300, state.every_seconds * 5) * 1000;
-  if (!pass || Number.isNaN(at)) trouble.push("The Task Manager has not finished checking the tasks yet.");
-  else if (now - at > late) trouble.push(`The Task Manager last finished checking the tasks ${Math.round((now - at) / 60000)} minutes ago. It should check every ${state.every_seconds} seconds.`);
+  if (state.late && (!pass || Number.isNaN(at))) trouble.push("The Task Manager has not finished checking the tasks yet.");
+  else if (state.late) trouble.push(`The Task Manager last finished checking the tasks ${Math.round((now - at) / 60000)} minutes ago. It should check every ${state.every_seconds} seconds.`);
   for (const error of pass?.errors ?? []) trouble.push(`It could not look at a task: ${error}`);
   return trouble;
 }

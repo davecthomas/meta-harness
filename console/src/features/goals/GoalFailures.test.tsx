@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { IssueProgress, Task } from "../../api";
+import type { Diagnosis, IssueProgress, Task } from "../../api";
 import { theme } from "../../theme";
 import { GoalFailures, groups } from "./GoalFailures";
 import { needOf } from "./GoalBoard";
@@ -34,11 +34,23 @@ function show(issues: IssueProgress[], onChanged?: () => void, needs: ServerNeed
   );
 }
 
+// What went wrong with each, as the server serves it (supervisor/explain.py): the browser reads no reason.
+const GRANT_SAID: Diagnosis = {
+  kind: "grant_spend_limit",
+  summary: "The task's run could not start: the HTTP Gateway refused its spend limit",
+  cause: "The run asked for a $1,000,000.00 spend limit, and the HTTP Gateway allows at most $999,999.99.",
+  fix: "Retry the task. If it fails the same way, this Muxxy deployment is older than the fix.",
+  remedies: ["retry"],
+  detail: "the HTTP Gateway refused the run grant (422): [{'input': '1000000.00'}]",
+};
+const ROUNDS_SAID: Diagnosis = { kind: "fix_rounds", summary: "The review still asked for changes after 3 fix rounds", cause: "The pull request is open.", fix: "Read the last review.", remedies: ["task", "retry"], detail: "the review loop used its 3 fix rounds" };
+const REFUSED_SAID: Diagnosis = { kind: "refused_no_checks", summary: "Not started: the issue names no acceptance checks", cause: "A task needs commands that prove its work.", fix: 'Add an "## Acceptance checks" section to the issue with one command per line.', remedies: ["issue", "config"], detail: "no ## Acceptance checks" };
+
 const ISSUES = [
-  issue("github:o/r#1", { task_id: "t-1", task_status: "failed", task_status_reason: GRANT }),
-  issue("github:o/r#5", { task_id: "t-5", task_status: "failed", task_status_reason: GRANT.replace("pi-careful", "pi-lean") }),
-  issue("github:o/r#2", { task_id: "t-2", task_status: "review_unresolved", task_status_reason: "the review loop used its 3 fix rounds" }),
-  issue("github:o/r#3", { refused_reason: "the issue has no ## Acceptance checks and the repo registry names no default checks" }),
+  issue("github:o/r#1", { task_id: "t-1", task_status: "failed", task_status_reason: GRANT, diagnosis: GRANT_SAID }),
+  issue("github:o/r#5", { task_id: "t-5", task_status: "failed", task_status_reason: GRANT.replace("pi-careful", "pi-lean"), diagnosis: GRANT_SAID }),
+  issue("github:o/r#2", { task_id: "t-2", task_status: "review_unresolved", task_status_reason: "the review loop used its 3 fix rounds", diagnosis: ROUNDS_SAID }),
+  issue("github:o/r#3", { refused_reason: "the issue has no ## Acceptance checks and the repo registry names no default checks", diagnosis: REFUSED_SAID }),
   issue("github:o/r#4", { task_id: "t-4", task_status: "running" }),
 ];
 

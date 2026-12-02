@@ -6,7 +6,16 @@ import type { MhEvent, Task } from "../../api";
 import { theme } from "../../theme";
 import { TaskFailure } from "./TaskFailure";
 
-const TASK = { id: "t-1", title: "Fix it", status: "failed", status_reason: "deploy failed on the merge commit" } as Task;
+// As the Task API serves it: what went wrong is the server's (supervisor/explain.py), beside its moves.
+const DIAGNOSIS = {
+  kind: "other:deploy failed on the merge commit",
+  summary: "The task failed",
+  cause: "Muxxy recorded: deploy failed on the merge commit",
+  fix: "Open the task for its runs and their logs. Retry it once the cause is fixed.",
+  remedies: ["task", "retry"],
+  detail: "deploy failed on the merge commit",
+};
+const TASK = { id: "t-1", title: "Fix it", status: "failed", status_reason: "deploy failed on the merge commit", standing: { owner: "supervisor", situation: "failure_unread", moves: [], recommended: null, diagnosis: DIAGNOSIS } } as unknown as Task;
 const EVENTS = [
   { position: 1, event_type: "attempt_finished", run_id: "t-1:run-1", payload: { attempt: 1, tier: "standard", candidate: "harness:a/b:c", status: "FINISHED", detail: "ended FINISHED" } },
   { position: 2, event_type: "attempt_finished", run_id: "t-1:run-7", payload: { attempt: 7, tier: "fix", candidate: "harness:a/b:c", status: "ERROR", detail: "ended ERROR (spend_limit)" } },
@@ -28,7 +37,8 @@ test("a failed task says why at the top, names each run that did not finish, and
   expect(alert.textContent).toContain("This task failed");
   expect(alert.textContent).toContain("Muxxy recorded: deploy failed on the merge commit");
   expect(alert.textContent).toContain("What to do: Open the task for its runs and their logs. Retry it once the cause is fixed.");
-  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  // Its buttons are the Task Manager's moves, in the panel this sits in: none here.
+  expect(screen.queryByRole("button")).toBeNull();
   expect(alert.textContent).toContain("(fix) on harness:a/b:c: ended ERROR (spend_limit)");
   expect(alert.textContent).not.toContain("ended FINISHED");
   expect(screen.getByRole("link", { name: "Run 7" }).getAttribute("href")).toBe("/tasks/t-1?run=t-1%3Arun-7");
