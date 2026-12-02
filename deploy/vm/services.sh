@@ -8,6 +8,13 @@
 # The units an update restarted, in order, so a rollback restarts the same ones.
 RESTARTED=()
 HEALTH_TRIES=${HEALTH_TRIES:-60}
+# drain.sh, and how long an update waits for running tasks before a proxy replacement: DRAIN_TRIES checks,
+# DRAIN_INTERVAL seconds apart (30 minutes by default).
+DRAIN=${DRAIN:-$MH/deploy/vm/drain.sh}
+DRAIN_TRIES=${DRAIN_TRIES:-360}
+DRAIN_INTERVAL=${DRAIN_INTERVAL:-5}
+# true while this update holds the drain on, so a rollback ends it.
+DRAINING=false
 
 # The port whose /health a unit answers, or nothing for a unit with no HTTP server.
 port_of() {
@@ -98,10 +105,31 @@ verify_egress() {
   log "the egress proxy runs the expected image and allowlists"
 }
 
+# replace_egress: turns the drain on, waits for running tasks to end (up to DRAIN_TRIES checks), restarts the
+# proxy and turns the drain off. Replacing the proxy cuts the connections of every running sandbox. On a
+# timeout it logs the tasks still running and replaces the proxy anyway.
+replace_egress() {
+  local running="" try
+  DRAINING=true
+  "$DRAIN" on
+  for try in $(seq 1 "$DRAIN_TRIES"); do
+    running=$("$DRAIN" running)
+    [ -n "$running" ] || break
+    [ "$try" -lt "$DRAIN_TRIES" ] && sleep "$DRAIN_INTERVAL"
+  done
+  if [ -n "$running" ]; then
+    log "tasks still running after waiting to replace the egress proxy; replacing it anyway:"
+    log "$running"
+  fi
+  restart mh-egress
+  DRAINING=false
+  "$DRAIN" off
+}
+
 # An in-place update. Postgres and Temporal keep running, the migrations are applied beside the running
 # services (a migration only adds, so the old code runs against the new schema), the sandbox images are
-# rebuilt only when their sources changed, the egress proxy (when its code, unit or the Makefile changed)
-# and the HTTP Gateway restart only when they changed (a restart drops a running sandbox's model calls), and
+# rebuilt only when their sources changed, the egress proxy (when its code, unit or the Makefile changed;
+# after draining and waiting for running tasks) and the HTTP Gateway restart only when they changed (a restart drops a running sandbox's model calls), and
 # the control-plane services restart one at a time, each healthy before the next, so at most one is down at
 # once. The update fails, and rolls back, when the proxy then runs another image or allowlist than expected.
 update_services() {
@@ -113,7 +141,7 @@ update_services() {
   fi
   # start_egress replaces a running proxy whose image or allowlist differs, so the restart applies them.
   if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service; then
-    restart mh-egress
+    replace_egress
   fi
   verify_egress
   if [ "$(git -C "$GW" rev-parse HEAD)" != "$GW_PREVIOUS" ] || changed deploy/vm/units/mh-gateway.service; then
@@ -135,6 +163,9 @@ rollback() {
   [ "$BASH_SUBSHELL" -eq 0 ] || exit 1
   trap - ERR
   set +e
+  if [ "$DRAINING" = true ]; then
+    "$DRAIN" off || log "could not turn the drain off"
+  fi
   if [ -z "$PREVIOUS" ]; then
     log "the update failed, and there is no previous commit to roll back to"
     exit 4

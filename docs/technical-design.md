@@ -1722,8 +1722,11 @@ it would start: the image ID behind `$EGRESS_IMAGE`, `EGRESS_ALLOW` and `CONTROL
 label on the container. When they match, the proxy stays; when any differs, `start_egress` removes the container
 and starts a new one. An update that changes none of those files leaves the proxy running. After the update, the
 deploy reads the running proxy's image ID and settings and compares them with the expected ones. A difference
-fails the update, the log names each setting that differs, and the rollback runs. Replacing the proxy ends the
-runs using it; waiting for active runs, and restarting a stopped proxy, are not part of the update.
+fails the update, the log names each setting that differs, and the rollback runs. Replacing the proxy cuts
+the connections of the runs using it, so the update first turns the drain on (`drain.sh on`) and waits, up to 30
+minutes, until `drain.sh running` lists nothing. On a timeout it logs the tasks still running and replaces the
+proxy anyway, as the VM-replacing deploy does. It then turns the drain off; the rollback does too. An update that
+leaves the proxy alone does not drain. Restarting a stopped proxy is not part of the update.
 
 **Rollback:** once `boot.sh` sets its rollback trap, a failed step restores the earlier Muxxy and gateway commits,
 dependencies and units. It then restarts what the update restarted (`deploy/vm/services.sh`).
