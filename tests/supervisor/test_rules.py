@@ -86,33 +86,54 @@ def test_the_rules_cover_every_status_a_task_can_be_left_in():
     assert set(WAITING_ON) == {"", *task_store.WAITING_ON}
 
 
-def test_every_combination_of_facts_has_an_owner_and_an_operator_is_always_told_what_to_do():
-    for facts in _every():
-        decision = decide(facts)
-        assert decision.owner in OWNERS, facts
-        assert decision.situation and decision.reason, facts
-        if decision.owner == "operator":
-            assert decision.ask, f"{facts}: an operator has it and is not told what to do"
-            assert not decision.action
-        elif decision.owner == "supervisor":
-            assert decision.action in ACTIONS, f"{facts}: the supervisor has it and does nothing"
-        elif decision.owner == "outside":
-            assert decision.action == "wait" and decision.system and not decision.ask and not decision.moves, facts
-        else:
-            assert not decision.ask and not decision.action, facts
+def _owned_rightly(facts: Facts, decision) -> None:
+    """Every decision has an owner who acts on it: an operator is told what to do, the supervisor does something,
+    an outside system names itself and nobody is asked, and the others neither ask nor act."""
+    assert decision.owner in OWNERS, facts
+    assert decision.situation and decision.reason, facts
+    if decision.owner == "operator":
+        assert decision.ask, f"{facts}: an operator has it and is not told what to do"
+        assert not decision.action
+    elif decision.owner == "supervisor":
+        assert decision.action in ACTIONS, f"{facts}: the supervisor has it and does nothing"
+    elif decision.owner == "outside":
+        assert decision.action == "wait" and decision.system and not decision.ask and not decision.moves, facts
+    else:
+        assert not decision.ask and not decision.action, facts
 
 
-def test_no_task_is_left_to_a_driver_that_is_not_there():
+def _driven(facts: Facts, decision) -> None:
+    """No task is left to a driver that is not there."""
+    if decision.owner == "workflow":
+        assert facts.workflow == "running", f"{facts}: left to a workflow that is gone or cannot be asked"
+    if decision.owner == "scheduler":
+        assert facts.status == "queued" and facts.goal in ("none", *SWEPT), facts
+    if decision.owner == "planner" and facts.status in ("blocked", "ready", "review_unresolved"):
+        # A parked task of a canceled goal is left to nobody: nothing more is done for it.
+        ended = decision.situation == "goal_ended" and facts.goal == "canceled"
+        assert facts.goal in SWEPT or ended, f"{facts}: left to a sweep that does not cover its goal"
+
+
+def _asked_with_a_button(decision) -> None:
+    """A person is asked only for a decision that is theirs, and each ask comes with the button that acts on it:
+    reading is never the action (docs/technical-design.md, How Muxxy decides)."""
+    from meta_harness.supervisor import moves
+
+    if decision.owner != "operator":
+        return
+    assert decision.moves or decision.situation in ON_THE_PAGE, f"{decision.situation}: an ask with no button"
+    assert set(decision.moves) <= set(moves.MOVES), decision.moves
+    assert not decision.ask.startswith("Open"), f"{decision.situation}: {decision.ask}"
+
+
+def test_every_combination_of_facts_has_an_owner_a_driver_and_for_a_person_a_button():
+    """One walk over every combination of facts, with each check on each decision: three walks of the same
+    millions of decisions took three times as long, and pushed the coverage check past its limit (2026-12-02)."""
     for facts in _every():
         decision = decide(facts)
-        if decision.owner == "workflow":
-            assert facts.workflow == "running", f"{facts}: left to a workflow that is gone or cannot be asked"
-        if decision.owner == "scheduler":
-            assert facts.status == "queued" and facts.goal in ("none", *SWEPT), facts
-        if decision.owner == "planner" and facts.status in ("blocked", "ready", "review_unresolved"):
-            # A parked task of a canceled goal is left to nobody: nothing more is done for it.
-            ended = decision.situation == "goal_ended" and facts.goal == "canceled"
-            assert facts.goal in SWEPT or ended, f"{facts}: left to a sweep that does not cover its goal"
+        _owned_rightly(facts, decision)
+        _driven(facts, decision)
+        _asked_with_a_button(decision)
 
 
 def test_a_running_task_with_no_workflow_is_recovered_whatever_it_was_waiting_on():
@@ -532,20 +553,6 @@ def test_a_hold_for_a_tasks_own_limit_ends_where_nobody_is_asked_and_one_for_its
         assert decide(yolo).action == "end_hold"
         assert decide(dataclasses.replace(yolo, own_limit=False)).owner == "operator", "the budget is the owner's"
     assert decide(dataclasses.replace(held, autonomy="standard")).owner == "operator"
-
-
-def test_every_ask_has_a_button_that_does_it_and_none_asks_to_open_something():
-    """A person is asked only for a decision that is theirs, and each ask comes with the button that acts on it:
-    reading is never the action (docs/technical-design.md, How Muxxy decides)."""
-    from meta_harness.supervisor import moves
-
-    for facts in _every():
-        decision = decide(facts)
-        if decision.owner != "operator":
-            continue
-        assert decision.moves or decision.situation in ON_THE_PAGE, f"{decision.situation}: an ask with no button"
-        assert set(decision.moves) <= set(moves.MOVES), decision.moves
-        assert not decision.ask.startswith("Open"), f"{decision.situation}: {decision.ask}"
 
 
 def _missing(**facts) -> Facts:
