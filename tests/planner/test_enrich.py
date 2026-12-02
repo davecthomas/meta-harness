@@ -59,6 +59,8 @@ class Gateway:
         assert request.url.path == "/v1/structured"
         self.asked.append(json.loads(request.content))
         status, body = self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
+        if isinstance(body, bytes):
+            return httpx.Response(status, content=body)
         return httpx.Response(status, json=body)
 
 
@@ -206,6 +208,25 @@ def test_a_model_that_does_not_finish_answers_502(world):
     answered = client.post("/v1/goals/enrich", json={"statement": STATEMENT}, headers=OPERATOR)
 
     assert answered.status_code == 502 and "did not finish (length)" in answered.json()["detail"]
+    assert saved == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (200, b"not json"),
+        (200, [1, 2]),
+        ok({**ANSWER, "added": "text"}),
+        ok({**ANSWER, "questions": 5}),
+    ],
+)
+def test_malformed_model_output_answers_502(world, answer):
+    client, _, gateway, _, saved, _ = world
+    gateway.responses = [answer]
+
+    answered = client.post("/v1/goals/enrich", json={"statement": STATEMENT}, headers=OPERATOR)
+
+    assert answered.status_code == 502
     assert saved == []
 
 

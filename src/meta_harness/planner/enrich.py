@@ -228,8 +228,13 @@ async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tupl
             raise EnrichError(f"the HTTP Gateway is unreachable: {err}. Try again") from err
     if response.status_code != 200:
         raise EnrichError(f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}. Try again")
-    result = response.json()
-    data = result.get("data")
+    try:
+        result = response.json()
+    except ValueError as err:
+        raise EnrichError(f"the model's answer was not valid JSON ({err}). Try again") from err
+    data = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(result, dict):
+        raise EnrichError("the model's answer was not a JSON object. Try again")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise EnrichError(f"the model did not finish ({result.get('finish_reason')}). Try again")
     return data, result
@@ -246,13 +251,16 @@ async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = Non
     statement = str(data.get("statement") or "").strip()
     if not statement:
         raise EnrichError("the model wrote an empty statement. Try again")
+    raw_added, raw_questions = data.get("added") or [], data.get("questions") or []
+    if not isinstance(raw_added, list) or not isinstance(raw_questions, list):
+        raise EnrichError("the model's answer had a malformed added or questions field. Try again")
     added = [
         {"what": " ".join(str(item.get("what") or "").split()), "why": " ".join(str(item.get("why") or "").split())}
-        for item in data.get("added") or []
+        for item in raw_added
         if isinstance(item, dict)
     ]
     added = [item for item in added if item["what"]][:MAX_ADDED]
-    questions = [" ".join(str(q).split()) for q in data.get("questions") or []]
+    questions = [" ".join(str(q).split()) for q in raw_questions]
     questions = [q for q in questions if q][:MAX_QUESTIONS]
     # Shown on the console and posted nowhere, and still model-written text for a person to read.
     body = outbound.Context(outbound.OWN, outbound.BODY, outbound.GENERATED)
