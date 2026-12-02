@@ -440,6 +440,10 @@ a goal's open issues that have not started why. It saves the reason, with a `[po
 took the comment. A reason saved without the mark by an older version was skipped on GitHub, so the next sweep posts it
 once if it still applies, and saves it with the mark.
 
+A cancel that closes a goal's issues (`planner/cancel_issues.py`) does the same: the comment that says why goes with
+`progress=False`, so it reaches GitHub under `WithOwn`. The issue is closed and saved as closed only after the tracker
+took the comment. A skipped or failed comment leaves the issue open and names it in the answer's `errors`.
+
 **Connections.** GitHub access uses the App or the goal's operator. Jira uses one account for the whole deployment.
 Muxxy's tracker is stored in Postgres. A goal keeps the tracker it was created with.
 
