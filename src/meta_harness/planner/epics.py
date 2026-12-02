@@ -66,6 +66,9 @@ async def close(goal: dict[str, Any], tracker: Any, errors: list[str]) -> bool:
     ref = await asyncio.to_thread(open_epic)
     if not ref:
         return False
+    if not getattr(tracker, "tells_status", lambda *_: True)(ref, DONE):
+        # The tracker skipped the move: the epic is not saved as closed.
+        return False
     try:
         await tracker.set_status(ref, DONE)
     except (TrackerError, ValueError) as err:
