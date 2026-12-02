@@ -240,6 +240,8 @@ class Facts:
     # For a blocked task: where the issues it waits on stand, and which of them is in the way.
     dependency: str = "open"
     blocker: str = ""
+    # For a blocked task: the outside system holding an issue it waits on (outside.py), so it waits too.
+    blocked_by: str = ""
     # Whether a remedy still has tries left for this task (the task policy's remedies, counted in the ledger):
     # a run on the complex tier for a task that failed on its own, and one more set of fix rounds on it for a
     # review the fixes did not settle.
@@ -780,6 +782,18 @@ def _blocked(facts: Facts) -> Decision:
             kind="blocked_on_stuck",
             facts={"key": facts.blocker},
         )
+    holder = outside.BY_ID.get(facts.blocked_by)
+    # An issue an outage holds holds this task too: it waits with it, and nobody is asked.
+    if facts.goal in SWEPT and holder is not None:
+        return Decision(
+            "outside",
+            "blocked_on_outside",
+            f"it waits on {facts.blocker or 'an issue'}, whose task waits on {holder.name}",
+            action="wait",
+            system=holder.id,
+            kind="blocked_on_outside",
+            facts={"key": facts.blocker or "an issue", "system_name": holder.name},
+        )
     if facts.goal in SWEPT and facts.dependency == "unheld":
         return Decision(
             "operator",
@@ -1219,6 +1233,7 @@ RULES: dict[str, Rule] = {
     "goal_not_active": Rule(("goal_not_active",), _OP),
     "queued": Rule(("queued",), ("scheduler",)),
     "blocked_on_stuck": Rule(("blocked_on_stuck",), _OP),
+    "blocked_on_outside": Rule(("blocked_on_outside",), ("outside",)),
     "blocked_on_unheld": Rule(("blocked_on_unheld",), _OP),
     "blocked": Rule(("blocked",), _PLAN),
     "blocked_no_goal": Rule(("blocked_no_goal",), _OP),

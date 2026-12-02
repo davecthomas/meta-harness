@@ -299,3 +299,21 @@ test("a step never shows what was written for the log: the words are plain, and 
   expect(path.map((s) => s.title)).toContain("Checks haven't started");
   for (const step of path) expect(leaks(`${step.title} ${step.detail} ${step.notes.join(" ")}`)).toEqual([]);
 });
+
+test("a wait on an outside system is its own step, named for the system, from the Task Manager's first word of it until the next", () => {
+  const path = steps([
+    ev("pull_request_opened", { pr_url: "https://github.com/o/r/pull/903", files: ["a.py"] }, 10),
+    ev("task_standing", { owner: "outside", situation: "waits_on_outside", reason: "x", system: "github_actions", system_name: "GitHub Actions" }, 20),
+    ev("task_standing", { owner: "outside", situation: "waits_on_outside", reason: "x", system: "github_actions", system_name: "GitHub Actions" }, 30),
+    ev("task_standing", { owner: "supervisor", situation: "checks_missing", reason: "y" }, 90),
+  ]);
+  const waits = path.filter((s) => s.kind === "outside");
+  expect(waits).toHaveLength(1);
+  expect(waits[0]).toMatchObject({ title: "Waiting on GitHub Actions", detail: "Nothing needed from you", tone: "plain", column: 2 });
+  expect(Date.parse(waits[0].end!) - Date.parse(waits[0].start)).toBe(120_000);
+});
+
+test("an outside wait from a system the page no longer knows still says it waited on a service", () => {
+  const path = steps([ev("task_standing", { owner: "outside", situation: "waits_on_outside", reason: "x", system: "github_actions" }, 10)]);
+  expect(path.at(-1)!.title).toBe("Waiting on an outside service");
+});

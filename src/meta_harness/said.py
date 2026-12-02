@@ -222,6 +222,10 @@ KINDS: dict[str, Kind] = {
         "The task waits on {key}, whose task has stopped.",
         "Retry or fix that task from the goal's page, and this one is queued once {key} closes.",
     ),
+    "blocked_on_outside": Kind(
+        "The task waits on {key}, whose task waits on {system_name}.",
+        "Both go on when it recovers, with nothing needed from you.",
+    ),
     "blocked_on_unheld": Kind(
         "The task waits on {key}, which is in no goal, so nothing is working on it.",
         "Add {key} to a goal, or close it if it is done.",
@@ -580,6 +584,7 @@ class _Facts(dict):
             "does": "take the next step",
             "how": "have not passed",
             "on": "its checks",
+            "system_name": "an outside system",
         }
         return defaults.get(key, "")
 

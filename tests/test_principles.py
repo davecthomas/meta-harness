@@ -42,6 +42,7 @@ FLIPS: dict[str, tuple] = {
     "needs_down": ((), ("temporal",), ("github_git",), (outside.RUN_NEEDS[-1],)),
     "number": (0, 903),
     "blocker": ("", "o/r#7"),
+    "blocked_by": ("", "github_actions"),
     "missing_checks": ((), ("lint", "test")),
     "restart_retries": (0, 2),
     "head": ("", "0123456789abcdef"),

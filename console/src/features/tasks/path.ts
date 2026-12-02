@@ -10,7 +10,8 @@ import { summaryLine } from "./summaries";
 // belongs to an earlier stage than the one before it starts a new row: that is how a loop back shows.
 export const COLUMNS = ["Waiting", "Run", "Pull request", "Review", "Outcome"] as const;
 
-export type StepKind = "wait" | "run" | "review" | "pull_request" | "checks" | "merged" | "merge_checks" | "parked" | "end";
+// outside: a wait on a system outside Muxxy, such as GitHub Actions in an outage (outside.py), which asks nobody.
+export type StepKind = "wait" | "run" | "review" | "pull_request" | "checks" | "merged" | "merge_checks" | "parked" | "end" | "outside";
 export type Tone = "ok" | "bad" | "warn" | "plain";
 
 // One step of a task's path: what it was, how it ended, how long it took and what it cost.
@@ -298,9 +299,25 @@ export function steps(events: MhEvent[]): Step[] {
         // What the supervisor or the planner did to unstick it, on the step it started.
         note(`Unstuck: ${p.did}${p.of ? ` (try ${p.try} of ${p.of})` : ""}. Next: ${p.next}`);
         break;
-      case "task_standing":
+      case "task_standing": {
+        // A wait on an outside system is a step of its own, in the stage the task was in, from the Task Manager's
+        // first word of it until the next: the outage held the task, and nobody was asked.
+        const open = out.at(-1);
+        // Only an outside wait records the system it waits on.
+        if (p.system) {
+          if (open?.kind !== "outside" || open.end) {
+            const name = String(p.system_name ?? "") || "an outside service";
+            add({
+              key: `p${e.position}`, kind: "outside", column: open?.column ?? 0, title: `Waiting on ${name}`,
+              detail: "Nothing needed from you", tone: "plain", start: time, end: null,
+            });
+          }
+          break;
+        }
+        if (open?.kind === "outside" && !open.end) open.end = time;
         if (p.owner === "operator" && p.ask && out.at(-1)?.column === 4) note(`Needs you: ${p.ask}`);
         break;
+      }
       case "task_cancel_requested":
         note(`Cancel requested${e.actor ? ` by ${actorName(e.actor)}` : ""}${p.reason ? `: ${p.reason}` : ""}`);
         break;

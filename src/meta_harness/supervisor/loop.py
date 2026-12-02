@@ -199,7 +199,12 @@ class Supervisor:
                 facts, pull = await self._facts(task, goal, task["id"] in admitted, stale, now, earlier)
                 if task["status"] == "blocked" and facts.goal in SWEPT:
                     how, blocker = await asyncio.to_thread(dependency, task, by_id, before)
-                    facts = dataclasses.replace(facts, dependency=how, blocker=blocker)
+                    # An issue an outage holds: this task waits with it ("name|system", dependency).
+                    if how == "outside":
+                        blocker, _, held = blocker.partition("|")
+                        facts = dataclasses.replace(facts, blocker=blocker, blocked_by=held)
+                    else:
+                        facts = dataclasses.replace(facts, dependency=how, blocker=blocker)
                 decision = decide(facts)
             except Exception as err:  # noqa: BLE001 - one task's facts must not stop the pass for the rest
                 result.errors.append(f"{task['id']}: {type(err).__name__}: {err}")
@@ -215,6 +220,12 @@ class Supervisor:
                         "reason": decision.reason,
                         "ask": decision.ask,
                         **({"system": decision.system} if decision.system else {}),
+                        # The system's name, so a page that draws the wait later names it, though it has recovered.
+                        **(
+                            {"system_name": outside.BY_ID[decision.system].name}
+                            if decision.system in outside.BY_ID
+                            else {}
+                        ),
                         "kind": decision.kind,
                         "facts": decision.facts,
                         "said": said.served(decision.reason, decision.kind, decision.facts),
@@ -621,6 +632,7 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
     A blocked task is queued when every issue it depends on closes, which needs each to be worked on. One
     is in the way when its task ended without closing it and waits on an operator (stuck), when it is the
     task's own issue, or when no goal holds it, so no task will ever close it (unheld). An issue whose task
+    waits on an outside system's outage holds this one too, and nobody is asked (outside). An issue whose task
     is running, queued, or being retried by the supervisor is not in the way.
     """
     own = task.get("external_ref") or ""
@@ -628,6 +640,7 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
         link = goal_store.link(conn, own) if own else None
         refs = (link or {}).get("depends_on") or task.get("depends_on") or []
         unheld = ""
+        held_by: tuple[str, str] | None = None
         for ref in refs:
             name = str(ref).removeprefix("github:")
             if ref == own:
@@ -645,7 +658,13 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
                 return "stuck", name
             if other and other["status"] in ("blocked", "ready") and was and was.situation == SET_ASIDE:
                 return "stuck", name
-    return ("unheld", unheld) if unheld else ("open", "")
+            if was and was.owner == "outside" and was.system:
+                # Not in the way of anyone a person could ask: it waits out an outage, and so does this one.
+                held_by = held_by or (name, was.system)
+    if unheld:
+        return "unheld", unheld
+    # "name|system": the first issue an outage holds, and the outside system holding it.
+    return ("outside", f"{held_by[0]}|{held_by[1]}") if held_by else ("open", "")
 
 
 @dataclass(frozen=True)

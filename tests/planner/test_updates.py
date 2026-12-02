@@ -4,6 +4,7 @@ The planner's API runs against Postgres with fakes for the tracker, the Task API
 model is a fake writer, or a mock HTTP Gateway: no model is called.
 """
 
+import logging
 import asyncio
 import time
 import json
@@ -569,3 +570,28 @@ def test_a_page_is_told_when_the_goal_moved_since_its_update_and_the_new_one_is_
     # A read that finds the old words asks for a new update, so one read in that moment can add a third: what
     # matters is that the page ends in step, on an update newer than the first.
     assert after["stale"] is False and after["updates"][0]["number"] >= 2
+
+
+def test_a_goal_that_has_had_its_updates_is_not_asked_for_one_on_every_read_of_its_page(
+    world, at_once, monkeypatch, caplog
+):
+    """2026-12-02: each read of a capped goal's page tried a new update and logged the same refusal every 15s."""
+    client, events, tasks, writer = world
+    goal = _feature(client)
+    _write(goal, tasks, events, writer)
+    shipped = updates.settings
+    monkeypatch.setattr(updates, "settings", lambda: {**shipped(), "max_per_goal": 1})
+    at = f"/v1/goals/{goal['id']}/updates"
+    _planned(client, events, tasks, goal, [draft("store")])
+    refused = "could not be written after the goal moved"
+    with caplog.at_level(logging.ERROR, logger="meta_harness.planner"):
+        for _ in range(50):
+            if "updates.max_per_goal" in (client.get(at, headers=OPERATOR).json().get("error") or ""):
+                break
+            time.sleep(0.02)
+        for _ in range(5):
+            client.get(at, headers=OPERATOR)
+            time.sleep(0.02)
+    tries = [r for r in caplog.records if refused in r.getMessage()]
+    assert len(tries) == 1, "the refusal is said once, not on every read of the page"
+    assert len(writer.calls) == 1, "and no model is asked for an update the goal may not have"
