@@ -28,6 +28,8 @@ class Standing:
     attempts: int
     acted_at: datetime | None
     last_error: str
+    # The outside system the task waits on (outside.py), when its owner is outside.
+    system: str = ""
 
 
 def read(conn: psycopg.Connection) -> dict[str, Standing]:
@@ -35,7 +37,7 @@ def read(conn: psycopg.Connection) -> dict[str, Standing]:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT task_id, owner, situation, reason, coalesce(ask, '') AS ask, since, attempts, acted_at, "
-            "coalesce(last_error, '') AS last_error FROM supervisor.standing"
+            "coalesce(last_error, '') AS last_error, coalesce(system, '') AS system FROM supervisor.standing"
         )
         return {row["task_id"]: Standing(**row) for row in cur.fetchall()}
 

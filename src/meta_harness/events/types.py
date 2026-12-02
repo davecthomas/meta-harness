@@ -55,6 +55,31 @@ REGISTRY: list[EventType] = [
             ["from", "to"],
         ),
     ),
+    # The version that carries the change's kind and facts (said.py KINDS) and what a person reads: the kind's
+    # sentence, or the reason cleaned, at every voice (said.served).
+    EventType(
+        "task_status_changed",
+        2,
+        _object(
+            {
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "reason": {"type": ["string", "null"]},
+                "reason_kind": {"type": ["string", "null"]},
+                "reason_facts": {"type": ["object", "null"]},
+                "said": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "text": {"type": "string"},
+                        "raw": {"type": "string"},
+                        "kind": {"type": ["string", "null"]},
+                        "voices": {"type": "object"},
+                    },
+                },
+            },
+            ["from", "to"],
+        ),
+    ),
     EventType("task_cancel_requested", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Meta-harness run service: the RunTask workflow's route and run activities
     EventType(
@@ -359,6 +384,24 @@ REGISTRY: list[EventType] = [
                 "reason": {"type": "string"},
                 "ask": {"type": "string"},
                 "system": {"type": "string"},
+            },
+            ["owner", "situation", "reason"],
+        ),
+    ),
+    # The same, with the decision's kind and facts (said.py KINDS) and what a person reads at every voice.
+    EventType(
+        "task_standing",
+        3,
+        _object(
+            {
+                "owner": {"enum": ["workflow", "scheduler", "planner", "supervisor", "operator", "outside"]},
+                "situation": {"type": "string"},
+                "reason": {"type": "string"},
+                "ask": {"type": "string"},
+                "system": {"type": "string"},
+                "kind": {"type": "string"},
+                "facts": {"type": "object"},
+                "said": {"type": "object"},
             },
             ["owner", "situation", "reason"],
         ),

@@ -75,6 +75,7 @@ import json
 import re
 from datetime import timedelta
 from decimal import Decimal
+from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -275,6 +276,9 @@ class RunTask:
         # What the Task API task came from, and each of its runs' provenance by run id, built as the run starts.
         self._origin: run_provenance.TaskOrigin | None = None
         self._provenance: dict[str, dict] = {}
+        # The kind and facts of how the task ends (said.py KINDS), set where its outcome is decided and read when
+        # its status is written. Data only: no activity, timer or signal changes, so replay is unaffected.
+        self._why: tuple[str, dict] | None = None
 
     @workflow.signal
     def operator_message(self, message: OperatorMessage) -> None:
@@ -374,39 +378,52 @@ class RunTask:
         )
         self._goal_id = spec.goal_id or ""
         again = f" again (retry {spec.retries})" if spec.retries else ""
-        await self._task_status("running", f"the run service started its RunTask workflow{again}")
+        started = {"retries": spec.retries} if spec.retries else {}
+        await self._task_status(
+            "running", f"the run service started its RunTask workflow{again}", kind="run_started", facts=started
+        )
         try:
             result = await self._run_loop(request)
         except asyncio.CancelledError:
-            await self._task_status("canceled", "the RunTask workflow was canceled")
+            await self._task_status("canceled", "the RunTask workflow was canceled", kind="run_canceled")
             raise
         except ActivityError as err:
             if isinstance(err.cause, CancelledError):
-                await self._task_status("canceled", "the RunTask workflow was canceled")
+                await self._task_status("canceled", "the RunTask workflow was canceled", kind="run_canceled")
             else:
                 workflow.logger.error("%s failed: %s", self._where(), err.cause or err)
-                await self._task_status("failed", str(err.cause or err)[:500])
+                kind, facts = _error_kind(err.cause or err)
+                await self._task_status("failed", str(err.cause or err)[:500], kind=kind, facts=facts)
             raise
         except ApplicationError as err:
             workflow.logger.error("%s failed: %s", self._where(), err)
-            await self._task_status("failed", str(err)[:500])
+            kind, facts = self._why or _error_kind(err)
+            await self._task_status("failed", str(err)[:500], kind=kind, facts=facts)
             raise
         pr_url = result.published.pr_url if result.published else ""
+        kind, facts = self._why or ("run_finished", {})
+        facts = {**_pr_facts(pr_url), **facts}
         if result.outcome == "review_unresolved":
             workflow.logger.warning("%s ended review_unresolved: %s", self._where(), result.outcome_reason)
-            await self._task_status("review_unresolved", result.outcome_reason, pr_url)
+            await self._task_status("review_unresolved", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome in ("merged", "planned", ALREADY_DONE):
-            await self._task_status("closed", result.outcome_reason, pr_url)
+            await self._task_status("closed", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome == "merge_checks_failed":
             workflow.logger.error("%s failed: %s", self._where(), result.outcome_reason)
-            await self._task_status("failed", result.outcome_reason[:500], pr_url)
+            await self._task_status("failed", result.outcome_reason[:500], pr_url, kind=kind, facts=facts)
         elif pr_url:
             if result.outcome == "unreviewed" or "GitHub would not merge" in result.outcome_reason:
                 workflow.logger.warning("%s ended %s: %s", self._where(), result.outcome, result.outcome_reason)
-            await self._task_status("ready", result.outcome_reason or "the run finished", pr_url)
+            reason = result.outcome_reason or "the run finished"
+            await self._task_status("ready", reason, pr_url, kind=kind, facts=facts)
         else:
-            await self._task_status("closed", "the run finished")
+            await self._task_status("closed", "the run finished", kind="run_finished")
         return result
+
+    def _because(self, kind: str, **facts: Any) -> None:
+        """Records the kind and facts of how the task ends (said.py KINDS), for the status the workflow writes
+        when it does."""
+        self._why = (kind, {key: value for key, value in facts.items() if value not in (None, "", [], ())})
 
     def _holds(self) -> bool:
         """Whether this task holds for budget rather than ending when it runs out. Behind a patch: a workflow
@@ -522,6 +539,7 @@ class RunTask:
                 ended = "an operator ended it" if answer else f"no one raised the budget in {BUDGET_HOLD}"
                 await self._budget_hold(False, f"{why}, and {ended}")
                 self._budget_ended = True
+                self._because("goal_budget_ended", ended=ended)
                 raise _failed(f"the goal had no budget left for the parallel runs, and {ended}", [])
             if answer and answer.startswith("raise:"):
                 limit = Decimal(answer.partition(":")[2])
@@ -545,10 +563,21 @@ class RunTask:
         run = run_id or self._current_run_id
         return f"task {task} run {run}" if run else f"task {task}"
 
-    async def _task_status(self, status: str, reason: str, pr_url: str = "") -> None:
+    async def _task_status(
+        self, status: str, reason: str, pr_url: str = "", *, kind: str, facts: dict | None = None
+    ) -> None:
+        """Moves the task, with the kind of change and its facts (said.py KINDS) beside the reason for the log."""
+        facts = {**_pr_facts(pr_url), **(facts or {})}
         await workflow.execute_activity(
             set_task_status,
-            TaskStatusRequest(task_id=self._task_id, status=status, reason=reason, pr_url=pr_url),
+            TaskStatusRequest(
+                task_id=self._task_id,
+                status=status,
+                reason=reason,
+                pr_url=pr_url,
+                reason_kind=kind,
+                reason_facts=facts,
+            ),
             start_to_close_timeout=TASK_API_TIMEOUT,
             retry_policy=TASK_API_RETRY,
         )
@@ -628,6 +657,7 @@ class RunTask:
                     request.goal_id, limit, spent, _need(attempts, "task"), f"run {len(attempts) + 1}"
                 )
                 if left is None:
+                    self._because("spend_limit_used", usd=usd(limit), runs=len(attempts))
                     raise _failed(f"the task spent its {usd(limit)} spend limit after {len(attempts)} runs", attempts)
                 attempt = len(attempts) + 1
                 run_id = run_id_for(info.workflow_id, attempt)
@@ -688,9 +718,11 @@ class RunTask:
                     pending.insert(0, candidate)
                     continue
                 if decision == "final":
+                    self._because("run_ended_for_good", run=attempt)
                     raise _failed(f"run {attempt} on {candidate.label} ended for good: {detail}", attempts)
             next_tier = self._escalation(route_result, request) if not prepared.pinned else None
             if next_tier is None:
+                self._because("every_candidate_failed", runs=len(attempts))
                 raise _failed(f"every candidate failed ({len(attempts)} runs)", attempts)
             log.info(
                 "%s: tier %s has no candidates left, so the task escalates to %s", info.workflow_id, tier, next_tier
@@ -756,6 +788,7 @@ class RunTask:
         # A deploy's smoke task only shows that a task still runs: its run finished, and that is the result.
         if request.task_type == "smoke" and workflow.patched("smoke-task"):
             workflow.logger.info("%s: the smoke run finished", info.workflow_id)
+            self._because("smoke_finished")
             return RunTaskResult(
                 template=prepared.template,
                 prompt=prepared.prompt,
@@ -768,6 +801,7 @@ class RunTask:
             )
         if request.task_type == "plan" and workflow.patched("plan-task"):
             workflow.logger.info("%s: the planning run finished; the planner reads its drafts", info.workflow_id)
+            self._because("planned")
             return RunTaskResult(
                 template=prepared.template,
                 prompt=prepared.prompt,
@@ -798,6 +832,7 @@ class RunTask:
                 done, said = await self._already_done(loop, harness)
                 if done:
                     workflow.logger.info("%s: the base branch already has the work: %s", info.workflow_id, said)
+                    self._because("already_done")
                     return RunTaskResult(
                         template=prepared.template,
                         prompt=prepared.prompt,
@@ -810,6 +845,7 @@ class RunTask:
                     )
                 if said:
                     nothing = f"{nothing}, and the base branch does not have the work yet: {said}"
+            self._because("nothing_changed", run=attempt)
             raise _failed(nothing, attempts)
         if self._task_id and published is not None:
             await self._record(record_published, PublishedRecord(self._task_id, published))
@@ -891,6 +927,7 @@ class RunTask:
             if decision == "finished" and harness is not None:
                 finished[number] = (candidate, harness)
         if not finished:
+            self._because("no_attempt_finished", count=len(picked))
             raise _failed(f"none of the {len(picked)} attempts finished", attempts)
         if len(finished) == 1:
             number = next(iter(finished))
@@ -899,6 +936,8 @@ class RunTask:
                 await self._task_status(
                     "running",
                     f"{len(finished)} attempts finished: waiting for an operator to compare them and pick one",
+                    kind="attempts_to_pick",
+                    facts={"count": len(finished)},
                 )
             await workflow.wait_condition(lambda: self._chosen in finished)
             number = self._chosen
@@ -983,7 +1022,10 @@ class RunTask:
             reviews = request.can_wait and not held and published.approval != passed
             if fixer is not None and reviews and workflow.patched("security-review"):
                 checking = f"another model is checking its change to {names} for security before it is pushed"
-                await self._task_status("running", checking, fixer.published.pr_url)
+                files = list(published.files)
+                await self._task_status(
+                    "running", checking, fixer.published.pr_url, kind="security_checking", facts={"files": files}
+                )
                 checked = await self._security(fixer, published.approval)
                 if checked.asked and checked.passed:
                     # The push reads the verdict itself. A change it still refuses is then a person's.
@@ -1001,6 +1043,10 @@ class RunTask:
                                 request.run_id, request.provenance = fixed, self._provenance.get(fixed)
                                 continue
                             ended += ". Its fix run did not finish"
+                    self._because(
+                        "workflow_change_no_verdict" if checked.why else "workflow_change_insecure",
+                        files=list(published.files),
+                    )
                     raise ApplicationError(
                         f"it changed {names}, and {ended}. Nothing was pushed", type="NotApproved", non_retryable=True
                     )
@@ -1013,6 +1059,7 @@ class RunTask:
                 await workflow.wait_condition(lambda: self._workflow_approved, timeout=max(left, timedelta(0)))
             except asyncio.TimeoutError:
                 ended = f"nobody approved its change to {names} within a day, so nothing was pushed"
+                self._because("workflow_change_not_approved", files=list(published.files))
                 await self._hold(False, ended, "workflow_change")
                 raise ApplicationError(ended, type="NotApproved", non_retryable=True) from None
 
@@ -1113,7 +1160,10 @@ class RunTask:
         )
         fix.branch, fix.base = published.branch or fix.branch, published.base or fix.base
         fixing = f"fixing what the security review found in its change to {names}"
-        await self._task_status("running", fixing, loop.published.pr_url)
+        files = list(published.files)
+        await self._task_status(
+            "running", fixing, loop.published.pr_url, kind="security_fixing", facts={"files": files}
+        )
         prompt = await self._loop_prompt(fix)
         harness, _ = await self._loop_run(loop, prompt, loop.author, "fix", loop.thinking, branch="", from_run=from_run)
         if harness is None or harness.status != "FINISHED":
@@ -1153,6 +1203,7 @@ class RunTask:
 
         if state.pr_state == "merged":
             merged = f"its pull request {state.published.pr_url} had merged"
+            self._because("merged_before")
             return result("merged", merged, state.published, Decimal(0)), attempts
         if request.resume == "restart":
             # An operator started the task over: its pull request is closed and its branch deleted, and a new
@@ -1174,7 +1225,10 @@ class RunTask:
             return None, attempts
         loop = _Loop(request, prepared, state.author, state.published, limit, Decimal(0), attempts, None)
         await self._task_status(
-            "running", "its pull request is open again, back to its checks and review", loop.published.pr_url
+            "running",
+            "its pull request is open again, back to its checks and review",
+            loop.published.pr_url,
+            kind="back_to_review",
         )
         if request.resume == "merge":
             asked = f"an operator asked for the merge at {loop.head[:12]}"
@@ -1293,6 +1347,7 @@ class RunTask:
                         loop.head = brought.head_sha
                     elif brought.state == "conflict":
                         if resolves >= policy.max_rounds:
+                            self._because("conflict_unresolved", rounds=policy.max_rounds)
                             return "review_unresolved", _unresolved_conflict(clean_blocked, policy.max_rounds)
                         resolves += 1
                         stopped = await self._fix(loop, loop.prompt_request("fix", conflict=True), fixes + resolves)
@@ -1301,7 +1356,7 @@ class RunTask:
                         continue
                 if steps:
                     waiting = f"its pull request is open, waiting for its checks at {loop.head[:12]}"
-                    await self._task_status("running", waiting, loop.published.pr_url)
+                    await self._task_status("running", waiting, loop.published.pr_url, kind="waiting_for_checks")
                 checks = await workflow.execute_activity(
                     wait_checks,
                     ChecksRequest(
@@ -1336,15 +1391,19 @@ class RunTask:
                 else:
                     if not policy.reviewers:
                         why = "; ".join(policy.unresolved) or "every reviewer pair is the model that wrote it"
+                        self._because("unreviewed")
                         return "unreviewed", f"{NO_REVIEWER}: {why}"
                     reviews += 1
                     if steps:
                         reviewing = f"its checks passed, and review {reviews} of its pull request is running"
-                        await self._task_status("running", reviewing, loop.published.pr_url)
+                        await self._task_status(
+                            "running", reviewing, loop.published.pr_url, kind="reviewing", facts={"round": reviews}
+                        )
                     review, reviewer, why = await self._review(
                         loop, policy.reviewers, reviews, previous, list(checks.passed)
                     )
                     if review is None:
+                        self._because("review_no_verdict", round=reviews)
                         return "review_unresolved", f"review round {reviews} got no verdict: {why}"
                     # A round after the first: a new finding on code the round before passed, which no fix has
                     # touched since, is a follow-up and does not hold the merge.
@@ -1441,20 +1500,24 @@ class RunTask:
                         )
                 if base_first and fix.conflict:
                     if resolves >= policy.max_rounds:
+                        self._because("conflict_unresolved", rounds=policy.max_rounds)
                         return "review_unresolved", _unresolved_conflict(clean_blocked, policy.max_rounds)
                     resolves += 1
                 else:
                     if fixes >= policy.max_rounds:
                         if insecure:
+                            self._because("insecure_no_round", rounds=policy.max_rounds)
                             return "review_unresolved", (
                                 f"{insecure}. No fix round was left for it: the loop used its "
                                 f"{policy.max_rounds} fix rounds"
                             )
                         if clean_blocked:
+                            self._because("clean_conflict_no_round", rounds=policy.max_rounds)
                             return "review_unresolved", (
                                 f"{clean_blocked}, but the pull request conflicts with its base. No fix round was "
                                 f"left to resolve it: the loop used its {policy.max_rounds} fix rounds"
                             )
+                        self._because("fix_rounds_used", rounds=policy.max_rounds)
                         return "review_unresolved", f"the review loop used its {policy.max_rounds} fix rounds"
                     fixes += 1
                 if steps and not fix.conflict:
@@ -1464,13 +1527,24 @@ class RunTask:
                         if fix.failed_checks
                         else f"what {found} found"
                     )
-                    await self._task_status("running", f"fixing {what}", loop.published.pr_url)
+                    await self._task_status(
+                        "running",
+                        f"fixing {what}",
+                        loop.published.pr_url,
+                        kind="fixing_checks"
+                        if fix.failed_checks
+                        else "fixing_security"
+                        if insecure
+                        else "fixing_findings",
+                        facts={"checks": [c.name for c in fix.failed_checks], "round": reviews},
+                    )
                 stopped = await self._fix(loop, fix, fixes + resolves)
                 if stopped:
                     return "review_unresolved", stopped
         except ActivityError as err:
             if isinstance(err.cause, CancelledError):
                 raise
+            self._because("review_loop_stopped")
             return "review_unresolved", f"the review loop stopped: {err.cause or err}"[:500]
 
     async def _after_merge(self, loop: "_Loop", reason: str) -> tuple[str, str]:
@@ -1486,8 +1560,8 @@ class RunTask:
         rechecked = False
         while True:
             if told and self._task_id:
-                waiting = f"{reason}; waiting for the checks on the merge commit {loop.merge_sha[:12]}"
-                await self._task_status("running", waiting, loop.published.pr_url)
+                waiting = f"{reason}; waiting for its checks on the default branch"
+                await self._task_status("running", waiting, loop.published.pr_url, kind="merge_checks_waiting")
             checks = await workflow.execute_activity(
                 wait_merge_checks,
                 MergeChecksRequest(
@@ -1502,6 +1576,7 @@ class RunTask:
                 retry_policy=CODE_HOST_RETRY,
             )
             names = ", ".join(f.name for f in checks.failed)
+            failed = [f.name for f in checks.failed]
             workflow.logger.info("%s: checks on merge %s: %s", info.workflow_id, loop.merge_sha[:12], checks.state)
             if checks.state in ("failed", "pending"):
                 workflow.logger.warning(
@@ -1516,14 +1591,18 @@ class RunTask:
                 if checks.inherited:
                     # Said, so a merge whose deploy the base had already broken is not read as live.
                     found = f"passed, but for {', '.join(checks.inherited)}, which this merge did not break"
+                state = "inherited" if checks.inherited else checks.state
+                self._because("merged", found=state)
                 return "merged", f"{reason}; the merge commit's checks: {found}"
             if checks.state == "pending":
+                self._because("merge_checks_pending", checks=failed)
                 return (
                     "merge_checks_failed",
                     f"{reason}; the merge commit's checks did not finish in 120 minutes: {names}",
                 )
             merged_pr = loop.published.pr_url
             if rechecked:
+                self._because("merge_checks_fix_nothing", checks=failed)
                 return (
                     "merge_checks_failed",
                     f"{reason}; {names} failed on the merge commit, and its fix changed nothing",
@@ -1533,15 +1612,18 @@ class RunTask:
                 # fails with no output is its runner's failure more often than the code's, so the Task Manager
                 # reads this as GitHub Actions' (outside.classify): it waits while Actions is down, and retries.
                 # Reading the check's run is never what a person is asked to do.
+                self._because("merge_checks_no_output", checks=failed)
                 return "merge_checks_failed", (
                     f"{reason}; {names} failed on the merge commit {loop.merge_sha[:12]} with no output a fix run "
                     "could act on, so no fix run started"
                 )
             if rounds >= loop.max_rounds:
+                self._because("merge_checks_rounds_used", checks=failed)
                 return "merge_checks_failed", (
                     f"{reason}; {names} failed on the merge commit, and the {loop.max_rounds} fix rounds are used up"
                 )
             if loop.left() <= 0 and not self._holds():
+                self._because("merge_checks_spend_used", checks=failed)
                 return (
                     "merge_checks_failed",
                     f"{reason}; {names} failed on the merge commit, and the spend limit is used up",
@@ -1550,11 +1632,14 @@ class RunTask:
             fix = loop.prompt_request("fix", failed_checks=checks.failed, merged_pr=merged_pr, round_no=rounds)
             fix.branch = loop.published.base
             if told and self._task_id:
-                fixing = f"{reason}; fixing {names}, which failed on the merge commit {loop.merge_sha[:12]}"
-                await self._task_status("running", fixing, merged_pr)
+                fixing = f"{reason}; fixing {names}, which failed on the default branch after the merge"
+                await self._task_status(
+                    "running", fixing, merged_pr, kind="merge_checks_fixing", facts={"checks": failed}
+                )
             prompt = await self._loop_prompt(fix)
             harness, detail = await self._loop_run(loop, prompt, loop.author, "fix", loop.thinking, branch="")
             if harness is None or harness.status != "FINISHED":
+                self._because("merge_checks_fix_unfinished", checks=failed)
                 return (
                     "merge_checks_failed",
                     f"{reason}; {names} failed on the merge commit, and its fix did not finish: {detail}",
@@ -1586,6 +1671,7 @@ class RunTask:
                     # commit's passing run of the same check settles it.
                     rechecked = True
                     continue
+                self._because("merge_checks_fix_nothing", checks=failed)
                 return (
                     "merge_checks_failed",
                     f"{reason}; {names} failed on the merge commit, and its fix changed nothing",
@@ -1600,6 +1686,7 @@ class RunTask:
             if outcome != "merged" or not loop.merge_sha:
                 if outcome == "merged":
                     outcome = "merge_checks_failed"
+                self._because("merge_fix_unresolved", checks=failed, **_pr_facts(merged_pr))
                 return outcome, f"the fix for {names} after {merged_pr}: {reason}"
 
     async def _review_hold(self, loop: "_Loop", round_no: int, findings: list[dict], minutes: int) -> list[dict]:
@@ -1769,13 +1856,20 @@ class RunTask:
             what = f"{base}'s checks at {health.sha[:12]} ({', '.join(health.checks)})"
             how = "have failed" if health.state == "failed" else "are still running"
             if waited >= loop.merge_wait_minutes:
+                self._because("base_pending", how=_base_how(health.state), minutes=loop.merge_wait_minutes)
                 return (
                     f"{what} {how} after {loop.merge_wait_minutes} minutes, so the pull request was not merged: "
                     "merge it once they pass"
                 )
             if not told and self._task_id:
                 told = True
-                await self._task_status("running", f"{clean}; waiting to merge: {what} {how}", loop.published.pr_url)
+                await self._task_status(
+                    "running",
+                    f"{clean}; waiting to merge: {what} {how}",
+                    loop.published.pr_url,
+                    kind="waiting_for_base",
+                    facts={"how": _base_how(health.state)},
+                )
                 workflow.logger.info("%s: waiting to merge: %s %s", workflow.info().workflow_id, what, how)
             await workflow.sleep(timedelta(minutes=BASE_HEALTH_POLL_MINUTES))
             waited += BASE_HEALTH_POLL_MINUTES
@@ -1808,13 +1902,21 @@ class RunTask:
                 return ""
             what = f"{base}'s checks at {found.sha[:12]} ({', '.join(found.checks)})"
             if found.state == "failed":
+                self._because("base_failing")
                 return f"{WAITS_FOR_BASE}: {what} failed, and rerunning them did not repair it"
             how = "failed and are being rerun" if found.state == "rerunning" else "are still running"
             if waited >= found.wait_minutes:
+                self._because("base_pending", how=_base_how(found.state), minutes=found.wait_minutes)
                 return f"{WAITS_FOR_BASE}: {what} {how} after {found.wait_minutes} minutes"
             if how != told and self._task_id:
                 told = how
-                await self._task_status("running", f"{clean}; waiting to merge: {what} {how}", loop.published.pr_url)
+                await self._task_status(
+                    "running",
+                    f"{clean}; waiting to merge: {what} {how}",
+                    loop.published.pr_url,
+                    kind="waiting_for_base",
+                    facts={"how": _base_how(found.state)},
+                )
                 workflow.logger.info("%s: waiting to merge: %s %s", workflow.info().workflow_id, what, how)
             await workflow.sleep(timedelta(minutes=BASE_HEALTH_POLL_MINUTES))
             waited += BASE_HEALTH_POLL_MINUTES
@@ -1885,6 +1987,7 @@ class RunTask:
                 if loop.request.goal_id
                 else "It has no goal that merges it, so press Merge on the task's page."
             )
+            self._because("ready_for_merge" if loop.request.goal_id else "ready_no_goal")
             return MergeResult(state="ready", detail=f"{said} {_first_upper(pr)} is ready to merge. {why}")
         if held := await self._wait_for_base(loop, clean):
             return MergeResult(state="blocked", detail=f"{said} {_first_upper(pr)}: {_no_commits(held)}.")
@@ -1905,6 +2008,7 @@ class RunTask:
                 # Nobody is asked at this level. The round ends unresolved, which the supervisor takes on.
                 workflow.logger.warning("%s: the security review gave no verdict: %s", self._where(), checked.why)
                 why = f"{said} The security review of {pr} gave no verdict, so it did not merge. The Task Manager takes it on."
+                self._because("security_no_verdict")
                 return MergeResult(state="unchecked", head_sha=loop.head, detail=why)
         merged = await workflow.execute_activity(
             merge_pr,
@@ -1935,15 +2039,20 @@ class RunTask:
             )
         if merged.state == "merged":
             merged.detail = f"{said} {_first_upper(pr)} merged."
+            # Only a merge whose checks are not waited on ends here; one whose are says how they ended.
+            self._because("merged", found="passed")
         elif merged.state == "blocked" and merged.detail.startswith(HELD_FOR_OPERATOR):
             merged.detail = f"{said} {_first_upper(pr)} is {merged.detail}"
+            self._because("held_for_operator")
         elif merged.state == "blocked":
             merged.detail = _refused(said, pr, merged)
+            self._because("merge_refused_by_github")
         return merged
 
     async def _fix(self, loop: "_Loop", fix: LoopPromptRequest, round_no: int) -> str:
         """One fix run on the pull request's branch, published to it. Returns why the loop must stop, or ""."""
         if loop.left() <= 0 and not self._holds():
+            self._because("fix_spend_used", round=round_no)
             return f"the task spent its {usd(loop.limit)} spend limit before fix round {round_no}"
         fix.round_no = round_no
         prompt = await self._loop_prompt(fix)
@@ -1953,19 +2062,21 @@ class RunTask:
         said = bool(fix.conflict and self._task_id) and workflow.patched("conflict-status")
         if said:
             resolving = f"resolving its pull request's conflict with {loop.published.base}"
-            await self._task_status("running", resolving, loop.published.pr_url)
+            await self._task_status("running", resolving, loop.published.pr_url, kind="resolving_conflict")
         harness, detail = await self._loop_run(
             loop, prompt, loop.author, "fix", thinking=loop.thinking, merge_base=merge_base
         )
         if said and harness is not None and harness.status == "FINISHED":
             resolved = f"its conflict with {loop.published.base} is resolved, and its checks and a review come next"
-            await self._task_status("running", resolved, loop.published.pr_url)
+            await self._task_status("running", resolved, loop.published.pr_url, kind="conflict_resolved")
         if harness is None or harness.status != "FINISHED":
+            self._because("fix_unfinished", round=round_no)
             return f"fix round {round_no} on {loop.author.label} did not finish: {detail}"
         republished = await self._publish(
             loop.prepared, harness, loop.author, loop.spent, fix_round=round_no, fixer=loop
         )
         if not republished.pr_url or republished.commit == loop.head:
+            self._because("fix_changed_nothing", round=round_no)
             return f"fix round {round_no} changed nothing"
         loop.head = republished.commit
         return ""
@@ -2275,6 +2386,39 @@ class RunTask:
         if request.ceiling and route_result.tiers.index(request.ceiling) <= index:
             return None
         return route_result.tiers[index + 1]
+
+
+def _pr_facts(pr_url: str) -> dict:
+    """The pull request's number, for the facts a person's sentence names; empty when there is none."""
+    found = re.search(r"/pull/(\d+)$", pr_url or "")
+    return {"number": int(found[1])} if found else {}
+
+
+def _base_how(state: str) -> str:
+    """How the default branch's checks stand, as a sentence says it after "the default branch's checks"."""
+    return {"failed": "fail", "rerunning": "failed and are being run again"}.get(state, "are still running")
+
+
+# The failures a task's run ends on that the workflow did not decide itself, by their type: the kind of each.
+ERROR_KINDS = {
+    "CodeHostError": "run_code_host_error",
+    "NoModelKey": "run_no_model_key",
+    "HarnessConfigError": "run_config_error",
+    "SandboxUnavailable": "run_system_down",
+    "HarnessUnavailable": "run_system_down",
+    "GatewayUnavailable": "run_system_down",
+    "ServiceLost": "run_system_down",
+}
+
+
+# The kind of an activity's error of a type ERROR_KINDS does not name.
+UNKNOWN_ERROR = "run_error"
+
+
+def _error_kind(err: BaseException) -> tuple[str, dict]:
+    """The kind of a failure the workflow did not decide itself (said.py KINDS), from its type."""
+    kind = ERROR_KINDS.get(getattr(err, "type", None) or "", UNKNOWN_ERROR)
+    return kind, {}
 
 
 def _pull_named(pr_url: str) -> str:

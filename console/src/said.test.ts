@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leaks, say, sayInline, setVoice, voice, type Voice } from "./said";
+import { leaks, say, sayInline, sayServed, setVoice, voice, type Voice } from "./said";
 import shared from "../../tests/said_cases.json";
 
 // The cases the Python writer (src/meta_harness/said.py) is held to as well.
@@ -32,6 +32,19 @@ describe("what Muxxy says to a person", () => {
   it("fits inside a sentence", () => {
     expect(sayInline("The run ended.")).toBe("the run ended");
     expect(sayInline("GitHub refused it")).toBe("GitHub refused it");
+  });
+});
+
+describe("the server's words", () => {
+  const served = { text: "Pull request #9 merged.", raw: "merged as 0123456789abcdef", kind: "merged", voices: { "formal.high": "Pull request #9 merged. Its checks passed." } };
+
+  it("are drawn at the reader's voice when the server sent them", () => {
+    expect(sayServed(served, null, { tone: "formal", detail: "high" })).toBe("Pull request #9 merged. Its checks passed.");
+  });
+
+  it("give way to the cleaner for a record from before kinds", () => {
+    expect(sayServed(null, "its checks passed at eaa81f1b623e", { tone: "casual", detail: "low" })).toBe("Its checks passed.");
+    expect(leaks(sayServed({ ...served, voices: {} }, null, { tone: "casual", detail: "low" }))).toEqual([]);
   });
 });
 

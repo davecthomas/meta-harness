@@ -323,6 +323,10 @@ class TaskStatusRequest:
     status: str
     reason: str = ""
     pr_url: str = ""
+    # The kind of change and its facts (said.py KINDS): what a person reads. Defaults keep the inputs of
+    # histories from before them decoding.
+    reason_kind: str = ""
+    reason_facts: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

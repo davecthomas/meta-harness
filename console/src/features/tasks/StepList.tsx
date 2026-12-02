@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Anchor, Badge, Button, Group, Stack, Text, UnstyledButton } from "@mantine/core";
-import { IconAlertTriangle, IconArrowBackUp, IconCheck, IconCircleDot, IconPointFilled, IconX } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowBackUp, IconCheck, IconCircleDot, IconCloudOff, IconPointFilled, IconX } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
 import { sayInline } from "../../said";
 import { Timeline } from "./Timeline";
@@ -103,7 +103,11 @@ export function StepList(props: { path: Step[]; events: MhEvent[]; now: number; 
 }
 
 function Line({ step, now, open, onToggle }: { step: Step; now: number; open: boolean; onToggle: () => void }) {
-  const mark = step.now ? { Icon: IconCircleDot, color: "blue", label: "Now" } : MARKS[step.tone];
+  const mark = step.now
+    ? { Icon: IconCircleDot, color: "blue", label: "Now" }
+    : step.kind === "outside"
+      ? { Icon: IconCloudOff, color: "gray", label: "Waiting on a service" }
+      : MARKS[step.tone];
   const said = [step.title, step.detail].filter(Boolean).join(": ");
   const figures = numbers(step, now);
   return (

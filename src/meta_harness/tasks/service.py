@@ -97,6 +97,9 @@ class StatusIn(BaseModel):
     owner: str | None = None
     # What the running task waits on an operator for: "budget", or "" once it no longer waits.
     waiting_on: str | None = None
+    # The kind of change and its facts (said.py KINDS), which say what a person reads.
+    reason_kind: str | None = Field(default=None, max_length=64)
+    reason_facts: dict | None = None
 
 
 class NameIn(BaseModel):
@@ -314,9 +317,18 @@ def create_app(
                 )
             events.emit(
                 "task_status_changed",
-                {"from": previous, "to": task["status"], "reason": task["status_reason"]},
+                {
+                    "from": previous,
+                    "to": task["status"],
+                    "reason": task["status_reason"],
+                    "reason_kind": task.get("reason_kind"),
+                    "reason_facts": task.get("reason_facts"),
+                    "said": task.get("said"),
+                },
                 task_id=task["id"],
                 actor=actor,
+                # The version that carries the change's kind, its facts and what a person reads (said.py).
+                schema_version=2,
             )
 
     @app.get("/health")
@@ -943,7 +955,7 @@ def create_app(
 
     @app.post("/v1/tasks/{task_id}/status")
     def set_status(task_id: str, body: StatusIn, who: Caller = Depends(service_only)) -> dict:
-        settable = {"pr_url", "head_sha", "owner", "waiting_on"}
+        settable = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts"}
         fields = {k: v for k, v in body.model_dump().items() if k in settable and v is not None}
         try:
             with app.state.pool.connection() as conn:

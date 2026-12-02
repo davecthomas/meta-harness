@@ -1,9 +1,10 @@
-// What Muxxy says to a person about its work: the console's copy of src/meta_harness/said.py.
+// What Muxxy says to a person about its work, beside src/meta_harness/said.py.
 //
-// A reason in an event or on a task was written for the log: it may carry a commit hash, a model's id, a code
-// host's API path and the JSON it answered, a field name or an exception's text. A person reads what happened
-// and what comes next, in plain words, at the tone and detail of their own voice setting. `say` gives those
-// words; the reason as written stays one click away under Details.
+// A status change or decision recorded with a kind comes with the server's words for it at every voice
+// (`sayServed`): the console draws those. A reason from before kinds was written for the log: it may carry a
+// commit hash, a model's id, a code host's API path and the JSON it answered, a field name or an exception's
+// text. `say` cleans it, by the same rules as the server's cleaner, at the tone and detail of the reader's own
+// voice setting. The reason as written stays one click away under Details.
 //
 // tests/said_cases.json holds the cases this and the Python writer must both meet, so they cannot drift apart.
 
@@ -118,6 +119,24 @@ export function say(raw: string | null | undefined, at: Voice = current): string
 export function sayInline(raw: string | null | undefined, at: Voice = current): string {
   const line = say(raw, at).replace(/[.…]$/, "");
   return /^[A-Z][a-z]/.test(line) && !/^(GitHub|Muxxy|Jira)\b/.test(line) ? line.charAt(0).toLowerCase() + line.slice(1) : line;
+}
+
+// What the server says a person reads for a status change or decision (said.py `served`): the kind's sentence,
+// or the reason cleaned, at every voice. The task read carries it as `said`, and task_status_changed v2 and
+// task_standing v3 events carry it too.
+export interface Served {
+  text: string;
+  raw: string;
+  kind: string | null;
+  voices: Record<string, string>;
+}
+
+// The words to show: the server's at the reader's voice when it sent them, else the reason cleaned here, which
+// is what an event or a task from before kinds has.
+export function sayServed(served: Partial<Served> | null | undefined, raw?: string | null, at: Voice = current): string {
+  const words = served?.voices?.[`${at.tone}.${at.detail}`];
+  if (words) return words;
+  return say(served?.raw ?? raw, at);
 }
 
 // What words shown to a person may never hold, whatever the voice.

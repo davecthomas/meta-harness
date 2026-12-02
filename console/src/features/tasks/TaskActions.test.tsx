@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Task } from "../../api";
@@ -98,10 +98,19 @@ test("after a retry that never happens, Retry comes back with the reason", () =>
 });
 
 test("Retry comes back when the claim runs out in the browser", async () => {
-  failed({ coming: true, says: SAYS, until: new Date(Date.now() + 50).toISOString(), reason: "" });
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
-  expect(screen.getByText(NOT)).toBeTruthy();
+  // On a fake clock: a real one made this pass or fail by how busy the machine was (main, 2026-12-02).
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    failed({ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" });
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(61_000);
+    });
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getByText(NOT)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("with the remedy off, Retry shows with no line", () => {

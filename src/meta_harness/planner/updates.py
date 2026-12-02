@@ -455,6 +455,16 @@ def _row(row: dict) -> dict:
     return row
 
 
+# The setting a goal's share of updates is held to, named in the refusal so the page can say what to raise.
+CAPPED = "updates.max_per_goal"
+
+
+def at_cap(goal_id: str) -> bool:
+    """Whether the goal has had all the updates the configuration allows, so no more is written for it."""
+    newest = latest(goal_id, limit=1)
+    return bool(newest) and int(newest[0].get("number") or 0) >= int(settings()["max_per_goal"])
+
+
 def latest(goal_id: str, limit: int = 20) -> list[dict]:
     """The goal's updates, newest first."""
     with db.connect(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -599,7 +609,7 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
         if asked:
             raise UpdateError(
                 f"this goal has had its {config['max_per_goal']} updates: raise the planning configuration's "
-                "updates.max_per_goal (Configuration, Planning) to have more written"
+                f"{CAPPED} (Configuration, Planning) to have more written"
             )
         return None
     written = await (writer or write_update)(found, before)

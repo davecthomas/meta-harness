@@ -649,3 +649,15 @@ async def test_a_merge_waiting_on_checks_does_not_go_stale_through_an_actions_ou
     await supervisor.pass_once(start + timedelta(hours=31))
     assert _standing(task["id"])["situation"] == "merge_waiting", "its day of waiting starts when Actions is back"
     assert tasks.driven == []
+
+
+def test_a_task_blocked_on_an_issue_an_outage_holds_waits_on_it_too_and_asks_nobody():
+    """The task its dependency's task waits on GitHub Actions: it says so, at every level, and nobody is asked."""
+    for level in LEVELS:
+        facts = rules.Facts(
+            status="blocked", goal="active", autonomy=level, blocker="VL-14696", blocked_by="github_actions"
+        )
+        found = rules.decide(facts)
+        assert (found.owner, found.situation, found.system) == ("outside", "blocked_on_outside", "github_actions")
+        assert not found.ask and found.action == "wait"
+        assert "VL-14696" in found.reason and "GitHub Actions" in found.reason

@@ -1977,7 +1977,10 @@ def create_app(
                 moved = await updates.stale(goal, tasks, events)
             except Exception as err:  # noqa: BLE001 - the page still shows the last update, as written
                 log.error("goal %s: could not tell whether its update is current: %s", goal_id, err)
-        if moved and goal_id not in app.state.updates_writing:
+        # A goal that has had all the updates the configuration allows gets no more: trying again on every read
+        # of the page only logged the same refusal every 15 seconds (2026-12-02). A raised limit lets it write.
+        capped = updates.CAPPED in app.state.update_errors.get(goal_id, "") and updates.at_cap(goal_id)
+        if moved and goal_id not in app.state.updates_writing and not capped:
             app.state.updates_writing.add(goal_id)
 
             async def rewrite() -> None:

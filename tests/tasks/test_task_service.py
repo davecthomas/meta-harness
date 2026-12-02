@@ -372,7 +372,8 @@ def test_a_retry_sends_an_ended_task_back_to_the_queue_to_resume_at_its_pull_req
         "max_usd": Decimal("20"),
         "retries": 1,
     }
-    assert ("task_status_changed", {"from": "review_unresolved", "to": "queued", "reason": "ops retried it"}) in kinds
+    changed = [{k: p[k] for k in ("from", "to", "reason")} for kind, p in kinds if kind == "task_status_changed"]
+    assert {"from": "review_unresolved", "to": "queued", "reason": "ops retried it"} in changed
 
 
 def test_a_retry_may_ask_for_a_stronger_model_and_a_plain_retry_keeps_the_tier_the_task_has(api):
