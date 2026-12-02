@@ -46,7 +46,9 @@ export function TaskActions({ task, status, merged, onChanged, onError }: {
     }
   }
 
-  const canMerge = MERGEABLE.includes(status) && !!task.pr_url && !merged;
+  // A task Muxxy has in hand merges itself (first principle 4): the button shows when the merge is a person's.
+  const muxxyHasIt = ["supervisor", "workflow"].includes(task.standing?.owner ?? "");
+  const canMerge = MERGEABLE.includes(status) && !!task.pr_url && !merged && !muxxyHasIt;
   return (
     <>
       {RETRYABLE.includes(status) && !(task.task_type === "plan" && status === "canceled") && (

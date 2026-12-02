@@ -1,3 +1,4 @@
+import { say } from "../../said";
 import { Alert, Anchor, List, Text } from "@mantine/core";
 import { IconHandStop } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
@@ -8,7 +9,6 @@ import { when } from "../../components/ui";
 // moving, waits on an operator, and this lists what for, longest waiting first. A goal that is moving, held
 // (its status already says that) or done shows nothing here.
 
-const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 // The goal's standing in a line, for a list: empty unless it waits on an operator.
 export function standingNote(standing: Standing | null | undefined): string {
@@ -28,13 +28,13 @@ export function GoalStanding({ standing, explained, budgetShown, planning }: { s
   if (standing.yours.length === 0 && budgetShown) return null;
   return (
     <Alert color="orange" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing">
-      <Text size="sm">{sentence(standing.reason)}. {standing.ask}</Text>
+      <Text size="sm">{say(standing.reason)} {say(standing.ask)}</Text>
       {yours.length > 0 && (
         <List size="sm" spacing={4} mt="xs">
           {yours.map((mine) => (
             <List.Item key={mine.task_id}>
               <Anchor component={Link} to={`/tasks/${mine.task_id}`} size="sm">{mine.title}</Anchor>
-              <Text span size="sm">: {mine.ask || sentence(mine.reason)} </Text>
+              <Text span size="sm">: {say(mine.ask || mine.reason)} </Text>
               <Text span size="xs" c="dimmed">(since {when(mine.since)})</Text>
             </List.Item>
           ))}

@@ -1,3 +1,4 @@
+import { setVoice } from "../../said";
 import { GitHubSection } from "../github/GitHubConnect";
 import { ModelKeysSection } from "../keys/ModelKeys";
 import { AccountChoice, TrackerChoice, useTrackerDefaults } from "./TrackerDefaults";
@@ -59,9 +60,10 @@ export function SettingsPage() {
       (err) => setError(err instanceof Error ? err.message : String(err)),
     );
     api.repos().then((r) => setRepos(r.map((x) => x.name)), () => setRepos([]));
-    api.settingDefaults().then(setDefaults, () => setDefaults(null));
+    api.settingDefaults().then((d) => { defaultsNow.current = d; setDefaults(d); }, () => setDefaults(null));
   }, []);
 
+  const defaultsNow = useRef<SettingDefaults | null>(null);
   // Saves one field. A failure is the field's refusal: it stays open with the reason.
   function save(change: (s: UserSettings) => UserSettings): Promise<string | null> {
     const run = async (): Promise<string | null> => {
@@ -73,6 +75,8 @@ export function SettingsPage() {
         const stored = await api.saveSettings(change(now));
         latest.current = stored;
         setSettings(stored);
+        // What Muxxy says on every page follows the voice just saved, without a reload.
+        setVoice({ tone: stored.overrides?.voice?.tone ?? defaultsNow.current?.voice?.tone, detail: stored.overrides?.voice?.detail ?? defaultsNow.current?.voice?.detail });
         return null;
       } catch (err) {
         return err instanceof Error ? err.message : String(err);
@@ -169,8 +173,8 @@ export function SettingsPage() {
         <Text size="sm" c="dimmed" mb="sm">{SAYS.overrides}</Text>
         <Facts
           items={[
-            ["Planner's tone", <InlineField kind="select" label="Planner's tone" value={mine.voice.tone ?? ""} data={choice(["casual", "balanced", "formal"], defaults?.voice?.tone)} showSaved onCommit={(v) => saveOverride("voice", { tone: (v || null) as UserSettings["overrides"]["voice"]["tone"] })} />, "How casual or formal the planner sounds when it writes to you."],
-            ["Planner's level of detail", <InlineField kind="select" label="Planner's detail" value={mine.voice.detail ?? ""} data={choice(["low", "medium", "high"], defaults?.voice?.detail)} showSaved onCommit={(v) => saveOverride("voice", { detail: (v || null) as UserSettings["overrides"]["voice"]["detail"] })} />, "How much the planner says in each plan."],
+            ["Muxxy's tone", <InlineField kind="select" label="Muxxy's tone" value={mine.voice.tone ?? ""} data={choice(["casual", "balanced", "formal"], defaults?.voice?.tone)} showSaved onCommit={(v) => saveOverride("voice", { tone: (v || null) as UserSettings["overrides"]["voice"]["tone"] })} />, "How casual or formal the planner sounds when it writes to you."],
+            ["Muxxy's level of detail", <InlineField kind="select" label="Muxxy's detail" value={mine.voice.detail ?? ""} data={choice(["low", "medium", "high"], defaults?.voice?.detail)} showSaved onCommit={(v) => saveOverride("voice", { detail: (v || null) as UserSettings["overrides"]["voice"]["detail"] })} />, "How much the planner says in each plan."],
             ["Spend limit, small task", limit("Spend limit of a small task", mine.budgets.small, defaults?.budgets?.small, (v) => saveOverride("budgets", { small: v })), "The most a small task may spend."],
             ["Spend limit, medium task", limit("Spend limit of a medium task", mine.budgets.medium, defaults?.budgets?.medium, (v) => saveOverride("budgets", { medium: v })), "The most a medium task may spend."],
             ["Spend limit, large task", limit("Spend limit of a large task", mine.budgets.large, defaults?.budgets?.large, (v) => saveOverride("budgets", { large: v })), "The most a large task may spend."],

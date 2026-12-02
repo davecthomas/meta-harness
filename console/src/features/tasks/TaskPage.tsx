@@ -1,3 +1,4 @@
+import { sayInline } from "../../said";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CopyId, taskName } from "../../components/TaskName";
 import { Link } from "react-router-dom";
@@ -374,7 +375,7 @@ export function TaskPage() {
           items={[
             ["Status", (
               <Text size="sm">
-                {statusLabel(shown)}{task.status_reason && `: ${moneyText(task.status_reason)}`}
+                {statusLabel(shown)}{task.status_reason && `: ${sayInline(moneyText(task.status_reason))}`}
                 {task.cancel_requested && status === "running" && " (cancel requested)"}
               </Text>
             )],

@@ -1,3 +1,4 @@
+import { sayInline } from "../../said";
 import { useEffect, useState, type ReactNode } from "react";
 import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
@@ -344,7 +345,7 @@ function ArrowSample({ dashed = false }: { dashed?: boolean }) {
 // What Muxxy is doing about a task's failed checks, in its own words, when its status says.
 function fixingChecks(task?: Task): string {
   const reason = task?.status_reason ?? "";
-  return /^fixing its failed checks|rerun|reran/.test(reason) ? reason : "";
+  return /^fixing its failed checks|rerun|reran/.test(reason) ? sayInline(reason) : "";
 }
 
 // A node's second line, and a card's: where the issue stands, and what it waits for.

@@ -1,3 +1,4 @@
+import { say, sayInline } from "../../said";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
@@ -14,7 +15,6 @@ import { retryLimit } from "./Remedies";
 // that waits on a person, the moves it offers as buttons. The moves and their order are the supervisor's
 // (supervisor/moves.py), worked out from how the pull request really stands. The first is the recommended one.
 
-const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 
 // What the Task Manager says first, by who has the task.
 const OPENING: Record<TaskStanding["owner"], string> = {
@@ -181,13 +181,13 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
     <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
       <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3}>{standing.over ? OVER : aside ? SET_ASIDE : OPENING[standing.owner] ?? ""}</Text>
       <Text size="sm" mt={2}>
-        {sentence(standing.owner === "workflow" && task.status_reason ? task.status_reason : standing.reason)}
-        {standing.saw ? ` ${sentence(standing.saw)}` : ""}
+        {say(standing.owner === "workflow" && task.status_reason ? task.status_reason : standing.reason)}
+        {standing.saw ? ` ${say(standing.saw)}` : ""}
         {mine && standing.attempts > 0 && ` I have acted on it ${standing.attempts} ${standing.attempts === 1 ? "time" : "times"}.`}
         {mine && " I will check again within a minute."}
-        {mine && standing.last_error && ` My last try failed: ${standing.last_error}`}
+        {mine && standing.last_error && ` My last try failed${sayInline(standing.last_error) ? `: ${sayInline(standing.last_error)}` : ""}. I'll try again.`}
       </Text>
-      {yours && !moves.length && standing.ask && <Text size="sm" mt={2}><Text span fw={600}>What to do:</Text> {standing.ask}</Text>}
+      {yours && !moves.length && standing.ask && <Text size="sm" mt={2}><Text span fw={600}>What to do:</Text> {say(standing.ask)}</Text>}
       {(yours || aside) && <Moves task={task} moves={moves} onChanged={onChanged} />}
       {(yours || mine) && <Text size="xs" c="dimmed" mt={6}>It has been this way since {when(standing.since)}. <Anchor component={Link} to="/help#stuck-tasks" size="xs">How I decide</Anchor></Text>}
       {children && <div style={{ marginTop: 12 }}>{children}</div>}

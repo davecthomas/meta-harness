@@ -6,6 +6,7 @@ import type { Task, TaskStanding } from "../../api";
 import { theme } from "../../theme";
 import { TaskManagerPanel } from "./TaskManagerPanel";
 import { TaskFailure } from "./TaskFailure";
+import { leaks } from "../../said";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -129,4 +130,13 @@ test("a task its goal set aside says so, asks nothing, and keeps its buttons", (
   expect(panel.textContent).toContain("I set this one aside. The goal goes on without it.");
   expect(panel.textContent).not.toContain("I need you");
   expect(screen.getAllByRole("button").length).toBeGreaterThan(0);
+});
+
+test("the Task Manager says nothing written for the log: no API path, JSON, commit or model id, and no raw error", () => {
+  const raw = 'GitHub would not merge it: GitHub PUT /repos/o/r/pulls/437/merge answered 405: {"message":"5 of 5 required status checks are expected."} (mergeable_state blocked)';
+  show({ owner: "supervisor", situation: "merge_waiting", reason: raw, ask: "", saw: "", moves: [], attempts: 1, last_error: "RuntimeError: Task API 500: {\"detail\": \"boom\"} at 0123456789ab" });
+  const panel = screen.getByTestId("task-manager-panel").textContent ?? "";
+  expect(panel).toContain("GitHub hasn't run this pull request's required checks yet");
+  expect(panel).toContain("My last try failed");
+  expect(leaks(panel)).toEqual([]);
 });

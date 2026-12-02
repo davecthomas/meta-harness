@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Anchor, Badge, Button, Group, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconAlertTriangle, IconArrowBackUp, IconCheck, IconCircleDot, IconPointFilled, IconX } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
+import { sayInline } from "../../said";
 import { Timeline } from "./Timeline";
 import { rows, type Step, type Tone } from "./path";
 import { About, numbers } from "./TaskPath";
@@ -41,7 +42,8 @@ export function summary(path: Step[], doing?: string | null): { now: string; nex
   const last = path.at(-1);
   if (!last) return { now: "Nothing has happened yet.", next: "Each step shows here as it happens." };
   if (!last.now) return { now: `${last.title}${last.detail ? `: ${last.detail}` : ""}.`, next: "" };
-  const now = doing ? `Muxxy is working: ${doing}.` : `Now: ${last.title}${last.detail ? `. ${last.detail}` : ""}.`;
+  const working = sayInline(doing);
+  const now = working ? `Muxxy is working: ${working}.` : `Now: ${last.title}${last.detail ? `. ${last.detail}` : ""}.`;
   const next: Partial<Record<Step["kind"], string>> = {
     wait: "Next, a run starts.",
     run: "Next, Muxxy opens or updates the pull request.",
@@ -124,6 +126,12 @@ function Opened({ step, events, onOpenRun, onOpenReviews }: { step: Step; events
     <Stack gap={6} ml={24} my={4} data-testid="list-opened">
       <About step={step} />
       {step.notes.map((n, i) => <Text key={i} size="xs">{n}</Text>)}
+      {step.raw && (
+        <details data-testid="list-step-raw">
+          <summary style={{ cursor: "pointer", fontSize: "var(--mantine-font-size-xs)" }}>Details</summary>
+          <Text size="xs" c="dimmed" ff="monospace" style={{ overflowWrap: "anywhere" }}>{step.raw}</Text>
+        </details>
+      )}
       <Group gap="xs">
         {step.runId && <Button size="compact-xs" variant="light" onClick={() => onOpenRun(step.runId!)}>Open its terminal</Button>}
         {step.kind === "review" && <Button size="compact-xs" variant="light" onClick={() => onOpenReviews(step.round)}>Open its review round</Button>}

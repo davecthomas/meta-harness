@@ -71,3 +71,15 @@ test("each action's description says what happens to the task and to the pull re
   expect(describe("merge", TASK)).toContain("merge queue");
   expect(describe("done", TASK)).toContain("closed");
 });
+
+test("Merge shows only when the merge is a person's: a task Muxxy has in hand merges itself", () => {
+  const ready = { ...TASK, status: "ready" } as Task;
+  show({ ...ready, standing: { owner: "supervisor", situation: "merge_due" } } as unknown as Task);
+  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+});
+
+test("Merge shows when the Task Manager hands the merge to a person", () => {
+  const ready = { ...TASK, status: "ready" } as Task;
+  show({ ...ready, standing: { owner: "operator", situation: "ready_no_merge" } } as unknown as Task);
+  expect(screen.getByRole("button", { name: "Merge" })).toBeTruthy();
+});

@@ -2,7 +2,6 @@ import { useEffect, useSyncExternalStore } from "react";
 import { api, type Goal, type Task } from "../../api";
 import { call } from "../../client";
 import { needLink, type Need } from "../goals/needActions";
-import { diagnose, oneLine } from "../tasks/diagnosis";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
 // (planner/needs.py). The Overview's list and tile, the header's inbox and the buttons on the report's rows
@@ -56,8 +55,6 @@ const MOST = 200;
 function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goal>): NeedsYouItem {
   const task = need.task_id ? tasks.get(need.task_id) : undefined;
   const goal = need.goal_id ? goals.get(need.goal_id) : undefined;
-  // A failure reads better by its diagnosis, when the console has one for its reason.
-  const diagnosis = task && ["failed", "review_unresolved"].includes(task.status) ? diagnose({ status: task.status, reason: task.status_reason }) : null;
   const pr = need.action === "merge" && need.pr_url && /^https?:/.test(need.pr_url) ? need.pr_url : undefined;
   return {
     // The keys a row has always had: a task's, and a goal's budget's.
@@ -66,7 +63,7 @@ function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goa
     title: need.title || need.goal,
     // A need about a goal opens its page at the need, in the tab it belongs to.
     to: need.task_id ? `/tasks/${need.task_id}` : need.goal_id && need.action ? needLink(need.goal_id, need.action) : `/goals/${need.goal_id}`,
-    detail: diagnosis ? oneLine(diagnosis) : need.what,
+    detail: need.what,
     href: pr,
     hrefLabel: pr ? "Open the pull request" : undefined,
     task,
