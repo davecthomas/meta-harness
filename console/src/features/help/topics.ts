@@ -459,7 +459,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["An outage, rate limit or restart stopped a task", "For a failed task, it waits 5 minutes before the first retry. Later retries wait 30 minutes, then 2 hours. It can send a stopped review back on the same schedule."],
-          ["The Task Manager is about to retry a failed task", "The task page hides Retry and shows \"The Task Manager is retrying this task.\" If no retry happens within 2 minutes of it coming due, Retry comes back with the reason. Retry also shows when the sysadmin has turned the retry step off. Pause and Cancel always show."],
+          ["The Task Manager is about to retry a failed task", "The task page hides Retry and shows the line \"The Task Manager is retrying this task\". Retry comes back with the reason if no retry happens within 2 minutes of it coming due. Retry also shows when the sysadmin has turned the retry step off. Pause and Cancel always show."],
           ["The agent could not finish", "It retries the task once with a stronger model. If the strongest model reaches its turn or time limit before it opens a pull request, Muxxy can split the issue once."],
           ["The review still finds problems", "It can run one more set of fix rounds with a stronger model. If that fails, it can start the task over once. It closes the pull request and starts from the latest code."],
           ["The review passed, but a conflict stopped the review loop", "At Assertive and YOLO, it resolves the conflict and continues toward the merge. At Standard, it resolves the conflict and reviews the pull request again."],
