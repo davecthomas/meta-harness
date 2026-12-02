@@ -34,6 +34,9 @@ class Outcome:
     outcome: str
     did: str
     next: str
+    # What the remedy found or acted on, kept in the ledger row's finding: the head commit a restart of the
+    # checks was made at, so it is made once per commit.
+    finding: str | None = None
 
 
 @dataclass
