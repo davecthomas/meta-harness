@@ -19,9 +19,8 @@ from typing import Any
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, outside
-from meta_harness.planner import store
+from meta_harness.planner import needs, store
 from meta_harness.run_service import base_repair
-from meta_harness.supervisor.rules import WAITS_ON_OUTSIDE
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -42,11 +41,7 @@ def held(tasks: Any) -> dict[str, int]:
 
     try:
         for task in tasks.list(WAITING, None, None):
-            standing = task.get("standing") or {}
-            if standing.get("situation") == WAITS_ON_OUTSIDE:
-                add(standing.get("system") or standing.get("outside"))
-            elif (task.get("held") or {}).get("kind") == "outside":
-                add(((task.get("held") or {}).get("detail") or {}).get("system"))
+            add(needs.held_by(task))
     except Exception as err:  # noqa: BLE001 - the systems that are down are still the answer
         log.info("the tasks an outage holds could not be counted, and are counted again at the next read: %s", err)
     try:

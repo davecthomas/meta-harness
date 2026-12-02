@@ -282,6 +282,16 @@ REGISTRY: list[EventType] = [
             ["service", "level", "signature", "message", "count"],
         ),
     ),
+    # A person pressed Restart checks: the task's pull request was closed and reopened so GitHub starts its
+    # checks again (planner/restart_checks_api.py)
+    EventType(
+        "pull_request_checks_restarted",
+        1,
+        _object(
+            {"repo": {"type": "string"}, "number": {"type": "integer"}, "head_sha": {"type": "string"}},
+            ["repo", "number"],
+        ),
+    ),
     # A service saw a system outside Muxxy give up or answer again (outside.py): which system, whether it
     # worked, and whether that was observed or read from its status page. Folded into which systems are down.
     EventType(

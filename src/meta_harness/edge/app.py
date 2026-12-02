@@ -189,7 +189,15 @@ def service_only(method: str, path: str) -> bool:
     return len(parts) == 5 and parts[1:3] == ["v1", "tasks"] and parts[4] in SERVICE_ONLY_TASK_CALLS
 
 
+# A task's calls the planner answers, not the Task API: each writes to the code host, whose access the planner
+# holds (planner/restart_checks_api.py).
+PLANNER_TASK_CALLS = ("restart-checks",)
+
+
 def target_for(path: str) -> str | None:
+    parts = path.split("?")[0].split("/")
+    if len(parts) == 5 and parts[1:3] == ["v1", "tasks"] and parts[4] in PLANNER_TASK_CALLS:
+        return os.environ.get("MH_PLANNER_URL", "http://127.0.0.1:8303").rstrip("/")
     for prefix, env, default in ROUTES:
         if path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?"):
             return os.environ.get(env, default).rstrip("/")

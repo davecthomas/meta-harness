@@ -47,6 +47,7 @@ def test_a_goal_that_is_not_running_is_held_and_says_how_to_start_it_and_an_ende
         "ask": "Resume the goal to let its tasks start.",
         "yours": [],
         "moving": 0,
+        "outside": None,
     }
     assert "Raise its budget" in goal_standing("budget_exhausted", [])["ask"]
     assert "Approve its plan" in goal_standing("planning", [])["ask"]

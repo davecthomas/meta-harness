@@ -2691,5 +2691,24 @@
       "reason"
     ],
     "type": "object"
+  },
+  "pull_request_checks_restarted v1": {
+    "additionalProperties": true,
+    "properties": {
+      "head_sha": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer"
+      },
+      "repo": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "type": "object"
   }
 }

@@ -364,3 +364,73 @@ async def test_nothing_is_rerun_once_the_base_has_a_newer_commit(host, repo, mon
     with pytest.raises(base_repair.RepairError, match="newer commit"):
         await base_repair.rerun(repo)
     assert host.reran == []
+
+
+# --- an outage of GitHub Actions (meta_harness/outside.py) ---
+
+
+def _actions(monkeypatch, down: dict) -> None:
+    from meta_harness import outside
+
+    async def page() -> dict[str, str]:
+        return {"Actions": "major_outage"} if down["now"] else {}
+
+    monkeypatch.setattr(outside, "_status_page", page)
+
+
+async def test_checks_that_fail_in_an_actions_outage_are_held_not_rerun_and_count_only_after_they_run_again(
+    host, repo, monkeypatch
+):
+    down = {"now": True}
+    _actions(monkeypatch, down)
+    host.checks("success", "failure")
+
+    for _ in range(3):
+        held = await base_repair.look(repo, "main", "g-1")
+        assert held.state == "running", "not failing: nothing that failed in the outage is counted"
+    assert host.reran == [], "and a rerun now would use up the one it gets"
+    assert base_repair.held_by(repo) == "github_actions"
+    assert base_repair.current(repo)["state"] == "running"
+
+    # Actions is back: the failed jobs run once more, and what they say then is the first that counts.
+    down["now"] = False
+    again = await base_repair.look(repo, "main", "g-1")
+    assert again.state == "rerunning" and host.reran == [7]
+    assert base_repair.held_by(repo) == ""
+    _rerun_shown(repo)
+    assert (await base_repair.look(repo, "main", "g-1")).state == "failed", "failing again after the outage counts"
+
+
+async def test_a_base_that_failed_before_the_outage_was_known_starts_no_fix_task_while_it_lasts(
+    host, repo, monkeypatch
+):
+    from meta_harness.planner import base_fix
+
+    down = {"now": False}
+    _actions(monkeypatch, down)
+    host.checks("failure")
+    await base_repair.look(repo, "main", "g-1")
+    _rerun_shown(repo)
+    assert (await base_repair.look(repo, "main", "g-1")).state == "failed"
+    goal = {"id": "g-1", "repos": [repo], "autonomy": "full"}
+    errors: list[str] = []
+    assert list(await base_fix.host_failing(goal, None, errors)) == [repo.lower()]
+
+    down["now"] = True
+    assert await base_fix.host_failing(goal, None, errors) == {}, "no fix task for what an outage may have caused"
+    assert base_repair.held_by(repo) == "github_actions" and errors == []
+
+
+async def test_a_pull_requests_failed_checks_are_not_rerun_during_an_actions_outage(host, repo, monkeypatch):
+    from meta_harness.run_service.shared import ChecksRequest
+
+    down = {"now": True}
+    _actions(monkeypatch, down)
+    failed = [CheckRun("console", "completed", "failure", "", 7)]
+    request = ChecksRequest(repo=repo, head_sha="c0")
+
+    assert await ActivityEnvironment().run(activities._rerun_flaky, request, failed) == []
+    assert host.reran == []
+    down["now"] = False
+    assert await ActivityEnvironment().run(activities._rerun_flaky, request, failed) == ["console"]
+    assert host.reran == [7]

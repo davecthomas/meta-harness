@@ -66,6 +66,7 @@ from meta_harness.run_service import code_host
 from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness.planner import (
     outside_api,
+    restart_checks_api,
     acts_as_api,
     activity,
     aside_api,
@@ -1136,6 +1137,8 @@ def create_app(
         # The rest of this request reads and writes the pull request as the goal's operator, when it has one.
         acting.use(await asyncio.to_thread(acting.of_goal, task.get("goal_id")))
         return task, repo, number
+
+    restart_checks_api.register(app, operator, task_pull, events)
 
     @app.get("/v1/pulls/{task_id}/attempts")
     async def attempt_compare(task_id: str, who: str = Depends(operator)) -> dict:

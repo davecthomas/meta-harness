@@ -21,6 +21,7 @@ from fastapi import Depends, FastAPI
 from meta_harness import db
 from meta_harness.planner import base_fix, repos, store
 from meta_harness.run_service import base_repair
+from meta_harness.supervisor.goals import goal_standing
 
 log = logging.getLogger("meta_harness.planner")
 # The goals whose repos are listed: every one that is not over.
@@ -179,6 +180,8 @@ def gather(
                     "id": goal["id"],
                     "title": goal.get("title") or (goal.get("statement") or "")[:80],
                     "status": goal.get("status") or "",
+                    # The outside system the goal's work waits on (supervisor/goals.py), or None.
+                    "outside": goal_standing(goal.get("status") or "", its_tasks)["outside"],
                 }
             )
             running = [t for t in its_tasks if str(t.get("repo") or "").lower() == name.lower()]
@@ -266,4 +269,6 @@ def register(
                 if deploy and last_deploy is not None and (ran := await last_deploy(name, deploy)):
                     deploys[name.lower()] = ran
         found = await asyncio.to_thread(gather, tasks, events, usual, deploys)
-        return {"repos": found, "failing": sum(1 for r in found if r["base"] and r["base"]["state"] == "failing")}
+        # A base whose failed checks an outage holds is not counted as failing (run_service/base_repair.py).
+        failing = sum(1 for r in found if r["base"] and r["base"]["state"] == "failing" and not r["held_by"])
+        return {"repos": found, "failing": failing}
