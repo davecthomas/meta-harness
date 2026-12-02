@@ -20,6 +20,9 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
   const current = Number(task.max_usd ?? 0);
   // What the hold asks for, when the service could say: enough for the run that cannot start.
   const asked = task.budget_request?.for === "task" && task.budget_request.to_usd ? task.budget_request : null;
+  // The Task Manager is about to raise the limit itself: the raise buttons and the field are hidden. Once it has
+  // not within 2 minutes, they come back with the reason (the service works out which, as the Task Manager does).
+  const manager = task.budget_request?.manager ?? null;
   const [limit, setLimit] = useState<number | string>(asked ? Number(asked.to_usd) : Math.ceil(current * 1.5) || 10);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +33,18 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
   useEffect(() => {
     setLimit(askedTo ? Number(askedTo) : Math.ceil(current * 1.5) || 10);
   }, [current, askedTo]);
+  // While the Task Manager is about to raise, read the task again when its 2 minutes end, so the buttons come
+  // back on an open page if the raise never happened.
+  const raising = manager?.raising === true;
+  const until = manager?.until;
+  useEffect(() => {
+    if (!raising) return;
+    const end = until ? Date.parse(until) : NaN;
+    const wait = Number.isNaN(end) ? 120_000 : Math.max(0, end - Date.now());
+    const timer = setTimeout(reread, wait + 1000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raising, until, task.id]);
   if (task.status !== "running" || task.waiting_on !== "budget") return null;
   const forGoal = (task.status_reason ?? "").includes("goal ") && task.goal_id !== null;
 
@@ -142,8 +157,26 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
               <Anchor component={Link} to="/config?kind=task_policy" size="sm">Change what one task may spend</Anchor>
             </Group>
           </Stack>
+        ) : manager?.raising ? (
+          <Stack gap="sm" data-testid="manager-raising">
+            <Text size="sm">{manager.says}</Text>
+            <Group gap="sm" align="center">
+              <ConfirmButton
+                variant="light"
+                color="red"
+                disabled={busy}
+                label="End the task"
+                title="End this task?"
+                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
+                confirm="End the task"
+                cancel="Keep it waiting"
+                onConfirm={() => answer("end")}
+              />
+            </Group>
+          </Stack>
         ) : (
           <Group gap="sm" align="flex-end">
+            {manager && <Text size="sm" w="100%" data-testid="manager-not-raised">{manager.says}</Text>}
             {asked && (
               // The request itself, granted in one click: enough for the run that cannot start, in whole dollars.
               <Button loading={busy} data-testid="grant-request" onClick={() => void answer("raise", Number(asked.to_usd))}>

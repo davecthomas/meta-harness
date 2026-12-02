@@ -6,7 +6,7 @@ import type { Goal, IssueProgress } from "../../api";
 import { theme } from "../../theme";
 import { GoalBoard, columnOf, needOf } from "./GoalBoard";
 import type { ServerNeed } from "../overview/needsYou";
-import { HeldActions, StrictIssuesEdit, doubtText, gapText, splitDrafts } from "./sizing";
+import { HeldActions, MUXXY_CLAIMING, NOT_SAVED, StrictIssuesEdit, doubtText, gapText, splitDrafts } from "./sizing";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -190,6 +190,120 @@ test("an issue split already offers neither action, and neither does a closed go
   recorded.unmount();
   renderIn(<HeldActions goalId="g-1" label={LABEL} issue={LARGE} readOnly onChanged={() => {}} />);
   expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
+});
+
+test("while Muxxy splits a held issue itself, its card hides Split and Run anyway and says so; a late split gives them back with why", () => {
+  // Before: Muxxy is not splitting it (auto split off, or its tries used), so the buttons are the operator's.
+  const before = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, muxxy_split: null }} onChanged={() => {}} />);
+  expect(screen.getByRole("button", { name: "Run anyway" })).toBeTruthy();
+  expect(screen.queryByTestId("muxxy-splitting")).toBeNull();
+  before.unmount();
+  // During: one line, no buttons.
+  const during = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, muxxy_split: { splitting: true, says: "Muxxy is splitting this issue." } }} onChanged={() => {}} />);
+  expect(screen.getByTestId("muxxy-splitting").textContent).toBe("Muxxy is splitting this issue.");
+  expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
+  during.unmount();
+  // Late: the buttons are back, with the planner's reason.
+  const late = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } }} onChanged={() => {}} />);
+  expect(screen.getByTestId("muxxy-split-late").textContent).toBe("Muxxy did not split this issue within 2 minutes, so it is yours.");
+  expect(screen.getByRole("button", { name: "Run anyway" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Split" })).toBeTruthy();
+  late.unmount();
+  // After: split, so neither the line nor the buttons.
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, split_into: ["github:o/r#10"], was_split: true, muxxy_split: null }} onChanged={() => {}} />);
+  expect(screen.queryByTestId("muxxy-splitting")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
+});
+
+test("Run anyway pressed as Muxxy takes the split says the planner's refusal and changes nothing", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(new Response(JSON.stringify({ detail: `${LARGE.ref} is being split: run it anyway once the split ends` }), { status: 409, headers: { "Content-Type": "application/json" } })),
+  );
+  const changed: number[] = [];
+  const late = { ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={late} onChanged={() => changed.push(1)} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
+
+  expect(await screen.findByText(/is being split: run it anyway once the split ends/)).toBeTruthy();
+  expect(changed).toEqual([]);
+});
+
+test("an open Split window keeps its edited drafts when a refresh says Muxxy is splitting, and says why Create cannot save them", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(url.endsWith("/split-drafts")
+      ? new Response(JSON.stringify({ ref: LARGE.ref, drafts: [PART("Edit titles", "console/src/features/goals")] }), { status: 200, headers: { "Content-Type": "application/json" } })
+      : new Response(JSON.stringify({ detail: `${LARGE.ref} was split already` }), { status: 409, headers: { "Content-Type": "application/json" } })),
+  );
+  const changed: number[] = [];
+  const late = { ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  const card = (issue: IssueProgress) => (
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <HeldActions goalId="g-1" label={LABEL} issue={issue} onChanged={() => changed.push(1)} />
+      </MemoryRouter>
+    </MantineProvider>
+  );
+  const view = render(card(late));
+  fireEvent.click(screen.getByRole("button", { name: "Split" }));
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() => expect((within(dialog).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("Edit titles"));
+  fireEvent.change(within(dialog).getByLabelText("Issue 1"), { target: { value: "My own title" } });
+
+  // The page refreshes: Muxxy took another try. The card hides its buttons, and the window stays with the edit.
+  view.rerender(card({ ...LARGE, muxxy_split: { splitting: true, says: "Muxxy is splitting this issue." } }));
+  expect(screen.getByTestId("muxxy-splitting")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
+  const still = screen.getByRole("dialog");
+  expect((within(still).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("My own title");
+  expect(within(still).getByTestId("muxxy-claiming").textContent).toBe(MUXXY_CLAIMING);
+
+  // Muxxy's split went first: Create is refused, says so, and the drafts stay.
+  fireEvent.click(within(still).getByRole("button", { name: "Create 1 issue" }));
+  expect(await within(still).findByText(`${LARGE.ref} was split already. ${NOT_SAVED}`)).toBeTruthy();
+  expect((within(still).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("My own title");
+
+  // Muxxy's split lands: the issue is split, and the window still waits for the operator to close it.
+  view.rerender(card({ ...LARGE, split_into: ["github:o/r#10"], was_split: true, muxxy_split: null }));
+  expect((within(screen.getByRole("dialog")).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("My own title");
+  expect(changed).toEqual([]);
+});
+
+test("on the Board, an open Split window keeps its edited drafts when Muxxy's new try moves the card from Needs attention to Queued", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(url.endsWith("/split-drafts")
+      ? new Response(JSON.stringify({ ref: LARGE.ref, drafts: [PART("Edit titles", "console/src/features/goals")] }), { status: 200, headers: { "Content-Type": "application/json" } })
+      : new Response(JSON.stringify({ detail: "not here" }), { status: 404, headers: { "Content-Type": "application/json" } })),
+  );
+  const late = { ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  const board = (issue: IssueProgress, needs: ServerNeed[]) => (
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalBoard issues={[issue]} tasks={{}} spend={{}} needs={needs} actions={(i) => <HeldActions goalId="g-1" label={LABEL} issue={i} onChanged={() => {}} />} />
+      </MemoryRouter>
+    </MantineProvider>
+  );
+  const view = render(board(late, [HELD]));
+  const attention = screen.getByTestId("column-attention");
+  fireEvent.click(within(attention).getAllByRole("button", { name: "Split" })[0]);
+  const dialog = await screen.findByRole("dialog");
+  await waitFor(() => expect((within(dialog).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("Edit titles"));
+  fireEvent.change(within(dialog).getByLabelText("Issue 1"), { target: { value: "My own title" } });
+
+  // Muxxy takes another try: the need goes, and the card moves to Queued with no buttons.
+  view.rerender(board({ ...LARGE, muxxy_split: { splitting: true, says: "Muxxy is splitting this issue." } }, []));
+  expect(screen.queryByTestId("column-attention")?.querySelector("[data-testid=issue-card]") ?? null).toBeNull();
+  const queued = screen.getByTestId("column-queued");
+  expect(within(queued).getByTestId("muxxy-splitting")).toBeTruthy();
+  expect(within(queued).queryByRole("button", { name: "Split" })).toBeNull();
+  const still = screen.getByRole("dialog");
+  expect((within(still).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("My own title");
+  expect(within(still).getByTestId("muxxy-claiming").textContent).toBe(MUXXY_CLAIMING);
+
+  // Closing it is the operator's choice.
+  fireEvent.click(within(still).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("an issue with no suggested split starts from one draft of itself", () => {

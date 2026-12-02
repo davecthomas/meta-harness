@@ -228,3 +228,82 @@ async def test_a_failure_that_cannot_be_read_is_left_to_an_operator_as_before():
 
     await Supervisor(tasks, events, Workflows(), Host(), diagnoser=broken).pass_once(datetime.now(UTC))
     assert tasks.driven == [] and not [r for r in ledger.read(task_id=task["id"]) if r["remedy"] == "diagnose"]
+
+
+def _hold(**fields):
+    from meta_harness import budget_request
+
+    reason = budget_request.hold_reason("Its next run", "3", budget_request.task_why("0.40", "8"))
+    return {
+        "id": "t-hold",
+        "status": "running",
+        "waiting_on": "budget",
+        "status_reason": reason,
+        "max_usd": "8.00",
+        **fields,
+    }
+
+
+def test_the_page_hides_the_buttons_while_the_raise_is_coming_and_returns_them_when_it_is_not_made(monkeypatch):
+    from meta_harness.supervisor import ledger as ledger_module
+    from meta_harness.supervisor.remedies import raise_limit
+
+    monkeypatch.setattr(raise_limit.routing, "task_policy", lambda: {"remedies": {"raise_limit": 1}})
+    monkeypatch.setattr(ledger_module, "tries", lambda *_: 0)
+    now = datetime.now(UTC)
+    fresh = _hold(updated_at=now.isoformat())
+    # Before: the raise is coming.
+    assert raise_limit.for_page(fresh, None, now) == {
+        "raising": True,
+        "says": raise_limit.RAISING,
+        "until": (now + raise_limit.RAISES_WITHIN).isoformat(),
+    }
+    # During: still within 2 minutes.
+    assert raise_limit.for_page(fresh, None, now + timedelta(seconds=119))["raising"] is True
+    # A raise that never happens: the buttons come back with the reason.
+    late = raise_limit.for_page(fresh, None, now + timedelta(minutes=2))
+    assert late == {"raising": False, "says": raise_limit.NOT_RAISED}
+    # After: the raise was made, the task is no longer held, or its tries are used.
+    assert raise_limit.for_page({**fresh, "waiting_on": None}, None, now) is None
+    monkeypatch.setattr(ledger_module, "tries", lambda *_: 1)
+    assert raise_limit.for_page(fresh, None, now) is None, "its one raise is used: the owner decides"
+
+
+def test_the_page_asks_as_before_where_the_remedy_is_off_or_would_not_raise(monkeypatch):
+    from meta_harness.supervisor import ledger as ledger_module
+    from meta_harness.supervisor.remedies import raise_limit
+
+    monkeypatch.setattr(ledger_module, "tries", lambda *_: 0)
+    now = datetime.now(UTC)
+    fresh = _hold(updated_at=now.isoformat())
+    monkeypatch.setattr(raise_limit.routing, "task_policy", lambda: {"remedies": {"raise_limit": 0}})
+    assert raise_limit.for_page(fresh, None, now) is None, "the remedy is turned off"
+    monkeypatch.setattr(raise_limit.routing, "task_policy", lambda: {"remedies": {"raise_limit": 1}})
+    assert raise_limit.for_page({**fresh, "cancel_requested": True}, None, now) is None
+    assert raise_limit.for_page(fresh, {"status": "canceled"}, now) is None
+    assert raise_limit.for_page(fresh, {"max_usd": "40", "spent_usd": "39"}, now) is None, "no room in the budget"
+
+
+async def test_a_raise_the_owner_presses_as_the_remedy_runs_raises_the_limit_once():
+    from meta_harness.supervisor.loop import Supervisor
+    from meta_harness.supervisor.remedies import Context, raise_limit
+    from meta_harness.tasks.client import TaskApiError
+
+    tasks, events = Tasks(), Events()
+    task = tasks.add("running", **{k: v for k, v in _hold().items() if k not in ("status", "id")})
+    supervisor = Supervisor(tasks, events, Workflows(), Host())
+    read = dict(task)
+    # The owner raised to $9 after the remedy's pass read the task.
+    task.update(max_usd="9.00")
+    ctx = Context(read, None, None, None, supervisor)
+    assert await raise_limit.RaiseLimit().apply(ctx) is None
+    assert getattr(tasks, "budgeted", []) == []
+
+    # The Task API refuses the remedy's raise because the owner's landed between its read and its call.
+    task.update(max_usd="8.00")
+
+    def refuse(*_):
+        raise TaskApiError(409, "the new limit must be above the task's $11.00")
+
+    tasks.budget = refuse
+    assert await raise_limit.RaiseLimit().apply(Context(dict(task), None, None, None, supervisor)) is None

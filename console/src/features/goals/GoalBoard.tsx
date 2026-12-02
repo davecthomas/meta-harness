@@ -9,7 +9,7 @@ import { BOX_BORDER_WIDTH, useBoxBorder, type BoxColor } from "../../components/
 import { projection } from "../tasks/Spend";
 import { NowLine } from "../tasks/TaskPath";
 import { moneyText } from "../../money";
-import { SizeBadge, SizingDoubts, gapText } from "./sizing";
+import { SizeBadge, SizingDoubts, SplitWindows, gapText } from "./sizing";
 import { SummarySource } from "./SummarySource";
 import { FixIssue, withSizing } from "./FixIssue";
 import type { SizingRecord } from "./api";
@@ -268,45 +268,48 @@ export function GoalBoard(props: {
   useEffect(() => setFixed({}), [props.issues]);
   const goalId = props.goalId;
   return (
-    <SimpleGrid cols={{ base: 1, sm: 3, lg: 5 }} spacing="sm" mb="lg">
-      {COLUMNS.map((c) => {
-        const cards = props.issues.filter((i) => column.get(i.ref) === c.key);
-        if (c.key === "stopped" && !cards.length) return null;
-        return (
-          <Stack key={c.key} gap="xs" data-testid={`column-${c.key}`}>
-            <Group gap={6}>
-              <Badge color={c.color} variant="light">{c.label}</Badge>
-              <Text size="xs" c="dimmed">{cards.length}</Text>
-            </Group>
-            {cards.map((i) => (
-              <IssueCard
-                key={i.ref}
-                issue={fixed[i.ref] ? withSizing(i, fixed[i.ref]) : i}
-                task={i.task_id ? props.tasks[i.task_id] : undefined}
-                usd={i.task_id ? props.spend[i.task_id] : undefined}
-                events={i.task_id ? props.steps?.[i.task_id] : undefined}
-                actions={props.actions?.(i)}
-                from={from.get(i.ref)}
-                said={standing(i, column.get(i.ref)!, byRef, false, need, i.task_id ? props.tasks[i.task_id] : undefined)}
-                need={need(i)}
-                onNeedDone={props.onNeedDone}
-                fix={
-                  goalId
-                    ? {
-                        goalId,
-                        onFixed: (sizing) => {
-                          if (sizing) setFixed((all) => ({ ...all, [i.ref]: sizing }));
-                          props.onFixed?.();
-                        },
-                      }
-                    : undefined
-                }
-              />
-            ))}
-          </Stack>
-        );
-      })}
-    </SimpleGrid>
+    // Split windows live above the columns: a card that changes column keeps its open window and drafts.
+    <SplitWindows issues={props.all ?? props.issues}>
+      <SimpleGrid cols={{ base: 1, sm: 3, lg: 5 }} spacing="sm" mb="lg">
+        {COLUMNS.map((c) => {
+          const cards = props.issues.filter((i) => column.get(i.ref) === c.key);
+          if (c.key === "stopped" && !cards.length) return null;
+          return (
+            <Stack key={c.key} gap="xs" data-testid={`column-${c.key}`}>
+              <Group gap={6}>
+                <Badge color={c.color} variant="light">{c.label}</Badge>
+                <Text size="xs" c="dimmed">{cards.length}</Text>
+              </Group>
+              {cards.map((i) => (
+                <IssueCard
+                  key={i.ref}
+                  issue={fixed[i.ref] ? withSizing(i, fixed[i.ref]) : i}
+                  task={i.task_id ? props.tasks[i.task_id] : undefined}
+                  usd={i.task_id ? props.spend[i.task_id] : undefined}
+                  events={i.task_id ? props.steps?.[i.task_id] : undefined}
+                  actions={props.actions?.(i)}
+                  from={from.get(i.ref)}
+                  said={standing(i, column.get(i.ref)!, byRef, false, need, i.task_id ? props.tasks[i.task_id] : undefined)}
+                  need={need(i)}
+                  onNeedDone={props.onNeedDone}
+                  fix={
+                    goalId
+                      ? {
+                          goalId,
+                          onFixed: (sizing) => {
+                            if (sizing) setFixed((all) => ({ ...all, [i.ref]: sizing }));
+                            props.onFixed?.();
+                          },
+                        }
+                      : undefined
+                  }
+                />
+              ))}
+            </Stack>
+          );
+        })}
+      </SimpleGrid>
+    </SplitWindows>
   );
 }
 
