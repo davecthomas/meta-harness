@@ -1,0 +1,276 @@
+"""What went wrong with a task or an issue, said for a person: what happened, why, and what to do.
+
+A failure is recorded as one line of text (a task's status_reason, an issue's refused_reason). The console
+once read that line with its own patterns and decided from it what had failed and which way out to offer, so
+two pages could say two things about one failure. This module reads it once, on the server, and the Task API
+serves the answer with the task's standing (`moves.served`), the goal's issues with each issue: the console
+draws it and decides nothing.
+
+A diagnosis is {kind, summary, cause, fix, detail, remedies}. kind is shared by failures of the same kind, so a
+list can say them once. remedies are the links and the retry a message about several tasks offers: `retry`,
+`retry_more` (a retry with a higher spend limit, since the last was used up), `task`, `config` and `issue`.
+One task's own buttons are its standing's moves, which follow its goal's autonomy; these never stand in for them.
+"""
+
+import re
+from collections.abc import Callable
+from typing import Any
+
+Diagnosis = dict[str, Any]
+
+
+def _unwrap(reason: str) -> str:
+    """The error that matters, without the wrappers the workflow and Temporal put around it."""
+    text = reason.strip()
+    text = re.sub(r"^TaskFailed:\s*", "", text)
+    text = re.sub(r"^run \d+ on \S+ ended for good:\s*", "", text)
+    text = re.sub(r"^run_harness failed \((\w+)\):\s*(?:\1:\s*)?", "", text)
+    return text
+
+
+def _usd(amount: str) -> str:
+    return f"${float(amount):,.2f}"
+
+
+def _said(summary: str, cause: str, fix: str, remedies: list[str]) -> Diagnosis:
+    return {"summary": summary, "cause": cause, "fix": fix, "remedies": remedies}
+
+
+CLEAN_CONFLICT = _said(
+    "The review passed, but the pull request conflicts with the branch it merges into",
+    "Resolving the conflict takes a fix round, and the task had used all of its fix rounds. The review itself passed.",
+    "Press Merge. Muxxy resolves the conflict first, then runs the checks and a new review. The pull request merges "
+    "once that review is clean.",
+    ["task", "retry"],
+)
+
+
+def _no_change(_: re.Match[str], detail: str) -> Diagnosis:
+    # A second model read the base branch and found the work missing: what it found is the thing to act on.
+    found = re.search(r"the base branch does not have the work yet: (.+)$", detail, re.DOTALL)
+    missing = found[1].strip() if found else ""
+    if missing:
+        return _said(
+            "The task's run changed no files, and the work is still not done",
+            "The agent ended its run without changing the repo. A second model then read the branch the task works "
+            f"from and found the work missing: {missing}",
+            "Say in the issue what to change, with the file when you know it, then retry. If the issue is too large, "
+            "split it.",
+            ["issue", "task", "retry"],
+        )
+    return _said(
+        "The task's run finished without changing any file",
+        "The agent ended its run without changing the repo, so there is no pull request. No second model checked "
+        "whether the work is already done.",
+        "Read the run's last turn on the task's page. Close the issue if it is done; otherwise say in the issue what "
+        "to change, then retry.",
+        ["task", "issue", "retry"],
+    )
+
+
+# Checked in order: the first that matches the recorded reason wins. Each is (kind, pattern, what it says).
+RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str], str], Diagnosis]]] = [
+    (
+        "grant_spend_limit",
+        re.compile(r"refused the run grant \(422\).*spend_limit_usd.*'input': '([0-9.]+)'", re.DOTALL),
+        lambda m, _: _said(
+            "The task's run could not start: the HTTP Gateway refused its spend limit",
+            f"The run asked for a {_usd(m[1])} spend limit, and the HTTP Gateway allows at most $999,999.99. Under "
+            "the track budget policy, Muxxy asked for one dollar too many. That bug is fixed. No model was called "
+            "and nothing was spent.",
+            "Retry the task. If it fails the same way, this Muxxy deployment is older than the fix. Ask an admin to "
+            "check the last deploy.",
+            ["retry"],
+        ),
+    ),
+    (
+        "grant_refused",
+        re.compile(r"refused the run grant \((\d+)\)"),
+        lambda m, _: _said(
+            "The task's run could not start: the HTTP Gateway refused it",
+            f"The HTTP Gateway answered {m[1]} when the run asked for permission to call a model, so no model was "
+            "called. The recorded error says which field it refused.",
+            "Check that the HTTP Gateway serves the engine and model set for the tier, then retry the task.",
+            ["retry", "config"],
+        ),
+    ),
+    (
+        "config",
+        re.compile(r"HarnessConfigError"),
+        lambda _, detail: _said(
+            "The task's run could not start: a setting is wrong",
+            f"The run service refused to start the run: {detail[:200]}",
+            "Fix the setting the error names (a profile, a tier or the worker's environment), then retry the task.",
+            ["config", "retry"],
+        ),
+    ),
+    (
+        "spend_limit",
+        re.compile(r"spent its (\$[0-9.,]+) spend limit|spend_limit"),
+        lambda m, _: _said(
+            f"The task used up its {m[1] or 'spend limit'}",
+            "Its runs together reached the task's spend limit before the work was finished. What they changed is on "
+            "the task's page.",
+            "Retry with a higher spend limit, or split the issue into smaller ones if it is too large for one task.",
+            ["retry_more", "task"],
+        ),
+    ),
+    ("no_change", re.compile(r"pi changed nothing"), _no_change),
+    (
+        "limit",
+        re.compile(r"\((turn_limit|time_limit|max_turns|max_minutes|timeout)\)|TimeoutError|timed out", re.IGNORECASE),
+        lambda _m, _d: _said(
+            "The task's run stopped at its turn or time limit before it finished",
+            "The profile's turn or time limit ended the run before it finished. Nothing from the run was published.",
+            "Retry the task. If it stops again, the issue is too large for one run: split it, or raise the profile's "
+            "max_turns or max_minutes.",
+            ["retry", "config"],
+        ),
+    ),
+    (
+        "model",
+        re.compile(r"every candidate failed|model_error|none of the \d+ attempts finished"),
+        lambda _m, _d: _said(
+            "Every model tried for the task failed",
+            "Each model's run ended on a model or provider error, so there were no models left to try. The usual "
+            "cause is a provider outage or a rate limit.",
+            "Retry the task once the provider answers again. If it keeps failing, check the HTTP Gateway's health on "
+            "the Overview.",
+            ["retry", "task"],
+        ),
+    ),
+    (
+        "infrastructure",
+        re.compile(r"harness_error|server_shutdown|sandbox|worker|container", re.IGNORECASE),
+        lambda _m, _d: _said(
+            "The sandbox or harness of the task's run stopped",
+            "The run ended on an infrastructure error (the sandbox, the harness server or a worker restart), not on "
+            "the task's work.",
+            "Retry the task. If it fails again, its page links the warnings and errors logged for it.",
+            ["retry", "task"],
+        ),
+    ),
+    # The review passed, and the merge found the pull request conflicting with its base, with no fix round left
+    # to resolve it: what is left is the conflict, not the review (failures.clean_blocked).
+    (
+        "clean_conflict",
+        re.compile(r"came back clean.*conflicts with its base", re.DOTALL),
+        lambda _m, _d: CLEAN_CONFLICT,
+    ),
+    (
+        "fix_rounds",
+        re.compile(r"used its (\d+) fix rounds"),
+        lambda m, _: _said(
+            f"The review still asked for changes after {m[1]} fix rounds",
+            "The pull request is open, and the findings from the last review are not fixed. Muxxy stops after that "
+            "many fix rounds to limit what the task spends.",
+            "Read the last review on the task's page. Then merge the pull request as it is, retry for another set of "
+            "rounds, or fix the findings on the branch yourself.",
+            ["task", "retry"],
+        ),
+    ),
+    (
+        "no_verdict",
+        re.compile(r"got no verdict|the review loop stopped"),
+        lambda _m, _d: _said(
+            "A review run ended without a verdict",
+            "The pull request is open, but its review did not finish, so Muxxy does not know whether it can merge.",
+            "Retry to review it again, or review the pull request yourself on the task's page.",
+            ["retry", "task"],
+        ),
+    ),
+]
+
+_NO_CHECKS = re.compile(r"no ## Acceptance checks")
+# The failures that end a task: what a diagnosis is about, besides a budget hold.
+FAILED = ("failed", "review_unresolved")
+
+
+def of_reason(reason: str | None, unresolved: bool = False) -> Diagnosis:
+    """What a recorded failure line says, by the first rule it matches, else said as recorded. unresolved: the
+    line ended a review loop, not a run."""
+    recorded = reason or ""
+    detail = _unwrap(recorded)
+    for kind, pattern, write in RULES:
+        match = pattern.search(recorded)
+        if match:
+            return {"kind": kind, "detail": detail, **write(match, detail)}
+    return {
+        "kind": f"other:{detail}",
+        "summary": "The review loop ended without a clean review" if unresolved else "The task failed",
+        "cause": f"Muxxy recorded: {detail[:240]}" if detail else "No reason was recorded.",
+        "fix": "Read the last review on the task's page, then merge, retry or fix it yourself."
+        if unresolved
+        else "Open the task for its runs and their logs. Retry it once the cause is fixed.",
+        "remedies": ["task", "retry"],
+        "detail": detail,
+    }
+
+
+def named(reason: str | None) -> str | None:
+    """The summary of a recorded failure line when a rule knows it, else None: for one run's line among many."""
+    found = of_reason(reason)
+    return None if str(found["kind"]).startswith("other:") else str(found["summary"])
+
+
+def refused(reason: str) -> Diagnosis:
+    """Why the planner made no task for an issue, and what to do about it."""
+    no_checks = bool(_NO_CHECKS.search(reason))
+    if no_checks:
+        return {
+            "kind": "refused_no_checks",
+            **_said(
+                "Not started: the issue names no acceptance checks",
+                "A task needs commands that prove its work. The issue lists none, and the repo has no default checks "
+                "in Configuration.",
+                'Add an "## Acceptance checks" section to the issue with one command per line, or give the repo '
+                "default checks in Configuration. Muxxy reads the issue again the next time it checks the goal's "
+                "issues, and makes a task for it.",
+                ["issue", "config"],
+            ),
+            "detail": reason,
+        }
+    return {
+        "kind": "refused",
+        **_said(
+            "Not started: the Goal Planner refused the issue",
+            f"The Goal Planner did not make a task for it: {reason}.",
+            "Edit the issue to fix that. Muxxy reads it again the next time it checks the goal's issues.",
+            ["issue"],
+        ),
+        "detail": reason,
+    }
+
+
+def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
+    """What went wrong with the task, or None when nothing did: a task that failed or ended its review
+    unresolved, or a running task held for budget. situation: the supervisor's, whose finding that the review
+    passed and only a conflict kept it from merging (review_clean_conflict) is said as that."""
+    status = str(task.get("status") or "")
+    reason = task.get("status_reason")
+    if status == "running" and task.get("waiting_on") == "budget":
+        return {
+            "kind": "budget_hold",
+            **_said(
+                "Paused: the task reached its spend limit",
+                "The run is paused and its work so far is kept. It continues as soon as it has more to spend.",
+                "Open the task and raise its spend limit to carry on, or end it there.",
+                ["task"],
+            ),
+            "detail": reason or "",
+        }
+    if status not in FAILED:
+        return None
+    found = of_reason(reason, unresolved=status == "review_unresolved")
+    if situation == "review_clean_conflict":
+        return {**found, "kind": "clean_conflict", **CLEAN_CONFLICT}
+    return found
+
+
+def for_issue(link: dict, task: dict | None) -> Diagnosis | None:
+    """What went wrong with a goal's issue: the planner's refusal when it made no task, else its task's."""
+    if link.get("refused_reason"):
+        return refused(str(link["refused_reason"]))
+    if task:
+        return diagnose(task, str((task.get("standing") or {}).get("situation") or ""))
+    return None

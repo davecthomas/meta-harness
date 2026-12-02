@@ -30,31 +30,15 @@ export function waitReason(task: Pick<Task, "status" | "held" | "depends_on">): 
 
 function Blocked({ task }: { task: Task }) {
   const [issues, setIssues] = useState<Record<string, IssueProgress>>({});
-  const [goalStatus, setGoalStatus] = useState<string | null>(null);
   useEffect(() => {
     if (!task.goal_id) return;
     api.goalIssuesChecked(task.goal_id).then(
-      (found) => {
-        setIssues(Object.fromEntries(found.issues.map((i) => [i.ref, i])));
-        setGoalStatus(found.goal_status ?? null);
-      },
+      (found) => setIssues(Object.fromEntries(found.issues.map((i) => [i.ref, i]))),
       () => setIssues({}),
     );
   }, [task.goal_id]);
   const refs = task.depends_on ?? [];
-  // A goal that has ended starts none of its tasks, whatever they wait on: that comes first.
-  if (task.goal_id && (goalStatus === "canceled" || goalStatus === "met")) {
-    return (
-      <Stack gap={6} data-testid="goal-ended">
-        <Group gap="xs">
-          <Text size="sm">Its goal is</Text>
-          <StatusBadge status={goalStatus} />
-          <Text size="sm">so it will not start. Cancel the task, or reopen the goal.</Text>
-          <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm">Open the goal</Anchor>
-        </Group>
-      </Stack>
-    );
-  }
+  // A task whose goal ended is the Task Manager's to cancel: its panel says so. Here, each issue it waits for.
   return (
     <Stack gap={6}>
       {/* Why it waits is beside its badge; here, where each issue it waits for stands. */}
@@ -77,27 +61,21 @@ function Blocked({ task }: { task: Task }) {
   );
 }
 
-// What to do about a hold, when it is the operator's to act on, or what it waits for.
+// What lifts a hold that is a person's (held.move, served by the scheduler), or what it waits for.
 function Action({ task, onChanged }: { task: Task; onChanged?: () => void }) {
   const held = task.held!;
   const detail = held.detail ?? {};
   const goalId = (detail.goal_id as string | undefined) ?? task.goal_id;
   const holders = (detail.holders as string[] | undefined) ?? [];
-  switch (held.kind) {
-    case "goal_budget":
-      return goalId ? <RaiseGoalBudget goalId={goalId} onResumed={onChanged} /> : null;
-    case "goal_status":
-      return goalId ? <Anchor component={Link} to={`/goals/${goalId}`} size="sm">Open the goal</Anchor> : null;
-    case "repo_area":
-      return holders.length ? (
-        <Group gap="xs" align="flex-start">
-          <Text size="sm">Waiting for:</Text>
-          <TaskLinks ids={holders} />
-        </Group>
-      ) : null;
-    default:
-      return null;
-  }
+  if (held.move === "raise_goal_budget") return goalId ? <RaiseGoalBudget goalId={goalId} onResumed={onChanged} /> : null;
+  if (held.move === "open_goal") return goalId ? <Anchor component={Link} to={`/goals/${goalId}`} size="sm">Open the goal</Anchor> : null;
+  // Who holds the place it waits for, named: words, not a decision.
+  return holders.length ? (
+    <Group gap="xs" align="flex-start">
+      <Text size="sm">Waiting for:</Text>
+      <TaskLinks ids={holders} />
+    </Group>
+  ) : null;
 }
 
 export function WaitingToStart({ task, onChanged }: { task: Task; onChanged?: () => void }) {
@@ -113,7 +91,7 @@ export function WaitingToStart({ task, onChanged }: { task: Task; onChanged?: ()
         <Stack gap="xs" align="flex-start">
           <Text size="sm">{words.line}</Text>
           <Action task={task} onChanged={onChanged} />
-          <Text size="sm" c="dimmed">{words.yours ? "" : "Nothing for you to do. "}Waiting since {when(task.held!.since)}.</Text>
+          <Text size="sm" c="dimmed">{task.held?.yours ? "" : "Nothing for you to do. "}Waiting since {when(task.held!.since)}.</Text>
         </Stack>
       ) : (
         <Text size="sm">It starts in a moment. Nothing for you to do.</Text>

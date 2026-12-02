@@ -8,7 +8,7 @@ import { goalBadge } from "../../components/Outside";
 import { useInfinite } from "../../hooks";
 import { useRowKeys } from "../../components/CommandPalette";
 import { issueSourceLabel } from "./issueSource";
-import { budgetColor, budgetStanding } from "./budget";
+import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, money, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
 import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when } from "../../components/ui";
 
@@ -82,9 +82,9 @@ export function GoalsPage() {
                   <Stack gap={3}>
                     <Text size="sm" ff="monospace">{money(Number(g.max_usd))}</Text>
                     {usedPercent(g) !== null && (
-                      <Progress size="sm" value={Math.min(100, usedPercent(g)!)} color={budgetColor(budgetStanding(g, costOf(g)!))} aria-label="Budget used" />
+                      <Progress size="sm" value={Math.min(100, usedPercent(g)!)} color={budgetColor(budgetOf(g).state)} aria-label="Budget used" />
                     )}
-                    <Text size="xs" c={budgetStanding(g, costOf(g) ?? undefined) === "ok" ? "dimmed" : budgetColor(budgetStanding(g, costOf(g) ?? undefined))}>
+                    <Text size="xs" c={budgetOf(g).words ? budgetColor(budgetOf(g).state) : "dimmed"}>
                       {budgetLine(g)}
                     </Text>
                   </Stack>

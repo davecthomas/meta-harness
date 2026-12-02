@@ -1,26 +1,16 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { CancelGoal, cancelEffect } from "./CancelGoal";
+import { CancelGoal } from "./CancelGoal";
 
-const TASKS = [
-  { id: "t-queued", status: "queued", pr_url: null },
-  { id: "t-blocked", status: "blocked", pr_url: null },
-  { id: "t-running", status: "running", pr_url: null },
-  { id: "t-published", status: "running", pr_url: "https://github.com/o/r/pull/1" },
-  { id: "t-ready", status: "ready", pr_url: "https://github.com/o/r/pull/2" },
-  { id: "t-closed", status: "closed", pr_url: "https://github.com/o/r/pull/3" },
-];
+// What the planner says a cancel does (GET /v1/goals/{id}/cancel-effects, planner/goal_moves.cancel_effect).
+const EFFECT = { goal_id: "g-1", canceled: ["t-queued", "t-blocked"], stopped: ["t-running", "t-published"], left: ["t-ready"] };
+const NONE = { goal_id: "g-1", canceled: [], stopped: [], left: [] };
 
-test("canceling a goal cancels unstarted tasks, stops running ones, and leaves those with a pull request open", () => {
-  expect(cancelEffect(TASKS)).toEqual({
-    canceled: ["t-queued", "t-blocked"],
-    stopped: ["t-running", "t-published"],
-    left: ["t-ready"],
-  });
-});
+const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+const serving = (effect: unknown) => vi.stubGlobal("fetch", () => answer(effect));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -29,13 +19,14 @@ test("Cancel goal asks first, says what happens to the tasks, and links those it
   // Each task left is linked by its name, read from the Task API.
   const names: Record<string, string> = { "t-published": "Profile image picker", "t-ready": "Hint text contrast" };
   vi.stubGlobal("fetch", (url: string) => {
+    if (String(url).endsWith("/cancel-effects")) return answer(EFFECT);
     const id = String(url).split("/").pop()!;
-    return Promise.resolve(new Response(JSON.stringify({ id, title: "A long title", name: names[id] }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    return answer({ id, title: "A long title", name: names[id] });
   });
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <CancelGoal tasks={TASKS} onCancel={onCancel} />
+        <CancelGoal goalId="g-1" onCancel={onCancel} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -44,7 +35,7 @@ test("Cancel goal asks first, says what happens to the tasks, and links those it
 
   const dialog = await screen.findByTestId("cancel-goal");
   expect(onCancel).not.toHaveBeenCalled();
-  expect(dialog.textContent).toContain("2 tasks that have not started are canceled. 2 running tasks are stopped.");
+  await waitFor(() => expect(dialog.textContent).toContain("2 tasks that have not started are canceled. 2 running tasks are stopped."));
   expect(dialog.textContent).toContain("1 task has a pull request open and is left as it is. You do not have to do anything with it");
   expect((await screen.findByRole("link", { name: "Hint text contrast" })).getAttribute("href")).toBe("/tasks/t-ready");
 
@@ -55,10 +46,11 @@ test("Cancel goal asks first, says what happens to the tasks, and links those it
 });
 
 test("a goal with no tasks to cancel or stop says only that it takes in no more issues", async () => {
+  serving(NONE);
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <CancelGoal tasks={[]} onCancel={vi.fn(() => Promise.resolve())} />
+        <CancelGoal goalId="g-1" onCancel={vi.fn(() => Promise.resolve())} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -72,11 +64,12 @@ test("a goal with no tasks to cancel or stop says only that it takes in no more 
 });
 
 test("a goal whose plan created issues offers to close them, on unless turned off", async () => {
+  serving(NONE);
   const onCancel = vi.fn((_close: boolean) => Promise.resolve());
   const shown = render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <CancelGoal tasks={[]} createdIssues tracker="Jira" onCancel={onCancel} />
+        <CancelGoal goalId="g-1" createdIssues tracker="Jira" onCancel={onCancel} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -93,7 +86,7 @@ test("a goal whose plan created issues offers to close them, on unless turned of
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <CancelGoal tasks={[]} createdIssues tracker="Jira" onCancel={onCancel} />
+        <CancelGoal goalId="g-1" createdIssues tracker="Jira" onCancel={onCancel} />
       </MemoryRouter>
     </MantineProvider>,
   );

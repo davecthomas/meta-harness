@@ -261,6 +261,31 @@ def test_a_goals_issues_carry_their_titles_which_each_sweep_refreshes(api, parts
     assert shown[0]["title"] == "Crash on save, with a retry"
 
 
+def test_a_goal_is_served_with_its_moves_and_its_issues_with_where_each_stands(api, parts):
+    """The console draws these and decides none of them (planner/goal_moves.py, planner/board.py)."""
+    events, tracker, tasks = parts
+    label = _label()
+    goal = api.post(
+        "/v1/goals",
+        json={"statement": "Fix bugs", "repos": ["davecthomas/meta-harness"], "label": label},
+        headers=OPERATOR,
+    ).json()
+    tracker.add("davecthomas/meta-harness", _number(), body="Broken.", labels=[label], title="Crash on save")
+    _sweep(api, goal)
+
+    read = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert read["moves"][-1] == "cancel" and read["budget_alert"]["state"] == "ok" and read["ended"] is False
+    listed = api.get("/v1/goals", headers=OPERATOR).json()["goals"]
+    assert all("moves" in g and "budget_alert" in g for g in listed)
+
+    shown = api.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]
+    assert {"column", "says", "held_by_system", "fixable", "remove_effect", "set_aside_retry"} <= set(shown[0])
+    assert shown[0]["column"] in ("queued", "running") and shown[0]["held_by_system"] is None
+
+    effect = api.get(f"/v1/goals/{goal['id']}/cancel-effects", headers=OPERATOR).json()
+    assert set(effect) == {"goal_id", "canceled", "stopped", "left"}
+
+
 async def test_a_task_gets_its_issues_paths(api, parts):
     events, tracker, tasks = parts
     label = _label()

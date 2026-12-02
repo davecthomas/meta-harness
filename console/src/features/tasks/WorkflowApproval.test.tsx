@@ -22,7 +22,9 @@ function served(change: () => Promise<Response>, approve: () => Promise<Response
   });
   return posted;
 }
-const page = (task: Task, onChanged: (task: Task) => void = () => undefined) => <MantineProvider theme={theme}><WorkflowApproval task={task} onChanged={onChanged} /></MantineProvider>;
+// The task as the Task API serves it: its moves offer the approval while it waits on one (moves.served).
+const asServed = (task: Task): Task => ({ ...task, standing: { owner: "operator", situation: "workflow_change", moves: task.waiting_on === "workflow_change" ? ["approve_workflow_change", "cancel"] : ["cancel"], recommended: null } as Task["standing"] });
+const page = (task: Task, onChanged: (task: Task) => void = () => undefined) => <MantineProvider theme={theme}><WorkflowApproval task={asServed(task)} onChanged={onChanged} /></MantineProvider>;
 const shows = (digest: string, diff: string) => () => json({ digest, files: [".github/workflows/ci.yml"], diff });
 
 test("the whole change is shown, and approving it names exactly that change", async () => {

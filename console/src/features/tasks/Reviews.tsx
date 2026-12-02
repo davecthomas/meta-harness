@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { offers } from "./TaskManagerPanel";
 import { Alert, Anchor, Badge, Button, Card, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ReviewRound, type Task } from "../../api";
@@ -21,10 +22,12 @@ function nextLine(round: ReviewRound, taskId: string) {
   return <Text size="sm" c="dimmed">Still in progress</Text>;
 }
 
+// What a task in each status says when its pull request has no review yet: words only.
+const NO_REVIEW_YET: Record<string, string> = { running: "No review yet. The checks or the review are still running." };
+
 // Why a pull request has no review yet, from its task's state.
 function noReviewYet(task: Task): string {
-  if (task.status === "running") return "No review yet. The checks or the review are still running.";
-  return `No review: ${moneyText(task.status_reason) ?? task.status}.`;
+  return NO_REVIEW_YET[task.status] ?? `No review: ${moneyText(task.status_reason) ?? task.status}.`;
 }
 
 // Every review round on a task's pull request: the verdict, who reviewed which commit, the summary, the
@@ -45,7 +48,8 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
   }, [asked, rounds.length]);
   if (!rounds.length) return <Empty>{noReviewYet(task)}</Empty>;
   const repo = repoOf(task.pr_url);
-  const held = task.status === "running" && task.waiting_on === "review" ? rounds[rounds.length - 1].round : null;
+  // The served moves offer to start the fix run while the newest round waits for a person (moves.served).
+  const held = offers(task, "proceed_review") ? rounds[rounds.length - 1].round : null;
 
   async function answer(action: () => Promise<unknown>) {
     setBusy(true);

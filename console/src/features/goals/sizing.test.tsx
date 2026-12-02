@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, IssueProgress } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, columnOf, needOf } from "./GoalBoard";
+import { GoalBoard } from "./GoalBoard";
 import type { ServerNeed } from "../overview/needsYou";
 import { HeldActions, MUXXY_CLAIMING, NOT_SAVED, StrictIssuesEdit, doubtText, gapText, splitDrafts } from "./sizing";
 
@@ -39,6 +39,8 @@ const LARGE = issue(1, {
   paths: ["console/src/features/goals"],
   checks_named: ["npm test"],
   held_reason: "sized large: 22 files. Suggested split: Edit titles; Edit labels. Split it, or run it anyway",
+  // The planner asks about it (HELD), so it serves it in Needs attention (planner/board.py).
+  column: "attention",
 });
 
 function renderIn(element: React.ReactElement) {
@@ -61,18 +63,13 @@ function answering(body: unknown) {
 // The planner's need about the held issue: Run anyway or Split.
 const HELD: ServerNeed = { key: "k", what: "Run anyway or split", ref: LARGE.ref, action: "split_or_run", asks: "Run anyway or split", title: "", since: "", goal_id: "g-1", goal: "", label: "" };
 
-test("a held issue needs attention when the planner asks, and one with a gap runs where its task is", () => {
-  const gap = issue(2, { size: "small", missing: ["paths"] });
-  const byRef = new Map([LARGE, gap].map((i) => [i.ref, i]));
-  expect(columnOf(LARGE, byRef, new Set(), byRef, needOf([HELD]))).toBe("attention");
-  expect(columnOf(LARGE, byRef)).toBe("queued");
-  expect(columnOf(gap, byRef)).toBe("queued");
+test("a gap is said in words", () => {
   expect(gapText(["acceptance_checks", "paths", "testable_outcome"])).toBe("Missing acceptance checks, a Paths: line and a testable outcome");
   expect(gapText([])).toBeNull();
 });
 
 test("the board shows a held issue's size and why it is held, and a gap on the card of one that runs", () => {
-  const gap = issue(2, { size: "medium", missing: ["testable_outcome"] });
+  const gap = issue(2, { size: "medium", missing: ["testable_outcome"], column: "queued" });
   renderIn(<GoalBoard issues={[LARGE, gap]} tasks={{}} spend={{}} needs={[HELD]} actions={(i) => <HeldActions goalId="g-1" label={LABEL} issue={i} onChanged={() => {}} />} />);
 
   const attention = screen.getByTestId("column-attention");
@@ -221,7 +218,9 @@ test("Run anyway pressed as Muxxy takes the split says the planner's refusal and
     Promise.resolve(new Response(JSON.stringify({ detail: `${LARGE.ref} is being split: run it anyway once the split ends` }), { status: 409, headers: { "Content-Type": "application/json" } })),
   );
   const changed: number[] = [];
-  const late = { ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  // The planner serves each card's column (planner/board.py): Needs attention while the split is the owner's,
+  // Queued while Muxxy splits it.
+  const late = { ...LARGE, column: "attention" as const, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
   renderIn(<HeldActions goalId="g-1" label={LABEL} issue={late} onChanged={() => changed.push(1)} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
@@ -237,7 +236,9 @@ test("an open Split window keeps its edited drafts when a refresh says Muxxy is 
       : new Response(JSON.stringify({ detail: `${LARGE.ref} was split already` }), { status: 409, headers: { "Content-Type": "application/json" } })),
   );
   const changed: number[] = [];
-  const late = { ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  // The planner serves each card's column (planner/board.py): Needs attention while the split is the owner's,
+  // Queued while Muxxy splits it.
+  const late = { ...LARGE, column: "attention" as const, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
   const card = (issue: IssueProgress) => (
     <MantineProvider theme={theme}>
       <MemoryRouter>
@@ -276,7 +277,9 @@ test("on the Board, an open Split window keeps its edited drafts when Muxxy's ne
       ? new Response(JSON.stringify({ ref: LARGE.ref, drafts: [PART("Edit titles", "console/src/features/goals")] }), { status: 200, headers: { "Content-Type": "application/json" } })
       : new Response(JSON.stringify({ detail: "not here" }), { status: 404, headers: { "Content-Type": "application/json" } })),
   );
-  const late = { ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  // The planner serves each card's column (planner/board.py): Needs attention while the split is the owner's,
+  // Queued while Muxxy splits it.
+  const late = { ...LARGE, column: "attention" as const, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
   const board = (issue: IssueProgress, needs: ServerNeed[]) => (
     <MantineProvider theme={theme}>
       <MemoryRouter>
@@ -292,7 +295,7 @@ test("on the Board, an open Split window keeps its edited drafts when Muxxy's ne
   fireEvent.change(within(dialog).getByLabelText("Issue 1"), { target: { value: "My own title" } });
 
   // Muxxy takes another try: the need goes, and the card moves to Queued with no buttons.
-  view.rerender(board({ ...LARGE, muxxy_split: { splitting: true, says: "Muxxy is splitting this issue." } }, []));
+  view.rerender(board({ ...LARGE, column: "queued", muxxy_split: { splitting: true, says: "Muxxy is splitting this issue." } }, []));
   expect(screen.queryByTestId("column-attention")?.querySelector("[data-testid=issue-card]") ?? null).toBeNull();
   const queued = screen.getByTestId("column-queued");
   expect(within(queued).getByTestId("muxxy-splitting")).toBeTruthy();

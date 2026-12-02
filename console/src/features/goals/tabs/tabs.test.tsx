@@ -84,6 +84,9 @@ function goal(status: string, more: Record<string, unknown> = {}) {
     closed_at: ["met", "canceled"].includes(status) ? "2026-11-09T10:00:00Z" : null,
     spec: { name: "spec.md", chars: 10 },
     issues: [link],
+    // What the planner serves with the goal (planner/goal_moves.py): whether it is over or being planned.
+    ended: ["met", "canceled"].includes(status),
+    planning: status === "planning",
     ...more,
   };
 }
@@ -95,6 +98,11 @@ function renderPage(body: Record<string, unknown>) {
     if (url === "/v1/goals/g-1/issues") return respond({ issues: [progress] });
     if (url.startsWith("/v1/repos/")) return respond({ issues: [{ ref: "github:o/r#9", number: 9, title: "Waiting issue", labels: [], updated_at: "2026-11-08T20:00:00Z", held_by: null }] });
     if (url === "/v1/limits") return respond({ max_parallel: 4, max_sandboxes: 8 });
+    // The plan as the planner serves it: its decision says whether it is still being decided.
+    if (url === "/v1/goals/g-1/plan") {
+      const planning = body.status === "planning";
+      return respond({ ...body, plan: null, approved_at: body.plan_approved_at ?? null, decision: { state: planning ? "none" : "approved", says: "", buttons: [], planning } });
+    }
     return respond(body);
   });
   render(

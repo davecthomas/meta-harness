@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Group, NumberInput, Stack, Text, Textarea } fr
 import { IconUserCheck } from "@tabler/icons-react";
 import { api, type ReviewRound, type Task } from "../../api";
 import { PickedName, Unreadable } from "../../components/PickedName";
+import { offers } from "./TaskManagerPanel";
 
 // An operator's own review of a task's pull request, in place of leaving the round to the agent.
 //
@@ -17,9 +18,9 @@ interface Own {
   body: string;
 }
 
-// Whether a review can be taken over now: the task is running, has a pull request, and no one holds its review.
-export const canTakeOver = (task: Pick<Task, "status" | "pr_url" | "review_claimed_by">) =>
-  task.status === "running" && Boolean(task.pr_url) && !task.review_claimed_by;
+// Whether a review can be taken over now: the served moves offer it (moves.served) while the task runs with a
+// pull request and no one holds its review.
+export const canTakeOver = (task: Pick<Task, "standing">) => offers(task, "take_over_review");
 
 export function TakeOverReview(props: { task: Task; onChanged: (task: Task) => void; size?: "xs" | "sm"; variant?: string }) {
   const [busy, setBusy] = useState(false);
@@ -49,7 +50,8 @@ export function TakeOverReview(props: { task: Task; onChanged: (task: Task) => v
 // At the top of the task's page while an operator holds its review: what is happening, and once the agent's
 // review has finished, the form the operator gives their verdict with.
 export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds: ReviewRound[]; onChanged: (task: Task) => void }) {
-  const waiting = task.status === "running" && task.waiting_on === "operator_review";
+  // The verdict is asked for once the agent's review has finished: the served moves offer it then.
+  const waiting = offers(task, "give_verdict");
   const agent = rounds.length ? rounds[rounds.length - 1] : null;
   const [dropped, setDropped] = useState<Set<number>>(new Set());
   const [own, setOwn] = useState<Own[]>([]);
@@ -58,7 +60,7 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
   // The files the pull request changes, read as the Changes tab reads them: null while loading.
   const [changed, setChanged] = useState<string[] | null>(null);
   const [unreadable, setUnreadable] = useState<string | null>(null);
-  const reading = task.status === "running" && Boolean(task.review_claimed_by) && waiting;
+  const reading = Boolean(task.review_claimed_by) && waiting;
   useEffect(() => {
     if (!reading) return;
     let live = true;
@@ -74,7 +76,8 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
       live = false;
     };
   }, [reading, task.id]);
-  if (task.status !== "running" || !task.review_claimed_by) return null;
+  // Shown while someone holds the review: the served moves then offer to give it back.
+  if (!task.review_claimed_by || !offers(task, "release_review")) return null;
   const who = task.review_claimed_by;
   const findings = waiting && agent ? agent.findings : [];
   const keep = findings.map((_, i) => i + 1).filter((n) => !dropped.has(n));

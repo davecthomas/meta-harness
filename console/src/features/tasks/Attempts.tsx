@@ -5,7 +5,6 @@ import { notifications } from "@mantine/notifications";
 import { api, type AttemptsCompare } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { CandidateName, DecisionBadge } from "./words";
-import { diagnose } from "./diagnosis";
 
 // On a task that has not started: run it as several attempts at once, for an operator to compare and pick one.
 export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attempts: number; onSet: () => void }) {
@@ -37,15 +36,13 @@ export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attem
   );
 }
 
-// Why an attempt did not finish: what happened in words where the recorded reason is one the console knows,
-// with the reason as recorded under it.
-function WhyNot({ detail }: { detail: string }) {
-  const known = diagnose({ status: "failed", reason: detail });
-  const named = known && !known.kind.startsWith("other:");
+// Why an attempt did not finish: what happened in words, as the server names it (why), with the reason as
+// recorded under it.
+function WhyNot({ detail, why }: { detail: string; why?: string | null }) {
   return (
     <Stack gap={0} data-testid="attempt-why">
-      {named && <Text size="xs" c="red">{known.summary}</Text>}
-      <Text size="xs" c={named ? "dimmed" : "red"}>Recorded: {detail}</Text>
+      {why && <Text size="xs" c="red">{why}</Text>}
+      <Text size="xs" c={why ? "dimmed" : "red"}>Recorded: {detail}</Text>
     </Stack>
   );
 }
@@ -101,7 +98,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                 <Text size="xs" c="dimmed">
                   ${Number(a.spent_usd ?? 0).toFixed(2)} spent · {a.files.length} {a.files.length === 1 ? "file" : "files"} changed · {added} {added === 1 ? "line" : "lines"} added, {removed} removed
                 </Text>
-                {a.decision !== "finished" && a.detail && <WhyNot detail={a.detail} />}
+                {a.decision !== "finished" && a.detail && <WhyNot detail={a.detail} why={a.why} />}
                 {a.patch && <PatchView patch={a.patch} />}
                 {compare.waiting && a.decision === "finished" && (
                   <Button

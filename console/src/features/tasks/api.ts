@@ -80,6 +80,8 @@ export interface AttemptsCompare {
     candidate: string | null;
     decision: string;
     detail: string | null;
+    // What an unfinished attempt's failure was, in words, when the server knows it (supervisor/explain.py).
+    why?: string | null;
     spent_usd: string | null;
     files: { path: string; additions: number; deletions: number }[];
     patch: string;
@@ -128,6 +130,8 @@ export interface SupervisorState {
   every_seconds: number;
   last_pass: { at?: string; error?: string | null; failed_at?: string; looked_at?: number; errors?: string[]; owners?: Record<string, number> } | null;
   sweeps_failing?: Record<string, { at: string; errors: string[] }>;
+  // Whether its last pass is older than it should be, or it has not finished one: the planner decides.
+  late?: boolean;
 }
 
 // The tasks feature's calls; src/api.ts spreads them into `api`.

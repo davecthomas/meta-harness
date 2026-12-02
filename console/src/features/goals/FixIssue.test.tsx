@@ -30,7 +30,12 @@ const MARKED: IssueProgress = {
   doubts: [{ part: "paths", reason: "it leaves out the tests" }],
   paths: ["src/save.py"],
   checks_named: [],
+  // As the planner serves it (planner/board.py): queued, and Fix with AI offered for what its sizing marks.
+  column: "queued",
+  fixable: true,
 };
+// What the planner says while the issue's task runs: its run has read the issue already.
+const RUNNING_NOTE = "Its task is running and has already read the issue. If you accept a draft now, Muxxy saves it for the task's next run.";
 
 const DRAFTS = {
   ref: REF,
@@ -169,7 +174,7 @@ test("a 409 for a running task shows its message and keeps the draft, which acce
 test("a running task's card says so, and a draft refused while it runs shows the planner's message", async () => {
   const later = "github:o/r#4's task t-9 is running, and its run has the issue's text already, so the issue is left as it is. Fix with AI once the task ends";
   const asked = stub({ [DRAFT_URL]: [{ status: 409, body: { detail: later } }] });
-  board(() => {}, { ...MARKED, task_id: "t-9", task_status: "running" });
+  board(() => {}, { ...MARKED, task_id: "t-9", task_status: "running", column: "running", fix_note: RUNNING_NOTE });
 
   const card = screen.getByTestId("column-running");
   expect(within(card).getByTestId("fix-running").textContent).toContain("Its task is running");
@@ -185,7 +190,7 @@ test("a running task's card says so, and a draft refused while it runs shows the
 
 test("an ended task's card says nothing about a run", () => {
   stub({});
-  board(() => {}, { ...MARKED, task_id: "t-9", task_status: "failed" });
+  board(() => {}, { ...MARKED, task_id: "t-9", task_status: "failed", column: "stopped" });
   expect(screen.getByRole("button", { name: "Fix with AI" })).toBeTruthy();
   expect(screen.queryByTestId("fix-running")).toBeNull();
 });
@@ -228,7 +233,7 @@ test("a board with no goal named, or an issue with no marks, offers no Fix with 
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <GoalBoard issues={[MARKED, { ...MARKED, ref: "github:o/r#5", missing: [], doubts: [] }]} tasks={{}} spend={{}} />
+        <GoalBoard issues={[MARKED, { ...MARKED, ref: "github:o/r#5", missing: [], doubts: [], fixable: false }]} tasks={{}} spend={{}} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -241,7 +246,7 @@ test("on a goal's board only the marked, open issue offers Fix with AI", () => {
     <MantineProvider theme={theme}>
       <MemoryRouter>
         <GoalBoard
-          issues={[MARKED, { ...MARKED, ref: "github:o/r#5", missing: [], doubts: [] }, { ...MARKED, ref: "github:o/r#6", state: "closed" }]}
+          issues={[MARKED, { ...MARKED, ref: "github:o/r#5", missing: [], doubts: [], fixable: false }, { ...MARKED, ref: "github:o/r#6", state: "closed", column: "done", fixable: false }]}
           tasks={{}}
           spend={{}}
           goalId="g-1"

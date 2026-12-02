@@ -21,6 +21,9 @@ const ROUND: ReviewRound = {
   review_url: null, reviewed_at: null, run_id: "t-1:run-2", next: { kind: "under_way" },
 };
 
+// The task as the Task API serves it: its moves offer the fix run while it waits on its review (moves.served).
+const asServed = (task: Task): Task => ({ ...task, standing: { owner: "operator", situation: "review_hold", moves: task.waiting_on === "review" ? ["proceed_review", "cancel"] : ["cancel"], recommended: task.waiting_on === "review" ? "proceed_review" : null } as Task["standing"] });
+
 function show(task: Task) {
   const asked: { url: string; body: any }[] = [];
   const answered: number[] = [];
@@ -31,7 +34,7 @@ function show(task: Task) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <Reviews task={task} rounds={[ROUND]} onAnswered={() => answered.push(1)} />
+        <Reviews task={asServed(task)} rounds={[ROUND]} onAnswered={() => answered.push(1)} />
       </MemoryRouter>
     </MantineProvider>,
   );

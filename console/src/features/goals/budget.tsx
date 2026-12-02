@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Alert, Anchor, Badge, Button, Group, Modal, NumberInput, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { IconCoin, IconPlayerPlay } from "@tabler/icons-react";
-import { api, type Goal } from "../../api";
+import { api, type BudgetAlertServed, type Goal } from "../../api";
 import type { BudgetResume } from "./api";
 import { BudgetEdit, type FieldProps } from "./GoalFields";
 import { InlineEdit, refusal } from "./InlineEdit";
@@ -10,45 +10,31 @@ import { InlineEdit, refusal } from "./InlineEdit";
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
 // it is reached, the alert for a goal past it, and the one-step Resume that raises it.
 
-type Standing = "ok" | "over" | "blocked";
-type Budgeted = Pick<Goal, "status" | "max_usd" | "budget_mode" | "budget_block_at" | "budget_state" | "spent_usd" | "cost_usd">;
+type Standing = BudgetAlertServed["state"];
 
 const usd = (value: string | number | null | undefined) => `$${Number(value ?? 0).toFixed(2)}`;
 
-// Where the goal stands against its budget. spent: what the page has added up from the goal's runs, which is
-// newer than the planner's last look; without it, the planner's own answer.
 // What the goal has spent, the one figure every page shows for it: what its tasks' runs cost (cost_usd, the
 // total of its Spend window). Before that is read, the spend the planner recorded at its last look.
 export function spentOf(goal: Pick<Goal, "spent_usd" | "cost_usd">): number {
   return Number(goal.cost_usd ?? goal.spent_usd ?? 0) || 0;
 }
 
-export function budgetStanding(goal: Budgeted, spent?: number): Standing {
-  if (!goal.max_usd) return "ok";
-  if (goal.status === "budget_exhausted" || goal.budget_state === "blocked") return "blocked";
-  if (spent === undefined) return goal.budget_state ?? "ok";
-  if (goal.budget_block_at && spent >= Number(goal.budget_block_at)) return "blocked";
-  return spent >= Number(goal.max_usd) || goal.budget_state === "over" ? "over" : "ok";
+// How the goal stands against its budget, as the planner serves it (planner/goal_moves.budget_alert). A goal
+// read before the planner served it is taken as within its budget.
+const WITHIN: BudgetAlertServed = { state: "ok", words: "", title: "", says: "" };
+export function budgetOf(goal: Pick<Goal, "budget_alert">): BudgetAlertServed {
+  return goal.budget_alert ?? WITHIN;
 }
-
-// The words after the spend, for a goal past its budget: "over budget, stops at $11.00".
-export function budgetWords(goal: Budgeted, spent?: number): string | null {
-  const standing = budgetStanding(goal, spent);
-  if (standing === "ok") return null;
-  if (standing === "blocked") return "stopped by its budget";
-  return goal.budget_block_at ? `over budget, stops at ${usd(goal.budget_block_at)}` : "over budget, and it keeps going";
-}
-
-// Whether the goal's budget can stop it: every goal's does, unless the deployment's budget policy only tracks.
-export const budgetStops = (goal: Pick<Goal, "max_usd" | "budget_policy">) => Boolean(goal.max_usd) && goal.budget_policy !== "track";
 
 export const budgetColor = (standing: Standing) => (standing === "blocked" ? "red" : standing === "over" ? "orange" : "blue");
 
 // In a list: nothing for a goal within its budget, else how it stands.
-export function BudgetMark({ goal }: { goal: Budgeted }) {
-  const standing = budgetStanding(goal);
-  if (standing === "ok") return null;
-  return <Badge color={budgetColor(standing)} variant="light" tt="none">{standing === "blocked" ? "stopped by budget" : "over budget"}</Badge>;
+const MARK: Record<Standing, string> = { ok: "", over: "over budget", blocked: "stopped by budget" };
+export function BudgetMark({ goal }: { goal: Pick<Goal, "budget_alert"> }) {
+  const { state } = budgetOf(goal);
+  if (!MARK[state]) return null;
+  return <Badge color={budgetColor(state)} variant="light" tt="none">{MARK[state]}</Badge>;
 }
 
 export function OverageEdit({ goal, readOnly, save }: FieldProps) {
@@ -248,33 +234,16 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
   );
 }
 
-// On the goal's page: a goal past its budget says so, and offers Resume unless its budget only warns.
-export function BudgetAlert({ goal, spent, onResumed }: { goal: Goal; spent?: number; onResumed: () => void }) {
-  const standing = budgetStanding(goal, spent);
-  if (standing === "ok") return null;
-  const shown = usd(spent ?? spentOf(goal));
-  const warns = !budgetStops(goal);
+// On the goal's page: a goal past its budget says so, in the planner's words, and offers Raise budget when the
+// goal's served moves do.
+export function BudgetAlert({ goal, onResumed }: { goal: Goal; onResumed: () => void }) {
+  const alert = budgetOf(goal);
+  if (!alert.says) return null;
   return (
-    <Alert
-      color={budgetColor(standing)}
-      title={standing === "blocked" ? "Stopped by its budget" : "Over budget"}
-      icon={<IconCoin size={18} />}
-      mb="md"
-      role="alert"
-      data-testid="budget-alert"
-    >
+    <Alert color={budgetColor(alert.state)} title={alert.title} icon={<IconCoin size={18} />} mb="md" role="alert" data-testid="budget-alert">
       <Stack gap="sm" align="flex-start">
-        <Text size="sm">
-          {shown} spent of {usd(goal.max_usd)}: {budgetWords(goal, spent)}.{" "}
-          {standing === "blocked"
-            ? "No new task starts, and running tasks pause before their next run."
-            : goal.budget_policy === "track"
-              ? "The budget policy only tracks spend, so nothing is stopped."
-              : warns
-              ? "Its budget only warns, so nothing is stopped."
-              : "The goal keeps running until it reaches that amount."}
-        </Text>
-        {!warns && <ResumeBudget goalId={goal.id} goal={goal} onResumed={onResumed} size="xs" />}
+        <Text size="sm">{alert.says}</Text>
+        {goal.moves?.includes("raise_budget") && <ResumeBudget goalId={goal.id} goal={goal} onResumed={onResumed} size="xs" />}
       </Stack>
     </Alert>
   );

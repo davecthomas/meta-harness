@@ -35,6 +35,9 @@ function goal(status = "active", more: Record<string, unknown> = {}) {
     started_at: "2026-11-08T20:41:00Z",
     closed_at: ["met", "canceled"].includes(status) ? "2026-11-09T10:00:00Z" : null,
     issues: [],
+    // What the planner serves with the goal (planner/goal_moves.py).
+    ended: ["met", "canceled"].includes(status),
+    moves: ["met", "canceled"].includes(status) ? ["reopen"] : ["sweep", "pause", "cancel"],
     ...more,
   };
 }

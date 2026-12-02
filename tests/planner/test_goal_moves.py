@@ -1,0 +1,85 @@
+"""What a person may do to a goal, its budget alert and what canceling it does, decided by the planner."""
+
+import pytest
+
+from meta_harness.planner import goal_moves
+from meta_harness.planner.store import AUTONOMY
+
+
+def _goal(status: str = "active", autonomy: str = "standard", **fields) -> dict:
+    return {
+        "id": "g-1",
+        "status": status,
+        "autonomy": autonomy,
+        "started_at": "2026-12-01T00:00:00+00:00",
+        "max_usd": None,
+        "budget_policy": "block",
+        "budget_block_at": None,
+        "budget_state": "ok",
+        "spent_usd": "0",
+        "cost_usd": "0",
+        **fields,
+    }
+
+
+@pytest.mark.parametrize("autonomy", AUTONOMY)
+def test_each_status_offers_its_owner_the_goals_controls_best_first_at_every_autonomy(autonomy):
+    # Nothing here is a step Muxxy takes by itself at any level: each autonomy is offered the same.
+    assert goal_moves.for_goal(_goal("active", autonomy)) == ["sweep", "pause", "cancel"]
+    assert goal_moves.for_goal(_goal("paused", autonomy, started_at=None)) == ["start", "cancel"]
+    assert goal_moves.for_goal(_goal("paused", autonomy)) == ["resume", "cancel"]
+    assert goal_moves.for_goal(_goal("stalled", autonomy)) == ["resume", "cancel"]
+    assert goal_moves.for_goal(_goal("planning", autonomy)) == ["cancel"]
+    assert goal_moves.for_goal(_goal("met", autonomy)) == ["reopen"]
+    assert goal_moves.for_goal(_goal("canceled", autonomy)) == ["reopen"]
+
+
+@pytest.mark.parametrize("autonomy", AUTONOMY)
+def test_raising_the_budget_is_always_the_owners_and_comes_first_once_the_budget_stops_the_goal(autonomy):
+    over = _goal("active", autonomy, max_usd="10", budget_block_at="11", cost_usd="10.50")
+    assert goal_moves.for_goal(over) == ["raise_budget", "sweep", "pause", "cancel"]
+    stopped = _goal("budget_exhausted", autonomy, max_usd="10", budget_block_at="11", cost_usd="11")
+    assert goal_moves.for_goal(stopped) == ["raise_budget", "cancel"]
+    # A budget the deployment's policy only tracks stops nothing, so raising it is not asked.
+    tracked = _goal("active", autonomy, max_usd="10", budget_policy="track", cost_usd="12")
+    assert "raise_budget" not in goal_moves.for_goal(tracked)
+    assert "raise_budget" not in goal_moves.for_goal(_goal("active", autonomy, max_usd="10", cost_usd="3"))
+
+
+def test_a_goal_whose_work_an_outside_system_holds_still_offers_its_owner_only_the_goal_controls():
+    held = _goal("active", standing={"state": "outside", "outside": "github_actions"})
+    assert goal_moves.for_goal(held) == ["sweep", "pause", "cancel"]
+
+
+def test_the_budget_alert_reads_the_spend_now_and_says_whether_the_budget_stops_the_goal():
+    assert goal_moves.budget_alert(_goal(max_usd="10", cost_usd="4"))["state"] == "ok"
+    over = goal_moves.budget_alert(_goal(max_usd="10", budget_block_at="11.00", cost_usd="10.5"))
+    assert (over["state"], over["words"]) == ("over", "over budget, stops at $11.00")
+    assert over["says"] == (
+        "$10.50 spent of $10.00: over budget, stops at $11.00. The goal keeps running until it reaches that amount."
+    )
+    # The runs' cost is newer than the planner's last look: it decides.
+    blocked = goal_moves.budget_alert(_goal(max_usd="10", budget_block_at="11.00", cost_usd="11", budget_state="over"))
+    assert (blocked["state"], blocked["title"]) == ("blocked", "Stopped by its budget")
+    tracked = goal_moves.budget_alert(_goal(max_usd="10", budget_policy="track", cost_usd="12"))
+    assert tracked["words"] == "over budget, and it keeps going" and "only tracks spend" in tracked["says"]
+    assert goal_moves.budget_alert(_goal("budget_exhausted", max_usd="10", cost_usd="1"))["state"] == "blocked"
+
+
+def test_give_serves_the_moves_alert_and_phase_on_each_goal():
+    goals = [_goal("planning"), _goal("met")]
+    goal_moves.give(goals)
+    assert goals[0]["planning"] and not goals[0]["ended"] and goals[1]["ended"]
+    assert goals[1]["moves"] == ["reopen"] and goals[0]["budget_alert"]["state"] == "ok"
+
+
+def test_a_cancel_cancels_what_has_not_started_stops_what_runs_and_leaves_open_pull_requests():
+    tasks = [
+        {"id": "q", "status": "queued"},
+        {"id": "b", "status": "blocked"},
+        {"id": "r", "status": "running", "pr_url": "https://github.com/o/r/pull/1"},
+        {"id": "p", "status": "ready", "pr_url": "https://github.com/o/r/pull/2"},
+        {"id": "u", "status": "review_unresolved"},
+        {"id": "c", "status": "closed", "pr_url": "https://github.com/o/r/pull/3"},
+    ]
+    assert goal_moves.cancel_effect(tasks) == {"canceled": ["q", "b"], "stopped": ["r"], "left": ["p"]}

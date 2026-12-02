@@ -41,7 +41,34 @@ MOVES = {
     "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub again.",
     "add_model_key": "Open Settings at Model keys, to add a model key.",
     "install_app": "Open GitHub at Muxxy's GitHub App, to install it on the repository or give it access.",
+    # What a task's own page holds a form for: each is a move like any other, drawn by its own panel.
+    "raise_task_budget": "Raise the task's spend limit, or its goal's budget, so the held run starts.",
+    "end_task": "End the task held for budget. Its pull request stays open.",
+    "proceed_review": "Start the fix run now, for the findings left once wrong ones are dismissed.",
+    "give_verdict": "Give the verdict of the review round a person took over.",
+    "release_review": "Give the review round back to the agent's verdict.",
+    "approve_workflow_change": "Approve the workflow change and push it.",
+    "take_over_review": "Take over the running review round, to give its verdict yourself.",
 }
+# The moves whose form is on the task's page, by the situation that offers them.
+ON_THE_PAGE = {
+    "budget_hold": ("raise_task_budget", "end_task"),
+    "budget_hold_ceiling": ("end_task",),
+    "review_hold": ("proceed_review",),
+    "operator_review": ("give_verdict", "release_review"),
+    "workflow_change": ("approve_workflow_change", "cancel"),
+}
+# What a running task waits on while each of those moves is still its answer. The supervisor's record is a pass
+# behind the task, so such a move is offered only while the task still waits on it.
+ON_THE_PAGE_WAIT = {
+    "raise_task_budget": "budget",
+    "end_task": "budget",
+    "proceed_review": "review",
+    "give_verdict": "operator_review",
+    "approve_workflow_change": "workflow_change",
+}
+# The task statuses a person may cancel from: work that has not ended. A failed task has ended already.
+CANCELABLE = ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
 # The move that takes a person to what only they can give, by the situation that asks for it.
 PERMISSION_MOVES = {
     "needs_github_connection": "reconnect_github",
@@ -51,9 +78,11 @@ PERMISSION_MOVES = {
 
 
 def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
-    """The moves for an operator's task in this situation, best first. Empty where the task's page holds the
-    control already (a budget hold, a review hold) or the failure's own message offers the way out."""
+    """The moves for an operator's task in this situation, best first. A budget hold, a review hold, a review a
+    person took and a workflow change offer the moves their own panel on the task's page draws (ON_THE_PAGE)."""
     conflict = facts.mergeable == "conflict"
+    if situation in ON_THE_PAGE:
+        return ON_THE_PAGE[situation]
     if situation in PERMISSION_MOVES:
         return (PERMISSION_MOVES[situation], "retry", "cancel")
     if situation == "review_clean_conflict":
@@ -112,3 +141,47 @@ def account(facts: "Facts") -> str:
         left = f"left {facts.findings_open} finding{'s' if facts.findings_open != 1 else ''} open"
         parts = [f"its review {left}"] if facts.reviews == 1 else [passed, f"the last {left}"]
     return ", and ".join(parts)
+
+
+def served(standing: dict | None, task: dict) -> dict | None:
+    """The task's standing as a page reads it: the moves a person is offered now, best first, the one marked as
+    recommended, and what went wrong (explain.diagnose). The console draws these and decides nothing.
+
+    The supervisor's record is a pass behind the task: a move whose form answers a wait is kept only while the
+    task still waits on it. Work an outside system holds offers nothing. A person may always stop work that has
+    not ended (cancel), take over a running review, and run again a canceled task nothing else runs again: none
+    of those is a step Muxxy takes itself, at any autonomy, so each is offered whoever has the task."""
+    from meta_harness.supervisor import explain
+
+    if standing is None:
+        return None
+    status = str(task.get("status") or "")
+    owner = str(standing.get("owner") or "")
+    situation = str(standing.get("situation") or "")
+    diagnosis = explain.diagnose(task, situation)
+    if owner == "outside" or (status == "queued" and (task.get("held") or {}).get("kind") == "outside"):
+        return {**standing, "moves": [], "recommended": None, "diagnosis": diagnosis}
+    asked = owner == "operator" or situation == "set_aside"
+    offered = [str(move) for move in standing.get("moves") or []] if asked else []
+    waits = str(task.get("waiting_on") or "")
+    offered = [
+        move
+        for move in offered
+        if move not in ON_THE_PAGE_WAIT or (status == "running" and waits == ON_THE_PAGE_WAIT[move])
+    ]
+    # A task that ended cannot be canceled: the Task API refuses it, so no button offers it. A review is given
+    # back only while someone holds it, which is read from the task below.
+    offered = [move for move in offered if (move != "cancel" or status in CANCELABLE) and move != "release_review"]
+    # Only a move the supervisor ranked for a person is recommended: the ones always open to a person are not.
+    recommended = offered[0] if asked and offered else None
+    if status == "canceled" and situation == "canceled" and task.get("task_type") != "plan":
+        offered.append("retry")
+    if status == "running" and task.get("pr_url") and not task.get("review_claimed_by") and not waits:
+        offered.append("take_over_review")
+    if status == "running" and task.get("review_claimed_by"):
+        # Whoever took the review over may give it back at any point, before the agent's review ends too.
+        offered.append("release_review")
+    if status in CANCELABLE and not task.get("cancel_requested") and not standing.get("over"):
+        offered.append("cancel")
+    offered = list(dict.fromkeys(offered))
+    return {**standing, "moves": offered, "recommended": recommended, "diagnosis": diagnosis}

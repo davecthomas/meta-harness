@@ -128,6 +128,11 @@ def test_each_action_says_what_its_button_is_for_from_the_records():
 _PLANNING = {"id": "g-1", "status": "planning"}
 
 
+def _core(decision: dict) -> dict:
+    """The decision's sentence and buttons, without what a page draws around them."""
+    return {key: decision[key] for key in ("state", "says", "buttons", "yolo_stop") if key in decision}
+
+
 def test_a_running_review_offers_approve_now_as_a_link_and_no_button():
     plan = {"version": 2, "drafts": [{}]}
     review = {"state": "running", "version": 2, "model": "Gemini"}
@@ -164,7 +169,7 @@ def test_yolo_spend_stop_keeps_approve_for_a_ready_plan_and_stops_runs():
     assert ready.get("yolo_stop") is None
 
     invalid = actions.plan_decision(goal, {**plan, "invalid": ["too large"]}, yolo_stop=reason)
-    assert invalid == {
+    assert _core(invalid) == {
         "state": "waiting",
         "says": reason,
         "buttons": [{"action": "replan", "label": "Plan again"}],
@@ -188,7 +193,7 @@ def test_a_plan_being_approved_says_its_progress_and_offers_no_button():
     assert any(b["action"] == "approve_plan" for b in waiting["buttons"])
 
     running = actions.plan_decision(_PLANNING, {**plan, "approving": True})
-    assert running == {
+    assert _core(running) == {
         "state": "approving",
         "says": "Starting the goal. Creating its tasks: 1 of 2 so far.",
         "buttons": [],

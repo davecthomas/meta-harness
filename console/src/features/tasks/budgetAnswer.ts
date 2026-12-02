@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Task } from "../../api";
+import { offers } from "./TaskManagerPanel";
 
 // An answer to a budget hold is queued for the task's workflow and handed over at the scheduler's next pass, so
 // for a few seconds after it is accepted the task still reads as held, with its old reason. Until the workflow
@@ -22,7 +23,8 @@ export interface Sent {
   at: string;
 }
 
-const held = (task: Task) => task.status === "running" && task.waiting_on === "budget";
+// Whether the task still waits on an answer to its hold: the served moves offer one only while it does.
+const held = (task: Task) => offers(task, "end_task");
 
 // How two of the task's updated_at compare: below 0 when a is the earlier. A read that was on its way when the
 // answer was sent can arrive after it, with the task as it was before: only a later write ends the wait.

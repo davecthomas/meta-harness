@@ -102,8 +102,16 @@ def for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool = Fa
     if action and plan is not None:
         claimed = taken_at(goal["id"], action, int(plan["version"]))
         if claimed is None or datetime.now(UTC) - claimed < STARTS_WITHIN:
+            # Nothing of the step Muxxy takes is offered: no button, no link, no review to run in its place.
             kept = {key: value for key, value in decision.items() if key != "link"}
-            return {**kept, "says": DOING[action], "buttons": [], "acts": action}
+            return {
+                **kept,
+                "says": DOING[action],
+                "buttons": [],
+                "acts": action,
+                "review_button": None,
+                "review_again": None,
+            }
         return {**decision, "says": f"{NOT_STARTED} {decision['says']}"}
     if goal.get("autonomy") == YOLO and goal.get("status") == "planning" and (why := stopped(goal, decision)):
         return {**decision, "says": f"{why} {decision['says']}"}

@@ -2,12 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Group, List, Paper, Text, Title, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconCircleCheck } from "@tabler/icons-react";
-import { api, refLabel, type Task } from "../../api";
+import { api, refLabel, type IssueProgress } from "../../api";
 import type { GoalPlan } from "./api";
 
-// How a task's reason starts when its run changed nothing because the base branch has the work
-// (run_service/shared.py ALREADY_DONE_REASON).
-export const ALREADY_DONE_REASON = "the work is already on the base branch: ";
 const PLANNED = /^already done:\s*/i;
 const SAME = /^same work as\b/i;
 
@@ -24,8 +21,9 @@ export interface DoneAlready {
 }
 
 // What the plan left out because the repository already had it, or because another issue asks for the same
-// change, and the tasks that closed because their work was already on the base branch.
-export function found(plan: GoalPlan["plan"] | null | undefined, tasks: Task[]): DoneAlready[] {
+// change, and the issues whose tasks closed because their work was already on the base branch: the planner
+// serves where (planner/board.py already_done).
+export function found(plan: GoalPlan["plan"] | null | undefined, issues: IssueProgress[]): DoneAlready[] {
   const titles = new Map((plan?.issues ?? []).map((i) => [i.ref, i.title]));
   const out: DoneAlready[] = [];
   for (const item of plan?.items ?? []) {
@@ -36,10 +34,9 @@ export function found(plan: GoalPlan["plan"] | null | undefined, tasks: Task[]):
   (plan?.gaps ?? []).forEach((gap, n) => {
     if (PLANNED.test(gap.trim())) out.push({ key: `gap:${n}`, by: "plan", ref: "", taskId: "", title: "", where: gap.trim().replace(PLANNED, "") });
   });
-  for (const task of tasks) {
-    const reason = task.status_reason ?? "";
-    if (task.status !== "closed" || !reason.startsWith(ALREADY_DONE_REASON)) continue;
-    out.push({ key: `task:${task.id}`, by: "task", ref: "", taskId: task.id, title: task.title ?? "", where: reason.slice(ALREADY_DONE_REASON.length) });
+  for (const issue of issues) {
+    if (!issue.already_done || !issue.task_id) continue;
+    out.push({ key: `task:${issue.task_id}`, by: "task", ref: "", taskId: issue.task_id, title: issue.title ?? "", where: issue.already_done });
   }
   return out;
 }
@@ -47,7 +44,7 @@ export function found(plan: GoalPlan["plan"] | null | undefined, tasks: Task[]):
 // On a goal's page: the work the goal asked for that needed no building, each with where it already is. So an
 // operator sees that an issue was looked at and found done, and can check the place named, without opening the
 // plan or each task. Nothing is shown for a goal with none.
-export function AlreadyDone({ goalId, tasks, watch }: { goalId: string; tasks: Task[]; watch?: string }) {
+export function AlreadyDone({ goalId, issues, watch }: { goalId: string; issues: IssueProgress[]; watch?: string }) {
   const [plan, setPlan] = useState<GoalPlan["plan"] | null>(null);
   const [opened, setOpened] = useState(false);
 
@@ -60,7 +57,7 @@ export function AlreadyDone({ goalId, tasks, watch }: { goalId: string; tasks: T
     };
   }, [goalId, watch]);
 
-  const items = useMemo(() => found(plan, tasks), [plan, tasks]);
+  const items = useMemo(() => found(plan, issues), [plan, issues]);
   if (!items.length) return null;
   const planned = items.filter((i) => i.by === "plan").length;
   const checked = items.length - planned;

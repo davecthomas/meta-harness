@@ -1,7 +1,7 @@
 import type { Need } from "./needActions";
 import { call, query } from "../../client";
 import { sourceQuery, type IssueSource } from "../trackers/api";
-import type { Goal, IssueLink, Page } from "../../api";
+import type { Diagnosis, Goal, IssueLink, Page } from "../../api";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 
 export interface LabelCount {
@@ -79,6 +79,20 @@ export interface PlanAsk {
   link?: { action: "approve_plan"; label: string };
   // The step Muxxy is taking itself, in place of the buttons; says what it is doing.
   acts?: string;
+  // What the page draws around the decision, decided with it (planner/actions.py plan_decision). Optional only
+  // for a planner older than them.
+  // Whether the plan is still being decided: the goal is planning.
+  planning?: boolean;
+  // The review's finding ids as the page groups them.
+  findings?: { blocking: string[]; advice: string[]; fixed: string[] };
+  // Whether the review still asks something, so it is shown before the tasks.
+  review_first?: boolean;
+  // The review section's own button, or null when no review is offered.
+  review_button?: { action: "review_plan"; label: string } | null;
+  // A review of this version that did not finish: said in the decision's box with the button that runs it again.
+  review_again?: { says: string; action: "review_plan"; label: string } | null;
+  // While the planner drafts: what happens next at the goal's autonomy.
+  note?: string;
 }
 
 export interface PlanGlance {
@@ -199,6 +213,8 @@ export interface IssueProgress {
   task_status: string | null;
   task_status_reason: string | null;
   task_waiting_on?: string | null;
+  // What went wrong with it, as the server says it (supervisor/explain.py): its refusal, or its task's failure.
+  diagnosis?: Diagnosis | null;
   pr_url: string | null;
   pr_state: "open" | "merged" | "closed" | null;
   checks: { head_sha: string | null; state: "passed" | "failed" | "pending" | "none"; failed: string[] } | null;
@@ -240,6 +256,28 @@ export interface IssueProgress {
   // the card shows says in place of Split and Run anyway. If the split is late, splitting is false and says why
   // the buttons are back. Null when Muxxy is not splitting it.
   muxxy_split?: { splitting: boolean; says: string } | null;
+  // Decided by the planner (planner/board.py) and drawn as served: the Board's column and the card's line, whether
+  // its task is at work, the outside system holding it, whether Fix with AI is offered and what it says first,
+  // what removing it does, whether a set-aside issue offers Try again, and where work found already done is.
+  column?: BoardColumn;
+  says?: string;
+  at_work?: boolean;
+  split_in_place?: boolean;
+  held_by_system?: string | null;
+  fixable?: boolean;
+  fix_note?: string | null;
+  remove_effect?: { text: string; leaves_pull_request: boolean };
+  set_aside_retry?: boolean;
+  already_done?: string | null;
+}
+
+export type BoardColumn = "queued" | "running" | "review" | "done" | "attention" | "stopped";
+
+// What canceling a goal does to its tasks (GET /v1/goals/{id}/cancel-effects): task ids by what happens to them.
+export interface CancelEffects {
+  canceled: string[];
+  stopped: string[];
+  left: string[];
 }
 
 export interface LeftOut {
@@ -375,6 +413,8 @@ export const goalsApi = {
       method: "POST",
       body: JSON.stringify({ close_issues: closeIssues }),
     }),
+  // What canceling the goal would do to its tasks, by the rule the cancel applies.
+  cancelEffects: (id: string) => call<CancelEffects>(`/v1/goals/${id}/cancel-effects`),
   // What an ended goal left open: the open issues it created, and closing them as not planned.
   leftOpen: (id: string) => call<{ issues: { ref: string; title: string }[] }>(`/v1/goals/${id}/left-open`),
   closeLeftOpen: (id: string) => call<{ closed: string[]; errors: string[] }>(`/v1/goals/${id}/close-left-open`, { method: "POST" }),
