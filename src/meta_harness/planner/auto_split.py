@@ -67,6 +67,8 @@ def promised_at(ref: str, attempt: int) -> datetime:
             "ON CONFLICT (ref, try) DO UPDATE SET ref = EXCLUDED.ref RETURNING promised_at",
             (ref, attempt),
         ).fetchone()
+    if row is None:
+        raise RuntimeError(f"no auto split promise row for {ref} try {attempt}")
     return row[0]
 
 
