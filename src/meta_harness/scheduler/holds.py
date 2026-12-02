@@ -99,9 +99,24 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
             "since": row["since"].isoformat(),
             "last_checked": row["last_checked"].isoformat(),
             "detail": row["detail"],
+            **whose(row["kind"], row["detail"] or {}),
         }
         for row in rows
     }
+
+
+# The holds a person lifts, and the move that does it: a goal's budget is its owner's to raise at every level of
+# autonomy (a spend limit is a hard cap), and a goal that is not running is its owner's to resume or approve. The
+# kill switch is a person's too, from the banner that says why. Every other hold lifts by itself.
+LIFTED_BY = {"goal_budget": "raise_goal_budget", "goal_status": "open_goal", "kill_switch": None}
+
+
+def whose(kind: str, detail: dict[str, Any]) -> dict[str, Any]:
+    """Whose a hold is to lift: `yours` when a person lifts it, `move` the move that does it (None when the
+    page's banner holds it), and `restarting` for a goal starting again, which lifts by itself in a moment."""
+    restarting = kind == "goal_status" and detail.get("status") == "active"
+    yours = kind in LIFTED_BY and not restarting
+    return {"yours": yours, "move": LIFTED_BY.get(kind) if yours else None, "restarting": restarting}
 
 
 def get(conn: psycopg.Connection, task_id: str) -> dict | None:

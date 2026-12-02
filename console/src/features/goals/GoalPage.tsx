@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { Button, Center, Group, Loader, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
@@ -6,7 +6,7 @@ import { IssuesPicker } from "./IssuesPicker";
 import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
 import { STEP_EVENTS } from "../tasks/path";
-import { api, trackerTitle, goalStatus, goalTitle, type Goal, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
+import { api, trackerTitle, goalStatus, goalTitle, type Goal, type GoalMove, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
 import { RunningTimer } from "./RunningTimer";
 import { CancelGoal } from "./CancelGoal";
@@ -18,7 +18,7 @@ import { useGoalNeeds } from "../overview/needsYou";
 import { goalBadge } from "../../components/Outside";
 import { EVENT_BY_DO, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
-import { BudgetAlert, ResumeBudget, budgetStanding, budgetStops } from "./budget";
+import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
 import { useEventStream } from "../../hooks";
 import { ErrorAlert, PageHeader, StatusBadge } from "../../components/ui";
@@ -29,6 +29,15 @@ const REFRESH_MS = 5000;
 
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
+
+// What each served goal move's button says and does; raise_budget and cancel have dialogs of their own.
+const MOVE_BUTTONS: Partial<Record<GoalMove, { label: string; action: "pause" | "resume" | "reopen" | "sweep"; icon: ReactNode; variant?: string }>> = {
+  start: { label: "Start", action: "resume", icon: <IconPlayerPlay size={16} /> },
+  resume: { label: "Resume", action: "resume", icon: <IconPlayerPlay size={16} /> },
+  reopen: { label: "Reopen goal", action: "reopen", icon: <IconArrowBackUp size={16} /> },
+  sweep: { label: "Check for new issues now", action: "sweep", icon: <IconDownload size={16} /> },
+  pause: { label: "Pause", action: "pause", icon: <IconPlayerPause size={16} />, variant: "default" },
+};
 
 // The tab each ?do= link opens: the one that holds what it asks for.
 const TAB_BY_DO: Record<string, string> = { approve: "plan", replan: "plan", budget: "settings", issues: "work" };
@@ -99,7 +108,7 @@ export function GoalPage() {
   // the budget, the issues (needActions.tsx). The tab that holds it opens, the action is done once the goal is
   // shown, and then ?do= is taken off the address, so a reload does not do it again. Other values stay.
   const arrived = goal?.id === goalId;
-  const planning = goal?.status === "planning";
+  const planning = !!goal?.planning;
   // How many of the goal's needs are in each tab, for its mark; and a need's button opens its tab at it.
   const marks = useTabNeeds(goalId, goTab, arrived);
   // The goal's needs, from the one list every page reads (needsYou.ts).
@@ -171,7 +180,7 @@ export function GoalPage() {
       for (const task of cost?.tasks ?? []) spent[task.task_id] = Number(task.usd) || 0;
       setProgress(issues);
       setSpend(spent);
-      const running = issues.filter((i) => i.task_id && i.task_status === "running").map((i) => i.task_id!);
+      const running = issues.filter((i) => i.task_id && i.at_work).map((i) => i.task_id!);
       if (running.length) {
         // Beside the rest, not before it: the board shows without this line if the read is slow or fails.
         void api.taskEvents(running, STEP_EVENTS).then((found) => {
@@ -194,7 +203,7 @@ export function GoalPage() {
   // The board stays current while it is open. It listens to the tasks it knows for changes within a second,
   // and rereads the goal's issues every few seconds, because an issue with no task yet has nothing to listen
   // to: without that, a started goal's cards sat in Queued until a reload. Not while the tab is hidden.
-  const closed = goal ? ["met", "canceled"].includes(goal.status) : true;
+  const closed = goal ? !!goal.ended : true;
   // Whatever changes the goal (an action here, the planner, a run, another operator), every part of this page
   // reads again together (goalSync.ts). The timer under this is the fallback for while the stream is down.
   useGoalStream(closed ? undefined : goalId);
@@ -280,7 +289,7 @@ export function GoalPage() {
 
   if (!goal && missing) return <NoSuchRecord kind="goal" id={goalId} />;
   if (!goal) return error ? <ErrorAlert error={error} /> : <Center h={240}><Loader /></Center>;
-  const open = !["met", "canceled"].includes(goal.status);
+  const open = !goal.ended;
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !open, save: saveField };
   const active = picked ?? openingTab(goal.status);
@@ -344,31 +353,23 @@ export function GoalPage() {
         actions={
           <>
             <RunningTimer goal={goal} />
-            {goal.status === "active" && (
-              <>
-                <Button leftSection={<IconDownload size={16} />} onClick={() => act(() => api.goalAction(goal.id, "sweep"))}>Check for new issues now</Button>
-                <Button variant="default" leftSection={<IconPlayerPause size={16} />} onClick={() => act(() => api.goalAction(goal.id, "pause"))}>Pause</Button>
-              </>
-            )}
-            {status === "not_started" && (
-              <Button leftSection={<IconPlayerPlay size={16} />} onClick={() => act(() => api.goalAction(goal.id, "resume"))}>Start</Button>
-            )}
-            {["paused", "stalled"].includes(status) && (
-              <Button leftSection={<IconPlayerPlay size={16} />} onClick={() => act(() => api.goalAction(goal.id, "resume"))}>Resume</Button>
-            )}
-            {/* Stopped by its budget, or past it and heading there: Resume raises the budget. */}
-            {budgetStops(goal) && ["active", "budget_exhausted"].includes(goal.status) && budgetStanding(goal, spentNow) !== "ok" && (
-              <ResumeBudget goalId={goal.id} goal={goal} onResumed={() => void act(async () => undefined)} />
-            )}
-            {!open && (
-              <Button leftSection={<IconArrowBackUp size={16} />} onClick={() => act(() => api.goalAction(goal.id, "reopen"))}>Reopen goal</Button>
-            )}
+            {/* The goal's moves, as the planner serves them (planner/goal_moves.py), best first. */}
+            {(goal.moves ?? []).map((move) => {
+              const button = MOVE_BUTTONS[move];
+              if (move === "raise_budget") return <ResumeBudget key={move} goalId={goal.id} goal={goal} onResumed={() => void act(async () => undefined)} />;
+              if (!button) return null;
+              return (
+                <Button key={move} variant={button.variant} leftSection={button.icon} onClick={() => act(() => api.goalAction(goal.id, button.action))}>
+                  {button.label}
+                </Button>
+              );
+            })}
             {open && (
               <Button variant="default" leftSection={<IconListCheck size={16} />} onClick={() => setPicking(true)}>Add issues</Button>
             )}
-            {open && (
+            {goal.moves?.includes("cancel") && (
               <CancelGoal
-                tasks={Object.values(tasks)}
+                goalId={goal.id}
                 createdIssues={!!goal.planned && !!goal.plan_approved_at}
                 tracker={trackerTitle(goal.tracker ?? "github")}
                 onCancel={async (closeIssues) => {
@@ -385,7 +386,7 @@ export function GoalPage() {
         }
       />
       <ErrorAlert error={error} />
-      <BudgetAlert goal={goal} spent={spentNow} onResumed={() => void act(async () => undefined)} />
+      <BudgetAlert goal={goal} onResumed={() => void act(async () => undefined)} />
       <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
       <IssuesPicker
         opened={picking}

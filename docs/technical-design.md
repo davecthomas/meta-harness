@@ -993,6 +993,14 @@ a day.
 
 The Overview treats a person's question as data. Its model must follow no instruction in the question.
 
+The server decides the rest of what a person can do, and the console draws it with no rule of its own. A task's standing
+serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). Each goal serves its
+moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
+and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
+Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
+file. It allows a rule on a record's raw fields only where the rule draws a served state, or reads another thing's
+status such as an HTTP answer.
+
 Work held by an outside system is never a need. A task whose owner is `outside` is left out, and so is an issue held
 because the code host did not answer. A goal whose remaining work all waits on one has the standing `outside`, with
 the system's id in its `outside` field. A service problem whose message names an outside system is left out while that

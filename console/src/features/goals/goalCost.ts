@@ -1,12 +1,12 @@
 import type { Goal } from "../../api";
-import { budgetStanding } from "./budget";
+import { budgetOf } from "./budget";
 
 // A goal's cost against its budget, for the Goals page: what it has cost, how much of its budget that is, and
 // the words for where it stands, as its goal page would say them.
 
 export type CostRow = Pick<
   Goal,
-  "id" | "status" | "max_usd" | "budget_mode" | "budget_block_at" | "budget_state" | "spent_usd" | "cost_usd" | "cost_unknown" | "created_at"
+  "id" | "status" | "max_usd" | "budget_mode" | "budget_block_at" | "budget_state" | "budget_alert" | "spent_usd" | "cost_usd" | "cost_unknown" | "created_at"
 >;
 
 export const money = (value: number) => `$${value.toFixed(2)}`;
@@ -25,7 +25,7 @@ export function budgetLine(goal: CostRow): string {
   if (!goal.max_usd) return "no budget";
   const cost = costOf(goal);
   if (cost === null) return "used: unknown";
-  if (budgetStanding(goal, cost) === "blocked") return "stopped at its budget";
+  if (budgetOf(goal).state === "blocked") return "stopped at its budget";
   const over = cost - Number(goal.max_usd);
   if (over > 0) return `over by ${money(over)}`;
   return `${Math.round(usedPercent(goal) ?? 0)}% used`;

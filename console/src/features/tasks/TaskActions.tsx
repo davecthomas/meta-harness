@@ -1,16 +1,15 @@
 import { useEffect, useState } from "react";
 import { Button, Group, Modal, NumberInput, Stack, Text, Tooltip } from "@mantine/core";
-import { IconArrowBackUp, IconCheck, IconGitMerge, IconX } from "@tabler/icons-react";
+import { IconArrowBackUp, IconGitMerge } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { heldBy } from "../../components/Outside";
 import { offeredMoves } from "./TaskManagerPanel";
 
 // The supervisor's moves (supervisor/moves.py) each button here stands for. A button shows when the task's
-// standing offers one of its moves to a person; a task Muxxy or an outside system has is offered none.
+// served standing offers one of its moves to a person (moves.served): a step Muxxy takes itself is never among
+// them, and a task an outside system holds has none. Cancel is the Task Manager's panel's.
 const MERGES = ["merge", "resolve_and_merge", "merge_as_is"];
 const RETRIES = ["retry", "retry_stronger"];
-const WAITING = ["ready", "review_unresolved"];
 
 // What each action does, said on the button's tooltip and in its dialog, so none has to be guessed.
 export function describe(action: "retry" | "merge" | "cancel" | "done", task: Task): string {
@@ -48,11 +47,10 @@ function useRetryRule(task: Task): { says: string; reason: string } {
   return { says: "", reason: rule.reason };
 }
 
-// The actions an ended task offers: Retry, Merge, and Mark done or Cancel, each saying what it does. A task
-// still working offers none of these; the page's Cancel task stops it.
-export function TaskActions({ task, status, merged, onChanged, onError }: {
+// Retry, with a spend limit to choose, and Merge, each saying what it does, when the task's served moves offer
+// them. A merged task's end is Muxxy's to record (the supervisor's pull_request_ended), so none offers Mark done.
+export function TaskActions({ task, merged, onChanged, onError }: {
   task: Task;
-  status: string;
   // Whether the task's pull request merged, as its events record.
   merged: boolean;
   onChanged: (task: Task) => void;
@@ -76,16 +74,13 @@ export function TaskActions({ task, status, merged, onChanged, onError }: {
 
   const { says, reason } = useRetryRule(task);
   const offered = offeredMoves(task);
-  const held = !!heldBy(task);
   const canMerge = offered.some((move) => MERGES.includes(move)) && !merged;
-  // A canceled task may be run again by whoever canceled it. The supervisor ranks no move for one, so this
-  // one button still goes by the status.
-  const canRetry = offered.some((move) => RETRIES.includes(move)) || (!held && status === "canceled" && task.task_type !== "plan");
+  const canRetry = offered.some((move) => RETRIES.includes(move));
   return (
     <>
-      {says && status === "failed" && <Text size="sm" c="dimmed">{says}</Text>}
-      {reason && status === "failed" && <Text size="sm" c="dimmed">{reason}</Text>}
-      {canRetry && !(says && status === "failed") && (
+      {says && <Text size="sm" c="dimmed">{says}</Text>}
+      {reason && <Text size="sm" c="dimmed">{reason}</Text>}
+      {canRetry && !says && (
 
         <Tooltip label={describe("retry", task)} multiline w={320}>
           <Button variant="light" leftSection={<IconArrowBackUp size={16} />} onClick={() => setRetrying(true)}>Retry</Button>
@@ -100,18 +95,6 @@ export function TaskActions({ task, status, merged, onChanged, onError }: {
           variant="light"
           leftSection={<IconGitMerge size={16} />}
           onConfirm={async () => onChanged(await api.mergeTask(task.id))}
-        />
-      )}
-      {!held && WAITING.includes(status) && (
-        <ConfirmButton
-          label={merged ? "Mark done" : "Cancel task"}
-          title={merged ? "Mark this task done?" : "Cancel this task?"}
-          says={describe(merged ? "done" : "cancel", task)}
-          cancel={merged ? undefined : "Keep the task"}
-          color={merged ? undefined : "red"}
-          variant="light"
-          leftSection={merged ? <IconCheck size={16} /> : <IconX size={16} />}
-          onConfirm={async () => onChanged(await api.clearTask(task.id))}
         />
       )}
       <Modal opened={retrying} onClose={() => setRetrying(false)} title="Retry the task">

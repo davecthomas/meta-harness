@@ -4,12 +4,14 @@ import { IconShieldCheck } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import type { WorkflowChange } from "./api";
+import { offers } from "./TaskManagerPanel";
 
 // At the top of the page of a task whose push changes a workflow file: the whole change, with the buttons that
 // push it or end the task. Nothing is approved that is not on the page: the approval names the change by its
 // digest, and the service refuses one for a change made since. Without the change there is no approve button.
 export function WorkflowApproval({ task, onChanged }: { task: Task; onChanged: (task: Task) => void }) {
-  const waits = task.status === "running" && task.waiting_on === "workflow_change";
+  // Shown while the served moves offer the approval (moves.served): the task waits on it.
+  const waits = offers(task, "approve_workflow_change");
   const [change, setChange] = useState<WorkflowChange | null>(null);
   const [busy, setBusy] = useState(false);
   const [approved, setApproved] = useState("");

@@ -7,8 +7,8 @@ import { describe, TaskActions } from "./TaskActions";
 
 afterEach(() => vi.unstubAllGlobals());
 
-// The supervisor's standing decides the buttons: the moves it ranked for a task it handed to a person.
-const yours = (situation: string, moves: string[]) => ({ owner: "operator", situation, moves });
+// The served standing decides the buttons (moves.served): the moves a person is offered now.
+const yours = (situation: string, moves: string[]) => ({ owner: "operator", situation, moves, recommended: moves[0] });
 const TASK = { id: "t-1", title: "Fix it", status: "review_unresolved", pr_url: "https://github.com/o/r/pull/7", max_usd: "10.00", standing: yours("review_unresolved", ["retry", "merge_as_is", "start_over", "cancel"]) } as unknown as Task;
 const READY = { ...TASK, status: "ready", standing: yours("ready", ["merge"]) } as unknown as Task;
 
@@ -21,18 +21,17 @@ function show(task: Task, merged = false) {
   });
   render(
     <MantineProvider theme={theme}>
-      <TaskActions task={task} status={task.status} merged={merged} onChanged={(t) => changed.push(t)} onError={() => undefined} />
+      <TaskActions task={task} merged={merged} onChanged={(t) => changed.push(t)} onError={() => undefined} />
     </MantineProvider>,
   );
   return { asked, changed };
 }
 
-test("an unresolved task offers Retry, Merge and Cancel, and no Clear", () => {
+test("an unresolved task offers Retry and Merge, and leaves Cancel to the Task Manager's moves", () => {
   show(TASK);
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Merge" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Cancel task" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Clear/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Cancel task|Clear|Mark done/ })).toBeNull();
 });
 
 test("Retry says what it will do, takes a spend limit and sends the task back", async () => {
@@ -46,7 +45,7 @@ test("Retry says what it will do, takes a spend limit and sends the task back", 
   expect(asked[0]).toEqual({ url: "/v1/tasks/t-1/retry", body: { max_usd: 15 } });
 });
 
-test("Merge asks for the merge, and a merged pull request offers Mark done in place of Cancel and Merge", async () => {
+test("Merge asks for the merge", async () => {
   const { asked } = show(READY);
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   // Merge asks first, saying what it does, and merges only from its dialog.
@@ -59,13 +58,9 @@ test("Merge asks for the merge, and a merged pull request offers Mark done in pl
   expect(asked[0].url).toBe("/v1/tasks/t-1/merge");
 });
 
-test("a task whose pull request merged is marked done, and a failed one with no pull request only retries", () => {
-  const { unmount } = render(<div />);
-  unmount();
+test("a task whose pull request merged offers nothing: Muxxy records its end itself", () => {
   show(READY, true);
-  expect(screen.getByRole("button", { name: "Mark done" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Cancel task" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Mark done|Merge|Cancel task/ })).toBeNull();
 });
 
 test("each action's description says what happens to the task and to the pull request", () => {
@@ -115,22 +110,8 @@ test("with the remedy off, Retry shows with no line", () => {
   expect(screen.queryByText(SAYS)).toBeNull();
 });
 
-test("Cancel task shows with the retry coming and without it", () => {
-  const { unmount } = render(<div />);
-  unmount();
-  for (const retry of [{ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" }, { coming: false, says: "", until: null, reason: NOT }]) {
-    const { unmount: out } = render(
-      <MantineProvider theme={theme}>
-        <TaskActions task={{ ...TASK, retry } as Task} status="review_unresolved" merged={false} onChanged={() => undefined} onError={() => undefined} />
-      </MantineProvider>,
-    );
-    expect(screen.getByRole("button", { name: "Cancel task" })).toBeTruthy();
-    out();
-  }
-});
-
-test("Merge shows only when the merge is a person's: a task Muxxy has in hand merges itself", () => {
-  show({ ...READY, standing: { owner: "supervisor", situation: "merge_due", moves: ["merge"] } } as unknown as Task);
+test("Merge shows only when the server offers it: a task Muxxy merges itself is served no merge", () => {
+  show({ ...READY, standing: { owner: "supervisor", situation: "merge_due", moves: ["cancel"], recommended: null } } as unknown as Task);
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
 });
 
@@ -147,8 +128,8 @@ test("the status alone offers no Merge and no Retry: a task with no standing has
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-test("a canceled task can be run again", () => {
-  show({ ...TASK, status: "canceled", standing: null } as unknown as Task);
+test("a canceled task can be run again when the server offers it", () => {
+  show({ ...TASK, status: "canceled", standing: { owner: "planner", situation: "canceled", over: true, moves: ["retry"], recommended: null } } as unknown as Task);
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
 

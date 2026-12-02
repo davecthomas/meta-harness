@@ -44,13 +44,18 @@ interface Move {
   to?: (task: Task) => { href: string; outside?: boolean } | null;
 }
 
-// The moves the supervisor offers a person for this task, best first: the ones it ranked for a task it handed
-// to a person or set aside. A task anyone else has (Muxxy, the workflow, an outside system) is offered none.
-// Every page that draws a button for a task's move reads them here.
+// The moves a person is offered for this task, best first, as the server serves them (moves.served): the ones
+// the supervisor ranked for a task it handed to a person or set aside, and what a person may always do. A step
+// Muxxy takes itself is not among them, and work an outside system holds has none. Every page that draws a
+// button for a task's move reads them here.
 export function offeredMoves(task: Pick<Task, "standing">): string[] {
-  const standing = task.standing;
-  if (!standing || heldBy(task)) return [];
-  return standing.owner === "operator" || standing.situation === "set_aside" ? standing.moves ?? [] : [];
+  if (heldBy(task)) return [];
+  return task.standing?.moves ?? [];
+}
+
+// Whether this task's served moves offer the move: what a panel with its own form asks before it shows.
+export function offers(task: Pick<Task, "standing">, move: string): boolean {
+  return offeredMoves(task).includes(move);
 }
 
 function movesFor(task: Task): Record<string, Move> {
@@ -113,7 +118,9 @@ function movesFor(task: Task): Record<string, Move> {
   };
 }
 
-function Moves({ task, moves, onChanged }: { task: Task; moves: string[]; onChanged?: () => void }) {
+// The served moves this panel has a button for, the recommended one (standing.recommended) filled and marked.
+// A move with a form of its own on the task's page (a budget hold, a review, a workflow change) is drawn there.
+export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: string[]; onChanged?: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -144,9 +151,9 @@ function Moves({ task, moves, onChanged }: { task: Task; moves: string[]; onChan
   return (
     <Stack gap={6} mt="xs">
       <Group gap="sm" data-testid="task-manager-moves">
-        {offered.map((id, n) => {
+        {offered.map((id) => {
           const move = known[id];
-          const first = n === 0;
+          const first = id === task.standing?.recommended;
           const label = `${move.label}${first ? " (recommended)" : ""}`;
           const variant = first ? "filled" : "default";
           const to = move.to?.(task);
@@ -219,8 +226,8 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
         {mine && " I will check again within a minute."}
         {mine && standing.last_error && ` My last try failed${sayInline(standing.last_error) ? `: ${sayInline(standing.last_error)}` : ""}. I'll try again.`}
       </Text>
-      {yours && !moves.length && standing.ask && <Text size="sm" mt={2}><Text span fw={600}>What to do:</Text> {say(standing.ask)}</Text>}
-      {(yours || aside) && <Moves task={task} moves={moves} onChanged={onChanged} />}
+      {yours && !standing.recommended && standing.ask && <Text size="sm" mt={2}><Text span fw={600}>What to do:</Text> {say(standing.ask)}</Text>}
+      {standing.recommended && <TaskMoves task={task} moves={moves} onChanged={onChanged} />}
       {(yours || mine) && <Text size="xs" c="dimmed" mt={6}>It has been this way since {when(standing.since)}. <Anchor component={Link} to="/help#stuck-tasks" size="xs">How I decide</Anchor></Text>}
       {children && <div style={{ marginTop: 12 }}>{children}</div>}
     </VoicePanel>

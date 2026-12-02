@@ -17,6 +17,7 @@ const READY: PlanAsk = {
   state: "ready",
   says: "44 tasks in 1 repo. Running them may spend up to $62 of your $100 budget.",
   buttons: [{ action: "approve_plan", label: "Approve and start" }, { action: "replan", label: "Plan again (up to $4)" }],
+  planning: true,
 };
 
 test("the decision bar says what is asked and offers its buttons, the recommended one first", () => {
@@ -56,14 +57,16 @@ test("no ask is more than two sentences and 280 characters, or a list, before it
   }
 });
 
-test("the review button shows its spend limit as given, and the plain label without one", () => {
+test("the review button is the one the plan's decision serves, with its label as given, and none when it serves none", () => {
   const goal = { id: "g-1", status: "planning" } as unknown as Goal;
-  const plan = { goal_id: "g-1", status: "planning", plan: { version: 2 } };
-  const { unmount } = shown(<ReviewPart plan={{ ...plan, review_usd: "4.00" } as unknown as Plan} goal={goal} onChanged={() => undefined} />);
-  expect(screen.getByRole("button", { name: "Review this plan (up to $4.00)" })).toBeTruthy();
+  const offered = (review_button: PlanAsk["review_button"]) =>
+    ({ goal_id: "g-1", status: "planning", plan: { version: 2 }, decision: { ...READY, review_button } }) as unknown as Plan;
+  const { unmount } = shown(<ReviewPart plan={offered({ action: "review_plan", label: "Review this plan (up to $4)" })} goal={goal} onChanged={() => undefined} />);
+  expect(screen.getByRole("button", { name: "Review this plan (up to $4)" })).toBeTruthy();
   unmount();
-  shown(<ReviewPart plan={plan as unknown as Plan} goal={goal} onChanged={() => undefined} />);
-  expect(screen.getByRole("button", { name: "Review this plan" })).toBeTruthy();
+  // At YOLO, while Muxxy reviews the plan itself, the decision serves no button: none is drawn.
+  shown(<ReviewPart plan={offered(null)} goal={goal} onChanged={() => undefined} />);
+  expect(screen.queryByRole("button", { name: /Review/ })).toBeNull();
 });
 
 test("a plan that is being written asks nothing", () => {
@@ -145,8 +148,20 @@ test("the history lists the plan's versions, newest first, and is left out for a
 
 const GOAL = { id: "g-1", status: "planning", adversarial_review: true } as unknown as import("../../api").Goal;
 const finding = (id: string, more: Partial<import("../../api").PlanFinding> = {}) => ({ id, kind: "order", severity: "blocking", says: `Problem ${id}.`, change: `Change ${id}.`, tasks: ["api"], status: "open", ...more }) as import("../../api").PlanFinding;
-const reviewed = (findings: import("../../api").PlanFinding[], more: object = {}) => ({
+// A reviewed plan as the planner serves it: its decision groups the findings (planner/actions.py plan_decision),
+// and offers the review's own button when the review of this version did not finish.
+const reviewed = (findings: import("../../api").PlanFinding[], more: { state?: string; [key: string]: unknown } = {}) => ({
   ...PLAN,
+  review_usd: "4.00",
+  decision: {
+    ...READY,
+    findings: {
+      blocking: findings.filter((f) => f.status === "open" && f.severity === "blocking").map((f) => f.id),
+      advice: findings.filter((f) => f.status === "open" && f.severity === "advice").map((f) => f.id),
+      fixed: findings.filter((f) => f.status === "fixed" || f.status === "revised").map((f) => f.id),
+    },
+    review_button: more.state === "failed" || more.state === "canceled" ? { action: "review_plan", label: "Review again (up to $4)" } : null,
+  },
   review: {
     model: "gpt-6-sol", rounds: 2, state: "done", version: 2, task_id: "t-r", summary: "", findings,
     counts: { found: findings.length, fixed: findings.filter((f) => f.status === "fixed").length, open: findings.filter((f) => f.status === "open" && f.severity === "blocking").length, advice: 0, dismissed: 0 },
@@ -192,7 +207,7 @@ test("more open findings than a person reads are grouped by kind, each with its 
 
 test("a review that is running, failed or found nothing says so, and one that failed is never read as clean", async () => {
   const { ReviewPart } = await import("./PlanPage");
-  const said = (more: object, findings: import("../../api").PlanFinding[] = []) => {
+  const said = (more: { state?: string }, findings: import("../../api").PlanFinding[] = []) => {
     const { unmount } = shown(<ReviewPart plan={reviewed(findings, more)} goal={GOAL} onChanged={() => undefined} />);
     const text = screen.getByTestId("plan-review-says").textContent;
     unmount();
@@ -249,13 +264,13 @@ test("a running review offers Approve now as a button like the others, and a rea
 });
 
 test("a canceled review shows its state and the findings it recorded, and offers Review again", () => {
-  const plan = { ...reviewed([finding("r1-1")], { state: "canceled" }), review_usd: "4.00" } as unknown as Plan;
+  const plan = reviewed([finding("r1-1")], { state: "canceled" });
   shown(<ReviewPart plan={plan} goal={GOAL} onChanged={() => undefined} />);
   const part = screen.getByTestId("plan-review");
   expect(within(part).getByTestId("plan-review-state").textContent).toBe("Canceled");
   expect(within(part).getByTestId("plan-review-says").textContent).toContain("was canceled");
   expect(within(part).getByText("Problem r1-1.")).toBeTruthy();
-  expect(within(part).getByRole("button", { name: "Review again (up to $4.00)" })).toBeTruthy();
+  expect(within(part).getByRole("button", { name: "Review again (up to $4)" })).toBeTruthy();
 });
 
 test("what the decision holds besides its sentence shows over the buttons even with nothing to weigh", () => {

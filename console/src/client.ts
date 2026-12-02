@@ -25,6 +25,12 @@ export class ApiError extends Error {
 // What to say after a change that failed: whether it can have happened all the same. A refusal (a 4xx other than
 // a timeout) means the service turned it down, so nothing changed. Anything else, such as a lost connection or a
 // gateway's 502, can come after the service did the work, and "nothing changed" would invite a second press.
+// Whether a request was refused with 409: the record is busy or in a state the route will not change now, and
+// the answer's detail says why.
+export function conflicted(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status === 409;
+}
+
 export function afterFailedChange(err: unknown): string {
   const refused = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
   return refused

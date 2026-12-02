@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button, Stack, Text } from "@mantine/core";
 import { GoalSpend } from "../GoalSpend";
-import { BudgetRow, budgetWords, spentOf } from "../budget";
+import { BudgetRow, budgetOf, spentOf } from "../budget";
 import { goalTitle } from "../../../api";
 import { usd } from "../../../money";
 import type { GoalTabProps } from "./types";
@@ -13,7 +13,7 @@ import type { GoalTabProps } from "./types";
 export function SpendTab({ goal, open, spentNow, saveField }: GoalTabProps) {
   const [opened, setOpened] = useState(false);
   const spent = spentNow ?? spentOf(goal);
-  const words = budgetWords(goal, spentNow);
+  const words = budgetOf(goal).words;
   return (
     <Stack gap="sm" align="flex-start" data-testid="goal-spend-tab">
       <Stack gap="xs" id="goal-budget">

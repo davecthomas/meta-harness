@@ -1,0 +1,296 @@
+"""Where each of a goal's issues stands on its Board, and what a person may do about it, decided once.
+
+The console's Board, Graph and issue cards once worked this out in the browser from each issue's raw fields:
+which column a card sits in, the line under it, whether Fix with AI shows, what removing it does, whether a
+set-aside issue offers Try again, and which tasks closed because their work was already done. A page that
+decides for itself is how pages came to disagree with the list of what needs the operator. So the goal's
+issues are served with these answers (`place`), worked out from the same records and the same list
+(planner/needs.py), and the console draws them.
+
+Columns:
+
+    attention   the list of needs asks about it (needs.of_goal): the one way into Needs attention
+    queued      waiting for its turn, or for the issues it depends on
+    running     its task is at work
+    review      its pull request is open
+    done        its work is finished, or every issue it was split into is
+    stopped     its task failed or was canceled, and nobody is asked about it
+
+An issue an outside system holds (`held_by_system`) is never in attention or stopped, and offers nothing: it
+goes on once that system is back.
+"""
+
+import re
+from typing import Any
+
+from meta_harness import outside
+from meta_harness import said as plain_words
+from meta_harness.planner import needs as all_needs
+from meta_harness.run_service.shared import ALREADY_DONE_REASON
+
+COLUMNS = ("queued", "running", "review", "done", "attention", "stopped")
+# A task at work: its run is going.
+AT_WORK = ("running", "taken_over")
+# A task that ended without its work done, which a card says as stopped when nobody is asked about it.
+STOPPED = ("failed", "review_unresolved", "canceled")
+# The task statuses the planner counts as ended (fix_issue.TASK_ENDED): only then does a change to the issue
+# reach a run.
+TASK_ENDED = ("closed", "failed", "canceled")
+# A task that has not ended: removing its issue cancels it.
+LIVE = ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
+# How a task's status is named in a sentence (the console's statusLabel, lowercased).
+STATUS_WORDS = {"closed": "done", "failed": "failed", "canceled": "canceled"}
+# The goal statuses under which a set-aside issue can be tried again: an active goal takes it back, and a met
+# one reopens for it.
+RETRIES_SET_ASIDE = ("active", "met")
+# What a task's reason says while Muxxy fixes or reruns its failed checks.
+_FIXING_CHECKS = ("fixing its failed checks",)
+_RERUNS = ("rerun", "reran")
+
+
+def held_by_system(row: dict, task: dict | None) -> str | None:
+    """The id of the outside system that holds the issue: its task's, or for an issue with no task, the system
+    its hold was marked with. None when none holds it."""
+    if task:
+        return all_needs.held_by(task)
+    marked = outside.marked(row.get("held_reason"))
+    return marked.id if marked is not None and row.get("state") == "open" else None
+
+
+def replaced(row: dict) -> bool:
+    """Whether the issue's parts run in its place and it has no work of its own going on. The planner decides the
+    first (splits.view). A task of its own still at work, or whose pull request is ready, shows as it is; one
+    that waits on its budget, or was refused, does no work of its own."""
+    if not row.get("replaced"):
+        return False
+    if row.get("task_waiting_on") or row.get("refused_reason"):
+        return True
+    status = row.get("task_status") or ""
+    return not (status in AT_WORK or status == "ready")
+
+
+def finished(row: dict) -> bool:
+    """Whether the issue's own work is done. One with a task is done only once the task ended as done (a task
+    canceled because its issue closed elsewhere counts); one with no task once it is closed or merged."""
+    if row.get("task_id") or row.get("task_status"):
+        status = row.get("task_status")
+        return status == "closed" or (status == "canceled" and row.get("state") == "closed")
+    return row.get("state") == "closed" or row.get("pr_state") == "merged"
+
+
+def in_place(row: dict) -> list[str] | None:
+    """The issues that run in an open issue's place; None when it runs itself or is done."""
+    if row.get("state") == "closed" or row.get("pr_state") == "merged" or not replaced(row):
+        return None
+    return list(row.get("split_into") or []) or None
+
+
+def _over(ref: str, by_ref: dict[str, dict], path: frozenset[str]) -> bool:
+    row = by_ref.get(ref)
+    if row is None or ref in path:
+        return False
+    parts = in_place(row)
+    return all(_over(p, by_ref, path | {ref}) for p in parts) if parts else finished(row)
+
+
+def _at_work(ref: str, by_ref: dict[str, dict], seen: set[str]) -> bool:
+    row = by_ref.get(ref)
+    if row is None or ref in seen:
+        return False
+    seen.add(ref)
+    parts = in_place(row)
+    if parts:
+        return any(_at_work(p, by_ref, seen) for p in parts)
+    if finished(row):
+        return False
+    return (row.get("task_status") or "") in AT_WORK or bool(row.get("pr_url") and row.get("pr_state") != "closed")
+
+
+def split_column(row: dict, by_ref: dict[str, dict]) -> str:
+    """Where an open split issue stands: done once every part is done, running while one is at work."""
+    parts = list(row.get("split_into") or [])
+    if parts and all(_over(p, by_ref, frozenset({row["ref"]})) for p in parts):
+        return "done"
+    return "running" if any(_at_work(p, by_ref, {row["ref"]}) for p in parts) else "queued"
+
+
+def column(row: dict, by_ref: dict[str, dict], asked: bool, held: str | None) -> str:
+    """The issue's column (COLUMNS). asked: the list of needs asks about it. held: the outside system holding it."""
+    if asked and not held:
+        return "attention"
+    if row.get("state") != "closed" and row.get("pr_state") != "merged" and replaced(row):
+        return split_column(row, by_ref)
+    if finished(row):
+        return "done"
+    status = row.get("task_status") or ""
+    if not held and (status in STOPPED or row.get("refused_reason")):
+        return "stopped"
+    if row.get("pr_url") and row.get("pr_state") not in ("closed", "merged"):
+        return "review"
+    if status in AT_WORK:
+        return "running"
+    return "queued"
+
+
+def _short(ref: str) -> str:
+    """The ref without its tracker's prefix, as a card names it."""
+    return re.sub(r"^[a-z]+:", "", ref)
+
+
+def _fixing_checks(task: dict | None) -> str:
+    """What Muxxy is doing about a task's failed checks, in its own words, when its reason says."""
+    reason = str((task or {}).get("status_reason") or "")
+    if reason.startswith(_FIXING_CHECKS) or any(word in reason for word in _RERUNS):
+        return plain_words.inline(reason)
+    return ""
+
+
+def says(
+    row: dict,
+    where: str,
+    by_ref: dict[str, dict],
+    need: dict | None,
+    held: str | None,
+    ended: bool,
+    task: dict | None,
+    needed: set[str],
+) -> str:
+    """A card's and a graph node's line: where the issue stands, and what it waits for. needed: the refs the list
+    of needs asks about. An issue an outside system holds says that system's one sentence."""
+    if need and not held:
+        return f"Needs you: {need.get('asks') or need.get('what') or ''}"
+    if held:
+        return outside.says(held)
+    parts = len(row.get("split_into") or [])
+    if replaced(row):
+        state = (
+            "closed"
+            if row.get("state") == "closed"
+            else "all done"
+            if where == "done" and row.get("pr_state") != "merged"
+            else "open"
+        )
+        return f"Split{f' into {parts}' if parts else ''}: {state}"
+    if where == "done":
+        return "Done"
+    status = row.get("task_status")
+    if where == "stopped" or ended:
+        if status == "failed":
+            return "Left failed" if ended else "Failed"
+        if status == "canceled":
+            return "Canceled"
+        if status == "review_unresolved":
+            return "Left with its review unresolved" if ended else "Review unresolved"
+        if row.get("refused_reason"):
+            return "Not started, see why above"
+        if ended:
+            return "Left unfinished" if row.get("task_id") else "Never started"
+    waits_on = next((d for d in row.get("depends_on") or [] if d in by_ref and d in needed), None)
+    if waits_on:
+        return f"Waits on {_short(waits_on)}, which needs you"
+    if (row.get("checks") or {}).get("state") == "failed" and where in ("running", "review"):
+        doing = _fixing_checks(task)
+        return f"Checks failed. Muxxy is {doing}" if doing else "Checks failed"
+    if where == "running":
+        return "Running now"
+    if where == "review":
+        url = row.get("pr_url") or ""
+        return f"In review: pull request #{url.rstrip('/').split('/')[-1]}" if url else "In review"
+    left = [d for d in row.get("depends_on") or [] if d in by_ref and by_ref[d].get("state") != "closed"]
+    if left:
+        return f"Waits on {len(left)} {'issue' if len(left) == 1 else 'issues'} to its left"
+    return "Queued: waiting for its turn"
+
+
+def fix_offer(row: dict, held: str | None) -> tuple[bool, str | None]:
+    """Whether Fix with AI is offered on the issue, and what a person is told first when its task has already
+    read the issue. Offered while the issue is open and its sizing marks something to draft; not for work an
+    outside system holds."""
+    if held or row.get("state") == "closed" or row.get("pr_state") == "merged":
+        return False, None
+    if not (row.get("missing") or row.get("doubts")):
+        return False, None
+    status = row.get("task_status")
+    if row.get("task_id") and status and status not in TASK_ENDED:
+        words = status.replace("_", " ")
+        return True, (
+            f"Its task is {words} and has already read the issue. If you accept a draft now, Muxxy saves it for the "
+            "task's next run."
+        )
+    return True, None
+
+
+def remove_effect(row: dict, task: dict | None) -> dict[str, Any]:
+    """What removing the issue from its goal does to its task, as a sentence, and whether its pull request is
+    left open (the remove route's `leave_pull_request`)."""
+    status = (task or {}).get("status") or row.get("task_status")
+    if not row.get("task_id") or not status:
+        return {"text": "It has no task yet, so nothing is stopped.", "leaves_pull_request": False}
+    if status not in LIVE:
+        ended = STATUS_WORDS.get(status, status.replace("_", " "))
+        return {"text": f"Its task already ended ({ended}), so nothing is stopped.", "leaves_pull_request": False}
+    if row.get("pr_url") or (task or {}).get("pr_url"):
+        return {
+            "text": "Its task is canceled. Its pull request is open with work done: it stays open on GitHub, for you "
+            "to merge or close there.",
+            "leaves_pull_request": True,
+        }
+    if status == "running":
+        return {
+            "text": "Its task is running: the run is stopped and the task canceled. No pull request was opened.",
+            "leaves_pull_request": False,
+        }
+    return {"text": "Its task has not started: it is canceled.", "leaves_pull_request": False}
+
+
+def set_aside_retry(row: dict, goal_status: str, held: str | None) -> bool:
+    """Whether a set-aside issue offers Try again: the goal goes on without it, and Muxxy never takes it back by
+    itself at any autonomy, so trying it again is its owner's. Not while an outside system holds it."""
+    return bool(row.get("set_aside")) and goal_status in RETRIES_SET_ASIDE and not held
+
+
+def already_done(row: dict, task: dict | None) -> str | None:
+    """Where the issue's work already is, when its task closed because a second model found the work on the base
+    branch; None otherwise."""
+    status = (task or {}).get("status") or row.get("task_status")
+    reason = str((task or {}).get("status_reason") or row.get("task_status_reason") or "")
+    if status != "closed" or not reason.startswith(ALREADY_DONE_REASON):
+        return None
+    return reason[len(ALREADY_DONE_REASON) :].strip() or None
+
+
+def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) -> list[dict]:
+    """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, at_work,
+    split_in_place, held_by_system, fixable, fix_note, remove_effect, set_aside_retry and already_done. needs:
+    the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same."""
+    by_id = {task["id"]: task for task in tasks}
+    by_ref = {row["ref"]: row for row in rows}
+    ended = goal.get("status") in ("met", "canceled")
+    held = {row["ref"]: held_by_system(row, by_id.get(row.get("task_id") or "")) for row in rows}
+
+    def need_of(row: dict) -> dict | None:
+        task_id = row.get("task_id")
+        return next((n for n in needs if n.get("ref") == row["ref"] or (task_id and n.get("task_id") == task_id)), None)
+
+    asked = {row["ref"]: need_of(row) for row in rows}
+    needed = {ref for ref, need in asked.items() if need and not held[ref]}
+    for row in rows:
+        task = by_id.get(row.get("task_id") or "")
+        system = held[row["ref"]]
+        where = column(row, by_ref, asked[row["ref"]] is not None, system)
+        fixable, note = fix_offer(row, system)
+        row.update(
+            {
+                "column": where,
+                "says": says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed),
+                "at_work": (row.get("task_status") or "") in AT_WORK,
+                "split_in_place": replaced(row),
+                "held_by_system": system,
+                "fixable": fixable,
+                "fix_note": note,
+                "remove_effect": remove_effect(row, task),
+                "set_aside_retry": set_aside_retry(row, goal.get("status") or "", system),
+                "already_done": already_done(row, task),
+            }
+        )
+    return rows

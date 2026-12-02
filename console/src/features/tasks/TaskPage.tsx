@@ -15,7 +15,7 @@ import { WaitingToStart } from "./WaitingToStart";
 import { ReviewBanner } from "./reviewing";
 import { OperatorReview } from "./OperatorReview";
 import { TaskActions } from "./TaskActions";
-import { TaskManagerPanel } from "./TaskManagerPanel";
+import { offers, TaskManagerPanel } from "./TaskManagerPanel";
 import { TaskFailure, TITLES } from "./TaskFailure";
 import { NowLine, TaskPath, waitsForChecks } from "./TaskPath";
 import { steps } from "./path";
@@ -278,7 +278,9 @@ export function TaskPage() {
   // Only a running task has a run under way; an ended one's output is the record of its runs.
   const running = status === "running";
   const ended = ["closed", "failed", "canceled"].includes(status);
-  const cancellable = ["queued", "blocked", "running"].includes(status);
+  // Whether a person may stop it is the server's (moves.served); a task the Task Manager has asked about offers
+  // its cancel among its moves, in its panel.
+  const cancellable = offers(task, "cancel") && !task.standing?.recommended;
   // The outside system the task waits on, when one holds it: its failure and its checks then ask nothing.
   const system = heldBy(task);
   // What stopping it does, by where it is: said before it is stopped.
@@ -338,7 +340,6 @@ export function TaskPage() {
             )}
             <TaskActions
               task={task}
-              status={status}
               merged={events.some((e) => e.event_type === "pull_request_merged")}
               onChanged={setTask}
               onError={setError}

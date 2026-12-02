@@ -23,6 +23,29 @@ function planned(fields: Partial<NonNullable<Plan["plan"]>> = {}, top: Partial<P
   };
 }
 
+// The decision the planner serves with a plan (planner/actions.py plan_decision), as far as these tests need it:
+// whether the plan is still decided, Approve while it can be, Plan again, and the drafting note at the goal's
+// autonomy. A plan given its own decision keeps what it says.
+function served(p: Plan, goal: Goal = GOAL): Plan {
+  const planning = p.status === "planning";
+  const drafting = !!p.planning_task_id;
+  const plan = p.plan;
+  const yolo = goal.autonomy === "yolo";
+  const approve = planning && !!plan && !drafting && plan.invalid.length === 0 ? [{ action: "approve_plan" as const, label: "Approve and start" }] : [];
+  const again = (planning && !!plan && !drafting) || (!planning && !!p.approved_at && ["active", "stalled"].includes(p.status)) ? [{ action: "replan" as const, label: "Plan again" }] : [];
+  const shown = plan ? (yolo && plan.invalid.length ? `Version ${plan.version} had problems, so Muxxy is planning again. ` : `Version ${plan.version} stays below until the new one is ready. The new one appears here without a reload. `) : "";
+  const next = yolo ? "Muxxy approves the plan itself and starts its tasks. It stops only at the budget, or at a serious problem it cannot fix." : plan ? "No task starts until you approve a plan." : "No task starts until you approve its plan.";
+  return {
+    ...p,
+    decision: {
+      state: planning ? "ready" : "approved", says: "", buttons: [...approve, ...again], planning,
+      findings: { blocking: [], advice: [], fixed: [] }, review_first: false, review_button: null, review_again: null,
+      note: planning && drafting ? shown + next : "",
+      ...p.decision,
+    },
+  };
+}
+
 function show(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: string }[] | "fail") {
   const asked: { url: string; method: string; body: any }[] = [];
   const approved: number[] = [];
@@ -39,7 +62,7 @@ function show(first: Plan, goal: Goal = GOAL, issues?: { ref: string; title: str
     if (method === "PUT") now = planned({ ...now.plan, version: now.plan!.version + 1, drafts: body.drafts, items: body.items ?? now.plan!.items, source: "edited", created_by: "dave" });
     if (url.endsWith("/replan")) now = { ...now, planning_task_id: "t-plan-2" };
     if (url.endsWith("/approve")) now = { ...now, status: "active", approved_at: "2026-11-10T11:00:00Z" };
-    return Promise.resolve(new Response(JSON.stringify(now), { status: 200, headers: { "Content-Type": "application/json" } }));
+    return Promise.resolve(new Response(JSON.stringify(served(now, goal)), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(
     <MantineProvider theme={theme}>
@@ -95,7 +118,8 @@ test("an invalid plan lists its reasons in plain words and can't be approved", a
   expect(screen.getByText(/"Build api" waits on something that isn't in the plan/)).toBeTruthy();
   // What the planning model is told, with its draft ids, is not what a person reads.
   expect(screen.queryByText(/depends on ghost/)).toBeNull();
-  expect((screen.getByRole("button", { name: "Approve the plan" }) as HTMLButtonElement).disabled).toBe(true);
+  // The plan's decision offers no approval for it, so none is drawn.
+  expect(screen.queryByRole("button", { name: "Approve the plan" })).toBeNull();
 });
 
 test("while the planner writes a new version, the last version's problems are not shown", async () => {
@@ -182,7 +206,7 @@ test("an approval shows its tasks being created, and an answer that never comes 
     asks.push(`${method} ${url}`);
     if (url.endsWith("/approve")) return Promise.resolve(new Response(JSON.stringify({ detail: "upstream timed out" }), { status: 504, headers: { "Content-Type": "application/json" } }));
     const plan = planned({ created }, { status, approving: status === "planning" && asks.some((a) => a.endsWith("/approve")) });
-    return Promise.resolve(new Response(JSON.stringify(plan), { status: 200, headers: { "Content-Type": "application/json" } }));
+    return Promise.resolve(new Response(JSON.stringify(served(plan)), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(
     <MantineProvider theme={theme}>
@@ -218,7 +242,7 @@ test("an approval that stops says why in the dialog, with what approving again d
       return Promise.resolve(new Response(JSON.stringify({ detail: "the issue tracker refused after creating 1 of 3 issues: 403" }), { status: 502, headers: { "Content-Type": "application/json" } }));
     }
     const plan = planned({ created: failed ? { store: "o/a#1" } : {} }, { approving: false, approve_error: failed ? "the issue tracker refused after creating 1 of 3 issues: 403" : null });
-    return Promise.resolve(new Response(JSON.stringify(plan), { status: 200, headers: { "Content-Type": "application/json" } }));
+    return Promise.resolve(new Response(JSON.stringify(served(plan)), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(
     <MantineProvider theme={theme}>
@@ -343,7 +367,7 @@ test("drafts are ordered after what they wait on, and a body splits at its accep
 test("an approved plan stays readable on the goal's page: what the planner said, and the plan when asked for", async () => {
   const approved = { ...OVER_ISSUES(), status: "active", approved_at: "2026-11-19T10:00:00Z" };
   approved.plan = { ...approved.plan!, tracked: false, created: { store: "mh:i-000000000001", api: "mh:i-000000000002" } };
-  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(approved), { status: 200 })));
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(served(approved)), { status: 200 })));
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
@@ -371,7 +395,7 @@ test("a goal under way is planned again from its page, with a note, and a goal t
   const asked: { url: string; body: any }[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
-    return Promise.resolve(new Response(JSON.stringify(approved), { status: 200 }));
+    return Promise.resolve(new Response(JSON.stringify(served(approved)), { status: 200 }));
   });
   const again: number[] = [];
   const view = (onPlanAgain?: () => void) => (
@@ -390,12 +414,26 @@ test("a goal under way is planned again from its page, with a note, and a goal t
   fireEvent.click(within(dialog).getByRole("button", { name: "Plan again" }));
 
   await waitFor(() => expect(again).toHaveLength(1));
-  expect(asked.at(-1)).toEqual({ url: "/v1/goals/g-1/replan", body: { note: "Fit the new issue in." } });
+  expect(asked.find((a) => a.url.endsWith("/replan"))).toEqual({ url: "/v1/goals/g-1/replan", body: { note: "Fit the new issue in." } });
 
   rerender(view(undefined));
   await screen.findByTestId("approved-plan");
   // The dialog's own button goes as it closes; the page's is not offered at all.
   await waitFor(() => expect(screen.queryByRole("button", { name: "Plan again" })).toBeNull());
+});
+
+test("an approved plan offers Plan again only when its decision does: a met goal's offers none", async () => {
+  const met = { ...OVER_ISSUES(), status: "met", approved_at: "2026-11-19T10:00:00Z" };
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(served(met)), { status: 200 })));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <ApprovedPlan goal={{ ...JIRA_GOAL, status: "met" } as Goal} onPlanAgain={() => undefined} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByTestId("approved-plan");
+  expect(screen.queryByRole("button", { name: "Plan again" })).toBeNull();
 });
 
 async function openWaitsOn(issues: { ref: string; title: string }[] | "fail") {
@@ -515,7 +553,7 @@ test("a plan's tasks fall into stages by what each waits for", () => {
 
 test("on its own page a long plan shows stages with counts, and a stage opens to its tasks", async () => {
   const many = [draft("store"), draft("cache"), draft("api", ["store"]), draft("jobs", ["store"]), draft("ui", ["api"]), draft("docs", ["ui"]), draft("e2e", ["ui"])];
-  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(planned({ drafts: many })), { status: 200, headers: { "Content-Type": "application/json" } })));
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(served(planned({ drafts: many }))), { status: 200, headers: { "Content-Type": "application/json" } })));
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
@@ -537,7 +575,7 @@ test("on its own page a long plan shows stages with counts, and a stage opens to
 });
 
 test("a plan of a few tasks shows them all on its page", async () => {
-  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(planned()), { status: 200, headers: { "Content-Type": "application/json" } })));
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(served(planned())), { status: 200, headers: { "Content-Type": "application/json" } })));
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>

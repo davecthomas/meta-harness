@@ -4,7 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { IssueProgress, Task } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, needOf, standing, type Column } from "./GoalBoard";
+import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, standing, type Column } from "./GoalBoard";
 import type { ServerNeed } from "../overview/needsYou";
 import boardSource from "./GoalBoard.tsx?raw";
 import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../../components/boxBorder";
@@ -44,27 +44,28 @@ export function asked(what: { ref?: string; task_id?: string }, asks = "Retry it
   };
 }
 
+// Each issue with the column and words the planner serves (planner/board.py): the planner asks about #5's failed
+// task and #8, which it would not start. #7's failed checks are Muxxy's to fix.
 const ISSUES = [
-  issue(1, { task_status: "queued" }),
-  issue(2, { task_status: "running" }),
-  issue(3, { task_status: "running", pr_url: "https://github.com/o/r/pull/30", pr_state: "open", checks: { head_sha: "a", state: "passed", failed: [] } }),
-  issue(4, { task_status: "closed", pr_url: "https://github.com/o/r/pull/40", pr_state: "merged", state: "closed" }),
-  issue(5, { task_status: "failed" }),
-  issue(6, { task_status: "blocked", depends_on: ["github:o/r#5"] }),
-  issue(7, { task_status: "running", pr_url: "https://github.com/o/r/pull/70", pr_state: "open", checks: { head_sha: "b", state: "failed", failed: ["lint"] } }),
-  issue(8, { task_id: null, task_status: null, refused_reason: "no acceptance checks" }),
+  issue(1, { task_status: "queued", column: "queued", says: "Queued: waiting for its turn" }),
+  issue(2, { task_status: "running", column: "running", says: "Running now", at_work: true }),
+  issue(3, { task_status: "running", pr_url: "https://github.com/o/r/pull/30", pr_state: "open", checks: { head_sha: "a", state: "passed", failed: [] }, column: "review", says: "In review: pull request #30" }),
+  issue(4, { task_status: "closed", pr_url: "https://github.com/o/r/pull/40", pr_state: "merged", state: "closed", column: "done", says: "Done" }),
+  issue(5, { task_status: "failed", column: "attention", says: "Needs you: Retry it" }),
+  issue(6, { task_status: "blocked", depends_on: ["github:o/r#5"], column: "queued", says: "Waits on o/r#5, which needs you" }),
+  issue(7, { task_status: "running", pr_url: "https://github.com/o/r/pull/70", pr_state: "open", checks: { head_sha: "b", state: "failed", failed: ["lint"] }, column: "review", says: "Checks failed. Muxxy is fixing its failed checks: lint" }),
+  issue(8, { task_id: null, task_status: null, refused_reason: "no acceptance checks", column: "attention", says: "Needs you: Add acceptance checks" }),
 ];
+// The same issues when nothing is asked: a failed task and an issue that was not started have stopped.
+const UNASKED = ISSUES.map((i) => (i.column === "attention" ? { ...i, column: "stopped" as const, says: i.task_id ? "Failed" : "Not started, see why above" } : i));
 
-// The planner asks about #5's failed task and #8, which it would not start. #7's failed checks are Muxxy's to fix.
 const NEEDS = [asked({ task_id: "t-5" }), asked({ ref: "github:o/r#8" }, "Add acceptance checks")];
 
-test("only the list of needs puts an issue in Needs attention", () => {
-  const byRef = new Map(ISSUES.map((i) => [i.ref, i]));
-  expect(ISSUES.map((i) => columnOf(i, byRef, new Set(), byRef, needOf(NEEDS)))).toEqual([
-    "queued", "running", "review", "done", "attention", "queued", "review", "attention",
-  ]);
-  // With nothing asked, a failed task and an issue that was not started have stopped, and need no one.
-  expect(ISSUES.map((i) => columnOf(i, byRef))).toEqual(["queued", "running", "review", "done", "stopped", "queued", "review", "stopped"]);
+test("each issue is drawn in the column the planner serves", () => {
+  expect(ISSUES.map((i) => columnOf(i))).toEqual(["queued", "running", "review", "done", "attention", "queued", "review", "attention"]);
+  expect(UNASKED.map((i) => columnOf(i))).toEqual(["queued", "running", "review", "done", "stopped", "queued", "review", "stopped"]);
+  // A card read before the planner served its column waits in Queued.
+  expect(columnOf({})).toBe("queued");
 });
 
 test("a card says what is needed with the need's button, and failed checks Muxxy is fixing need no one", () => {
@@ -82,7 +83,7 @@ test("a card says what is needed with the need's button, and failed checks Muxxy
 });
 
 test("a stopped task with nothing asked is in Stopped, which shows only when it has a card", () => {
-  renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} />);
+  renderIn(<GoalBoard issues={UNASKED} tasks={{}} spend={{}} />);
   expect(within(screen.getByTestId("column-stopped")).getAllByTestId("issue-card")).toHaveLength(2);
   expect(within(screen.getByTestId("column-attention")).queryAllByTestId("issue-card")).toHaveLength(0);
 });
@@ -194,15 +195,10 @@ test("a goal whose issues do not depend on each other says there is no order to 
   expect(screen.queryByTestId("graph-legend")).toBeNull();
 });
 
-test("an issue's standing names what it waits for or what it needs", () => {
-  const byRef = new Map(ISSUES.map((i) => [i.ref, i]));
-  const failed = { ...ISSUES[0], task_status: "failed", depends_on: [] };
-  expect(standing(failed, "attention", byRef, false, needOf([asked({ task_id: failed.task_id! })]))).toBe("Needs you: Retry it");
-  expect(standing(failed, "stopped", byRef)).toBe("Failed");
-  // On a goal that is over, the same issue is said as what it was left as: nothing is asked of anyone.
-  expect(standing(failed, "stopped", byRef, true)).toBe("Left failed");
-  expect(standing({ ...ISSUES[0], depends_on: [] }, "queued", byRef)).toBe("Queued: waiting for its turn");
-  expect(standing({ ...ISSUES[0], pr_url: "https://github.com/o/r/pull/30" }, "review", byRef)).toBe("In review: pull request #30");
+test("an issue's standing is the planner's words, or the outside system it waits on", () => {
+  expect(standing(ISSUES[4])).toBe("Needs you: Retry it");
+  expect(standing(ISSUES[2])).toBe("In review: pull request #30");
+  expect(standing(ISSUES[4], "Waits on GitHub Actions")).toBe("Waits on GitHub Actions");
 });
 
 test("progress counts done issues and spend against the budget", () => {
@@ -212,7 +208,7 @@ test("progress counts done issues and spend against the budget", () => {
 });
 
 test("a card's title is a real link to its task, the card is no link itself, and no link is inside another", () => {
-  renderIn(<GoalBoard issues={ISSUES} tasks={{ "t-3": task(3, "Fix the crash") }} spend={{}} />);
+  renderIn(<GoalBoard issues={UNASKED} tasks={{ "t-3": task(3, "Fix the crash") }} spend={{}} />);
   const card = within(screen.getByTestId("column-review")).getAllByTestId("issue-card")[0];
   const title = within(card).getByRole("link", { name: "Open task Fix the crash" });
   expect(title.getAttribute("href")).toBe("/tasks/t-3");

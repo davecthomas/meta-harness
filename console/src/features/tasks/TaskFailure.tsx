@@ -3,9 +3,7 @@ import { IconAlertTriangle } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import type { MhEvent, Task } from "../../api";
 import { useAdmin } from "../../components/Role";
-import { cleanButConflicting, diagnose } from "./diagnosis";
-import { Remedies } from "./Remedies";
-import { offeredMoves } from "./TaskManagerPanel";
+import { moneyText } from "../../money";
 
 export const TITLES: Record<string, string> = {
   failed: "This task failed",
@@ -19,18 +17,15 @@ function unfinished(events: MhEvent[]): MhEvent[] {
 
 // A failed or unresolved task says so at the top of its page: why it ended, each run that did not finish, and
 // where its log lines are. Nothing for a task in any other status.
-export function TaskFailure({ task, status, events, onChanged }: { task: Task; status: string; events: MhEvent[]; onChanged?: () => void }) {
+export function TaskFailure({ task, status, events }: { task: Task; status: string; events: MhEvent[]; onChanged?: () => void }) {
   const admin = useAdmin();
   const title = TITLES[status];
   if (!title) return null;
   const runs = unfinished(events);
-  // The Task Manager's panel, which this sits in, offers the moves when the supervisor ranked any: the ways
-  // out are then said once, there.
-  const offered = offeredMoves(task).length > 0;
-  const found = diagnose({ status, reason: task.status_reason });
-  // The supervisor's own finding that the review passed and a conflict with the base kept the pull request
-  // from merging (supervisor/rules.py): the failure is then said as that, not as fix rounds used up.
-  const diagnosis = found && task.standing?.situation === "review_clean_conflict" ? cleanButConflicting(found) : found;
+  // What went wrong, as the server says it (supervisor/explain.py), with the supervisor's own finding that a
+  // clean review was kept from merging by a conflict. The ways out are the Task Manager's moves, drawn once in its
+  // panel, which this sits in.
+  const diagnosis = task.standing?.diagnosis ?? null;
   const heading = diagnosis?.kind === "clean_conflict" ? "The review passed, but a conflict blocks the merge" : title;
   return (
     <Alert color={status === "failed" ? "red" : "orange"} title={heading} icon={<IconAlertTriangle size={18} />} role="alert">
@@ -39,9 +34,8 @@ export function TaskFailure({ task, status, events, onChanged }: { task: Task; s
           <>
             <Text size="sm" fw={600}>{diagnosis.summary}</Text>
             <Text size="sm">{diagnosis.cause}</Text>
-            {!offered && <Text size="sm"><Text span fw={600}>What to do:</Text> {diagnosis.fix}</Text>}
-            {!offered && <Remedies diagnosis={{ ...diagnosis, remedies: diagnosis.remedies.filter((r) => r !== "task") }} tasks={[task]} issueRef={task.external_ref} steps={{ status, complexity: task.complexity, pr_url: task.pr_url }} onChanged={onChanged} />}
-            {diagnosis.detail && <Text size="xs" c="dimmed" ff="monospace" style={{ wordBreak: "break-word" }}>{diagnosis.detail}</Text>}
+            {!task.standing?.recommended && <Text size="sm"><Text span fw={600}>What to do:</Text> {diagnosis.fix}</Text>}
+            {diagnosis.detail && <Text size="xs" c="dimmed" ff="monospace" style={{ wordBreak: "break-word" }}>{moneyText(diagnosis.detail)}</Text>}
           </>
         )}
         {runs.length > 0 && (

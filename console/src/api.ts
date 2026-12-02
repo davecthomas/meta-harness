@@ -77,6 +77,13 @@ export interface Goal {
   budget_block_at?: string | null;
   budget_state?: "ok" | "over" | "blocked";
   budget_resume_to?: string | null;
+  // What a person may do to the goal now, best first (planner/goal_moves.py): the page draws a button for each.
+  moves?: GoalMove[];
+  // How the goal stands against its budget now, with the alert's heading and sentence (goal_moves.budget_alert).
+  budget_alert?: BudgetAlertServed;
+  // Whether the goal is over (met or canceled), and whether it is being planned: which phase its page shows.
+  ended?: boolean;
+  planning?: boolean;
   // The most of its tasks that run at once; null: the system's, the task policy's max_parallel.
   max_parallel?: number | null;
   priority: number;
@@ -91,6 +98,18 @@ export interface Goal {
   running_seconds?: number | null;
   running_since?: string | null;
   running_as_of?: string | null;
+}
+
+// A goal's moves (planner/goal_moves.MOVES).
+export type GoalMove = "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
+
+// How a goal stands against its budget, as the planner says it: its state, the short words after a spend figure,
+// and the alert's heading and sentence. All empty but state for a goal within its budget.
+export interface BudgetAlertServed {
+  state: "ok" | "over" | "blocked";
+  words: string;
+  title: string;
+  says: string;
 }
 
 // The name a goal shows in lists and headers: its title, or until it has one, the start of its description.
@@ -180,6 +199,11 @@ export interface TaskHold {
   since: string;
   last_checked: string;
   detail: Record<string, unknown>;
+  // Whose it is to lift (scheduler/holds.py whose): a person's, with the move that lifts it (null where the
+  // page's banner holds it), and whether its goal is starting again, which lifts it in a moment.
+  yours?: boolean;
+  move?: "raise_goal_budget" | "open_goal" | null;
+  restarting?: boolean;
 }
 
 // Where a goal stands: moving (a task is being worked), needs_you (work is left, none is moving, and an
@@ -210,10 +234,37 @@ export interface TaskStanding {
   last_error: string | null;
   // The task is over: nobody has it and nothing more is done for it, whatever owner its record names.
   over?: boolean;
-  // For an operator: the moves offered, best first (the supervisor's moves.py). Absent on an older record.
+  // The moves a person is offered now, best first (the supervisor's moves.served): a page draws a button for
+  // each it knows and decides nothing. Empty for work Muxxy or an outside system has, but what a person may
+  // always do (cancel work that has not ended, take over a running review, run a canceled task again).
   moves?: string[];
+  // The move marked as recommended, or null when none is: only one the supervisor ranked for a person.
+  recommended?: string | null;
+  // What went wrong, said for a person (supervisor/explain.py); null when nothing did.
+  diagnosis?: Diagnosis | null;
   // What the task's reviews came to, in a sentence; empty when it has had none.
   saw?: string;
+}
+
+// What the reader can open or do from a failure's message, where it covers more than one task. One task's own
+// buttons are its standing's moves.
+//   retry        send the tasks back to the queue
+//   retry_more   the same, with a higher spend limit, since the last one was used up
+//   task         open the task
+//   config       open Configuration
+//   issue        open the issue, to edit it
+export type Remedy = "retry" | "retry_more" | "task" | "config" | "issue";
+
+// What went wrong with a task or an issue, as the server says it (supervisor/explain.py).
+export interface Diagnosis {
+  // Failures of the same kind share it, so a list says them once.
+  kind: string;
+  summary: string;
+  cause: string;
+  fix: string;
+  remedies: Remedy[];
+  // The recorded error, without the wrappers around it.
+  detail: string;
 }
 
 export interface MhEvent {

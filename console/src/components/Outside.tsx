@@ -62,14 +62,16 @@ export function useOutside(): OutsideSystem[] {
 const UNNAMED = "outside";
 
 type Standing = { owner?: string; system?: string | null; outside?: string | null };
-type Holdable = { standing?: Standing | null; held_by?: string | null };
+type Holdable = { standing?: Standing | null; held_by?: string | null; held_by_system?: string | null };
 
-// The outside system a task, a goal or a repo waits on, by its id; null when it waits on none. An issue is
-// asked about with the goal's tasks: it waits when its task does. This reads the served fields and nothing else.
+// The outside system a task, a goal, a repo or a goal's issue waits on, by its id; null when it waits on none. A
+// goal's issue holds the planner's answer (held_by_system, planner/board.py); one asked about with the goal's
+// tasks waits when its task does. This reads the served fields and nothing else.
 export function heldBy(thing: Holdable | null | undefined): string | null;
 export function heldBy(issue: { task_id: string | null } | null | undefined, tasks: Record<string, Holdable | undefined>): string | null;
 export function heldBy(thing: (Holdable & { task_id?: string | null }) | null | undefined, tasks?: Record<string, Holdable | undefined>): string | null {
   if (!thing) return null;
+  if (thing.held_by_system) return thing.held_by_system;
   if (tasks) return thing.task_id ? heldBy(tasks[thing.task_id]) : null;
   if (thing.held_by) return thing.held_by;
   const standing = thing.standing;

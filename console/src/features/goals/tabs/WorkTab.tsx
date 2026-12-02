@@ -125,7 +125,7 @@ export function WorkTab(props: GoalTabProps) {
       {open && !heldBy(goal) && <UnstickGoal goalId={goal.id} watch={Object.values(tasks).map((t) => `${t.id}:${t.status}:${t.waiting_on ?? ""}`).join(",")} onChanged={() => reload()} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} need={needOf(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
-      {progress && <SetAsideIssues goalId={goal.id} issues={progress} status={goal.status} onChanged={() => reload()} />}
+      {progress && <SetAsideIssues goalId={goal.id} issues={progress} ended={!open} onChanged={() => reload()} />}
       {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
       <ListBox count={issues.length}>
       {issues.length > 0 && progress && shownView === "board" ? (
@@ -207,7 +207,7 @@ export function WorkTab(props: GoalTabProps) {
                   <Stack gap={2}>{i.depends_on.map((d) => <IssueLink key={d} issueRef={d} />)}</Stack>
                 </Table.Td>
                 <Table.Td>
-                  {!["met", "canceled"].includes(goal.status) && <RemoveIssue goalId={goal.id} issueRef={i.ref} task={task} onRemoved={() => reload()} />}
+                  {!goal.ended && <RemoveIssue goalId={goal.id} issueRef={i.ref} effect={byRef.get(i.ref)?.remove_effect} onRemoved={() => reload()} />}
                 </Table.Td>
               </Table.Tr>
             );
