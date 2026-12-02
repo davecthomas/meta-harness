@@ -445,6 +445,11 @@ Other statuses and progress comments stay skipped on GitHub. `tracker_progress` 
 only when the tracker took it: a status, link or comment that was skipped is not saved, and an epic is closed on
 GitHub when its goal is met.
 
+A split follows the same rule. The comment that explains it is not progress, so `splits.announce` and `close_done` post it
+with `progress=False` and it reaches GitHub. The replaced issue's `done` status reaches GitHub too. `close_done` counts an
+issue as closed only when the status and the comment were both taken. One that was skipped or failed stays open, and the
+next sweep tries again.
+
 **Connections.** GitHub access uses the App or the goal's operator. Jira uses one account for the whole deployment.
 Muxxy's tracker is stored in Postgres. A goal keeps the tracker it was created with.
 
