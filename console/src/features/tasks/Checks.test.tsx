@@ -26,8 +26,11 @@ test("the checks read in one line: how many passed, the slowest still going, and
   expect(checksLine(CHECKS, NOW)).toBe("2 of 4 passed, sandbox running 2m 10s and 1 more, usually about 4m in all");
   const failed = { ...CHECKS, state: "failed" as const, passed: 3, failed: ["tests"], checks: CHECKS.checks.map((c) => ({ ...c, status: "completed", seconds: 100 })) };
   expect(checksLine(failed, NOW)).toBe("3 of 4 passed, failed: tests");
-  expect(checksLine({ ...CHECKS, total: 0, checks: [] }, NOW)).toBe("No check has started yet");
+  expect(checksLine({ ...CHECKS, total: 0, checks: [] }, NOW)).toBe("Waiting for GitHub to start the checks");
   expect(checksLine(null, NOW)).toBe("");
+  // GitHub has workflows it has not started, so a count would look complete.
+  const ended = { ...CHECKS, passed: 2, total: 2, waiting_to_start: true, checks: [check("tests"), check("scan")] };
+  expect(checksLine(ended, NOW)).toBe("Waiting for GitHub to start the checks. 2 passed so far");
   // A check of the default branch that does not run here, such as a deploy, does not lengthen "usually".
   expect(checksLine({ ...CHECKS, usual_seconds: 462 }, NOW)).toContain("usually about 4m in all");
 });

@@ -106,6 +106,13 @@ SCENARIOS = {
         "hold_minutes": 30,
         "nobody": True,
     },
+    # After the loop-steps patch: the task says it waits for checks, reviews and fixes as each starts.
+    "patched-loop-steps-fixed": {
+        "verdicts": [CHANGES, CLEAN],
+        "fix_commits": ["c1"],
+        "goal_id": "g-1",
+        "auto_merge": True,
+    },
     "patched-review-hold-asks": {
         "verdicts": [CHANGES, CLEAN],
         "fix_commits": ["c1"],

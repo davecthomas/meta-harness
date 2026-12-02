@@ -1155,7 +1155,10 @@ checks before a review. Conflicts, failed checks and blocking findings go to a f
 request makes the fix, in a new clone.
 
 - **Checks:** failed GitHub Actions jobs rerun up to `remedies.rerun_checks` before a fix. If no checks appear within
-  five minutes, the review can start (`wait_checks`).
+  five minutes, the review can start (`wait_checks`). While GitHub has workflows it hasn't started, the task's page
+  says it waits for GitHub to start the checks, and shows no total.
+- **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
+  failed or what a review found.
 - **Reviewers:** they're tried in order, leaving out the author's model on any provider and any missing profile. They
   have no edit tools. If no code-host check passed, they run the acceptance checks.
 - **Findings:** one blocks only if main would be worse with the unfixed pull request than without it. Findings without

@@ -49,6 +49,7 @@ const DETAILS_KEY = "mh.task.details";
 // The Checks tab's name, with how the checks stand once they are known.
 function checksLabel(checks: PullChecks | null): string {
   if (!checks || !checks.total) return "Checks";
+  if (checks.waiting_to_start) return "Checks (waiting)";
   return checks.state === "pending" ? `Checks (${checks.passed}/${checks.total})` : checks.state === "failed" ? "Checks (failed)" : "Checks";
 }
 

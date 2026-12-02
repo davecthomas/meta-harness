@@ -1502,6 +1502,28 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
 
     assert api.get("/v1/pulls/t-none/checks", headers=OPERATOR).status_code == 404
 
+    # Every check listed has passed, and GitHub has a workflow it has not started: more checks are coming.
+    pull["merge_sha"] = ""
+    queued = {"suites": 1}
+
+    async def passed(repo, ref):
+        return [check("tests", "completed", "success", 95)]
+
+    async def pending_suites(repo, sha):
+        if queued["suites"] is None:
+            raise CodeHostError("GitHub did not answer")
+        return queued["suites"]
+
+    monkeypatch.setattr(code_host, "check_details", passed)
+    monkeypatch.setattr(code_host, "pending_suites", pending_suites)
+    waiting = api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()
+    assert (waiting["state"], waiting["waiting_to_start"], waiting["passed"]) == ("pending", True, 1)
+    queued["suites"] = 0
+    assert api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()["state"] == "passed"
+    queued["suites"] = None
+    unknown = api.get("/v1/pulls/t-pr/checks", headers=OPERATOR).json()
+    assert (unknown["state"], unknown["waiting_to_start"]) == ("passed", False), "the checks it has still say"
+
     async def down(repo, ref):
         raise CodeHostError("GitHub did not answer")
 
