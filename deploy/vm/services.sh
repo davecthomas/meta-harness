@@ -9,9 +9,9 @@
 RESTARTED=()
 HEALTH_TRIES=${HEALTH_TRIES:-60}
 # drain.sh, and how long an update waits for running tasks before a proxy replacement: DRAIN_TRIES checks,
-# DRAIN_INTERVAL seconds apart (30 minutes by default).
+# DRAIN_INTERVAL seconds apart (20 minutes by default).
 DRAIN=${DRAIN:-$MH/deploy/vm/drain.sh}
-DRAIN_TRIES=${DRAIN_TRIES:-360}
+DRAIN_TRIES=${DRAIN_TRIES:-240}
 DRAIN_INTERVAL=${DRAIN_INTERVAL:-5}
 # true while this update holds the drain on, so a rollback ends it.
 DRAINING=false

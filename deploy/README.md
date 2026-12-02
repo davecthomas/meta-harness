@@ -131,7 +131,7 @@ A deploy replaces the egress proxy when its code (`samples/temporal-run-task/egr
 changes none of them leaves it running. `start_egress` keeps a proxy whose image ID, `EGRESS_ALLOW` and
 `CONTROL_ALLOW` match and replaces one that differs. After the update, the deploy compares the running proxy with
 the expected settings. A difference fails the deploy, names the setting and rolls back. Before it replaces the proxy, the deploy
-turns the drain on and waits for active runs, up to 30 minutes. On a timeout it logs the tasks still running and
+turns the drain on and waits for active runs, up to 20 minutes. On a timeout it logs the tasks still running and
 replaces the proxy anyway. It turns the drain off after the replacement, and a rollback turns it off too. A deploy
 that leaves the proxy alone does not drain.
 
