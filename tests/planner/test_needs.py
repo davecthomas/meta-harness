@@ -134,3 +134,8 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
             'checks?.state === "failed"' not in re.sub(r"//.*", "", (goals / name).read_text()).split("standing(")[0]
         ), name
     assert "decided in one place" in (ROOT / "AGENTS.md").read_text()
+    # A need's buttons come from the action it carries: no component switches on a task's status.
+    actions_page = re.sub(r"//.*", "", (goals / "needActions.tsx").read_text())
+    assert not re.search(r"switch\s*\(\s*\w+\.status\b|\.status\s*===", actions_page), (
+        "needActions.tsx reads a task's status"
+    )
