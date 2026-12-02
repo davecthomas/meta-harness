@@ -433,6 +433,13 @@ and works for a goal with no outside tracker.
 creates planned ones. In Jira and Muxxy's tracker, it also updates status, links pull requests and adds comments.
 GitHub closes an issue through the pull request's `Closes` line.
 
+`WithOwn` (`trackers/router.py`) sends progress comments, status changes and pull request links only to a tracker
+that writes progress, so GitHub shows those itself. `comment(ref, body, progress=False)` posts a comment that is not
+progress on any tracker, and `post` returns whether a comment was sent. `planner/tracker_replies.py` uses both to tell
+a goal's open issues that have not started why. It saves the reason, with a `[posted]` mark, only after the tracker
+took the comment. A reason saved without the mark by an older version was skipped on GitHub, so the next sweep posts it
+once if it still applies, and saves it with the mark.
+
 **Connections.** GitHub access uses the App or the goal's operator. Jira uses one account for the whole deployment.
 Muxxy's tracker is stored in Postgres. A goal keeps the tracker it was created with.
 

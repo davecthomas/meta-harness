@@ -64,9 +64,23 @@ class WithOwn:
         tracker = self._of(ref)
         return tracker if getattr(tracker, "writes_progress", False) else None
 
-    async def comment(self, ref: str, body: str) -> str:
-        tracker = self._told(ref)
+    def tells_progress(self, ref: str) -> bool:
+        """Whether a progress comment or status on the issue reaches its tracker, or is skipped."""
+        return self._told(ref) is not None
+
+    async def comment(self, ref: str, body: str, progress: bool = True) -> str:
+        """Comments on the issue. A progress comment (the default) is skipped, and returns "", for a tracker
+        that shows progress by itself; with progress=False the comment is posted whatever the tracker."""
+        tracker = self._of(ref) if not progress else self._told(ref)
         return await tracker.comment(ref, body) if tracker else ""
+
+    async def post(self, ref: str, body: str, progress: bool = True) -> bool:
+        """Like comment, but returns whether the comment was sent: False for a skipped one. A return value of
+        comment cannot say, as the own tracker has no link to give."""
+        if progress and not self.tells_progress(ref):
+            return False
+        await self.comment(ref, body, progress)
+        return True
 
     async def mark(self, ref: str) -> None:
         await self._of(ref).mark(ref)
