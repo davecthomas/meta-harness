@@ -14,7 +14,9 @@ import { SummarySource } from "./SummarySource";
 import { FixIssue, withSizing } from "./FixIssue";
 import type { SizingRecord } from "./api";
 import { SplitNote } from "./SplitNote";
-import { finished, inPlace, originals, replaced, splitColumn } from "./splits";
+import { NeedButton } from "./needActions";
+import type { ServerNeed } from "../overview/needsYou";
+import { finished, originals, replaced, splitColumn } from "./splits";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -23,37 +25,30 @@ export const COLUMNS = [
   { key: "review", label: "In review", color: "violet" },
   { key: "done", label: "Done", color: "teal" },
   { key: "attention", label: "Needs attention", color: "red" },
+  // Hidden while empty: a task that failed or was canceled, which nobody is asked about.
+  { key: "stopped", label: "Stopped", color: "gray" },
 ] as const;
 export type Column = (typeof COLUMNS)[number]["key"];
 
-const FAILED = new Set(["failed", "review_unresolved", "canceled"]);
+const STOPPED = new Set(["failed", "review_unresolved", "canceled"]);
 
-// Which column an issue is in. byRef holds the issues shown, to see whether a dependency failed. all holds
-// every issue of the goal: one a split made may be listed elsewhere on the page.
-export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>, seen = new Set<string>(), all = byRef): Column {
+// What the goal's needs (GET /v1/needs, through needsYou.ts) ask about an issue: by its ref, or its task's id.
+// The Board decides nothing about who is needed; it draws what the list says.
+export type NeedOf = (issue: IssueProgress) => ServerNeed | undefined;
+export const NO_NEEDS: NeedOf = () => undefined;
+export function needOf(needs: readonly ServerNeed[]): NeedOf {
+  return (issue) => needs.find((n) => n.ref === issue.ref || (!!issue.task_id && n.task_id === issue.task_id));
+}
+
+// Which column an issue is in. all holds every issue of the goal: one a split made may be listed elsewhere on
+// the page. need: what the list of needs asks about an issue; an issue is in Needs attention only when it asks.
+export function columnOf(issue: IssueProgress, _byRef: Map<string, IssueProgress>, _seen = new Set<string>(), all = _byRef, need: NeedOf = NO_NEEDS): Column {
   const status = issue.task_status;
-  // The issues it was split into run in its place, so it needs nothing from anyone.
+  if (need(issue)) return "attention";
+  // The issues it was split into run in its place.
   if (issue.state !== "closed" && issue.pr_state !== "merged" && replaced(issue)) return splitColumn(issue, all);
   if (finished(issue)) return "done";
-  // After the merge, a task at work is waiting for the merge commit's checks or fixing them: it stays running.
-  const afterMerge = issue.pr_state === "merged" && (status === "running" || status === "taken_over");
-  if (issue.refused_reason || (status && FAILED.has(status)) || (issue.checks?.state === "failed" && !afterMerge)) return "attention";
-  // Held by the planner for its size or its gaps: it waits for Run anyway or Split.
-  if (issue.held_reason && !issue.task_id) return "attention";
-  // A running task held for budget waits on an operator.
-  if (issue.task_waiting_on) return "attention";
-  // A cycle stops here: the planner refuses those, so an issue already on the path adds nothing.
-  seen.add(issue.ref);
-  // A dependency that needs someone, or that was split into an issue that does. One set aside is not shown
-  // here, and nothing waits for it.
-  const blocked = (ref: string): boolean => {
-    const on = byRef.get(ref);
-    if (!on || seen.has(ref)) return false;
-    if (columnOf(on, byRef, seen, all) === "attention") return true;
-    seen.add(ref);
-    return (inPlace(on) ?? []).some(blocked);
-  };
-  if (issue.depends_on.some(blocked)) return "attention";
+  if ((status && STOPPED.has(status)) || issue.refused_reason) return "stopped";
   if (issue.pr_url && issue.pr_state !== "closed" && issue.pr_state !== "merged") return "review";
   if (status === "running" || status === "taken_over") return "running";
   return "queued";
@@ -61,10 +56,10 @@ export function columnOf(issue: IssueProgress, byRef: Map<string, IssueProgress>
 
 // Each issue's column, and how far right the graph draws it: past every issue it waits on and every issue it
 // was split from. 0 for an issue with none of either among those shown.
-export function layout(issues: IssueProgress[], every = issues): { column: Map<string, Column>; depth: Map<string, number> } {
+export function layout(issues: IssueProgress[], every = issues, need: NeedOf = NO_NEEDS): { column: Map<string, Column>; depth: Map<string, number> } {
   const byRef = new Map(issues.map((i) => [i.ref, i]));
   const all = new Map(every.map((i) => [i.ref, i]));
-  const column = new Map(issues.map((i) => [i.ref, columnOf(i, byRef, new Set(), all)]));
+  const column = new Map(issues.map((i) => [i.ref, columnOf(i, byRef, new Set(), all, need)]));
   const from = originals(issues);
   const depth = new Map<string, number>();
   const visit = (ref: string, path: Set<string>): number => {
@@ -96,6 +91,11 @@ function IssueCard(props: {
   // The issues it was split from.
   from?: string[];
   fix?: { goalId: string; onFixed: (sizing: SizingRecord | null) => void };
+  // Where it stands, in words (standing); said only when it adds to the status badge.
+  said?: string;
+  // What the list of needs asks about it, with its button.
+  need?: ServerNeed;
+  onNeedDone?: () => void;
 }) {
   const navigate = useNavigate();
   const { issue, task } = props;
@@ -156,6 +156,14 @@ function IssueCard(props: {
             <SummarySource issue={issue} />
           </Group>
         )}
+        {props.need ? (
+          <Stack gap={4} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} data-testid="card-need">
+            <Text size="xs" c="red" fw={600}>{props.said}</Text>
+            <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} />
+          </Stack>
+        ) : props.said && /^(Checks failed|Waits on .* needs you)/.test(props.said) ? (
+          <Text size="xs" data-testid="card-standing">{props.said}</Text>
+        ) : null}
         {issue.refused_reason && <Text size="xs" c="red">{issue.refused_reason}</Text>}
         <SplitNote issue={issue} from={props.from} />
         {held && issue.size === "large" ? (
@@ -244,8 +252,14 @@ export function GoalBoard(props: {
   goalId?: string;
   // Called once Fix with AI changed an issue, to read the goal's issues again.
   onFixed?: () => void;
+  // The goal's needs, from the one list (needsYou.ts): what puts an issue in Needs attention, with its button.
+  needs?: readonly ServerNeed[];
+  // Called once a need's button did its work.
+  onNeedDone?: () => void;
 }) {
-  const { column } = layout(props.issues, props.all);
+  const need = needOf(props.needs ?? []);
+  const { column } = layout(props.issues, props.all, need);
+  const byRef = new Map(props.issues.map((i) => [i.ref, i]));
   const from = originals(props.all ?? props.issues);
   // The sizing an accepted fix recorded, by ref: shown on its card until the goal's issues are read again.
   const [fixed, setFixed] = useState<Record<string, SizingRecord>>({});
@@ -255,6 +269,7 @@ export function GoalBoard(props: {
     <SimpleGrid cols={{ base: 1, sm: 3, lg: 5 }} spacing="sm" mb="lg">
       {COLUMNS.map((c) => {
         const cards = props.issues.filter((i) => column.get(i.ref) === c.key);
+        if (c.key === "stopped" && !cards.length) return null;
         return (
           <Stack key={c.key} gap="xs" data-testid={`column-${c.key}`}>
             <Group gap={6}>
@@ -270,6 +285,9 @@ export function GoalBoard(props: {
                 events={i.task_id ? props.steps?.[i.task_id] : undefined}
                 actions={props.actions?.(i)}
                 from={from.get(i.ref)}
+                said={standing(i, column.get(i.ref)!, byRef, false, need, i.task_id ? props.tasks[i.task_id] : undefined)}
+                need={need(i)}
+                onNeedDone={props.onNeedDone}
                 fix={
                   goalId
                     ? {
@@ -303,6 +321,7 @@ const NODE_COLORS: Record<Column, BoxColor> = {
   review: "neutral",
   done: "teal",
   attention: "red",
+  stopped: "neutral",
 };
 // SVG centers a stroke on the rectangle's edge: the rectangle is drawn this far inside its node, so the
 // whole border shows inside the node's box and no edge of the picture cuts it.
@@ -320,40 +339,47 @@ function ArrowSample({ dashed = false }: { dashed?: boolean }) {
   );
 }
 
-// A node's second line: where the issue stands, and what it waits for.
-// ended: the goal is over, so an issue that would need the operator is said as what it was left as.
-export function standing(issue: IssueProgress, column: Column, byRef: Map<string, IssueProgress>, ended = false): string {
+// What Muxxy is doing about a task's failed checks, in its own words, when its status says.
+function fixingChecks(task?: Task): string {
+  const reason = task?.status_reason ?? "";
+  return /^fixing its failed checks|rerun|reran/.test(reason) ? reason : "";
+}
+
+// A node's second line, and a card's: where the issue stands, and what it waits for.
+// ended: the goal is over, so an issue that stopped is said as what it was left as. need: the list of needs.
+export function standing(issue: IssueProgress, column: Column, byRef: Map<string, IssueProgress>, ended = false, need: NeedOf = NO_NEEDS, task?: Task): string {
   const parts = issue.split_into?.length;
+  const asked = need(issue);
+  if (asked) return `Needs you: ${asked.asks || asked.what}`;
   if (replaced(issue)) return `Split${parts ? ` into ${parts}` : ""}: ${issue.state === "closed" ? "closed" : column === "done" && issue.pr_state !== "merged" ? "all done" : "open"}`;
   if (column === "done") return "Done";
-  if (ended) {
-    if (issue.task_status === "failed") return "Left failed";
+  if (column === "stopped" || ended) {
+    if (issue.task_status === "failed") return ended ? "Left failed" : "Failed";
     if (issue.task_status === "canceled") return "Canceled";
-    if (issue.task_status === "review_unresolved") return "Left with its review unresolved";
-    return issue.task_id ? "Left unfinished" : "Never started";
+    if (issue.task_status === "review_unresolved") return ended ? "Left with its review unresolved" : "Review unresolved";
+    if (issue.refused_reason) return "Not started, see why above";
+    if (ended) return issue.task_id ? "Left unfinished" : "Never started";
+  }
+  // An issue it waits on that the list of needs asks about.
+  const waitsOn = issue.depends_on.map((d) => byRef.get(d)).find((d) => d && need(d));
+  if (waitsOn) return `Waits on ${shortRef(waitsOn.ref)}, which needs you`;
+  if (issue.checks?.state === "failed" && (column === "running" || column === "review")) {
+    const doing = fixingChecks(task);
+    return doing ? `Checks failed. Muxxy is ${doing}` : "Checks failed";
   }
   if (column === "running") return "Running now";
   if (column === "review") return issue.pr_url ? `In review: pull request #${issue.pr_url.split("/").pop()}` : "In review";
   const open = issue.depends_on.filter((d) => byRef.has(d) && byRef.get(d)!.state !== "closed");
-  if (column === "attention") {
-    if (issue.refused_reason) return "Needs you: not started, see why above";
-    if (issue.task_waiting_on === "workflow_change") return "Needs you: approve its workflow change";
-    if (issue.task_waiting_on) return "Needs you: paused for budget";
-    if (issue.task_status === "failed") return "Needs you: failed, retry it";
-    if (issue.task_status === "review_unresolved") return "Needs you: review unresolved";
-    if (issue.task_status === "canceled") return "Canceled";
-    if (issue.checks?.state === "failed") return "Needs you: checks failed";
-    return "Waiting on an issue that needs you";
-  }
   return open.length ? `Waits on ${open.length} ${open.length === 1 ? "issue" : "issues"} to its left` : "Queued: waiting for its turn";
 }
 
 // The goal's issues in the order they can be worked, and what was split into what. An issue sits to the right
 // of every issue it waits on, with a solid arrow from each, and of every issue it was split from, with a dashed
 // one. An issue with several originals is drawn once. A goal with neither has nothing to draw, and says so.
-export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean }) {
+export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void }) {
   const navigate = useNavigate();
-  const { column, depth } = layout(props.issues, props.all);
+  const need = needOf(props.needs ?? []);
+  const { column, depth } = layout(props.issues, props.all, need);
   const byRef = new Map(props.issues.map((i) => [i.ref, i]));
   const waits = props.issues.some((i) => i.depends_on.some((d) => byRef.has(d)));
   const splits = props.issues.some((i) => (i.split_into ?? []).some((part) => byRef.has(part)));
@@ -393,7 +419,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
             <Text size="sm" c="dimmed">A dashed arrow points from an issue to one it was split into.</Text>
           </Group>
         )}
-        <Group gap={6}><Badge size="xs" color="red" variant="outline">red</Badge><Text size="xs" c="dimmed">needs you, or waits on one that does</Text></Group>
+        <Group gap={6}><Badge size="xs" color="red" variant="outline">red</Badge><Text size="xs" c="dimmed">needs attention: its button is below the graph</Text></Group>
         <Group gap={6}><Badge size="xs" color="teal" variant="outline">green</Badge><Text size="xs" c="dimmed">done</Text></Group>
       </Group>
       <div style={{ overflowX: "auto" }}>
@@ -438,19 +464,39 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
               <g key={i.ref} transform={`translate(${p.x},${p.y})`} style={{ cursor: i.task_id ? "pointer" : "default" }}
                 onClick={() => i.task_id && navigate(`/tasks/${i.task_id}`)} data-testid={`node-${i.ref}`} data-column={where}
                 onMouseEnter={i.task_id ? () => setHovered(i.ref) : undefined} onMouseLeave={i.task_id ? () => setHovered(null) : undefined}>
-                <title>{`${title} (${shortRef(i.ref)}): ${standing(i, where, byRef, props.ended)}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
+                <title>{`${title} (${shortRef(i.ref)}): ${standing(i, where, byRef, props.ended, need, task)}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
                 {/* A node under the pointer that opens its task has the strong border; done and needs-you keep their color. */}
                 <rect x={INSET} y={INSET} width={NODE_W - BOX_BORDER_WIDTH} height={NODE_H - BOX_BORDER_WIDTH} rx={6} fill="var(--mantine-color-body)"
                   stroke={hovered === i.ref && NODE_COLORS[where] === "neutral" ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
                 {/* A long title ends in "…" well before the node's right border. */}
                 <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 36 ? `${title.slice(0, 35)}…` : title}</text>
-                <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, where, byRef, props.ended)}</text>
+                <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, where, byRef, props.ended, need, task)}</text>
                 <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{shortRef(i.ref).split("/").pop()}</text>
               </g>
             );
           })}
         </svg>
       </div>
+      <NeedButtons issues={props.issues.filter((i) => column.get(i.ref) === "attention")} need={need} onDone={props.onNeedDone} />
+    </Stack>
+  );
+}
+
+// Each issue that needs attention, with what it asks and the need's own button: the graph draws no buttons in
+// its boxes.
+function NeedButtons({ issues, need, onDone }: { issues: IssueProgress[]; need: NeedOf; onDone?: () => void }) {
+  if (!issues.length) return null;
+  return (
+    <Stack gap="xs" data-testid="graph-needs">
+      {issues.map((i) => {
+        const asked = need(i)!;
+        return (
+          <Group key={i.ref} gap="sm" wrap="nowrap">
+            <Text size="sm" style={{ flex: 1 }}>{`${i.title || shortRef(i.ref)}: ${asked.asks || asked.what}`}</Text>
+            <NeedButton need={asked} planning={false} goalId={asked.goal_id} label={asked.label} onDone={onDone ?? (() => undefined)} />
+          </Group>
+        );
+      })}
     </Stack>
   );
 }

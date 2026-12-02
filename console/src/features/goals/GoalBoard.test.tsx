@@ -4,7 +4,8 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { IssueProgress, Task } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, standing, type Column } from "./GoalBoard";
+import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, needOf, standing, type Column } from "./GoalBoard";
+import type { ServerNeed } from "../overview/needsYou";
 import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../../components/boxBorder";
 
 // A "#rrggbb" color as the browser reports a style that was set to it.
@@ -34,6 +35,14 @@ function task(n: number, title: string): Task {
   };
 }
 
+// A need the planner lists (GET /v1/needs) about an issue, by its ref or its task's id.
+export function asked(what: { ref?: string; task_id?: string }, asks = "Retry it"): ServerNeed {
+  return {
+    key: `need-${what.ref ?? what.task_id}`, what: asks, ref: what.ref ?? "", task_id: what.task_id, action: "fix_plan", asks,
+    title: "", since: "", goal_id: "g-1", goal: "", label: "",
+  };
+}
+
 const ISSUES = [
   issue(1, { task_status: "queued" }),
   issue(2, { task_status: "running" }),
@@ -45,11 +54,36 @@ const ISSUES = [
   issue(8, { task_id: null, task_status: null, refused_reason: "no acceptance checks" }),
 ];
 
-test("each issue goes to the column its task, pull request and dependencies put it in", () => {
+// The planner asks about #5's failed task and #8, which it would not start. #7's failed checks are Muxxy's to fix.
+const NEEDS = [asked({ task_id: "t-5" }), asked({ ref: "github:o/r#8" }, "Add acceptance checks")];
+
+test("only the list of needs puts an issue in Needs attention", () => {
   const byRef = new Map(ISSUES.map((i) => [i.ref, i]));
-  expect(ISSUES.map((i) => columnOf(i, byRef))).toEqual([
-    "queued", "running", "review", "done", "attention", "attention", "attention", "attention",
+  expect(ISSUES.map((i) => columnOf(i, byRef, new Set(), byRef, needOf(NEEDS)))).toEqual([
+    "queued", "running", "review", "done", "attention", "queued", "review", "attention",
   ]);
+  // With nothing asked, a failed task and an issue that was not started have stopped, and need no one.
+  expect(ISSUES.map((i) => columnOf(i, byRef))).toEqual(["queued", "running", "review", "done", "stopped", "queued", "review", "stopped"]);
+});
+
+test("a card says what is needed with the need's button, and failed checks Muxxy is fixing need no one", () => {
+  const fixing = { ...task(7, "Fix lint"), status_reason: "fixing its failed checks: lint" };
+  renderIn(<GoalBoard issues={ISSUES} tasks={{ "t-7": fixing }} spend={{}} needs={NEEDS} />);
+  const attention = screen.getByTestId("column-attention");
+  expect(within(attention).getAllByTestId("card-need").map((n) => n.textContent)).toEqual([
+    expect.stringContaining("Needs you: Retry it"), expect.stringContaining("Needs you: Add acceptance checks"),
+  ]);
+  expect(within(attention).getAllByRole("button").length).toBeGreaterThanOrEqual(2);
+  const review = screen.getByTestId("column-review");
+  expect(within(review).getByTestId("card-standing").textContent).toBe("Checks failed. Muxxy is fixing its failed checks: lint");
+  expect(screen.queryByTestId("column-stopped")).toBeNull();
+  expect(screen.getByText("Waits on o/r#5, which needs you")).toBeTruthy();
+});
+
+test("a stopped task with nothing asked is in Stopped, which shows only when it has a card", () => {
+  renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} />);
+  expect(within(screen.getByTestId("column-stopped")).getAllByTestId("issue-card")).toHaveLength(2);
+  expect(within(screen.getByTestId("column-attention")).queryAllByTestId("issue-card")).toHaveLength(0);
 });
 
 test("the dependency depth counts the longest chain to an issue, and a cycle does not loop", () => {
@@ -73,7 +107,7 @@ function renderIn(element: React.ReactElement, scheme: "light" | "dark" = "light
 }
 
 test("the board shows each card in its column with its task, cost and pull request, and a card opens its task", async () => {
-  renderIn(<GoalBoard issues={ISSUES} tasks={{ "t-3": task(3, "Fix the crash") }} spend={{ "t-3": 1.25 }} />);
+  renderIn(<GoalBoard issues={ISSUES} tasks={{ "t-3": task(3, "Fix the crash") }} spend={{ "t-3": 1.25 }} needs={NEEDS} />);
 
   const review = screen.getByTestId("column-review");
   expect(within(review).getByText("Fix the crash")).toBeTruthy();
@@ -86,9 +120,12 @@ test("the board shows each card in its column with its task, cost and pull reque
 });
 
 test("the graph draws the order of work, says each issue's standing in words, and explains itself", () => {
-  renderIn(<GoalGraph issues={ISSUES} tasks={{}} />);
+  renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} />);
   expect(screen.getByTestId("node-github:o/r#4").getAttribute("data-column")).toBe("done");
-  expect(screen.getByTestId("node-github:o/r#6").getAttribute("data-column")).toBe("attention");
+  expect(screen.getByTestId("node-github:o/r#5").getAttribute("data-column")).toBe("attention");
+  expect(screen.getByTestId("node-github:o/r#6").getAttribute("data-column")).toBe("queued");
+  // The graph has a button for each issue that needs attention.
+  expect(within(screen.getByTestId("graph-needs")).getAllByRole("button").length).toBeGreaterThanOrEqual(2);
   expect(screen.getByTestId("graph-legend").textContent).toContain("An arrow points from an issue to one that waits on it.");
   expect(screen.getByTestId("node-github:o/r#4").textContent).toContain("Done");
 });
@@ -96,7 +133,7 @@ test("the graph draws the order of work, says each issue's standing in words, an
 for (const scheme of ["light", "dark"] as const) {
   test(`${scheme}: every card and node has the shared border, colored only for done and needs-you work, at 3:1 or more`, () => {
     const colors = boxBorderColors[scheme];
-    const { unmount } = renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} />, scheme);
+    const { unmount } = renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />, scheme);
     const cards = screen.getAllByTestId("issue-card");
     expect(cards).toHaveLength(ISSUES.length);
     for (const card of cards) {
@@ -107,9 +144,9 @@ for (const scheme of ["light", "dark"] as const) {
     }
     unmount();
 
-    renderIn(<GoalGraph issues={ISSUES} tasks={{}} />, scheme);
+    renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} />, scheme);
     // The graph colors done work and work that needs the owner; the rest is neutral.
-    const expected: Record<Column, keyof typeof colors> = { queued: "neutral", running: "neutral", review: "neutral", done: "teal", attention: "red" };
+    const expected: Record<Column, keyof typeof colors> = { queued: "neutral", running: "neutral", review: "neutral", done: "teal", attention: "red", stopped: "neutral" };
     const seen = new Set<string>();
     for (const i of ISSUES) {
       const node = screen.getByTestId(`node-${i.ref}`);
@@ -128,8 +165,8 @@ for (const scheme of ["light", "dark"] as const) {
 }
 
 test("a card or node that opens its task has the strong border under the pointer, at the same width", () => {
-  renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} />);
-  const card = within(screen.getByTestId("column-queued")).getByTestId("issue-card");
+  renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />);
+  const card = within(screen.getAllByTestId("column-queued")[0]).getAllByTestId("issue-card")[0];
   expect(card.className).toContain("mantine-focus-auto");
   fireEvent.mouseEnter(card);
   expect(card.style.borderColor).toBe(rgb(boxBorderColors.light.strong));
@@ -159,9 +196,10 @@ test("a goal whose issues do not depend on each other says there is no order to 
 test("an issue's standing names what it waits for or what it needs", () => {
   const byRef = new Map(ISSUES.map((i) => [i.ref, i]));
   const failed = { ...ISSUES[0], task_status: "failed", depends_on: [] };
-  expect(standing(failed, "attention", byRef)).toBe("Needs you: failed, retry it");
+  expect(standing(failed, "attention", byRef, false, needOf([asked({ task_id: failed.task_id! })]))).toBe("Needs you: Retry it");
+  expect(standing(failed, "stopped", byRef)).toBe("Failed");
   // On a goal that is over, the same issue is said as what it was left as: nothing is asked of anyone.
-  expect(standing(failed, "attention", byRef, true)).toBe("Left failed");
+  expect(standing(failed, "stopped", byRef, true)).toBe("Left failed");
   expect(standing({ ...ISSUES[0], depends_on: [] }, "queued", byRef)).toBe("Queued: waiting for its turn");
   expect(standing({ ...ISSUES[0], pr_url: "https://github.com/o/r/pull/30" }, "review", byRef)).toBe("In review: pull request #30");
 });

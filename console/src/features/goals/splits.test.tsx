@@ -58,7 +58,7 @@ test("an open split issue is running only while a new issue is at work, and neve
   expect(column(FIRST, [FIRST, closed(11), part(12, "queued")])).toBe("queued");
   const failed = [FIRST, part(11, "failed"), part(12, "queued")];
   expect(column(FIRST, failed)).toBe("queued");
-  expect(column(failed[1], failed)).toBe("attention");
+  expect(column(failed[1], failed)).toBe("stopped");
   // Still open in its tracker with every part closed: done, as the planner counts it.
   expect(column(FIRST, [FIRST, closed(11), closed(12)])).toBe("done");
   // A part whose pull request merged is in Done before its tracker closes it, and so is the issue it came from.
@@ -67,24 +67,12 @@ test("an open split issue is running only while a new issue is at work, and neve
   expect(column({ ...FIRST, state: "closed" }, before)).toBe("done");
 });
 
-test("an issue that waits on a split one is marked only when a new issue needs someone", () => {
+test("an issue that waits on a split one stays in its own column: only its own need would move it", () => {
   const waits = part(20, "blocked", { depends_on: [ref(1)] });
   expect(column(waits, [FIRST, part(11, "running"), part(12, "queued"), waits])).toBe("queued");
-  expect(column(waits, [FIRST, part(11, "failed"), part(12, "queued"), waits])).toBe("attention");
-  // Through every level of a split, and a cycle does not loop.
+  expect(column(waits, [FIRST, part(11, "failed"), part(12, "queued"), waits])).toBe("queued");
   const middle = issue(11, { split_into: [ref(21)], ...SPLIT });
-  expect(column(waits, [FIRST, middle, part(12, "queued"), part(21, "failed"), waits])).toBe("attention");
-  const back = issue(11, { split_into: [ref(1)], ...SPLIT });
-  expect(column(waits, [FIRST, back, part(12, "queued"), waits])).toBe("queued");
-});
-
-test("an issue waiting on a split whose task was closed still shows what needs someone, unless that is set aside", () => {
-  const ended = { ...FIRST, task_id: "t-1", task_status: "closed" };
-  const waits = part(20, "blocked", { depends_on: [ref(1)] });
-  const shown = [ended, part(11, "failed"), part(12, "queued"), waits];
-  expect(column(waits, shown)).toBe("attention");
-  const working = shown.filter((i) => i.ref !== ref(11));
-  expect(layout(working, shown).column.get(waits.ref)).toBe("queued");
+  expect(column(waits, [FIRST, middle, part(12, "queued"), part(21, "failed"), waits])).toBe("queued");
 });
 
 test("an issue both parts of a split were split into again counts once for each", () => {
@@ -142,7 +130,7 @@ test("a task closed when its issue was split does not make the issue done, and o
   }
   // Run anyway made its own task count again.
   const anyway = { ...FIRST, replaced: false, task_id: "t-1", task_status: "failed" };
-  expect(column(anyway, [anyway, ...parts])).toBe("attention");
+  expect(column(anyway, [anyway, ...parts])).toBe("stopped");
 });
 
 test("a part listed elsewhere on the page still counts", () => {
@@ -152,8 +140,9 @@ test("a part listed elsewhere on the page still counts", () => {
 
 test("a held issue, and a split that has made no issues yet, are not split", () => {
   const held = issue(3, { held_reason: "sized large: it spans two services", size: "large", split_into: [], was_split: false, replaced: false });
-  expect(column(held, [held])).toBe("attention");
-  renderIn(<GoalBoard issues={[held]} tasks={{}} spend={{}} actions={(i) => <HeldActions goalId="g-1" label={null} issue={i} onChanged={() => undefined} />} />);
+  const asks = { key: "k", what: "Run anyway or split", ref: held.ref, action: "split_or_run" as const, asks: "Run anyway or split", title: "", since: "", goal_id: "g-1", goal: "", label: "" };
+  expect(column(held, [held])).toBe("queued");
+  renderIn(<GoalBoard issues={[held]} tasks={{}} spend={{}} needs={[asks]} actions={(i) => <HeldActions goalId="g-1" label={null} issue={i} onChanged={() => undefined} />} />);
   const card = within(screen.getByTestId("column-attention"));
   expect(card.getByTestId("held-reason").textContent).toContain("Not started: too large for one task");
   expect(card.getByRole("button", { name: "Split" })).toBeTruthy();

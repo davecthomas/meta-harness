@@ -4,7 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, IssueProgress } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, columnOf } from "./GoalBoard";
+import { GoalBoard, columnOf, needOf } from "./GoalBoard";
+import type { ServerNeed } from "../overview/needsYou";
 import { HeldActions, StrictIssuesEdit, doubtText, gapText, splitDrafts } from "./sizing";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -57,10 +58,14 @@ function answering(body: unknown) {
   return asked;
 }
 
-test("a held issue needs attention, and one with a gap runs where its task is", () => {
+// The planner's need about the held issue: Run anyway or Split.
+const HELD: ServerNeed = { key: "k", what: "Run anyway or split", ref: LARGE.ref, action: "split_or_run", asks: "Run anyway or split", title: "", since: "", goal_id: "g-1", goal: "", label: "" };
+
+test("a held issue needs attention when the planner asks, and one with a gap runs where its task is", () => {
   const gap = issue(2, { size: "small", missing: ["paths"] });
   const byRef = new Map([LARGE, gap].map((i) => [i.ref, i]));
-  expect(columnOf(LARGE, byRef)).toBe("attention");
+  expect(columnOf(LARGE, byRef, new Set(), byRef, needOf([HELD]))).toBe("attention");
+  expect(columnOf(LARGE, byRef)).toBe("queued");
   expect(columnOf(gap, byRef)).toBe("queued");
   expect(gapText(["acceptance_checks", "paths", "testable_outcome"])).toBe("Missing acceptance checks, a Paths: line and a testable outcome");
   expect(gapText([])).toBeNull();
@@ -68,7 +73,7 @@ test("a held issue needs attention, and one with a gap runs where its task is", 
 
 test("the board shows a held issue's size and why it is held, and a gap on the card of one that runs", () => {
   const gap = issue(2, { size: "medium", missing: ["testable_outcome"] });
-  renderIn(<GoalBoard issues={[LARGE, gap]} tasks={{}} spend={{}} actions={(i) => <HeldActions goalId="g-1" label={LABEL} issue={i} onChanged={() => {}} />} />);
+  renderIn(<GoalBoard issues={[LARGE, gap]} tasks={{}} spend={{}} needs={[HELD]} actions={(i) => <HeldActions goalId="g-1" label={LABEL} issue={i} onChanged={() => {}} />} />);
 
   const attention = screen.getByTestId("column-attention");
   expect(within(attention).getByText("large")).toBeTruthy();
