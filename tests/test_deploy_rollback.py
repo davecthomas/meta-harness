@@ -90,6 +90,7 @@ MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT={broken_
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
 GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
 HEALTH_TRIES=2
+DRAIN=true
 source {SERVICES}
 {STUBS}
 trap rollback ERR
@@ -190,6 +191,7 @@ MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT=none BRO
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
 GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
 HEALTH_TRIES=2
+DRAIN=true
 source {SERVICES}
 {STUBS}
 trap rollback ERR
@@ -241,3 +243,86 @@ def test_a_proxy_running_another_image_fails_the_update_and_names_it(tmp_path):
 
     assert code == 3
     assert "egress proxy's image differs: expected 'sha256:new', running 'sha256:old'" in out
+
+
+def _drain_update(tmp_path: Path, touched: str, polls: list[str]):
+    """Runs update_services with a drain.sh stand-in. POLLS are the outputs of successive `running` calls;
+    the last repeats. Returns the exit code, the calls and the log."""
+    mh, gw = tmp_path / "mh", tmp_path / "gw"
+    previous, new = _repo(mh, 2, touched)
+    _repo(gw, 1)
+    calls = tmp_path / "calls"
+    calls.touch()
+    for n, out in enumerate(polls):
+        (tmp_path / f"poll{n}").write_text(out)
+    drain = tmp_path / "drain.sh"
+    drain.write_text(
+        f"""#!/usr/bin/env bash
+echo "drain $1" >>{calls}
+if [ "$1" = running ]; then
+  n=$(cat {tmp_path}/n 2>/dev/null || echo 0)
+  [ -f {tmp_path}/poll$n ] || n=$(( n - 1 ))
+  ! grep -q FAIL {tmp_path}/poll$n || exit 1
+  cat {tmp_path}/poll$n
+  echo $(( n + 1 )) >{tmp_path}/n
+fi
+"""
+    )
+    drain.chmod(0o755)
+    (tmp_path / "expected").write_text(EXPECTED)
+    (tmp_path / "image").write_text("sha256:new\n")
+    (tmp_path / "env").write_text(PROXY_ENV)
+    script = f"""
+set -eEuo pipefail
+MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT=none BROKEN_ALWAYS=
+EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
+GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
+HEALTH_TRIES=2
+DRAIN={drain} DRAIN_TRIES=4
+source {SERVICES}
+{STUBS}
+trap rollback ERR
+update_services
+"""
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    return run.returncode, calls.read_text().splitlines(), run.stdout
+
+
+def _egress_and_drain(calls: list[str]) -> list[str]:
+    return [c.split()[0] + " " + c.split()[1] for c in calls if c.startswith(("drain", "restart mh-egress"))]
+
+
+def test_a_proxy_replacement_drains_waits_for_running_tasks_replaces_and_ends_the_drain(tmp_path):
+    code, calls, out = _drain_update(tmp_path, "samples/temporal-run-task/Makefile", ["task-1\n", "task-1\n", ""])
+
+    assert code == 0, out
+    assert _egress_and_drain(calls) == [
+        "drain on",
+        "drain running",
+        "drain running",
+        "drain running",
+        "restart mh-egress",
+        "drain off",
+    ]
+
+
+def test_a_drain_that_times_out_names_the_running_tasks_and_replaces_the_proxy(tmp_path):
+    code, calls, out = _drain_update(tmp_path, "samples/temporal-run-task/Makefile", ["task-7 running\n"])
+
+    assert code == 0, out
+    assert "task-7 running" in out
+    assert _egress_and_drain(calls) == ["drain on"] + ["drain running"] * 4 + ["restart mh-egress", "drain off"]
+
+
+def test_a_failed_update_ends_the_drain(tmp_path):
+    code, calls, out = _drain_update(tmp_path, "samples/temporal-run-task/Makefile", ["task-1\n", "FAIL"])
+
+    assert code == 3, out
+    assert _egress_and_drain(calls) == ["drain on", "drain running", "drain running", "drain off"]
+
+
+def test_an_update_that_does_not_replace_the_proxy_does_not_drain(tmp_path):
+    code, calls, out = _drain_update(tmp_path, "", [""])
+
+    assert code == 0, out
+    assert not any(c.startswith("drain") for c in calls)
