@@ -31,13 +31,6 @@ KNOWN: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
             "Muxxy starts them again once GitHub Actions is running."
         ),
     ),
-    (
-        re.compile(r"GitHub Actions is having an outage", re.I),
-        lambda m: (
-            "GitHub Actions is having an outage, so this pull request's checks haven't started. "
-            "Muxxy starts them when GitHub recovers. Nothing is needed from you."
-        ),
-    ),
 ]
 
 # Pieces of a log reason a person never needs, each with what takes its place.
@@ -155,7 +148,7 @@ def say(raw: str | None, voice: dict[str, Any] | None = None) -> Said:
     chosen = voices.of({"voice": voice or {}})
     if raw in _OUTSIDE:
         # The one sentence about an outside system that is down (outside.says) is written for a person already.
-        return Said(_tone(raw, chosen["tone"]), raw)
+        return Said(raw, raw)
     for pattern, words in KNOWN:
         found = pattern.search(raw)
         if found:

@@ -2,9 +2,6 @@ import { useEffect, useSyncExternalStore } from "react";
 import { api, type Goal, type Task } from "../../api";
 import { call } from "../../client";
 import { needLink, type Need } from "../goals/needActions";
-import { heldBy } from "../../components/Outside";
-import { repoHealthNow } from "../repos/health";
-import type { RepoHealth } from "../repos/api";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
 // (planner/needs.py). The Overview's list and tile, the header's inbox and the buttons on the report's rows
@@ -27,6 +24,8 @@ export interface ServerNeed extends Need {
   goal_id: string;
   goal: string;
   label: string;
+  // On a need in the served `waiting` list: the outside system that holds what it is about.
+  held_by?: string;
 }
 
 export interface NeedsYouItem {
@@ -59,10 +58,8 @@ const MOST = 200;
 
 // One need as a row: named by what it asks, with where to go for it. tasks and goals only add to what is
 // drawn; an item is in the list because the planner's list holds it, whether or not they were read.
-function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goal>, repos: RepoHealth[]): NeedsYouItem {
+function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goal>): NeedsYouItem {
   const task = need.task_id ? tasks.get(need.task_id) : undefined;
-  // A base's need waits with its repo: the one whose fix or whose finding is this goal's.
-  const base = need.action === "fix_base" ? repos.find((r) => heldBy(r) && (r.fix?.goal_id === need.goal_id || r.base?.goal_id === need.goal_id)) : undefined;
   const goal = need.goal_id ? goals.get(need.goal_id) : undefined;
   const pr = need.action === "merge" && need.pr_url && /^https?:/.test(need.pr_url) ? need.pr_url : undefined;
   return {
@@ -79,15 +76,16 @@ function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goa
     goal,
     since: need.since || undefined,
     need,
-    system: heldBy(task) ?? heldBy(base) ?? undefined,
+    // The outside system that holds it, as the planner served it: the console decides nothing here.
+    system: need.held_by || undefined,
   };
 }
 
 // The one list, as rows. needs: the planner's; tasks and goals: read beside it, for what each row draws.
-export function needsYouItems(needs: ServerNeed[], tasks: Task[] = [], goals: Goal[] = [], repos: RepoHealth[] = []): NeedsYouItem[] {
+export function needsYouItems(needs: ServerNeed[], tasks: Task[] = [], goals: Goal[] = []): NeedsYouItem[] {
   const byTask = new Map(tasks.map((t) => [t.id, t]));
   const byGoal = new Map(goals.map((g) => [g.id, g]));
-  return needs.map((need) => item(need, byTask, byGoal, repos));
+  return needs.map((need) => item(need, byTask, byGoal));
 }
 
 // The line under the count: what it is made of, by what each asks for, so it is never a bare number.
@@ -109,17 +107,15 @@ let reading: Promise<void> | null = null;
 
 async function read(): Promise<void> {
   try {
-    const [found, tasks, goals, outside, repos] = await Promise.all([
-      call<{ needs: ServerNeed[] }>("/v1/needs"),
+    // The planner serves what needs the operator and, apart, what an outside system holds (needs.py): the
+    // console sorts nothing itself.
+    const [found, tasks, goals] = await Promise.all([
+      call<{ needs: ServerNeed[]; waiting?: ServerNeed[] }>("/v1/needs"),
       // Only for what a row draws: a failed read of either leaves the rows plainer, not missing.
       api.tasks({ hasIt: "operator" }, 0, MOST).then((page) => page.items, () => [] as Task[]),
       api.goals(NEEDS_YOU_GOALS, 0, MOST).then((page) => page.items, () => [] as Goal[]),
-      // What an outside system holds: the tasks, and the repos whose base it held.
-      api.tasks({ hasIt: "outside" }, 0, MOST).then((page) => page.items ?? [], () => [] as Task[]),
-      repoHealthNow(),
     ]);
-    const all = needsYouItems(found.needs, [...(tasks ?? []), ...outside], goals, repos);
-    held = { items: all.filter((i) => !i.system), waiting: all.filter((i) => i.system), error: null };
+    held = { items: needsYouItems(found.needs, tasks ?? [], goals), waiting: needsYouItems(found.waiting ?? [], tasks ?? [], goals), error: null };
   } catch (err) {
     // The list it had stays, with why it could not be read: an empty list must mean nothing needs the operator.
     held = { ...held, error: err instanceof Error ? err.message : String(err) };

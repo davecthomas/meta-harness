@@ -34,3 +34,10 @@ describe("what Muxxy says to a person", () => {
     expect(sayInline("GitHub refused it")).toBe("GitHub refused it");
   });
 });
+
+describe("an outside system's sentence", () => {
+  it("is kept as the planner wrote it", () => {
+    const sentence = "The machine that runs tasks is having an outage, so task runs are waiting. Muxxy picks up when it recovers. Nothing is needed from you.";
+    expect(say(sentence, { tone: "casual", detail: "low" })).toBe(sentence);
+  });
+});

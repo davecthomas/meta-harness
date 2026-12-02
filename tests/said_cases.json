@@ -1,32 +1,66 @@
 [
   {
     "raw": "review round 1 by harness:pi-review/claude:claude-opus-5-5 raised only follow-ups, which do not hold the merge, at fd067be49bbb; main was brought in without changing the pull request's diff, and its checks passed at eaa81f1b623e; GitHub would not merge it: GitHub PUT /repos/davecthomas/meta-harness/pulls/903/merge answered 405: {\"message\":\"5 of 5 required status checks are expected.\",\"documentation_url\":\"https://docs.github.com/articles/about-protected-branches\",\"status\":\"405\"} (mergeable_state blocked)",
-    "voice": {"tone": "casual", "detail": "low"},
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
     "text": "GitHub hasn't run this pull request's required checks yet, so it can't merge. Muxxy starts them again once GitHub Actions is running."
   },
   {
     "raw": "review round 1 by harness:pi-review/claude:claude-opus-5-5 raised only follow-ups, which do not hold the merge, at fd067be49bbb",
-    "voice": {"tone": "casual", "detail": "low"},
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
     "text": "Review round 1 raised only follow-ups, which don't hold the merge."
   },
   {
     "raw": "run 2 on harness:pi/claude:claude-sonnet-5-5 ended for good: RuntimeError: sandbox exited 137",
-    "voice": {"tone": "formal", "detail": "high"},
+    "voice": {
+      "tone": "formal",
+      "detail": "high"
+    },
     "text": "Run 2 ended for good: sandbox exited 137."
   },
   {
     "raw": "the merge waits: some of its pull request's checks have not finished; the code host has not said whether it can merge",
-    "voice": {"tone": "casual", "detail": "medium"},
+    "voice": {
+      "tone": "casual",
+      "detail": "medium"
+    },
     "text": "The merge waits: some of its pull request's checks haven't finished; the code host hasn't said whether it can merge."
   },
   {
     "raw": "the merge waits: some of its pull request's checks have not finished; the code host has not said whether it can merge",
-    "voice": {"tone": "casual", "detail": "low"},
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
     "text": "The code host hasn't said whether it can merge."
   },
   {
     "raw": "",
-    "voice": {"tone": "casual", "detail": "low"},
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
     "text": ""
+  },
+  {
+    "raw": "GitHub Actions is having an outage, so checks and merges are waiting. Muxxy picks up when it recovers. Nothing is needed from you.",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "GitHub Actions is having an outage, so checks and merges are waiting. Muxxy picks up when it recovers. Nothing is needed from you."
+  },
+  {
+    "raw": "Muxxy's database is not answering, so tasks and pages are waiting. Muxxy picks up when it is back. Nothing is needed from you.",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "Muxxy's database is not answering, so tasks and pages are waiting. Muxxy picks up when it is back. Nothing is needed from you."
   }
 ]

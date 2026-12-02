@@ -112,7 +112,9 @@ function answer(world: World, url: URL): unknown {
   if (path === "/v1/outside") return { down: world === "outage" ? [DOWN] : [], checked_at: NOW };
   if (path === "/v1/kill-switch") return { engaged: false, draining: false, changed_by: "x", reason: null, changed_at: NOW, running: 0 };
   if (path === "/v1/version") return { version: "1.0.0", commit: "abc1234" };
-  if (path === "/v1/needs") return { needs: needs(world) };
+  // The planner serves held work apart from what needs a person (needs.py): in an outage, every need here is
+  // about held work, so it is served as waiting, with the system that holds it.
+  if (path === "/v1/needs") return world === "outage" ? { needs: [], waiting: needs(world).map((n) => ({ ...n, key: `waiting:${n.key}`, asks: "", held_by: SYSTEM })) } : { needs: needs(world) };
   if (path === "/v1/me/settings") return { appearance: "light", notifications: false, planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: false }, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null } } };
   if (path === "/v1/me/defaults") return { voice: { tone: "casual", detail: "low" }, budgets: {}, planning: {}, max_task_usd: "100.00" };
   if (path === "/v1/me/keys") return { enabled: true, keys: [{ provider: "anthropic", name: "Anthropic", set: true, needed: true, hint: "", set_at: NOW }] };
@@ -137,7 +139,7 @@ function answer(world: World, url: URL): unknown {
   if (path === "/v1/goals/g-1/spend") return { usd: "4.00", tasks: [] };
   if (path === "/v1/goals/g-1/unstick") return world === "working" ? { moves: [{ task_id: "t-1", name: "Held failed task", step: "retry", does: "retry it" }], left: [] } : { moves: [], left: [] };
   if (path === "/v1/goals/g-1/acts-as") return { acts_as: "operator@example.com", login: "operator", state: world === "empty" ? "connected" : "broken", mine: true, can_take: false };
-  if (path === "/v1/goals/g-1/updates") return { enabled: true, updates: [], needs: needs(world), stale: false };
+  if (path === "/v1/goals/g-1/updates") return { enabled: true, updates: [], needs: world === "outage" ? [] : needs(world), stale: false };
   if (path === "/v1/goals/g-1/next-steps") return { steps: [], written_at: null, started: [], continues: null, budget_usd: "40.00", enabled: true, stale: false, why: "", writing: false };
   if (path === "/v1/goals/g-1/plan") return { goal_id: "g-1", status: "stalled", planning_task_id: null, approved_at: null, plan: null };
   if (path === "/v1/goals/g-1/left-out") return { issues: [] };

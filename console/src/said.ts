@@ -33,8 +33,10 @@ export function voice(): Voice {
 // Reasons whose plain words are known: the first that matches gives the words.
 const KNOWN: [RegExp, string][] = [
   [/required status checks? (?:is|are) expected/i, "GitHub hasn't run this pull request's required checks yet, so it can't merge. Muxxy starts them again once GitHub Actions is running."],
-  [/GitHub Actions is having an outage/i, "GitHub Actions is having an outage, so this pull request's checks haven't started. Muxxy starts them when GitHub recovers. Nothing is needed from you."],
 ];
+
+// The shape of every sentence outside.py `says` writes: kept as it is.
+const OUTSIDE = /^[^{}/]+ (?:is having an outage|is not answering), so [^{}/]+ Muxxy picks up when it (?:recovers|is back)\. Nothing is needed from you\.$/;
 
 // Pieces of a log reason a person never needs, each with what takes its place.
 const SCRUB: [RegExp, string][] = [
@@ -106,6 +108,8 @@ function sentence(text: string): string {
 export function say(raw: string | null | undefined, at: Voice = current): string {
   const given = (raw ?? "").trim();
   if (!given) return "";
+  // The planner's sentence about an outside system that is down (outside.py `says`) is written for a person.
+  if (OUTSIDE.test(given)) return given;
   for (const [pattern, known] of KNOWN) if (pattern.test(given)) return sentence(toned(known, at.tone));
   return sentence(toned(words(clauses(scrub(given), at.detail), WORDS[at.detail]), at.tone));
 }
