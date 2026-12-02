@@ -90,6 +90,11 @@ export function Overview() {
           {rest.map((item) => <NeedsYouRow key={item.key} item={item} onActed={() => setActed((n) => n + 1)} />)}
         </Stack>
       )}
+      {items !== null && items.length === 0 && !error && (
+        <Empty>Nothing needs you. A task shows here when it is ready to merge, fails, or waits for a decision. A goal shows when it goes over its budget or stops making progress.</Empty>
+      )}
+      {items === null && !error && <Text size="sm" c="dimmed" mb="lg">Loading…</Text>}
+      {/* What an outside system holds, apart from what needs the operator: each says what it waits on. */}
       {waiting.length > 0 && (
         <Stack gap="xs" mb="lg" data-testid="needs-you-waiting">
           {waiting.map((item) => (
@@ -102,10 +107,6 @@ export function Overview() {
           ))}
         </Stack>
       )}
-      {items !== null && items.length === 0 && !error && (
-        <Empty>Nothing needs you. A task shows here when it is ready to merge, fails, or waits for a decision. A goal shows when it goes over its budget or stops making progress.</Empty>
-      )}
-      {items === null && !error && <Text size="sm" c="dimmed" mb="lg">Loading…</Text>}
 
       <ReviewsInProgress />
       <TodaySpend />

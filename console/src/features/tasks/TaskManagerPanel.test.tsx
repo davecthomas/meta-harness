@@ -140,3 +140,34 @@ test("the Task Manager says nothing written for the log: no API path, JSON, comm
   expect(panel).toContain("My last try failed");
   expect(leaks(panel)).toEqual([]);
 });
+
+test("a task an outside system holds says what it waits on, and offers no button", () => {
+  // The moves a standing carried before the outage are not offered while the system holds the task.
+  show({ owner: "outside", system: "actions", situation: "outside", reason: "GitHub Actions is having an outage", ask: null, moves: ["merge", "retry"], saw: "" }, "failed", true);
+
+  const panel = screen.getByTestId("task-manager-panel");
+  expect(screen.getByTestId("waits-on-outside").textContent).toBe("Waiting on an outside service. Nothing needed from you.");
+  expect(panel.textContent).toContain("GitHub Actions is having an outage");
+  expect(panel.textContent).not.toContain("I need you on this one.");
+  expect(screen.queryByTestId("task-manager-moves")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(leaks(panel.textContent ?? "")).toEqual([]);
+});
+
+test("Restart the checks asks first, then asks the task service to restart them", async () => {
+  const sent = show({ situation: "merge_wait_stale", moves: ["restart_checks", "merge", "start_over"] }, "ready");
+
+  fireEvent.click(screen.getByRole("button", { name: "Restart the checks (recommended)" }));
+  expect((await screen.findByRole("dialog")).textContent).toContain("GitHub starts its checks from nothing");
+  expect(sent.filter((s) => s.startsWith("POST"))).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Restart the checks" }));
+  await waitFor(() => expect(sent.filter((s) => s.startsWith("POST"))).toEqual(["POST /v1/tasks/t-1/restart-checks"]));
+});
+
+test("what only the person's own account settles opens Settings at its section", () => {
+  show({ situation: "account", moves: ["reconnect_github", "add_model_key", "install_app"] }, "failed");
+
+  expect(screen.getByRole("link", { name: "Reconnect GitHub (recommended)" }).getAttribute("href")).toBe("/settings#github");
+  expect(screen.getByRole("link", { name: "Add a model key" }).getAttribute("href")).toBe("/settings#model-keys");
+  expect(screen.getByRole("link", { name: "Install the GitHub App" }).getAttribute("href")).toBe("/settings#github");
+});

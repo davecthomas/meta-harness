@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, Task } from "../../api";
-import { forgetNeeds, needsYouItems, needsYouNote, reloadNeeds, type ServerNeed } from "./needsYou";
+import { forgetNeeds, needsYouItems, needsYouNote, reloadNeeds, useNeedsYou, type ServerNeed } from "./needsYou";
+import { forgetRepoHealth } from "../repos/health";
+import type { RepoHealth } from "../repos/api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -61,4 +63,46 @@ test("every page shares one read of the list, and a read that fails keeps the li
   // Two pages asking at once make one read.
   await Promise.all([reloadNeeds(), reloadNeeds()]);
   expect(asked.filter((u) => u.startsWith("/v1/needs"))).toHaveLength(1);
+});
+
+test("a need about what an outside system holds is marked as waiting on it, from the served fields alone", () => {
+  const held = { id: "t-1", status: "failed", status_reason: "its checks did not start", standing: { owner: "outside", system: "actions" } } as unknown as Task;
+  // The same failure with nothing holding it: the reason's words decide nothing.
+  const mine = { id: "t-2", status: "failed", status_reason: "GitHub Actions is having an outage", standing: { owner: "operator" } } as unknown as Task;
+  const repo = { repo: "o/r", held_by: "actions", base: { goal_id: "g-1" }, fix: null } as unknown as RepoHealth;
+  const rows = needsYouItems(
+    [
+      need({ key: "a", action: "retry", task_id: "t-1" }),
+      need({ key: "b", action: "retry", task_id: "t-2" }),
+      need({ key: "c", action: "fix_base", goal_id: "g-1" }),
+      need({ key: "d", action: "fix_base", goal_id: "g-2" }),
+      need({ key: "e", action: "approve_plan", goal_id: "g-1" }),
+    ],
+    [held, mine],
+    [],
+    [repo],
+  );
+  expect(rows.map((r) => r.system)).toEqual(["actions", undefined, "actions", undefined, undefined]);
+});
+
+test("the list keeps what an outside system holds apart: it is not counted, and is not lost", async () => {
+  const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/needs") return answer({ needs: [need({ key: "a", action: "retry", task_id: "t-1", title: "Held" }), need({ key: "b", action: "merge", task_id: "t-2", title: "Yours" })] });
+    if (url.includes("has_it=outside")) return answer({ tasks: [{ id: "t-1", status: "failed", standing: { owner: "outside", system: "actions" } }], total: 1 });
+    if (url.startsWith("/v1/tasks")) return answer({ tasks: [{ id: "t-2", status: "ready", standing: { owner: "operator" } }], total: 1 });
+    if (url.startsWith("/v1/repos/health")) return answer({ repos: [], failing: 0 });
+    return answer({ goals: [], total: 0 });
+  });
+  const seen: { items: string[]; waiting: string[] }[] = [];
+  const Probe = () => {
+    const { items, waiting } = useNeedsYou();
+    if (items) seen.push({ items: items.map((i) => i.title), waiting: waiting.map((w) => w.title) });
+    return null;
+  };
+  const { render, waitFor } = await import("@testing-library/react");
+  const { createElement } = await import("react");
+  forgetRepoHealth();
+  render(createElement(Probe));
+  await waitFor(() => expect(seen.at(-1)).toEqual({ items: ["Yours"], waiting: ["Held"] }));
 });

@@ -103,7 +103,7 @@ export function Checks({ checks, error, system = null }: { checks: PullChecks | 
       {system && <WaitsOnOutside system={system} />}
       <Text size="sm" data-testid="checks-summary">
         {!system && <Text span fw={600}>{checksLine(checks, now)}</Text>}
-        <Text span c="dimmed"> · on {where}, <Text span ff="monospace">{checks.sha.slice(0, 7)}</Text></Text>
+        <Text span c="dimmed">{system ? "On" : " · on"} {where}, <Text span ff="monospace">{checks.sha.slice(0, 7)}</Text></Text>
       </Text>
       <Text size="xs" c="dimmed">
         {checks.of === "merge"

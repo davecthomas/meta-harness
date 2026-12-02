@@ -102,6 +102,118 @@ def test_a_goal_being_planned_is_held_until_its_plan_waits_on_the_operator():
     assert goal_standing("active", [], plan_waits=True)["state"] != "needs_you", "only a goal being planned"
 
 
+# A decision made in the browser from a record's raw fields: a status compared, a wait compared, a standing's
+# owner or state compared, a status looked up in a list. Each is how a page came to say something the services
+# never said: "N issues need you" beside a list that asked for nothing, Retry on a task GitHub's outage held.
+RAW_FIELD_RULES = re.compile(
+    r"\.(?:status|task_status|goalStatus)\s*[!=]==|\bstatus\s*[!=]==\s*\""
+    r"|waiting_on\s*[!=]==|budget_state\s*[!=]==|standing\??\.(?:owner|state)\s*[!=]=="
+    r"|\.includes\((?:\w+\??\.)?(?:status|task_status)(?:\s*\?\?\s*\"\")?\)"
+    r"|\.has\((?:\w+\??\.)?(?:status|task_status)(?:\s*\?\?\s*\"\")?\)"
+    r"|switch\s*\(\s*(?:\w+\.)?status\b"
+)
+
+# Why a file that matches is let be. Three reasons only, and the third is a debt.
+OTHER = "another thing's status: "  # not a task's or a goal's: an HTTP answer's, a check's, a run's, a user's
+DISPLAY = "display only: "  # which words, icon, color or panel a served state draws; it asks nothing of anyone
+OWED = "needs a served decision: "  # the browser still decides; names the field a service should serve instead
+
+# Every console file with such a rule, by its path under console/src. A file not here that gains one fails
+# test_every_place_that_says_what_needs_the_operator_reads_the_one_list; so does an entry whose file no longer
+# has one, so the list shrinks as each OWED entry is served. Do not add an OWED entry for new code: serve the
+# decision (planner/needs.py, the supervisor's standing and moves) and draw it.
+RAW_FIELD_RULES_ALLOWED = {
+    "App.tsx": OTHER + "an HTTP answer's (401, 403), for the sign-in screen and the refusal",
+    "api.ts": DISPLAY + "goalStatus names a paused goal that never started not_started, for its badge",
+    "client.ts": OTHER + "an HTTP answer's, for which requests are tried again",
+    "components/NavTree.tsx": DISPLAY + "a finished task's row is dimmed and a canceled one struck through",
+    "components/NoSuchRecord.tsx": OTHER + "an HTTP 404",
+    "components/Outside.tsx": DISPLAY
+    + "the one helper every page asks what an outside system holds; it reads the served standing.owner and no status",
+    "components/StatusIcon.tsx": DISPLAY + "which status's icon turns",
+    "features/admin/UserStatsPage.tsx": OTHER + "a user's account",
+    "features/admin/UsersPage.tsx": OTHER + "a user's account",
+    "features/goals/AlreadyDone.tsx": OWED
+    + "lists tasks closed as already done from task.status and the opening words of status_reason; wants task.already_done",
+    "features/goals/CancelGoal.tsx": OWED
+    + "the dialog counts what a cancel stops from each task's status; wants the counts from GET /v1/goals/{id}/cancel-effects",
+    "features/goals/FixIssue.tsx": OWED
+    + "hides Fix with AI while the issue's task runs, from issue.task_status; wants issue.fixable. Also an HTTP 409",
+    "features/goals/GoalBoard.tsx": OWED
+    + "an issue's column, its checks badge's color and its 'Checks failed' line come from task_status, checks.state and "
+    "status_reason; wants issue.column and issue.says. Needs attention and the outside state are read as served",
+    "features/goals/GoalFailures.tsx": DISPLAY
+    + "an ended goal's count of what it left unfinished, which asks nothing; what needs the operator is read from the list",
+    "features/goals/GoalHistory.tsx": DISPLAY
+    + "folds ended goals and finished tasks, and lists moving tasks before waiting ones; which need you is read from the list",
+    "features/goals/GoalPage.tsx": OWED
+    + "Pause, Start, Resume, Raise budget, Reopen and Cancel show by goal.status; wants goal.standing.moves",
+    "features/goals/GoalPlan.tsx": OWED
+    + "the embedded plan's Approve and Plan again go by goal.status and the plan's fields, and its note reads "
+    "goal.autonomy; wants the plan's served decision (plan.decision), as the plan page draws",
+    "features/goals/GoalStanding.tsx": DISPLAY + "draws the served goal.standing.state; reads no status",
+    "features/goals/RemoveIssue.tsx": OWED + "the dialog's words go by the task's status; wants issue.remove_effect",
+    "features/goals/RunningTimer.tsx": DISPLAY + "the timer's label by whether the goal ended or paused",
+    "features/goals/SetAside.tsx": OWED + "Try again shows by the goal's status; wants issue.set_aside_retry",
+    "features/goals/budget.tsx": OWED
+    + "the budget alert and Raise budget come from goal.status, budget_state and the browser's own sum of spend; wants "
+    "goal.standing.moves with raise_budget, and the alert's sentence",
+    "features/goals/splits.ts": OWED
+    + "whether a split issue's parts stand in for it, and which column it draws in, from task_status; wants issue.column",
+    "features/goals/tabs/OverviewTab.tsx": DISPLAY + "which panels a goal being planned shows",
+    "features/goals/tabs/PlanTab.tsx": OWED
+    + "Plan again shows for an active or stalled goal; wants plan.decision.buttons on an approved plan",
+    "features/goals/tabs/SettingsTab.tsx": DISPLAY + "Met or Ended beside the date the goal closed",
+    "features/goals/tabs/WorkTab.tsx": DISPLAY
+    + "the view a goal opens on, a running row's edge and the empty list's words; Remove shows while the goal is open",
+    "features/goals/tabs/index.ts": DISPLAY + "the tab a goal opens on",
+    "features/performance/GoalCosts.tsx": DISPLAY + "met goals' costs are summed apart",
+    "features/plan/PlanPage.tsx": OWED
+    + "which review findings block, and whether Review again shows, come from finding.status and review.state; wants "
+    "plan.decision to carry both. Approval itself is drawn from plan.decision",
+    "features/tasks/BudgetHold.tsx": OWED
+    + "the budget hold shows for status running and waiting_on budget; wants standing.moves with raise_task_budget and "
+    "end_task",
+    "features/tasks/Checks.tsx": OTHER + "a code host check's (queued, completed)",
+    "features/tasks/OperatorReview.tsx": OWED
+    + "the verdict form shows for waiting_on operator_review; wants standing.moves with give_verdict and release_review",
+    "features/tasks/Plan.tsx": OTHER + "a step of the agent's own plan",
+    "features/tasks/Reviews.tsx": OWED
+    + "Send to fix now shows for waiting_on review; wants standing.moves with proceed_review",
+    "features/tasks/SpendReport.tsx": OTHER + "how a run ended",
+    "features/tasks/TaskActions.tsx": OWED
+    + "Retry on a canceled task, and Mark done or Cancel on a parked one, go by status; wants standing.moves to carry "
+    "retry for a canceled task, and clear. Merge and Retry are read from the moves",
+    "features/tasks/TaskFailure.tsx": DISPLAY
+    + "red for a failed task and orange for an unresolved one, and how a run ended; drawn only for a task nothing holds",
+    "features/tasks/TaskManagerPanel.tsx": DISPLAY
+    + "the Task Manager's opening words by the served standing.owner; the buttons are the served moves",
+    "features/tasks/TaskPage.tsx": OWED
+    + "Cancel task shows for queued, blocked and running; wants standing.moves with cancel for a task Muxxy has. The "
+    "rest is which panels a running task shows",
+    "features/tasks/Timeline.tsx": OTHER + "how a run ended",
+    "features/tasks/WaitLine.tsx": DISPLAY + "the line under a queued or blocked task",
+    "features/tasks/WaitingToStart.tsx": OWED
+    + "the panel for a queued or blocked task takes whose move a hold is from hold.ts; wants task.held.yours and its move",
+    "features/tasks/WorkflowApproval.tsx": OWED
+    + "the approval shows for waiting_on workflow_change; wants standing.moves with approve_workflow_change",
+    "features/tasks/budgetAnswer.ts": OWED + "as BudgetHold.tsx: wants standing.moves with raise_task_budget",
+    "features/tasks/diagnosis.ts": OWED
+    + "what went wrong and its remedies are worked out from the words of status_reason; wants task.standing.diagnosis "
+    "(summary, cause, fix) beside the moves",
+    "features/tasks/hold.ts": OWED
+    + "whether a hold is the operator's to lift is a table by its kind; wants task.held.yours and its move",
+    "features/tasks/nextSteps.ts": OWED
+    + "the recommended way out of a failure by status; wants standing.moves for every failed task, as drawn when served",
+    "features/tasks/path.ts": DISPLAY + "a blocked task's step, and the agent's own plan steps",
+    "features/tasks/reviewing.tsx": DISPLAY
+    + "the banner that an agent is reviewing a running task, which asks nothing",
+    "features/tasks/shownStatus.ts": DISPLAY
+    + "a running task with an open pull request shows as in review, and one past its merge as merged",
+    "terminal.ts": OTHER + "how a run ended, and a step of the agent's plan",
+}
+
+
 def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     """A new page or control that works it out for itself is how they came to disagree."""
     planner = ROOT / "src" / "meta_harness" / "planner"
@@ -139,3 +251,31 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     assert not re.search(r"switch\s*\(\s*\w+\.status\b|\.status\s*===", actions_page), (
         "needActions.tsx reads a task's status"
     )
+    # No page decides from a record's raw fields what needs a person, what failed or which button to offer. Every
+    # console file is read, so a new page cannot be forgotten: one with such a rule is named here with its reason.
+    found = {}
+    for path in sorted(console.rglob("*.ts*")):
+        if ".test." in path.name:
+            continue
+        rules = RAW_FIELD_RULES.findall(re.sub(r"//.*", "", path.read_text()))
+        if rules:
+            found[path.relative_to(console).as_posix()] = sorted(set(rules))
+    new = {name: rules for name, rules in found.items() if name not in RAW_FIELD_RULES_ALLOWED}
+    assert not new, (
+        f"these console files decide from a record's raw fields: {new}. Read the served decision instead (the needs "
+        "list through needsYou.ts, a task's standing and moves, a goal's standing, heldBy in components/Outside.tsx)"
+    )
+    gone = sorted(set(RAW_FIELD_RULES_ALLOWED) - set(found))
+    assert not gone, f"these files no longer decide from raw fields: take them off RAW_FIELD_RULES_ALLOWED: {gone}"
+    for name, why in RAW_FIELD_RULES_ALLOWED.items():
+        assert why.startswith((OTHER, DISPLAY, OWED)) and len(why.split(": ", 1)[1]) > 10, f"{name} needs its reason"
+    # What an outside system holds is asked of one helper, which reads the served fields.
+    outside = (console / "components" / "Outside.tsx").read_text()
+    assert "export function heldBy(" in outside and "status_reason" not in outside
+    askers = [
+        p.relative_to(console).as_posix()
+        for p in console.rglob("*.ts*")
+        if ".test." not in p.name
+        and re.search(r"owner\s*[!=]==\s*\"outside\"|standing\??\.outside\b|\brepo\??\.held_by\b", p.read_text())
+    ]
+    assert askers == ["components/Outside.tsx"], f"only heldBy reads what an outside system holds: {askers}"

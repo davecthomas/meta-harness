@@ -195,7 +195,8 @@ export function WorkTab(props: GoalTabProps) {
                 </Table.Td>
                 <Table.Td><Text size="sm">{i.state}</Text></Table.Td>
                 <Table.Td>
-                  {task ? <StatusBadge status={task.status} /> : i.refused_reason && <StatusBadge status="refused" />}
+                  {/* A task an outside system holds says that, whatever its own status (components/Outside.tsx). */}
+                  {task ? <StatusBadge status={heldBy(task) ? "waits_outside" : task.status} /> : i.refused_reason && <StatusBadge status="refused" />}
                   {i.refused_reason && <Text size="sm" c="dimmed" mt={4}>{i.refused_reason}</Text>}
                 </Table.Td>
                 <Table.Td onClick={(e) => e.stopPropagation()}>
