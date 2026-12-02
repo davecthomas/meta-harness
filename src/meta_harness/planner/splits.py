@@ -174,6 +174,15 @@ def replaced_done(link: dict, by_ref: dict[str, dict]) -> bool:
     return is_replaced(link) and all((by_ref.get(p) or {}).get("state") == "closed" for p in link["split_into"])
 
 
+async def send(tracker: Any, ref: str, body: str) -> bool:
+    """Posts a comment that is not progress, so a router sends it to GitHub too. False when it was skipped."""
+    post = getattr(tracker, "post", None)
+    if post is None:
+        await tracker.comment(ref, body)
+        return True
+    return bool(await post(ref, body, progress=False))
+
+
 async def announce(tracker: Any, original: str, parts: list[str], goal_id: str = "", by: str = "") -> None:
     """Tell the original's readers where its work went. A comment that cannot be written is logged: the
     parts carry `Split from` lines, and the goal's page shows the split. The comment names the goal and the
@@ -184,15 +193,16 @@ async def announce(tracker: Any, original: str, parts: list[str], goal_id: str =
         body = await outbound.for_tracker(
             said, original, outbound.COMMENT, outbound.FIXED, provenance=Provenance(COMMENT, goal=goal_id, by=by)
         )
-        await tracker.comment(original, body)
+        await send(tracker, original, body)
     # Refused, or a tracker that cannot write to that issue: the split stands either way, so it is only logged.
     except (TrackerError, ValueError, AttributeError) as err:
         log.warning("could not tell %s it was split into %s: %s. The parts name it", original, names, err)
 
 
 async def close_done(tracker: Tracker, links: list[dict]) -> list[str]:
-    """Close each open split issue whose parts are all closed, with a comment saying so. Returns those the
-    tracker closed. One the tracker has no done state for stays open there and still counts as done."""
+    """Close each open split issue whose parts are all closed, with a comment saying so. The close
+    reaches GitHub too, and so does the comment (it is not progress). Returns those the tracker closed and
+    commented on; one whose update was skipped or failed is not saved as closed. One the tracker has no done state for stays open there and still counts as done."""
     by_ref = {link["ref"]: link for link in links}
     closed = []
     for link in links:
@@ -204,10 +214,10 @@ async def close_done(tracker: Tracker, links: list[dict]) -> list[str]:
             names = ", ".join(short(p) for p in link["split_into"])
             signed = Provenance(COMMENT, goal=str(link.get("goal_id") or ""))
             said = f"Closed: the issues it was split into are all done ({names})."
-            await tracker.comment(
-                link["ref"],
-                await outbound.for_tracker(said, link["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed),
-            )
+            body = await outbound.for_tracker(said, link["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed)
+            # A skipped comment is not a close: the issue stays open here and the next sweep tries again.
+            if not await send(tracker, link["ref"], body):
+                continue
         except TrackerError as err:
             log.warning(
                 "could not close %s, whose parts are all done: %s. The next sweep tries again", link["ref"], err
