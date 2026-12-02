@@ -20,6 +20,7 @@ export function ImproveGoal({
   context,
   onAccept,
   onWriting,
+  settle,
 }: {
   // The description as it is now: what the new one is written from.
   statement: string;
@@ -29,6 +30,8 @@ export function ImproveGoal({
   onAccept: (statement: string) => Promise<void> | void;
   // Told when the model starts and stops writing, so the field it fills can say so inside it.
   onWriting?: (writing: boolean) => void;
+  // Waits for an edit still being saved and gives the description as saved, or nothing if there was none.
+  settle?: () => Promise<string | undefined>;
 }) {
   const [asking, setAsking] = useState(false);
   useEffect(() => onWriting?.(asking), [asking, onWriting]);
@@ -38,10 +41,10 @@ export function ImproveGoal({
   const [undoing, setUndoing] = useState(false);
 
   async function ask() {
-    const original = statement;
     setAsking(true);
     setError(null);
     setDone(null);
+    const original = (await settle?.()) ?? statement;
     let made: GoalProposal;
     try {
       made = await api.enrichGoal({ ...context, statement: original.trim() });

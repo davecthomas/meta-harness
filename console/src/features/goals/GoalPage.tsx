@@ -51,6 +51,7 @@ export function GoalPage() {
   const [search, setSearch] = useSearchParams();
   const setSearchRef = useRef(setSearch);
   setSearchRef.current = setSearch;
+  const lastSave = useRef<Promise<string | undefined>>(Promise.resolve(undefined));
   const asked = search.get("do");
   const askedTab = asked ? TAB_BY_DO[asked] : undefined;
   const tabParam = search.get("tab");
@@ -255,7 +256,10 @@ export function GoalPage() {
 
   // Save one field the operator edited in place, and show the saved goal. A refusal throws, for the field to show.
   async function saveField(fields: Partial<Goal>) {
-    const saved = await api.patchGoal(goalId, fields);
+    const saving = api.patchGoal(goalId, fields);
+    // Improve waits for this, so it reads the description as saved.
+    lastSave.current = saving.then((saved) => saved.statement, () => undefined);
+    const saved = await saving;
     setGoal((now) => (now ? { ...now, ...saved, issues: now.issues } : now));
     goalChanged(goalId);
     // A new label or repos changes which open issues a goal not started yet would take in.
@@ -318,6 +322,7 @@ export function GoalPage() {
               <ImproveGoal
                 statement={goal.statement}
                 context={{ goal_id: goal.id }}
+                settle={() => lastSave.current}
                 onAccept={async (statement) => {
                   const saved = await api.acceptEnrichment(goal.id, statement);
                   setGoal((now) => (now ? { ...now, ...saved, issues: now.issues } : now));
