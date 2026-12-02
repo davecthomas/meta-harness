@@ -45,7 +45,16 @@ from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
 from meta_harness.supervisor.remedies.raise_limit import for_task, from_budget, over_ceiling, raise_to
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.run_service import routing
-from meta_harness.supervisor.rules import OPEN_STATUSES, SET_ASIDE, SWEPT, Decision, Facts, decide
+from meta_harness.supervisor.rules import (
+    OPEN_STATUSES,
+    RETRY_WAITS,
+    RETRY_WINDOW,
+    SET_ASIDE,
+    SWEPT,
+    Decision,
+    Facts,
+    decide,
+)
 from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 from meta_harness.tasks.client import TaskApiError, TaskClient
 
@@ -61,12 +70,6 @@ RETRY_LONGEST = timedelta(hours=1)
 PULL_SECONDS = 300.0
 # How long a read of how a pull request stands for a merge is kept: shorter, since a merge waits on it.
 MERGEABLE_SECONDS = 120.0
-# How long after a failure on the system's side the supervisor retries the task: by how often it has already
-# sent the task back. An outage that outlasts the first wait is met by a longer one.
-RETRY_WAITS = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
-# How long after a failure the supervisor still retries it by itself. An older failure is an operator's: the
-# supervisor does not start work again that failed days ago and that no one has asked for since.
-RETRY_WINDOW = timedelta(hours=24)
 # The longest the supervisor waits on a pull request's checks before it asks an operator to look.
 WAIT_LONGEST = timedelta(hours=24)
 

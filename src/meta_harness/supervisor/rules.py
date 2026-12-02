@@ -19,6 +19,8 @@ from being left with no one again.
 """
 
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import Any
 
 from meta_harness.supervisor import moves
 
@@ -187,6 +189,74 @@ class Facts:
     # For a failed task of a goal: its run stopped at its turn or time limit on the strongest tier, and the
     # planner may still split its issue (the task policy's `remedies.auto_split` tries).
     split_left: bool = False
+
+
+# How long after a failure on the system's side the supervisor retries the task: by how often it has already
+# sent the task back. An outage that outlasts the first wait is met by a longer one.
+RETRY_WAITS = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
+# How long after a failure the supervisor still retries it by itself. An older failure is an operator's: the
+# supervisor does not start work again that failed days ago and that no one has asked for since.
+RETRY_WINDOW = timedelta(hours=24)
+# How long a retry the Task Manager says it is taking may go untaken before the Retry button comes back.
+STARTS_WITHIN = timedelta(minutes=2)
+RETRYING = "The Task Manager is retrying this task."
+NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is yours."
+
+
+def retry_wait(drives: int, restart_retries: int, restarted: bool) -> timedelta:
+    """How long after its failure the Task Manager retries a task."""
+    return RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)]
+
+
+def retry_coming(
+    task: dict,
+    now: datetime,
+    *,
+    enabled: bool,
+    failure: str,
+    goal: str = "none",
+    autonomy: str = "standard",
+    drives_left: bool | None = None,
+) -> dict[str, Any]:
+    """Whether the Task Manager is about to retry the failed task, by the checks of its `Retry` remedy and
+    `decide`: the remedy is on, the task has tries left, its wait has passed (retry_due) and it failed on the
+    system's side within RETRY_WINDOW. failure: failures.kind of its reason. Returns `coming`, `says` (the line
+    to show), `until` (when the claim stops: STARTS_WITHIN after the retry came due) and `reason`, the sentence
+    for a retry that did not happen within STARTS_WITHIN. Before the wait has passed, and for any other task,
+    nothing is coming and the page shows its buttons as it did.
+    """
+    from meta_harness.supervisor import failures
+    from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
+
+    none: dict[str, Any] = {"coming": False, "says": "", "until": None, "reason": ""}
+    changed = task.get("status_changed_at")
+    if task.get("status") != "failed" or not enabled:
+        return none
+    since = now - datetime.fromisoformat(str(changed)) if changed else timedelta.max
+    drives = int(task.get("drives") or 0)
+    restart_retries = int(task.get("restart_retries") or 0)
+    restarted = failures.restart(task.get("status_reason"))
+    if drives_left is None:
+        drives_left = restart_retries < MAX_RESTART_RETRIES if restarted else drives < MAX_DRIVES
+    wait = retry_wait(drives, restart_retries, restarted)
+    facts = Facts(
+        status="failed",
+        goal=goal,
+        autonomy=autonomy,
+        failure=failure,
+        drives_left=drives_left,
+        restarted=restarted,
+        restart_retries=restart_retries,
+        retry_due=since >= wait,
+        failed_long_ago=since > RETRY_WINDOW,
+    )
+    decision = decide(facts)
+    if decision.action != "retry" or decision.owner != "supervisor" or not changed:
+        return none
+    until = datetime.fromisoformat(str(changed)) + wait + STARTS_WITHIN
+    if now >= until:
+        return {**none, "reason": NOT_RETRIED}
+    return {"coming": True, "says": RETRYING, "until": until.isoformat(), "reason": ""}
 
 
 @dataclass(frozen=True)
