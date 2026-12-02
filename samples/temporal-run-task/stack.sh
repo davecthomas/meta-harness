@@ -126,6 +126,7 @@ start_egress() {
   docker run --detach --name "$EGRESS_PROXY" --network "$EGRESS_NET" \
     --label meta-harness.sample=1 --label meta-harness.role=egress-proxy \
     --label "meta-harness.egress-settings=$digest" \
+    --restart unless-stopped \
     --add-host=host.docker.internal:host-gateway \
     --publish "127.0.0.1::8091" \
     --env EGRESS_ALLOW="$EGRESS_ALLOW" --env CONTROL_ALLOW="$CONTROL_ALLOW" \
@@ -144,7 +145,8 @@ start_egress() {
   exit 1
 }
 
-# stop_egress LOG: saves the egress proxy's log, then removes it and its network.
+# stop_egress LOG: saves the egress proxy's log, then removes it and its network. Removing the container
+# ends its restart policy, so a stopped local stack stays stopped.
 stop_egress() {
   docker inspect "$EGRESS_PROXY" >/dev/null 2>&1 || return 0
   docker logs "$EGRESS_PROXY" >"$1" 2>&1 || true
