@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Group, Modal, NumberInput, Stack, Text, Tooltip } from "@mantine/core";
 import { IconArrowBackUp, IconCheck, IconGitMerge, IconX } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
@@ -22,6 +22,30 @@ export function describe(action: "retry" | "merge" | "cancel" | "done", task: Ta
     return "Merges the pull request through the merge queue, even if the goal's auto-merge is off. The task then waits for the checks on the merge commit.";
   if (action === "done") return "Marks the task closed, because its pull request merged. Nothing changes on GitHub.";
   return "Marks the task canceled. Its pull request stays open on GitHub; close it there if you don't want it.";
+}
+
+// What the server serves with a failed task: whether the Task Manager is about to retry it (`coming`), the line to
+// show, when that claim ends (`until`) and the reason for a retry that did not happen. The browser never works
+// this out from the task's fields.
+type RetryRule = { coming: boolean; says: string; until: string | null; reason: string };
+const NOT_RETRIED = "The Task Manager did not retry this task within 2 minutes, so it is yours.";
+
+// Whether the served retry rule still applies, and when the claim ends it, the clock being the browser's only part.
+function useRetryRule(task: Task): { says: string; reason: string } {
+  const rule = (task as Task & { retry?: RetryRule | null }).retry;
+  const until = rule?.coming && rule.until ? Date.parse(rule.until) : NaN;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!Number.isFinite(until)) return;
+    const wait = until - Date.now();
+    if (wait <= 0) return setNow(Date.now());
+    const timer = setTimeout(() => setNow(Date.now()), wait);
+    return () => clearTimeout(timer);
+  }, [until]);
+  if (!rule) return { says: "", reason: "" };
+  if (rule.coming && !(Number.isFinite(until) && now >= until)) return { says: rule.says, reason: "" };
+  if (rule.coming) return { says: "", reason: rule.reason || NOT_RETRIED };
+  return { says: "", reason: rule.reason };
 }
 
 // The actions an ended task offers: Retry, Merge, and Mark done or Cancel, each saying what it does. A task
@@ -50,6 +74,7 @@ export function TaskActions({ task, status, merged, onChanged, onError }: {
     }
   }
 
+  const { says, reason } = useRetryRule(task);
   const offered = offeredMoves(task);
   const held = !!heldBy(task);
   const canMerge = offered.some((move) => MERGES.includes(move)) && !merged;
@@ -58,7 +83,10 @@ export function TaskActions({ task, status, merged, onChanged, onError }: {
   const canRetry = offered.some((move) => RETRIES.includes(move)) || (!held && status === "canceled" && task.task_type !== "plan");
   return (
     <>
-      {canRetry && (
+      {says && status === "failed" && <Text size="sm" c="dimmed">{says}</Text>}
+      {reason && status === "failed" && <Text size="sm" c="dimmed">{reason}</Text>}
+      {canRetry && !(says && status === "failed") && (
+
         <Tooltip label={describe("retry", task)} multiline w={320}>
           <Button variant="light" leftSection={<IconArrowBackUp size={16} />} onClick={() => setRetrying(true)}>Retry</Button>
         </Tooltip>
