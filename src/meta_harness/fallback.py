@@ -41,6 +41,21 @@ def seconds(name: str, default: float) -> float:
     return value
 
 
+def count(name: str, default: int, least: int = 1) -> int:
+    """A whole number from the environment, `least` or more: the default when it is left out, and when it is not
+    such a number (with the fallback recorded)."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return defaulted(name, raw, default, f"a whole number, {least} or more")
+    if value < least:
+        return defaulted(name, raw, default, f"a whole number, {least} or more")
+    return value
+
+
 def checked(service: str) -> dict[str, Any]:
     """The payload of the service's `settings_checked` startup event: which settings fell back, if any."""
     return {"service": service, "defaulted": list(DEFAULTED.values())}

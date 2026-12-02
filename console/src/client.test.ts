@@ -55,3 +55,10 @@ test("a refusal is reported at once, and a host's error page still gives its sta
   vi.stubGlobal("fetch", async () => new Response("<html>Bad gateway</html>", { status: 404 }));
   await expect(call("/v1/goals")).rejects.toMatchObject({ status: 404 });
 });
+
+test("a refusal that lists what was wrong with each field is said in words, never as JSON", async () => {
+  vi.stubGlobal("fetch", async () => reply(422, { detail: [{ loc: ["body", "max_usd"], msg: "Input should be greater than 0", type: "greater_than" }] }));
+  const said = await call("/v1/goals", { method: "POST", body: "{}" }).then(() => "", (err: ApiError) => err.message);
+  expect(said).toBe("max usd: Input should be greater than 0");
+  expect(said).not.toMatch(/[{}[\]]/);
+});

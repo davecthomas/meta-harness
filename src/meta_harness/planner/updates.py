@@ -33,7 +33,7 @@ from psycopg.types.json import Jsonb
 from meta_harness.config import ai_models
 from meta_harness import db, outbound, retrying
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import assignees, drafting, planning, plans, ready, splits, store, voice
+from meta_harness.planner import assignees, drafting, planning, plans, ready, splits, store, voice, yolo
 from meta_harness.planner.actions import ACTIONS, STATE_ACTIONS, actionable  # noqa: F401 - the names an update's callers use
 from meta_harness.run_service import writing
 from meta_harness.run_service.shared import NO_REVIEWER
@@ -109,6 +109,8 @@ SYSTEM_PROMPT = (
     "that they are fixed, since some were only sent back to the planner or dismissed. When "
     "plan.replanning is true, you are writing a new version of the plan yourself (resizing tasks that came out "
     "too large, or planning again as asked): say so in a few words, and ask the operator nothing about the plan. "
+    "When plan.muxxy_is_taking is set, you are taking that step on the plan yourself: say so in a few words, "
+    "and ask the operator nothing about the plan. "
     "When plan.cannot_be_approved_because is not empty and plan.replanning is false, do not ask for approval: "
     "say in one need what stops the plan and that it can be edited or planned again. Name a task by a few "
     "words of what it does, not by a ref or an id. An issue with set_aside is one the goal goes on without: ask "
@@ -263,10 +265,12 @@ def facts(
     unstuck: list[dict] | None = None,
     applied: dict | None = None,
     review: dict | None = None,
+    acting: str = "",
 ) -> dict[str, Any]:
     """What the planner's records say of the goal now, for an update to be written from. unstuck: what the
     supervisor and the planner did to unstick its work since the last update (supervisor/ledger.py). applied:
-    the fix the planner applied itself to make the plan's latest version (suggestions.applied)."""
+    the fix the planner applied itself to make the plan's latest version (suggestions.applied). acting: the
+    plan's step Muxxy is taking itself at YOLO (yolo.acting), "" when none."""
     by_id = {task["id"]: task for task in tasks}
     by_ref = {link["ref"]: link for link in links}
     planning_task = by_id.get(goal.get("plan_task_id") or "")
@@ -312,8 +316,11 @@ def facts(
             "version": (plan or {}).get("version"),
             # The planner is writing a new version itself: this one is not the operator's to fix or approve.
             "replanning": bool(plan and goal.get("plan_task_id") and goal["status"] == "planning"),
+            # The plan's step Muxxy takes itself at YOLO, in words: said as done by Muxxy, never asked of anyone.
+            "muxxy_is_taking": yolo.DOING.get(acting) if acting else None,
             "approved": bool(goal.get("plan_approved_at")) and goal["status"] != "planning",
-            "cannot_be_approved_because": (plan or {}).get("invalid") or [],
+            # In a person's words: the plan's own reasons are written for the planning model, with its ids.
+            "cannot_be_approved_because": plans.said(plan, list(goal.get("repos") or [])),
             "summary": (plan or {}).get("summary") or "",
             "gaps": (plan or {}).get("gaps") or [],
             "new_tasks": len((plan or {}).get("drafts") or []),
@@ -321,7 +328,8 @@ def facts(
             "suggested_fix": {"fixes": suggestion["fixes"], "changes": suggestion["changes"]} if suggestion else None,
             # The plan's adversarial review (plan_review.current): whether a second model is reading it now, and
             # how many problems it found, the planner fixed and are still open.
-            "review": {"state": review["state"], "model": review["model"], **review["counts"]} if review else None,
+            # No model id: a person reads what the review found, not which model read the plan.
+            "review": {"state": review["state"], **review["counts"]} if review else None,
             # A fix the planner already applied to make this version: said as done, never asked about.
             "applied_fix": {"fixes": applied["fixes"], "changes": applied["changes"]} if applied else None,
         }
@@ -533,7 +541,8 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     since = before["created_at"] if before else ""
     remedies = await asyncio.to_thread(ledger.read, None, goal["id"], 20)
     done = [r for r in remedies if r["created_at"] > since][:10]
-    found = facts(goal, links, tasks_of_goal, plan, suggestion, done, applied, reviewed)
+    acting = await asyncio.to_thread(yolo.acting, goal) if planning_now else ""
+    found = facts(goal, links, tasks_of_goal, plan, suggestion, done, applied, reviewed, acting)
     # The issues the tracker would not assign to the person the goal names (assignees.py).
     if unassigned := await asyncio.to_thread(assignees.not_assigned, events, goal["id"], links):
         found["not_assigned"] = unassigned
@@ -609,7 +618,12 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
             written = from_facts(found, written.model, written.usd_cost)
     if not written.headline or not written.body:
         raise UpdateError("the model wrote an empty update")
-    written.needs_you = actionable(written.needs_you, goal, links, tasks_of_goal, suggestion, plan)
+    from meta_harness.planner import needs
+
+    # Through the same filter as the one list (needs.py): at YOLO, no need is kept for a step Muxxy takes itself.
+    written.needs_you = needs.without_steps_muxxy_takes(
+        goal, actionable(written.needs_you, goal, links, tasks_of_goal, suggestion, plan)
+    )
     written.needs_you += assignees.needs(found.get("not_assigned"), written.needs_you)
     written.needs_you += ready.needs(found.get("not_moved"), written.needs_you)
     passed = await _checked(written)

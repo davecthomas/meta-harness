@@ -9,7 +9,12 @@ they do. A task's or an issue's own state overrides the pick (`STATE_ACTIONS`).
 This module reads only what it is given: it calls nothing outside it.
 """
 
-from meta_harness.planner import aside, ready, splits, yolo
+import re
+from datetime import datetime
+
+from meta_harness import outside
+from meta_harness import said as plain_words
+from meta_harness.planner import aside, plans, ready, splits, yolo
 from meta_harness.run_service.shared import NO_REVIEWER
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
@@ -60,6 +65,9 @@ def actionable(
             action = "merge"
         elif task and status == "failed":
             action = "retry"
+        elif not task and link and outside.marked(link.get("held_reason")) is not None:
+            # It waits on a system outside Muxxy, which no answer of a person's lifts.
+            continue
         elif not task and link and link.get("held_reason") and not splits.was_split(link):
             action = "split_or_run"
         elif wanted == "approve_plan" and planning:
@@ -191,7 +199,7 @@ def plan_decision(
         # Waiting is the recommended course, so no button is offered while the reviewer reads.
         return {
             "state": "improving",
-            "says": f"{review.get('model') or 'A second model'} is checking the plan for problems.",
+            "says": "A second model is checking the plan for problems.",
             "buttons": [],
             "link": {"action": "approve_plan", "label": "Approve now"},
         }
@@ -227,11 +235,12 @@ def plan_decision(
             "buttons": [{"action": "replan", "label": f"Carry on planning{again}"}],
         }
     if plan.get("invalid"):
-        reasons = plan["invalid"]
-        more = f" And {len(reasons) - 1} more." if len(reasons) > 1 else ""
+        # Two sentences at most: how many problems when there are several, and the first in a person's words.
+        reasons = invalid_said(goal, plan)
+        many = f": it has {_count(len(reasons), 'problem')}" if len(reasons) > 1 else ""
         return {
             "state": "cannot_approve",
-            "says": f"This plan cannot be approved yet: {str(reasons[0]).rstrip('.')}.{more}",
+            "says": f"This plan can't be approved yet{many}. {reasons[0]}",
             "buttons": [replan],
         }
     # A review canceled on an older version leaves the current one unchecked: offer another.
@@ -335,6 +344,9 @@ def for_goal(
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
             continue
         if task is None:
+            if outside.marked(link.get("held_reason")) is not None:
+                # Held for a system outside Muxxy that did not answer (sweep.py): nobody's to decide.
+                continue
             if (link.get("held_reason") or link.get("refused_reason")) and not splits.was_split(link):
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
             continue
@@ -412,6 +424,19 @@ def for_bases(bases: list[dict]) -> list[dict]:
     ]
 
 
+# Whether a task is a person's to move, by who has it (the Task Manager's rules.OWNERS). Only the operator's
+# is: a task that waits on an outside system is nobody's, and is never in what needs anyone. Every owner is
+# here: tests/supervisor fails one that is not.
+ASKED_OF = {
+    "workflow": False,
+    "scheduler": False,
+    "planner": False,
+    "supervisor": False,
+    "operator": True,
+    "outside": False,
+}
+
+
 def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     """Whether the task is the operator's to move. The Task Manager looks at every open task and records who
     has it (`standing`): its word decides, so a failed task it is about to retry, or one of a goal that is
@@ -419,7 +444,8 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     judged by its status."""
     standing = task.get("standing")
     if standing:
-        return standing.get("owner") == "operator" and standing.get("situation") != "goal_not_active"
+        asked = ASKED_OF.get(str(standing.get("owner") or ""), False)
+        return asked and standing.get("situation") != "goal_not_active"
     status = task.get("status")
     ready = status == "ready" and bool(task.get("pr_url")) and not auto_merge
     return bool(task.get("waiting_on")) or status in ("failed", "review_unresolved") or ready
@@ -463,12 +489,34 @@ def for_settings(reports: list[dict]) -> list[dict]:
     return found
 
 
-def for_problems(found: list[dict]) -> list[dict]:
+def waits_out(problem: dict, health: "outside.Health | None") -> bool:
+    """Whether a reported problem is an outside system's outage, which no sysadmin can fix by reading a log:
+    its message names a system that is not Muxxy's own, and that system is down now, has gone quiet since, or
+    came back after the problem last happened. A problem with one of Muxxy's own systems stays the sysadmin's."""
+    system = outside.classify(str(problem.get("message") or ""))
+    if system is None or system.ours or health is None:
+        return False
+    state = health.of(system)
+    if state.down or state.unsettled:
+        return True
+    if state.recovered_at is None:
+        return False
+    try:
+        last = datetime.fromisoformat(str(problem.get("last_at") or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return last <= state.recovered_at
+
+
+def for_problems(found: list[dict], health: "outside.Health | None" = None) -> list[dict]:
     """What a service's reported problems need: one action for each problem of the last day (problems.recent),
     newest first. The words are the service's own message, which says what to do next, with how often it
-    happened; the button opens the logs at it."""
+    happened; the button opens the logs at it. A problem that is an outside system's outage is left out
+    (waits_out): health is which systems are down (outside.health)."""
     out = []
     for problem in found:
+        if waits_out(problem, health):
+            continue
         service = str(problem.get("service") or "a service")
         count = int(problem.get("count") or 1)
         times = "once" if count == 1 else f"{count} times"
@@ -552,6 +600,51 @@ def _short(text: object, most: int = 140) -> str:
     return line if len(line) <= most else line[:most].rsplit(" ", 1)[0] + "…"
 
 
+def invalid_said(goal: dict, plan: dict | None) -> list[str]:
+    """Why the plan cannot be approved, in plain words for a person (plans.said): the plan's own `invalid_said`
+    when it was served with one, else worked out from the plan and the goal's repos."""
+    if not (plan or {}).get("invalid"):
+        return []
+    return list((plan or {}).get("invalid_said") or plans.said(plan, list(goal.get("repos") or [])))
+
+
+def _plain(text: object) -> str:
+    """A reason written for the log, as a person reads it (said.py): no commit id, API path, JSON or model id."""
+    return plain_words.inline(str(text or ""))
+
+
+def _pr(task: dict | None) -> str:
+    """The task's pull request as a person names it, "PR #12"; "" when it has none."""
+    found = re.search(r"/pull/(\d+)", str((task or {}).get("pr_url") or ""))
+    return f"PR #{found[1]}" if found else ""
+
+
+# Why an issue is held, from the start of the reason the sweep recorded (sweep.py, sizing.hold_reason), in a
+# person's words. The recorded reason names paths, authors and errors; these name what happened.
+_HELD = (
+    ("sized large", "Muxxy judged it too large for one pull request"),
+    ("the goal is strict", "it's missing parts this goal asks every issue to have"),
+    ("opened by", "someone without write access opened it, so read it before it runs"),
+    ("it names none of the goal's repos", "it doesn't say which of the goal's repos it's for"),
+    ("it is the same work as", "it's a copy of work this goal already has"),
+    ("it joined the goal after", "it joined after the plan was approved, so the plan doesn't cover it"),
+    ("the issue has no ## acceptance checks", "it doesn't say how to check it's done"),
+)
+
+
+def _held_said(reason: object) -> str:
+    """Why an issue has not started, said from what the recorded reason is about; "" when it has none."""
+    text = " ".join(str(reason or "").split())
+    if not text:
+        return ""
+    lowered = text.lower()
+    if "workflow file" in lowered:
+        return "it changes a workflow file, which Muxxy may not change in this repo"
+    if "changed it after an operator read it" in lowered:
+        return "its author changed it after it was read, so read it again"
+    return next((plain for start, plain in _HELD if lowered.startswith(start)), "it waits for you to decide")
+
+
 def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dict | None) -> str:
     """One sentence on what an action is about, from the goal's records, to read beside its button. The page
     that lists goals shows it, so "the fix" or "the plan" is never a button with nothing to say which."""
@@ -571,29 +664,32 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         tasks_said = f", with {count} new task{'s' if count != 1 else ''}" if count else ""
         return f"The plan is ready{tasks_said}. None of its tasks start until you approve it."
     if action == "fix_plan":
-        why = _short(next(iter((plan or {}).get("invalid") or []), ""))
-        return f"The plan can't be approved yet{': ' + why if why else ''}."
+        reasons = invalid_said(goal, plan)
+        more = f" And {_count(len(reasons) - 1, 'more problem')}." if len(reasons) > 1 else ""
+        first = f" {reasons[0]}" if reasons else ""
+        return f"The plan can't be approved yet.{first}{more} Plan again to fix it."
     if action == "raise_budget":
         if goal.get("status") != "budget_exhausted" and goal.get("budget_state") == "over":
             return f"The goal is past its budget of ${goal.get('max_usd')} and keeps running."
         return f"The goal has spent its budget of ${goal.get('max_usd')}, so its work has stopped."
+    pr = _pr(task)
     if action == "merge":
         if str((task or {}).get("status_reason") or "").startswith(NO_REVIEWER):
-            return f"{name}: no model could review its pull request. Review the change, then merge it."
-        return f"{name}: its pull request passed checks and review."
+            return f"{name}: no model could review {pr or 'its pull request'}. Review the change, then merge it."
+        return f"{name}: {pr or 'its pull request'} passed checks and review."
     if action == "settle_review":
         return f"{name}: the review found problems that the fixes did not resolve."
     if action == "retry":
-        why = _short((task or {}).get("status_reason"))
-        return f"{name} failed{': ' + why if why else ''}."
+        # Said from the facts: a task's recorded reason holds API paths, commit ids and model ids.
+        after = f" after opening {pr}" if pr else ""
+        why = _plain((task or {}).get("status_reason"))
+        return f"{name} failed{after}{': ' + why if why else ''}. Retry runs it again."
     if action == "split_or_run":
-        why = _short((link or {}).get("held_reason"))
-        if why.startswith("sized large"):
-            return f"{name} has not started: Muxxy judged it too large for one pull request."
+        why = _held_said((link or {}).get("held_reason"))
         return f"{name} has not started{': ' + why if why else ''}."
     waiting = (task or {}).get("waiting_on")
     if action == "open_task" and waiting == "budget":
-        return f"{name} reached its spend limit{': ' + _short(task.get('status_reason')) if task.get('status_reason') else ''}."
+        return f"{name} reached its spend limit."
     if action == "open_task" and waiting == "operator_review":
         return f"{name} waits for the review {task.get('review_claimed_by') or 'an operator'} took over."
     if action == "open_task" and waiting == "review":
@@ -601,13 +697,14 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "open_task" and waiting == "workflow_change":
         return f"{name} changed a workflow file. Nothing is pushed until you read the change and approve it."
     if action == "open_task" and waiting:
-        return f"{name} waits on your answer: {_short(waiting)}."
+        return f"{name} waits on your answer."
     standing = (task or {}).get("standing") or {}
-    if action == "open_task" and standing.get("reason"):
-        ask = f" {_short(standing['ask'])}." if standing.get("ask") else ""
-        return f"{name}: {_short(standing['reason'])}.{ask}"
+    if action == "open_task" and (reason := _plain(standing.get("reason"))):
+        ask_said = plain_words.say(str(standing.get("ask") or "")).text
+        ask = f" {ask_said}" if ask_said else ""
+        return f"{name}: {reason}.{ask}"
     if action == "open_issue":
-        why = _short((link or {}).get("refused_reason") or (link or {}).get("held_reason"))
+        why = _held_said((link or {}).get("refused_reason") or (link or {}).get("held_reason"))
         return f"{name} is not running{': ' + why if why else ''}."
     return f"{name} needs a look."
 

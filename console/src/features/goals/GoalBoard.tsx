@@ -1,3 +1,4 @@
+import { sayInline } from "../../said";
 import { useEffect, useState, type ReactNode } from "react";
 import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
@@ -17,6 +18,7 @@ import { SplitNote } from "./SplitNote";
 import { NeedButton } from "./needActions";
 import type { ServerNeed } from "../overview/needsYou";
 import { finished, originals, replaced, splitColumn } from "./splits";
+import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../../components/Outside";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -40,15 +42,21 @@ export function needOf(needs: readonly ServerNeed[]): NeedOf {
   return (issue) => needs.find((n) => n.ref === issue.ref || (!!issue.task_id && n.task_id === issue.task_id));
 }
 
+// The outside system an issue waits on, when its task's standing names one (components/Outside.tsx).
+export type HeldOf = (issue: IssueProgress) => string | null;
+export const NOT_HELD: HeldOf = () => null;
+
 // Which column an issue is in. all holds every issue of the goal: one a split made may be listed elsewhere on
 // the page. need: what the list of needs asks about an issue; an issue is in Needs attention only when it asks.
-export function columnOf(issue: IssueProgress, _byRef: Map<string, IssueProgress>, _seen = new Set<string>(), all = _byRef, need: NeedOf = NO_NEEDS): Column {
+// held: the outside system an issue waits on. Such an issue has not stopped, however its task last ended: it
+// stays where its work is.
+export function columnOf(issue: IssueProgress, _byRef: Map<string, IssueProgress>, _seen = new Set<string>(), all = _byRef, need: NeedOf = NO_NEEDS, held: HeldOf = NOT_HELD): Column {
   const status = issue.task_status;
   if (need(issue)) return "attention";
   // The issues it was split into run in its place.
   if (issue.state !== "closed" && issue.pr_state !== "merged" && replaced(issue)) return splitColumn(issue, all);
   if (finished(issue)) return "done";
-  if ((status && STOPPED.has(status)) || issue.refused_reason) return "stopped";
+  if (!held(issue) && ((status && STOPPED.has(status)) || issue.refused_reason)) return "stopped";
   if (issue.pr_url && issue.pr_state !== "closed" && issue.pr_state !== "merged") return "review";
   if (status === "running" || status === "taken_over") return "running";
   return "queued";
@@ -56,10 +64,10 @@ export function columnOf(issue: IssueProgress, _byRef: Map<string, IssueProgress
 
 // Each issue's column, and how far right the graph draws it: past every issue it waits on and every issue it
 // was split from. 0 for an issue with none of either among those shown.
-export function layout(issues: IssueProgress[], every = issues, need: NeedOf = NO_NEEDS): { column: Map<string, Column>; depth: Map<string, number> } {
+export function layout(issues: IssueProgress[], every = issues, need: NeedOf = NO_NEEDS, held: HeldOf = NOT_HELD): { column: Map<string, Column>; depth: Map<string, number> } {
   const byRef = new Map(issues.map((i) => [i.ref, i]));
   const all = new Map(every.map((i) => [i.ref, i]));
-  const column = new Map(issues.map((i) => [i.ref, columnOf(i, byRef, new Set(), all, need)]));
+  const column = new Map(issues.map((i) => [i.ref, columnOf(i, byRef, new Set(), all, need, held)]));
   const from = originals(issues);
   const depth = new Map<string, number>();
   const visit = (ref: string, path: Set<string>): number => {
@@ -96,6 +104,8 @@ function IssueCard(props: {
   // What the list of needs asks about it, with its button.
   need?: ServerNeed;
   onNeedDone?: () => void;
+  // The outside system it waits on, when one holds its task: said calmly, in place of a failure or a button.
+  system?: string | null;
 }) {
   const { issue, task } = props;
   const url = issueUrl(issue.ref);
@@ -139,7 +149,7 @@ function IssueCard(props: {
           {url ? <Anchor href={url} target="_blank" size="xs" ff="monospace">{shortRef(issue.ref)}</Anchor> : <Text size="xs" ff="monospace">{issue.ref}</Text>}
         </Group>
         <Group gap={6}>
-          {issue.task_status && <StatusBadge status={issue.task_status} />}
+          {issue.task_status && <StatusBadge status={props.system ? "waits_outside" : issue.task_status} />}
           <SizeBadge issue={issue} />
           {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">${props.usd.toFixed(2)}</Text>}
         </Group>
@@ -150,7 +160,9 @@ function IssueCard(props: {
         {issue.pr_url && (
           <Group gap={6}>
             <PrLink url={issue.pr_url} size="xs" />
-            {checks && (
+            {checks && props.system ? (
+              <Badge size="xs" variant="light" color="gray">checks waiting</Badge>
+            ) : checks && (
               <Tooltip label={issue.checks?.failed.length ? `Failing: ${issue.checks.failed.join(", ")}` : `Checks ${checks}`}>
                 <Badge size="xs" variant="light" color={checks === "passed" ? "teal" : checks === "failed" ? "red" : "yellow"}>checks {checks}</Badge>
               </Tooltip>
@@ -158,7 +170,9 @@ function IssueCard(props: {
             <SummarySource issue={issue} />
           </Group>
         )}
-        {props.need ? (
+        {props.system ? (
+          <WaitsOnOutside system={props.system} size="xs" />
+        ) : props.need ? (
           <Stack gap={4} data-testid="card-need">
             <Text size="xs" c="red" fw={600}>{props.said}</Text>
             <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} />
@@ -260,7 +274,8 @@ export function GoalBoard(props: {
   onNeedDone?: () => void;
 }) {
   const need = needOf(props.needs ?? []);
-  const { column } = layout(props.issues, props.all, need);
+  const held: HeldOf = (issue) => heldBy(issue, props.tasks);
+  const { column } = layout(props.issues, props.all, need, held);
   const byRef = new Map(props.issues.map((i) => [i.ref, i]));
   const from = originals(props.all ?? props.issues);
   // The sizing an accepted fix recorded, by ref: shown on its card until the goal's issues are read again.
@@ -292,6 +307,7 @@ export function GoalBoard(props: {
                   said={standing(i, column.get(i.ref)!, byRef, false, need, i.task_id ? props.tasks[i.task_id] : undefined)}
                   need={need(i)}
                   onNeedDone={props.onNeedDone}
+                  system={held(i)}
                   fix={
                     goalId
                       ? {
@@ -347,15 +363,17 @@ function ArrowSample({ dashed = false }: { dashed?: boolean }) {
 // What Muxxy is doing about a task's failed checks, in its own words, when its status says.
 function fixingChecks(task?: Task): string {
   const reason = task?.status_reason ?? "";
-  return /^fixing its failed checks|rerun|reran/.test(reason) ? reason : "";
+  return /^fixing its failed checks|rerun|reran/.test(reason) ? sayInline(reason) : "";
 }
 
 // A node's second line, and a card's: where the issue stands, and what it waits for.
 // ended: the goal is over, so an issue that stopped is said as what it was left as. need: the list of needs.
-export function standing(issue: IssueProgress, column: Column, byRef: Map<string, IssueProgress>, ended = false, need: NeedOf = NO_NEEDS, task?: Task): string {
+// waits: what an issue an outside system holds says, in place of the rest.
+export function standing(issue: IssueProgress, column: Column, byRef: Map<string, IssueProgress>, ended = false, need: NeedOf = NO_NEEDS, task?: Task, waits = ""): string {
   const parts = issue.split_into?.length;
   const asked = need(issue);
   if (asked) return `Needs you: ${asked.asks || asked.what}`;
+  if (waits) return waits;
   if (replaced(issue)) return `Split${parts ? ` into ${parts}` : ""}: ${issue.state === "closed" ? "closed" : column === "done" && issue.pr_state !== "merged" ? "all done" : "open"}`;
   if (column === "done") return "Done";
   if (column === "stopped" || ended) {
@@ -384,7 +402,10 @@ export function standing(issue: IssueProgress, column: Column, byRef: Map<string
 export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void }) {
   const navigate = useNavigate();
   const need = needOf(props.needs ?? []);
-  const { column, depth } = layout(props.issues, props.all, need);
+  const down = useOutside();
+  const held: HeldOf = (issue) => heldBy(issue, props.tasks);
+  const waitsOn = (issue: IssueProgress) => (held(issue) ? waitsWords(systemName(held(issue)!, down)) : "");
+  const { column, depth } = layout(props.issues, props.all, need, held);
   const byRef = new Map(props.issues.map((i) => [i.ref, i]));
   const waits = props.issues.some((i) => i.depends_on.some((d) => byRef.has(d)));
   const splits = props.issues.some((i) => (i.split_into ?? []).some((part) => byRef.has(part)));
@@ -469,13 +490,13 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
               <g key={i.ref} transform={`translate(${p.x},${p.y})`} style={{ cursor: i.task_id ? "pointer" : "default" }}
                 onClick={() => i.task_id && navigate(`/tasks/${i.task_id}`)} data-testid={`node-${i.ref}`} data-column={where}
                 onMouseEnter={i.task_id ? () => setHovered(i.ref) : undefined} onMouseLeave={i.task_id ? () => setHovered(null) : undefined}>
-                <title>{`${title} (${shortRef(i.ref)}): ${standing(i, where, byRef, props.ended, need, task)}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
+                <title>{`${title} (${shortRef(i.ref)}): ${standing(i, where, byRef, props.ended, need, task, waitsOn(i))}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
                 {/* A node under the pointer that opens its task has the strong border; done and needs-you keep their color. */}
                 <rect x={INSET} y={INSET} width={NODE_W - BOX_BORDER_WIDTH} height={NODE_H - BOX_BORDER_WIDTH} rx={6} fill="var(--mantine-color-body)"
                   stroke={hovered === i.ref && NODE_COLORS[where] === "neutral" ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
                 {/* A long title ends in "…" well before the node's right border. */}
                 <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 36 ? `${title.slice(0, 35)}…` : title}</text>
-                <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, where, byRef, props.ended, need, task)}</text>
+                <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, where, byRef, props.ended, need, task, waitsOn(i))}</text>
                 <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{shortRef(i.ref).split("/").pop()}</text>
               </g>
             );

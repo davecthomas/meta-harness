@@ -3,6 +3,7 @@ import { IconAlertTriangle, IconCheck } from "@tabler/icons-react";
 import { Link, useInRouterContext } from "react-router-dom";
 import type { RepoHealth } from "../../api";
 import { baseWords, healthOf, useReposHealth } from "./health";
+import { heldBy, WaitsOnOutside } from "../../components/Outside";
 
 // How a repo's base stands, in a few words beside the repo wherever an operator picks or watches it. The mark
 // differs in shape as well as color, and it leads to the Repos page. Nothing for a base not checked yet.
@@ -10,6 +11,9 @@ export function BaseBadge({ repo, link = true }: { repo: RepoHealth | undefined;
   const words = baseWords(repo);
   // Drawn outside a router (a field on its own), it is the words alone.
   const routed = useInRouterContext();
+  // A base an outside system held says that, and nothing about failing checks or a fix.
+  const system = heldBy(repo);
+  if (system) return <WaitsOnOutside system={system} size="xs" />;
   if (!repo?.base || !words) return null;
   const failing = repo.base.state === "failing";
   const fixing = failing && repo.fix && !repo.fix.asked && repo.fix.open;
@@ -50,7 +54,7 @@ export function FailingCount() {
 // starts there. Nothing when every chosen repo's base passes or is not checked yet.
 export function FailingBases({ repos }: { repos: string[] }) {
   const { health } = useReposHealth();
-  const failing = repos.map((name) => healthOf(health, name)).filter((r): r is RepoHealth => r?.base?.state === "failing");
+  const failing = repos.map((name) => healthOf(health, name)).filter((r): r is RepoHealth => r?.base?.state === "failing" && !heldBy(r));
   if (!failing.length) return null;
   return (
     <Group gap="xs" wrap="wrap" data-testid="failing-bases">

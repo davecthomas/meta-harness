@@ -9,9 +9,17 @@ one: a task that failed in an outage stayed failed after the outage ended.
 `kind` reads the recorded reason and answers transient or permanent. It answers transient only for the
 errors named here, each one a failure of the control plane or of something it depends on; anything it does
 not recognize is permanent, so an unknown failure waits for a person rather than being run again and again.
+
+Two more readings tell the kinds of system failure apart, since they are handled differently. `outside` names
+the outside system the reason points to (meta_harness/outside.py): while that system is down the task waits for
+it, asks nobody and is not retried into it. `permission` names what only a person can give (a GitHub
+connection, a model key, the GitHub App's access): no model and no retry supplies it, so the person is asked
+for it at every level of autonomy.
 """
 
 import re
+
+from meta_harness import outside as systems
 
 TRANSIENT = "transient"
 PERMANENT = "permanent"
@@ -59,7 +67,6 @@ _PERMANENT = re.compile(
             r"\((?:max_turns|turn_limit|max_minutes|time_limit|spend_limit)\)",
             r"pi changed nothing",
             r"fix rounds",
-            r"keep ending without finishing",
             # The code host refuses a workflow file pushed by the App, every time.
             r"may not change a workflow file",
             r"nobody approved its change",
@@ -95,8 +102,13 @@ def clean_blocked(reason: str | None) -> bool:
 
 # A merge the code host refused only because a required check on the head had not finished: the merge was asked
 # for a moment too early, usually just after the base was brought in and the checks started over.
+# The workflow's own words for it (run_service/workflows.py, _refused) come second, and the words for required
+# checks that never started third: the Task Manager judges those by its own read of the checks.
 _CHECK_RUNNING = re.compile(
-    r"Required status check .{0,200}? is (?:in progress|expected|queued|pending)", re.IGNORECASE
+    r"Required status check .{0,200}? is (?:in progress|expected|queued|pending)"
+    r"|once its required checks finish"
+    r"|once GitHub runs its required checks",
+    re.IGNORECASE,
 )
 
 
@@ -116,15 +128,68 @@ def restart(reason: str | None) -> bool:
     return bool(_RESTART.search(reason or "")) and not _PERMANENT.search(reason or "")
 
 
+# What only a person can give, by the words of the failure that lacked it (acting.py, github_app.py,
+# run_service/activities.py NoModelKey, planner/user_keys_api.py).
+PERMISSIONS = ("github_connection", "model_key", "github_app")
+_PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "github_connection",
+        re.compile(
+            r"no longer accepts .{0,120}?connection|no working GitHub connection|Connect GitHub again"
+            r"|has not connected GitHub",
+            re.IGNORECASE,
+        ),
+    ),
+    ("model_key", re.compile(r"NoModelKey|has set no model key|Add a model key|NoKeys", re.IGNORECASE)),
+    (
+        "github_app",
+        re.compile(
+            r"no GitHub App for|cannot read the GitHub App key|GitHub App .{0,80}?is not installed"
+            r"|Resource not accessible by integration|installation .{0,80}?(?:not found|suspended)"
+            r"|/installation answered 40[34]",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def permission(reason: str | None) -> str | None:
+    """What only a person can give that the failure lacked (PERMISSIONS), or None. A stronger model and another
+    try both fail the same way without it."""
+    text = reason or ""
+    for name, pattern in _PERMISSION:
+        if pattern.search(text):
+            return name
+    return None
+
+
+def outside(reason: str | None) -> str | None:
+    """The id of the outside system the failure names (meta_harness/outside.py), or None when the failure was
+    the task's own, a person's permission, or Muxxy's own restart."""
+    text = reason or ""
+    if not text or permission(text):
+        return None
+    found = systems.classify(text)
+    if found is None:
+        return None
+    marked = "(outside_system " in text
+    return found.id if marked or not _PERMANENT.search(text) else None
+
+
 def known(reason: str | None) -> bool:
     """Whether the rules here can tell the reason's kind: it names a failure of either kind."""
     text = reason or ""
-    return bool(_PERMANENT.search(text) or _TRANSIENT.search(text))
+    return bool(permission(text) or outside(text) or _PERMANENT.search(text) or _TRANSIENT.search(text))
 
 
 def kind(reason: str | None) -> str:
-    """transient when the recorded reason names a failure of the system, else permanent."""
+    """transient when the recorded reason names a failure of the system, else permanent. What lacks a person's
+    permission is permanent: only that person changes it."""
     text = reason or ""
-    if not text or _PERMANENT.search(text):
+    if not text or permission(text):
+        return PERMANENT
+    if outside(text):
+        return TRANSIENT
+    if _PERMANENT.search(text):
         return PERMANENT
     return TRANSIENT if _TRANSIENT.search(text) else PERMANENT

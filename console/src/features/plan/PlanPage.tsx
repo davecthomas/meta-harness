@@ -259,17 +259,18 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
   const fixed = findings.filter((f) => f.status === "fixed" || f.status === "revised");
   const kinds = [...new Set(still.map((f) => f.kind || "other"))];
   const grouped = still.length > SHOWN_BEFORE_COUNTING;
+  // Said with no model id: a person reads what the review found, not which model read the plan.
   const said = !review
     ? "This plan has not been reviewed by a second model."
     : review.state === "running"
-      ? `${review.model} is reviewing the plan now.`
+      ? "A second model is reviewing the plan now."
       : review.state === "canceled" && findings.length > 0
-        ? `The review by ${review.model} was canceled. It recorded ${findings.length} problem${findings.length === 1 ? "" : "s"}${review.version !== plan.plan?.version ? ` in version ${review.version} of the plan` : ""}.`
+        ? `The plan review was canceled. It recorded ${findings.length} problem${findings.length === 1 ? "" : "s"}${review.version !== plan.plan?.version ? ` in version ${review.version} of the plan` : ""}.`
         : review.state === "failed" || review.state === "canceled"
-        ? `The review by ${review.model} did not finish, so this plan has not been reviewed.`
+        ? "The plan review did not finish, so this plan has not been reviewed."
         : review.counts.found === 0
-          ? `${review.model} looked for problems and found none.`
-          : `${review.model} found ${review.counts.found} problem${review.counts.found === 1 ? "" : "s"}: ${review.counts.fixed} fixed, ${review.counts.open} open${review.state === "partial" ? ". It stopped before it finished" : ""}.${changedByReview(plan)}`;
+          ? "The plan review looked for problems and found none."
+          : `The plan review found ${review.counts.found} problem${review.counts.found === 1 ? "" : "s"}: ${review.counts.fixed} fixed, ${review.counts.open} open${review.state === "partial" ? ". It stopped before it finished" : ""}.${changedByReview(plan)}`;
   const lists: [string, string, PlanFinding[]][] = [["fixed", `${fixed.length} fixed`, fixed], ["advice", `${advice.length} suggestion${advice.length === 1 ? "" : "s"}`, advice]];
   return (
     <div data-testid="plan-review">
@@ -604,7 +605,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   const reviewAgain = reviewFailed ? (
     <Alert color="yellow" variant="light" p="sm" data-testid="plan-review-failed">
       <Group justify="space-between" wrap="wrap" gap="sm">
-        <Text size="sm">The review by {latestReview?.model} did not finish, so this plan has not been reviewed.</Text>
+        <Text size="sm">The plan review did not finish, so this plan has not been reviewed.</Text>
         <Button size="xs" variant="default" disabled={busy} onClick={() => void reviewAgainNow()}>
           {`Review again${plan?.review_usd ? ` (up to $${plan.review_usd})` : ""}`}
         </Button>

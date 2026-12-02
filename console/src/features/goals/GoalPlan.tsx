@@ -450,6 +450,11 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const change = (next: PlanDraft[]) => setEdited(next);
   const base = edited ?? plan?.drafts ?? [];
   const canApprove = !!plan && plan.invalid.length === 0 && !dirty && !drafting;
+  // Why the plan can't be approved, in a person's words. The plan's own `invalid` is written for the planning
+  // model, with its draft ids: it is shown only by a planner too old to serve the plain form.
+  const reasons = plan ? plan.invalid_said ?? plan.invalid : [];
+  // At YOLO Muxxy plans again by itself when a version can't be approved (planner/yolo.py).
+  const muxxyReplans = shown.decision?.acts === "replan";
   const issues = plan?.issues ?? [];
   const items = editedItems ?? plan?.items ?? [];
   const tasks = tasksOf(base, items, issues);
@@ -496,7 +501,11 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Loader size="xs" />
             <Text size="sm">
               {planningFor(shown.planning_asked_at, now)}
-              {plan && `Version ${plan.version} stays below until the new one is ready. The new one appears here without a reload. `}
+              {/* A YOLO goal plans again by itself when a version had problems: one line says so, and the old
+                  version's reasons are not shown while the new one is written. */}
+              {goal.autonomy === "yolo" && plan && plan.invalid.length > 0
+                ? `Version ${plan.version} had problems, so Muxxy is planning again. `
+                : plan && `Version ${plan.version} stays below until the new one is ready. The new one appears here without a reload. `}
               {/* A YOLO goal approves its own plan (planner/yolo.py): it is not told to wait for an approval. */}
               {goal.autonomy === "yolo"
                 ? "Muxxy approves the plan itself and starts its tasks. It stops only at the budget, or at a serious problem it cannot fix."
@@ -552,9 +561,10 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               </Group>
             </Alert>
           )}
-          {!dirty && plan.invalid.length > 0 && (
-            <Alert color="red" title="This plan can't be approved yet" role="alert">
-              <List size="sm" spacing={2}>{plan.invalid.map((reason) => <List.Item key={reason}>{reason}</List.Item>)}</List>
+          {/* While the planner writes a new version, the last one's problems are being fixed: nothing to read here. */}
+          {!dirty && !drafting && reasons.length > 0 && (
+            <Alert color={muxxyReplans ? "blue" : "red"} title={muxxyReplans ? "This version had problems. Muxxy is planning again." : "This plan can't be approved yet"} role="alert" data-testid="plan-invalid">
+              <List size="sm" spacing={2}>{reasons.map((reason) => <List.Item key={reason}>{reason}</List.Item>)}</List>
             </Alert>
           )}
           {tasks.length > 1 && !embedded && (
@@ -629,7 +639,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               : dirty
                 ? "You have changes to this plan that are not saved. Save them as its next version, then approve."
                 : plan
-                  ? `This plan can't be approved yet: ${plan.invalid.join("; ")}.`
+                  ? `This plan can't be approved yet. ${reasons.join(" ")}`
                   : "There is no plan to approve yet."}
           </Text>
           <Group justify="flex-end">

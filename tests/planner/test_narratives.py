@@ -120,7 +120,7 @@ def test_a_narrative_that_cannot_be_written_now_is_served_as_stored_and_says_so(
 
     none = _read(client, goal["id"], "product")
     assert none.status_code == 503 and "there is no narrative to show yet" in none.json()["detail"]
-    assert "open this again in a minute" in none.json()["detail"], "the refusal says what to do"
+    assert none.json()["detail"].endswith("Open this again in a minute"), "the refusal says what to do, once"
 
     writer.fails = False
     kept = _read(client, goal["id"], "product").json()
@@ -128,7 +128,7 @@ def test_a_narrative_that_cannot_be_written_now_is_served_as_stored_and_says_so(
         conn.execute("UPDATE planner.goal SET status = 'paused' WHERE id = %s", (goal["id"],))
     writer.fails = True
     older = _read(client, goal["id"], "product").json()
-    assert older["text"] == kept["text"] and older["stale"] is True and "could not be written just now" in older["why"]
+    assert older["text"] == kept["text"] and older["stale"] is True and "couldn't be written just now" in older["why"]
 
 
 def test_narratives_stop_at_their_cost_for_the_day_and_an_unknown_reader_is_refused(world, monkeypatch):
@@ -140,9 +140,8 @@ def test_narratives_stop_at_their_cost_for_the_day_and_an_unknown_reader_is_refu
     capped = _read(client, goal["id"], "product")
 
     assert capped.status_code == 503 and writer.calls == []
-    assert (
-        "have cost their $1.00 for today" in capped.json()["detail"] and "narratives.max_usd" in capped.json()["detail"]
-    )
+    assert "used today's $1.00 limit" in capped.json()["detail"]
+    assert "Raise it in Configuration, Planning" in capped.json()["detail"], "the refusal says what to do"
     unknown = _read(client, goal["id"], "investor")
     assert unknown.status_code == 422 and "choose one of product, developer" in unknown.json()["detail"]
 

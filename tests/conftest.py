@@ -91,6 +91,21 @@ def no_retry_waits(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def outside_systems_up(monkeypatch):
+    """Tests start with every outside system up and nothing observed (meta_harness.outside): no test reads
+    GitHub's status page. A test of an outage puts a system down itself."""
+    from meta_harness import outside
+
+    async def all_operational() -> dict[str, str]:
+        return {}
+
+    outside.forget()
+    monkeypatch.setattr(outside, "_status_page", all_operational)
+    yield
+    outside.forget()
+
+
+@pytest.fixture(autouse=True)
 def goals_run_unplanned(monkeypatch):
     """Tests start from goals that take their issues in as they come: most are about what happens to a goal's
     issues and tasks, not about planning. The shipped configuration plans every goal first; the planning tests

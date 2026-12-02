@@ -360,6 +360,8 @@ class ChecksRequest:
     repo: str
     head_sha: str
     task_id: str = ""
+    # The branch the pull request merges into, whose required checks the wait looks for. Empty: none are.
+    base: str = ""
 
 
 @dataclass
@@ -623,6 +625,12 @@ class MergeResult:
     same_diff: bool = False
     # With insecure: what a security review found in the pull request, for a fix run.
     findings: list[dict] = field(default_factory=list)
+    # With blocked: how the head's checks stood against what the base requires when GitHub refused the merge
+    # (code_host.checks_state): missing when a required check never started, pending while one still runs.
+    # Empty when they could not be read. Data only: the workflow words its reason from it.
+    checks: str = ""
+    # With checks missing: the required checks that have no run on the head.
+    missing: list[str] = field(default_factory=list)
 
 
 @dataclass

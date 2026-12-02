@@ -10,6 +10,8 @@ reading the reason's words:
 - `repo_area`: another task holds its repo area
 - `kill_switch`, `draining`: no task may start
 - `start_failed`: its RunTask workflow did not start
+- `outside`: a system outside Muxxy that its run needs is down (meta_harness/outside.py); detail.system names
+  it, and the reason is the one sentence a person reads about it. Nothing is spent on a run into an outage
 
 Each pass saves what it found (`save`): one row per held task, with when the task began waiting for that reason
 and when a pass last looked. A task that starts, or is no longer queued, loses its row. The rows survive a
@@ -35,6 +37,7 @@ KINDS = (
     "kill_switch",
     "draining",
     "start_failed",
+    "outside",
 )
 
 

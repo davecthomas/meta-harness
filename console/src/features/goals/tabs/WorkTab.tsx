@@ -5,7 +5,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { reloadNeeds, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
-import { GoalBoard, GoalGraph, GoalProgress } from "../GoalBoard";
+import { GoalBoard, GoalGraph, GoalProgress, needOf } from "../GoalBoard";
+import { heldBy, useOutside } from "../../../components/Outside";
 import { GoalFailures } from "../GoalFailures";
 import { NotReadyIssues } from "../NotReady";
 import { SetAsideIssues } from "../SetAside";
@@ -21,11 +22,13 @@ import type { GoalTabProps } from "./types";
 // When the board last refreshed, counted up each second, or why its latest refresh failed.
 function Refreshed({ at, error }: { at: number | null; error: string | null }) {
   const [now, setNow] = useState(Date.now());
+  // While an outside system is down a failed refresh is no alarm: the board keeps what it shows.
+  const down = useOutside();
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  if (error) return <Text size="xs" c="red" data-testid="refreshed">not refreshed: {error}</Text>;
+  if (error) return <Text size="xs" c={down.length ? "dimmed" : "red"} data-testid="refreshed">not refreshed: {error}</Text>;
   if (at === null) return null;
   const seconds = Math.max(0, Math.round((now - at) / 1000));
   return <Text size="xs" c="dimmed" data-testid="refreshed">updated {seconds < 2 ? "just now" : `${seconds} s ago`}</Text>;
@@ -119,8 +122,8 @@ export function WorkTab(props: GoalTabProps) {
           <Group gap="sm"><Text size="sm">{`No issue shows as needing attention until it can be: ${needsError}`}</Text><Button size="xs" variant="default" onClick={() => void reloadNeeds()}>Try again</Button></Group>
         </Alert>
       )}
-      {open && <UnstickGoal goalId={goal.id} watch={Object.values(tasks).map((t) => `${t.id}:${t.status}:${t.waiting_on ?? ""}`).join(",")} onChanged={() => reload()} />}
-      {progress && <GoalFailures issues={progress} tasks={tasks} ended={!open} onChanged={() => reload()} />}
+      {open && !heldBy(goal) && <UnstickGoal goalId={goal.id} watch={Object.values(tasks).map((t) => `${t.id}:${t.status}:${t.waiting_on ?? ""}`).join(",")} onChanged={() => reload()} />}
+      {progress && <GoalFailures issues={progress} tasks={tasks} need={needOf(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
       {progress && <SetAsideIssues goalId={goal.id} issues={progress} status={goal.status} onChanged={() => reload()} />}
       {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
@@ -192,7 +195,8 @@ export function WorkTab(props: GoalTabProps) {
                 </Table.Td>
                 <Table.Td><Text size="sm">{i.state}</Text></Table.Td>
                 <Table.Td>
-                  {task ? <StatusBadge status={task.status} /> : i.refused_reason && <StatusBadge status="refused" />}
+                  {/* A task an outside system holds says that, whatever its own status (components/Outside.tsx). */}
+                  {task ? <StatusBadge status={heldBy(task) ? "waits_outside" : task.status} /> : i.refused_reason && <StatusBadge status="refused" />}
                   {i.refused_reason && <Text size="sm" c="dimmed" mt={4}>{i.refused_reason}</Text>}
                 </Table.Td>
                 <Table.Td onClick={(e) => e.stopPropagation()}>

@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import db
+from meta_harness import db, outside
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
 
@@ -159,11 +159,30 @@ def unclaim(goal_id: str, action: str, version: int) -> None:
         )
 
 
+# The steps that end at the owner when their runs did not finish. While a system those runs need is down,
+# they wait for it instead.
+WAITS_OUT = ("review_plan", "replan", "fix_findings")
+
+
+def waits_on() -> "outside.System | None":
+    """The first system a planning run needs that is down now (outside.RUN_NEEDS); None when all are up."""
+    return outside.health_now().first_down(outside.RUN_NEEDS)
+
+
+def infra(err: BaseException) -> "outside.System | None":
+    """The outside system a failed step names, from the error or the detail an HTTP error carries."""
+    return outside.classify(err) or outside.classify(str(getattr(err, "detail", "") or ""))
+
+
 def stopped(goal: dict, decision: dict) -> str:
     """Why a yolo goal's plan waits for its owner, as a sentence; "" when it does not, or the goal is not yolo."""
     if goal.get("autonomy") != YOLO or not decision.get("buttons"):
         return ""
     first = decision["buttons"][0]["action"]
+    if first in WAITS_OUT and waits_on() is not None:
+        # The step did not finish because a system its run needs is down. That is not the owner's to settle:
+        # the plan waits, and Muxxy takes the step once the system is back.
+        return ""
     if first not in TAKEN:
         return STOPS.get(first, "YOLO stopped: this step needs you.")
     if decision.get("yolo_stop") and first in BOUNDED:
@@ -194,6 +213,10 @@ async def step(
     action = next_step(goal, plan, decision, sound)
     if not action:
         return ""
+    if (down := (await outside.health()).first_down(outside.RUN_NEEDS)) is not None:
+        # Nothing is started into a system that is down: the step waits, and a later pass takes it.
+        log.info("goal %s: YOLO waits to take %s, since %s is down", goal["id"], action, down.name)
+        return ""
     owner = str(goal.get("owner") or goal.get("created_by") or "")
     who = "planner" if action in BOUNDED else owner
     if not who or not claim(goal["id"], action, int(plan["version"])):
@@ -206,6 +229,17 @@ async def step(
         if getattr(err, "status_code", None) == 409 and "being approved already" in str(getattr(err, "detail", err)):
             unclaim(goal["id"], action, int(plan["version"]))
             log.warning("goal %s: YOLO waits for the approval already running; it tries again next pass", goal["id"])
+            return ""
+        system = infra(err)
+        if system is not None or getattr(err, "status_code", None) in (502, 503, 504):
+            # A system outside the plan failed under the step: the step is not used up and the plan is not
+            # handed to its owner. The next pass takes it again, and waits while that system is down.
+            unclaim(goal["id"], action, int(plan["version"]))
+            outside.gave_up(system, str(getattr(err, "detail", err)))
+            log.info(
+                "goal %s: YOLO could not take %s yet (%s: %s), and it is tried again next pass",
+                goal["id"], action, type(err).__name__, getattr(err, "detail", err),
+            )  # fmt: skip
             return ""
         log.error(
             "goal %s: YOLO could not take %s on version %s of its plan: %s: %s. The plan waits for its owner, "

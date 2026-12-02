@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
-import { failures } from "./GoalFailures";
+import { leftUnfinished } from "./GoalFailures";
 import { SetAsideIssues } from "./SetAside";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -75,5 +75,5 @@ test("parts left out of the plan and a default branch that was not repaired are 
 });
 
 test("an issue set aside is not among the ones that need someone", () => {
-  expect(failures([STUCK, { ...STUCK, set_aside: null }])).toEqual([{ ...STUCK, set_aside: null }]);
+  expect(leftUnfinished([STUCK, { ...STUCK, set_aside: null }])).toEqual([{ ...STUCK, set_aside: null }]);
 });

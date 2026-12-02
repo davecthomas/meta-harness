@@ -1,6 +1,20 @@
 // The console's only way to Muxxy: the /v1 REST API, through the edge (src/meta_harness/edge).
 // In the cloud the edge needs a Google sign-in session (/auth); locally it names the operator itself.
 
+// What a refusal says when its body is no sentence: the list of what was wrong with each field, as words, and
+// never the JSON itself. "" when there is nothing a person can read: the status's own words are shown then.
+function plainDetail(detail: unknown): string {
+  if (!Array.isArray(detail)) return "";
+  return detail
+    .map((d) => {
+      if (!d || typeof d !== "object" || typeof (d as { msg?: unknown }).msg !== "string") return "";
+      const where = ((d as { loc?: unknown[] }).loc ?? []).filter((l) => l !== "body" && l !== "query").join(" ").replace(/_/g, " ");
+      return where ? `${where}: ${(d as { msg: string }).msg}` : (d as { msg: string }).msg;
+    })
+    .filter(Boolean)
+    .join("; ");
+}
+
 export class ApiError extends Error {
   // `reasons`: every reason a configuration save was refused, when the service listed them.
   constructor(public status: number, public detail: string, public reasons: string[] = []) {
@@ -78,10 +92,10 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     const reasons: string[] = Array.isArray(body?.detail?.reasons) ? body.detail.reasons : [];
-    const detail = body && typeof body.detail === "string" ? body.detail : reasons.join("; ") || JSON.stringify(body?.detail ?? body);
+    const detail = body && typeof body.detail === "string" ? body.detail : reasons.join("; ") || plainDetail(body?.detail ?? body);
     // A sign-in that failed is the sign-in screen's to say, not a sign-out.
     if (response.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
-    throw new ApiError(response.status, detail || response.statusText, reasons);
+    throw new ApiError(response.status, detail || response.statusText || "The request was refused. Try again.", reasons);
   }
   return body as T;
 }

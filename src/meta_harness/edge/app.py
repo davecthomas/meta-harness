@@ -83,6 +83,8 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/overview", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # What needs the operator, across every goal and task: the one list every page reads (planner/needs.py).
     ("/v1/needs", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
+    # Which systems outside Muxxy are down, and what of the caller's work each holds (planner/outside_api.py).
+    ("/v1/outside", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # What the supervisor last found, for the Overview's "Needs you" list.
     ("/v1/supervisor", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # The edge answers /v1/me itself; the planner keeps each user's settings under it.
@@ -187,7 +189,15 @@ def service_only(method: str, path: str) -> bool:
     return len(parts) == 5 and parts[1:3] == ["v1", "tasks"] and parts[4] in SERVICE_ONLY_TASK_CALLS
 
 
+# A task's calls the planner answers, not the Task API: each writes to the code host, whose access the planner
+# holds (planner/restart_checks_api.py).
+PLANNER_TASK_CALLS = ("restart-checks",)
+
+
 def target_for(path: str) -> str | None:
+    parts = path.split("?")[0].split("/")
+    if len(parts) == 5 and parts[1:3] == ["v1", "tasks"] and parts[4] in PLANNER_TASK_CALLS:
+        return os.environ.get("MH_PLANNER_URL", "http://127.0.0.1:8303").rstrip("/")
     for prefix, env, default in ROUTES:
         if path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?"):
             return os.environ.get(env, default).rstrip("/")

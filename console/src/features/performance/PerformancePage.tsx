@@ -6,6 +6,7 @@ import { api, type CostFilter, type Costs } from "../../api";
 import { SimilarShown } from "./SimilarShown";
 import { DataTable, Empty, ErrorAlert, PageHeader, SectionTitle, when } from "../../components/ui";
 import { GoalCosts } from "./GoalCosts";
+import { useOutside } from "../../components/Outside";
 import { KeyNumbers } from "./KeyNumbers";
 import { CostChart, seriesColor, usd } from "./CostChart";
 
@@ -164,6 +165,8 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
   );
   const [costs, setCosts] = useState<Costs | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // An outside system that is down now: the page says so, since its numbers take in the time it was down.
+  const down = useOutside();
 
   const set = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -199,6 +202,11 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
   return (
     <>
       <ErrorAlert error={error} />
+      {down.length > 0 && (
+        <Text size="sm" c="dimmed" mb="md" data-testid="performance-outside">
+          {down.map((d) => d.name).join(" and ")} {down.length === 1 ? "is" : "are"} down now. Tasks that failed or waited in that time count in these numbers.
+        </Text>
+      )}
       {own && (
         <Alert color="blue" mb="md" data-testid="own-scope">
           This page shows what the model calls cost for the goals you created. An admin sees every goal&apos;s cost.

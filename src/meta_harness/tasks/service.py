@@ -407,7 +407,7 @@ def create_app(
         q: str | None = Query(default=None, max_length=200),
         waiting: bool | None = None,
         smoke: bool = False,
-        has_it: Literal["operator", "supervisor", "workflow", "scheduler", "planner"] | None = None,
+        has_it: Literal["operator", "supervisor", "workflow", "scheduler", "planner", "outside"] | None = None,
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
         who: Caller = Depends(caller),

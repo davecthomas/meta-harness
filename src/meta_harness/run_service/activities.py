@@ -56,7 +56,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
-from meta_harness import charter, db, outbound
+from meta_harness import charter, db, outbound, outside
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
     base_repair,
@@ -155,7 +155,10 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         repo = request.repo or (ticket.repo if ticket else "")
         code_host.check_repo(repo)
     except code_host.CodeHostError as err:
-        raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=not err.retryable) from err
+        # A code host that did not answer is named as the outside system it is, so the failure is not read as
+        # a wrong setting (outside.mark).
+        named = outside.mark(str(err), outside.classify(err))
+        raise ApplicationError(named, type="HarnessConfigError", non_retryable=not err.retryable) from err
     if request.title:
         title, description, checks = request.title, request.task.strip() or request.title, request.checks
     elif ticket:
@@ -803,7 +806,8 @@ async def _clone(
     try:
         checked_out = await code_host.clone(repo, workspace, git_dir, branch, merge_base, merge_message, onto)
     except code_host.CodeHostError as err:
-        raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
+        named = outside.mark(str(err), outside.classify(err))
+        raise ApplicationError(named, type="CodeHostError", non_retryable=not err.retryable) from err
     if not existed:
         print(f"{tag} cloned {repo} ({checked_out}) into {workspace}", flush=True)
 
@@ -816,6 +820,7 @@ async def _lease(
     try:
         box = await sandbox.ensure(run_id, ref, image, resources, services)
     except sandbox.SandboxError as err:
+        outside.gave_up("sandbox_host", str(err))
         raise ApplicationError(str(err), type="SandboxUnavailable", non_retryable=True) from err
     if box.created:
         print(
@@ -897,6 +902,7 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
         if err.status in (400, 401, 409, 422):
             await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
             raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
+        outside.gave_up("model_gateway", str(err))
         raise ApplicationError(str(err), type="GatewayUnavailable") from err
     if grant["created"]:
         print(
@@ -1248,6 +1254,11 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
     failed = [r for r in runs if r.conclusion not in PASSING_CONCLUSIONS and r.actions_run]
     if not most or not failed:
         return []
+    if (await outside.health()).is_down("github_actions"):
+        # A re-run during an outage of GitHub Actions starts nothing, or fails as the first did, and uses up
+        # the one re-run a check gets. The failure stands for now, and is judged once Actions is back.
+        activity.logger.warning("wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again")
+        return []
     rerun: list[str] = []
     for run_id in sorted({r.actions_run for r in failed if r.actions_run}):
         try:
@@ -1311,6 +1322,15 @@ async def _suites_pending(request: ChecksRequest) -> bool:
         return False
 
 
+async def _required(request: ChecksRequest) -> list[str]:
+    """The checks the pull request's base requires. A read that fails counts as none: the runs listed decide."""
+    try:
+        return await code_host.required_checks(request.repo, request.base)
+    except code_host.CodeHostError as err:
+        activity.logger.warning("wait_checks: could not read the checks %s requires: %s", request.base, err)
+        return []
+
+
 @activity.defn
 async def wait_checks(request: ChecksRequest) -> ChecksResult:
     """Waits until every check on the head commit has completed, and says how they ended."""
@@ -1321,6 +1341,7 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
     rerun, restarted = False, False
     # When the re-run was asked for, in seconds of this wait; None while there was none.
     rerun_at: int | None = None
+    required = await _required(request) if result is None else []
     while result is None:
         try:
             runs = await code_host.check_runs(request.repo, request.head_sha)
@@ -1346,6 +1367,14 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
         settled = (runs and not pending) or (not runs and waited >= NO_CHECKS_SECONDS)
         if settled and waited < SUITES_WAIT_SECONDS and await _suites_pending(request):
             # A workflow is queued and none of its jobs is a check yet: what is listed is not all there will be.
+            activity.heartbeat(waited)
+            await asyncio.sleep(CHECKS_POLL_SECONDS)
+            waited += CHECKS_POLL_SECONDS
+            continue
+        if settled and waited < SUITES_WAIT_SECONDS and code_host.checks_state(runs, required).missing:
+            # A check the base requires has no run yet: GitHub may still start it. What else ran is not all there
+            # is, as in a GitHub Actions outage when only another app's check reports. Past the wait the merge is
+            # refused for it, and the Task Manager waits out the outage or starts the checks again.
             activity.heartbeat(waited)
             await asyncio.sleep(CHECKS_POLL_SECONDS)
             waited += CHECKS_POLL_SECONDS
@@ -2241,6 +2270,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     One merge at a time per repo: a task holds the repo's merge lock from checking that its branch holds the
     base's newest commit to merging, so no other pull request merges between the two."""
     same = False
+    checks: code_host.ChecksState | None = None
     merged_by = provenance.Provenance(provenance.COMMIT, task=request.task_id)
     try:
         async with merge_lock(request.repo):
@@ -2264,6 +2294,8 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                 )
                 if state == "head_changed" and head:
                     same = await code_host.same_diff(repo, request.base, request.head_sha, head)
+                if state == "blocked":
+                    checks = await _refused_checks(repo, request.head_sha, request.base)
     except code_host.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if state == "merged" and request.task_id:
@@ -2280,7 +2312,28 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
             event_id=events.stable_id(request.task_id, "pull_request_merged"),
         )
     activity.logger.info("merge_pr: %s at %s: %s %s", request.pr_url, request.head_sha[:12], state, detail)
-    return MergeResult(state=state, merge_sha=sha, head_sha=head, detail=detail[:500], same_diff=same)
+    return MergeResult(
+        state=state,
+        merge_sha=sha,
+        head_sha=head,
+        detail=detail[:500],
+        same_diff=same,
+        checks=checks.state if checks else "",
+        missing=list(checks.missing) if checks else [],
+    )
+
+
+async def _refused_checks(repo: str, head_sha: str, base: str) -> code_host.ChecksState | None:
+    """How the head's checks stood against what the base requires, for a merge GitHub refused: a required check
+    that never started (a GitHub Actions outage) is said apart from a rule only a person meets. None when they
+    cannot be read: the refusal is then said as it was."""
+    try:
+        return await code_host.head_checks(repo, head_sha, base)
+    except code_host.CodeHostError as err:
+        activity.logger.warning(
+            "merge_pr: the checks at %s could not be read after the refusal: %s", head_sha[:12], err
+        )
+        return None
 
 
 @activity.defn

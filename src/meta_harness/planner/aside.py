@@ -12,7 +12,7 @@ A goal that got nothing done is not met, whatever it set aside: it stays open, a
 
 from typing import Any
 
-from meta_harness import db
+from meta_harness import db, outside
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.planner import splits
 from meta_harness.planner.store import MERGES_ITSELF, autonomy_of
@@ -44,6 +44,9 @@ def why(link: dict[str, Any], task: dict[str, Any] | None, goal: dict[str, Any])
         stopped = (task or {}).get("status") in STOPPED
         return standing["reason"] if stopped and standing.get("situation") == SET_ASIDE else None
     held = link.get("held_reason") or link.get("refused_reason")
+    # An issue that waits on a system outside Muxxy is not set aside: it runs when that system is back.
+    if held and outside.marked(held) is not None:
+        return None
     return None if not held or ACCESS in held or held.startswith(LARGE) else held
 
 

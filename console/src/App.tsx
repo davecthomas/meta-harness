@@ -1,3 +1,4 @@
+import { setVoice } from "./said";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useWorkStream } from "./features/goals/goalSync";
 import { NavLink as RouterLink, Route, Routes, useLocation } from "react-router-dom";
@@ -35,6 +36,7 @@ import { AdminMenu } from "./components/AdminMenu";
 import { AdminProvider } from "./components/Role";
 import { loadTrackers } from "./features/trackers/refs";
 import { KillSwitchBanner, KillSwitchButton } from "./components/KillSwitch";
+import { OutsideNotice } from "./components/Outside";
 import { TreeItem } from "./components/NavTree";
 import { NewVersion } from "./components/NewVersion";
 import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./components/ViewAs";
@@ -136,7 +138,14 @@ export function App() {
   applyScheme.current = setColorScheme;
   useEffect(() => {
     if (!who) return;
-    api.settings().then((s) => applyScheme.current(s.appearance === "system" ? "auto" : s.appearance), () => undefined);
+    api.settings().then((s) => {
+      applyScheme.current(s.appearance === "system" ? "auto" : s.appearance);
+      // What Muxxy says on every page follows this person's voice: their own setting, else the sysadmin's.
+      api.settingDefaults().then(
+        (d) => setVoice({ tone: s.overrides?.voice?.tone ?? d.voice?.tone, detail: s.overrides?.voice?.detail ?? d.voice?.detail }),
+        () => setVoice(s.overrides?.voice),
+      );
+    }, () => undefined);
   }, [who]);
 
   useEffect(() => {
@@ -287,6 +296,7 @@ export function App() {
         ) : (
           <AdminProvider value={admin}>
           <KillSwitchBanner admin={admin} />
+          <OutsideNotice />
           <Routes>
             {FEATURES.flatMap((f) => f.routes).map((r) => (
               <Route key={r.path} path={r.path} element={r.admin && !admin ? <AdminOnly viewing={view === "user"} /> : r.element} />

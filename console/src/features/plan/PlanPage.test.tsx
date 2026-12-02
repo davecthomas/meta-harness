@@ -37,7 +37,7 @@ test("no ask is more than two sentences and 280 characters, or a list, before it
     READY,
     { state: "fix_waiting", says: "The planner drafted a fix for 2 gaps in this plan.", buttons: [{ action: "accept_fix", label: "Accept the fix" }, { action: "dismiss_fix", label: "Keep the plan as it is" }] },
     { state: "incomplete", says: "Planning stopped at its turns limit with 44 tasks drafted.", buttons: [{ action: "replan", label: "Carry on planning (up to $4)" }] },
-    { state: "cannot_approve", says: "This plan cannot be approved yet: the task api is too large for one pull request. And 2 more.", buttons: [{ action: "replan", label: "Plan again (up to $4)" }] },
+    { state: "cannot_approve", says: "This plan can't be approved yet: it has 3 problems. \"Build the API\" is too big for one pull request.", buttons: [{ action: "replan", label: "Plan again (up to $4)" }] },
   ];
   for (const ask of asks) {
     const { container, unmount } = shown(<DecisionBar decision={ask} busy={false} onAct={() => undefined} />);
@@ -165,7 +165,7 @@ test("a review says what it found in one line, shows only what is open in full, 
   shown(<ReviewPart plan={reviewed(findings)} goal={GOAL} onChanged={() => undefined} />);
 
   const part = screen.getByTestId("plan-review");
-  expect(within(part).getByTestId("plan-review-says").textContent).toBe("gpt-6-sol found 4 problems: 2 fixed, 1 open.");
+  expect(within(part).getByTestId("plan-review-says").textContent).toBe("The plan review found 4 problems: 2 fixed, 1 open.");
   const cards = within(part).getAllByTestId("plan-finding");
   expect(cards).toHaveLength(1);
   expect(cards[0].textContent).toContain("Problem r2-1.");
@@ -198,10 +198,10 @@ test("a review that is running, failed or found nothing says so, and one that fa
     unmount();
     return text;
   };
-  expect(said({ state: "running" })).toBe("gpt-6-sol is reviewing the plan now.");
-  expect(said({ state: "failed" })).toBe("The review by gpt-6-sol did not finish, so this plan has not been reviewed.");
-  expect(said({})).toBe("gpt-6-sol looked for problems and found none.");
-  expect(said({ state: "partial" }, [finding("r1-1")])).toBe("gpt-6-sol found 1 problem: 0 fixed, 1 open. It stopped before it finished.");
+  expect(said({ state: "running" })).toBe("A second model is reviewing the plan now.");
+  expect(said({ state: "failed" })).toBe("The plan review did not finish, so this plan has not been reviewed.");
+  expect(said({})).toBe("The plan review looked for problems and found none.");
+  expect(said({ state: "partial" }, [finding("r1-1")])).toBe("The plan review found 1 problem: 0 fixed, 1 open. It stopped before it finished.");
 });
 
 test("what to weigh before approving is in the decision's own box, over its buttons", () => {
@@ -218,7 +218,7 @@ test("what to weigh before approving is in the decision's own box, over its butt
 });
 
 test("a plan still being worked on shows nothing to weigh: there is nothing to press yet", () => {
-  shown(<DecisionBar decision={{ state: "improving", says: "gpt-6-sol is checking the plan for problems.", buttons: [] }} busy={false} onAct={() => undefined} gaps={["No task covers the export."]} />);
+  shown(<DecisionBar decision={{ state: "improving", says: "A second model is checking the plan for problems.", buttons: [] }} busy={false} onAct={() => undefined} gaps={["No task covers the export."]} />);
   expect(screen.queryByTestId("plan-questions")).toBeNull();
 });
 
@@ -236,7 +236,7 @@ test("when the plan's changes are the review's own fixes, the review says them a
 
 test("a running review offers Approve now as a button like the others, and a ready or link-less decision does not", () => {
   const acted: string[] = [];
-  const improving: PlanAsk = { state: "improving", says: "gpt-6-sol is checking the plan for problems.", buttons: [], link: { action: "approve_plan", label: "Approve now" } };
+  const improving: PlanAsk = { state: "improving", says: "A second model is checking the plan for problems.", buttons: [], link: { action: "approve_plan", label: "Approve now" } };
   const first = shown(<DecisionBar decision={improving} busy={false} onAct={(action) => acted.push(action)} />);
   fireEvent.click(screen.getByRole("button", { name: "Approve now" }));
   expect(acted).toEqual(["approve_plan"]);

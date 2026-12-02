@@ -3,9 +3,13 @@ import { Button, Group, Modal, NumberInput, Stack, Text, Tooltip } from "@mantin
 import { IconArrowBackUp, IconCheck, IconGitMerge, IconX } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { heldBy } from "../../components/Outside";
+import { offeredMoves } from "./TaskManagerPanel";
 
-const RETRYABLE = ["review_unresolved", "failed", "canceled"];
-const MERGEABLE = ["ready", "review_unresolved"];
+// The supervisor's moves (supervisor/moves.py) each button here stands for. A button shows when the task's
+// standing offers one of its moves to a person; a task Muxxy or an outside system has is offered none.
+const MERGES = ["merge", "resolve_and_merge", "merge_as_is"];
+const RETRIES = ["retry", "retry_stronger"];
 const WAITING = ["ready", "review_unresolved"];
 
 // What each action does, said on the button's tooltip and in its dialog, so none has to be guessed.
@@ -71,12 +75,18 @@ export function TaskActions({ task, status, merged, onChanged, onError }: {
   }
 
   const { says, reason } = useRetryRule(task);
-  const canMerge = MERGEABLE.includes(status) && !!task.pr_url && !merged;
+  const offered = offeredMoves(task);
+  const held = !!heldBy(task);
+  const canMerge = offered.some((move) => MERGES.includes(move)) && !merged;
+  // A canceled task may be run again by whoever canceled it. The supervisor ranks no move for one, so this
+  // one button still goes by the status.
+  const canRetry = offered.some((move) => RETRIES.includes(move)) || (!held && status === "canceled" && task.task_type !== "plan");
   return (
     <>
       {says && status === "failed" && <Text size="sm" c="dimmed">{says}</Text>}
       {reason && status === "failed" && <Text size="sm" c="dimmed">{reason}</Text>}
-      {RETRYABLE.includes(status) && !(says && status === "failed") && !(task.task_type === "plan" && status === "canceled") && (
+      {canRetry && !(says && status === "failed") && (
+
         <Tooltip label={describe("retry", task)} multiline w={320}>
           <Button variant="light" leftSection={<IconArrowBackUp size={16} />} onClick={() => setRetrying(true)}>Retry</Button>
         </Tooltip>
@@ -92,7 +102,7 @@ export function TaskActions({ task, status, merged, onChanged, onError }: {
           onConfirm={async () => onChanged(await api.mergeTask(task.id))}
         />
       )}
-      {WAITING.includes(status) && (
+      {!held && WAITING.includes(status) && (
         <ConfirmButton
           label={merged ? "Mark done" : "Cancel task"}
           title={merged ? "Mark this task done?" : "Cancel this task?"}

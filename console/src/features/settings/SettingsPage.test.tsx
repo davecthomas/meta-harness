@@ -132,7 +132,7 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
   await waitFor(() => expect(section.textContent).toContain("$3.00, the default"));
   expect(section.textContent).toContain("Casual, the default");
 
-  fireEvent.click(screen.getByRole("button", { name: "Edit Planner's tone" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Muxxy's tone" }));
   fireEvent.click(await screen.findByRole("option", { name: "Formal", hidden: true }));
   await waitFor(() => expect(put).toHaveLength(1));
   expect(put[0].overrides.voice).toEqual({ tone: "formal", detail: null });

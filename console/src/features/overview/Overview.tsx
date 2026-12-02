@@ -6,10 +6,11 @@ import { Badge, Button, Card, Group, Paper, SimpleGrid, Stack, Text } from "@man
 import { VoiceMark } from "../../components/Voice";
 import { api, type MhEvent } from "../../api";
 import { ReviewsInProgress } from "../tasks/reviewing";
-import { ResumeBudget, budgetStops, budgetWords, spentOf } from "../goals/budget";
+import { ResumeBudget, budgetWords, spentOf } from "../goals/budget";
+import { WaitsOnOutside } from "../../components/Outside";
 import { useInfinite } from "../../hooks";
 import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, when } from "../../components/ui";
-import { FailureGroups, groupFailures } from "../tasks/FailureGroups";
+import { FAILED_NEEDS, FailureGroups, groupFailures } from "../tasks/FailureGroups";
 import { RetryAll, retryAllPlan } from "../tasks/Remedies";
 import { NeedButton } from "../goals/needActions";
 import { needsYouNote, useNeedsYou, type NeedsYouItem } from "./needsYou";
@@ -27,7 +28,7 @@ export function Overview() {
   // Counted up by each action taken here, so the list rereads.
   const [acted, setActed] = useState(0);
   // What needs the operator: the one list, which the header's inbox counts too (needsYou.ts).
-  const { items, error } = useNeedsYou(acted);
+  const { items, waiting, error } = useNeedsYou(acted);
   const goals = useInfinite((offset, limit) => api.goals(OPEN_GOALS, offset, limit), 1, "open-goals");
   const running = useInfinite((offset, limit) => api.tasks({ statuses: ["running"] }, offset, limit), 1, "running");
   const queued = useInfinite((offset, limit) => api.tasks({ statuses: ["queued", "blocked"] }, offset, limit), 1, "queued");
@@ -43,9 +44,10 @@ export function Overview() {
   const count = items?.length ?? null;
   // The failed and unresolved tasks by what went wrong, so the same failure is said, and fixed, once. The
   // rest of the list follows, each item once.
-  const broken = (items ?? []).filter((i) => i.task && ["failed", "review_unresolved"].includes(i.task.status) && !i.task.waiting_on);
+  // Which those are is the list's to say: a need that asks for a retry, or for a decision on a review.
+  const broken = (items ?? []).filter((i) => i.task && FAILED_NEEDS.includes(i.need.action ?? ""));
   const failed = groupFailures(
-    broken.map(({ task }) => ({ key: task!.id, name: task!.title, taskId: task!.id, issueRef: task!.external_ref, status: task!.status, reason: task!.status_reason, max_usd: task!.max_usd, complexity: task!.complexity, prUrl: task!.pr_url })),
+    broken.map(({ task }) => ({ key: task!.id, name: task!.title, taskId: task!.id, issueRef: task!.external_ref, status: task!.status, reason: task!.status_reason, retry: true, max_usd: task!.max_usd, complexity: task!.complexity, prUrl: task!.pr_url })),
   );
   const rest = (items ?? []).filter((i) => !broken.includes(i));
 
@@ -92,6 +94,19 @@ export function Overview() {
         <Empty>Nothing needs you. A task shows here when it is ready to merge, fails, or waits for a decision. A goal shows when it goes over its budget or stops making progress.</Empty>
       )}
       {items === null && !error && <Text size="sm" c="dimmed" mb="lg">Loading…</Text>}
+      {/* What an outside system holds, apart from what needs the operator: each says what it waits on. */}
+      {waiting.length > 0 && (
+        <Stack gap="xs" mb="lg" data-testid="needs-you-waiting">
+          {waiting.map((item) => (
+            <Paper key={item.key} p="sm" data-testid={`waiting-${item.key}`}>
+              <Group gap="xs" wrap="wrap">
+                <TitleLink to={item.to} title={item.title} id={(item.task ?? item.goal)?.id ?? ""} />
+                <WaitsOnOutside system={item.system!} />
+              </Group>
+            </Paper>
+          ))}
+        </Stack>
+      )}
 
       <ReviewsInProgress />
       <TodaySpend />
@@ -105,7 +120,8 @@ const PLAN_NEEDS = ["approve_plan", "fix_plan", "accept_fix"];
 // to take from here.
 function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => void }) {
   const { goal, task } = item;
-  const raisesGoal = (goal && budgetStops(goal) && item.key === `goal-${goal.id}`) || (task?.waiting_on === "budget" && !!task.goal_id && (task.status_reason ?? "").includes("goal's budget"));
+  // The goal's budget is what the need asks to raise, or what the task's own request names (budget_request).
+  const raisesGoal = item.need.action === "raise_budget" || (task?.budget_request?.for === "goal" && !!task.goal_id);
   return (
     <Paper p="sm" data-testid={`needs-you-${item.key}`}>
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">

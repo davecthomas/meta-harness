@@ -17,7 +17,7 @@ const waiting: Standing = {
   moving: 0,
 };
 
-function show(standing: Standing | null, more: { explained?: Set<string>; budgetShown?: boolean } = {}) {
+function show(standing: Standing | null, more: { explained?: Set<string>; needs?: { action: "raise_budget" | "approve_plan" | "merge" }[] } = {}) {
   return render(<MantineProvider theme={theme}><MemoryRouter><GoalStanding standing={standing} {...more} /></MemoryRouter></MantineProvider>);
 }
 
@@ -32,11 +32,20 @@ test("one alert per cause: a task the failures alert explains is not listed agai
   expect(screen.queryByTestId("goal-standing")).toBeNull();
   all.unmount();
 
-  const budget = show({ ...waiting, yours: [] }, { budgetShown: true });
-  expect(screen.queryByTestId("goal-standing")).toBeNull();
-  budget.unmount();
-  show({ ...waiting, yours: [] });
+  // The goal's needs, from the one list, say what another part of the page already says in full.
+  for (const action of ["raise_budget", "approve_plan"] as const) {
+    const elsewhere = show({ ...waiting, yours: [] }, { needs: [{ action }] });
+    expect(screen.queryByTestId("goal-standing")).toBeNull();
+    elsewhere.unmount();
+  }
+  show({ ...waiting, yours: [] }, { needs: [{ action: "merge" }] });
   expect(screen.getByTestId("goal-standing")).toBeTruthy();
+});
+
+test("a goal an outside system holds says what it waits on, and never that it needs you", () => {
+  show({ ...waiting, outside: "actions" });
+  expect(screen.queryByTestId("goal-standing")).toBeNull();
+  expect(screen.getByTestId("goal-waits-outside").textContent).toBe("Waiting on an outside service. Nothing needed from you.");
 });
 
 test("a goal with nothing moving says it waits on you, and what each task needs", () => {
