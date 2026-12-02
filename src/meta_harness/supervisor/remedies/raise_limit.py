@@ -10,6 +10,7 @@ is never raised by a remedy.
 """
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from meta_harness import budget_request
@@ -19,6 +20,7 @@ from meta_harness.planner.store import MERGES_ITSELF, autonomy_of
 from meta_harness.run_service import routing
 from meta_harness.supervisor import ledger
 from meta_harness.supervisor.remedies import Context, Outcome, Remedy
+from meta_harness.tasks.client import TaskApiError
 
 # The most a raise multiplies the task's spend limit by.
 MOST = Decimal(2)
@@ -71,6 +73,41 @@ def raise_to(task: dict, goal: dict | None) -> Decimal | None:
     return to
 
 
+# How long the Task Manager may take to raise a limit before the budget hold's buttons come back.
+RAISES_WITHIN = timedelta(minutes=2)
+RAISING = "The Task Manager is raising this task's limit."
+NOT_RAISED = "The Task Manager did not raise this task's limit within 2 minutes, so it is yours."
+
+
+def will_raise(task: dict, goal: dict | None) -> bool:
+    """Whether the Task Manager will raise this held task's limit: the checks the remedy makes. The hold is for
+    the task's own limit, the task policy gives raise_limit tries, the raise is within its bounds (raise_to),
+    and either the goal's budget bounds it or a try is left. The task is not stopping and its goal not canceled.
+    The supervisor's rules read it too (loop.py), so the page and the remedy cannot disagree."""
+    if task.get("cancel_requested") or (goal or {}).get("status") == "canceled":
+        return False
+    most = remedy_tries(routing.task_policy(), "raise_limit")
+    if raise_to(task, goal) is None or most <= 0:
+        return False
+    return from_budget(goal) or ledger.tries(task["id"], "raise_limit") < most
+
+
+def for_page(task: dict, goal: dict | None, now: datetime | None = None) -> dict | None:
+    """What the budget hold shows about the Task Manager's raise, served with the task; None when it will not
+    raise this task's limit. While it is about to, `raising` is true and `says` names it: the hold shows no
+    buttons that raise or choose. Once the hold is older than RAISES_WITHIN with no raise, `raising` is false
+    and `says` gives the reason the buttons are back."""
+    if task.get("waiting_on") != "budget" or not will_raise(task, goal):
+        return None
+    since = task.get("updated_at")
+    started = datetime.fromisoformat(str(since)) if since else None
+    if started is not None and started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    if started is None or (now or datetime.now(UTC)) - started < RAISES_WITHIN:
+        return {"raising": True, "says": RAISING}
+    return {"raising": False, "says": NOT_RAISED}
+
+
 class RaiseLimit(Remedy):
     id = "raise_limit"
 
@@ -85,7 +122,17 @@ class RaiseLimit(Remedy):
         if to is None:
             raise ValueError("the raise this hold needs is more than the Task Manager may make")
         was = asked(ctx.task)[0]
-        await asyncio.to_thread(ctx.supervisor.tasks.budget, ctx.task["id"], "raise", str(to), "supervisor")
+        # The owner may have answered the hold since this pass read it: then their answer stands, and the
+        # limit is raised once. The Task API refuses a raise that is not above the limit it has.
+        now = await asyncio.to_thread(ctx.supervisor.tasks.get, ctx.task["id"])
+        if now.get("waiting_on") != "budget" or Decimal(str(now.get("max_usd") or was)) != was:
+            return None
+        try:
+            await asyncio.to_thread(ctx.supervisor.tasks.budget, ctx.task["id"], "raise", str(to), "supervisor")
+        except TaskApiError as err:
+            if err.status == 409:
+                return None
+            raise
         return Outcome(
             "started",
             f"raised its spend limit from {usd(was)} to {usd(to)}, what its next run asked for",

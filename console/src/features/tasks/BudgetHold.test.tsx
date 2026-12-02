@@ -264,3 +264,21 @@ test("a run that needs more than one task may spend offers no raise: it says why
   expect(screen.getByText("End the task")).toBeTruthy();
   expect(screen.getByText("Change what one task may spend").getAttribute("href")).toBe("/config?kind=task_policy");
 });
+
+const WITH_REQUEST = { ...HELD, budget_request: { for: "task", what: "fix run 4", needs_usd: "1.00", limit_usd: "10.00", add_usd: "1.00", to_usd: "11.00" } } as Task;
+
+test("while the Task Manager is about to raise the limit, the raise buttons are hidden and End the task stays", () => {
+  show({ ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit." } } } as Task);
+  expect(screen.getByTestId("manager-raising").textContent).toContain("The Task Manager is raising this task's limit.");
+  expect(screen.queryByTestId("grant-request")).toBeNull();
+  expect(screen.queryByLabelText(/spend limit/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Raise the limit and carry on" })).toBeNull();
+  expect(screen.getByRole("button", { name: "End the task" })).toBeTruthy();
+});
+
+test("a raise that did not happen brings the buttons back with the reason", () => {
+  show({ ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task);
+  expect(screen.getByTestId("manager-not-raised").textContent).toContain("within 2 minutes");
+  expect(screen.getByTestId("grant-request")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
+});
