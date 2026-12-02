@@ -21,6 +21,7 @@ from meta_harness.planner import assignees, store
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.run_service.shared import ALREADY_DONE, ALREADY_DONE_REASON
 from meta_harness.trackers.base import DONE, IN_PROGRESS, IN_REVIEW, Tracker, TrackerError
+from meta_harness.trackers.router import WithOwn
 
 log = logging.getLogger("meta_harness.planner.tracker_progress")
 
@@ -109,28 +110,44 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
         told = told_for(task, link.get("progress")) if task else None
         if told is None or told.key == link.get("progress") or not (progress or told.every_tracker):
             continue
+        ref = link["ref"]
+        accepted = False
         try:
             if told.status:
-                await tracker.set_status(link["ref"], told.status)
-            if task.get("pr_url"):
-                await tracker.link_pull_request(link["ref"], task["pr_url"], task.get("title") or task["pr_url"])
-            signed = Provenance(COMMENT, goal=goal["id"], task=task["id"])
-            await tracker.comment(
-                link["ref"],
-                await outbound.for_tracker(
-                    told.comment,
-                    link["ref"],
-                    outbound.COMMENT,
-                    outbound.GENERATED if told.generated else outbound.FIXED,
-                    provenance=signed,
-                ),
-            )
+                if _takes(tracker, "tells_status", ref, told.status):
+                    await tracker.set_status(ref, told.status)
+                    accepted = True
+            if task.get("pr_url") and _takes(tracker, "tells_progress", ref):
+                await tracker.link_pull_request(ref, task["pr_url"], task.get("title") or task["pr_url"])
+                accepted = True
+            if _takes(tracker, "tells_progress", ref):
+                signed = Provenance(COMMENT, goal=goal["id"], task=task["id"])
+                await tracker.comment(
+                    ref,
+                    await outbound.for_tracker(
+                        told.comment,
+                        ref,
+                        outbound.COMMENT,
+                        outbound.GENERATED if told.generated else outbound.FIXED,
+                        provenance=signed,
+                    ),
+                )
+                accepted = True
         except TrackerError as err:
             errors.append(f"{link['ref']}: could not tell its tracker {told.key.split(':')[0]}: {err}")
+            continue
+        if not accepted:
+            # The tracker skipped every part: nothing was told, so the issue's progress is not saved as told.
             continue
         await asyncio.to_thread(_save, link["ref"], told.key)
         written.append(link["ref"])
     return written
+
+
+def _takes(tracker: Tracker, check: str, *args: str) -> bool:
+    """Whether the tracker takes the update; one with no such check takes all of them."""
+    known = getattr(tracker, check, None)
+    return bool(known(*args)) if callable(known) and isinstance(tracker, WithOwn) else True
 
 
 def _links(goal_id: str) -> list[dict]:
