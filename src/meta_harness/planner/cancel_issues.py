@@ -105,6 +105,16 @@ async def open_created(goal: dict, tracker: Tracker) -> list[dict]:
     return found
 
 
+async def _say(tracker: Tracker, ref: str, body: str) -> bool:
+    """Posts the comment that explains the cancel, which is not progress, so a tracker that shows progress by
+    itself (GitHub, under `WithOwn`) still gets it. False when the tracker skipped it."""
+    post = getattr(tracker, "post", None)
+    if post is None:
+        await tracker.comment(ref, body)
+        return True
+    return await post(ref, body, progress=False)
+
+
 def _closed(ref: str) -> None:
     with db.connect(autocommit=True) as conn:
         store.set_link_state(conn, ref, "closed")
@@ -126,7 +136,8 @@ async def close_created(goal: dict, tracker: Tracker, who: str, left: list[str])
             continue
         try:
             signed = Provenance(COMMENT, goal=goal["id"])
-            await tracker.comment(
+            posted = await _say(
+                tracker,
                 ref,
                 await outbound.for_tracker(
                     reason(who, goal.get("status", "canceled"), duplicate_of(link, every)),
@@ -136,6 +147,9 @@ async def close_created(goal: dict, tracker: Tracker, who: str, left: list[str])
                     provenance=signed,
                 ),
             )
+            if not posted:
+                done["errors"].append(f"{ref}: its tracker skipped the comment that says why, so the issue stays open")
+                continue
             await close(ref)
         except (TrackerError, ValueError) as err:
             done["errors"].append(f"{ref}: {err}")

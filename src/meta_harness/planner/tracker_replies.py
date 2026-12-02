@@ -6,16 +6,47 @@ that is not coming. So each sweep comments on each of the goal's open issues tha
 it (`held_reason`, else `refused_reason`), with the reason and what to do. It comments once for each reason: the
 reason last given is kept (`issue_link.replied`), so a sweep that finds the same reason writes nothing, and a
 comment that failed is tried again by the next sweep. Every tracker is told, GitHub too: a held issue shows
-nothing there either.
+nothing there either, so the comment is not a progress update and the router does not skip it. The reason is
+kept only after the tracker took the comment, and is kept with POSTED. A reason kept without it, by a version
+that saved it while the router skipped the comment, is posted once more where the router skips progress.
 """
 
 import asyncio
+import logging
 
 from meta_harness import outbound
 from meta_harness import db
 from meta_harness.planner import store
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import Tracker, TrackerError
+
+log = logging.getLogger(__name__)
+
+# Ends the reason kept in issue_link.replied once the comment was posted.
+POSTED = "\n[posted]"
+
+
+def _skips_progress(tracker: Tracker, ref: str) -> bool:
+    """Whether the tracker leaves this issue's progress comments out, so an older version's comment was skipped."""
+    tells = getattr(tracker, "tells_progress", None)
+    return bool(tells) and not tells(ref)
+
+
+def _done(tracker: Tracker, link: dict, reason: str) -> bool:
+    """Whether the reason was already posted."""
+    replied = link.get("replied")
+    if replied == reason + POSTED:
+        return True
+    return replied == reason and not _skips_progress(tracker, link["ref"])
+
+
+async def _send(tracker: Tracker, ref: str, body: str) -> bool:
+    """Sends the comment; False when the tracker's router skipped it."""
+    post = getattr(tracker, "post", None)
+    if post is None:
+        await tracker.comment(ref, body)
+        return True
+    return await post(ref, body, progress=False)
 
 
 def reply_for(reason: str) -> str:
@@ -40,20 +71,21 @@ async def write(goal: dict, tracker: Tracker, errors: list[str]) -> list[str]:
     written = []
     for link in await asyncio.to_thread(_links, goal["id"]):
         reason = reason_of(link)
-        if not reason or reason == link.get("replied"):
+        if not reason or _done(tracker, link, reason):
             continue
         try:
             signed = Provenance(COMMENT, goal=goal["id"])
-            await tracker.comment(
-                link["ref"],
-                await outbound.for_tracker(
-                    reply_for(reason), link["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed
-                ),
+            body = await outbound.for_tracker(
+                reply_for(reason), link["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed
             )
+            sent = await _send(tracker, link["ref"], body)
         except TrackerError as err:
             errors.append(f"{link['ref']}: could not tell its tracker why it is not started: {err}")
             continue
-        await asyncio.to_thread(_save, link["ref"], reason)
+        if not sent:
+            log.warning("%s: the comment on why it is not started was skipped; the reason is not saved", link["ref"])
+            continue
+        await asyncio.to_thread(_save, link["ref"], reason + POSTED)
         written.append(link["ref"])
     return written
 
