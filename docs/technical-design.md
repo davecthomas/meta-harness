@@ -433,6 +433,27 @@ and works for a goal with no outside tracker.
 creates planned ones. In Jira and Muxxy's tracker, it also updates status, links pull requests and adds comments.
 GitHub closes an issue through the pull request's `Closes` line.
 
+`WithOwn` (`trackers/router.py`) sends progress comments, status changes and pull request links only to a tracker
+that writes progress, so GitHub shows those itself. `comment(ref, body, progress=False)` posts a comment that is not
+progress on any tracker, and `post` returns whether a comment was sent. `planner/tracker_replies.py` uses both to tell
+a goal's open issues that have not started why. It saves the reason, with a `[posted]` mark, only after the tracker
+took the comment. A reason saved without the mark by an older version was skipped on GitHub, so the next sweep posts it
+once if it still applies, and saves it with the mark.
+
+A cancel that closes a goal's issues (`planner/cancel_issues.py`) does the same: the comment that says why goes with
+`progress=False`, so it reaches GitHub under `WithOwn`. The issue is closed and saved as closed only after the tracker
+took the comment. A skipped or failed comment leaves the issue open and names it in the answer's `errors`.
+
+Closing is a decision on the issue, so `WithOwn` sends a `done` status to the issue's own tracker, GitHub included.
+Other statuses and progress comments stay skipped on GitHub. `tracker_progress` and `epics` save an update as made
+only when the tracker took it: a status, link or comment that was skipped is not saved, and an epic is closed on
+GitHub when its goal is met.
+
+A split follows the same rule. The comment that explains it is not progress, so `splits.announce` and `close_done` post it
+with `progress=False` and it reaches GitHub. The replaced issue's `done` status reaches GitHub too. `close_done` counts an
+issue as closed only when the status and the comment were both taken. One that was skipped or failed stays open, and the
+next sweep tries again.
+
 **Connections.** GitHub access uses the App or the goal's operator. Jira uses one account for the whole deployment.
 Muxxy's tracker is stored in Postgres. A goal keeps the tracker it was created with.
 
@@ -821,8 +842,8 @@ stopped a task or its pull request closed unmerged, only a person can retry it, 
 Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECONDS` (60).
 
 - If an issue closes another way, its unfinished task is canceled, unless the task has a pull request.
-- **`WithOwn` drops comments and status changes for GitHub issues, but Muxxy records them as made**
-  (`trackers/router.py`). So split issues, epics and issues whose work already existed stay open on GitHub.
+- **`WithOwn` drops progress comments and statuses for GitHub issues, and Muxxy records them as skipped**
+  (`trackers/router.py`). A `done` status still reaches GitHub, so epics and issues whose work already existed close.
 - An hourly follow-up covers other goals, except those in `planning`. It starts no work, but **it can end a `ready` or
   `review_unresolved` task**. A merged pull request closes the task, and one closed unmerged cancels it.
 

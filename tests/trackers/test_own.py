@@ -204,8 +204,12 @@ async def test_a_tracked_goal_reads_and_tells_each_issue_through_the_tracker_its
     assert (await own.read(kept.ref)).body.endswith("## Notes\n\nKept with the task.\n")
     # Its own tasks are told how they go and closed; an outside tracker that shows progress itself is left alone.
     assert await goal.set_status(kept.ref, DONE) and (await own.read(kept.ref)).state == "closed"
-    assert not await goal.set_status("github:o/r#1", DONE) and await goal.comment("github:o/r#1", "x") == ""
-    assert ("set_status", "github:o/r#1") not in primary.calls and ("comment", "github:o/r#1") not in primary.calls
+    assert (
+        await goal.set_status("github:o/r#1", DONE)
+        and not await goal.set_status("github:o/r#1", "in_progress")
+        and await goal.comment("github:o/r#1", "x") == ""
+    )
+    assert primary.calls.count(("set_status", "github:o/r#1")) == 1 and ("comment", "github:o/r#1") not in primary.calls
     assert (await goal.create_issue(REPO, "New", "", [])).ref == "github:o/r#2", (
         "a new issue goes to the goal's tracker"
     )
