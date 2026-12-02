@@ -78,5 +78,15 @@ export function close(all: Indexed[], text: string, most = 8): FoundIssue[] {
   const asked = words(text).filter((w) => w.length > 3);
   if (!asked.length) return [];
   const near = (w: string, y: string) => y.startsWith(w) || apart(w, y, w.length > 6 ? 2 : 1) <= (w.length > 6 ? 2 : 1);
-  return all.filter((x) => asked.every((w) => x.words.some((y) => near(w, y)))).sort(newest).slice(0, most).map((x) => x.issue);
+  // Each typed word is compared once with each distinct word of the titles, not once for every issue.
+  const close = asked.map((w) => new Set([...vocabulary(all)].filter((y) => near(w, y))));
+  return all.filter((x) => close.every((ok) => x.words.some((y) => ok.has(y)))).sort(newest).slice(0, most).map((x) => x.issue);
+}
+
+// The distinct words of every title, kept for each list.
+const vocabularies = new WeakMap<Indexed[], Set<string>>();
+function vocabulary(all: Indexed[]): Set<string> {
+  let found = vocabularies.get(all);
+  if (!found) vocabularies.set(all, (found = new Set(all.flatMap((x) => x.words))));
+  return found;
 }
