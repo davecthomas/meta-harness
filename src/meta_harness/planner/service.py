@@ -1256,7 +1256,23 @@ def create_app(
             check["usual_seconds"] = usual.get(check["name"])
         done = [c for c in checks if c["status"] == "completed"]
         failed = [c["name"] for c in done if c["conclusion"] not in code_host.PASSING_CONCLUSIONS]
-        state = "none" if not checks else "failed" if failed else "pending" if len(done) < len(checks) else "passed"
+        # Workflows GitHub has queued and not started have no checks yet, so every check listed can have ended
+        # while more are to come: on 2026-12-01 a page said "2 of 2 passed" before the main checks had started.
+        waiting = False
+        if sha and not failed and len(done) == len(checks):
+            try:
+                waiting = await code_host.pending_suites(repo, sha) > 0
+            except code_host.CodeHostError as err:
+                log.warning("%s: whether more checks are coming could not be read: %s", repo, err)
+        state = (
+            "failed"
+            if failed
+            else "pending"
+            if waiting or len(done) < len(checks)
+            else "none"
+            if not checks
+            else "passed"
+        )
         return {
             "repo": repo,
             "number": number,
@@ -1266,6 +1282,8 @@ def create_app(
             "passed": len(done) - len(failed),
             "failed": failed,
             "total": len(checks),
+            # GitHub has workflows for this commit that have not started, so more checks are coming.
+            "waiting_to_start": waiting,
             # Of the checks on this commit only: the default branch runs some a pull request does not (a deploy).
             "usual_seconds": max((c["usual_seconds"] for c in checks if c["usual_seconds"] is not None), default=None),
             "checks": checks,

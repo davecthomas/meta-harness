@@ -1165,7 +1165,9 @@ class RunTask:
         if state.pr_state != "open" or state.published is None or state.author is None:
             return None, attempts
         loop = _Loop(request, prepared, state.author, state.published, limit, Decimal(0), attempts, None)
-        await self._task_status("running", "its pull request is open, back in the review loop", loop.published.pr_url)
+        await self._task_status(
+            "running", "its pull request is open again, back to its checks and review", loop.published.pr_url
+        )
         if request.resume == "merge":
             asked = f"an operator asked for the merge at {loop.head[:12]}"
             merged = await self._merge(loop, asked, asked_for=True)
@@ -1234,6 +1236,9 @@ class RunTask:
             # The head the last round reviewed, so the next can tell new findings on code it passed.
             reviewed = ""
             follows = workflow.patched("review-follow-ups")
+            # Behind a patch: the task says each step of the loop as it starts it, so its status is never an
+            # earlier step's. Workflows from before it said only some of them.
+            steps = workflow.patched("loop-steps") and bool(self._task_id)
             # The round before's findings and summary, which the next review judges first.
             previous: dict = {}
             # The clean verdict a conflict with the base kept from merging, while that is what the next fix is
@@ -1286,6 +1291,9 @@ class RunTask:
                         if stopped:
                             return "review_unresolved", stopped
                         continue
+                if steps:
+                    waiting = f"its pull request is open, waiting for its checks at {loop.head[:12]}"
+                    await self._task_status("running", waiting, loop.published.pr_url)
                 checks = await workflow.execute_activity(
                     wait_checks,
                     ChecksRequest(repo=loop.prepared.repo, head_sha=loop.head, task_id=self._task_id),
@@ -1320,6 +1328,9 @@ class RunTask:
                         why = "; ".join(policy.unresolved) or "every reviewer pair is the model that wrote it"
                         return "unreviewed", f"{NO_REVIEWER}: {why}"
                     reviews += 1
+                    if steps:
+                        reviewing = f"its checks passed, and review {reviews} of its pull request is running"
+                        await self._task_status("running", reviewing, loop.published.pr_url)
                     review, reviewer, why = await self._review(
                         loop, policy.reviewers, reviews, previous, list(checks.passed)
                     )
@@ -1436,6 +1447,14 @@ class RunTask:
                             )
                         return "review_unresolved", f"the review loop used its {policy.max_rounds} fix rounds"
                     fixes += 1
+                if steps and not fix.conflict:
+                    found = "the security review" if insecure else f"review {reviews}"
+                    what = (
+                        f"its failed checks: {', '.join(c.name for c in fix.failed_checks)}"
+                        if fix.failed_checks
+                        else f"what {found} found"
+                    )
+                    await self._task_status("running", f"fixing {what}", loop.published.pr_url)
                 stopped = await self._fix(loop, fix, fixes + resolves)
                 if stopped:
                     return "review_unresolved", stopped

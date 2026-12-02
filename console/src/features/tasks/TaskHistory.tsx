@@ -3,7 +3,9 @@ import { taskName } from "../../components/TaskName";
 import { Button } from "@mantine/core";
 import { api } from "../../api";
 import { LeafItem, MoreLink, PastGroup, readFailed, TreeNote, useRows } from "../../components/NavTree";
-import { shownStatus } from "./shownStatus";
+import { useMemo } from "react";
+import { useNeedsYou } from "../overview/needsYou";
+import { listedStatus, shownStatus } from "./shownStatus";
 
 // Every task, current and past, under Tasks in the left pane: the ones still going first, then the finished
 // ones, read a page at a time when that list is opened.
@@ -18,11 +20,13 @@ const PAGE = 50;
 
 export function TaskHistory() {
   const { rows, error } = useRows(() => api.tasks({ statuses: NOW }, 0, MOST_NOW).then((page) => page.items), "tasks:now");
+  const { items } = useNeedsYou();
+  const needed = useMemo(() => new Set((items ?? []).flatMap((i) => (i.need.task_id ? [i.need.task_id] : []))), [items]);
   if (!rows) return <TreeNote error={!!error}>{error ? readFailed("the tasks", error) : "Loading…"}</TreeNote>;
   return (
     <>
       {error && <TreeNote error>{readFailed("the tasks", error)}</TreeNote>}
-      {rows.slice(0, SHOWN).map((t) => <LeafItem key={t.id} label={taskName(t)} title={t.title} to={`/tasks/${t.id}`} status={shownStatus(t)} />)}
+      {rows.slice(0, SHOWN).map((t) => <LeafItem key={t.id} label={taskName(t)} title={t.title} to={`/tasks/${t.id}`} status={listedStatus(t, needed)} />)}
       {rows.length > SHOWN && <MoreLink to="/tasks">All {rows.length} in progress</MoreLink>}
       <PastGroup label="Past tasks">
         <PastTasks />

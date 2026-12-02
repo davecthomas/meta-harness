@@ -64,6 +64,8 @@ export interface PullChecks {
   passed: number;
   failed: string[];
   total: number;
+  // GitHub has workflows for this commit that have not started: more checks are coming.
+  waiting_to_start?: boolean;
   usual_seconds: number | null;
   checks: PullCheck[];
 }

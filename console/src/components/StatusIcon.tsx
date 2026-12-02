@@ -34,6 +34,8 @@ const ICONS: Record<string, Icon> = {
   in_review: IconEye,
   taken_over: IconUser,
   ready: IconGitMerge,
+  merged: IconGitMerge,
+  needs_you: IconHandStop,
   review_unresolved: IconHandStop,
   closed: IconCircleCheck,
   failed: IconCircleX,

@@ -21,7 +21,9 @@ export function ran(check: PullCheck, now: number): number | null {
 // The checks in a line, for a step or a card: "4 of 6 passed, sandbox running 2m 10s, usually about 4m".
 export function checksLine(checks: PullChecks | null, now: number): string {
   if (!checks) return "";
-  if (!checks.total) return "No check has started yet";
+  if (!checks.total) return "Waiting for GitHub to start the checks";
+  // Every check listed has ended, and GitHub has more to start: a count here would look complete.
+  if (checks.waiting_to_start) return `Waiting for GitHub to start the checks. ${checks.passed} passed so far`;
   const parts = [`${checks.passed} of ${checks.total} passed`];
   if (checks.failed.length) parts.push(`failed: ${checks.failed.join(", ")}`);
   const going = checks.checks.filter((c) => !ended(c));
@@ -94,7 +96,7 @@ export function Checks({ checks, error }: { checks: PullChecks | null; error: st
   return (
     <Stack gap="sm">
       <Text size="sm" data-testid="checks-summary">
-        <Text span fw={600}>{checks.total ? checksLine(checks, now) : "No check has started yet"}</Text>
+        <Text span fw={600}>{checksLine(checks, now)}</Text>
         <Text span c="dimmed"> · on {where}, <Text span ff="monospace">{checks.sha.slice(0, 7)}</Text></Text>
       </Text>
       <Text size="xs" c="dimmed">

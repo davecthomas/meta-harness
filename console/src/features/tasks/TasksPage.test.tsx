@@ -18,7 +18,7 @@ const IN_REVIEW = {
   status: "running",
   pr_url: "https://github.com/o/r/pull/104",
   external_ref: "github:o/r#55",
-  status_reason: "its pull request is open, in the review loop",
+  status_reason: "its pull request is open, waiting for its checks",
   created_at: "2026-11-08T20:40:00Z",
   updated_at: "2026-11-08T20:50:00Z",
 };

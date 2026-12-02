@@ -260,7 +260,7 @@ async def record_published(record: PublishedRecord) -> None:
             lambda: _tasks().set_status(
                 record.task_id,
                 "running",
-                "its pull request is open, in the review loop",
+                "its pull request is open, waiting for its checks",
                 pr_url=p.pr_url,
                 head_sha=p.commit,
             )

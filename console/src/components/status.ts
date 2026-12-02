@@ -15,6 +15,8 @@ export const STATUSES: Record<string, StatusWords> = {
   running: { label: "Working", color: "blue", meaning: "An agent is working on it now." },
   in_review: { label: "In review", color: "violet", meaning: "Its pull request is open, and its checks, review and fixes are under way." },
   taken_over: { label: "Taken over", color: "grape", meaning: "A person took the work over from the agent." },
+  merged: { label: "Merged", color: "teal", meaning: "Its pull request merged. Muxxy waits for the checks on the merge before the task ends." },
+  needs_you: { label: "Needs you", color: "orange", meaning: "It waits for you. Its page says what to do." },
   ready: { label: "Ready to merge", color: "teal", meaning: "Its review found nothing to fix, and its pull request is ready to merge." },
   review_unresolved: { label: "Review unresolved", color: "orange", meaning: "Its review found problems that the fix runs did not solve. A person decides what happens next." },
   closed: { label: "Done", color: "green", meaning: "Its work is finished: its pull request merged, or someone marked it done." },

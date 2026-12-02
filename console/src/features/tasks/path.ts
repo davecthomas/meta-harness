@@ -177,6 +177,8 @@ export function steps(events: MhEvent[]): Step[] {
   const runs = new Map<string, Step>();
   // The wait the task is in, if any: the next step ends it.
   let wait = null as Step | null;
+  // The step of the task's last failure, until it runs again.
+  let ended = null as Step | null;
   let pull = "";
   const endWait = (time: string) => {
     if (wait && !wait.end) wait.end = time;
@@ -239,11 +241,19 @@ export function steps(events: MhEvent[]): Step[] {
       case "task_status_changed": {
         const to = String(p.to);
         const reason = moneyText(String(p.reason ?? ""));
+        // A task that failed and then runs again was retried: its failure was an earlier try's, and is no outcome.
+        if (ended && !ENDS[to]) {
+          Object.assign(ended, { title: "Earlier try failed", tone: "warn", detail: [ended.detail, "Muxxy ran it again."].filter(Boolean).join(". ") });
+          ended = null;
+        }
         if (to === "running") endWait(time);
         else if (to === "queued" && p.from === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Queued", detail: "The issues it waited for are closed", tone: "plain", start: time });
         else if (to === "queued") queuedAgain(time, `p${e.position}`, "Queued again", reason);
         else if (to === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Blocked", detail: reason, tone: "plain", start: time });
-        else if (ENDS[to]) add({ key: `p${e.position}`, kind: "end", column: 4, title: ENDS[to][0], detail: reason, tone: ENDS[to][1], start: time, end: time });
+        else if (ENDS[to]) {
+          const end = add({ key: `p${e.position}`, kind: "end", column: 4, title: ENDS[to][0], detail: reason, tone: ENDS[to][1], start: time, end: time });
+          ended = to === "failed" ? end : null;
+        }
         else waitFor({ key: `p${e.position}`, column: 4, title: PARKED[to] ?? to, detail: reason, tone: "warn", start: time }, "parked");
         break;
       }

@@ -262,3 +262,23 @@ test("a security review is its own step, and a pull request's round goes to its 
     ["Review round 1", "review", "Clean"],
   ]);
 });
+
+test("a failed try that Muxxy ran again is an earlier try, and only the last end is the outcome", () => {
+  const path = steps([
+    ...START(), ...run(1, "task", "complex", 60, "0.50"),
+    ev("task_status_changed", { from: "running", to: "failed", reason: "run 1 finished, but pi changed nothing" }, 5),
+    ev("task_retried", { action: "retry" }, 50, { actor: "supervisor" }),
+    ev("task_status_changed", { from: "failed", to: "queued" }),
+    ev("task_status_changed", { from: "queued", to: "running" }, 5),
+    ...run(2, "task", "complex", 60, "0.90"), ...OPENED(),
+  ]);
+  const ends = path.filter((s) => s.kind === "end");
+  expect(ends).toHaveLength(1);
+  expect(ends[0]).toMatchObject({ title: "Earlier try failed", tone: "warn", detail: "run 1 finished, but pi changed nothing. Muxxy ran it again." });
+  expect(path.some((s) => s.title === "Failed")).toBe(false);
+});
+
+test("a task that fails for good shows Failed as its outcome", () => {
+  const path = steps([...START(), ...run(1, "task", "complex", 60, "0.50"), ev("task_status_changed", { from: "running", to: "failed", reason: "no change" }, 5)]);
+  expect(path.at(-1)).toMatchObject({ title: "Failed", tone: "bad" });
+});
