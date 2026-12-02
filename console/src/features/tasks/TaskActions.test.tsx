@@ -70,6 +70,46 @@ test("each action's description says what happens to the task and to the pull re
   expect(describe("done", TASK)).toContain("closed");
 });
 
+const FAILED = { ...TASK, status: "failed", pr_url: null, standing: yours("failed", ["retry"]) } as unknown as Task;
+const SAYS = "The Task Manager is retrying this task.";
+const NOT = "The Task Manager did not retry this task within 2 minutes, so it is yours.";
+
+function failed(retry: object | undefined) {
+  return show({ ...FAILED, retry } as Task);
+}
+
+test("before the retry is due, Retry shows and no line", () => {
+  failed({ coming: false, says: "", until: null, reason: "" });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByText(SAYS)).toBeNull();
+});
+
+test("while the Task Manager retries, Retry is hidden and its line shows", () => {
+  failed({ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.getByText(SAYS)).toBeTruthy();
+});
+
+test("after a retry that never happens, Retry comes back with the reason", () => {
+  failed({ coming: false, says: "", until: null, reason: NOT });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.getByText(NOT)).toBeTruthy();
+  expect(screen.queryByText(SAYS)).toBeNull();
+});
+
+test("Retry comes back when the claim runs out in the browser", async () => {
+  failed({ coming: true, says: SAYS, until: new Date(Date.now() + 50).toISOString(), reason: "" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.getByText(NOT)).toBeTruthy();
+});
+
+test("with the remedy off, Retry shows with no line", () => {
+  failed({ coming: false, says: "", until: null, reason: "" });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByText(SAYS)).toBeNull();
+});
+
 test("Merge shows only when the server offers it: a task Muxxy merges itself is served no merge", () => {
   show({ ...READY, standing: { owner: "supervisor", situation: "merge_due", moves: ["cancel"], recommended: null } } as unknown as Task);
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
@@ -96,4 +136,5 @@ test("a canceled task can be run again when the server offers it", () => {
 test("Merge shows when the Task Manager hands the merge to a person", () => {
   show(READY);
   expect(screen.getByRole("button", { name: "Merge" })).toBeTruthy();
+
 });
