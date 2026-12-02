@@ -82,6 +82,9 @@ class Tasks:
         self.tasks[task_id].update(waiting_on=None, max_usd=max_usd)
         return self.tasks[task_id]
 
+    def get(self, task_id):
+        return self.tasks[task_id]
+
     def cancel(self, task_id, reason="", actor=None):
         self.canceled.append((task_id, reason))
         self.tasks[task_id]["status"] = "canceled"
