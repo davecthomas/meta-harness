@@ -313,7 +313,7 @@ def test_a_question_is_answered_from_the_facts_and_the_named_goals_events(world,
     assert [g["goal_id"] for g in given["overview"]["goals"]] == [goal["id"]], "the report's facts"
     [named] = given["named"]["goals"]
     assert named["goal_id"] == goal["id"] and named["status"] == goal["status"]
-    assert [e["what"] for e in named["events"]] == ["task_status_changed"], "the named goal's events"
+    assert [e["what"] for e in named["events"]] == ["plan_requested", "task_status_changed"], "the named goal's events"
 
     [event] = [e for e in events.stored.values() if e["event_type"] == "overview_question_answered"]
     payload = event["payload"]
