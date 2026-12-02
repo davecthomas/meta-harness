@@ -926,7 +926,7 @@ case "$1" in
   logs) echo "control listener" ;;
   port) echo 127.0.0.1:49153 ;;
   run)
-    echo run >>"$S/calls"
+    echo run >>"$S/calls"; echo "$@" >"$S/run_args"
     for a in "$@"; do case "$a" in meta-harness.egress-settings=*) echo "${a#*=}" >"$S/label" ;; esac; done ;;
 esac
 """
@@ -970,3 +970,15 @@ def test_start_egress_replaces_a_proxy_whose_allowlist_or_image_changed(tmp_path
     _egress(tmp_path, "sha256:a", "github.com:443,pypi.org:443")
     assert _egress(tmp_path, "sha256:a", "github.com:443") == ["rm", "run", "rm", "run"]
     assert _egress(tmp_path, "sha256:b", "github.com:443") == ["rm", "run", "rm", "run", "rm", "run"]
+
+
+def test_a_stopped_egress_proxy_starts_again_by_its_restart_policy(tmp_path):
+    _egress(tmp_path, "sha256:a", "github.com:443")
+    args = (tmp_path / "state" / "run_args").read_text().split()
+    assert args[args.index("--restart") + 1] == "unless-stopped"
+
+
+def test_stop_egress_removes_the_proxy_so_a_stopped_local_stack_stays_stopped():
+    stack = (ROOT / "samples" / "temporal-run-task" / "stack.sh").read_text()
+    body = stack[stack.index("stop_egress() {") :].split("\n}\n")[0]
+    assert 'docker rm --force "$EGRESS_PROXY"' in body

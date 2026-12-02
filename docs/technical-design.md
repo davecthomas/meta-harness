@@ -347,9 +347,10 @@ could try to mislead it. Neither can be trusted with credentials or the host.
 control listener, which accepts connections only from the host.
 
 **When they fail.** If a sandbox cannot start, Muxxy tries the next candidate. By default, the worker checks the proxy
-and test database every 15 seconds. If one stops, it ends the run, records why and tries the next candidate. Nothing
-restarts a stopped proxy by itself. No run can start until it is running again. [Deployment](#deployment) says when an
-update replaces it.
+and test database every 15 seconds. If one stops, it ends the run, records why and tries the next candidate. Docker
+restarts a stopped proxy by itself: the container runs with `--restart unless-stopped`, set in `start_egress`. Runs
+fail only until it is back up. `make down` removes the container, so a stopped local stack stays stopped.
+[Deployment](#deployment) says when an update replaces it.
 
 ## Postgres
 
@@ -1723,7 +1724,7 @@ label on the container. When they match, the proxy stays; when any differs, `sta
 and starts a new one. An update that changes none of those files leaves the proxy running. After the update, the
 deploy reads the running proxy's image ID and settings and compares them with the expected ones. A difference
 fails the update, the log names each setting that differs, and the rollback runs. Replacing the proxy ends the
-runs using it; waiting for active runs, and restarting a stopped proxy, are not part of the update.
+runs using it; waiting for active runs is not part of the update.
 
 **Rollback:** once `boot.sh` sets its rollback trap, a failed step restores the earlier Muxxy and gateway commits,
 dependencies and units. It then restarts what the update restarted (`deploy/vm/services.sh`).
