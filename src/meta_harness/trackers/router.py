@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import cast
 
 from meta_harness.trackers import registry
-from meta_harness.trackers.base import Issue, MakesEpics, Source, Tracker, TrackerError, scheme_of
+from meta_harness.trackers.base import DONE, Issue, MakesEpics, Source, Tracker, TrackerError, scheme_of
 from meta_harness.trackers.own import SCHEME as OWN
 
 
@@ -68,6 +68,10 @@ class WithOwn:
         """Whether a progress comment or status on the issue reaches its tracker, or is skipped."""
         return self._told(ref) is not None
 
+    def tells_status(self, ref: str, status: str) -> bool:
+        """Whether a status change on the issue reaches its tracker, or is skipped. Closing an issue (done) is a\n        decision on the issue, not its progress: it goes to the issue's tracker, GitHub included."""
+        return status == DONE or self.tells_progress(ref)
+
     async def comment(self, ref: str, body: str, progress: bool = True) -> str:
         """Comments on the issue. A progress comment (the default) is skipped, and returns "", for a tracker
         that shows progress by itself; with progress=False the comment is posted whatever the tracker."""
@@ -86,7 +90,7 @@ class WithOwn:
         await self._of(ref).mark(ref)
 
     async def set_status(self, ref: str, status: str) -> bool:
-        tracker = self._told(ref)
+        tracker = self._of(ref) if self.tells_status(ref, status) else None
         return await tracker.set_status(ref, status) if tracker else False
 
     async def ready_status(self) -> str:
