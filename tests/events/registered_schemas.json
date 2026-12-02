@@ -519,6 +519,26 @@
     ],
     "type": "object"
   },
+  "issue_assigned v1": {
+    "additionalProperties": true,
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "person": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id",
+      "ref",
+      "person"
+    ],
+    "type": "object"
+  },
   "issue_not_assigned v1": {
     "additionalProperties": true,
     "properties": {
