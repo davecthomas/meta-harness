@@ -237,9 +237,7 @@ async def draft_fix(
     if not drafts:
         raise FixError("the model drafted none of the parts. Try Fix with AI again, or write them in the tracker")
     if left := [part for part in parts if part not in drafts]:
-        raise FixError(
-            f"the model left {', '.join(left)} empty. Try Fix with AI again, or write them in the tracker"
-        )
+        raise FixError(f"the model left {', '.join(left)} empty. Try Fix with AI again, or write them in the tracker")
     return drafts, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0")
 
 
