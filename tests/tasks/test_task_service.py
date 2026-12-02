@@ -161,6 +161,18 @@ def test_cancel_ends_a_queued_task_and_flags_a_running_one(api, events):
     assert again["cancel_requested"] is True
 
 
+def test_cancel_decides_on_the_status_read_under_the_lock(api):
+    from meta_harness.tasks import store
+
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    with db.connect() as conn:
+        # The task starts after any earlier read: the status under the lock is running.
+        conn.execute("UPDATE tasks.task SET status = 'running' WHERE id = %s", (task["id"],))
+        conn.commit()
+        flagged, previous = store.request_cancel(conn, task["id"], "stop")
+    assert (flagged["status"], flagged["cancel_requested"], previous) == ("running", True, "running")
+
+
 def test_a_running_task_keeps_its_pull_request_and_the_list_finds_it_by_pr(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(SERVICE_KEY)).json()
     status = f"/v1/tasks/{task['id']}/status"
