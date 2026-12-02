@@ -228,7 +228,9 @@ def test_a_proxy_running_another_allowlist_fails_the_update_and_names_it(tmp_pat
     code, calls, out = _egress_update(tmp_path, "samples/temporal-run-task/Makefile", env=old)
 
     assert code == 3, "the update rolled back"
-    assert "egress proxy's EGRESS_ALLOW differs: expected 'github.com:443', running 'github.com:443,pypi.org:443'" in out
+    assert (
+        "egress proxy's EGRESS_ALLOW differs: expected 'github.com:443', running 'github.com:443,pypi.org:443'" in out
+    )
     assert "CONTROL_ALLOW differs" not in out and "image differs" not in out
     assert not any("mh-events" in c for c in calls), "the update stopped before the control-plane services"
     assert any(c.startswith("restart mh-egress ") for c in calls)
