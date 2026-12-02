@@ -1221,13 +1221,58 @@ def test_a_yolo_goals_plan_is_approved_by_the_planner_as_its_owner_with_nobody_a
         fresh = store.get(conn, goal["id"])
     app = client.app
     seen = app.state.plan_shown(fresh)
-    assert seen["decision"]["buttons"][0]["action"] == "approve_plan"
-    assert seen["decision"]["says"].endswith("YOLO will press the first button itself in a moment.")
+    # Muxxy takes the step: the page offers no button for it, and says what Muxxy is doing.
+    assert seen["asks"]["buttons"][0]["action"] == "approve_plan"
+    assert seen["decision"]["buttons"] == [] and seen["decision"]["acts"] == "approve_plan"
+    assert seen["decision"]["says"] == "Muxxy is approving the plan." and "link" not in seen["decision"]
+    from meta_harness.planner import needs as needs_module
 
-    taken = client.portal.call(yolo.step, fresh, seen["plan"], seen["decision"], app.state.press_plan, events)
+    assert not [n for n in needs_module.of_goal(fresh, []) if n["action"] in yolo.PLAN_NEEDS]
+
+    # With YOLO no longer offered by the sysadmin, the owner has the buttons and is asked.
+    monkeypatch.setattr(config_store, "current_document", current)
+    off = app.state.plan_shown(fresh)["decision"]
+    assert off["buttons"][0]["action"] == "approve_plan" and "acts" not in off
+    assert [n for n in needs_module.of_goal(fresh, []) if n["action"] == "approve_plan"]
+    monkeypatch.setattr(
+        config_store,
+        "current_document",
+        lambda kind: {**current(kind), "autonomy_modes": ["full", "yolo"]} if kind == "task_policy" else current(kind),
+    )
+
+    taken = client.portal.call(yolo.step, fresh, seen["plan"], seen["asks"], app.state.press_plan, events)
 
     assert taken == "approve_plan"
     assert [i.title for i in tracker.created] == ["Build store", "Build api"]
     after = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     assert after["status"] == "active" and after["auto_merge"] is True
     assert "plan_step_taken" in events.types() and "plan_approved" in events.types()
+
+
+def test_a_yolo_step_that_does_not_start_within_2_minutes_gives_the_owner_the_buttons(world, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from meta_harness import db
+    from meta_harness.config import store as config_store
+    from meta_harness.planner import store, yolo
+
+    current = config_store.current_document
+    monkeypatch.setattr(
+        config_store,
+        "current_document",
+        lambda kind: {**current(kind), "autonomy_modes": ["full", "yolo"]} if kind == "task_policy" else current(kind),
+    )
+    client, events, _, tasks = world
+    goal = _feature(client)
+    _planned(client, events, tasks, goal, [draft("api")])
+    with db.connect(autocommit=True) as conn:
+        store.update(conn, goal["id"], autonomy="yolo")
+        fresh = store.get(conn, goal["id"])
+    plan = client.app.state.plan_shown(fresh)["plan"]
+    assert yolo.claim(goal["id"], "approve_plan", int(plan["version"]))
+    assert client.app.state.plan_shown(fresh)["decision"]["acts"] == "approve_plan", "claimed a moment ago"
+
+    monkeypatch.setattr(yolo, "taken_at", lambda *a: datetime.now(UTC) - timedelta(minutes=3))
+    late = client.app.state.plan_shown(fresh)["decision"]
+    assert late["buttons"][0]["action"] == "approve_plan" and "acts" not in late
+    assert late["says"].startswith("Muxxy did not take this step within 2 minutes, so it is yours.")

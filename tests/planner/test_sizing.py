@@ -1268,6 +1268,18 @@ def test_the_planner_splits_an_issue_it_held_as_too_large_itself_once_and_record
     _sweep(client, goal)
     assert len(ledger.read(ref=stubborn)) == 1 and not _shown(client, goal)[stubborn]["split_into"]
 
+    # With its try used, the operator is asked to split it or run it. While Muxxy has a try left, nobody is.
+    from meta_harness.planner import auto_split, needs
+    from meta_harness.planner import store as goal_store
+    from meta_harness import db
+
+    with db.connect(autocommit=True) as conn:
+        fresh = goal_store.get(conn, goal["id"])
+    asked = lambda: [n["ref"] for n in needs.of_goal(fresh, []) if n["action"] == "split_or_run"]  # noqa: E731
+    assert asked() == [stubborn]
+    monkeypatch.setattr(auto_split, "remedy_tries", lambda policy, remedy: 2)
+    assert auto_split.will_split(fresh) == {stubborn} and asked() == []
+
 
 def test_a_comment_on_a_held_issue_does_not_send_it_to_be_sized_again(world):
     """The planner comments on an issue it holds, which moves the issue's update time. Sizing an issue again

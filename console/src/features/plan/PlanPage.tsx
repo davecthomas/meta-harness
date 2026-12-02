@@ -51,7 +51,7 @@ const dollars = (amount: string | null | undefined): string => {
 // recommended one. The service decides what it says and offers; this draws it. It stays in view as the page
 // scrolls, so the decision is never more than a glance away.
 export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices, choose }: { decision: PlanAsk; choose?: ReactNode; onAct: (action: PlanAsk["buttons"][number]["action"]) => void; busy: boolean; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string) => void; onDismissGap?: (gap: string) => void; onDismissAllGaps?: (gaps: string[]) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
-  const working = decision.state === "drafting" || decision.state === "improving";
+  const working = decision.state === "drafting" || decision.state === "improving" || !!decision.acts;
   const weigh = decision.buttons.length > 0 ? gaps : [];
   const weighFirst = weigh.length > 0 || !!extra;
   const buttons = (

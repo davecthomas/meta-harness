@@ -673,7 +673,7 @@ def create_app(
                     await yolo.step(
                         fresh,
                         seen["plan"],
-                        seen["decision"],
+                        seen["asks"],
                         app.state.press_plan,
                         events,
                         lambda plan: app.state.plan_has_sound(fresh["id"], plan),

@@ -753,6 +753,10 @@ or again if another approval was running. Any other refusal leaves the plan for 
 - YOLO never approves a plan with an open blocking finding. It starts at most two fix runs, then saves any sound part
   as a new version (`planner/sound.py`). If there is none, the plan waits for its owner.
 - If a plan can't be approved, YOLO plans again at most twice, then waits. Both limits cover all versions.
+- When YOLO will take the step, the Plan page shows no buttons and says what Muxxy is doing, and the needs list
+  drops the plan's needs. One check decides both, with the step's own rules (`yolo.next_step`, `yolo.for_page`). If
+  the step hasn't happened within 2 minutes, the buttons come back.
+- A held issue that Muxxy will split itself asks nobody to split it until its tries run out (`auto_split.will_split`).
 
 ### Picking issues
 

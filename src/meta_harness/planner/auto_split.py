@@ -43,6 +43,15 @@ def _held_large(goal_id: str) -> list[dict]:
     ]
 
 
+def will_split(goal: dict) -> set[str]:
+    """The refs of the goal's held issues Muxxy splits itself at its next sweep, by the checks `run` makes: no
+    need asks the operator to split or run one of them. Once its tries are used, the issue is theirs."""
+    if goal.get("status") != "active":
+        return set()
+    most = remedy_tries(routing.task_policy(), REMEDY)
+    return {link["ref"] for link in _held_large(goal["id"]) if ledger.tries_for_issue(link["ref"], REMEDY) < most}
+
+
 def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[dict, str]]:
     """Each open issue of the goal whose task failed at its run's turn or time limit on the strongest tier,
     with no pull request, and that no one has split: the work is larger than one run. With the task's id."""

@@ -206,7 +206,7 @@ export const TOPICS: Topic[] = [
           ["Chill", "You approve the plan and merge every pull request. The Task Manager asks before it retries a task, sends it back to review or starts it over. Muxxy also asks before it starts a task to fix the default branch's checks. Planning, the usual review fixes and splitting large issues run without asking. So does one raise of a task's [spend limit](#spend-limits)."],
           ["Standard", "You approve the plan and merge each pull request. Muxxy retries tasks, fixes what reviews find, and resolves conflicts it meets during review."],
           ["Assertive", "You approve the plan. Muxxy does everything in Standard, and it merges a pull request once its checks and review pass."],
-          ["YOLO", "Muxxy does everything in Assertive, and it approves the plan even with open questions. It also accepts the planner's suggested fixes, and it plans again when the plan can't be approved."],
+          ["YOLO", "Muxxy does everything in Assertive, and it approves the plan even with open questions. It also accepts the planner's suggested fixes, and it plans again when the plan can't be approved. While it does a step, the Plan page says so and shows no buttons for it. If the step hasn't happened within 2 minutes, the buttons come back."],
         ],
       },
       { kind: "heading", text: "Changes to workflow and deploy files" },
