@@ -14,7 +14,8 @@ import { ImproveGoal } from "./ImproveGoal";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { GoalStanding } from "./GoalStanding";
 import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
-import { failures } from "./GoalFailures";
+import { useGoalNeeds } from "../overview/needsYou";
+import { goalBadge } from "../../components/Outside";
 import { EVENT_BY_DO, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget, budgetStanding, budgetStops } from "./budget";
@@ -100,6 +101,8 @@ export function GoalPage() {
   const planning = goal?.status === "planning";
   // How many of the goal's needs are in each tab, for its mark; and a need's button opens its tab at it.
   const marks = useTabNeeds(goalId, goTab, arrived);
+  // The goal's needs, from the one list every page reads (needsYou.ts).
+  const goalNeeds = useGoalNeeds()(goalId);
   useEffect(() => {
     if (!asked || !arrived) return;
     const name = EVENT_BY_DO[asked];
@@ -278,8 +281,9 @@ export function GoalPage() {
     goal, tasks, open, status, progress, spend, taskSteps, spentNow, waiting, states, refreshed, refreshError,
     load, loadProgress, reload, saveField, showSpend: () => goTab("spend"),
   };
-  // The tasks the failures alert above the board already explains, so the standing alert does not list them again.
-  const explained = new Set(progress ? failures(progress).flatMap((i) => (i.task_id ? [i.task_id] : [])) : []);
+  // The tasks the alert above the board already explains (the ones the list of needs asks about), so the
+  // standing alert does not list them again.
+  const explained = new Set(goalNeeds.flatMap((need) => (need.task_id ? [need.task_id] : [])));
   // What the goal's runs have spent, once the board has added it up: newer than the planner's last look.
   // (spentNow: read with the board, newer than the figure the goal came with.)
 
@@ -324,7 +328,7 @@ export function GoalPage() {
                 }}
               />
             )}
-            <Group gap="xs"><StatusBadge status={status} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
+            <Group gap="xs"><StatusBadge status={goalBadge(goal)} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
           </Stack>
         }
         actions={
@@ -372,7 +376,7 @@ export function GoalPage() {
       />
       <ErrorAlert error={error} />
       <BudgetAlert goal={goal} spent={spentNow} onResumed={() => void act(async () => undefined)} />
-      <GoalStanding standing={goal.standing} explained={explained} budgetShown={budgetStanding(goal, spentNow) !== "ok"} planning={goal.status === "planning"} />
+      <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
       <IssuesPicker
         opened={picking}
         onClose={() => setPicking(false)}

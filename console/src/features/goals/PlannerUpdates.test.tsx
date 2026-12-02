@@ -142,9 +142,14 @@ test("every need comes with the button that resolves it, from the action it carr
   // Each resolves it on the spot, and the planner is asked for a fresh update at once.
   fireEvent.click(within(rows[2]).getByRole("button", { name: "Try another fix" }));
   await waitFor(() => expect(posts).toContain("/v1/tasks/t-2/retry"));
-  fireEvent.click(await within(rows[6]).findByRole("button", { name: "Retry" }));
+  // The rows are drawn again once the new update is in: each press is on the rows as they are then.
+  const again = async () => {
+    await waitFor(() => expect(screen.getAllByTestId("planner-need")).toHaveLength(8));
+    return screen.getAllByTestId("planner-need");
+  };
+  fireEvent.click(await within((await again())[6]).findByRole("button", { name: "Retry" }));
   await waitFor(() => expect(posts).toContain("/v1/tasks/t-4/retry"));
-  fireEvent.click(within(rows[1]).getByRole("button", { name: "Merge" }));
+  fireEvent.click(await within((await again())[1]).findByRole("button", { name: "Merge" }));
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Merge" }));
   await waitFor(() => expect(posts).toContain("/v1/tasks/t-1/merge"));
   expect(posts).toContain("/v1/goals/g-1/updates");

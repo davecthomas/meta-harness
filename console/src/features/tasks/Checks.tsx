@@ -4,6 +4,7 @@ import { api, type PullCheck, type PullChecks } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
 import { DataTable, Empty } from "../../components/ui";
 import { span } from "./path";
+import { WaitsOnOutside } from "../../components/Outside";
 
 // How often the checks are read again while any is still going, and once they have all ended.
 const GOING_MS = 5000;
@@ -76,14 +77,18 @@ export function useChecks(taskId: string, active: boolean, again?: unknown): { c
   return { checks, error };
 }
 
-function StateBadge({ check }: { check: PullCheck }) {
+// held: an outside system holds the task. A check that did not pass then is shown plainly, with no alarm: it
+// runs again once the system is back.
+function StateBadge({ check, held }: { check: PullCheck; held: boolean }) {
   if (!ended(check)) return <Badge variant="light" color={check.status === "queued" ? "gray" : "blue"} tt="none">{check.status === "queued" ? "Waiting to start" : "Running"}</Badge>;
   const passed = PASSING.has(check.conclusion ?? "");
+  if (held && !passed) return <Badge variant="light" color="gray" tt="none">Did not pass</Badge>;
   return <Badge variant="light" color={passed ? "teal" : "red"} tt="none">{check.conclusion === "skipped" ? "Skipped" : passed ? "Passed" : `Failed${check.conclusion && check.conclusion !== "failure" ? ` (${check.conclusion})` : ""}`}</Badge>;
 }
 
 // A task's Checks tab: each of the code host's checks on the commit the task waits on, as it runs.
-export function Checks({ checks, error }: { checks: PullChecks | null; error: string | null }) {
+// system: the outside system that holds the task, when one does.
+export function Checks({ checks, error, system = null }: { checks: PullChecks | null; error: string | null; system?: string | null }) {
   const [now, setNow] = useState(() => Date.now());
   const going = !!checks && checks.checks.some((c) => !ended(c));
   useEffect(() => {
@@ -95,8 +100,9 @@ export function Checks({ checks, error }: { checks: PullChecks | null; error: st
   const where = checks.of === "merge" ? "the merge commit" : `pull request #${checks.number}'s newest commit`;
   return (
     <Stack gap="sm">
+      {system && <WaitsOnOutside system={system} />}
       <Text size="sm" data-testid="checks-summary">
-        <Text span fw={600}>{checksLine(checks, now)}</Text>
+        {!system && <Text span fw={600}>{checksLine(checks, now)}</Text>}
         <Text span c="dimmed"> · on {where}, <Text span ff="monospace">{checks.sha.slice(0, 7)}</Text></Text>
       </Text>
       <Text size="xs" c="dimmed">
@@ -119,7 +125,7 @@ export function Checks({ checks, error }: { checks: PullChecks | null; error: st
                     </Text>
                   )}
                 </Table.Td>
-                <Table.Td><StateBadge check={check} /></Table.Td>
+                <Table.Td><StateBadge check={check} held={!!system} /></Table.Td>
                 <Table.Td><Text size="sm" ff="monospace">{took === null ? "" : `${span(took)}${ended(check) ? "" : " so far"}`}</Text></Table.Td>
                 <Table.Td><Text size="sm" c="dimmed" ff="monospace">{check.usual_seconds === null ? "" : span(check.usual_seconds * 1000)}</Text></Table.Td>
                 <Table.Td>{check.url && <Group justify="flex-end"><Anchor href={check.url} target="_blank" size="sm">Log</Anchor></Group>}</Table.Td>

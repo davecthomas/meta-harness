@@ -8,6 +8,7 @@ import { usd } from "../../money";
 import { when } from "../../components/ui";
 import { BOX_BORDER_WIDTH, BOX_EDGE_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { checksLine } from "./Checks";
+import { WaitsOnOutside } from "../../components/Outside";
 import { Timeline } from "./Timeline";
 import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, totals, type Step, type Tone } from "./path";
 
@@ -192,8 +193,11 @@ function readView(): "list" | "diagram" {
 }
 
 // doing: what the task's status says it is doing now, for the summary.
-export function TaskPath(props: { doing?: string | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
-  const path = steps(props.events);
+// system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
+// failed there is drawn as any other) and the summary says what it waits on.
+export function TaskPath(props: { system?: string | null; doing?: string | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
+  const drawn = steps(props.events);
+  const path = props.system ? drawn.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : drawn;
   // A link that names a run opens on that run's step.
   const [picked, setPicked] = useState<string | null>(props.pick ?? null);
   const [view, setView] = useState<"list" | "diagram">(readView);
@@ -229,8 +233,12 @@ export function TaskPath(props: { doing?: string | null; events: MhEvent[]; chec
         {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {usd(props.usd ?? sum.usd)}
       </Text>
       <Stack gap={2} mb="sm" data-testid="path-summary">
-        <Text size="md" fw={600}>{said.now}</Text>
-        {said.next && <Text size="sm" c="dimmed">{said.next}</Text>}
+        {props.system ? <WaitsOnOutside system={props.system} /> : (
+          <>
+            <Text size="md" fw={600}>{said.now}</Text>
+            {said.next && <Text size="sm" c="dimmed">{said.next}</Text>}
+          </>
+        )}
       </Stack>
       <SegmentedControl size="xs" mb="sm" value={view} onChange={choose} data={[{ value: "list", label: "Steps" }, { value: "diagram", label: "Diagram" }]} aria-label="How the steps are shown" />
       {view === "list" ? (
@@ -262,7 +270,7 @@ export function TaskPath(props: { doing?: string | null; events: MhEvent[]; chec
                             step={s}
                             planner={props.planner}
                             now={now}
-                            checks={props.checks}
+                            checks={props.system ? null : props.checks}
                             picked={picked === s.key}
                             onPick={() => {
                               // A box opens where its details are: a review its round in Reviews, a run its

@@ -5,6 +5,7 @@ import { IconAlertTriangle } from "@tabler/icons-react";
 import { api } from "../../api";
 import type { SupervisorState } from "../tasks/api";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
+import { useOutside } from "../../components/Outside";
 
 // The Needs you list is the supervisor's: what it found an operator to have. So the Overview says when the
 // supervisor itself is not keeping up (off, late, or failing), and when a goal's sweep cannot finish, since
@@ -27,6 +28,7 @@ export function supervisorTrouble(state: SupervisorState, now = Date.now()): str
 export function SupervisorHealth() {
   const [state, setState] = useState<SupervisorState | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const down = useOutside();
   useEffect(() => {
     const load = () =>
       api.supervisor().then(
@@ -56,6 +58,11 @@ export function SupervisorHealth() {
           </List.Item>
         ))}
       </List>
+      {down.length > 0 && (
+        <Text size="sm" mt={4} data-testid="supervisor-outside">
+          {down.map((d) => d.name).join(" and ")} {down.length === 1 ? "is" : "are"} down now, so a check that needs {down.length === 1 ? "it" : "them"} cannot finish. The notice at the top of the page says more.
+        </Text>
+      )}
       <Text size="sm" c="dimmed" mt={4}>An admin can find the cause in the planner's log on the Logs page. Until the planner's check works again, a goal it could not check takes in no new issues and ends no tasks.</Text>
     </Alert>
   );

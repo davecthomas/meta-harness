@@ -2,6 +2,9 @@ import { useEffect, useSyncExternalStore } from "react";
 import { api, type Goal, type Task } from "../../api";
 import { call } from "../../client";
 import { needLink, type Need } from "../goals/needActions";
+import { heldBy } from "../../components/Outside";
+import { repoHealthNow } from "../repos/health";
+import type { RepoHealth } from "../repos/api";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
 // (planner/needs.py). The Overview's list and tile, the header's inbox and the buttons on the report's rows
@@ -10,7 +13,9 @@ import { needLink, type Need } from "../goals/needActions";
 // and goals are read beside it only to draw more about an item (a failure's diagnosis, a budget's figures).
 //
 // What is not in it, on purpose: an agent's review in progress, which the operator may join but need not; and
-// the kill switch, which has its own banner on every page.
+// the kill switch, which has its own banner on every page. A need about something an outside system holds (a
+// task whose standing says so, a base whose repo says so) is kept apart, as waiting: it asks nothing until the
+// system is back, so no page counts it, lists it as an ask or offers its button.
 
 // One thing that needs the operator, as the planner serves it.
 export interface ServerNeed extends Need {
@@ -43,6 +48,8 @@ export interface NeedsYouItem {
   since?: string;
   // The need as served: its action is the button a page offers for it.
   need: ServerNeed;
+  // The outside system that holds what it is about (components/Outside.tsx), when one does.
+  system?: string;
 }
 
 // The goals read beside the list, to draw more about an item, and how often the list is read again.
@@ -52,8 +59,10 @@ const MOST = 200;
 
 // One need as a row: named by what it asks, with where to go for it. tasks and goals only add to what is
 // drawn; an item is in the list because the planner's list holds it, whether or not they were read.
-function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goal>): NeedsYouItem {
+function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goal>, repos: RepoHealth[]): NeedsYouItem {
   const task = need.task_id ? tasks.get(need.task_id) : undefined;
+  // A base's need waits with its repo: the one whose fix or whose finding is this goal's.
+  const base = need.action === "fix_base" ? repos.find((r) => heldBy(r) && (r.fix?.goal_id === need.goal_id || r.base?.goal_id === need.goal_id)) : undefined;
   const goal = need.goal_id ? goals.get(need.goal_id) : undefined;
   const pr = need.action === "merge" && need.pr_url && /^https?:/.test(need.pr_url) ? need.pr_url : undefined;
   return {
@@ -70,14 +79,15 @@ function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goa
     goal,
     since: need.since || undefined,
     need,
+    system: heldBy(task) ?? heldBy(base) ?? undefined,
   };
 }
 
 // The one list, as rows. needs: the planner's; tasks and goals: read beside it, for what each row draws.
-export function needsYouItems(needs: ServerNeed[], tasks: Task[] = [], goals: Goal[] = []): NeedsYouItem[] {
+export function needsYouItems(needs: ServerNeed[], tasks: Task[] = [], goals: Goal[] = [], repos: RepoHealth[] = []): NeedsYouItem[] {
   const byTask = new Map(tasks.map((t) => [t.id, t]));
   const byGoal = new Map(goals.map((g) => [g.id, g]));
-  return needs.map((need) => item(need, byTask, byGoal));
+  return needs.map((need) => item(need, byTask, byGoal, repos));
 }
 
 // The line under the count: what it is made of, by what each asks for, so it is never a bare number.
@@ -90,21 +100,26 @@ export function needsYouNote(items: NeedsYouItem[] | null): string {
 }
 
 // The one copy of the list every page shares: read once, kept here, and told to whoever is showing it.
-type Held = { items: NeedsYouItem[] | null; error: string | null };
-let held: Held = { items: null, error: null };
+// items: what needs the operator. waiting: what would, were an outside system not holding it.
+type Held = { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; error: string | null };
+let held: Held = { items: null, waiting: [], error: null };
 const watching = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;
 let reading: Promise<void> | null = null;
 
 async function read(): Promise<void> {
   try {
-    const [found, tasks, goals] = await Promise.all([
+    const [found, tasks, goals, outside, repos] = await Promise.all([
       call<{ needs: ServerNeed[] }>("/v1/needs"),
       // Only for what a row draws: a failed read of either leaves the rows plainer, not missing.
       api.tasks({ hasIt: "operator" }, 0, MOST).then((page) => page.items, () => [] as Task[]),
       api.goals(NEEDS_YOU_GOALS, 0, MOST).then((page) => page.items, () => [] as Goal[]),
+      // What an outside system holds: the tasks, and the repos whose base it held.
+      api.tasks({ hasIt: "outside" }, 0, MOST).then((page) => page.items ?? [], () => [] as Task[]),
+      repoHealthNow(),
     ]);
-    held = { items: needsYouItems(found.needs, tasks, goals), error: null };
+    const all = needsYouItems(found.needs, [...(tasks ?? []), ...outside], goals, repos);
+    held = { items: all.filter((i) => !i.system), waiting: all.filter((i) => i.system), error: null };
   } catch (err) {
     // The list it had stays, with why it could not be read: an empty list must mean nothing needs the operator.
     held = { ...held, error: err instanceof Error ? err.message : String(err) };
@@ -138,17 +153,31 @@ function watch(tell: () => void): () => void {
 
 // Forgets the list: for tests, so one test's list is not the next one's.
 export function forgetNeeds(): void {
-  held = { items: null, error: null };
+  held = { items: null, waiting: [], error: null };
 }
 
 // The list as it is now: the one shared copy, read again every NEEDS_YOU_POLL_MS and whenever `refresh`
 // changes. A read that fails keeps the list it had and says why.
-export function useNeedsYou(refresh = 0): { items: NeedsYouItem[] | null; error: string | null; reload: () => void } {
+export function useNeedsYou(refresh = 0): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; error: string | null; reload: () => void } {
   const now = useSyncExternalStore(watch, () => held);
   useEffect(() => {
     if (refresh) void reloadNeeds();
   }, [refresh]);
-  return { items: now.items, error: now.error, reload: () => void reloadNeeds() };
+  return { items: now.items, waiting: now.waiting, error: now.error, reload: () => void reloadNeeds() };
+}
+
+// The outside system that holds what a need is about, for a page that got the need another way (a goal's own
+// panel): the same need in the shared list's waiting part. Undefined when nothing holds it.
+export function useWaitingNeeds(): (need: Need, goalId: string) => string | undefined {
+  const { waiting } = useNeedsYou();
+  return (need, goalId) =>
+    waiting.find((w) => w.need.goal_id === goalId && (need.task_id ? w.need.task_id === need.task_id : !w.need.task_id && w.need.action === need.action && w.need.ref === need.ref))?.system;
+}
+
+// The outside system a goal waits on, when all the list holds about it is waiting. Undefined otherwise.
+export function useWaitingGoals(): (goalId: string) => string | undefined {
+  const { items, waiting } = useNeedsYou();
+  return (goalId) => ((items ?? []).some((i) => i.need.goal_id === goalId) ? undefined : waiting.find((w) => w.need.goal_id === goalId)?.system);
 }
 
 // What one goal needs now, from the shared list: the buttons for a row about it, wherever the row is.

@@ -2,7 +2,7 @@ import { say, sayInline } from "../../said";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
-import { IconArrowBackUp, IconExternalLink, IconGitMerge, IconX } from "@tabler/icons-react";
+import { IconArrowBackUp, IconExternalLink, IconGitMerge, IconRefresh, IconX } from "@tabler/icons-react";
 import { api, type Task, type TaskStanding } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { afterFailedChange } from "../../client";
@@ -10,6 +10,7 @@ import { VoicePanel } from "../../components/Voice";
 import { when } from "../../components/ui";
 import { usd } from "../../money";
 import { retryLimit } from "./Remedies";
+import { heldBy, WaitsOnOutside } from "../../components/Outside";
 
 // The Task Manager, at the head of a task's page: who has the task, what the Task Manager saw, and for a task
 // that waits on a person, the moves it offers as buttons. The moves and their order are the supervisor's
@@ -23,6 +24,8 @@ const OPENING: Record<TaskStanding["owner"], string> = {
   workflow: "Nothing for you to do: the task is running.",
   scheduler: "Nothing for you to do: the task is waiting its turn.",
   planner: "Nothing for you to do: the Goal Planner has it.",
+  // Said with the system's name, by WaitsOnOutside.
+  outside: "",
 };
 
 // A task nobody has: it was canceled, or its goal was. Its record names the planner, whose sweep closes what
@@ -39,6 +42,15 @@ interface Move {
   run?: (task: Task) => Promise<unknown>;
   // A move that opens a page instead of doing something here.
   to?: (task: Task) => { href: string; outside?: boolean } | null;
+}
+
+// The moves the supervisor offers a person for this task, best first: the ones it ranked for a task it handed
+// to a person or set aside. A task anyone else has (Muxxy, the workflow, an outside system) is offered none.
+// Every page that draws a button for a task's move reads them here.
+export function offeredMoves(task: Pick<Task, "standing">): string[] {
+  const standing = task.standing;
+  if (!standing || heldBy(task)) return [];
+  return standing.owner === "operator" || standing.situation === "set_aside" ? standing.moves ?? [] : [];
 }
 
 function movesFor(task: Task): Record<string, Move> {
@@ -88,6 +100,16 @@ function movesFor(task: Task): Record<string, Move> {
       to: (t) => (t.pr_url && /^https?:/.test(t.pr_url) ? { href: t.pr_url, outside: true } : null),
     },
     open_goal: { label: "Open the goal", to: (t) => (t.goal_id ? { href: `/goals/${t.goal_id}` } : null) },
+    restart_checks: {
+      label: "Restart the checks",
+      icon: <IconRefresh size={14} />,
+      asks: { title: "Restart the checks?", says: "Muxxy closes the pull request and opens it again, so GitHub starts its checks from nothing. The pull request merges once they pass." },
+      run: (t) => api.restartChecks(t.id),
+    },
+    // What only the person's own account settles: each opens Settings at its section.
+    reconnect_github: { label: "Reconnect GitHub", to: () => ({ href: "/settings#github" }) },
+    add_model_key: { label: "Add a model key", to: () => ({ href: "/settings#model-keys" }) },
+    install_app: { label: "Install the GitHub App", to: () => ({ href: "/settings#github" }) },
   };
 }
 
@@ -173,10 +195,20 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
 }) {
   const standing = task.standing;
   if (!standing || status === "closed") return children ? <>{children}</> : null;
+  // An outside system has it: said calmly, with the reason as served, and no button.
+  const system = heldBy(task);
+  if (system) {
+    return (
+      <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
+        <WaitsOnOutside system={system} size="lg" />
+        <Text size="sm" mt={2}>{say(standing.reason)}</Text>
+      </VoicePanel>
+    );
+  }
   const mine = standing.owner === "supervisor";
   const yours = standing.owner === "operator";
   const aside = standing.situation === "set_aside";
-  const moves = yours || aside ? standing.moves ?? [] : [];
+  const moves = offeredMoves(task);
   return (
     <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
       <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3}>{standing.over ? OVER : aside ? SET_ASIDE : OPENING[standing.owner] ?? ""}</Text>

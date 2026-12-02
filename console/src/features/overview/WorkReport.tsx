@@ -6,7 +6,8 @@ import { Link } from "react-router-dom";
 import { api, ApiError } from "../../api";
 import { SubTitle, when } from "../../components/ui";
 import { NeedButton } from "../goals/needActions";
-import { reloadNeeds, useGoalNeeds } from "./needsYou";
+import { reloadNeeds, useGoalNeeds, useWaitingGoals } from "./needsYou";
+import { WaitsOnOutside } from "../../components/Outside";
 import { useWorkChanged } from "../goals/goalSync";
 import { AiTyping } from "../../components/AiWriting";
 import type { GoalAction, ReportItem, SuggestedAction, WorkAnswer, WorkReportAnswer } from "./api";
@@ -39,7 +40,8 @@ function errorMessage(err: unknown): string {
 // The rows of one part of the report. A row about a goal names it as a link to its page. actions: what each
 // goal needs now, by goal id; given, the first row about a goal carries its buttons, so a need is acted on
 // where it is read. shown: the goals whose buttons an earlier part already carries.
-function Items({ title, items, actions, shown, onDone }: { title: string; items: ReportItem[]; actions?: Record<string, GoalAction[]>; shown?: Set<string>; onDone?: () => void }) {
+// waits: the outside system a goal waits on, when one holds all it would ask: said in place of a button.
+function Items({ title, items, actions, shown, onDone, waits }: { title: string; items: ReportItem[]; actions?: Record<string, GoalAction[]>; shown?: Set<string>; onDone?: () => void; waits?: (goalId: string) => string | undefined }) {
   if (!items.length) return null;
   return (
     <Stack gap={4}>
@@ -65,7 +67,8 @@ function Items({ title, items, actions, shown, onDone }: { title: string; items:
                   </Group>
                 ))}
                 {/* Nothing its records call for now: the goal's page is where to look. */}
-                {!needs.length && (
+                {!needs.length && waits?.(item.goal_id) && <WaitsOnOutside system={waits(item.goal_id)!} />}
+                {!needs.length && !waits?.(item.goal_id) && (
                   <Group justify="flex-end">
                     <Button size="xs" variant="default" component={Link} to={`/goals/${item.goal_id}`}>Open the goal</Button>
                   </Group>
@@ -153,6 +156,9 @@ export function WorkReport() {
   // What each goal needs now comes from the one list every page shares (needsYou.ts), so a row's buttons
   // are the same as the Needs you list's, and change with it. After a button acted, that list is read again.
   const needsOf = useGoalNeeds();
+  // A goal whose only needs wait on an outside system is not under Needs you: its row moves to Waiting.
+  const waitsOn = useWaitingGoals();
+  const calm = (report?.needs_you ?? []).filter((row) => row.goal_id && waitsOn(row.goal_id));
   const reread = () => void reloadNeeds();
   const goalsNamed = [...(report?.needs_you ?? []), ...(report?.not_moving ?? [])].map((row) => row.goal_id).filter(Boolean);
   const actions: Record<string, GoalAction[]> = Object.fromEntries(goalsNamed.map((id) => [id, needsOf(id).slice(0, 3)]));
@@ -176,10 +182,10 @@ export function WorkReport() {
         {report && !found?.stale && (
           <>
             <Text fw={600}>{report.headline}</Text>
-            <Items title="Needs you" items={report.needs_you} actions={actions} shown={withButtons} onDone={reread} />
+            <Items title="Needs you" items={report.needs_you.filter((row) => !calm.includes(row))} actions={actions} shown={withButtons} onDone={reread} />
             <Items title="In progress" items={report.moving} />
             {/* A goal already under Needs you is not said again here: the report's model writes both lists. */}
-            <Items title="Waiting" items={report.not_moving.filter((row) => !row.goal_id || !report.needs_you.some((n) => n.goal_id === row.goal_id))} actions={actions} shown={withButtons} onDone={reread} />
+            <Items title="Waiting" items={[...calm.map((row) => ({ ...row, what: "", why: "" })), ...report.not_moving.filter((row) => !row.goal_id || !report.needs_you.some((n) => n.goal_id === row.goal_id))]} actions={actions} shown={withButtons} onDone={reread} waits={waitsOn} />
             {report.spend && <Text size="sm">{report.spend}</Text>}
             {report.finished && <Text size="sm">{report.finished}</Text>}
           </>

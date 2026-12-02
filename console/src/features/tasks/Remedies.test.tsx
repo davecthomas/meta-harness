@@ -73,9 +73,9 @@ test("Retry all retries every retryable task across the groups, each at its own 
   const LIMIT: Diagnosis = { kind: "limit", summary: "s", cause: "c", fix: "f", remedies: ["retry", "config"], detail: "" };
   const NOT_RETRYABLE: Diagnosis = { kind: "refused", summary: "s", cause: "c", fix: "f", remedies: ["issue"], detail: "" };
   const plan = retryAllPlan([
-    { diagnosis: SPEND_LIMIT, items: [{ taskId: "t-1", status: "failed", max_usd: "10.00" }] },
-    { diagnosis: LIMIT, items: [{ taskId: "t-2", status: "review_unresolved", max_usd: "5.00" }, { taskId: "t-3", status: "failed", waitingOn: "budget", max_usd: "5.00" }] },
-    { diagnosis: NOT_RETRYABLE, items: [{ taskId: null, status: null }] },
+    { diagnosis: SPEND_LIMIT, items: [{ taskId: "t-1", retry: true, max_usd: "10.00" }] },
+    { diagnosis: LIMIT, items: [{ taskId: "t-2", retry: true, max_usd: "5.00" }, { taskId: "t-3", retry: false, max_usd: "5.00" }] },
+    { diagnosis: NOT_RETRYABLE, items: [{ taskId: null }] },
   ]);
   expect(plan).toEqual([{ id: "t-1", limit: 20 }, { id: "t-2", limit: 5 }]);
 

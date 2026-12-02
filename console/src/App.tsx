@@ -36,6 +36,7 @@ import { AdminMenu } from "./components/AdminMenu";
 import { AdminProvider } from "./components/Role";
 import { loadTrackers } from "./features/trackers/refs";
 import { KillSwitchBanner, KillSwitchButton } from "./components/KillSwitch";
+import { OutsideNotice } from "./components/Outside";
 import { TreeItem } from "./components/NavTree";
 import { NewVersion } from "./components/NewVersion";
 import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./components/ViewAs";
@@ -295,6 +296,7 @@ export function App() {
         ) : (
           <AdminProvider value={admin}>
           <KillSwitchBanner admin={admin} />
+          <OutsideNotice />
           <Routes>
             {FEATURES.flatMap((f) => f.routes).map((r) => (
               <Route key={r.path} path={r.path} element={r.admin && !admin ? <AdminOnly viewing={view === "user"} /> : r.element} />

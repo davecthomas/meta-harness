@@ -75,7 +75,7 @@ export function GitHubSection() {
     }
   };
   return (
-    <Paper p="md" withBorder maw={720} mb="lg" data-testid="github-section">
+    <Paper p="md" withBorder maw={720} mb="lg" id="github" data-testid="github-section">
       <Title order={4} mb="sm">GitHub</Title>
       <Text size="sm" c="dimmed" mb="md">A goal you create works in any repo you can push to.</Text>
       <ErrorAlert error={error} />

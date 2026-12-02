@@ -14,8 +14,9 @@ function reviewed(verdict: string, position: number): MhEvent {
   return { position, event_type: "pull_request_reviewed", payload: { round: position, verdict } } as unknown as MhEvent;
 }
 
-function show(reason: string, events: MhEvent[]) {
-  const task = { id: "t-1", status: "review_unresolved", status_reason: reason, pr_url: PR, complexity: "high", max_usd: "20.00", external_ref: "jira:ABC-1" } as unknown as Task;
+// standing: what the supervisor found, when it has looked at the task.
+function show(reason: string, events: MhEvent[], standing: unknown = null) {
+  const task = { id: "t-1", status: "review_unresolved", status_reason: reason, pr_url: PR, complexity: "high", max_usd: "20.00", external_ref: "jira:ABC-1", standing } as unknown as Task;
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
@@ -34,13 +35,17 @@ test("the workflow's reason for a clean review a conflict kept from merging reco
   expect(nextSteps(found!, { status: "review_unresolved", pr_url: PR, complexity: "high" })).toEqual({ stronger: false, merge: true, recommended: "merge" });
 });
 
-test("an older task whose last review was clean says so, and its first button is the recommended Merge", () => {
-  show("the review loop used its 3 fix rounds", [reviewed("changes", 1), reviewed("clean", 2)]);
+test("a task the supervisor found clean but conflicting says so, and leaves the buttons to its moves", () => {
+  show("the review loop used its 3 fix rounds", [reviewed("changes", 1), reviewed("clean", 2)], { owner: "operator", situation: "review_clean_conflict", moves: ["resolve_and_merge", "cancel"] });
 
   expect(screen.getByText("The review passed, but a conflict blocks the merge")).toBeTruthy();
-  const buttons = screen.getAllByRole("button");
-  expect(buttons[0].textContent).toBe("Merge (recommended)");
-  expect(screen.queryByRole("button", { name: /stronger model/ })).toBeNull();
+  // The Task Manager's panel draws the moves: this says what happened, once, with no second set of buttons.
+  expect(screen.queryByRole("button", { name: /Merge|stronger model/ })).toBeNull();
+});
+
+test("the events alone decide nothing: with no finding from the supervisor, the failure is said as recorded", () => {
+  show("the review loop used its 3 fix rounds", [reviewed("changes", 1), reviewed("clean", 2)]);
+  expect(screen.getByText("The review loop ended without a clean review")).toBeTruthy();
 });
 
 test("a last review that asked for changes keeps its findings message and puts the recommended step first", () => {

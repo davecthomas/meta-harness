@@ -89,6 +89,14 @@ export function SettingsPage() {
   const savePlanner = (fields: Partial<UserSettings["planner"]>) => save((s) => ({ ...s, planner: { ...s.planner, ...fields } }));
 
   const trackerDefaults = useTrackerDefaults();
+  // A link to one section (#github, #model-keys) shows that section once the page has drawn.
+  const shown = settings !== null;
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (!shown || !id) return;
+    const timer = setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: "start" }), 300);
+    return () => clearTimeout(timer);
+  }, [shown]);
   if (!settings) return <ErrorAlert error={error} />;
   const planner = settings.planner;
   // A service from before overrides answers without them, as during a deploy: the page then shows the defaults.

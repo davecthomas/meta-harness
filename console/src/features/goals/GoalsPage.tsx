@@ -3,7 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { Anchor, Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
-import { goalTitle, api, goalStatus } from "../../api";
+import { goalTitle, api } from "../../api";
+import { goalBadge } from "../../components/Outside";
 import { useInfinite } from "../../hooks";
 import { useRowKeys } from "../../components/CommandPalette";
 import { issueSourceLabel } from "./issueSource";
@@ -66,7 +67,7 @@ export function GoalsPage() {
           {shown.map((g, i) => (
             <Table.Tr key={g.id} data-picked={picked === i || undefined} bg={picked === i ? "var(--mantine-color-default-hover)" : undefined}>
               <Table.Td maw={420}><TitleLink to={`/goals/${g.id}`} title={goalTitle(g)} id={g.id} /></Table.Td>
-              <Table.Td><StatusBadge status={goalStatus(g)} /></Table.Td>
+              <Table.Td><StatusBadge status={goalBadge(g)} /></Table.Td>
               <Table.Td data-testid={`cost-${g.id}`}>
                 {costOf(g) === null ? (
                   <Tooltip label={`The cost could not be read: ${g.cost_unknown ?? "no answer"}. Reload to try again.`} multiline w={280}>
