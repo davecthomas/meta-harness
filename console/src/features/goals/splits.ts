@@ -6,13 +6,14 @@ import type { IssueProgress } from "../../api";
 const AT_WORK = new Set(["running", "taken_over"]);
 
 // Whether the issue's parts run in its place and it has no work of its own going on. The planner decides the
-// first (splits.view), so a card asks for someone only when the list of needs does. A task of its own that is
-// still at work, or whose pull request is ready, shows as it is.
+// first (splits.view). A task of its own that is still at work, or whose pull request is ready, shows as it is;
+// one that waits for budget or was never started does no work of its own, and its parts stand in for it. Failed
+// checks on a task at work are Muxxy's to fix. Who is needed is the list of needs' to say (GoalBoard's columnOf).
 export function replaced(issue: IssueProgress): boolean {
   if (!issue.replaced) return false;
   const status = issue.task_status ?? "";
-  const asks = issue.task_waiting_on || issue.refused_reason || issue.checks?.state === "failed";
-  return Boolean(asks) || !(AT_WORK.has(status) || status === "ready");
+  if (issue.task_waiting_on || issue.refused_reason) return true;
+  return !(AT_WORK.has(status) || status === "ready");
 }
 
 // The issues each new issue was split from, by its ref.

@@ -2,7 +2,8 @@
 
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Anchor, Badge, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
+import { reloadNeeds, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
 import { GoalBoard, GoalGraph, GoalProgress } from "../GoalBoard";
 import { GoalFailures } from "../GoalFailures";
@@ -39,6 +40,9 @@ function ListBox({ count, children }: { count: number; children: ReactNode }) {
 export function WorkTab(props: GoalTabProps) {
   const { goal, tasks, open, status, progress, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
   const navigate = useNavigate();
+  // The goal's needs, from the one list every page reads: what puts an issue in Needs attention.
+  const { items: needItems, error: needsError } = useNeedsYou();
+  const goalNeeds = useMemo(() => (needItems ?? []).filter((i) => i.need.goal_id === goal.id).map((i) => i.need), [needItems, goal.id]);
   const [view, setView] = useState<"board" | "graph" | "table" | null>(null);
   // An active goal opens on its board; any other on the table, until the operator picks a view.
   const shownView = view ?? (goal.status === "active" ? "board" : "table");
@@ -110,6 +114,11 @@ export function WorkTab(props: GoalTabProps) {
       >
         Issues and tasks
       </SectionTitle>
+      {needsError && (
+        <Alert color="yellow" title="What needs you could not be read" mb="sm">
+          <Group gap="sm"><Text size="sm">{`No issue shows as needing attention until it can be: ${needsError}`}</Text><Button size="xs" variant="default" onClick={() => void reloadNeeds()}>Try again</Button></Group>
+        </Alert>
+      )}
       {open && <UnstickGoal goalId={goal.id} watch={Object.values(tasks).map((t) => `${t.id}:${t.status}:${t.waiting_on ?? ""}`).join(",")} onChanged={() => reload()} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
@@ -125,12 +134,20 @@ export function WorkTab(props: GoalTabProps) {
           steps={taskSteps}
           goalId={open ? goal.id : undefined}
           onFixed={() => reload()}
+          needs={goalNeeds}
+          onNeedDone={() => {
+            void reloadNeeds();
+            reload();
+          }}
           actions={(i) => (
             <HeldActions goalId={goal.id} label={goal.label} issue={i} readOnly={!open} onChanged={() => reload()} />
           )}
         />
       ) : issues.length > 0 && progress && shownView === "graph" ? (
-        <GoalGraph issues={working} all={progress} tasks={tasks} ended={!open} />
+        <GoalGraph issues={working} all={progress} tasks={tasks} ended={!open} needs={goalNeeds} onNeedDone={() => {
+          void reloadNeeds();
+          reload();
+        }} />
       ) : issues.length ? (
         <DataTable head={["Task", "Issue state", "Task status", "Pull request", "Waits on", ""]}>
           {shown.items.map((i) => {

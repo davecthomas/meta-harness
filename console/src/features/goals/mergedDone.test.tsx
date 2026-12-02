@@ -6,7 +6,8 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
-import { GoalProgress, columnOf, layout } from "./GoalBoard";
+import { GoalProgress, columnOf, layout, needOf } from "./GoalBoard";
+import type { ServerNeed } from "../overview/needsYou";
 import { fixable } from "./FixIssue";
 import { finished } from "./splits";
 
@@ -21,6 +22,8 @@ function issue(n: number, fields: Partial<IssueProgress> = {}): IssueProgress {
 }
 
 const column = (one: IssueProgress, all: IssueProgress[] = [one]) => columnOf(one, new Map(all.map((i) => [i.ref, i])));
+// What the list of needs asks about task t-1.
+const NEED: ServerNeed = { key: "k", what: "Raise the budget", ref: "", task_id: "t-1", action: "raise_budget", asks: "Raise the budget", title: "", since: "", goal_id: "g-1", goal: "", label: "" };
 const failedChecks = { head_sha: "a", state: "failed" as const, failed: ["deploy"] };
 
 // Board and Graph read layout(); the progress bar and the count read it too.
@@ -50,16 +53,18 @@ test("the count and the bar move when the task ends", () => {
   expect(counted([issue(1, { task_status: "closed" }), issue(2)])).toBe("1 of 2 issues done");
 });
 
-test("checks after the merge: passing or fixing stays Running, and a failed task goes to Needs attention", () => {
+test("checks after the merge: passing or fixing stays Running, and a failed task has stopped", () => {
   expect(column(issue(1, { checks: { head_sha: "a", state: "passed", failed: [] } }))).toBe("running");
   expect(column(issue(1, { checks: failedChecks }))).toBe("running");
-  expect(column(issue(1, { task_status: "failed", checks: failedChecks }))).toBe("attention");
-  expect(column(issue(1, { task_status: "failed" }))).toBe("attention");
+  expect(column(issue(1, { task_status: "failed", checks: failedChecks }))).toBe("stopped");
+  expect(column(issue(1, { task_status: "failed" }))).toBe("stopped");
 });
 
-test("a merged issue whose task needs a person is in Needs attention, and one a person took over stays in Running", () => {
-  expect(column(issue(1, { task_waiting_on: "budget" }))).toBe("attention");
-  expect(column(issue(1, { task_status: "review_unresolved" }))).toBe("attention");
+test("a merged issue is in Needs attention only when the list of needs asks, and one a person took over stays in Running", () => {
+  const one = issue(1, { task_waiting_on: "budget" });
+  expect(column(one)).toBe("running");
+  expect(columnOf(one, new Map([[one.ref, one]]), new Set(), undefined, needOf([NEED]))).toBe("attention");
+  expect(column(issue(1, { task_status: "review_unresolved" }))).toBe("stopped");
   expect(column(issue(1, { task_status: "taken_over" }))).toBe("running");
 });
 
@@ -86,11 +91,11 @@ test("a task canceled because its issue was closed elsewhere is Done, and the co
   expect(counted([one, issue(2)])).toBe("1 of 2 issues done");
 });
 
-test("a pull request merged by hand after its task failed or was canceled stays in Needs attention", () => {
+test("a pull request merged by hand after its task failed or was canceled is not Done: it has stopped", () => {
   for (const task_status of ["failed", "canceled"]) {
     const one = issue(1, { task_status });
     expect(finished(one)).toBe(false);
-    expect(column(one)).toBe("attention");
+    expect(column(one)).toBe("stopped");
   }
 });
 

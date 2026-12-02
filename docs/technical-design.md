@@ -483,7 +483,9 @@ Closing the browser stops nothing.
 **When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
 rule (`finished` in `console/src/features/goals/splits.ts`). An issue with a task is Done only when the task has ended
 as done. After its pull request merges, a task that is `running` or `taken_over` stays in Running while it waits for the
-merge commit's checks or fixes them. A task that needs a person is in Needs attention. An issue with no task is Done
+merge commit's checks or fixes them. An issue is in Needs attention only when `GET /v1/needs` asks about it, by its
+ref or its task. Its card and the Graph show that need's button (`needOf` in `GoalBoard.tsx`). A task that failed or
+was canceled, with no need, is in Stopped, which shows only when it has a card. An issue with no task is Done
 when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged.
 
 ## Google Cloud

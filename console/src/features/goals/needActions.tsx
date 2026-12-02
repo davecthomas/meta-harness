@@ -91,7 +91,8 @@ export function TaskNeedAction({ taskId, onDone }: { taskId: string; onDone: () 
 export function HeldIssueAction({ goalId, issueRef, label, fallback, onDone }: { goalId: string; issueRef: string; label: string | null; fallback: ReactNode; onDone: () => void }) {
   const [issue, setIssue] = useState<IssueProgress | null>(null);
   useEffect(() => {
-    api.goalIssuesChecked(goalId).then((found) => setIssue(found.issues.find((i) => i.ref === issueRef) ?? null), () => setIssue(null));
+    // An answer with no list of issues shows the fallback too.
+    api.goalIssuesChecked(goalId).then((found) => setIssue((found?.issues ?? []).find((i) => i.ref === issueRef) ?? null), () => setIssue(null));
   }, [goalId, issueRef]);
   if (!issue) return <>{fallback}</>;
   if (issue.task_id) return <TaskNeedAction taskId={issue.task_id} onDone={onDone} />;

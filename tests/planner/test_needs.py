@@ -123,4 +123,14 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
         assert "needsYou" in (console / page).read_text(), page
     readers = [p for p in console.rglob("*.ts*") if ".test." not in p.name and '"/v1/needs"' in p.read_text()]
     assert [p.name for p in readers] == ["needsYou.ts"], "one copy of the list, read in one place"
+    # The Board and the Graph put an issue in Needs attention only when the list asks about it: a failed check,
+    # a failed task or a wait on an issue's own fields once put it there while Muxxy was fixing it (2026-12-01).
+    goals = console / "features" / "goals"
+    board = (goals / "GoalBoard.tsx").read_text()
+    assert re.findall(r'return "attention"', board) == ['return "attention"'], "one way into Needs attention"
+    assert 'if (need(issue)) return "attention";' in board
+    for name in ("GoalBoard.tsx", "splits.ts"):
+        assert (
+            'checks?.state === "failed"' not in re.sub(r"//.*", "", (goals / name).read_text()).split("standing(")[0]
+        ), name
     assert "decided in one place" in (ROOT / "AGENTS.md").read_text()
