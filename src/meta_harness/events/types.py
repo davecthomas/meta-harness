@@ -869,6 +869,15 @@ REGISTRY: list[EventType] = [
             ["goal_id", "ref", "person", "reason", "todo"],
         ),
     ),
+    # The planner assigned a goal's issue (planner/assignees.py); it resolves the issue's issue_not_assigned.
+    EventType(
+        "issue_assigned",
+        1,
+        _object(
+            {"goal_id": {"type": "string"}, "ref": {"type": "string"}, "person": {"type": "string"}},
+            ["goal_id", "ref", "person"],
+        ),
+    ),
     # An issue the planner created that its tracker would not move to its project's pick-up status, and why,
     # which says what to do (planner/ready.py).
     EventType(

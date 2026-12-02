@@ -160,6 +160,7 @@ RAW_FIELD_RULES_ALLOWED = {
     "goal.standing.moves with raise_budget, and the alert's sentence",
     "features/goals/splits.ts": OWED
     + "whether a split issue's parts stand in for it, and which column it draws in, from task_status; wants issue.column",
+    "features/goals/sizing.tsx": OTHER + "an HTTP 409, when a split was claimed first and its drafts are kept",
     "features/goals/tabs/OverviewTab.tsx": DISPLAY + "which panels a goal being planned shows",
     "features/goals/tabs/PlanTab.tsx": OWED
     + "Plan again shows for an active or stalled goal; wants plan.decision.buttons on an approved plan",

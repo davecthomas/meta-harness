@@ -43,7 +43,7 @@ class ResumeState:
 def _earlier_runs(task_id: str) -> list[Attempt]:
     with db.connect(autocommit=True) as conn:
         rows = conn.execute(
-            "SELECT attempt_no, route_tier, candidate, id, decision, detail, spent_usd FROM run_service.run "
+            "SELECT attempt_no, route_tier, candidate, id, decision, detail, spent_usd, pr_review FROM run_service.run "
             "WHERE task_id = %s ORDER BY attempt_no",
             (task_id,),
         ).fetchall()
@@ -56,6 +56,7 @@ def _earlier_runs(task_id: str) -> list[Attempt]:
             decision=row[4],
             detail=row[5] or "",
             spent_usd=str(row[6] if row[6] is not None else Decimal(0)),
+            pr_review=bool(row[7]),
         )
         for row in rows
     ]

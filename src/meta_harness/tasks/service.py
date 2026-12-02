@@ -185,7 +185,56 @@ def requested(task: dict) -> dict | None:
             "ceiling_usd": f"{ceiling:.2f}",
             "over_ceiling": to > ceiling,
         }
+        if manager := _manager_raise(task):
+            request["manager"] = manager
     return request
+
+
+def retry_coming(task: dict, now: datetime | None = None) -> dict:
+    """Whether the Task Manager is about to retry the failed task (rules.retry_coming), and the line to show."""
+    from meta_harness.config import store as config_store
+    from meta_harness.planner import store as goal_store
+    from meta_harness.supervisor import failures, ledger, rules
+    from meta_harness.supervisor.remedies.drive import Retry
+
+    off = {"coming": False, "says": "", "until": None, "reason": ""}
+    if task.get("status") != "failed":
+        return off
+    now = now or datetime.now(timezone.utc)
+    reason = str(task.get("status_reason") or "")
+    # A reason the rules cannot read was read once by a model, which the ledger kept (supervisor.loop._failure).
+    failure = failures.kind(reason) if failures.known(reason) else ledger.finding(task["id"], "diagnose", reason[:500])
+    goal, autonomy = "none", "standard"
+    if task.get("goal_id"):
+        with db.connect(autocommit=True) as conn:
+            try:
+                found = goal_store.get(conn, task["goal_id"])
+                goal, autonomy = found["status"], str(found.get("autonomy") or "standard")
+            except goal_store.NotFound:
+                pass
+    enabled = Retry().enabled(config_store.current_document("task_policy"))
+    return rules.retry_coming(
+        task, now, enabled=enabled, failure=failure or failures.PERMANENT, goal=goal, autonomy=autonomy
+    )
+
+
+def _manager_raise(task: dict) -> dict | None:
+    """Whether the Task Manager is about to raise this task's limit, for the budget hold to say so
+    (raise_limit.for_page). None when it will not, or the rule cannot be read: the hold then asks as before."""
+    from meta_harness.planner import store as goal_store
+    from meta_harness.supervisor.remedies import raise_limit
+
+    try:
+        goal = None
+        if task.get("goal_id"):
+            with db.connect(autocommit=True) as conn:
+                goal = goal_store.get(conn, task["goal_id"])
+        return raise_limit.for_page(task, goal)
+    except Exception:  # noqa: BLE001 - the owner keeps the hold's buttons
+        log.warning(
+            "task %s: whether the Task Manager raises its limit could not be read", task.get("id"), exc_info=True
+        )
+        return None
 
 
 def create_app(
@@ -399,7 +448,8 @@ def create_app(
                 # Who has the task, from the supervisor's own record of it.
                 task["standing"] = standing.get(conn, task_id) if task["status"] != "closed" else None
                 task["budget_request"] = requested(task)
-                return task
+            task["retry"] = retry_coming(task)
+            return task
         except store.NotFound as err:
             raise HTTPException(status_code=404, detail="no such task") from err
 

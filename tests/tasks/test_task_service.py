@@ -1221,3 +1221,73 @@ def test_a_task_someone_canceled_is_not_recorded_as_the_kill_switchs_and_a_stopp
         assert marked == {"marked": not asked}
         api.post(status, json={"status": "canceled"}, headers=_as(SERVICE_KEY))
         assert api.post("/v1/tasks", json=made, headers=_as(SERVICE_KEY)).json()["status"] == "queued"
+
+
+def _failed_task(api, reason: str = "TaskFailed: every candidate failed (3 runs)") -> dict:
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+    api.post(
+        f"/v1/tasks/{task['id']}/status",
+        json={"status": "failed", "reason": reason},
+        headers=_as(SERVICE_KEY),
+    )
+    return task
+
+
+def _failed_since(task_id: str, ago) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE tasks.task SET status_changed_at = now() - %s WHERE id = %s", (ago, task_id))
+
+
+def test_the_task_says_whether_the_task_manager_is_about_to_retry_it(api):
+    from datetime import timedelta
+
+    task = _failed_task(api)
+    path = f"/v1/tasks/{task['id']}"
+
+    assert api.get(path, headers=_as(CALLER_KEY)).json()["retry"]["coming"] is False, "before its wait"
+
+    _failed_since(task["id"], timedelta(minutes=6))
+    during = api.get(path, headers=_as(CALLER_KEY)).json()["retry"]
+    assert during["coming"] is True and during["says"] == "The Task Manager is retrying this task."
+    assert during["until"]
+
+    _failed_since(task["id"], timedelta(minutes=8))
+    after = api.get(path, headers=_as(CALLER_KEY)).json()["retry"]
+    assert after["coming"] is False and "within 2 minutes" in after["reason"]
+
+    own = _failed_task(api, "TaskFailed: run 2 finished, but pi changed nothing in o/r")
+    _failed_since(own["id"], timedelta(minutes=6))
+    assert api.get(f"/v1/tasks/{own['id']}", headers=_as(CALLER_KEY)).json()["retry"]["coming"] is False
+
+
+def test_the_task_does_not_say_a_retry_is_coming_when_the_retry_remedy_is_off(api, monkeypatch):
+    from datetime import timedelta
+
+    from meta_harness.config import store as config_store
+
+    task = _failed_task(api)
+    _failed_since(task["id"], timedelta(minutes=6))
+    policy = config_store.current_document("task_policy")
+    monkeypatch.setattr(
+        config_store,
+        "current_document",
+        lambda kind: (
+            {**policy, "remedies": {**policy.get("remedies", {}), "retry": 0}} if kind == "task_policy" else {}
+        ),
+    )
+
+    assert api.get(f"/v1/tasks/{task['id']}", headers=_as(CALLER_KEY)).json()["retry"]["coming"] is False
+
+
+def test_a_manual_retry_after_the_remedys_drive_is_refused_and_the_task_has_one_retry(api, events):
+    task = _failed_task(api)
+    drive = {"action": "retry", "why": "the task failed because of a problem outside it", "spent_usd": "0"}
+
+    driven = api.post(f"/v1/tasks/{task['id']}/drive", json=drive, headers=_as(SERVICE_KEY))
+    manual = api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(CALLER_KEY))
+    again = api.post(f"/v1/tasks/{task['id']}/drive", json=drive, headers=_as(SERVICE_KEY))
+
+    assert (driven.status_code, manual.status_code, again.status_code) == (202, 409, 409)
+    sent_back = [t for t in events.types(task["id"]) if t in ("task_driven", "task_retried")]
+    assert sent_back == ["task_driven"]

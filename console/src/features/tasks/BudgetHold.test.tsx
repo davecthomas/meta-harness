@@ -264,3 +264,51 @@ test("a run that needs more than one task may spend offers no raise: it says why
   expect(screen.getByText("End the task")).toBeTruthy();
   expect(screen.getByText("Change what one task may spend").getAttribute("href")).toBe("/config?kind=task_policy");
 });
+
+const WITH_REQUEST = { ...HELD, budget_request: { for: "task", what: "fix run 4", needs_usd: "1.00", limit_usd: "10.00", add_usd: "1.00", to_usd: "11.00" } } as Task;
+
+test("while the Task Manager is about to raise the limit, the raise buttons are hidden and End the task stays", () => {
+  show({ ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit." } } } as Task);
+  expect(screen.getByTestId("manager-raising").textContent).toContain("The Task Manager is raising this task's limit.");
+  expect(screen.queryByTestId("grant-request")).toBeNull();
+  expect(screen.queryByLabelText(/spend limit/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Raise the limit and carry on" })).toBeNull();
+  expect(screen.getByRole("button", { name: "End the task" })).toBeTruthy();
+});
+
+test("a raise that did not happen brings the buttons back with the reason", () => {
+  show({ ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task);
+  expect(screen.getByTestId("manager-not-raised").textContent).toContain("within 2 minutes");
+  expect(screen.getByTestId("grant-request")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Raise the limit and carry on" })).toBeTruthy();
+});
+
+test("on an open page the task is read again when the 2 minutes end, and the buttons come back", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+  const until = "2026-11-18T10:02:00Z";
+  const raising = { ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: true, says: "The Task Manager is raising this task's limit.", until } } } as Task;
+  const later = { ...WITH_REQUEST, budget_request: { ...WITH_REQUEST.budget_request!, manager: { raising: false, says: "The Task Manager did not raise this task's limit within 2 minutes, so it is yours." } } } as Task;
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    urls.push(url);
+    return Promise.resolve(new Response(JSON.stringify(later), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  function Page() {
+    const [task, setTask] = useState<Task>(raising);
+    return (
+      <MantineProvider theme={theme}>
+        <MemoryRouter>
+          <BudgetHold task={task} onAnswered={setTask} />
+        </MemoryRouter>
+      </MantineProvider>
+    );
+  }
+  render(<Page />);
+  expect(screen.queryByTestId("grant-request")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(121_000);
+  });
+  expect(urls.length).toBe(1);
+  expect(screen.getByTestId("grant-request")).toBeTruthy();
+});

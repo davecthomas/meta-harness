@@ -236,6 +236,10 @@ export interface IssueProgress {
   replaced?: boolean;
   split_for_size?: boolean;
   split_why?: string | null;
+  // Decided by the planner (auto_split.promises): while Muxxy splits this held issue itself, splitting is true and
+  // the card shows says in place of Split and Run anyway. If the split is late, splitting is false and says why
+  // the buttons are back. Null when Muxxy is not splitting it.
+  muxxy_split?: { splitting: boolean; says: string } | null;
 }
 
 export interface LeftOut {

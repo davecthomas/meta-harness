@@ -48,11 +48,13 @@ from meta_harness.run_service.code_host import CodeHostError
 from meta_harness.supervisor import diagnose, failures, ledger, pulls, remedies, standing
 from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
-from meta_harness.supervisor.remedies.raise_limit import for_task, from_budget, over_ceiling, raise_to
+from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.run_service import routing
 from meta_harness.supervisor.rules import (
     OPEN_STATUSES,
+    RETRY_WAITS,
+    RETRY_WINDOW,
     SET_ASIDE,
     SWEPT,
     Decision,
@@ -74,12 +76,6 @@ RETRY_LONGEST = timedelta(hours=1)
 PULL_SECONDS = 300.0
 # How long a read of how a pull request stands for a merge is kept: shorter, since a merge waits on it.
 MERGEABLE_SECONDS = 120.0
-# How long after a failure on the system's side the supervisor retries the task: by how often it has already
-# sent the task back. An outage that outlasts the first wait is met by a longer one.
-RETRY_WAITS = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
-# How long after a failure the supervisor still retries it by itself. An older failure is an operator's: the
-# supervisor does not start work again that failed days ago and that no one has asked for since.
-RETRY_WINDOW = timedelta(hours=24)
 # The longest the supervisor waits on a pull request's checks before it asks an operator to look.
 WAIT_LONGEST = timedelta(hours=24)
 # How long a pull request's required checks may have no run at all, with GitHub Actions up, before the supervisor
@@ -468,10 +464,7 @@ class Supervisor:
 
     def _may_raise(self, task: dict, goal: dict | None) -> bool:
         """Whether a task held for budget may have its spend limit raised by the supervisor (raise_limit)."""
-        most = remedy_tries(routing.task_policy(), "raise_limit")
-        if raise_to(task, goal) is None or most <= 0:
-            return False
-        return from_budget(goal) or ledger.tries(task["id"], "raise_limit") < most
+        return will_raise(task, goal)
 
     def _remedies_left(self, task: dict) -> dict[str, Any]:
         """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,

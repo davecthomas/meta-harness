@@ -317,12 +317,13 @@ def paths_rule(description: str, kind: str) -> str:
 
 
 def acceptance_checks(body: str) -> list[str]:
-    """The list items under a `## Acceptance checks` heading, with backticks removed."""
+    """The list items under a `## Acceptance checks` or `## More acceptance checks` heading, with backticks
+    removed. The second heading is where the planner adds checks to an issue whose own checks it doubted."""
     checks: list[str] = []
     in_section = False
     for line in body.splitlines():
         if line.startswith("#"):
-            in_section = line.lstrip("#").strip().lower() == "acceptance checks"
+            in_section = line.lstrip("#").strip().lower() in ("acceptance checks", "more acceptance checks")
             continue
         item = re.match(r"^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.+)$", line)
         if in_section and item:

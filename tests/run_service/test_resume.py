@@ -245,6 +245,45 @@ async def test_a_resumed_task_numbers_its_review_rounds_after_the_ones_it_had(en
     assert [p.round_no for p in script.posted] == [2, 3]
 
 
+def _earlier_with(*extra: Attempt) -> ResumeState:
+    state = _open()
+    state.attempts = [*EARLIER[:1], *extra]
+    return state
+
+
+NOTHING = Attempt(
+    2, "review", "harness:pi-review/openai:sol", "run-task-t-1:run-2", "finished", "ended", "0.25", pr_review=False
+)
+
+
+async def test_a_retried_task_whose_first_try_changed_nothing_gets_review_round_1(env):  # noqa: F811
+    # #873: the check that asks whether the base has the work is a review-tier run, and the retry counted it.
+    script = Script(verdicts=[CLEAN])
+
+    await _resume(env, script, "review", _earlier_with(NOTHING))
+
+    assert [p.round_no for p in script.posted] == [1]
+
+
+async def test_a_security_review_before_the_first_review_takes_no_round_number(env):  # noqa: F811
+    security = Attempt(3, "review", "harness:pi-review/openai:sol", "run-task-t-1:run-3", "finished", "", "0.1", False)
+    script = Script(verdicts=[CHANGES, CLEAN], fix_commits=["c6"])
+
+    await _resume(env, script, "review", _earlier_with(NOTHING, security))
+
+    assert [p.round_no for p in script.posted] == [1, 2]
+
+
+async def test_a_resumed_task_goes_on_from_its_pull_request_reviews_only(env):  # noqa: F811
+    first = Attempt(2, "review", "harness:pi-review/openai:sol", "run-task-t-1:run-2", "finished", "", "0.2")
+    second = Attempt(4, "review", "harness:pi-review/openai:sol", "run-task-t-1:run-4", "finished", "", "0.2")
+    script = Script(verdicts=[CLEAN])
+
+    await _resume(env, script, "review", _earlier_with(first, NOTHING, second))
+
+    assert [p.round_no for p in script.posted] == [3]
+
+
 async def test_a_merge_asked_for_whose_base_came_in_without_changing_the_diff_merges_with_no_review(env):  # noqa: F811
     # #289: on #258 the base came in, the pull request's own diff stayed the same, and it was reviewed again.
     script = Script(auto_merge=True, merges=[("head_changed", "c9", "same"), "merged"])
@@ -335,6 +374,15 @@ async def test_record_the_resumed_rounds_history(env):  # noqa: F811
         pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
     script = Script(verdicts=[CHANGES, CLEAN], fix_commits=["c6"])
     await _resume(env, script, "review", _open(), record="patched-resumed-rounds")
+
+
+@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
+async def test_record_the_pr_review_rounds_history(env):  # noqa: F811
+    # After the pr-review-rounds patch: a run that checks for done work or reviews security takes no round number.
+    if (HISTORIES / "patched-pr-review-rounds.json").exists():
+        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
+    script = Script(verdicts=[CLEAN])
+    await _resume(env, script, "review", _earlier_with(NOTHING), record="patched-pr-review-rounds")
 
 
 @pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")

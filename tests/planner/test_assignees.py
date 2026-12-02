@@ -260,3 +260,21 @@ def test_the_assignee_list_says_who_the_asker_is_and_whom_to_suggest(world):
     answer = client.get("/v1/trackers/github/choices/assignee", params={"repos": REPO}, headers=OPERATOR)
     assert answer.status_code == 200, answer.text
     assert (answer.json()["mine"], answer.json()["suggested"]) == ("dave-gh", "dave-gh")
+
+
+def test_a_refusal_is_dropped_once_the_issue_is_assigned_and_older_goals_are_still_read():
+    events = Events()
+    goal = {"id": "g-1"}
+    who = assignees.Who("ghost", "setting")
+    links = [{"ref": "r1", "state": "open"}, {"ref": "r2", "state": "open"}]
+    assignees.report(events, goal, "r1", who, "no such user")
+    assignees.report(events, goal, "r2", who, "no such user")
+    assignees._record_assigned(events, goal, "r1", who, "planner")
+    for n in range(7):
+        assignees.report(events, {"id": f"other-{n}"}, "x", who, "no such user")
+    assert [f["ref"] for f in assignees.not_assigned(events, "g-1", links)] == ["r2"]
+    assignees.EVENTS_READ, saved = 3, assignees.EVENTS_READ
+    try:
+        assert [f["ref"] for f in assignees.not_assigned(events, "g-1", links)] == ["r2"]
+    finally:
+        assignees.EVENTS_READ = saved

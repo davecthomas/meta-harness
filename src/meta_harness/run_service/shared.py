@@ -265,6 +265,10 @@ class Attempt:
     decision: str
     detail: str
     spent_usd: str
+    # Whether the run reviewed the pull request. False for a review-tier run that did not: the check that a
+    # run which changed nothing is already on the base, and a security review. Those count toward the task's
+    # limits as review runs but take no review round number. True for every run from before the field.
+    pr_review: bool = True
 
 
 @dataclass

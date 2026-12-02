@@ -277,6 +277,7 @@ def check_size_limits(limits: Any, ceiling: Decimal | None = None) -> list[str]:
 # The supervisor's remedies whose tries the task policy sets (supervisor/remedies), and their tries when it
 # sets none. 0 turns a remedy off.
 REMEDY_TRIES = {
+    "retry": 1,
     "retry_stronger": 1,
     "fix_again": 1,
     "raise_limit": 1,

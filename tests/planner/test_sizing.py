@@ -1284,6 +1284,125 @@ def test_the_planner_splits_an_issue_it_held_as_too_large_itself_once_and_record
     assert auto_split.will_split(fresh) == {stubborn} and asked() == []
 
 
+def _held_for_muxxy(client, tracker, sizer, monkeypatch) -> tuple[dict, str, object]:
+    """A goal with one issue held for its size while auto split is off, and a way to set its tries."""
+    from meta_harness.planner import auto_split
+
+    tries = {"most": 0}
+    monkeypatch.setattr(auto_split, "remedy_tries", lambda policy, remedy: tries["most"])
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console\n\n{CHECKS}", labels=[goal["label"]])
+    sizer.answers[ref] = {"size": "large", "reasons": ["too much"], "missing": [], "split": ["Titles", "Labels"]}
+    assert ref in _sweep(client, goal)["held"]
+    return goal, ref, tries
+
+
+def _asked(goal: dict) -> list[str]:
+    """The held issues the needs list asks the operator to split or run."""
+    from meta_harness.planner import needs
+    from meta_harness.planner import store as goal_store
+
+    with db.connect(autocommit=True) as conn:
+        fresh = goal_store.get(conn, goal["id"])
+    return [n["ref"] for n in needs.of_goal(fresh, []) if n["action"] == "split_or_run"]
+
+
+def test_a_held_issue_muxxy_splits_itself_shows_no_split_or_run_anyway_until_its_split_is_late(world, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from meta_harness.planner import auto_split, store
+
+    client, events, tracker, tasks, sizer = world
+    goal, ref, tries = _held_for_muxxy(client, tracker, sizer, monkeypatch)
+
+    # Auto split off: the buttons and the need are the operator's.
+    assert _shown(client, goal)[ref]["muxxy_split"] is None and _asked(goal) == [ref]
+
+    # Before the split: Muxxy has a try left, so the card says it is splitting and nobody is asked.
+    tries["most"] = 1
+    assert _shown(client, goal)[ref]["muxxy_split"] == {"splitting": True, "says": auto_split.SPLITTING}
+    assert _asked(goal) == []
+
+    # During: Muxxy has claimed the split and is making the parts.
+    with db.connect(autocommit=True) as conn:
+        assert store.claim_split(conn, goal["id"], ref)
+    assert _shown(client, goal)[ref]["muxxy_split"] == {"splitting": True, "says": auto_split.SPLITTING}
+    assert _asked(goal) == []
+
+    # After: the parts run in its place, and the card offers nothing.
+    with db.connect(autocommit=True) as conn:
+        store.record_split(conn, ref, ["github:o/r#900001"], splits.reason(["github:o/r#900001"]))
+    card = _shown(client, goal)[ref]
+    assert card["muxxy_split"] is None and card["was_split"] and _asked(goal) == []
+
+    # A split that never happens: 2 minutes after Muxxy first said so, the buttons and the need come back, with why.
+    late, ref2, tries = _held_for_muxxy(client, tracker, sizer, monkeypatch)
+    tries["most"] = 1
+    assert _shown(client, late)[ref2]["muxxy_split"]["splitting"] is True
+    first = auto_split.promised_at(ref2, 1)
+    assert auto_split.promised_at(ref2, 1) == first, "the 2 minutes count from the first time Muxxy said so"
+    monkeypatch.setattr(auto_split, "promised_at", lambda r, attempt: datetime.now(UTC) - timedelta(minutes=3))
+    assert _shown(client, late)[ref2]["muxxy_split"] == {"splitting": False, "says": auto_split.NOT_SPLIT}
+    assert _asked(late) == [ref2]
+
+
+def test_a_button_pressed_as_muxxy_splits_leads_to_one_split(world, monkeypatch):
+    import asyncio
+
+    from meta_harness.planner import store
+    from meta_harness.supervisor import ledger
+
+    client, events, tracker, tasks, sizer = world
+    goal, ref, tries = _held_for_muxxy(client, tracker, sizer, monkeypatch)
+    url = f"/v1/goals/{goal['id']}/issues"
+    parts = [{"title": t, "body": f"Do {t}.\n\nPaths: console\n\n{CHECKS}"} for t in ("Mine one", "Mine two")]
+
+    # Muxxy takes the split first: Split and Run anyway pressed then are refused, and nothing more is created.
+    with db.connect(autocommit=True) as conn:
+        assert store.claim_split(conn, goal["id"], ref)
+    ran = client.post(f"{url}/run-anyway", json={"ref": ref}, headers=OPERATOR)
+    assert ran.status_code == 409 and "is being split" in ran.json()["detail"]
+    split = client.post(f"{url}/split", json={"ref": ref, "issues": parts}, headers=OPERATOR)
+    assert split.status_code == 409 and tracker.created == []
+    with db.connect(autocommit=True) as conn:
+        store.record_split(conn, ref, [], None)
+
+    # The operator presses Split while Muxxy drafts the parts: theirs is the one split, and Muxxy's try is not used.
+    tries["most"] = 1
+
+    async def draft(issue, titles):
+        pressed = await asyncio.to_thread(
+            client.post, f"{url}/split", json={"ref": ref, "issues": parts}, headers=OPERATOR
+        )
+        assert pressed.status_code == 201, pressed.text
+        body = splits.compose("Do it.", "It shows.", ["console"], ["make test"], issue.ref)
+        return [{"title": "Muxxy's part", "body": body}], "claude:test-model", "0.001"
+
+    monkeypatch.setattr(splits, "draft", draft)
+    swept = _sweep(client, goal)
+    assert swept["split"] == []
+    assert [i.title for i in tracker.created] == ["Mine one", "Mine two"]
+    assert len(_shown(client, goal)[ref]["split_into"]) == 2 and ledger.read(ref=ref) == []
+
+    # The operator presses Run anyway while Muxxy drafts: it runs as one, and Muxxy splits nothing.
+    other, ref2, tries = _held_for_muxxy(client, tracker, sizer, monkeypatch)
+    tries["most"] = 1
+
+    async def draft_as_run(issue, titles):
+        pressed = await asyncio.to_thread(
+            client.post, f"/v1/goals/{other['id']}/issues/run-anyway", json={"ref": ref2}, headers=OPERATOR
+        )
+        assert pressed.status_code == 200, pressed.text
+        body = splits.compose("Do it.", "It shows.", ["console"], ["make test"], issue.ref)
+        return [{"title": "Muxxy's part", "body": body}], "claude:test-model", "0.001"
+
+    monkeypatch.setattr(splits, "draft", draft_as_run)
+    assert _sweep(client, other)["split"] == []
+    assert [i.title for i in tracker.created] == ["Mine one", "Mine two"] and ledger.read(ref=ref2) == []
+    _sweep(client, other)
+    assert _task(tasks, ref2) is not None
+
+
 def test_a_comment_on_a_held_issue_does_not_send_it_to_be_sized_again(world):
     """The planner comments on an issue it holds, which moves the issue's update time. Sizing an issue again
     whenever that time moved made the planner's own comment a reason to size it, at every sweep."""

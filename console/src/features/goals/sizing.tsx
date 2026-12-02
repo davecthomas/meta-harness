@@ -5,10 +5,10 @@
 // fall short, is shown with its reason and holds nothing.
 
 import { AiTyping, aiWriting } from "../../components/AiWriting";
-import { useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { Alert, Badge, Button, Group, Modal, Stack, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons-react";
-import { api, type Goal, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
+import { ApiError, api, type Goal, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
 
@@ -74,8 +74,13 @@ export function splitDrafts(issue: IssueProgress): SplitDraft[] {
   return titles.map((title) => ({ title, body: `What to change.\n\n## Outcome\n\nWhat a reviewer sees when it is done.\n\nPaths: ${paths}${checkList}` }));
 }
 
+// What the Split window says when the split was claimed before its drafts were saved (a 409): nothing was lost yet.
+export const NOT_SAVED = "Your drafts were not saved. They stay here until you close this window, so copy any you want to keep.";
+// What it says while Muxxy splits the issue under it: the drafts stay, and Muxxy's split may refuse them.
+export const MUXXY_CLAIMING = "Muxxy started splitting this issue. If its split goes first, Create cannot save these drafts. They stay here until you close this window.";
+
 // The suggested issues as drafts to edit, add to or drop, then create. Each carries the goal's label and needs a
-// Paths: line.
+// Paths: line. muxxySplitting: Muxxy started its own split while the window was open; the drafts stay, with a warning.
 export function SplitModal(props: {
   opened: boolean;
   onClose: () => void;
@@ -83,6 +88,7 @@ export function SplitModal(props: {
   label: string | null;
   issue: IssueProgress;
   onSplit: (created: string[]) => void;
+  muxxySplitting?: boolean;
 }) {
   const [drafts, setDrafts] = useState<SplitDraft[]>(() => splitDrafts(props.issue));
   // The planner writes each part as a complete issue (what to change, its outcome, paths and checks); until it
@@ -117,7 +123,9 @@ export function SplitModal(props: {
       props.onSplit(made.created);
       props.onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const said = err instanceof Error ? err.message : String(err);
+      // A 409: the split was claimed first (by Muxxy or another person), or the goal closed. Keep the drafts.
+      setError(err instanceof ApiError && err.status === 409 ? `${said.replace(/\.$/, "")}. ${NOT_SAVED}` : said);
     } finally {
       setSaving(false);
     }
@@ -131,6 +139,7 @@ export function SplitModal(props: {
           {props.label ? <> with the label <Badge variant="outline" tt="none" radius="sm">{props.label}</Badge>, so the goal picks it up</> : ", and the goal picks it up"}.
           Muxxy works on these parts in place of the issue you split, and closes that issue once they are all done. {SIGNED_ISSUES}
         </Text>
+        {props.muxxySplitting && <Alert color="orange" variant="light" data-testid="muxxy-claiming">{MUXXY_CLAIMING}</Alert>}
         {drafting && <AiTyping>AI is drafting each part</AiTyping>}
         {draftError && <Alert color="orange" variant="light">The planner could not draft the parts: {draftError}. Fill each one in below.</Alert>}
         {drafts.map((d, n) => (
@@ -171,15 +180,69 @@ export function SplitModal(props: {
   );
 }
 
-// What a held issue's card offers: make it a task anyway, or split it into the suggested issues.
+// An open Split window, held above the Board's columns so a card that moves to another column keeps it.
+type OpenSplit = { goalId: string; label: string | null; issue: IssueProgress; onChanged: () => void };
+const SplitWindowsContext = createContext<((open: OpenSplit) => void) | null>(null);
+
+// Where the Board keeps its open Split windows. A card's Split opens one here, so the window and its edited drafts
+// stay when the card moves to another column or leaves the Board, until the operator closes it. issues: the goal's
+// issues as last read, so each window says what Muxxy is doing with its issue now.
+export function SplitWindows(props: { issues: IssueProgress[]; children: ReactNode }) {
+  const [open, setOpen] = useState<OpenSplit[]>([]);
+  const openSplit = useCallback(
+    (o: OpenSplit) => setOpen((all) => (all.some((x) => x.goalId === o.goalId && x.issue.ref === o.issue.ref) ? all : [...all, o])),
+    [],
+  );
+  const byRef = new Map(props.issues.map((i) => [i.ref, i]));
+  return (
+    <SplitWindowsContext.Provider value={openSplit}>
+      {props.children}
+      {open.map((o) => {
+        const issue = byRef.get(o.issue.ref) ?? o.issue;
+        return (
+          <SplitModal
+            key={`${o.goalId} ${o.issue.ref}`}
+            opened
+            goalId={o.goalId}
+            label={o.label}
+            issue={issue}
+            muxxySplitting={Boolean(issue.muxxy_split?.splitting)}
+            onClose={() => setOpen((all) => all.filter((x) => x !== o))}
+            onSplit={() => o.onChanged()}
+          />
+        );
+      })}
+    </SplitWindowsContext.Provider>
+  );
+}
+
+// What a held issue's card offers: make it a task anyway, or split it into the suggested issues. While Muxxy splits
+// the issue itself, it offers neither and says so; if that split is late, the buttons come back with why. The
+// planner decides both (muxxy_split): the card only draws them. A Split window already open stays open, with its
+// drafts, until the operator closes it, whatever a refresh of the page says about the issue.
 export function HeldActions(props: { goalId: string; label: string | null; issue: IssueProgress; readOnly?: boolean; onChanged: () => void }) {
   const [splitting, setSplitting] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!props.issue.held_reason || props.issue.task_id || props.readOnly) return null;
+  // Inside a Board, the Board keeps the window; elsewhere the card does.
+  const host = useContext(SplitWindowsContext);
+  const muxxy = props.issue.muxxy_split;
+  const modal = splitting ? (
+    <SplitModal
+      opened
+      goalId={props.goalId}
+      label={props.label}
+      issue={props.issue}
+      muxxySplitting={Boolean(muxxy?.splitting)}
+      onClose={() => setSplitting(false)}
+      onSplit={() => props.onChanged()}
+    />
+  ) : null;
   // Already split: its parts run in its place and it closes when they are done. It offers nothing, since a
   // task of its own beside its parts would do the same work twice.
-  if (props.issue.was_split) return null;
+  const offers = Boolean(props.issue.held_reason) && !props.issue.task_id && !props.readOnly && !props.issue.was_split;
+  if (!offers && !modal) return null;
+  const buttons = offers && !muxxy?.splitting;
 
   async function runAnyway() {
     setRunning(true);
@@ -194,20 +257,24 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
     }
   }
 
+  // One shape whatever the issue's state, so an open window keeps its place in the tree and is never remounted.
+  // The window is portaled, but its clicks still bubble through React to the card: the Stack stops them.
   return (
     <Stack gap={4} onClick={(e) => e.stopPropagation()}>
-      <Group gap={6}>
-        <Button size="compact-xs" variant="default" leftSection={<IconPlayerPlay size={12} />} loading={running} onClick={() => void runAnyway()}>
-          Run anyway
-        </Button>
-        <Button size="compact-xs" variant="default" color="orange" leftSection={<IconScissors size={12} />} onClick={() => setSplitting(true)}>
-          Split
-        </Button>
-      </Group>
-      {error && <Text size="xs" c="red">{error}</Text>}
-      {splitting && (
-        <SplitModal opened goalId={props.goalId} label={props.label} issue={props.issue} onClose={() => setSplitting(false)} onSplit={() => props.onChanged()} />
+      {offers && muxxy?.splitting && <Text size="xs" c="dimmed" data-testid="muxxy-splitting">{muxxy.says}</Text>}
+      {buttons && muxxy && <Text size="xs" c="dimmed" data-testid="muxxy-split-late">{muxxy.says}</Text>}
+      {buttons && (
+        <Group gap={6}>
+          <Button size="compact-xs" variant="default" leftSection={<IconPlayerPlay size={12} />} loading={running} onClick={() => void runAnyway()}>
+            Run anyway
+          </Button>
+          <Button size="compact-xs" variant="default" color="orange" leftSection={<IconScissors size={12} />} onClick={() => (host ? host({ goalId: props.goalId, label: props.label, issue: props.issue, onChanged: props.onChanged }) : setSplitting(true))}>
+            Split
+          </Button>
+        </Group>
       )}
+      {buttons && error && <Text size="xs" c="red">{error}</Text>}
+      {modal}
     </Stack>
   );
 }

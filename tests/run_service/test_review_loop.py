@@ -1022,6 +1022,7 @@ async def test_a_run_that_changes_nothing_is_closed_as_already_done_when_another
     [asked] = script.prompts
     assert (asked.kind, asked.answer) == ("already_done", "done")
     assert script.runs[1].branch == "" and script.policy_asked_for == ["claude:sonnet"], "another model checks"
+    assert [a.pr_review for a in result.attempts] == [True, False], "the check is no review of a pull request"
 
 
 async def test_a_run_that_changes_nothing_still_fails_when_the_base_does_not_have_the_work(env):
