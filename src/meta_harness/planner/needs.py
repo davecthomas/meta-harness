@@ -22,7 +22,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, problems
+from meta_harness import db, owners, problems
 from meta_harness.planner import actions, budget, plans, store
 
 log = logging.getLogger("meta_harness.planner")
@@ -116,13 +116,37 @@ def gather(tasks: Any, events: Any = None) -> list[dict]:
             found += [{**need, "goal": ""} for need in actions.for_settings(settings_reports(events))]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read the services' settings reports: %s", err)
+            found += [{**n, "goal": ""} for n in _unreadable("settings reports", err)]
         try:
             # What the services reported as going wrong in the last day (meta_harness/problems.py). The event
             # service answers a user who is not a sysadmin with none: these are the deployment's.
             found += [{**need, "goal": ""} for need in actions.for_problems(problems.recent(events))]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read the services' reported problems: %s", err)
+            found += [{**n, "goal": ""} for n in _unreadable("reported problems", err)]
     return [{**need, "key": _key(need)} for need in found]
+
+
+def _unreadable(what: str, err: Exception) -> list[dict]:
+    """A need that says the services' `what` could not be read, so an empty list is not taken for a clean one.
+    Only a sysadmin (or a service's own work) is told: the events are the deployment's."""
+    if owners.asking() is not None and not owners.asking_admin():
+        return []
+    text = f"The planner could not read the services' {what}: {type(err).__name__}. Check the event service."
+    return [
+        {
+            "what": text,
+            "ref": "",
+            "action": "fix_problem",
+            "task_id": "",
+            "pr_url": "",
+            "asks": actions.ASKS["fix_problem"],
+            "title": f"Cannot read {what}",
+            "goal_id": "",
+            "search": "could not read the services",
+            "signature": f"unreadable:{what}",
+        }
+    ]
 
 
 def _key(need: dict) -> str:

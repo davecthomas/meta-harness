@@ -785,7 +785,9 @@ def create_app(
     app.state.title_untitled = title_untitled
 
     async def operator(
-        key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")
+        key: str = Depends(auth.bearer),
+        actor: str | None = Header(default=None, alias="X-MH-Actor"),
+        role: str | None = Header(default=None, alias="X-MH-Role"),
     ) -> str:
         """Who is acting: the operator key's label, or for a service key (the console) the operator it names.
 
@@ -795,7 +797,7 @@ def create_app(
             owners.ask_as(None)
             return label
         if label := auth.label_for(key, services):
-            owners.ask_as(actor)
+            owners.ask_as(actor, role)
             return actor or label
         raise HTTPException(status_code=401, detail="unknown API key")
 
