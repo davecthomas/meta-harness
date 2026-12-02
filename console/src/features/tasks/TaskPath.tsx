@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Anchor, Badge, Box, Button, Group, Paper, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { StepList, summary } from "./StepList";
 import { IconArrowBackUp, IconNote } from "@tabler/icons-react";
 import { boxKind, KIND_COLORS, KIND_ICONS } from "./kinds";
 import type { MhEvent, PullChecks } from "../../api";
@@ -48,13 +49,14 @@ export function About({ step }: { step: Step }) {
   const cut = [step.detail, ...step.notes].filter((t): t is string => !!t && t.length >= CUT);
   return (
     <Stack gap={4} maw={420}>
-      <Text size="xs" c="dimmed">
+      {/* Inside a tooltip, whose background is dark in light mode too: the tooltip's own text color, softened. */}
+      <Text size="xs" c="inherit" opacity={0.85}>
         {when(step.start)}
         {step.end && step.end !== step.start ? ` to ${when(step.end).replace(/^.*?, \d{4}, /, "")}` : step.end ? "" : ", still going"}
       </Text>
       {cut.map((t, i) => <Text key={`c${i}`} size="xs">{t}</Text>)}
       {(step.more ?? []).map((t, i) => <Text key={`m${i}`} size="xs" style={{ whiteSpace: "pre-wrap" }}>{t}</Text>)}
-      {step.kind === "review" && step.round !== undefined && <Text size="xs" c="dimmed">Click to open round {step.round} in Reviews.</Text>}
+      {step.kind === "review" && step.round !== undefined && <Text size="xs" c="inherit" opacity={0.85}>Click to open round {step.round} in Reviews.</Text>}
     </Stack>
   );
 }
@@ -179,10 +181,30 @@ export function opens(step: Step): "reviews" | "terminal" | "checks" | "changes"
   return null;
 }
 
-export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
+// Which view of the steps a person last chose, kept in their browser.
+const VIEW_KEY = "mh:task-steps-view";
+function readView(): "list" | "diagram" {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "diagram" ? "diagram" : "list";
+  } catch {
+    return "list";
+  }
+}
+
+// doing: what the task's status says it is doing now, for the summary.
+export function TaskPath(props: { doing?: string | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
   const path = steps(props.events);
   // A link that names a run opens on that run's step.
   const [picked, setPicked] = useState<string | null>(props.pick ?? null);
+  const [view, setView] = useState<"list" | "diagram">(readView);
+  const choose = (next: string) => {
+    setView(next as "list" | "diagram");
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      // The choice holds for this page only.
+    }
+  };
   // Steps still going show their time so far, counted by the second, so the page is seen to be alive while a
   // run or a wait goes on. Nothing is read from the service for it.
   const [now, setNow] = useState(() => Date.now());
@@ -194,6 +216,7 @@ export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null;
   }, [going]);
   if (!path.length) return <Text size="sm" c="dimmed">Nothing yet: the task hasn't started. Each step shows here as it happens.</Text>;
   const sum = totals(path, now);
+  const said = summary(path, path.at(-1)!.now ? props.doing : null);
   const chosen = path.find((s) => s.key === picked) ?? null;
   const all = rows(path);
   const width = COLUMNS.length * WIDE + (COLUMNS.length - 1) * GAP;
@@ -205,6 +228,15 @@ export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null;
         from start to {path.at(-1)!.now ? "now" : "end"}, {span(sum.waited)} of it waiting{sum.checks ? ` (${span(sum.checks)} for checks)` : ""}
         {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {usd(props.usd ?? sum.usd)}
       </Text>
+      <Stack gap={2} mb="sm" data-testid="path-summary">
+        <Text size="md" fw={600}>{said.now}</Text>
+        {said.next && <Text size="sm" c="dimmed">{said.next}</Text>}
+      </Stack>
+      <SegmentedControl size="xs" mb="sm" value={view} onChange={choose} data={[{ value: "list", label: "Steps" }, { value: "diagram", label: "Diagram" }]} aria-label="How the steps are shown" />
+      {view === "list" ? (
+        <StepList path={path} events={props.events} now={now} pick={props.pick} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
+      ) : (
+      <>
       <div style={{ overflowX: "auto", paddingBottom: 8 }}>
         <div style={{ width, minWidth: width }}>
           <div style={{ display: "grid", gridTemplateColumns: `repeat(${COLUMNS.length}, ${WIDE}px)`, columnGap: GAP, marginBottom: 8 }}>
@@ -255,6 +287,8 @@ export function TaskPath(props: { events: MhEvent[]; checks?: PullChecks | null;
         </div>
       </div>
       {chosen && <Picked step={chosen} events={props.events} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />}
+      </>
+      )}
     </div>
   );
 }

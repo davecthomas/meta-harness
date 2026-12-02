@@ -437,6 +437,7 @@ export function TaskPage() {
         </>
       ) : tab === "timeline" ? (
         <TaskPath
+          doing={task.status === "running" ? task.status_reason : null}
           events={events}
           checks={checks}
           usd={spent}

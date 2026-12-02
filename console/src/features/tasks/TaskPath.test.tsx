@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { MhEvent } from "../../api";
 import { theme } from "../../theme";
 import { About, EDGES, TaskPath } from "./TaskPath";
@@ -100,6 +100,8 @@ test("the path's cost is the task's spend total when the page gives it one", () 
 });
 
 afterEach(() => vi.useRealTimers());
+// These tests are of the Diagram view; the Steps list has its own (StepList.test.tsx).
+beforeEach(() => localStorage.setItem("mh:task-steps-view", "diagram"));
 
 test("a step that is still going counts its time by the second", () => {
   vi.useFakeTimers();
