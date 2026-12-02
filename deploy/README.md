@@ -124,6 +124,15 @@ project owner) and gh (a repo admin):
 project id typed out. Every step is safe to run again.
 `deploy/shutdown.sh` holds them.
 
+## The egress proxy
+
+A deploy replaces the egress proxy when its code (`samples/temporal-run-task/egress-proxy`), its unit or
+`samples/temporal-run-task/Makefile` changed, so a changed `EGRESS_ALLOW` or image applies at once. A deploy that
+changes none of them leaves it running. `start_egress` keeps a proxy whose image ID, `EGRESS_ALLOW` and
+`CONTROL_ALLOW` match and replaces one that differs. After the update, the deploy compares the running proxy with
+the expected settings. A difference fails the deploy, names the setting and rolls back. Replacing the proxy ends
+the runs using it.
+
 ## The HTTP Gateway's commit
 
 The VM runs the HTTP Gateway at the one commit named in

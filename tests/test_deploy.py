@@ -176,7 +176,8 @@ def test_an_update_keeps_the_databases_running_and_restarts_services_one_at_a_ti
     assert "for unit in mh-events mh-tasks mh-planner mh-scheduler mh-worker; do" in update
     assert 'restart "$unit"' in update
     # A gateway or egress restart drops a running sandbox's model calls, so each restarts only when it changed.
-    assert "if changed samples/temporal-run-task/egress-proxy" in update
+    assert "if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in update
+    assert "verify_egress" in update
     assert 'GW_PREVIOUS" ] || changed deploy/vm/units/mh-gateway.service' in update
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
     assert startup.index("MH_PREVIOUS_COMMIT=$(git") < startup.index("checkout -q -f FETCH_HEAD")
@@ -910,3 +911,62 @@ def test_only_the_job_that_deploys_is_named_for_it():
     names = re.findall(r"^    name: (.+)$", (WORKFLOWS / "deploy.yml").read_text(), re.M)
     assert "what production needs" in names
     assert repos.found_deploy_check(names) == "deploy to Google Cloud"
+
+
+# A stand-in for docker that keeps one egress proxy container in a directory, and logs each rm and run.
+_DOCKER = r"""#!/usr/bin/env bash
+S=$DOCKER_STATE
+case "$1" in
+  info) ;;
+  image) cat "$S/image_id" ;;
+  ps) [ ! -f "$S/label" ] || echo abc123 ;;
+  inspect) [ -f "$S/label" ] || exit 1; cat "$S/label" ;;
+  rm) echo rm >>"$S/calls"; rm -f "$S/label" ;;
+  network) ;;
+  logs) echo "control listener" ;;
+  port) echo 127.0.0.1:49153 ;;
+  run)
+    echo run >>"$S/calls"
+    for a in "$@"; do case "$a" in meta-harness.egress-settings=*) echo "${a#*=}" >"$S/label" ;; esac; done ;;
+esac
+"""
+
+
+def _egress(tmp_path: Path, image_id: str, allow: str) -> list[str]:
+    """Runs `stack.sh egress` against the stand-in docker; returns the docker rm/run calls so far."""
+    state = tmp_path / "state"
+    bindir = tmp_path / "bin"
+    if not bindir.exists():
+        bindir.mkdir()
+        state.mkdir()
+        (bindir / "docker").write_text(_DOCKER)
+        (bindir / "docker").chmod(0o755)
+    (state / "image_id").write_text(image_id + "\n")
+    env = {
+        **os.environ,
+        "PATH": f"{bindir}:{os.environ['PATH']}",
+        "DOCKER_STATE": str(state),
+        "EGRESS_IMAGE": "mh-egress-proxy:dev",
+        "EGRESS_ALLOW": allow,
+        "WAIT_SECONDS": "2",
+    }
+    run = subprocess.run(
+        ["bash", str(ROOT / "samples" / "temporal-run-task" / "stack.sh"), "egress"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    calls = state / "calls"
+    return calls.read_text().split() if calls.exists() else []
+
+
+def test_start_egress_keeps_a_proxy_with_the_same_image_and_allowlist(tmp_path):
+    assert _egress(tmp_path, "sha256:a", "github.com:443") == ["rm", "run"]
+    assert _egress(tmp_path, "sha256:a", "github.com:443") == ["rm", "run"], "nothing replaced it"
+
+
+def test_start_egress_replaces_a_proxy_whose_allowlist_or_image_changed(tmp_path):
+    _egress(tmp_path, "sha256:a", "github.com:443,pypi.org:443")
+    assert _egress(tmp_path, "sha256:a", "github.com:443") == ["rm", "run", "rm", "run"]
+    assert _egress(tmp_path, "sha256:b", "github.com:443") == ["rm", "run", "rm", "run", "rm", "run"]

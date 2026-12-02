@@ -95,12 +95,29 @@ remove_sandboxes() {
 egress_id() { docker ps --all --quiet --filter "name=^${EGRESS_PROXY}\$" 2>/dev/null | head -n 1; }
 egress_up() { [ -n "$(docker ps --quiet --filter "name=^${EGRESS_PROXY}\$" 2>/dev/null)" ]; }
 
-# start_egress: uses the egress proxy already running, or starts it on its own ordinary network.
+# egress_settings: what the egress proxy runs with, one NAME=VALUE per line: the ID of the image behind
+# $EGRESS_IMAGE and the allowlists it is given. deploy/vm/services.sh compares these with the running proxy's.
+egress_settings() {
+  echo "image=$(docker image inspect --format '{{.Id}}' "$EGRESS_IMAGE" 2>/dev/null || true)"
+  echo "EGRESS_ALLOW=$EGRESS_ALLOW"
+  echo "CONTROL_ALLOW=$CONTROL_ALLOW"
+}
+
+# The digest of those settings, kept as a label on the container.
+egress_digest() { egress_settings | sha256sum | cut -d' ' -f1; }
+
+# start_egress: keeps the egress proxy already running when its image and allowlists are the ones it would
+# start with, and else replaces it. It starts on its own ordinary network.
 # The run activity attaches it to each run's internal network.
 start_egress() {
+  local digest
+  digest=$(egress_digest)
   if egress_up; then
-    log "using the egress proxy already running ($EGRESS_PROXY)"
-    return 0
+    if [ "$(docker inspect --format '{{index .Config.Labels "meta-harness.egress-settings"}}' "$EGRESS_PROXY" 2>/dev/null)" = "$digest" ]; then
+      log "using the egress proxy already running ($EGRESS_PROXY)"
+      return 0
+    fi
+    log "the egress proxy's image or allowlist changed: replacing it"
   fi
   docker rm --force "$EGRESS_PROXY" >/dev/null 2>&1 || true
   docker network inspect "$EGRESS_NET" >/dev/null 2>&1 \
@@ -108,6 +125,7 @@ start_egress() {
   log "starting the egress proxy. Per-run sandboxes may reach only: $EGRESS_ALLOW"
   docker run --detach --name "$EGRESS_PROXY" --network "$EGRESS_NET" \
     --label meta-harness.sample=1 --label meta-harness.role=egress-proxy \
+    --label "meta-harness.egress-settings=$digest" \
     --add-host=host.docker.internal:host-gateway \
     --publish "127.0.0.1::8091" \
     --env EGRESS_ALLOW="$EGRESS_ALLOW" --env CONTROL_ALLOW="$CONTROL_ALLOW" \
@@ -642,6 +660,7 @@ cmd_egress() {
 }
 
 case "${1:-}" in
+  egress-settings) egress_settings ;;
   run) cmd_run ;;
   up) cmd_up ;;
   down) cmd_down ;;
@@ -649,5 +668,5 @@ case "${1:-}" in
   egress-check) cmd_egress_check ;;
   images) cmd_images ;;
   egress) cmd_egress ;;
-  *) echo "usage: stack.sh run|up|down|task|egress-check|images|egress" >&2; exit 2 ;;
+  *) echo "usage: stack.sh run|up|down|task|egress-check|images|egress|egress-settings" >&2; exit 2 ;;
 esac

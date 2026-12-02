@@ -28,12 +28,16 @@ def _git(*args: str, cwd: Path) -> str:
     ).stdout.strip()
 
 
-def _repo(path: Path, commits: int) -> list[str]:
+def _repo(path: Path, commits: int, touched: str = "") -> list[str]:
+    """A repo of COMMITS commits; TOUCHED, a file path, also changes in each commit after the first."""
     path.mkdir()
     _git("init", "--quiet", "--initial-branch=main", cwd=path)
     shas = []
     for n in range(commits):
         (path / "app.py").write_text(f"version = {n}\n")
+        if touched and n:
+            (path / touched).parent.mkdir(parents=True, exist_ok=True)
+            (path / touched).write_text(f"{n}\n")
         _git("add", ".", cwd=path)
         _git("commit", "--quiet", "-m", f"commit {n}", cwd=path)
         shas.append(_git("rev-parse", "HEAD", cwd=path))
@@ -54,6 +58,14 @@ systemctl() {
   esac
   return 0
 }
+# The proxy the update leaves running: its image and environment come from files a test writes.
+docker() {
+  case "$*" in
+    *"{{.Image}}"*) cat "$RUNNING_IMAGE" ;;
+    *) cat "$RUNNING_ENV" ;;
+  esac
+}
+egress_expected() { cat "$EXPECTED"; }
 curl() {
   local port=${2#http://127.0.0.1:}
   port=${port%%/*}
@@ -69,9 +81,13 @@ def _update(tmp_path: Path, broken_port: str, broken_always: bool = False) -> tu
     _repo(gw, 1)
     calls = tmp_path / "calls"
     calls.touch()
+    (tmp_path / "expected").write_text(EXPECTED)
+    (tmp_path / "image").write_text("sha256:new\n")
+    (tmp_path / "env").write_text(PROXY_ENV)
     script = f"""
 set -eEuo pipefail
 MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT={broken_port} BROKEN_ALWAYS={"yes" if broken_always else ""}
+EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
 GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
 HEALTH_TRIES=2
 source {SERVICES}
@@ -152,3 +168,74 @@ def test_boot_sets_the_rollback_trap_for_an_update_only():
     assert "update_services" in boot
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
     assert 'report "failed $REF: rolled back to $MH_PREVIOUS_COMMIT"' in startup
+
+
+EXPECTED = "image=sha256:new\nEGRESS_ALLOW=github.com:443\nCONTROL_ALLOW=mh-sandbox-*:8090\n"
+PROXY_ENV = "PATH=/bin\nEGRESS_ALLOW=github.com:443\nCONTROL_ALLOW=mh-sandbox-*:8090\n"
+
+
+def _egress_update(tmp_path: Path, touched: str, image: str = "sha256:new", env: str = PROXY_ENV):
+    """Runs update_services for a commit that changes TOUCHED; returns the exit code, the calls and the log."""
+    mh, gw = tmp_path / "mh", tmp_path / "gw"
+    previous, new = _repo(mh, 2, touched)
+    _repo(gw, 1)
+    calls = tmp_path / "calls"
+    calls.touch()
+    (tmp_path / "expected").write_text(EXPECTED)
+    (tmp_path / "image").write_text(image + "\n")
+    (tmp_path / "env").write_text(env)
+    script = f"""
+set -eEuo pipefail
+MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT=none BROKEN_ALWAYS=
+EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
+GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD)
+HEALTH_TRIES=2
+source {SERVICES}
+{STUBS}
+trap rollback ERR
+update_services
+"""
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    return run.returncode, calls.read_text().splitlines(), run.stdout
+
+
+@pytest.mark.parametrize(
+    "touched",
+    [
+        "samples/temporal-run-task/Makefile",
+        "samples/temporal-run-task/egress-proxy/proxy.py",
+        "deploy/vm/units/mh-egress.service",
+    ],
+)
+def test_an_update_that_changes_the_allowlist_proxy_code_or_unit_restarts_the_proxy(tmp_path, touched):
+    code, calls, out = _egress_update(tmp_path, touched)
+
+    assert code == 0, out
+    assert any(c.startswith("restart mh-egress ") for c in calls)
+    assert "runs the expected image and allowlists" in out
+
+
+def test_an_update_that_changes_none_of_them_leaves_the_proxy_running(tmp_path):
+    code, calls, out = _egress_update(tmp_path, "")
+
+    assert code == 0, out
+    assert not any("mh-egress" in c for c in calls)
+    assert "runs the expected image and allowlists" in out
+
+
+def test_a_proxy_running_another_allowlist_fails_the_update_and_names_it(tmp_path):
+    old = PROXY_ENV.replace("github.com:443", "github.com:443,pypi.org:443")
+    code, calls, out = _egress_update(tmp_path, "samples/temporal-run-task/Makefile", env=old)
+
+    assert code == 3, "the update rolled back"
+    assert "egress proxy's EGRESS_ALLOW differs: expected 'github.com:443', running 'github.com:443,pypi.org:443'" in out
+    assert "CONTROL_ALLOW differs" not in out and "image differs" not in out
+    assert not any("mh-events" in c for c in calls), "the update stopped before the control-plane services"
+    assert any(c.startswith("restart mh-egress ") for c in calls)
+
+
+def test_a_proxy_running_another_image_fails_the_update_and_names_it(tmp_path):
+    code, _calls, out = _egress_update(tmp_path, "", image="sha256:old")
+
+    assert code == 3
+    assert "egress proxy's image differs: expected 'sha256:new', running 'sha256:old'" in out
