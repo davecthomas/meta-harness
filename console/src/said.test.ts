@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { leaks, say, sayInline, setVoice, voice, type Voice } from "./said";
-import shared from "../../tests/said_cases.json";
+import shared from "./said_cases.json";
 
 // The cases the Python writer (src/meta_harness/said.py) is held to as well.
 const CASES = shared as { raw: string; voice: Voice; text: string }[];

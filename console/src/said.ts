@@ -5,7 +5,7 @@
 // and what comes next, in plain words, at the tone and detail of their own voice setting. `say` gives those
 // words; the reason as written stays one click away under Details.
 //
-// tests/said_cases.json holds the cases this and the Python writer must both meet, so they cannot drift apart.
+// said_cases.json, beside this file, holds the cases this and the Python writer must both meet, so they cannot drift apart.
 
 export type Tone = "casual" | "balanced" | "formal";
 export type Detail = "low" | "medium" | "high";

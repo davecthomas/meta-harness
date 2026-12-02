@@ -8,7 +8,7 @@ at the length and tone their voice setting asks for (planner/voice.py). `say` gi
 show, and the raw reason, which the console keeps one click away under Details.
 
 The console has the same rules in `console/src/said.ts`, for the reasons it reads from events.
-`tests/said_cases.json` holds the cases both must meet, so the two cannot drift apart.
+`console/src/said_cases.json` holds the cases both must meet, so the two cannot drift apart.
 """
 
 import re

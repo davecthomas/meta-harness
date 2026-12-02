@@ -7,7 +7,8 @@ import pytest
 
 from meta_harness import said
 
-CASES = json.loads((Path(__file__).parent / "said_cases.json").read_text())
+# The console builds from its own folder alone, so the shared cases live there (console/src/said_cases.json).
+CASES = json.loads((Path(__file__).parent.parent / "console" / "src" / "said_cases.json").read_text())
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["raw"][:40] or "empty" for c in CASES])
@@ -47,7 +48,7 @@ def test_low_detail_is_shorter_than_high() -> None:
 
 
 def test_every_outside_sentence_is_said_as_written_by_both_writers() -> None:
-    """outside.says writes for a person already; said.ts keeps the same shape (tests/said_cases.json)."""
+    """outside.says writes for a person already; said.ts keeps the same shape (console/src/said_cases.json)."""
     from meta_harness import outside
 
     for system in outside.SYSTEMS:
