@@ -14,7 +14,9 @@ import psycopg
 import pytest
 
 from meta_harness import db, migrations
-from meta_harness.planner import split_issue
+from meta_harness.planner import split_issue, splits
+from meta_harness.trackers.base import DONE, TrackerError
+from meta_harness.trackers.router import WithOwn
 from meta_harness.trackers import GitHubTracker, OwnTracker
 
 from .test_planner import Events
@@ -124,3 +126,54 @@ async def test_the_own_tracker_ignores_a_parent_it_is_given(own_db, unchecked_te
     assert under.parent is None is plain.parent
     keep = ("repo", "title", "body", "labels", "state", "checks", "paths", "parent")
     assert [getattr(under, k) for k in keep] == [getattr(plain, k) for k in keep]
+
+
+class Fake:
+    """A GitHub-like adapter that records its writes and can refuse them."""
+
+    scheme = "github"
+    writes_progress = False
+
+    def __init__(self, fail: str = "", scheme: str = "github") -> None:
+        self.scheme = scheme
+        self.sent: list[tuple] = []
+        self.fail = fail
+
+    async def comment(self, ref, body):
+        if self.fail == "comment":
+            raise TrackerError("refused")
+        self.sent.append(("comment", ref))
+        return "url"
+
+    async def set_status(self, ref, status):
+        if self.fail == "close":
+            raise TrackerError("refused")
+        self.sent.append(("status", ref, status))
+        return True
+
+
+LINKS = [
+    {"ref": "github:o/r#7", "state": "open", "split_into": ["github:o/r#8"], "goal_id": "g"},
+    {"ref": "github:o/r#8", "state": "closed", "split_into": None},
+]
+
+
+async def test_a_replaced_issue_is_commented_and_closed_on_github_for_a_withown_goal():
+    adapter = Fake()
+    tracker = WithOwn(adapter, Fake(scheme="own"))
+
+    closed = await splits.close_done(tracker, LINKS)
+
+    assert closed == ["github:o/r#7"]
+    assert adapter.sent == [("status", "github:o/r#7", DONE), ("comment", "github:o/r#7")]
+
+
+@pytest.mark.parametrize("fail", ["comment", "close"])
+async def test_a_failed_comment_or_close_leaves_the_split_unsaved_for_the_next_sweep(fail):
+    adapter = Fake(fail)
+    tracker = WithOwn(adapter, Fake(scheme="own"))
+
+    assert await splits.close_done(tracker, LINKS) == []
+
+    adapter.fail = ""
+    assert await splits.close_done(tracker, LINKS) == ["github:o/r#7"]
