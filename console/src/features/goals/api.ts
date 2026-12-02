@@ -164,8 +164,10 @@ export interface GoalPlan {
     gap_choices?: Record<string, string[]>;
     // Where an approval put the new tasks: the goal's tracker (true) or the meta-harness alone.
     tracked?: boolean | null;
-    // Why the plan cannot be approved; empty when it can.
+    // Why the plan cannot be approved, as the planning model is told it; empty when it can.
     invalid: string[];
+    // The same reasons in plain words for a person (planner/plans.py said): what every page shows.
+    invalid_said?: string[];
     source: "planned" | "edited" | "suggested";
     task_id: string | null;
     note: string | null;

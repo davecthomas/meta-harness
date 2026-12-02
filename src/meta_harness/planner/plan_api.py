@@ -183,6 +183,9 @@ def register(
             approval = plans.approval(conn, goal["id"])
             asked = plans.asked_at(conn, goal["id"])
             changed = plan_view.changes(conn, goal["id"], plan) if plan else None
+        if plan:
+            # Why it cannot be approved, for a person: `invalid` is written for the planning model.
+            plan = {**plan, "invalid_said": plans.said(plan, list(goal.get("repos") or []))}
         suggestion = suggestions.current(goal["id"])
         glance = plan_view.glance(goal, plan, *_limits(goal)) if plan else None
         review = plan_review.current(goal["id"])

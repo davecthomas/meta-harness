@@ -212,7 +212,9 @@ async def write(
     body = {
         "engine": engine,
         "model": model,
-        "system_prompt": writing_rules.after(system),
+        # The planner's tone and detail, as in its updates: a step's title and why are read by a person. The
+        # statement of the goal a step starts is what a planner reads, and the prompt asks it to stand by itself.
+        "system_prompt": writing_rules.after(f"{system} {narratives.voiced()}"),
         "prompt": prompt,
         "response_schema": SCHEMA,
         "max_response_tokens": int(config["max_response_tokens"]),
@@ -260,7 +262,8 @@ class NextSteps:
             )
         except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
             log.warning("the next steps of goal %s could not be written: %s", goal_id, err)
-            self._failed[goal_id] = (digest, f"they could not be written just now ({err}); ask again in a minute")
+            # The error is in the log; a person reads what happened and what to do.
+            self._failed[goal_id] = (digest, "they couldn't be written just now. Open this again in a minute")
 
     def _shown(self, kept: dict[str, Any] | None, begun: list[dict[str, Any]], goal: dict) -> dict[str, Any]:
         """What a read answers with: the stored steps, each with the goal started from it, if one was."""
@@ -310,11 +313,11 @@ class NextSteps:
             return shown
         config = narratives.settings()
         if not config["enabled"]:
-            why = "narratives and next steps are turned off in the planning configuration (Configuration, Planning)"
+            why = "next steps are turned off. Turn on narratives in Configuration, Planning"
         elif await asyncio.to_thread(narratives._spent_today) >= Decimal(str(config["max_usd"])):
             why = (
-                f"narratives and next steps have cost their ${Decimal(str(config['max_usd'])):.2f} for today: "
-                "raise narratives.max_usd in the planning configuration, or ask again tomorrow"
+                f"narratives and next steps have used today's ${Decimal(str(config['max_usd'])):.2f} limit. "
+                "Raise it in Configuration, Planning, or look again tomorrow"
             )
         elif (failed := self._failed.get(goal_id)) and failed[0] == digest:
             # Said once: the read after this one tries again.
@@ -353,9 +356,9 @@ def register(
         try:
             return await next_steps.for_goal(goal, write)
         except NextStepsError as err:
-            raise HTTPException(
-                status_code=503, detail=f"there are no next steps to show yet: {err}. Try again in a minute"
-            ) from err
+            # Its reason says what to do when it knows; else the refusal does.
+            then = "" if "again" in str(err) else ". Try again in a minute"
+            raise HTTPException(status_code=503, detail=f"there are no next steps to show yet: {err}{then}") from err
 
     @app.post("/v1/goals/{goal_id}/next-steps/{step}/goal", status_code=201)
     async def start_goal(goal_id: str, step: str, who: str = Depends(operator)) -> dict:

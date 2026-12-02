@@ -160,9 +160,9 @@ def test_steps_that_cannot_be_written_say_why_and_what_to_do(world, monkeypatch)
     refused = _read(client, goal["id"])
 
     assert refused.status_code == 503
-    assert (
-        "the HTTP Gateway is unreachable" in refused.json()["detail"]
-        and "ask again in a minute" in refused.json()["detail"]
+    # The error is in the log: a person reads what happened and what to do.
+    assert refused.json()["detail"] == (
+        "there are no next steps to show yet: they couldn't be written just now. Open this again in a minute"
     )
 
     # Past the day's limit, which narratives and next steps share, the reason names the setting.
@@ -170,7 +170,7 @@ def test_steps_that_cannot_be_written_say_why_and_what_to_do(world, monkeypatch)
     with db.connect(autocommit=True) as conn:
         conn.execute("INSERT INTO planner.narrative_spend (day, usd) VALUES ((now() AT TIME ZONE 'utc')::date, 5)")
     over = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
-    assert over.status_code == 503 and "raise narratives.max_usd" in over.json()["detail"]
+    assert over.status_code == 503 and "Raise it in Configuration, Planning" in over.json()["detail"]
     assert writer.calls == []
 
 

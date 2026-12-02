@@ -48,18 +48,25 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
         goal = budget.view(dict(goal), goal.get("budget_policy") or "block")
     from meta_harness.planner import base_fix
 
-    found = actions.for_goal(goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal))
-    # Muxxy takes the plan's step itself: no page asks the owner to (yolo.for_page).
-    from meta_harness.planner import yolo
-
-    if yolo.acting(goal):
-        found = [need for need in found if need["action"] not in yolo.PLAN_NEEDS]
+    found = without_steps_muxxy_takes(
+        goal, actions.for_goal(goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal))
+    )
     # Muxxy splits a held issue itself while it has tries left (auto_split.py).
     if any(need["action"] == "split_or_run" for need in found):
         from meta_harness.planner import auto_split
 
         splitting = auto_split.will_split(goal)
         found = [need for need in found if not (need["action"] == "split_or_run" and need.get("ref") in splitting)]
+    return found
+
+
+def without_steps_muxxy_takes(goal: dict, found: list[dict]) -> list[dict]:
+    """The needs, less the plan's step when Muxxy takes it itself at YOLO (yolo.for_page): no page asks the
+    owner for a step Muxxy is taking. Every list of a goal's needs passes through this, whoever wrote it."""
+    from meta_harness.planner import yolo
+
+    if yolo.acting(goal):
+        return [need for need in found if need.get("action") not in yolo.PLAN_NEEDS]
     return found
 
 

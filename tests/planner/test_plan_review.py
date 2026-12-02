@@ -96,7 +96,7 @@ def test_a_settled_plan_is_reviewed_revised_for_what_blocks_and_looked_at_again(
     assert _review(client, tasks, events, goal) is None, "a version is reviewed once"
     waiting = _plan(client, goal)
     assert waiting["review"]["state"] == "running" and waiting["decision"]["state"] == "improving"
-    assert waiting["decision"]["says"] == "gpt-6-sol is checking the plan for problems."
+    assert waiting["decision"]["says"] == "A second model is checking the plan for problems.", "no model id"
     assert waiting["decision"]["buttons"] == [], "nothing is asked while the reviewer reads"
 
     # It finds one problem that blocks and gives one piece of advice: the planner is sent back for them.

@@ -9,7 +9,9 @@ they do. A task's or an issue's own state overrides the pick (`STATE_ACTIONS`).
 This module reads only what it is given: it calls nothing outside it.
 """
 
-from meta_harness.planner import aside, ready, splits, yolo
+import re
+
+from meta_harness.planner import aside, plans, ready, splits, yolo
 from meta_harness.run_service.shared import NO_REVIEWER
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
@@ -191,7 +193,7 @@ def plan_decision(
         # Waiting is the recommended course, so no button is offered while the reviewer reads.
         return {
             "state": "improving",
-            "says": f"{review.get('model') or 'A second model'} is checking the plan for problems.",
+            "says": "A second model is checking the plan for problems.",
             "buttons": [],
             "link": {"action": "approve_plan", "label": "Approve now"},
         }
@@ -227,11 +229,12 @@ def plan_decision(
             "buttons": [{"action": "replan", "label": f"Carry on planning{again}"}],
         }
     if plan.get("invalid"):
-        reasons = plan["invalid"]
-        more = f" And {len(reasons) - 1} more." if len(reasons) > 1 else ""
+        # Two sentences at most: how many problems when there are several, and the first in a person's words.
+        reasons = invalid_said(goal, plan)
+        many = f": it has {_count(len(reasons), 'problem')}" if len(reasons) > 1 else ""
         return {
             "state": "cannot_approve",
-            "says": f"This plan cannot be approved yet: {str(reasons[0]).rstrip('.')}.{more}",
+            "says": f"This plan can't be approved yet{many}. {reasons[0]}",
             "buttons": [replan],
         }
     # A review canceled on an older version leaves the current one unchecked: offer another.
@@ -552,6 +555,60 @@ def _short(text: object, most: int = 140) -> str:
     return line if len(line) <= most else line[:most].rsplit(" ", 1)[0] + "…"
 
 
+def invalid_said(goal: dict, plan: dict | None) -> list[str]:
+    """Why the plan cannot be approved, in plain words for a person (plans.said): the plan's own `invalid_said`
+    when it was served with one, else worked out from the plan and the goal's repos."""
+    if not (plan or {}).get("invalid"):
+        return []
+    return list((plan or {}).get("invalid_said") or plans.said(plan, list(goal.get("repos") or [])))
+
+
+# What a reason written by a machine may hold that a person never reads: a commit id, a code host's API path,
+# JSON, a code host's raw merge state, a harness or model id.
+_RAW = re.compile(
+    r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b|/repos/|[{}\[\]]|mergeable_state|\bharness:|\b(?:claude|openai|gemini|bedrock):",
+    re.IGNORECASE,
+)
+
+
+def _plain(text: object) -> str:
+    """A rule-written reason to show as it is, shortened; "" when it holds anything a person never reads."""
+    line = _short(text)
+    return "" if _RAW.search(line) else line
+
+
+def _pr(task: dict | None) -> str:
+    """The task's pull request as a person names it, "PR #12"; "" when it has none."""
+    found = re.search(r"/pull/(\d+)", str((task or {}).get("pr_url") or ""))
+    return f"PR #{found[1]}" if found else ""
+
+
+# Why an issue is held, from the start of the reason the sweep recorded (sweep.py, sizing.hold_reason), in a
+# person's words. The recorded reason names paths, authors and errors; these name what happened.
+_HELD = (
+    ("sized large", "Muxxy judged it too large for one pull request"),
+    ("the goal is strict", "it's missing parts this goal asks every issue to have"),
+    ("opened by", "someone without write access opened it, so read it before it runs"),
+    ("it names none of the goal's repos", "it doesn't say which of the goal's repos it's for"),
+    ("it is the same work as", "it's a copy of work this goal already has"),
+    ("it joined the goal after", "it joined after the plan was approved, so the plan doesn't cover it"),
+    ("the issue has no ## acceptance checks", "it doesn't say how to check it's done"),
+)
+
+
+def _held_said(reason: object) -> str:
+    """Why an issue has not started, said from what the recorded reason is about; "" when it has none."""
+    text = " ".join(str(reason or "").split())
+    if not text:
+        return ""
+    lowered = text.lower()
+    if "workflow file" in lowered:
+        return "it changes a workflow file, which Muxxy may not change in this repo"
+    if "changed it after an operator read it" in lowered:
+        return "its author changed it after it was read, so read it again"
+    return next((plain for start, plain in _HELD if lowered.startswith(start)), "it waits for you to decide")
+
+
 def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dict | None) -> str:
     """One sentence on what an action is about, from the goal's records, to read beside its button. The page
     that lists goals shows it, so "the fix" or "the plan" is never a button with nothing to say which."""
@@ -571,29 +628,31 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         tasks_said = f", with {count} new task{'s' if count != 1 else ''}" if count else ""
         return f"The plan is ready{tasks_said}. None of its tasks start until you approve it."
     if action == "fix_plan":
-        why = _short(next(iter((plan or {}).get("invalid") or []), ""))
-        return f"The plan can't be approved yet{': ' + why if why else ''}."
+        reasons = invalid_said(goal, plan)
+        more = f" And {_count(len(reasons) - 1, 'more problem')}." if len(reasons) > 1 else ""
+        first = f" {reasons[0]}" if reasons else ""
+        return f"The plan can't be approved yet.{first}{more} Plan again to fix it."
     if action == "raise_budget":
         if goal.get("status") != "budget_exhausted" and goal.get("budget_state") == "over":
             return f"The goal is past its budget of ${goal.get('max_usd')} and keeps running."
         return f"The goal has spent its budget of ${goal.get('max_usd')}, so its work has stopped."
+    pr = _pr(task)
     if action == "merge":
         if str((task or {}).get("status_reason") or "").startswith(NO_REVIEWER):
-            return f"{name}: no model could review its pull request. Review the change, then merge it."
-        return f"{name}: its pull request passed checks and review."
+            return f"{name}: no model could review {pr or 'its pull request'}. Review the change, then merge it."
+        return f"{name}: {pr or 'its pull request'} passed checks and review."
     if action == "settle_review":
         return f"{name}: the review found problems that the fixes did not resolve."
     if action == "retry":
-        why = _short((task or {}).get("status_reason"))
-        return f"{name} failed{': ' + why if why else ''}."
+        # Said from the facts: a task's recorded reason holds API paths, commit ids and model ids.
+        after = f" after opening {pr}" if pr else ""
+        return f"{name} failed{after}. Retry it, or open it to see what went wrong."
     if action == "split_or_run":
-        why = _short((link or {}).get("held_reason"))
-        if why.startswith("sized large"):
-            return f"{name} has not started: Muxxy judged it too large for one pull request."
+        why = _held_said((link or {}).get("held_reason"))
         return f"{name} has not started{': ' + why if why else ''}."
     waiting = (task or {}).get("waiting_on")
     if action == "open_task" and waiting == "budget":
-        return f"{name} reached its spend limit{': ' + _short(task.get('status_reason')) if task.get('status_reason') else ''}."
+        return f"{name} reached its spend limit."
     if action == "open_task" and waiting == "operator_review":
         return f"{name} waits for the review {task.get('review_claimed_by') or 'an operator'} took over."
     if action == "open_task" and waiting == "review":
@@ -601,13 +660,13 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "open_task" and waiting == "workflow_change":
         return f"{name} changed a workflow file. Nothing is pushed until you read the change and approve it."
     if action == "open_task" and waiting:
-        return f"{name} waits on your answer: {_short(waiting)}."
+        return f"{name} waits on your answer."
     standing = (task or {}).get("standing") or {}
-    if action == "open_task" and standing.get("reason"):
-        ask = f" {_short(standing['ask'])}." if standing.get("ask") else ""
-        return f"{name}: {_short(standing['reason'])}.{ask}"
+    if action == "open_task" and (reason := _plain(standing.get("reason"))):
+        ask = f" {ask_said}." if (ask_said := _plain(standing.get("ask"))) else ""
+        return f"{name}: {reason}.{ask}"
     if action == "open_issue":
-        why = _short((link or {}).get("refused_reason") or (link or {}).get("held_reason"))
+        why = _held_said((link or {}).get("refused_reason") or (link or {}).get("held_reason"))
         return f"{name} is not running{': ' + why if why else ''}."
     return f"{name} needs a look."
 
