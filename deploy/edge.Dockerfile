@@ -7,6 +7,8 @@ WORKDIR /console
 COPY console/package.json console/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY console/ ./
+# said.test.ts imports the cases it shares with the Python tests, at ../../tests from /console/src.
+COPY tests/said_cases.json /tests/said_cases.json
 RUN npm run build
 
 FROM python:3.12.11-slim-bookworm
