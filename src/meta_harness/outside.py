@@ -30,6 +30,7 @@ Some systems are Muxxy's own (`ours`): Temporal, the database, the event service
 tight about them just the same, and the sysadmin still gets the problem (planner/actions.py, for_problems).
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -629,7 +630,8 @@ async def health(now: float | None = None) -> Health:
     for system in ended:
         _suspect.add(system)
         worked(system, STATUS_PAGE)
-    found = observed(now)
+    # Off the event loop: reading the shared record is an HTTP call, and a slow one must not hold a pass.
+    found = await asyncio.to_thread(observed, now)
     for system in listed:
         before = found.get(system)
         since = before.since if before is not None and before.since is not None else now
@@ -652,7 +654,6 @@ async def down() -> list[Down]:
 
 def health_now() -> Health:
     """`health` for code that runs in a thread with no event loop of its own (a sweep, a page's read)."""
-    import asyncio
 
     try:
         asyncio.get_running_loop()

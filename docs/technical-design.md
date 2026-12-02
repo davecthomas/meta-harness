@@ -1471,7 +1471,7 @@ recording code left (`outside.mark`), then the words. A refusal for good, such a
   sandbox failures the code reports. `MH_OUTSIDE_GIVE_UPS` (3) give-ups within `MH_OUTSIDE_WINDOW_SECONDS` (300) with
   no success between put it down. The first success brings it back. A down system nothing has tried for a whole
   window is tried by one task. Services share what they see as `outside_observed` events. Unknown or unreadable
-  counts as up.
+  counts as up. A bad value for either setting falls back to its default (`fallback.py`).
 - **Waiting.** A failed or unresolved task whose reason names a down system waits on it. So does a merge waiting on
   checks while Actions is down, one the code host will not describe while GitHub is down, and any task whose
   workflow Temporal cannot be asked about. The supervisor starts no retry, stronger model, fix round, start-over or
