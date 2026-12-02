@@ -1,6 +1,7 @@
 """What needs the operator, across every goal and task: the one list every page reads.
 
-    GET /v1/needs    everything that waits on the operator now, most urgent first
+    GET /v1/needs    everything that waits on the operator now, most urgent first, and apart from it
+                     (`waiting`) the work a system outside Muxxy holds, which waits on nobody
 
 The console once worked this out in seven places, each by its own rules: the browser for the Overview's list
 and the header's inbox, the Task Manager for a goal's badge, two prompts' facts for the planner's words, and
@@ -22,7 +23,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, owners, problems
+from meta_harness import db, outside, owners, problems
 from meta_harness.planner import actions, budget, plans, store
 
 log = logging.getLogger("meta_harness.planner")
@@ -48,18 +49,25 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
         goal = budget.view(dict(goal), goal.get("budget_policy") or "block")
     from meta_harness.planner import base_fix
 
-    found = actions.for_goal(goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal))
-    # Muxxy takes the plan's step itself: no page asks the owner to (yolo.for_page).
-    from meta_harness.planner import yolo
-
-    if yolo.acting(goal):
-        found = [need for need in found if need["action"] not in yolo.PLAN_NEEDS]
+    found = without_steps_muxxy_takes(
+        goal, actions.for_goal(goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal))
+    )
     # Muxxy splits a held issue itself while it has tries left (auto_split.py).
     if any(need["action"] == "split_or_run" for need in found):
         from meta_harness.planner import auto_split
 
         splitting = auto_split.will_split(goal)
         found = [need for need in found if not (need["action"] == "split_or_run" and need.get("ref") in splitting)]
+    return found
+
+
+def without_steps_muxxy_takes(goal: dict, found: list[dict]) -> list[dict]:
+    """The needs, less the plan's step when Muxxy takes it itself at YOLO (yolo.for_page): no page asks the
+    owner for a step Muxxy is taking. Every list of a goal's needs passes through this, whoever wrote it."""
+    from meta_harness.planner import yolo
+
+    if yolo.acting(goal):
+        return [need for need in found if need.get("action") not in yolo.PLAN_NEEDS]
     return found
 
 
@@ -89,21 +97,100 @@ def settings_reports(events: Any) -> list[dict]:
     return list(newest.values())
 
 
+def held_by(task: dict) -> str | None:
+    """The id of the outside system that holds the task (outside.IDS), or None: the Task Manager found it to
+    wait on one, or the scheduler holds its start for one."""
+    standing = task.get("standing") or {}
+    if standing.get("owner") == "outside":
+        return str(standing.get("system") or standing.get("outside") or "") or None
+    held = task.get("held") or {}
+    if task.get("status") == "queued" and held.get("kind") == "outside":
+        return str((held.get("detail") or {}).get("system") or "") or None
+    return None
+
+
+def _waits(system: str, action: str, title: str, goal: dict | None, **about: str) -> dict:
+    """One piece of held work in a need's shape, with the system that holds it. It asks nothing."""
+    item = {
+        "what": outside.says(system),
+        "ref": about.get("ref", ""),
+        "action": action,
+        "task_id": about.get("task_id", ""),
+        "pr_url": about.get("pr_url", ""),
+        "asks": "",
+        "title": title,
+        "goal_id": (goal or {}).get("id") or "",
+        "goal": ((goal or {}).get("title") or ((goal or {}).get("statement") or "")[:120]) if goal else "",
+        "held_by": system,
+    }
+    if about.get("repo"):
+        item["repo"] = about["repo"]
+    return {**item, "key": f"waiting:{about.get('task_id') or about.get('ref') or about.get('repo') or title}"}
+
+
+def waiting_of_goal(goal: dict, tasks: list[dict], links: list[dict] | None = None) -> list[dict]:
+    """The goal's work that an outside system holds: its tasks that wait on one, its issues held because the
+    code host did not answer, and its repos whose default-branch checks an outage holds. None of it is a need."""
+    from meta_harness.run_service import base_repair
+
+    found = []
+    if links is None:
+        with db.connect(autocommit=True) as conn:
+            links = store.links(conn, goal["id"])
+    for task in tasks:
+        if task.get("status") in ("closed", "canceled"):
+            continue
+        if system := held_by(task):
+            name = task.get("name") or task.get("title") or task["id"]
+            found.append(
+                _waits(system, "open_task", name, goal, task_id=task["id"], ref=task.get("external_ref") or "",
+                       pr_url=task.get("pr_url") or "")
+            )  # fmt: skip
+    for link in links:
+        marked = outside.marked(link.get("held_reason"))
+        if marked is not None and link.get("state") == "open" and not link.get("task_id"):
+            found.append(_waits(marked.id, "open_issue", link.get("title") or link["ref"], goal, ref=link["ref"]))
+    for repo in goal.get("repos") or []:
+        if system := base_repair.held_by(repo):
+            found.append(_waits(system, "open_repo", repo, goal, repo=repo))
+    return found
+
+
 def gather(tasks: Any, events: Any = None) -> list[dict]:
-    """Everything that needs the operator now: each open goal's needs, then each task of no goal that waits
-    on the operator, then each setting a service runs on the default for. A goal that cannot be read is logged
-    and left out; the rest are still listed."""
+    """Everything that needs the operator now (gather_both, without what waits on nobody)."""
+    return gather_both(tasks, events)[0]
+
+
+def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]:
+    """Everything that needs the operator now, and apart from it the work an outside system holds.
+
+    The needs: each open goal's, then each task of no goal that waits on the operator, then each setting a
+    service runs on the default for. A goal that cannot be read is logged and left out; the rest are still
+    listed. The held work is in no need: it is listed by itself, each item with the system that holds it
+    (`held_by`), so a page can show it without deciding anything."""
     found: list[dict] = []
+    held: list[dict] = []
     with db.connect(autocommit=True) as conn:
         goals = store.list_goals(conn, list(OPEN))
     for goal in goals:
         title = goal.get("title") or (goal.get("statement") or "")[:120]
         try:
-            needs = of_goal(goal, tasks.list(None, goal["id"], None))
+            its_tasks = tasks.list(None, goal["id"], None)
+            needs = of_goal(goal, its_tasks)
         except Exception as err:  # noqa: BLE001 - one goal's trouble does not hide the others' needs
             log.warning("could not read what goal %s needs: %s: %s", goal["id"], type(err).__name__, err)
             continue
         found += [{**need, "goal": title} for need in needs]
+        try:
+            held += waiting_of_goal(goal, its_tasks)
+        except Exception as err:  # noqa: BLE001 - the needs are still the answer
+            log.info("goal %s: what an outage holds of it could not be read, and is read again: %s", goal["id"], err)
+    try:
+        for task in tasks.held_by("outside"):
+            if not task.get("goal_id") and (system := held_by(task)):
+                held.append(_waits(system, "open_task", task.get("title") or task["id"], None, task_id=task["id"]))
+    except Exception as err:  # noqa: BLE001 - the needs are still the answer
+        log.info("the tasks of no goal that an outage holds could not be read, and are read again: %s", err)
     try:
         alone = [t for t in tasks.held_by("operator") if not t.get("goal_id")]
     except Exception as err:  # noqa: BLE001 - the goals' needs are still the answer
@@ -120,11 +207,20 @@ def gather(tasks: Any, events: Any = None) -> list[dict]:
         try:
             # What the services reported as going wrong in the last day (meta_harness/problems.py). The event
             # service answers a user who is not a sysadmin with none: these are the deployment's.
-            found += [{**need, "goal": ""} for need in actions.for_problems(problems.recent(events))]
+            # An outside system's outage is nobody's to fix: its problems are left out while it lasts.
+            health = outside.health_now()
+            found += [{**need, "goal": ""} for need in actions.for_problems(problems.recent(events), health)]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read the services' reported problems: %s", err)
             found += [{**n, "goal": ""} for n in _unreadable("reported problems", err)]
-    return [{**need, "key": _key(need)} for need in found]
+    # Held work is in no need, whatever listed it: the served list is the last word.
+    waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}
+    found = [
+        n for n in found if not ((n.get("task_id") and n["task_id"] in waits) or (n.get("ref") and n["ref"] in waits))
+    ]
+    seen: set[str] = set()
+    apart = [item for item in held if not (item["key"] in seen or seen.add(item["key"]))]
+    return [{**need, "key": _key(need)} for need in found], apart
 
 
 def _unreadable(what: str, err: Exception) -> list[dict]:
@@ -168,6 +264,8 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
     @app.get("/v1/needs")
     async def needs(who: str = Depends(operator)) -> dict:
         """Everything that needs the operator now, and how many: the one list the console's Needs you, its
-        inbox and its counts are drawn from."""
-        found = await asyncio.to_thread(gather, tasks, events)
-        return {"needs": found, "count": len(found)}
+        inbox and its counts are drawn from. `waiting` is apart from it: the work a system outside Muxxy holds,
+        each item in a need's shape with `held_by`, the system's id. Nothing in it is asked of anyone, and it
+        is not counted."""
+        found, held = await asyncio.to_thread(gather_both, tasks, events)
+        return {"needs": found, "count": len(found), "waiting": held}

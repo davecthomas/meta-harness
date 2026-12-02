@@ -5,7 +5,8 @@ import { VoiceMark } from "../../components/Voice";
 import { api } from "../../api";
 import { SubTitle, when } from "../../components/ui";
 import { NeedButton, type Need } from "./needActions";
-import { reloadNeeds } from "../overview/needsYou";
+import { reloadNeeds, useWaitingNeeds } from "../overview/needsYou";
+import { WaitsOnOutside } from "../../components/Outside";
 import { useGoalChanged } from "./goalSync";
 import { AiTyping } from "../../components/AiWriting";
 
@@ -165,6 +166,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
   }
 
   const updates = read?.updates ?? [];
+  const waitsOn = useWaitingNeeds();
   if (!read || read.enabled === false || !Array.isArray(read.updates)) return null;
   if (!updates.length && !open) return null;
   const [latest, ...before] = updates;
@@ -182,7 +184,9 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
   // What needs the operator is the planner's one list, read as the panel is: the update's own rows are what
   // its model wrote when it was written, kept for a planner that does not serve the list.
   const asked = read.needs ?? latest?.needs_you ?? [];
-  const needs = standing?.replanning ? asked.filter((need) => !ofPlan(need)) : asked;
+  // What an outside system holds asks nothing until it is back: said once, calmly, with no button.
+  const waiting = asked.map((need) => waitsOn(need, goalId)).filter((system): system is string => !!system);
+  const needs = (standing?.replanning ? asked.filter((need) => !ofPlan(need)) : asked).filter((need) => !waitsOn(need, goalId));
   // What the update's model noted for the operator that the list does not hold: a plan's gaps to weigh
   // before approving. Said as text under the rows, with no button of its own.
   const held = new Set(needs.map((need) => need.what));
@@ -218,7 +222,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
       {latest && moved && (
         // What needs the operator is read from the records as the page is, so it stays true while the words wait.
         <Stack gap="sm" pl={50}>
-          <NeedsYou needs={needs} planning={planning} goalId={goalId} label={label} onDone={() => void done()} />
+          <NeedsYou needs={needs} planning={planning} goalId={goalId} label={label} onDone={() => void done()} />{waiting.length > 0 && <WaitsOnOutside system={waiting[0]} />}
         </Stack>
       )}
       {latest && !moved && (
@@ -252,7 +256,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
                   <Text size="sm">I'm writing a new version of the plan. Nothing about it needs you until it's ready.</Text>
                 </Group>
               )}
-              <NeedsYou needs={needs} planning={planning} goalId={goalId} label={label} onDone={() => void done()} />
+              <NeedsYou needs={needs} planning={planning} goalId={goalId} label={label} onDone={() => void done()} />{waiting.length > 0 && <WaitsOnOutside system={waiting[0]} />}
             </>
           ) : (
             // The goal is over. This update was written while it ran: what it asked for then is asked of

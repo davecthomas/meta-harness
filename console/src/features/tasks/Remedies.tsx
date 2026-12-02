@@ -31,11 +31,11 @@ export function retryLimit(task: Pick<Task, "max_usd">, more: boolean): number {
 // Every task the groups can retry from here, each with the spend limit its own Retry would give it. What the
 // Overview's Retry all sends: the one fix that needs no reading first. A link to Configuration or a task
 // stays a link.
-export function retryAllPlan(groups: { diagnosis: Diagnosis; items: { taskId?: string | null; status: string | null; waitingOn?: string | null; max_usd?: string | null }[] }[]): { id: string; limit: number }[] {
+export function retryAllPlan(groups: { diagnosis: Diagnosis; items: { taskId?: string | null; retry?: boolean; max_usd?: string | null }[] }[]): { id: string; limit: number }[] {
   return groups.flatMap(({ diagnosis, items }) => {
     const more = diagnosis.remedies.includes("retry_more");
     if (!more && !diagnosis.remedies.includes("retry")) return [];
-    return items.flatMap((i) => (i.taskId && i.status && ["failed", "review_unresolved"].includes(i.status) && !i.waitingOn
+    return items.flatMap((i) => (i.taskId && i.retry
       ? [{ id: i.taskId, limit: retryLimit({ max_usd: i.max_usd ?? null }, more) }]
       : []));
   });

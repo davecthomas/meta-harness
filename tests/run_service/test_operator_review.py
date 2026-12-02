@@ -79,7 +79,7 @@ async def test_an_operator_who_finds_nothing_to_change_makes_the_round_clean(env
     result, _ = await _claimed(env, script, "clean", 'verdict:{"keep": [], "findings": []}', goal_id="g-1")
 
     assert result.outcome == "merged" and not [p for p in script.prompts if p.kind == "fix"]
-    assert "dave reviewed round 1 and asked for no change" in result.outcome_reason
+    assert "Dave reviewed it and asked for no change." in result.outcome_reason
 
 
 async def test_an_operator_can_ask_for_changes_the_agent_did_not(env):  # noqa: F811

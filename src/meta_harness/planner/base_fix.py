@@ -28,7 +28,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import acting, db, outbound
+from meta_harness import acting, db, outbound, outside
 from meta_harness.planner import aside, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
@@ -74,6 +74,10 @@ OVER = ("closed", "failed", "canceled")
 SWEPT = ("active", "budget_exhausted")
 
 
+# What starting a fix task needs up: the trackers its issue is written to, and what its run needs.
+START_NEEDS = ("tracker_jira", "tracker_github_issues", *outside.RUN_NEEDS)
+
+
 def on_host(row: dict) -> bool:
     """Whether what fails there includes the code host's own checks."""
     return any(check.get("host") for check in row.get("checks") or [])
@@ -84,15 +88,28 @@ async def host_failing(goal: dict, tasks: Any, errors: list[str], fresh: str = "
     base that is not settled is looked at again when nobody has for a minute, or when it is named by fresh. One
     a task's own merge broke is left out until that task is over."""
     found: dict[str, dict] = {}
+    actions_down = (await outside.health()).is_down(base_repair.HELD_BY)
     for name in goal.get("repos") or []:
         kept = await asyncio.to_thread(base_repair.current, name)
         if kept is None:
+            continue
+        if actions_down and kept["state"] == base_repair.FAILED:
+            # It failed before the outage was known, and nothing can run its checks again now: no fix task is
+            # started on what an outage may have caused. The look below holds it until Actions is back.
+            try:
+                await base_repair.look(name, kept["base"], goal["id"])
+            except CodeHostError as err:
+                log.info("%s: its default branch's checks could not be read during the outage: %s", name, err)
             continue
         if kept["state"] != base_repair.HEALTHY and (kept["old"] or name.lower() == fresh):
             try:
                 await base_repair.look(name, kept["base"], goal["id"])
             except CodeHostError as err:
-                errors.append(f"{name}: its default branch's checks could not be read: {err}")
+                if outside.classify(err) is None:
+                    errors.append(f"{name}: its default branch's checks could not be read: {err}")
+                else:
+                    # The code host did not answer: read again at the next sweep, and nobody's to look into.
+                    log.info("%s: its default branch's checks could not be read, and are read again: %s", name, err)
                 continue
             kept = await asyncio.to_thread(base_repair.current, name) or kept
         if kept["state"] != base_repair.FAILED:
@@ -346,7 +363,8 @@ async def look(goal: dict, tracker: Any, events: Any, errors: list[str], tasks: 
                     try:
                         started.append(await start(goal, again or row, tracker, events, "planner"))
                     except (TrackerError, ValueError) as err:
-                        errors.append(f"{repo}: its second fix task could not be started: {err}")
+                        if outside.classify(err) is None:
+                            errors.append(f"{repo}: its second fix task could not be started: {err}")
                         await asyncio.to_thread(_give_back_strong, repo)
             continue
         # What the code host says fails there was not what the row was kept for, even on the same commit.
@@ -368,9 +386,17 @@ async def look(goal: dict, tracker: Any, events: Any, errors: list[str], tasks: 
             row = await asyncio.to_thread(row_of, repo)
         if row is None or row["goal_id"] != goal["id"] or goal.get("autonomy") == "ask":
             continue
+        if (await outside.health()).first_down(START_NEEDS) is not None:
+            continue  # the tracker or a system its run needs is down: started at the sweep after it is back
         try:
             started.append(await start(goal, row, tracker, events, "planner"))
         except (TrackerError, ValueError) as err:
+            if (system := outside.classify(err)) is not None:
+                # The tracker did not answer. Nothing was started, nobody is asked, and the next sweep tries
+                # again: a person is asked only for what a tracker refused for good.
+                outside.gave_up(system, str(err))
+                log.info("%s: its fix task could not be started yet, and is tried again: %s", row["repo"], err)
+                continue
             errors.append(f"{row['repo']}: the task to fix its base could not be started: {err}")
             if on_host(row):
                 await asyncio.to_thread(_say_why, repo, f"its fix task could not be started: {err}")

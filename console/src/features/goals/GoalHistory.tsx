@@ -2,7 +2,9 @@ import { useState } from "react";
 import { waitReason } from "../tasks/WaitingToStart";
 import { taskName } from "../../components/TaskName";
 import { useLocation } from "react-router-dom";
-import { api, goalStatus, goalTitle, type Goal, type Task } from "../../api";
+import { api, goalTitle, type Goal, type Task } from "../../api";
+import { goalBadge } from "../../components/Outside";
+import { useNeedsYou } from "../overview/needsYou";
 import { LeafItem, MoreLink, PastGroup, readFailed, StatusDot, TreeItem, TreeNote, useRows } from "../../components/NavTree";
 import { shownStatus } from "../tasks/shownStatus";
 
@@ -44,7 +46,7 @@ function GoalItem({ goal }: { goal: Goal }) {
       label={goalTitle(goal)}
       to={to}
       active={path === to}
-      leftSection={<StatusDot status={goalStatus(goal)} />}
+      leftSection={<StatusDot status={goalBadge(goal)} />}
       opened={opened}
       onToggle={() => setOpened(!opened)}
     >
@@ -55,16 +57,16 @@ function GoalItem({ goal }: { goal: Goal }) {
 
 // A goal's tasks in the order they ask for attention: those that need you, then those being worked on, then
 // those waiting. Finished ones fold into one row. The planner's own planning runs are left out: the goal's page
-// has its plan. Read only while the goal is open.
-const NEEDS_YOU = new Set(["review_unresolved", "failed", "refused"]);
+// has its plan. Read only while the goal is open. Which ones need you is the list of needs' to say (needsYou.ts).
 const MOVING = new Set(["running", "in_review", "taken_over", "ready"]);
 const FINISHED = new Set(["closed", "canceled"]);
 
 function rank(status: string): number {
-  if (NEEDS_YOU.has(status)) return 0;
+  if (status === NEEDED) return 0;
   if (MOVING.has(status)) return 1;
   return 2;
 }
+const NEEDED = "needs_you";
 
 // A row's hover text: the task's title, and why it waits when it does.
 const waiting = (t: Task) => {
@@ -74,8 +76,10 @@ const waiting = (t: Task) => {
 
 function GoalTasks({ goalId }: { goalId: string }) {
   const { rows, error } = useRows(() => api.tasks({ goalId }, 0, MOST).then((page) => page.items), `goal-tasks:${goalId}`);
+  const { items } = useNeedsYou();
+  const needed = new Set((items ?? []).flatMap((i) => (i.need.task_id ? [i.need.task_id] : [])));
   if (!rows) return <TreeNote error={!!error}>{error ? readFailed("its tasks", error) : "Loading…"}</TreeNote>;
-  const tasks = rows.filter((t) => t.task_type !== "plan").map((t) => ({ task: t, status: shownStatus(t) }));
+  const tasks = rows.filter((t) => t.task_type !== "plan").map((t) => ({ task: t, status: shownStatus(t) === "waits_outside" || !needed.has(t.id) ? shownStatus(t) : NEEDED }));
   const live = tasks.filter((t) => !FINISHED.has(t.status)).sort((a, b) => rank(a.status) - rank(b.status));
   const done = tasks.filter((t) => FINISHED.has(t.status));
   const leaf = ({ task: t, status }: { task: Task; status: string }) => (

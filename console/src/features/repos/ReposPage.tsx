@@ -11,6 +11,7 @@ import { Activity } from "./Activity";
 import { BaseBadge } from "./RepoMarker";
 import { useReposHealth } from "./health";
 import { useRepoTabs } from "./tabs";
+import { heldBy, WaitsOnOutside } from "../../components/Outside";
 
 // Everything about the repos Muxxy works in, in one place: how each one's own checks and deploy stand (Health),
 // the pull requests Muxxy opened in each (Activity), and the settings Muxxy keeps for it (Settings). Goals stay
@@ -33,7 +34,7 @@ const settingsOf = (repo: string) => `/repos?tab=settings&repo=${encodeURICompon
 
 function FixAction({ repo }: { repo: RepoHealth }) {
   const fix = repo.fix;
-  if (!fix || !fix.open) return null;
+  if (!fix || !fix.open || heldBy(repo)) return null;
   if (fix.task_id) return <Button component={Link} to={`/tasks/${fix.task_id}`} size="xs" color="teal">Open the fix task</Button>;
   // Asked of the goal's operator, or started and not yet a task: the goal's page has the button and the issue.
   return <Button component={Link} to={`/goals/${fix.goal_id}`} size="xs" color="teal">{fix.asked ? "Fix it on the goal's page" : "Open the goal"}</Button>;
@@ -41,6 +42,8 @@ function FixAction({ repo }: { repo: RepoHealth }) {
 
 function Base({ repo }: { repo: RepoHealth }) {
   const base = repo.base;
+  const system = heldBy(repo);
+  if (system) return <WaitsOnOutside system={system} />;
   if (!base) return <Text size="sm" c="dimmed" data-testid={`repo-unchecked-${repo.repo}`}>{unchecked(repo)}</Text>;
   const onHost = base.checks.length > 0 && base.checks.every((c) => c.on === "code_host");
   return (
@@ -62,7 +65,9 @@ function Base({ repo }: { repo: RepoHealth }) {
 
 function RepoBox({ repo }: { repo: RepoHealth }) {
   const admin = useAdmin();
-  const failing = repo.base?.state === "failing";
+  // The outside system that held its base, when one did: the box then raises no alarm and offers no fix.
+  const held = !!heldBy(repo);
+  const failing = !held && repo.base?.state === "failing";
   const idle = repo.goals.length === 0;
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   return (
@@ -86,7 +91,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
           <Stack gap={2}>
             <Label>How long the checks take</Label>
             <Text size="sm">{repo.usual_seconds ? `Usually ${span(repo.usual_seconds * 1000)}` : "Not known yet"}</Text>
-            {repo.reruns.map((r) => <Text key={r.check} size="xs" c="dimmed">{r.check} was run again {count(r.times, "time", "times")} this week</Text>)}
+            {!held && repo.reruns.map((r) => <Text key={r.check} size="xs" c="dimmed">{r.check} was run again {count(r.times, "time", "times")} this week</Text>)}
           </Stack>
           <Stack gap={2}>
             <Label>Last deploy</Label>
@@ -94,7 +99,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
               // The newest commit on the default branch and how its deploy job ended, whoever merged it.
               <>
                 <Text size="sm" lineClamp={2}>{repo.deployed.title || repo.deployed.sha.slice(0, 7)}</Text>
-                <Text size="xs" c={repo.deployed.state === "failed" ? "red" : "dimmed"}>
+                <Text size="xs" c={repo.deployed.state === "failed" && !held ? "red" : "dimmed"}>
                   {repo.deployed.state === "passed" ? "Deployed" : repo.deployed.state === "failed" ? "The deploy failed" : "Deploying now"}
                   {repo.deployed.at ? `, ${when(repo.deployed.at)}` : ""}
                   {repo.deployed.url && <> · <Anchor href={repo.deployed.url} target="_blank" rel="noreferrer" size="xs">Deploy log</Anchor></>}

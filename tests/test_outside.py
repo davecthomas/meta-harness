@@ -1,0 +1,394 @@
+"""The registry of outside systems: what each is called, which system a failure names, and which are down
+(meta_harness/outside.py). These run without Postgres and reach no network."""
+
+import logging
+from datetime import UTC, datetime
+
+import httpx
+import psycopg
+import pytest
+
+from meta_harness import fallback, github_status, outside, retrying, said
+from meta_harness.planner import outside_api
+from meta_harness.run_service.code_host import CodeHostError
+from meta_harness.trackers.base import TrackerError
+
+REQUIRED = (
+    "github_actions",
+    "github_api",
+    "github_pulls",
+    "github_git",
+    "github_webhooks",
+    "tracker_jira",
+    "tracker_github_issues",
+    "model_provider",
+    "model_gateway",
+    "sandbox_host",
+    "temporal",
+    "database",
+    "event_service",
+)
+
+
+def _put_down(system: str, times: int | None = None) -> None:
+    for _ in range(outside.GIVE_UPS if times is None else times):
+        outside.gave_up(system, "it did not answer")
+
+
+def test_the_registry_is_closed_and_names_every_system_with_muxxys_own_marked():
+    assert set(outside.IDS) == set(REQUIRED)
+    assert {s.id for s in outside.SYSTEMS if s.ours} == {"temporal", "database", "event_service"}
+    for system in outside.SYSTEMS:
+        assert system.name and system.called and system.holds
+    assert {s.component for s in outside.SYSTEMS if s.component} == set(github_status.COMPONENTS)
+    assert all(outside.get(s).url for s in ("github_actions", "tracker_jira"))
+    assert outside.get("no_such_system") is None
+    with pytest.raises(ValueError, match="no outside system"):
+        outside.says("no_such_system")
+
+
+@pytest.mark.parametrize("system", outside.SYSTEMS, ids=lambda s: s.id)
+def test_what_a_person_reads_about_each_system_is_plain_and_asks_nothing_of_them(system):
+    sentence = outside.says(system)
+    assert said.leaks(sentence) == []
+    assert sentence.endswith("Nothing is needed from you.") and "Muxxy picks up" in sentence
+    assert "_" not in sentence, "a person never reads a system's id"
+    assert said.say(sentence, {"tone": "formal"}).text == sentence, "the one writer leaves it as it is"
+    assert said.leaks(said.say(sentence).text) == []
+
+
+def test_github_actions_says_what_the_owner_was_promised():
+    assert outside.says("github_actions") == (
+        "GitHub Actions is having an outage, so checks and merges are waiting. Muxxy picks up when it recovers. "
+        "Nothing is needed from you."
+    )
+
+
+class _Typed(Exception):
+    """An error of a type the classifier knows by name, as the run service's are."""
+
+
+def _named(name: str, text: str = "it did not answer") -> Exception:
+    return type(name, (_Typed,), {})(text)
+
+
+def _temporal(text: str, kind: str) -> Exception:
+    err = _Typed(text)
+    err.type = kind
+    return err
+
+
+EXCEPTIONS = [
+    # A code host that did not answer, by what was asked of it.
+    (CodeHostError("GitHub GET /repos/o/r answered 503: down"), "github_api"),
+    (CodeHostError("GitHub PUT /repos/o/r/pulls/9/merge answered 502: bad gateway", status=502), "github_pulls"),
+    (CodeHostError("git clone https://github.com/o/r timed out after 120s"), "github_git"),
+    (CodeHostError("git push failed: RPC failed; HTTP 500"), "github_git"),
+    (CodeHostError("the code host said nothing"), "github_api"),
+    # A code host that refused for good is no outage.
+    (CodeHostError("GitHub GET /repos/o/r answered 404: Not Found", retryable=False, status=404), None),
+    (CodeHostError("GitHub PUT /repos/o/r/contents answered 403: forbidden", status=403), None),
+    (CodeHostError("o/r is not a repo's owner/name", retryable=False), None),
+    # Trackers.
+    (
+        TrackerError("Jira did not answer GET /rest/api/3/issue after several tries (ReadTimeout: no reply)."),
+        "tracker_jira",
+    ),
+    (TrackerError("Jira refused POST /rest/api/3/issue (400): bad field.", retryable=False, status=400), None),
+    (TrackerError("GitHub POST /repos/o/r/issues answered 503: down", status=503), "tracker_github_issues"),
+    (TrackerError("no Jira project is named", retryable=False), None),
+    # The run's own dependencies, by type.
+    (_named("GatewayUnavailable"), "model_gateway"),
+    (_named("SandboxUnavailable"), "sandbox_host"),
+    (_named("SandboxError"), "sandbox_host"),
+    (_named("HarnessUnavailable"), "sandbox_host"),
+    (_named("ServiceLost"), "sandbox_host"),
+    (_temporal("grant refused", "GatewayUnavailable"), "model_gateway"),
+    (_temporal("no container", "SandboxUnavailable"), "sandbox_host"),
+    (_named("RPCError", "deadline exceeded"), "temporal"),
+    (psycopg.OperationalError("connection to server at 10.0.0.5 failed"), "database"),
+    (psycopg.InterfaceError("the connection is closed"), "database"),
+    (psycopg.errors.UniqueViolation("duplicate key"), None),
+    # Anything else is read by its words, and plain trouble names no system.
+    (RuntimeError("every candidate failed (3 runs)"), "model_provider"),
+    (ValueError("the plan has no tasks"), None),
+]
+
+
+@pytest.mark.parametrize("err, system", EXCEPTIONS, ids=lambda v: v if isinstance(v, str) else None)
+def test_an_exception_is_read_by_its_type_and_facts_before_its_words(err, system):
+    found = outside.classify(err)
+    assert (found.id if found else None) == system, f"{type(err).__name__}: {err}"
+
+
+def test_an_http_error_names_the_system_its_host_belongs_to(monkeypatch):
+    monkeypatch.setenv("MH_EVENTS_URL", "http://127.0.0.1:8301")
+    monkeypatch.setenv("GATEWAY_URL", "https://gateway.test:8443")
+    for url, system in (
+        ("https://api.github.com/repos/o/r", "github_api"),
+        ("https://github.com/o/r.git", "github_git"),
+        ("https://acme.atlassian.net/rest/api/3/issue", "tracker_jira"),
+        ("http://127.0.0.1:8301/v1/events", "event_service"),
+        ("https://gateway.test:8443/v1/structured", "model_gateway"),
+        ("https://www.githubstatus.com/api/v2/components.json", None),
+        ("http://127.0.0.1:8303/v1/goals", None),
+    ):
+        assert outside.of_url(url) == system, url
+        err = httpx.ConnectError("no route", request=httpx.Request("GET", url))
+        assert (found.id if (found := outside.classify(err)) else None) == system, url
+
+
+REASONS = [
+    ("run 2 on harness:a/b:c ended for good: run_harness failed (GatewayUnavailable): no answer", "model_gateway"),
+    ("run 1 on harness:a/b:c ended for good: run_harness failed (SandboxUnavailable): no container", "sandbox_host"),
+    ("run 1 on harness:a/b:c ended for good: ended ERROR (model_error): overloaded", "model_provider"),
+    ("every candidate failed (3 runs)", "model_provider"),
+    ("none of the 3 attempts finished", "model_provider"),
+    ("review round 2 got no verdict: harness:a/b:c: the model did not answer", "model_provider"),
+    ("its review came back clean, and its security review gave no verdict: no reply", "model_provider"),
+    ("merged as abc; the merge commit's checks did not finish in 120 minutes: deploy", "github_actions"),
+    ("merged; deploy failed on the merge commit 0123456789ab with no output a fix run could act on", "github_actions"),
+    ("run 1 ended for good: run_harness failed (CodeHostError): GitHub GET /repos/o/r answered 502: x", "github_api"),
+    ("GitHub PUT /repos/o/r/pulls/9/merge answered 503: unavailable", "github_pulls"),
+    ("git fetch origin main timed out after 120s", "github_git"),
+    ("Jira did not answer POST /rest/api/3/issue after several tries (ReadTimeout: no reply)", "tracker_jira"),
+    ("it has no RunTask workflow, for the 4th time: its workflows keep ending without finishing", "temporal"),
+    ("psycopg.OperationalError: connection to server at 10.0.0.5 failed", "database"),
+    ("GET api.github.com/repos/o/r failed after 5 tries in 45.0s: answered 503", "github_api"),
+    # Marked by the code that knew the exception's type: the mark wins over the words.
+    ("the tracker said nothing useful (outside_system tracker_jira)", "tracker_jira"),
+    # The work's own failures, and what a person refused or lacks, name no system.
+    ("run 2 finished, but pi changed nothing in o/r", None),
+    ("the review loop used its 3 fix rounds", None),
+    ("the task spent its $10.00 spend limit after 3 runs", None),
+    ("GitHub GET /repos/o/r answered 404: Not Found", None),
+    ("GitHub PUT /repos/o/r/pulls/9/merge answered 405: Required status check is expected", None),
+    (
+        "its pull request merged; the merge commit's checks: passed, but for deploy, which this merge did not break",
+        None,
+    ),
+    ("", None),
+]
+
+
+@pytest.mark.parametrize("reason, system", REASONS, ids=[r[0][:50] or "empty" for r in REASONS])
+def test_a_recorded_reason_names_its_system_and_the_works_own_failure_names_none(reason, system):
+    found = outside.classify(reason)
+    assert (found.id if found else None) == system, reason
+
+
+def test_a_reason_is_marked_once_and_a_person_never_reads_the_mark():
+    marked = outside.mark("GitHub is not answering", outside.classify(CodeHostError("no answer")))
+    assert marked == "GitHub is not answering (outside_system github_api)"
+    assert outside.mark(marked, "tracker_jira") == marked and outside.mark("as it was", None) == "as it was"
+    assert outside.marked(marked).id == "github_api" and outside.marked("as it was") is None
+    assert said.say(marked, {"tone": "formal"}).text == "GitHub is not answering."
+    assert said.leaks(said.say(marked).text) == []
+
+
+# --- down and recovery ---
+
+
+def test_a_system_is_down_after_three_give_ups_in_the_window_and_up_at_the_first_success():
+    assert (outside.GIVE_UPS, outside.WINDOW_SECONDS) == (3, 300.0)
+    seen = [outside.Seen("tracker_jira", at, False) for at in (0.0, 100.0)]
+    assert not outside.fold(seen, now=110.0).is_down("tracker_jira"), "two give-ups are not an outage"
+    seen.append(outside.Seen("tracker_jira", 200.0, False))
+    state = outside.fold(seen, now=210.0).of("tracker_jira")
+    assert state.down and state.since == 0.0 and state.source == "observed" and not state.unsettled
+
+    back = outside.fold([*seen, outside.Seen("tracker_jira", 260.0, True)], now=270.0).of("tracker_jira")
+    assert not back.down and back.recovered_at == 260.0
+    # Every other system is untouched, and one never observed is up.
+    assert not outside.fold(seen, now=210.0).is_down("github_api")
+
+
+def test_give_ups_spread_wider_than_the_window_or_with_a_success_between_are_no_outage():
+    apart = [outside.Seen("model_gateway", at, False) for at in (0.0, 400.0, 800.0)]
+    assert not outside.fold(apart, now=810.0).is_down("model_gateway")
+    between = [
+        outside.Seen("model_gateway", 0.0, False),
+        outside.Seen("model_gateway", 10.0, False),
+        outside.Seen("model_gateway", 20.0, True),
+        outside.Seen("model_gateway", 30.0, False),
+    ]
+    found = outside.fold(between, now=40.0).of("model_gateway")
+    assert not found.down and found.recovered_at is None, "it was never down, so it never recovered"
+
+
+def test_a_down_system_nothing_has_tried_for_a_window_is_tried_by_one_and_a_failure_puts_it_back_down():
+    seen = [outside.Seen("model_provider", at, False) for at in (0.0, 10.0, 20.0)]
+    quiet = outside.fold(seen, now=400.0).of("model_provider")
+    assert not quiet.down and quiet.unsettled and quiet.recovered_at is None
+    again = outside.fold([*seen, outside.Seen("model_provider", 410.0, False)], now=420.0).of("model_provider")
+    assert again.down and again.since == 0.0, "one failure after the quiet is enough: nothing worked since"
+    worked = outside.fold([*seen, outside.Seen("model_provider", 410.0, True)], now=420.0).of("model_provider")
+    assert not worked.down and not worked.unsettled and worked.recovered_at == 410.0
+
+
+async def test_what_the_code_reports_is_counted_and_an_unknown_system_or_an_unreadable_page_reads_as_up(monkeypatch):
+    assert await outside.down() == []
+    outside.gave_up("no_such_system")
+    outside.worked("sandbox_host")
+    _put_down("sandbox_host", 2)
+    assert await outside.down() == []
+    _put_down("sandbox_host", 1)
+    [found] = await outside.down()
+    assert (found.system.id, found.source) == ("sandbox_host", "observed") and found.since.tzinfo is UTC
+
+    async def unreadable() -> dict[str, str]:
+        raise httpx.ConnectError("no route to the status page")
+
+    monkeypatch.setattr(outside, "_status_page", unreadable)
+    assert [d.system.id for d in await outside.down()] == ["sandbox_host"], "an unread page takes GitHub as up"
+    outside.worked("sandbox_host")
+    health = await outside.health()
+    assert await outside.down() == [] and health.of("sandbox_host").recovered_at is not None
+    assert health.recovered_after("sandbox_host", datetime(2020, 1, 1, tzinfo=UTC)) is not None
+    assert health.recovered_after("sandbox_host", datetime(2999, 1, 1, tzinfo=UTC)) is None
+
+
+async def test_each_give_up_of_a_retried_call_counts_against_its_hosts_system_and_an_answer_ends_it():
+    answers = {"status": 503}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(answers["status"], json={})
+
+    async with httpx.AsyncClient(transport=retrying.async_transport(httpx.MockTransport(handler))) as http:
+        for _ in range(outside.GIVE_UPS):
+            assert (await http.get("https://acme.atlassian.net/rest/api/3/myself")).status_code == 503
+        assert [d.system.id for d in await outside.down()] == ["tracker_jira"]
+        # A refusal is an answer: the service is up, whatever it thought of the request.
+        answers["status"] = 404
+        await http.get("https://acme.atlassian.net/rest/api/3/myself")
+    assert await outside.down() == []
+    with httpx.Client(transport=retrying.transport(httpx.MockTransport(handler))) as http:
+        http.get("https://api.github.com/repos/o/r")
+    assert await outside.down() == []
+
+
+async def test_github_is_read_from_its_status_page_every_part_once_a_minute(monkeypatch):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(
+            200,
+            json={
+                "components": [
+                    {"name": "Actions", "status": "major_outage"},
+                    {"name": "Pull Requests", "status": "degraded_performance"},
+                    {"name": "API Requests", "status": "operational"},
+                    {"name": "Git Operations", "status": "operational"},
+                    {"name": "Pages", "status": "major_outage"},
+                ]
+            },
+        )
+
+    github_status.forget()
+    try:
+        found = await github_status.components(httpx.MockTransport(handler))
+        assert found == {"Actions": "major_outage", "Pull Requests": "degraded_performance"}
+        assert await github_status.actions_down() is True and len(calls) == 1, "one reading stands for a minute"
+    finally:
+        github_status.forget()
+
+
+async def test_a_part_of_github_its_status_page_lists_is_down_and_recovers_when_the_page_stops_listing_it(monkeypatch):
+    page = {"now": {"Actions": "major_outage", "Issues": "partial_outage"}}
+
+    async def status_page() -> dict[str, str]:
+        return page["now"]
+
+    monkeypatch.setattr(outside, "_status_page", status_page)
+    down = await outside.down()
+    assert sorted(d.system.id for d in down) == ["github_actions", "tracker_github_issues"]
+    assert {d.source for d in down} == {"status_page"}
+    since = (await outside.health()).of("github_actions").since
+    assert (await outside.health()).of("github_actions").since == since, "since when stays put between readings"
+
+    page["now"] = {}
+    health = await outside.health()
+    assert health.down() == [] and health.of("github_actions").recovered_at is not None
+    back = health.of("github_actions").recovered_at
+    assert (await outside.health()).of("github_actions").recovered_at == back, "and so does when it came back"
+
+
+async def test_services_share_what_they_observe_so_they_agree_and_a_recovery_outlives_a_restart():
+    sent: list[dict] = []
+
+    def emit(event_type: str, payload: dict | None = None, **fields: object) -> str:
+        assert event_type == "outside_observed"
+        sent.append({"payload": payload, "time_utc": datetime.now(UTC).isoformat()})
+        return "e"
+
+    def read(from_position: int = 0, limit: int = 500, **filters: object) -> dict:
+        assert filters["event_type"] == "outside_observed"
+        return {"events": list(sent)}
+
+    outside.install(emit, read)
+    _put_down("model_gateway")
+    assert len(sent) == 1, "a system that fails every call is shared once in a while, not every time"
+    sent.clear()
+    at = datetime.now(UTC).isoformat()
+    sent.extend(
+        {"payload": {"system": "tracker_jira", "ok": False, "source": "observed", "id": f"other-{n}"}, "time_utc": at}
+        for n in range(3)
+    )
+    # Another service, with nothing observed of its own, reads the same record.
+    outside.forget()
+    outside.install(emit, read)
+    assert [d.system.id for d in await outside.down()] == ["tracker_jira"]
+    outside.worked("tracker_jira")
+    assert sent[-1]["payload"]["ok"] is True, "the first answer after an outage is shared"
+    outside.forget()
+    outside.install(emit, read)
+    health = await outside.health()
+    assert health.down() == [] and health.of("tracker_jira").recovered_at is not None
+
+    def broken(*args: object, **kwargs: object) -> dict:
+        raise httpx.ConnectError("the event service is down")
+
+    outside.forget()
+    outside.install(emit, broken)
+    assert await outside.down() == [], "an unreadable record reads as all up"
+
+
+def test_the_thresholds_are_settings_checked_at_startup_and_a_bad_one_falls_back(monkeypatch, caplog):
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.delenv("MH_OUTSIDE_GIVE_UPS", raising=False)
+    assert fallback.count("MH_OUTSIDE_GIVE_UPS", 3) == 3
+    monkeypatch.setenv("MH_OUTSIDE_GIVE_UPS", "5")
+    assert fallback.count("MH_OUTSIDE_GIVE_UPS", 3) == 5 and fallback.DEFAULTED == {}
+    with caplog.at_level(logging.ERROR):
+        for bad in ("0", "-1", "many", "2.5"):
+            monkeypatch.setenv("MH_OUTSIDE_GIVE_UPS", bad)
+            assert fallback.count("MH_OUTSIDE_GIVE_UPS", 3) == 3, bad
+    assert fallback.DEFAULTED["MH_OUTSIDE_GIVE_UPS"]["fix"].startswith("Set MH_OUTSIDE_GIVE_UPS to a whole number")
+
+
+# --- the endpoint every page reads ---
+
+
+async def test_the_endpoint_lists_what_is_down_with_its_sentence_and_what_of_the_callers_work_it_holds():
+    _put_down("model_provider")
+    down = await outside.down()
+
+    class Tasks:
+        def list(self, statuses, goal_id, limit):
+            waits = {"situation": "waits_on_outside", "owner": "outside", "system": "model_provider"}
+            return [
+                {"id": "t-1", "status": "failed", "standing": waits},
+                {"id": "t-2", "status": "queued", "held": {"kind": "outside", "detail": {"system": "model_provider"}}},
+                {"id": "t-3", "status": "running", "standing": {"situation": "working", "owner": "workflow"}},
+            ]
+
+    counts = {"model_provider": 2}
+    answer = outside_api.view(down, counts, datetime(2026, 12, 2, 12, 0, tzinfo=UTC))
+    assert answer["checked_at"] == "2026-12-02T12:00:00+00:00"
+    [found] = answer["down"]
+    assert set(found) == {"id", "name", "since", "says", "url", "source", "ours", "held"}
+    assert (found["id"], found["name"], found["held"]) == ("model_provider", "Model provider", 2)
+    assert found["says"] == outside.says("model_provider") and found["url"] is None and found["ours"] is False
+    assert datetime.fromisoformat(found["since"]).tzinfo is not None
+    assert outside_api.view([], {})["down"] == []

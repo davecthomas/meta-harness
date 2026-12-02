@@ -1,3 +1,4 @@
+import { sayInline } from "../../said";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CopyId, taskName } from "../../components/TaskName";
 import { Link } from "react-router-dom";
@@ -33,6 +34,7 @@ import { describe, fold, type Line, type TileFacts } from "../../terminal";
 import { Terminal } from "../../components/Terminal";
 import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusBadge } from "../../components/ui";
 import { statusLabel } from "../../components/status";
+import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { shownStatus } from "./shownStatus";
 import { moneyText } from "../../money";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
@@ -47,9 +49,10 @@ export type Tab = (typeof TABS)[number];
 const DETAILS_KEY = "mh.task.details";
 
 // The Checks tab's name, with how the checks stand once they are known.
-function checksLabel(checks: PullChecks | null): string {
+// held: an outside system holds the task, so its checks wait with it, however they last ended.
+function checksLabel(checks: PullChecks | null, held = false): string {
   if (!checks || !checks.total) return "Checks";
-  if (checks.waiting_to_start) return "Checks (waiting)";
+  if (checks.waiting_to_start || held) return "Checks (waiting)";
   return checks.state === "pending" ? `Checks (${checks.passed}/${checks.total})` : checks.state === "failed" ? "Checks (failed)" : "Checks";
 }
 
@@ -276,6 +279,8 @@ export function TaskPage() {
   const running = status === "running";
   const ended = ["closed", "failed", "canceled"].includes(status);
   const cancellable = ["queued", "blocked", "running"].includes(status);
+  // The outside system the task waits on, when one holds it: its failure and its checks then ask nothing.
+  const system = heldBy(task);
   // What stopping it does, by where it is: said before it is stopped.
   const cancelSays =
     status === "running"
@@ -348,7 +353,7 @@ export function TaskPage() {
       <WorkflowApproval task={{ ...task, status }} onChanged={setTask} />
       <WaitingToStart task={{ ...task, status }} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />
       <TaskManagerPanel task={task} status={status} onChanged={() => void api.task(taskId).then(setTask, () => undefined)}>
-        {TITLES[status] && <TaskFailure task={task} status={status} events={events} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />}
+        {TITLES[status] && !system && <TaskFailure task={task} status={status} events={events} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />}
       </TaskManagerPanel>
       {/* The task's facts, folded away: the timeline below is what the page is for. The fold's own line keeps
           the way back to the goal. Whoever opens it finds it open on the next task too. */}
@@ -374,7 +379,7 @@ export function TaskPage() {
           items={[
             ["Status", (
               <Text size="sm">
-                {statusLabel(shown)}{task.status_reason && `: ${moneyText(task.status_reason)}`}
+                {statusLabel(shown)}{task.status_reason && `: ${sayInline(moneyText(task.status_reason))}`}
                 {task.cancel_requested && status === "running" && " (cancel requested)"}
               </Text>
             )],
@@ -406,7 +411,7 @@ export function TaskPage() {
           { value: "timeline", label: "Timeline" },
           { value: "terminal", label: "Terminal" },
           ...((task.attempts ?? 1) > 1 ? [{ value: "attempts", label: "Attempts" }] : []),
-          ...(task.pr_url ? [{ value: "changes", label: "Changes" }, { value: "checks", label: checksLabel(checks) }, { value: "reviews", label: `Reviews${rounds ? ` (${rounds.length})` : ""}` }] : []),
+          ...(task.pr_url ? [{ value: "changes", label: "Changes" }, { value: "checks", label: checksLabel(checks, !!system) }, { value: "reviews", label: `Reviews${rounds ? ` (${rounds.length})` : ""}` }] : []),
           { value: "spend", label: "Spend" },
         ]}
       />
@@ -425,7 +430,7 @@ export function TaskPage() {
           />
         ) : <Center h={120}><Loader /></Center>
       ) : tab === "checks" && task.pr_url ? (
-        <Checks checks={checks} error={checksError} />
+        <Checks checks={checks} error={checksError} system={system} />
       ) : tab === "spend" ? (
         <SpendReport taskId={task.id} status={status} />
       ) : tab === "attempts" ? (
@@ -443,6 +448,7 @@ export function TaskPage() {
           usd={spent}
           pick={onlyRun}
           planner={task.task_type === "plan"}
+          system={system}
           onOpenRun={(run) => setParams({ tab: "terminal", run })}
           onOpenReviews={(round) => setParams(round !== undefined ? { tab: "reviews", round: String(round) } : { tab: "reviews" })}
           onOpenTab={(tab) => setParams({ tab })}
@@ -461,7 +467,7 @@ export function TaskPage() {
           <Button size="compact-xs" variant="subtle" onClick={() => setParams({ tab })}>Show every run</Button>
         </Group>
       )}
-      {!onlyRun && <NowLine events={events} checks={checks} />}
+      {!onlyRun && (system ? <WaitsOnOutside system={system} /> : <NowLine events={events} checks={checks} />)}
       <Paper p={0} style={{ overflow: "hidden" }}>
         <Terminal lines={onlyRun ? lines.filter((l) => l.run === onlyRun) : lines} className="tall" onScrollTop={loadOlder} />
       </Paper>

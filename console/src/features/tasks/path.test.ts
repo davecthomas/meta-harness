@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
 import { STEP_EVENTS, candidateName, mergeChecksTitle, rows, span, steps, totals } from "./path";
+import { leaks } from "../../said";
 
 let n = 0;
 let clock = Date.parse("2026-11-11T18:00:00Z");
@@ -57,7 +58,7 @@ test("each review that asks for changes sends the task back to a new row, with w
 test("a hold for budget is a wait with its reason, how long it lasted, and what the operator answered", () => {
   const path = steps([
     ...START(), ...run(1, "task", "complex", 600, "3.50"), ...OPENED(), ...run(2, "review", "review", 50, "0.19"), REVIEWED(1, "changes", 2),
-    ...run(3, "fix", "fix", 250, "1.96", "final", "ended ERROR (spend_limit)"),
+    ...run(3, "fix", "fix", 250, "1.96", "final", "ended ERROR (spend limit)"),
     ev("budget_hold", { reason: "fix run 4 needs about $1.96" }, 1),
     ev("budget_decision", { action: "raise", max_usd: "15" }, 3600, { actor: "pat@example.com" }),
     ...run(4, "fix", "fix", 600, "2.39"),
@@ -65,7 +66,7 @@ test("a hold for budget is a wait with its reason, how long it lasted, and what 
   const hold = path.find((s) => s.title === "Waiting for more budget")!;
   expect(hold).toMatchObject({ kind: "wait", column: 0, detail: "fix run 4 needs about $1.96", notes: ["pat@example.com raised the spend limit to $15.00"] });
   expect(Date.parse(hold.end!) - Date.parse(hold.start)).toBe(3600_000);
-  expect(path.find((s) => s.runId === "t:run-3")).toMatchObject({ tone: "bad", detail: "ended ERROR (spend_limit)" });
+  expect(path.find((s) => s.runId === "t:run-3")).toMatchObject({ tone: "bad", detail: "ended ERROR (spend limit)" });
   // The failed fix run, the hold and the next fix run: the hold starts a row of its own.
   expect(rows(path).map((r) => r.steps[0].title)).toEqual(["Queued", "Fix run", "Waiting for more budget"]);
 });
@@ -81,7 +82,7 @@ test("a task the supervisor sends back for its merge shows where it was parked, 
     ...run(3, "fix", "fix", 200, "0.47"),
     ev("task_status_changed", { from: "running", to: "review_unresolved", reason: "fix round 3 changed nothing" }, 1),
   ]);
-  const parked = path.find((s) => s.title === "Ready to merge")!;
+  const parked = path.find((s) => s.title.startsWith("Ready to merge"))!;
   expect(parked).toMatchObject({ kind: "parked", column: 4, notes: ["Needs you: Merge the pull request."] });
   expect(Date.parse(parked.end!) - Date.parse(parked.start)).toBe(7260_000);
   const all = rows(path);
@@ -281,4 +282,20 @@ test("a failed try that Muxxy ran again is an earlier try, and only the last end
 test("a task that fails for good shows Failed as its outcome", () => {
   const path = steps([...START(), ...run(1, "task", "complex", 60, "0.50"), ev("task_status_changed", { from: "running", to: "failed", reason: "no change" }, 5)]);
   expect(path.at(-1)).toMatchObject({ title: "Failed", tone: "bad" });
+});
+
+test("a step never shows what was written for the log: the words are plain, and the log's text is kept for Details", () => {
+  const raw =
+    'review round 1 by harness:pi-review/claude:claude-opus-5-5 raised only follow-ups, which do not hold the merge, at fd067be49bbb; GitHub would not merge it: GitHub PUT /repos/o/r/pulls/903/merge answered 405: {"message":"5 of 5 required status checks are expected."} (mergeable_state blocked)';
+  const path = steps([
+    ev("pull_request_opened", { pr_url: "https://github.com/o/r/pull/903", files: ["a.py"] }, 10),
+    ev("pull_request_checks", { state: "none", failed: [] }, 20),
+    ev("task_status_changed", { from: "running", to: "ready", reason: raw }, 30),
+  ]);
+  const parked = path.at(-1)!;
+  expect(parked.title).toBe("Ready to merge pull request #903");
+  expect(parked.detail).toBe("GitHub hasn't run this pull request's required checks yet, so it can't merge. Muxxy starts them again once GitHub Actions is running");
+  expect(parked.raw).toBe(raw);
+  expect(path.map((s) => s.title)).toContain("Checks haven't started");
+  for (const step of path) expect(leaks(`${step.title} ${step.detail} ${step.notes.join(" ")}`)).toEqual([]);
 });

@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
 import { GoalBoard, GoalGraph, columnOf, layout, standing } from "./GoalBoard";
-import { failures } from "./GoalFailures";
+import { leftUnfinished } from "./GoalFailures";
 import { HeldActions } from "./sizing";
 import { originals } from "./splits";
 
@@ -82,12 +82,12 @@ test("an issue both parts of a split were split into again counts once for each"
   expect(column(top, [top, middle, again(11), again(12), closed(21)])).toBe("done");
 });
 
-test("the page's list of failures leaves out a replaced issue, whose retry would repeat its parts' work", () => {
+test("what an ended goal left unfinished leaves out a replaced issue, whose parts did its work", () => {
   const own = { ...FIRST, task_id: "t-1", task_status: "failed" };
   const bad = part(11, "failed");
-  expect(failures([own, { ...own, task_status: "running", task_waiting_on: "budget" }, bad])).toEqual([bad]);
+  expect(leftUnfinished([own, { ...own, task_status: "running", task_waiting_on: "budget" }, bad])).toEqual([bad]);
   const anyway = { ...own, replaced: false };
-  expect(failures([anyway])).toEqual([anyway]);
+  expect(leftUnfinished([anyway])).toEqual([anyway]);
 });
 
 test("a split with no record of what it became still gives its reason", () => {

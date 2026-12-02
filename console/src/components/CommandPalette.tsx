@@ -4,6 +4,7 @@ import { Badge, Group, Kbd, Modal, Stack, Table, Text, TextInput, UnstyledButton
 import { IconSearch } from "@tabler/icons-react";
 import { api } from "../api";
 import { errorText, ReadFailed } from "./ReadFailed";
+import { statusLabel } from "./status";
 
 // One thing the palette can do: open a page, a goal or a task, or run an action.
 export interface Command {
@@ -104,8 +105,8 @@ export function CommandPalette({ admin }: { admin: boolean }) {
           if (stale) return;
           setSearchFailed(null);
           setFound([
-            ...r.goals.map((g) => ({ group: "Goals" as const, label: g.title, detail: g.status, run: go(`/goals/${g.id}`) })),
-            ...r.tasks.map((t) => ({ group: "Tasks" as const, label: t.title, detail: t.status, run: go(`/tasks/${t.id}`) })),
+            ...r.goals.map((g) => ({ group: "Goals" as const, label: g.title, detail: statusLabel(g.status), run: go(`/goals/${g.id}`) })),
+            ...r.tasks.map((t) => ({ group: "Tasks" as const, label: t.title, detail: statusLabel(t.status), run: go(`/tasks/${t.id}`) })),
           ]);
         },
         (err) => {

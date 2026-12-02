@@ -4,6 +4,7 @@ import { IconBrandGithub } from "@tabler/icons-react";
 import { api, type Goal } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { ConnectButton } from "../github/GitHubConnect";
+import { heldBy, WaitsOnOutside } from "../../components/Outside";
 
 // Whose GitHub access the goal uses, from GET /v1/goals/{id}/acts-as.
 export interface ActsAsShown {
@@ -38,7 +39,10 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
     }
   };
   if (!found) return error ? <ErrorAlert error={error} /> : <Text size="sm" c="dimmed">Reading…</Text>;
-  const stopped = found.acts_as !== null && found.state !== "connected";
+  // While an outside system holds the goal, a connection that does not answer is that system's doing: the
+  // goal says what it waits on, and nobody is sent to reconnect an account that is fine.
+  const system = heldBy(goal);
+  const stopped = !system && found.acts_as !== null && found.state !== "connected";
   return (
     <Stack gap={6} data-testid="acts-as">
       <Group gap="xs" wrap="wrap">
@@ -56,6 +60,7 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
           ? "Its pull requests come from the app, and it works only in repos the app is installed on."
           : "Its clones, pushes and pull requests use this account's access."}
       </Text>
+      {system && <WaitsOnOutside system={system} size="xs" />}
       {stopped && (
         <Stack gap={4}>
           <Text size="sm" c="red">The goal will stop the next time it needs GitHub.{found.mine ? " Reconnect to carry on." : " Its owner can reconnect in Settings, or you can take it over."}</Text>

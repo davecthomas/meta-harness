@@ -83,7 +83,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from meta_harness import acting, db
+from meta_harness import acting, db, outside
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers.base import TrackerError
@@ -562,12 +562,21 @@ async def _take_in_one(
     workflow_files = [p for p in issue.paths if p.strip().removeprefix("./").startswith(WORKFLOW_FILES)]
     try:
         refused = await code_host.why_no_workflows(issue.repo) if workflow_files else ""
+        unread = None
     except code_host.CodeHostError as err:
-        refused = f"its access could not be read ({err}). Muxxy asks again at the next sweep"
+        # The code host did not answer: nothing says the access is missing, so no person is asked for it. The
+        # issue waits on the system that did not answer, and the next sweep asks again (outside.py).
+        unread = outside.classify(err) or outside.BY_ID["github_api"]
+        outside.gave_up(unread, str(err))
+        refused = f"whether Muxxy may change a workflow file here could not be read yet ({err})"
     if refused:
         reason = (
-            f"it changes {', '.join(workflow_files[:3])}, and Muxxy may not change a workflow file: {refused}. "
-            "Or take the workflow file out of its Paths if the rest stands without it"
+            outside.mark(f"it changes {', '.join(workflow_files[:3])}, and {refused}", unread)
+            if unread is not None
+            else (
+                f"it changes {', '.join(workflow_files[:3])}, and Muxxy may not change a workflow file: {refused}. "
+                "Or take the workflow file out of its Paths if the rest stands without it"
+            )
         )
         if not existing:
             await asyncio.to_thread(

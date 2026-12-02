@@ -72,6 +72,7 @@ history prints one line saying it replayed.
 
 import asyncio
 import json
+import re
 from datetime import timedelta
 from decimal import Decimal
 
@@ -400,7 +401,7 @@ class RunTask:
             workflow.logger.error("%s failed: %s", self._where(), result.outcome_reason)
             await self._task_status("failed", result.outcome_reason[:500], pr_url)
         elif pr_url:
-            if result.outcome == "unreviewed" or "GitHub would not merge it" in result.outcome_reason:
+            if result.outcome == "unreviewed" or "GitHub would not merge" in result.outcome_reason:
                 workflow.logger.warning("%s ended %s: %s", self._where(), result.outcome, result.outcome_reason)
             await self._task_status("ready", result.outcome_reason or "the run finished", pr_url)
         else:
@@ -1303,7 +1304,9 @@ class RunTask:
                     await self._task_status("running", waiting, loop.published.pr_url)
                 checks = await workflow.execute_activity(
                     wait_checks,
-                    ChecksRequest(repo=loop.prepared.repo, head_sha=loop.head, task_id=self._task_id),
+                    ChecksRequest(
+                        repo=loop.prepared.repo, head_sha=loop.head, task_id=self._task_id, base=loop.published.base
+                    ),
                     start_to_close_timeout=CHECKS_TIMEOUT,
                     heartbeat_timeout=CHECKS_HEARTBEAT_TIMEOUT,
                     retry_policy=CODE_HOST_RETRY,
@@ -1476,6 +1479,8 @@ class RunTask:
         within the task policy's fix rounds and the task's spend limit. Returns the outcome and why."""
         info = workflow.info()
         rounds = 0
+        # The merge's reason is a sentence; what is said after it here follows a semicolon.
+        reason = reason.rstrip(".")
         # Behind a patch: workflows from before it say nothing while they wait, and fix any failure.
         told = workflow.patched("merge-checks-judged")
         rechecked = False
@@ -1524,11 +1529,13 @@ class RunTask:
                     f"{reason}; {names} failed on the merge commit, and its fix changed nothing",
                 )
             if told and not any(f.summary.strip() for f in checks.failed):
-                # A fix run changes code, and a check that says nothing gives it nothing to change: a deploy
-                # that failed with no output is for an operator, with the check's run on the code host.
+                # A fix run changes code, and a check that says nothing gives it nothing to change. A check that
+                # fails with no output is its runner's failure more often than the code's, so the Task Manager
+                # reads this as GitHub Actions' (outside.classify): it waits while Actions is down, and retries.
+                # Reading the check's run is never what a person is asked to do.
                 return "merge_checks_failed", (
                     f"{reason}; {names} failed on the merge commit {loop.merge_sha[:12]} with no output a fix run "
-                    "could act on, so no fix run started. See the check's run on the code host"
+                    "could act on, so no fix run started"
                 )
             if rounds >= loop.max_rounds:
                 return "merge_checks_failed", (
@@ -1869,11 +1876,18 @@ class RunTask:
                 start_to_close_timeout=TASK_API_TIMEOUT,
                 retry_policy=TASK_API_RETRY,
             )
+        # The reasons below are what a person reads on the task: the pull request by its number, what happens
+        # next, and no commit, model or profile. GitHub's own refusal goes to the log only.
+        said, pr = _review_said(clean), _pull_named(loop.published.pr_url)
         if not auto:
-            why = "its goal has auto_merge off" if loop.request.goal_id else "the task has no goal to allow a merge"
-            return MergeResult(state="ready", detail=f"{clean}; {why}, so it waits for an operator")
+            why = (
+                "Its goal leaves merging to you, so press Merge on the task's page."
+                if loop.request.goal_id
+                else "It has no goal that merges it, so press Merge on the task's page."
+            )
+            return MergeResult(state="ready", detail=f"{said} {_first_upper(pr)} is ready to merge. {why}")
         if held := await self._wait_for_base(loop, clean):
-            return MergeResult(state="blocked", detail=f"{clean}; {held}")
+            return MergeResult(state="blocked", detail=f"{said} {_first_upper(pr)}: {_no_commits(held)}.")
         # A pull request that changes what runs with the control plane's own access: at Assertive and YOLO
         # another model reviews that change for security, where a person merged it before. An operator's own
         # merge needs none. Behind a patch: a workflow from before it holds such a merge for an operator.
@@ -1884,12 +1898,13 @@ class RunTask:
                 return MergeResult(
                     state="insecure",
                     head_sha=loop.head,
-                    detail=f"{clean}, and a security review did not pass it: {checked.summary}",
+                    detail=f"{said} A security review did not pass {pr}: {checked.summary.rstrip('.')}",
                     findings=list(checked.findings),
                 )
             if checked.asked and not checked.passed:
                 # Nobody is asked at this level. The round ends unresolved, which the supervisor takes on.
-                why = f"{clean}, and its security review gave no verdict: {checked.why}"
+                workflow.logger.warning("%s: the security review gave no verdict: %s", self._where(), checked.why)
+                why = f"{said} The security review of {pr} gave no verdict, so it did not merge. The Task Manager takes it on."
                 return MergeResult(state="unchecked", head_sha=loop.head, detail=why)
         merged = await workflow.execute_activity(
             merge_pr,
@@ -1919,11 +1934,11 @@ class RunTask:
                 merged.detail,
             )
         if merged.state == "merged":
-            merged.detail = f"{clean}; merged as {merged.merge_sha[:12]}"
+            merged.detail = f"{said} {_first_upper(pr)} merged."
         elif merged.state == "blocked" and merged.detail.startswith(HELD_FOR_OPERATOR):
-            merged.detail = f"{clean}; {merged.detail}"
+            merged.detail = f"{said} {_first_upper(pr)} is {merged.detail}"
         elif merged.state == "blocked":
-            merged.detail = f"{clean}; GitHub would not merge it: {merged.detail}"
+            merged.detail = _refused(said, pr, merged)
         return merged
 
     async def _fix(self, loop: "_Loop", fix: LoopPromptRequest, round_no: int) -> str:
@@ -2260,6 +2275,53 @@ class RunTask:
         if request.ceiling and route_result.tiers.index(request.ceiling) <= index:
             return None
         return route_result.tiers[index + 1]
+
+
+def _pull_named(pr_url: str) -> str:
+    """The pull request as a person is told of it: by its number, or "the pull request" for a local repo's."""
+    found = re.search(r"/pull/(\d+)$", pr_url or "")
+    return f"pull request #{found[1]}" if found else "the pull request"
+
+
+def _first_upper(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+# A commit named in a reason, " at 0123456789ab": a person has no use for it there.
+_AT_COMMIT = re.compile(r" at [0-9a-f]{7,40}\b")
+
+
+def _no_commits(text: str) -> str:
+    """The text without the commits it names."""
+    return _AT_COMMIT.sub("", text).rstrip(". ")
+
+
+def _review_said(clean: str) -> str:
+    """What the review loop's clean verdict comes to, in plain words for a merge's reason: who passed the pull
+    request, without the round, the model, the harness profile or the commit the verdict names."""
+    if clean.startswith("an operator asked for the merge"):
+        return "An operator asked for the merge."
+    if found := re.match(r"(.+?) reviewed round \d+ and asked for no change", clean):
+        return f"{_first_upper(found[1])} reviewed it and asked for no change."
+    if "dismissed every finding" in clean:
+        return "An operator dismissed every finding of the review."
+    if "raised only follow-ups" in clean:
+        return "The review passed with follow-ups only."
+    if "came back clean" in clean:
+        return "The review passed."
+    return f"{_first_upper(_no_commits(clean))}."
+
+
+def _refused(said: str, pr: str, merged: MergeResult) -> str:
+    """Why GitHub's refusal left a reviewed pull request unmerged, and what happens next, in plain words."""
+    if merged.checks == "missing":
+        return f"Ready to merge {pr} once GitHub runs its required checks. They haven't started yet."
+    if merged.checks == "pending":
+        return f"Ready to merge {pr} once its required checks finish. They are still running."
+    return (
+        f"{said} GitHub would not merge {pr} yet: a rule on its branch is not met. The Task Manager tries the "
+        "merge again, and asks you if GitHub still refuses."
+    )
 
 
 def _unresolved_conflict(clean_blocked: str, tries: int) -> str:

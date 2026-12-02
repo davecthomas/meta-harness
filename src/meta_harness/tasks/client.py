@@ -127,8 +127,8 @@ class TaskClient:
         return self._call("GET", "/v1/tasks", params=params)
 
     def held_by(self, owner: str) -> builtins.list[dict]:
-        """Every task the supervisor found this owner to have (operator, supervisor, workflow, scheduler or
-        planner), longest in their situation first."""
+        """Every task the supervisor found this owner to have (operator, supervisor, workflow, scheduler,
+        planner or outside), longest in their situation first."""
         params = {"has_it": owner, "limit": PAGE, "smoke": "true"}
         return self._every(lambda offset: self._call("GET", "/v1/tasks", params=params | {"offset": offset}))
 

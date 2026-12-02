@@ -55,7 +55,7 @@ test("the steps are one list by default: the earlier try is closed and named, an
   expect(marked).toHaveLength(1);
   const path = steps(events);
   expect(screen.getByTestId(`list-step-${path.at(-1)!.key}`).textContent).toContain("Now");
-  expect(screen.getByTestId("path-summary").textContent).toContain("Muxxy is working: its pull request is open, waiting for its checks at 0123456789ab.");
+  expect(screen.getByTestId("path-summary").textContent).toContain("Muxxy is working: its pull request is open, waiting for its checks.");
   // A step that came again says why, never only that it came back.
   for (const again of within(list).queryAllByTestId("step-again")) expect(again.textContent).not.toMatch(/^(back again|Queued again)$/i);
 

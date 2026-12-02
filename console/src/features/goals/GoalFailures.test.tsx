@@ -5,6 +5,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { IssueProgress, Task } from "../../api";
 import { theme } from "../../theme";
 import { GoalFailures, groups } from "./GoalFailures";
+import { needOf } from "./GoalBoard";
+import type { ServerNeed } from "../overview/needsYou";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -15,11 +17,18 @@ function issue(ref: string, fields: Partial<IssueProgress>): IssueProgress {
   return { ref, repo: "o/r", state: "open", depends_on: [], refused_reason: null, task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null, ...fields };
 }
 
-function show(issues: IssueProgress[], onChanged?: () => void) {
+// One need of the goal, as the one list serves it (GET /v1/needs): what asks, and about which task or issue.
+function need(action: string, about: { task_id?: string; ref?: string }): ServerNeed {
+  return { key: `${action}-${about.task_id ?? about.ref}`, asks: action, title: "", since: "", goal_id: "g-1", goal: "G", label: "", what: "", ref: about.ref ?? "", task_id: about.task_id, action } as ServerNeed;
+}
+// The list asks about the four that failed, ended unresolved or were refused, and not about the running one.
+const NEEDS = [need("retry", { task_id: "t-1" }), need("retry", { task_id: "t-5" }), need("settle_review", { task_id: "t-2" }), need("open_issue", { ref: "github:o/r#3" })];
+
+function show(issues: IssueProgress[], onChanged?: () => void, needs: ServerNeed[] = NEEDS) {
   return render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <GoalFailures issues={issues} tasks={{ "t-1": { id: "t-1", title: "Record prompts", max_usd: "12" } as Task }} onChanged={onChanged} />
+        <GoalFailures issues={issues} need={needOf(needs)} tasks={{ "t-1": { id: "t-1", title: "Record prompts", max_usd: "12" } as Task }} onChanged={onChanged} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -34,7 +43,7 @@ const ISSUES = [
 ];
 
 test("issues that failed the same way are one message: what happened, why, and what to do", () => {
-  expect(groups(ISSUES).map((g) => [g.diagnosis.kind, g.items.length])).toEqual([
+  expect(groups(ISSUES, {}, needOf(NEEDS)).map((g) => [g.diagnosis.kind, g.items.length])).toEqual([
     ["grant_spend_limit", 2],
     ["fix_rounds", 1],
     ["refused_no_checks", 1],
@@ -78,6 +87,23 @@ test("Retry all sends each task of the group back to the queue with its own spen
     ["/v1/tasks/t-5/retry", { max_usd: 10 }],
   ]);
   expect(await screen.findByRole("button", { name: "Sent back to the queue" })).toBeTruthy();
+});
+
+test("the count is the list of needs': a failed issue it does not ask about is not counted, and one it does is", () => {
+  // An outside system holds t-5: the list asks nothing about it. It asks to merge the running one's pull request.
+  const needs = [need("retry", { task_id: "t-1" }), need("merge", { task_id: "t-4" })];
+  show(ISSUES, undefined, needs);
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("2 issues need you");
+  expect(within(screen.getByTestId("failure-grant_spend_limit")).queryByRole("button", { name: /Retry all/ })).toBeNull();
+  expect(alert.textContent).not.toContain("3 fix rounds");
+  // The one with nothing wrong is on the Board, with its button.
+  expect(screen.getByTestId("goal-failures-rest").textContent).toBe("1 more is on the Board under Needs attention, each with its button.");
+});
+
+test("with no need in the list, failed issues raise no alert", () => {
+  show(ISSUES, undefined, []);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("a goal with nothing failed shows no alert", () => {

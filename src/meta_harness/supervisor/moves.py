@@ -26,6 +26,10 @@ MOVES = {
     "retry_stronger": "Run the review and its fixes again, with a stronger model writing the fixes.",
     "retry": "Send the task back to review, or run it again when it has no pull request.",
     "merge_as_is": "Merge the pull request with the last review's findings unfixed.",
+    "restart_checks": (
+        "Close and reopen the pull request, so GitHub starts its checks again from nothing, then merge it once they "
+        "pass."
+    ),
     "open_pull_request": "Open the pull request on the code host, to approve it or lift a rule only a person can.",
     "open_goal": "Open the task's goal, to resume it or approve its plan.",
     "start_over": (
@@ -33,6 +37,16 @@ MOVES = {
         "new pull request."
     ),
     "cancel": "Cancel the task. Its pull request stays open on the code host.",
+    # What only a person can give. Each button goes to where it is given.
+    "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub again.",
+    "add_model_key": "Open Settings at Model keys, to add a model key.",
+    "install_app": "Open GitHub at Muxxy's GitHub App, to install it on the repository or give it access.",
+}
+# The move that takes a person to what only they can give, by the situation that asks for it.
+PERMISSION_MOVES = {
+    "needs_github_connection": "reconnect_github",
+    "needs_model_key": "add_model_key",
+    "needs_github_app": "install_app",
 }
 
 
@@ -40,6 +54,8 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
     """The moves for an operator's task in this situation, best first. Empty where the task's page holds the
     control already (a budget hold, a review hold) or the failure's own message offers the way out."""
     conflict = facts.mergeable == "conflict"
+    if situation in PERMISSION_MOVES:
+        return (PERMISSION_MOVES[situation], "retry", "cancel")
     if situation == "review_clean_conflict":
         return ("resolve_and_merge" if facts.mergeable in ("conflict", "unknown") else "merge", "cancel")
     if situation == "review_unresolved_conflict":
@@ -51,10 +67,23 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("retry", "merge_as_is", "start_over", "cancel")
     if situation == "ready":
         return ("merge",)
-    if situation in ("merge_blocked", "merge_wait_stale", "merge_held", "merge_unreviewed", "merge_refused"):
+    if situation in ("merge_blocked", "merge_unreviewed"):
+        # What GitHub wants, an approval, or a review a person gives, is given on the pull request.
         return ("open_pull_request", "merge")
+    if situation in ("merge_held", "merge_refused"):
+        return ("merge", "open_pull_request")
+    if situation == "merge_wait_stale":
+        return ("restart_checks", "merge", "start_over")
+    if situation == "checks_missing_restarted":
+        return ("restart_checks", "start_over", "cancel")
     if situation == "merge_tries_used":
         return ("resolve_and_merge", "start_over", "cancel") if conflict else ("merge", "retry", "cancel")
+    if situation == "parked_no_pull_request":
+        return ("start_over", "cancel")
+    if situation in ("blocked_on_stuck", "blocked_on_unheld"):
+        return ("open_goal", "cancel")
+    if situation == "blocked_no_goal":
+        return ("cancel",)
     if situation == "stopped_by_switch":
         return ("retry", "open_pull_request") if facts.pull == "open" else ("retry",)
     if situation == "canceled_with_pull_request":

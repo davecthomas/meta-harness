@@ -77,7 +77,7 @@ async def test_with_every_finding_dismissed_the_round_counts_as_clean_and_no_fix
     )
 
     assert result.outcome == "merged" and not [p for p in script.prompts if p.kind == "fix"]
-    assert "an operator dismissed every finding of review round 1" in result.outcome_reason
+    assert "An operator dismissed every finding of the review." in result.outcome_reason
     assert "every finding was dismissed, so the round counts as clean" in holds[-1].reason
 
 

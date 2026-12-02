@@ -5,6 +5,7 @@ import type { MhEvent, Task } from "../../api";
 import { useAdmin } from "../../components/Role";
 import { cleanButConflicting, diagnose } from "./diagnosis";
 import { Remedies } from "./Remedies";
+import { offeredMoves } from "./TaskManagerPanel";
 
 export const TITLES: Record<string, string> = {
   failed: "This task failed",
@@ -25,12 +26,11 @@ export function TaskFailure({ task, status, events, onChanged }: { task: Task; s
   const runs = unfinished(events);
   // The Task Manager's panel, which this sits in, offers the moves when the supervisor ranked any: the ways
   // out are then said once, there.
-  const offered = task.standing?.owner === "operator" && (task.standing.moves ?? []).length > 0;
+  const offered = offeredMoves(task).length > 0;
   const found = diagnose({ status, reason: task.status_reason });
-  // The last review's verdict, from the task's events: clean means the review passed and something after it,
-  // a conflict with the base, kept the pull request from merging.
-  const lastReview = [...events].reverse().find((e) => e.event_type === "pull_request_reviewed");
-  const diagnosis = found && status === "review_unresolved" && found.kind === "fix_rounds" && lastReview?.payload.verdict === "clean" ? cleanButConflicting(found) : found;
+  // The supervisor's own finding that the review passed and a conflict with the base kept the pull request
+  // from merging (supervisor/rules.py): the failure is then said as that, not as fix rounds used up.
+  const diagnosis = found && task.standing?.situation === "review_clean_conflict" ? cleanButConflicting(found) : found;
   const heading = diagnosis?.kind === "clean_conflict" ? "The review passed, but a conflict blocks the merge" : title;
   return (
     <Alert color={status === "failed" ? "red" : "orange"} title={heading} icon={<IconAlertTriangle size={18} />} role="alert">

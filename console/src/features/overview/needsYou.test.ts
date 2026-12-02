@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, Task } from "../../api";
-import { forgetNeeds, needsYouItems, needsYouNote, reloadNeeds, type ServerNeed } from "./needsYou";
+import { forgetNeeds, needsYouItems, needsYouNote, reloadNeeds, useNeedsYou, type ServerNeed } from "./needsYou";
+import { forgetRepoHealth } from "../repos/health";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -61,4 +62,33 @@ test("every page shares one read of the list, and a read that fails keeps the li
   // Two pages asking at once make one read.
   await Promise.all([reloadNeeds(), reloadNeeds()]);
   expect(asked.filter((u) => u.startsWith("/v1/needs"))).toHaveLength(1);
+});
+
+test("a need is marked as waiting on an outside system only by the planner's own field", () => {
+  // The task's words name an outage, yet nothing served says a system holds it: the words decide nothing.
+  const mine = { id: "t-2", status: "failed", status_reason: "GitHub Actions is having an outage", standing: { owner: "operator" } } as unknown as Task;
+  const rows = needsYouItems([need({ key: "a", action: "retry", task_id: "t-1", held_by: "github_actions" }), need({ key: "b", action: "retry", task_id: "t-2" })], [mine], []);
+  expect(rows.map((r) => r.system)).toEqual(["github_actions", undefined]);
+});
+
+test("the list keeps what an outside system holds apart: it is not counted, and is not lost", async () => {
+  const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", (url: string) => {
+    // The planner serves the two lists apart: the console only draws them.
+    if (url === "/v1/needs") return answer({ needs: [need({ key: "b", action: "merge", task_id: "t-2", title: "Yours" })], waiting: [need({ key: "waiting:a", action: "open_task", task_id: "t-1", title: "Held", held_by: "github_actions" })] });
+    if (url.startsWith("/v1/tasks")) return answer({ tasks: [{ id: "t-2", status: "ready", standing: { owner: "operator" } }], total: 1 });
+    if (url.startsWith("/v1/repos/health")) return answer({ repos: [], failing: 0 });
+    return answer({ goals: [], total: 0 });
+  });
+  const seen: { items: string[]; waiting: string[] }[] = [];
+  const Probe = () => {
+    const { items, waiting } = useNeedsYou();
+    if (items) seen.push({ items: items.map((i) => i.title), waiting: waiting.map((w) => w.title) });
+    return null;
+  };
+  const { render, waitFor } = await import("@testing-library/react");
+  const { createElement } = await import("react");
+  forgetRepoHealth();
+  render(createElement(Probe));
+  await waitFor(() => expect(seen.at(-1)).toEqual({ items: ["Yours"], waiting: ["Held"] }));
 });

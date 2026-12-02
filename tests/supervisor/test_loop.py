@@ -125,12 +125,21 @@ class Host:
         # For an open pull request: what the code host says of a merge, and its head's checks.
         self.raw: dict[int, dict] = {}
         self.checks: dict[int, list] = {}
+        # The checks each base branch requires, and the pull requests whose checks were restarted.
+        self.required: dict[str, list[str]] = {}
+        self.restarted: list[int] = []
 
     async def pull_request(self, repo, number):
         return {"head": {"sha": f"head-{number}"}, **self.raw[number]}
 
     async def check_runs(self, repo, sha):
         return self.checks.get(int(sha.removeprefix("head-")), [])
+
+    async def required_checks(self, repo, branch):
+        return list(self.required.get(branch, []))
+
+    async def restart_checks(self, repo, number):
+        self.restarted.append(number)
 
     async def read_pull_request(self, repo, number):
         self.reads += 1
@@ -233,7 +242,8 @@ async def test_an_unreachable_temporal_moves_no_task(world):
     result = await supervisor.pass_once(start + GRACE * 4)
 
     assert result.recovered == [] and tasks.recovered == []
-    assert _standing(task["id"])["situation"] == "workflow_unknown"
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"], found["system"]) == ("outside", "waits_on_outside", "temporal")
 
 
 async def test_a_recovery_the_task_service_refuses_is_tried_again_after_a_longer_wait_each_time(world):
@@ -268,7 +278,7 @@ async def test_a_parked_task_no_sweep_covers_is_ended_when_its_pull_request_ends
     assert (merged["status"], closed["status"], open_["status"]) == ("closed", "canceled", "ready")
     assert swept["status"] == "ready" and _standing(swept["id"])["owner"] == "planner", "its goal's sweep ends it"
     ask = _standing(open_["id"])
-    assert ask["owner"] == "operator" and "Merge the pull request" in ask["ask"]
+    assert ask["owner"] == "operator" and "Merge pull request #13" in ask["ask"]
     assert {t for t, _, _ in events.emitted} >= {"pull_request_merged", "pull_request_closed"}
     # A pull request is read again only after a while, not on every pass.
     await supervisor.pass_once()
@@ -620,6 +630,60 @@ def test_the_moves_and_the_account_are_saved_with_a_tasks_standing_and_served():
     assert served["t-moves"]["moves"] == ["resolve_and_merge", "start_over", "cancel"]
     assert served["t-moves"]["saw"].startswith("4 of its 12 reviews passed")
     assert (served["t-working"]["moves"], served["t-working"]["saw"]) == ([], "")
+
+
+async def test_required_checks_github_never_started_are_waited_out_in_an_outage_then_restarted_then_a_persons(world):
+    """PR #903, 2026-12-02: GitHub Actions was down, so only GitGuardian reported on a branch that requires 5
+    checks. Muxxy read the checks as passed, GitHub refused the merge, and the owner was asked to approve it."""
+    _, tasks, events, workflows, host = world
+    down = {"now": True}
+
+    async def actions_down() -> bool:
+        return down["now"]
+
+    supervisor = Supervisor(tasks, events, workflows, host, actions_down=actions_down)
+    goal_id = _auto_merge_goal()
+    with db.connect(autocommit=True) as conn:
+        # A goal that asks its owner what Muxxy cannot do itself; one that asks nobody sets the task aside.
+        conn.execute("UPDATE planner.goal SET autonomy = 'standard' WHERE id = %s", (goal_id,))
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/903", goal_id=goal_id)
+    host.pulls = {903: "open"}
+    host.raw = {903: {"mergeable": True, "mergeable_state": "blocked", "base": {"ref": "main"}}}
+    host.checks = {903: [CheckRun("GitGuardian Security Checks", "completed", "success", "")]}
+    host.required = {"main": ["console", "control-plane", "e2e", "harness-pi", "image-checks"]}
+    start = datetime.now(UTC)
+
+    for minutes in (0, 30, 120):
+        await supervisor.pass_once(start + timedelta(minutes=minutes))
+        outage = _standing(task["id"])
+        assert (outage["owner"], outage["situation"], outage["system"]) == (
+            "outside",
+            "waits_on_outside",
+            "github_actions",
+        )
+        assert outage["reason"].startswith("GitHub Actions is having an outage") and not outage["ask"]
+    assert host.restarted == [] and tasks.driven == []
+
+    down["now"] = False
+    await supervisor.pass_once(start + timedelta(minutes=121))
+    assert _standing(task["id"])["situation"] == "checks_missing_waiting", "GitHub gets a while to catch up"
+    await supervisor.pass_once(start + timedelta(minutes=140))
+    assert host.restarted == [903]
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT remedy, finding, did FROM supervisor.remedy WHERE task_id = %s", (task["id"],)
+        ).fetchone()
+    assert row[0] == "restart_checks" and row[1] == "abc" and "pull request #903" in row[2]
+
+    await supervisor.pass_once(start + timedelta(minutes=141))
+    assert _standing(task["id"])["situation"] == "checks_missing_waiting", "another wait after the restart"
+    await supervisor.pass_once(start + timedelta(minutes=160))
+    assert host.restarted == [903], "once per head commit"
+    asked = _standing(task["id"])
+    assert (asked["owner"], asked["situation"]) == ("operator", "checks_missing_restarted")
+    assert asked["moves"][0] == "restart_checks" and "pull request #903" in asked["ask"]
+    assert "console, control-plane, e2e, harness-pi, image-checks" in asked["ask"]
+    assert not asked["ask"].startswith("Open") and "approv" not in asked["ask"]
 
 
 async def test_a_manual_retry_sent_as_the_remedy_runs_leaves_one_retry(world):

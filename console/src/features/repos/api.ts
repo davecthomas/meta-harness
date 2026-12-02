@@ -18,6 +18,9 @@ export interface RepoHealth {
     // The goal whose task ran the failing check, by its title.
     found_by: string;
   } | null;
+  // The outside system that was down when the base's checks failed; null when none was. A base held this way
+  // asks nothing of anyone: its checks run again once the system is back.
+  held_by?: string | null;
   // The fix for a failing base: asked of its goal's operator, or a task under way.
   fix: { asked: boolean; goal_id: string; ref: string; task_id: string; open: boolean } | null;
   usual_seconds: number | null;

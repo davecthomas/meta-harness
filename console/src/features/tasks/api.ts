@@ -136,7 +136,7 @@ export const tasksApi = {
     // pr: true for tasks with a pull request, false for tasks without one.
     // waiting: true for tasks waiting on an operator (held for budget).
     // hasIt: only the tasks the supervisor found this owner to have, longest in their situation first.
-    params: { statuses?: string[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: "operator" | "supervisor" | "workflow" | "scheduler" | "planner" },
+    params: { statuses?: string[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: "operator" | "supervisor" | "workflow" | "scheduler" | "planner" | "outside" },
     offset: number,
     limit: number,
   ): Promise<Page<Task>> => {
@@ -180,6 +180,8 @@ export const tasksApi = {
   // Starts a task with a pull request over: the pull request is closed and the task runs fresh from the base.
   restartTask: (id: string, max_usd: number) =>
     call<Task>(`/v1/tasks/${id}/restart`, { method: "POST", body: JSON.stringify({ max_usd }) }),
+  // Closes and reopens the task's pull request, so the code host starts its checks again from nothing.
+  restartChecks: (id: string) => call<Task>(`/v1/tasks/${id}/restart-checks`, { method: "POST" }),
   // Asks for the task's pull request to be merged through the merge queue.
   mergeTask: (id: string) => call<Task>(`/v1/tasks/${id}/merge`, { method: "POST" }),
   // An operator's answer to a task held for budget: raise (with a new limit, or none to look again) or end.

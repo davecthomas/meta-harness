@@ -59,6 +59,8 @@ const NUMBERS = {
 function show(costs: Costs, path = "/performance", numbers: unknown = NUMBERS, all: string[] = []) {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
+    // No outside system is down (components/Outside.tsx reads it on every page).
+    if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
     all.push(url);
     if (url.startsWith("/v1/performance")) return Promise.resolve(new Response(JSON.stringify(numbers), { status: 200, headers: { "Content-Type": "application/json" } }));
     if (url.startsWith("/v1/costs/goals")) return Promise.resolve(new Response(JSON.stringify(GOAL_COSTS), { status: 200, headers: { "Content-Type": "application/json" } }));
@@ -192,6 +194,7 @@ test("the Google Cloud page breaks the cloud bill down by the service billed", a
   const cloud = { ...COSTS, group_by: "kind", series: [{ key: "Compute Engine", usd: [1, 1.2, 1.1], total: 3.3 }, { key: "Cloud Run", usd: [0.1, 0.1, 0.1], total: 0.3 }] };
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
     asked.push(url);
     return Promise.resolve(new Response(JSON.stringify(cloud), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
