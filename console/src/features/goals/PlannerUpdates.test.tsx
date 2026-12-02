@@ -101,12 +101,12 @@ test("an update that could not be written says why and what to do, and keeps the
   expect((await screen.findByTestId("planner-update-refused", {}, { timeout: 60000 })).textContent).toContain("Ask again in a moment");
 }, 70000);
 
-test("every need comes with the button that resolves it, from its task's state now", async () => {
+test("every need comes with the button that resolves it, from the action it carries", async () => {
   const needs = [
     { what: "Approve the plan.", ref: "", action: "approve_plan" },
     { what: "Merge the CLI change.", ref: "mh:i-1", action: "merge", task_id: "t-1", pr_url: pr(9) },
-    // The model said "review", but the task's review ended with findings no fix settled: settle it here.
-    { what: "Look at the export change.", ref: "mh:i-2", action: "review", task_id: "t-2" },
+    // The planner's records say the task's review ended with findings no fix settled: settle it here.
+    { what: "Look at the export change.", ref: "mh:i-2", action: "settle_review", task_id: "t-2", pr_url: pr(8) },
     { what: "Answer the agent's question.", ref: "mh:i-3", action: "open_task", task_id: "t-3" },
     { what: "Raise the budget.", ref: "", action: "raise_budget" },
     { what: "Decide on the held issue.", ref: "jira:VL-7", action: "open_issue" },
@@ -134,7 +134,6 @@ test("every need comes with the button that resolves it, from its task's state n
   expect((await within(rows[1]).findByRole("link", { name: "See the changes" })).getAttribute("href")).toBe("/tasks/t-1?tab=changes");
   expect(await within(rows[2]).findByRole("button", { name: "Merge as is" })).toBeTruthy();
   expect(within(rows[2]).getByRole("link", { name: "See the findings" }).getAttribute("href")).toBe("/tasks/t-2?tab=reviews");
-  expect(await within(rows[3]).findByText("Under way again.")).toBeTruthy();
   expect(within(rows[3]).getByRole("link", { name: "Open the task" }).getAttribute("href")).toBe("/tasks/t-3");
   expect(within(rows[5]).getByRole("button", { name: "Show the goal's issues" })).toBeTruthy();
   expect(await within(rows[7]).findByRole("button", { name: "Run anyway" })).toBeTruthy();

@@ -423,17 +423,21 @@ def set_status(
 
 def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple[dict, str]:
     """Cancel a task that has not started, or flag a running one for the meta-harness run service to stop."""
-    task = get(conn, task_id)
-    if task["status"] in TERMINAL:
-        raise TaskError(f"the task is already {task['status']}")
-    if task["status"] in {"queued", "blocked", "ready", "review_unresolved"}:
-        return set_status(conn, task_id, "canceled", reason)
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT status FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise NotFound(task_id)
+        status = row["status"]
+        if status in TERMINAL:
+            raise TaskError(f"the task is already {status}")
+        if status in {"queued", "blocked", "ready", "review_unresolved"}:
+            return set_status(conn, task_id, "canceled", reason)
         cur.execute(
             f"UPDATE tasks.task SET cancel_requested = true, updated_at = now() WHERE id = %s RETURNING {COLUMNS}",
             (task_id,),
         )
-        return _jsonable(cur.fetchone()), task["status"]
+        return _jsonable(cur.fetchone()), status
 
 
 def mark_stopped_by_switch(conn: psycopg.Connection, task_id: str, retries: int) -> bool:
