@@ -42,7 +42,7 @@ from meta_harness.run_service.code_host import CodeHostError
 from meta_harness.supervisor import diagnose, failures, ledger, pulls, remedies, standing
 from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
-from meta_harness.supervisor.remedies.raise_limit import for_task, from_budget, over_ceiling, raise_to
+from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.run_service import routing
 from meta_harness.supervisor.rules import OPEN_STATUSES, SET_ASIDE, SWEPT, Decision, Facts, decide
@@ -319,10 +319,7 @@ class Supervisor:
 
     def _may_raise(self, task: dict, goal: dict | None) -> bool:
         """Whether a task held for budget may have its spend limit raised by the supervisor (raise_limit)."""
-        most = remedy_tries(routing.task_policy(), "raise_limit")
-        if raise_to(task, goal) is None or most <= 0:
-            return False
-        return from_budget(goal) or ledger.tries(task["id"], "raise_limit") < most
+        return will_raise(task, goal)
 
     def _remedies_left(self, task: dict) -> dict[str, Any]:
         """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,

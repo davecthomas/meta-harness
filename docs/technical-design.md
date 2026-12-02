@@ -574,7 +574,8 @@ it goes on without a person, and which known problems it must prevent.
    task policy's `max_goal_usd` ($100). A goal given no budget has no total cap, and each of its tasks still stops at
    its own limit. Reaching a goal's
    budget is an ask to its owner, with raising it as a button. The Task Manager may raise a task's own limit within
-   its rules, or end the wait. Under `budget_policy: track`, budgets are recorded and stop nothing.
+   its rules, or end the wait. While it is about to raise a limit, the budget hold hides its raise buttons (see
+   below). Under `budget_policy: track`, budgets are recorded and stop nothing.
 10. **Reduce decision drag.** Everything shown to a person helps them decide, and costs as little reading as the
     decision allows. The decision comes first, in two sentences at most, beside its buttons. Two asks that always
     follow each other are one ask. More than five of anything is a count, with the list one click away. A plan, its
@@ -778,7 +779,15 @@ or again if another approval was running. Any other refusal leaves the plan for 
 - When YOLO will take the step, the Plan page shows no buttons and says what Muxxy is doing, and the needs list
   drops the plan's needs. One check decides both, with the step's own rules (`yolo.next_step`, `yolo.for_page`). If
   the step hasn't happened within 2 minutes, the buttons come back.
-- A held issue that Muxxy will split itself asks nobody to split it until its tries run out (`auto_split.will_split`).
+- A held issue that Muxxy will split itself asks nobody to split it until its tries run out. The goal's issues
+  carry `muxxy_split` for it (`auto_split.promises`), so its Board card shows one line in place of Split and Run
+  anyway. The needs list uses the same check (`auto_split.will_split`). The 2 minutes start when Muxxy first says it
+  will make a try (`planner.auto_split_promise`). If the issue isn't split by then, the buttons and the need come
+  back with the reason. Muxxy and a pressed button both claim the split (`store.claim_split`, `store.run_anyway`),
+  so only one split happens. If the person wins, Muxxy drops its try and does not count it.
+  A Split window the operator opened before Muxxy's try stays open with its drafts until they close it, also when
+  the card moves to another Board column (the Board keeps open windows, `SplitWindows` in `sizing.tsx`). It warns
+  that Muxxy's split may go first, and a refused Create (409) says the drafts were not saved.
 
 ### Picking issues
 
@@ -1491,6 +1500,16 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `auto_split` | Split an issue that's too large | Policy, per issue; failures count |
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
 
+**The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
+held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
+for the task's own limit, the task policy gives `raise_limit` tries, the raise is within its bounds, a try is left (or
+the goal's budget bounds the raise), the task is not stopping and its goal is not canceled. The Task API serves
+`for_page` as `budget_request.manager`. While `raising` is true, the console's budget hold hides its raise buttons and
+the field, and says the Task Manager is raising the limit. Pause, Cancel and End the task still show. If the hold is
+older than 2 minutes with no raise, `raising` is false and the buttons come back with the reason. Before the remedy
+raises, it reads the task again and does nothing if the owner answered or the Task API refuses with 409, so a raise the
+owner presses as the remedy runs raises the limit once.
+
 ## REST API
 
 People, the [console](#console) and Muxxy's services use one REST API. The edge checks a user's session and role, then
@@ -2052,7 +2071,7 @@ name used more than once in the code has its module beside it.
 | `FixAgain` | `Stronger` | Repeats the review loop, with fixes on the complex tier. |
 | `Merge` | `Drive` | Sends a task back to merge its pull request. |
 | `Outcome` (`supervisor/remedies/__init__.py`) | none (dataclass) | Reports what a remedy did and what comes next. |
-| `RaiseLimit` | `Remedy` | Raises a held task's spend limit within its bounds. |
+| `RaiseLimit` | `Remedy` | Raises a held task's spend limit within its bounds. `will_raise` is the one rule for whether it will, and `for_page` serves it. |
 | `Recover` | `Remedy` | Requeues a task without a workflow, or finishes its requested cancellation. |
 | `Retry` | `Drive` | Runs a task again after a failure on the system's side. |
 | `RetryStronger` | `Stronger` | Runs a failed task again on the complex tier. |

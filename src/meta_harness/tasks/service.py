@@ -185,7 +185,28 @@ def requested(task: dict) -> dict | None:
             "ceiling_usd": f"{ceiling:.2f}",
             "over_ceiling": to > ceiling,
         }
+        if manager := _manager_raise(task):
+            request["manager"] = manager
     return request
+
+
+def _manager_raise(task: dict) -> dict | None:
+    """Whether the Task Manager is about to raise this task's limit, for the budget hold to say so
+    (raise_limit.for_page). None when it will not, or the rule cannot be read: the hold then asks as before."""
+    from meta_harness.planner import store as goal_store
+    from meta_harness.supervisor.remedies import raise_limit
+
+    try:
+        goal = None
+        if task.get("goal_id"):
+            with db.connect(autocommit=True) as conn:
+                goal = goal_store.get(conn, task["goal_id"])
+        return raise_limit.for_page(task, goal)
+    except Exception:  # noqa: BLE001 - the owner keeps the hold's buttons
+        log.warning(
+            "task %s: whether the Task Manager raises its limit could not be read", task.get("id"), exc_info=True
+        )
+        return None
 
 
 def create_app(
