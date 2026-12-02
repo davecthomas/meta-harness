@@ -71,3 +71,57 @@ test("each action's description says what happens to the task and to the pull re
   expect(describe("merge", TASK)).toContain("merge queue");
   expect(describe("done", TASK)).toContain("closed");
 });
+
+const FAILED = { ...TASK, status: "failed", pr_url: null } as Task;
+const SAYS = "The Task Manager is retrying this task.";
+const NOT = "The Task Manager did not retry this task within 2 minutes, so it is yours.";
+
+function failed(retry: object | undefined) {
+  return show({ ...FAILED, retry } as Task);
+}
+
+test("before the retry is due, Retry shows and no line", () => {
+  failed({ coming: false, says: "", until: null, reason: "" });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByText(SAYS)).toBeNull();
+});
+
+test("while the Task Manager retries, Retry is hidden and its line shows", () => {
+  failed({ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.getByText(SAYS)).toBeTruthy();
+});
+
+test("after a retry that never happens, Retry comes back with the reason", () => {
+  failed({ coming: false, says: "", until: null, reason: NOT });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.getByText(NOT)).toBeTruthy();
+  expect(screen.queryByText(SAYS)).toBeNull();
+});
+
+test("Retry comes back when the claim runs out in the browser", async () => {
+  failed({ coming: true, says: SAYS, until: new Date(Date.now() + 50).toISOString(), reason: "" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.getByText(NOT)).toBeTruthy();
+});
+
+test("with the remedy off, Retry shows with no line", () => {
+  failed({ coming: false, says: "", until: null, reason: "" });
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByText(SAYS)).toBeNull();
+});
+
+test("Cancel task shows with the retry coming and without it", () => {
+  const { unmount } = render(<div />);
+  unmount();
+  for (const retry of [{ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" }, { coming: false, says: "", until: null, reason: NOT }]) {
+    const { unmount: out } = render(
+      <MantineProvider theme={theme}>
+        <TaskActions task={{ ...TASK, retry } as Task} status="review_unresolved" merged={false} onChanged={() => undefined} onError={() => undefined} />
+      </MantineProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Cancel task" })).toBeTruthy();
+    out();
+  }
+});

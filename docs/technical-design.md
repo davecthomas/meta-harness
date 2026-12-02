@@ -1510,6 +1510,15 @@ older than 2 minutes with no raise, `raising` is false and the buttons come back
 raises, it reads the task again and does nothing if the owner answered or the Task API refuses with 409, so a raise the
 owner presses as the remedy runs raises the limit once.
 
+**A failed task while a retry is coming.** One rule, `rules.retry_coming`, says whether the Task Manager is about to
+retry a failed task: the `retry` remedy is on, the task has tries left, its wait has passed and it failed on the
+system's side within 24 hours. The Task API serves the result as `retry` (`coming`, `says`, `until`, `reason`). The
+console does not work the rule out from the task's fields. While `coming` is true, the task's actions
+(`console/src/features/tasks/TaskActions.tsx`) hide Retry and show `says`, "The Task Manager is retrying this task."
+After `until`, 2 minutes after the retry came due, `coming` is false and Retry comes back with `reason`. The console
+also hides the line once `until` has passed in the browser. With the remedy off, Retry always shows. Pause, Cancel and
+the steps only the owner can take always show.
+
 ## REST API
 
 People, the [console](#console) and Muxxy's services use one REST API. The edge checks a user's session and role, then
