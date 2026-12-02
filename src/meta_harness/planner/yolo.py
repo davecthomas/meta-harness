@@ -21,6 +21,7 @@ A step is taken once for a version of the plan (planner.yolo_step), and each is 
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from meta_harness import db
@@ -46,6 +47,88 @@ STOPS = {
     "replan": f"YOLO stopped: after {MAX_TRIES} planning runs this plan still cannot be approved.",
     "review_plan": "YOLO stopped: the plan's review did not finish.",
 }
+
+
+# How long a step Muxxy says it is taking may go untaken before its buttons come back, with why.
+STARTS_WITHIN = timedelta(minutes=2)
+# What the plan page says while Muxxy takes each step, in place of its buttons.
+DOING = {
+    "approve_plan": "Muxxy is approving the plan.",
+    "accept_fix": "Muxxy is updating the plan with the planner's fix.",
+    "fix_findings": "Muxxy is fixing the plan's serious problems.",
+    "replan": "Muxxy is planning again.",
+    "review_plan": "Muxxy is reviewing the plan.",
+    KEEP_SOUND: "Muxxy is going on with the plan's sound part.",
+}
+NOT_STARTED = "Muxxy did not take this step within 2 minutes, so it is yours."
+# The actions of the plan's decision that the needs list asks the operator about.
+PLAN_NEEDS = ("approve_plan", "accept_fix", "fix_plan")
+
+
+def allowed() -> bool:
+    """Whether the sysadmin offers YOLO now. A goal made yolo while they did takes no step once they do not."""
+    return YOLO in kinds.autonomy_modes(config_store.current_document("task_policy"))
+
+
+def next_step(goal: dict, plan: dict | None, decision: dict, has_sound: bool = False) -> str:
+    """The step Muxxy takes on the plan next, by the checks `step` makes; "" when it takes none and the
+    plan's buttons are the owner's. has_sound: whether the plan has a sound part to go on with (sound.py)."""
+    if goal.get("autonomy") != YOLO or goal.get("status") != "planning" or plan is None or not allowed():
+        return ""
+    buttons = decision.get("buttons") or []
+    if not buttons:
+        return ""
+    action = buttons[0]["action"]
+    if stopped(goal, decision):
+        return KEEP_SOUND if action == "fix_findings" and has_sound else ""
+    return action
+
+
+def taken_at(goal_id: str, action: str, version: int) -> datetime | None:
+    """When Muxxy claimed the step on this version of the plan; None when it has not."""
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT taken_at FROM planner.yolo_step WHERE goal_id = %s AND action = %s AND plan_version = %s",
+            (goal_id, action, version),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool = False) -> dict:
+    """The decision as the plan's page and the needs list show it. When Muxxy is about to take its step, it
+    has no buttons and says what Muxxy is doing (`acts`). A step it claimed and has not finished within
+    STARTS_WITHIN gives the buttons back, with why. A step it will not take says why it waits for its owner."""
+    action = next_step(goal, plan, decision, has_sound)
+    if action and plan is not None:
+        claimed = taken_at(goal["id"], action, int(plan["version"]))
+        if claimed is None or datetime.now(UTC) - claimed < STARTS_WITHIN:
+            kept = {key: value for key, value in decision.items() if key != "link"}
+            return {**kept, "says": DOING[action], "buttons": [], "acts": action}
+        return {**decision, "says": f"{NOT_STARTED} {decision['says']}"}
+    if goal.get("autonomy") == YOLO and goal.get("status") == "planning" and (why := stopped(goal, decision)):
+        return {**decision, "says": f"{why} {decision['says']}"}
+    return decision
+
+
+# The plan's page as the planner draws it (plan_api.shown), set when the planner starts: what `acting` reads.
+_shown: Callable[[dict], dict] | None = None
+
+
+def show_with(shown: Callable[[dict], dict]) -> None:
+    global _shown
+    _shown = shown
+
+
+def acting(goal: dict) -> str:
+    """The step Muxxy is taking on the goal's plan, as its page says (for_page); "" when none. A page that
+    cannot be read takes nothing away: its needs stay asked."""
+    if goal.get("autonomy") != YOLO or goal.get("status") != "planning" or _shown is None:
+        return ""
+    try:
+        return str(_shown(goal)["decision"].get("acts") or "")
+    except Exception as err:  # noqa: BLE001 - the owner keeps the plan's buttons
+        log.warning("goal %s: whether YOLO takes its plan's step could not be read: %s", goal.get("id"), err)
+        return ""
 
 
 def tries(goal_id: str, action: str) -> int:
@@ -104,19 +187,13 @@ async def step(
     button does. has_sound(plan): whether the plan has a sound part to go on with (sound.py). Nothing is taken while the plan is being written or reviewed (no buttons), for a step this
     version already had, or where `stopped` says why not.
     """
-    if goal.get("autonomy") != YOLO or goal.get("status") != "planning" or plan is None:
+    if plan is None:
         return ""
-    # A goal made yolo while the sysadmin offered it stops taking steps once they no longer do.
-    if YOLO not in kinds.autonomy_modes(config_store.current_document("task_policy")):
+    first = ((decision.get("buttons") or [{}])[0]).get("action")
+    sound = first == "fix_findings" and bool(stopped(goal, decision)) and await asyncio.to_thread(has_sound, plan)
+    action = next_step(goal, plan, decision, sound)
+    if not action:
         return ""
-    buttons = decision.get("buttons") or []
-    if not buttons:
-        return ""
-    action = buttons[0]["action"]
-    if stopped(goal, decision):
-        if action != "fix_findings" or not await asyncio.to_thread(has_sound, plan):
-            return ""
-        action = KEEP_SOUND
     owner = str(goal.get("owner") or goal.get("created_by") or "")
     who = "planner" if action in BOUNDED else owner
     if not who or not claim(goal["id"], action, int(plan["version"])):

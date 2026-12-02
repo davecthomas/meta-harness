@@ -77,6 +77,8 @@ export interface PlanAsk {
   buttons: { action: "approve_plan" | "replan" | "accept_fix" | "dismiss_fix" | "raise_budget" | "fix_findings" | "review_plan"; label: string }[];
   // A second way to act beside a running review: approve the plan as it is now.
   link?: { action: "approve_plan"; label: string };
+  // The step Muxxy is taking itself, in place of the buttons; says what it is doing.
+  acts?: string;
 }
 
 export interface PlanGlance {

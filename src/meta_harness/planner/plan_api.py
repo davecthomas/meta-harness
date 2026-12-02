@@ -120,17 +120,6 @@ def _review_usd() -> str | None:
         return None
 
 
-def _for_yolo(goal: dict, decision: dict) -> dict:
-    """The decision as a yolo goal's page shows it: it opens with why the plan waits for its owner, when it
-    does, and says the planner takes the step itself when it will."""
-    if goal.get("autonomy") != yolo.YOLO or goal.get("status") != "planning" or not decision.get("buttons"):
-        return decision
-    why = yolo.stopped(goal, decision)
-    if why:
-        return {**decision, "says": f"{why} {decision['says']}"}
-    return {**decision, "says": f"{decision['says']} YOLO will press the first button itself in a moment."}
-
-
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -181,6 +170,13 @@ def register(
                 "goal %s: the running plan review could not be canceled: %s: %s", goal_id, type(err).__name__, err
             )
 
+    def has_sound(goal: dict, plan: dict | None, asks: dict) -> bool:
+        """Whether a yolo goal whose fixes ran out has a sound part of its plan to go on with. Read only then."""
+        first = ((asks.get("buttons") or [{}])[0]).get("action")
+        if plan is None or first != "fix_findings" or not yolo.stopped(goal, asks):
+            return False
+        return sound_part(goal["id"], plan) is not None
+
     def shown(goal: dict) -> dict:
         with db.connect(autocommit=True) as conn:
             plan = plans.latest(conn, goal["id"])
@@ -193,6 +189,18 @@ def register(
         yolo_stop = None
         if goal.get("autonomy") == yolo.YOLO and plan and not goal.get("plan_task_id"):
             yolo_stop = planning_spend.refusal(goal, planning.settings(), tasks, events)
+        asks = actions.plan_decision(
+            goal,
+            # Marked when its review is about to start, so the decision asks nothing in that moment.
+            {**plan, "review_due": plan_review.due(goal, plan), "approving": approval["approving"]} if plan else plan,
+            glance,
+            suggestion,
+            _planning_usd(),
+            review,
+            _review_usd(),
+            choosing=plan is None and goal["status"] == "planning" and ready.waits_for_choice(goal["id"]),
+            yolo_stop=yolo_stop,
+        )
         return {
             # The plan's adversarial review: who reviewed, its rounds, and every finding with its status; None
             # when the plan has none.
@@ -203,23 +211,10 @@ def register(
             "planning_usd": _planning_usd(),
             # The plan's state and the one thing it asks now, with its buttons (actions.plan_decision): the Plan
             # page draws this and decides nothing itself.
-            "decision": _for_yolo(
-                goal,
-                actions.plan_decision(
-                    goal,
-                    # Marked when its review is about to start, so the decision asks nothing in that moment.
-                    {**plan, "review_due": plan_review.due(goal, plan), "approving": approval["approving"]}
-                    if plan
-                    else plan,
-                    glance,
-                    suggestion,
-                    _planning_usd(),
-                    review,
-                    _review_usd(),
-                    choosing=plan is None and goal["status"] == "planning" and ready.waits_for_choice(goal["id"]),
-                    yolo_stop=yolo_stop,
-                ),
-            ),
+            # What the plan asks of its owner, as the page shows it: when Muxxy takes the step itself, no button
+            # and what it is doing (yolo.for_page). asks: the decision before that, which Muxxy acts on.
+            "decision": yolo.for_page(goal, plan, asks, has_sound(goal, plan, asks)),
+            "asks": asks,
             # The plan's figures for a glance, and what it changes about the version it is compared with.
             "glance": glance,
             "changes": changed,
@@ -616,3 +611,4 @@ def register(
     app.state.press_plan = press
     app.state.plan_has_sound = lambda goal_id, plan: sound_part(goal_id, plan) is not None
     app.state.plan_shown = shown
+    yolo.show_with(shown)
