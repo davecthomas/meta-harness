@@ -56,9 +56,12 @@ class Events:
 
     def read(self, from_position=0, limit=500, before_position=None, **filters):
         def wanted(event):
-            return all(str(event.get(k)) in v.split(",") for k, v in filters.items())
+            tags = event.get("tags") or {}
+            return all(str(event.get(k, tags.get(k))) in v.split(",") for k, v in filters.items())
 
-        found = [e for e in self.stored.values() if e["position"] > from_position and wanted(e)][:limit]
+        found = [
+            e for e in self.stored.values() if from_position < e["position"] < (before_position or 2**62) and wanted(e)
+        ][-limit if before_position else None :][:limit]
         return {"events": found, "next_position": found[-1]["position"] if found else from_position}
 
     def types(self):
