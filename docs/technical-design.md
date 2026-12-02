@@ -757,7 +757,12 @@ or again if another approval was running. Any other refusal leaves the plan for 
 - When YOLO will take the step, the Plan page shows no buttons and says what Muxxy is doing, and the needs list
   drops the plan's needs. One check decides both, with the step's own rules (`yolo.next_step`, `yolo.for_page`). If
   the step hasn't happened within 2 minutes, the buttons come back.
-- A held issue that Muxxy will split itself asks nobody to split it until its tries run out (`auto_split.will_split`).
+- A held issue that Muxxy will split itself asks nobody to split it until its tries run out. The goal's issues
+  carry `muxxy_split` for it (`auto_split.promises`), so its Board card shows one line in place of Split and Run
+  anyway. The needs list uses the same check (`auto_split.will_split`). The 2 minutes start when Muxxy first says it
+  will make a try (`planner.auto_split_promise`). If the issue isn't split by then, the buttons and the need come
+  back with the reason. Muxxy and a pressed button both claim the split (`store.claim_split`, `store.run_anyway`),
+  so only one split happens. If the person wins, Muxxy drops its try and does not count it.
 
 ### Picking issues
 

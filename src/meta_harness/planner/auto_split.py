@@ -7,10 +7,17 @@ original told where its work went. Every try is a remedy in the supervisor's led
 with why, what was done and what comes next. A try that fails counts too, so the planner stops at the task
 policy's `remedies.auto_split` tries (default 1, 0 turns it off) and the held issue is the operator's, with its
 Split and Run anyway buttons.
+
+While Muxxy has a try left, the issue's Board card shows no Split or Run anyway and says Muxxy is splitting it
+(`promises`, served with the goal's issues). If no split came within SPLITS_WITHIN of Muxxy first saying so, the
+buttons come back with why. Muxxy and a person who presses a button as it splits both claim the split
+(store.claim_split, store.run_anyway): one wins, and Muxxy leaves an issue someone else answered without counting
+a try.
 """
 
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from meta_harness.config.kinds import remedy_tries
@@ -28,7 +35,9 @@ log = logging.getLogger("meta_harness.planner")
 REMEDY = "auto_split"
 
 
-def _held_large(goal_id: str) -> list[dict]:
+def _held_large(goal_id: str, claimed: bool = False) -> list[dict]:
+    """The goal's open issues held for their size that no one has split, run anyway or made a task of. With
+    claimed, also those whose split is claimed and whose parts are still being made (split_into empty)."""
     with db.connect(autocommit=True) as conn:
         links = store.links(conn, goal_id)
     return [
@@ -36,20 +45,64 @@ def _held_large(goal_id: str) -> list[dict]:
         for link in links
         if link["state"] == "open"
         and str(link.get("held_reason") or "").startswith("sized large")
-        and link.get("split_into") is None
+        and (link.get("split_into") is None or (claimed and link.get("split_into") == []))
         and not link.get("run_anyway")
         and not link.get("task_id")
         and not link.get("dropped")
     ]
 
 
-def will_split(goal: dict) -> set[str]:
-    """The refs of the goal's held issues Muxxy splits itself at its next sweep, by the checks `run` makes: no
-    need asks the operator to split or run one of them. Once its tries are used, the issue is theirs."""
+# How long a split Muxxy says it is making may go unmade before the card's Split and Run anyway come back.
+SPLITS_WITHIN = timedelta(minutes=2)
+# What a held issue's card says in place of its buttons while Muxxy splits it, and with them once it did not.
+SPLITTING = "Muxxy is splitting this issue."
+NOT_SPLIT = "Muxxy did not split this issue within 2 minutes, so it is yours."
+
+
+def promised_at(ref: str, attempt: int) -> datetime:
+    """When Muxxy first said it makes this try at splitting the issue. The first time it is asked is that time."""
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "INSERT INTO planner.auto_split_promise (ref, try) VALUES (%s, %s) "
+            "ON CONFLICT (ref, try) DO UPDATE SET ref = EXCLUDED.ref RETURNING promised_at",
+            (ref, attempt),
+        ).fetchone()
+    return row[0]
+
+
+def promises(goal: dict) -> dict[str, dict]:
+    """For each held issue of the goal that Muxxy splits itself, by the checks `run` makes, what its Board card
+    says: {splitting, says}. While splitting, the card has no Split or Run anyway. Once SPLITS_WITHIN has passed
+    since Muxxy first said so and the issue is still not split, splitting is False and the buttons come back,
+    saying why. An issue whose split is claimed and not yet made counts while Muxxy has a try left. Once its
+    tries are used, the issue is the operator's and is not here."""
     if goal.get("status") != "active":
-        return set()
+        return {}
     most = remedy_tries(routing.task_policy(), REMEDY)
-    return {link["ref"] for link in _held_large(goal["id"]) if ledger.tries_for_issue(link["ref"], REMEDY) < most}
+    if most <= 0:
+        return {}
+    found = {}
+    for link in _held_large(goal["id"], claimed=True):
+        tried = ledger.tries_for_issue(link["ref"], REMEDY)
+        if tried >= most:
+            continue
+        late = datetime.now(UTC) - promised_at(link["ref"], tried + 1) >= SPLITS_WITHIN
+        found[link["ref"]] = {"splitting": not late, "says": NOT_SPLIT if late else SPLITTING}
+    return found
+
+
+def will_split(goal: dict) -> set[str]:
+    """The refs of the goal's held issues Muxxy is splitting itself (`promises`): no need asks the operator to
+    split or run one of them. Once its tries are used, or the split is late, the issue is theirs."""
+    return {ref for ref, promise in promises(goal).items() if promise["splitting"]}
+
+
+def mark(goal: dict, issues: list[dict]) -> None:
+    """Give each of the goal's issues, as its page shows them, what Muxxy's own split of it says (`promises`):
+    muxxy_split is {splitting, says}, or None when Muxxy is not splitting it. The page decides nothing itself."""
+    found = promises(goal)
+    for issue in issues:
+        issue["muxxy_split"] = found.get(issue["ref"])
 
 
 def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[dict, str]]:
@@ -103,6 +156,9 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
             if failed_task is None
             else "its task failed on the strongest model, so the issue is split into smaller ones",
         }
+        if failed_task is None and not await asyncio.to_thread(_still_held, goal["id"], link["ref"]):
+            # Someone split it or ran it anyway since the list was read: nothing to draft, and no try is used.
+            continue
         try:
             issue = await goal_tracker(tracker, goal).read(link["ref"])
             if not await still_as_read(issue, link):
@@ -119,22 +175,16 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
             created = await split_issue(
                 goal, link, [(d["title"], d["body"]) for d in drafts], tracker, events, "planner", failed_task
             )
-        except (splits.SplitError, SplitRefused, TrackerError) as err:
-            log.warning(
-                "goal %s: could not split %s itself: %s. It waits for an operator", goal["id"], link["ref"], err
-            )
-            await _record(
-                events,
-                {
-                    **record,
-                    "outcome": "failed",
-                    "did": "could not split it",
-                    "next": "split it, or run it as one, from the goal's page"
-                    if tried + 1 >= most
-                    else "I try again later",
-                    "error": str(err)[:500],
-                },
-            )
+        except SplitRefused as err:
+            if err.status != 409:
+                await _failed(events, goal, link, record, tried, most, err)
+                continue
+            # Someone pressed Split or Run anyway as Muxxy drafted the parts, and theirs went first: their answer
+            # stands, Muxxy makes no second split, and the try is not counted against the issue.
+            log.info("goal %s: %s was answered while Muxxy split it: %s", goal["id"], link["ref"], err)
+            continue
+        except (splits.SplitError, TrackerError) as err:
+            await _failed(events, goal, link, record, tried, most, err)
             continue
         names = ", ".join(splits.short(r) for r in created)
         if failed_task and created:
@@ -157,6 +207,25 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
         )
         done.append(link["ref"])
     return done
+
+
+def _still_held(goal_id: str, ref: str) -> bool:
+    """Whether the issue still waits for a split: held for its size, not split, run anyway or claimed."""
+    return any(link["ref"] == ref for link in _held_large(goal_id))
+
+
+async def _failed(events: Any, goal: dict, link: dict, record: dict, tried: int, most: int, err: Exception) -> None:
+    log.warning("goal %s: could not split %s itself: %s. It waits for an operator", goal["id"], link["ref"], err)
+    await _record(
+        events,
+        {
+            **record,
+            "outcome": "failed",
+            "did": "could not split it",
+            "next": "split it, or run it as one, from the goal's page" if tried + 1 >= most else "I try again later",
+            "error": str(err)[:500],
+        },
+    )
 
 
 async def _record(events: Any, record: dict) -> None:

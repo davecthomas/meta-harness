@@ -192,6 +192,44 @@ test("an issue split already offers neither action, and neither does a closed go
   expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
 });
 
+test("while Muxxy splits a held issue itself, its card hides Split and Run anyway and says so; a late split gives them back with why", () => {
+  // Before: Muxxy is not splitting it (auto split off, or its tries used), so the buttons are the operator's.
+  const before = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, muxxy_split: null }} onChanged={() => {}} />);
+  expect(screen.getByRole("button", { name: "Run anyway" })).toBeTruthy();
+  expect(screen.queryByTestId("muxxy-splitting")).toBeNull();
+  before.unmount();
+  // During: one line, no buttons.
+  const during = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, muxxy_split: { splitting: true, says: "Muxxy is splitting this issue." } }} onChanged={() => {}} />);
+  expect(screen.getByTestId("muxxy-splitting").textContent).toBe("Muxxy is splitting this issue.");
+  expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
+  during.unmount();
+  // Late: the buttons are back, with the planner's reason.
+  const late = renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } }} onChanged={() => {}} />);
+  expect(screen.getByTestId("muxxy-split-late").textContent).toBe("Muxxy did not split this issue within 2 minutes, so it is yours.");
+  expect(screen.getByRole("button", { name: "Run anyway" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Split" })).toBeTruthy();
+  late.unmount();
+  // After: split, so neither the line nor the buttons.
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, split_into: ["github:o/r#10"], was_split: true, muxxy_split: null }} onChanged={() => {}} />);
+  expect(screen.queryByTestId("muxxy-splitting")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
+});
+
+test("Run anyway pressed as Muxxy takes the split says the planner's refusal and changes nothing", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(new Response(JSON.stringify({ detail: `${LARGE.ref} is being split: run it anyway once the split ends` }), { status: 409, headers: { "Content-Type": "application/json" } })),
+  );
+  const changed: number[] = [];
+  const late = { ...LARGE, muxxy_split: { splitting: false, says: "Muxxy did not split this issue within 2 minutes, so it is yours." } };
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={late} onChanged={() => changed.push(1)} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
+
+  expect(await screen.findByText(/is being split: run it anyway once the split ends/)).toBeTruthy();
+  expect(changed).toEqual([]);
+});
+
 test("an issue with no suggested split starts from one draft of itself", () => {
   const drafts = splitDrafts({ ...LARGE, split: [], paths: [], checks_named: [] });
   expect(drafts).toEqual([{ title: "Edit everything", body: "What to change.\n\n## Outcome\n\nWhat a reviewer sees when it is done.\n\nPaths: \n\n## Acceptance checks\n\n- " }]);

@@ -171,7 +171,9 @@ export function SplitModal(props: {
   );
 }
 
-// What a held issue's card offers: make it a task anyway, or split it into the suggested issues.
+// What a held issue's card offers: make it a task anyway, or split it into the suggested issues. While Muxxy splits
+// the issue itself, it offers neither and says so; if that split is late, the buttons come back with why. The
+// planner decides both (muxxy_split): the card only draws them.
 export function HeldActions(props: { goalId: string; label: string | null; issue: IssueProgress; readOnly?: boolean; onChanged: () => void }) {
   const [splitting, setSplitting] = useState(false);
   const [running, setRunning] = useState(false);
@@ -180,6 +182,10 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   // Already split: its parts run in its place and it closes when they are done. It offers nothing, since a
   // task of its own beside its parts would do the same work twice.
   if (props.issue.was_split) return null;
+  const muxxy = props.issue.muxxy_split;
+  if (muxxy?.splitting) {
+    return <Text size="xs" c="dimmed" data-testid="muxxy-splitting" onClick={(e) => e.stopPropagation()}>{muxxy.says}</Text>;
+  }
 
   async function runAnyway() {
     setRunning(true);
@@ -196,6 +202,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
 
   return (
     <Stack gap={4} onClick={(e) => e.stopPropagation()}>
+      {muxxy && <Text size="xs" c="dimmed" data-testid="muxxy-split-late">{muxxy.says}</Text>}
       <Group gap={6}>
         <Button size="compact-xs" variant="default" leftSection={<IconPlayerPlay size={12} />} loading={running} onClick={() => void runAnyway()}>
           Run anyway

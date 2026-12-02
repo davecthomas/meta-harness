@@ -129,6 +129,7 @@ export const TOPICS: Topic[] = [
       { kind: "heading", text: "Issue size" },
       { kind: "text", text: "When issue sizing is on, Muxxy sizes each issue as small, medium or large before its task starts. It holds a large issue because the work is too big for one pull request. Issues in an approved plan, and parts of a split issue, can start." },
       { kind: "text", text: "Muxxy tries once by default to split a held issue into smaller ones. If that fails, press Split to do it yourself, or Run anyway to keep it as one task." },
+      { kind: "text", text: "While Muxxy splits a held issue, its Board card says so and shows no Split or Run anyway. If the split hasn't happened within 2 minutes, the buttons come back with the reason. If you press one as Muxxy splits, the issue is still split only once." },
     ],
   },
   {
