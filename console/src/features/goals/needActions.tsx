@@ -21,7 +21,12 @@ export function TaskNeedAction({ taskId, onDone }: { taskId: string; onDone: () 
   const [task, setTask] = useState<Task | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    tasksApi.task(taskId).then(setTask, () => setTask(null));
+    // An answer that comes after the button is gone, or for another task, is dropped.
+    let stale = false;
+    tasksApi.task(taskId).then((found) => !stale && setTask(found), () => !stale && setTask(null));
+    return () => {
+      stale = true;
+    };
   }, [taskId]);
   const open = <Button size="xs" variant="default" component={Link} to={`/tasks/${taskId}`}>Open the task</Button>;
   if (!task) return open;
@@ -91,8 +96,15 @@ export function TaskNeedAction({ taskId, onDone }: { taskId: string; onDone: () 
 export function HeldIssueAction({ goalId, issueRef, label, fallback, onDone }: { goalId: string; issueRef: string; label: string | null; fallback: ReactNode; onDone: () => void }) {
   const [issue, setIssue] = useState<IssueProgress | null>(null);
   useEffect(() => {
-    // An answer with no list of issues shows the fallback too.
-    api.goalIssuesChecked(goalId).then((found) => setIssue((found?.issues ?? []).find((i) => i.ref === issueRef) ?? null), () => setIssue(null));
+    // An answer that comes after the button is gone is dropped. One with no list of issues shows the fallback.
+    let stale = false;
+    api.goalIssuesChecked(goalId).then(
+      (found) => !stale && setIssue((found?.issues ?? []).find((i) => i.ref === issueRef) ?? null),
+      () => !stale && setIssue(null),
+    );
+    return () => {
+      stale = true;
+    };
   }, [goalId, issueRef]);
   if (!issue) return <>{fallback}</>;
   if (issue.task_id) return <TaskNeedAction taskId={issue.task_id} onDone={onDone} />;
