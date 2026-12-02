@@ -4,8 +4,10 @@ counts and caps (tasks.store.MAX_DRIVES); past the cap rules.decide asks an oper
 
 import asyncio
 
+from meta_harness.config import kinds
 from meta_harness.supervisor import failures
 from meta_harness.supervisor.remedies import Context, Outcome, Remedy
+from meta_harness.tasks.client import TaskApiError
 from meta_harness.tasks.store import MAX_DRIVES
 
 
@@ -30,20 +32,30 @@ class Drive(Remedy):
     def counted(self, task: dict) -> bool:
         return True
 
-    async def apply(self, ctx: Context) -> Outcome:
+    async def apply(self, ctx: Context) -> Outcome | None:
         from meta_harness.supervisor.loop import spent_so_far
 
         sup, task = ctx.supervisor, ctx.task
         spent = await asyncio.to_thread(spent_so_far, sup.events, task["id"])
-        await asyncio.to_thread(
-            sup.tasks.drive,
-            task["id"],
-            self.action or self.id,
-            ctx.decision.reason,
-            str(spent),
-            self.counted(task) and ctx.decision.situation not in UNCOUNTED_SITUATIONS,
-            self.complexity,
-        )
+        status = task.get("status")
+        try:
+            await asyncio.to_thread(
+                sup.tasks.drive,
+                task["id"],
+                self.action or self.id,
+                ctx.decision.reason,
+                str(spent),
+                self.counted(task) and ctx.decision.situation not in UNCOUNTED_SITUATIONS,
+                self.complexity,
+            )
+        except TaskApiError as err:
+            # Someone sent the task back first, such as an operator's retry sent as this pass ran: the Task API
+            # refuses the second send, and the task has its one retry. Nothing is tried or recorded.
+            now = await asyncio.to_thread(sup.tasks.get, task["id"]) if err.status == 409 else task
+            if now.get("status") == status:
+                raise
+            sup.forget_reads(task["id"])
+            return None
         sup.forget_reads(task["id"])
         return Outcome("started", self.did, self.next)
 
@@ -68,3 +80,14 @@ class Retry(Drive):
     def counted(self, task: dict) -> bool:
         # A retry after the worker's own restart is not one of the task's tries.
         return not failures.restart(task.get("status_reason"))
+
+    def enabled(self, policy: dict) -> bool:
+        """Whether the task policy leaves the retry remedy on: `remedies.retry` set to 0 turns it off."""
+        return kinds.remedy_tries(policy, self.id) > 0
+
+    async def apply(self, ctx: Context) -> Outcome | None:
+        from meta_harness.run_service import routing
+
+        if not self.enabled(routing.task_policy()):
+            return None
+        return await super().apply(ctx)
