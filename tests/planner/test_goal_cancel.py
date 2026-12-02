@@ -1,6 +1,7 @@
 """Canceling a goal ends the tasks it has not started, and a goal no sweep covers reads its issues' states
 from the tracker when its page asks for them."""
 
+import asyncio
 import dataclasses
 
 import pytest
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness.planner import sweep
 from meta_harness.planner.service import create_app
+from meta_harness.trackers.base import TrackerError
 
 from .test_planner import (  # noqa: F401 - the fixtures these tests run on
     OPERATOR,
@@ -250,3 +252,70 @@ async def test_one_goals_failing_sweep_does_not_stop_the_next_goals_and_is_kept_
     assert sweeps["g-partly"]["errors"] == ["o/r: GitHub answered 502"] and sweeps["g-good"]["errors"] == []
     failing = api.get("/v1/supervisor", headers=OPERATOR).json()["sweeps_failing"]
     assert set(failing) == {"g-bad", "g-partly"}
+
+
+class _Side:
+    def __init__(self, scheme, writes_progress, post_ok=True):
+        self.scheme, self.writes_progress, self.post_ok = scheme, writes_progress, post_ok
+        self.said, self.closed = [], []
+
+    async def comment(self, ref, body):
+        if not self.post_ok:
+            raise TrackerError("refused")
+        self.said.append((ref, body))
+        return ""
+
+    async def close_unplanned(self, ref):
+        self.closed.append(ref)
+        return True
+
+
+def _close(monkeypatch, github, router=None):
+    from meta_harness.planner import cancel_issues
+    from meta_harness.trackers.router import WithOwn
+
+    ref = f"github:{REPO}#7"
+    saved = []
+
+    async def found(goal, tracker):
+        return [{"ref": ref}]
+
+    async def for_tracker(body, *args, **kwargs):
+        return body
+
+    async def run(fn, *args):
+        saved.append(args) if fn is cancel_issues._closed else None
+        return [] if fn is cancel_issues._links else None
+
+    monkeypatch.setattr(cancel_issues, "open_created", found)
+    monkeypatch.setattr(cancel_issues.outbound, "for_tracker", for_tracker)
+    monkeypatch.setattr(cancel_issues.asyncio, "to_thread", run)
+    router = router or WithOwn(github, _Side("own", True))
+    done = asyncio.run(cancel_issues.close_created({"id": "g-1"}, router, "dave", []))
+    return ref, saved, done
+
+
+def test_a_cancel_on_a_with_own_goal_comments_and_closes_the_github_issue(monkeypatch):
+    github = _Side("github", False)
+    ref, saved, done = _close(monkeypatch, github)
+
+    assert [r for r, _ in github.said] == [ref] and github.closed == [ref]
+    assert done == {"closed": [ref], "errors": []} and saved == [(ref,)]
+
+
+def test_a_comment_that_fails_is_not_saved_as_posted(monkeypatch):
+    github = _Side("github", False, post_ok=False)
+    ref, saved, done = _close(monkeypatch, github)
+
+    assert github.closed == [] and saved == [] and done["closed"] == [] and done["errors"]
+
+
+def test_a_skipped_comment_is_not_saved_as_posted_and_leaves_the_issue_open(monkeypatch):
+    class Skips(_Side):
+        async def post(self, ref, body, progress=True):
+            return False
+
+    github = Skips("github", False)
+    ref, saved, done = _close(monkeypatch, github, router=github)
+
+    assert github.closed == [] and saved == [] and "skipped" in done["errors"][0]
