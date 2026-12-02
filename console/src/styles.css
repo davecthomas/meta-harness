@@ -125,3 +125,15 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
 @media (prefers-reduced-motion: reduce) {
   .mh-ai-sparkle, .mh-ai-dots span { animation: none; opacity: 1; }
 }
+
+/* A card whose title link covers it (GoalBoard's IssueCard): a click anywhere on the card opens the title's page,
+   in a new tab with Cmd-click or a middle click. Its links, buttons and fields sit above that area and do only
+   their own action. The card shows the focus ring while its title link has the keyboard. */
+.mh-card-link { position: relative; }
+.mh-card-link .mh-card-link-target::after { content: ""; position: absolute; inset: 0; z-index: 0; }
+.mh-card-link :is(a, button, input, select, textarea, [role="button"], [role="checkbox"], [tabindex]):not(.mh-card-link-target) {
+  position: relative;
+  z-index: 1;
+}
+.mh-card-link .mh-card-link-target:focus-visible { outline: none; }
+.mh-card-link:has(.mh-card-link-target:focus-visible) { outline: 2px solid var(--mantine-primary-color-filled); outline-offset: 2px; }

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { issueUrl, type Goal, type IssueProgress, type MhEvent, type Task } from "../../api";
 import { budgetColor, budgetStanding, budgetWords } from "./budget";
 import { PrLink, StatusBadge } from "../../components/ui";
@@ -97,7 +97,6 @@ function IssueCard(props: {
   need?: ServerNeed;
   onNeedDone?: () => void;
 }) {
-  const navigate = useNavigate();
   const { issue, task } = props;
   const url = issueUrl(issue.ref);
   const to = issue.task_id ? `/tasks/${issue.task_id}` : null;
@@ -113,27 +112,30 @@ function IssueCard(props: {
       withBorder
       p="xs"
       radius="sm"
-      role={to ? "link" : undefined}
-      tabIndex={to ? 0 : undefined}
-      aria-label={to ? `Open task ${task?.title ?? issue.title ?? issue.ref}` : undefined}
-      onClick={to ? () => navigate(to) : undefined}
-      onKeyDown={to ? (e) => e.key === "Enter" && navigate(to) : undefined}
       onMouseEnter={to ? () => setHovered(true) : undefined}
       onMouseLeave={to ? () => setHovered(false) : undefined}
-      // Paper draws no focus ring of its own: a card that opens its task shows the console's ring when focused.
-      className={to ? "mantine-focus-auto" : undefined}
+      // Its title is a link to the task whose click area covers the card, below its controls (styles.css): a
+      // click anywhere but a control opens the task, and so do Cmd-click and middle-click, in a new tab.
+      className={to ? "mh-card-link" : undefined}
       data-testid="issue-card"
       // The border the timeline and the graph use. A card that opens its task has the strong one under the pointer.
       style={{
-        cursor: to ? "pointer" : "default",
         borderStyle: "solid",
         borderWidth: BOX_BORDER_WIDTH,
         borderColor: hovered ? colors.strong : colors.neutral,
       }}
     >
       <Stack gap={4}>
-        <Text size="sm" fw={500} lineClamp={2} title={task?.title ?? issue.title ?? undefined}>{task?.name || task?.title || issue.title || shortRef(issue.ref)}</Text>
-        <Group gap={6} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        <Text size="sm" fw={500} lineClamp={2} title={task?.title ?? issue.title ?? undefined}>
+          {to ? (
+            <Anchor component={Link} to={to} className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open task ${task?.title ?? issue.title ?? issue.ref}`}>
+              {task?.name || task?.title || issue.title || shortRef(issue.ref)}
+            </Anchor>
+          ) : (
+            task?.name || task?.title || issue.title || shortRef(issue.ref)
+          )}
+        </Text>
+        <Group gap={6}>
           {url ? <Anchor href={url} target="_blank" size="xs" ff="monospace">{shortRef(issue.ref)}</Anchor> : <Text size="xs" ff="monospace">{issue.ref}</Text>}
         </Group>
         <Group gap={6}>
@@ -146,7 +148,7 @@ function IssueCard(props: {
         {/* What a running task is doing now, and for how long: "Working" alone does not say. */}
         {issue.task_status === "running" && props.events && <NowLine events={props.events} compact />}
         {issue.pr_url && (
-          <Group gap={6} onClick={(e) => e.stopPropagation()}>
+          <Group gap={6}>
             <PrLink url={issue.pr_url} size="xs" />
             {checks && (
               <Tooltip label={issue.checks?.failed.length ? `Failing: ${issue.checks.failed.join(", ")}` : `Checks ${checks}`}>
@@ -157,7 +159,7 @@ function IssueCard(props: {
           </Group>
         )}
         {props.need ? (
-          <Stack gap={4} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} data-testid="card-need">
+          <Stack gap={4} data-testid="card-need">
             <Text size="xs" c="red" fw={600}>{props.said}</Text>
             <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} />
           </Stack>

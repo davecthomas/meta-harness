@@ -6,6 +6,7 @@ import type { IssueProgress, Task } from "../../api";
 import { theme } from "../../theme";
 import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, needOf, standing, type Column } from "./GoalBoard";
 import type { ServerNeed } from "../overview/needsYou";
+import boardSource from "./GoalBoard.tsx?raw";
 import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../../components/boxBorder";
 
 // A "#rrggbb" color as the browser reports a style that was set to it.
@@ -167,7 +168,7 @@ for (const scheme of ["light", "dark"] as const) {
 test("a card or node that opens its task has the strong border under the pointer, at the same width", () => {
   renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />);
   const card = within(screen.getAllByTestId("column-queued")[0]).getAllByTestId("issue-card")[0];
-  expect(card.className).toContain("mantine-focus-auto");
+  expect(card.className).toContain("mh-card-link");
   fireEvent.mouseEnter(card);
   expect(card.style.borderColor).toBe(rgb(boxBorderColors.light.strong));
   expect(card.style.borderWidth).toBe(`${BOX_BORDER_WIDTH}px`);
@@ -208,4 +209,24 @@ test("progress counts done issues and spend against the budget", () => {
   renderIn(<GoalProgress issues={ISSUES} spend={{ "t-3": 1.25, "t-5": 2.5 }} budget="10" />);
   expect(screen.getByText("1 of 8 issues done")).toBeTruthy();
   expect(screen.getByText(/\$3.75 spent of \$10.00 · about \$30.00 to finish/)).toBeTruthy();
+});
+
+test("a card's title is a real link to its task, the card is no link itself, and no link is inside another", () => {
+  renderIn(<GoalBoard issues={ISSUES} tasks={{ "t-3": task(3, "Fix the crash") }} spend={{}} />);
+  const card = within(screen.getByTestId("column-review")).getAllByTestId("issue-card")[0];
+  const title = within(card).getByRole("link", { name: "Open task Fix the crash" });
+  expect(title.getAttribute("href")).toBe("/tasks/t-3");
+  expect(title.className).toContain("mh-card-link-target");
+  expect(card.getAttribute("role")).toBeNull();
+  for (const link of document.querySelectorAll("a, button")) expect(link.parentElement?.closest("a, button")).toBeNull();
+  // A card with no task has no link to open, and nothing that looks clickable.
+  const untasked = within(screen.getByTestId("column-stopped")).getAllByTestId("issue-card").find((c) => !c.querySelector(".mh-card-link-target"))!;
+  expect(untasked.className).not.toContain("mh-card-link");
+});
+
+// The covering link and the controls above it are styles.css's; jsdom draws no styles, so the Board is checked in
+// a browser too.
+test("no part of a card stops a click: the title's link covers the card and controls sit above it", () => {
+  const card = boardSource.slice(boardSource.indexOf("function IssueCard"), boardSource.indexOf("export function GoalProgress"));
+  expect(card).not.toContain("stopPropagation");
 });
