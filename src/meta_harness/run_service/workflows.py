@@ -1049,7 +1049,14 @@ class RunTask:
                 if loop.left() <= 0 and not self._holds():
                     return SecurityResult(asked=True, why=f"the task spent its {usd(loop.limit)} spend limit")
                 harness, detail = await self._loop_run(
-                    loop, check.prompt, reviewer, "review", thinking=None, branch="", template=SECURITY_TEMPLATE
+                    loop,
+                    check.prompt,
+                    reviewer,
+                    "review",
+                    thinking=None,
+                    branch="",
+                    template=SECURITY_TEMPLATE,
+                    of_pr=False,
                 )
                 if harness is not None and harness.review:
                     return await workflow.execute_activity(
@@ -1959,13 +1966,15 @@ class RunTask:
         branch: str | None = None,
         template: str = "",
         from_run: str = "",
+        of_pr: bool = True,
     ) -> tuple[HarnessResult | None, str]:
         """A review or fix run on the pull request's branch, or on branch when given ("": the repo's default
         branch), recorded as the task's next attempt. template: the prompt's, when it is not its kind's own.
-        from_run: the run whose unpushed commit it goes on from."""
+        from_run: the run whose unpushed commit it goes on from. of_pr: False for a review-tier run that is not
+        a review of the pull request, which then takes no review round number."""
         while True:
             harness, detail = await self._one_loop_run(
-                loop, prompt, candidate, kind, thinking, merge_base, branch, template, from_run
+                loop, prompt, candidate, kind, thinking, merge_base, branch, template, from_run, of_pr
             )
             # A run that stopped at its spend limit left its work unfinished: ask for more and run it again.
             if not (_out_of_budget(harness) and self._holds()):
@@ -1982,6 +1991,7 @@ class RunTask:
         branch: str | None,
         template: str = "",
         from_run: str = "",
+        of_pr: bool = True,
     ) -> tuple[HarnessResult | None, str]:
         """One review or fix run, once the task and its goal have the budget for it."""
         info = workflow.info()
@@ -2018,6 +2028,8 @@ class RunTask:
                 decision=decision,
                 detail=detail,
                 spent_usd=str(run_spent),
+                # Behind a patch: a workflow from before it numbers every review-tier run as a round.
+                pr_review=of_pr or not workflow.patched("pr-review-rounds"),
             )
         )
         if self._task_id:
@@ -2064,7 +2076,14 @@ class RunTask:
                 return False, ""
             # On the base branch itself: the run's own branch holds nothing the base does not.
             checked, _ = await self._loop_run(
-                loop, prompt, reviewer, "review", thinking=None, branch="", template=loop_template("already_done")
+                loop,
+                prompt,
+                reviewer,
+                "review",
+                thinking=None,
+                branch="",
+                template=loop_template("already_done"),
+                of_pr=False,
             )
             if checked is not None and checked.review:
                 review = checked.review
@@ -2253,9 +2272,9 @@ def _unresolved_conflict(clean_blocked: str, tries: int) -> str:
 
 
 def _earlier_rounds(attempts: list[Attempt]) -> int:
-    """How many review rounds the task has had: its review runs that finished. A round whose first reviewer
+    """How many review rounds the task has had: its runs that reviewed the pull request and finished. A round whose first reviewer
     pair gave no verdict and whose next did counts twice, which skips a number but never repeats one."""
-    return sum(1 for a in attempts if a.tier == "review" and a.decision == "finished")
+    return sum(1 for a in attempts if a.tier == "review" and a.decision == "finished" and a.pr_review)
 
 
 class _Loop:

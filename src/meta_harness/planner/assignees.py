@@ -28,12 +28,16 @@ from meta_harness.trackers.base import ASSIGNEE, TrackerError, scheme_of
 log = logging.getLogger("meta_harness.planner.assignees")
 
 EVENT = "issue_not_assigned"
+# Recorded when an issue is assigned: it resolves the issue's earlier issue_not_assigned events.
+ASSIGNED = "issue_assigned"
 # The trackers a goal names by default, and the meta-harness's own, whose people are console users by email.
 DEFAULT_TRACKER, OWN = "github", "mh"
 # A task in one of these has started and has not ended: its issue is assigned now, if it has no one.
 STARTED = ("running", "taken_over", "ready", "review_unresolved")
-# The most issue_not_assigned events the goal's page reads, newest first.
+# The events the goal's page reads in one request; it pages back until it has all the goal's.
 EVENTS_READ = 500
+# The most requests it makes for one goal.
+MAX_PAGES = 40
 LAST = 2**62
 
 
@@ -136,6 +140,38 @@ def report(
     )
 
 
+def _record_assigned(events: Any, goal: dict, ref: str, who: Who, actor: str) -> None:
+    """Records that the issue was assigned, so an earlier refusal no longer shows on the goal's page."""
+    try:
+        events.emit(
+            ASSIGNED,
+            {"goal_id": goal["id"], "ref": ref, "person": who.person},
+            actor=actor,
+            tags={"goal_id": goal["id"]},
+        )
+    except Exception as err:  # noqa: BLE001 - a missing record never undoes the assignment
+        log.warning("goal %s: could not record that %s was assigned: %s", goal["id"], ref, err)
+
+
+def _goal_events(events: Any, goal_id: str) -> list[dict]:
+    """All the goal's issue_not_assigned and issue_assigned events, oldest first, read a page at a time."""
+    found: dict[int, dict] = {}
+    before = LAST
+    for _ in range(MAX_PAGES):
+        page = events.read(0, EVENTS_READ, before_position=before, event_type=f"{EVENT},{ASSIGNED}", goal_id=goal_id)[
+            "events"
+        ]
+        for event in page:
+            found[int(event.get("position") or 0)] = event
+        if len(page) < EVENTS_READ:
+            break
+        oldest = min(int(e.get("position") or 0) for e in page)
+        if oldest >= before:
+            break
+        before = oldest
+    return [found[position] for position in sorted(found)]
+
+
 async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -> bool | None:
     """Assigns the issue to the goal's person. Returns whether it changed; None when the attempt failed in a
     way the next one may not (a transient error that outlasted its retries)."""
@@ -149,7 +185,10 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
         log.info("goal %s: %s is assigned to no one: %s", goal["id"], ref, who.why)
         return False
     try:
-        return bool(await tracker.assign(ref, who.person))
+        changed = bool(await tracker.assign(ref, who.person))
+        if changed:
+            _record_assigned(events, goal, ref, who, actor)
+        return changed
     except AttributeError:
         # A tracker with no assign call assigns no one.
         return False
@@ -208,18 +247,23 @@ def not_assigned(events: Any, goal_id: str, links: list[dict]) -> list[dict[str,
     what to do. Empty when the events cannot be read: the page shows the rest."""
     open_refs = {link["ref"] for link in links if link.get("state") != "closed"}
     try:
-        found = events.read(0, EVENTS_READ, before_position=LAST, event_type=EVENT)["events"]
+        found = _goal_events(events, goal_id)
     except Exception as err:  # noqa: BLE001 - the page goes on without them
         log.warning("goal %s: could not read its %s events: %s", goal_id, EVENT, err)
         return []
-    out: dict[tuple[str, str], dict[str, str]] = {}
-    for event in sorted(found, key=lambda e: int(e.get("position") or 0), reverse=True):
+    refused: dict[tuple[str, str], dict[str, str]] = {}
+    for event in found:  # oldest first: an assignment drops the issue's refusals before it
         payload = event.get("payload") or {}
         if payload.get("goal_id") != goal_id or payload.get("ref") not in open_refs:
             continue
-        key = (str(payload["ref"]), str(payload.get("person") or ""))
-        out.setdefault(key, {"ref": key[0], "person": key[1], "todo": str(payload.get("todo") or "")})
-    return list(out.values())
+        ref = str(payload["ref"])
+        if event.get("event_type") == ASSIGNED:
+            refused = {key: item for key, item in refused.items() if key[0] != ref}
+            continue
+        key = (ref, str(payload.get("person") or ""))
+        refused.pop(key, None)
+        refused[key] = {"ref": ref, "person": key[1], "todo": str(payload.get("todo") or "")}
+    return list(reversed(refused.values()))
 
 
 def needs(found: list[dict[str, str]] | None, already: list[dict]) -> list[dict]:

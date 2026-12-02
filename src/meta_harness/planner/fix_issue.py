@@ -202,8 +202,8 @@ async def draft_fix(
     it cost.
 
     Raises:
-        FixError: The gateway is not set, cannot be reached after its retries, refused, or the model drafted
-            none of the parts.
+        FixError: The gateway is not set, cannot be reached after its retries, refused, or the model left a
+            marked part empty.
     """
     config = settings()
     url = os.environ.get("GATEWAY_URL", "").rstrip("/")
@@ -236,6 +236,8 @@ async def draft_fix(
     drafts = {part: text for part in parts if (text := draft_text(part, data))}
     if not drafts:
         raise FixError("the model drafted none of the parts. Try Fix with AI again, or write them in the tracker")
+    if left := [part for part in parts if part not in drafts]:
+        raise FixError(f"the model left {', '.join(left)} empty. Try Fix with AI again, or write them in the tracker")
     return drafts, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0")
 
 
