@@ -1655,6 +1655,9 @@ def create_app(
                 detail="name the label to draft from, in label or labels, or the issues picked by hand, in refs",
             )
         names = await readable(body.repos, who)
+        # Each ref is one of the goal's repos' or of the sysadmin's Jira projects, checked before any read.
+        scheme = getattr(tracker_named(body.tracker), "scheme", "") or None
+        picked = [r for r, _ in checked_refs(body.refs, names, scheme, body.tracker_settings)] if body.refs else []
         by_ref: dict[str, Any] = {}
         for name in labels:
             for found in (await open_issues(names, name, body.tracker, body.tracker_settings)).values():
@@ -1663,7 +1666,7 @@ def create_app(
         if not labels:
             source = bound_tracker(body.tracker, names, body.tracker_settings)
             try:
-                for ref in dict.fromkeys(body.refs):
+                for ref in picked:
                     by_ref[ref] = await source.read(ref)
             except TrackerError as err:
                 raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
@@ -2438,9 +2441,13 @@ def create_app(
     spec_files.register(app, operator, readable, apps)
     issue_finder.register(app, operator, readable, bound_tracker, goal_settings)
 
-    async def spec_issue(ref: str, scheme: str | None, names: list[str], settings: dict[str, str]) -> Any:
-        """An issue of a goal's tracker, read to draft the goal from: 422 says why it could not be read."""
-        spelled = [repos.get(n).name if repos.get(n) else n for n in names]
+    async def spec_issue(
+        ref: str, scheme: str | None, names: list[str], settings: dict[str, str], who: str = ""
+    ) -> Any:
+        """An issue of a goal's tracker, read to draft the goal from: 422 says why it could not be read, and
+        404 that the caller cannot read a repo named."""
+        # Every named repo is one the caller may read, as when a goal is created: the read goes out as them.
+        spelled = await readable(names, who) if names else []
         # Only an issue the goal could take: of its Jira project, or of a repo it names. New goal drafts from a
         # specification before its repos are chosen: then a GitHub issue's own repo must be one the asker's
         # goal could name, and a Jira issue is still held to the goal's project.

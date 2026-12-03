@@ -197,3 +197,44 @@ def test_an_issue_of_a_repo_the_asker_could_not_name_on_a_goal_is_not_read(world
 
     assert refused.status_code == 422 and "someone/private" in refused.json()["detail"]
     assert asked == [], "nothing was read or sent to a model"
+
+
+def test_a_repo_the_asker_cannot_read_is_403_or_404_and_the_tracker_is_never_called(world, monkeypatch):
+    client, asked, _, _ = world
+    reads: list[str] = []
+    real = Tracker.read
+
+    async def spy(self, ref):
+        reads.append(ref)
+        return await real(self, ref)
+
+    monkeypatch.setattr(Tracker, "read", spy)
+
+    refused = ask(client, spec={"ref": "github:someone/private#7"}, repos=["someone/private"])
+
+    assert refused.status_code in (403, 404) and "someone/private" in refused.json()["detail"]
+    assert reads == [] and asked == []
+
+
+def test_a_ref_outside_the_named_repos_is_422_and_the_tracker_is_never_called(world, monkeypatch):
+    client, asked, _, _ = world
+    reads: list[str] = []
+
+    async def spy(self, ref):
+        reads.append(ref)
+
+    monkeypatch.setattr(Tracker, "read", spy)
+
+    refused = ask(client, spec={"ref": "github:someone/private#7"}, repos=[REPO])
+
+    assert refused.status_code == 422 and "someone/private" in refused.json()["detail"]
+    assert reads == [] and asked == []
+
+
+def test_an_issue_of_the_askers_own_repo_is_drafted_as_before(world):
+    client, asked, _, _ = world
+
+    answered = ask(client, spec={"ref": "github:davecthomas/meta-harness#7"}, repos=[REPO])
+
+    assert answered.status_code == 200, answered.text
+    assert asked and asked[0][1] == SPEC
