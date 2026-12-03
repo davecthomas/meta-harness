@@ -5,6 +5,7 @@ import { Anchor, Alert, Badge, Button, Checkbox, Group, SegmentedControl, Table,
 import { api } from "../../api";
 import { useInfinite } from "../../hooks";
 import { TileGrid, type TileSize } from "../../components/TileGrid";
+import { SideScroll } from "../../components/SideScroll";
 import { VerdictBadge } from "./words";
 import { waitReason } from "./WaitingToStart";
 import { WaitLine } from "./WaitLine";
@@ -137,7 +138,9 @@ export function TasksPage() {
     <>
       <PageHeader title="Tasks" />
       <Group mb="md" justify="space-between" wrap="wrap" gap="sm">
-        <SegmentedControl value={filter[0]} onChange={(show) => set({ show })} data={FILTERS.map(([value, label]) => ({ value, label }))} />
+        <SideScroll chosen={filter[0]}>
+          <SegmentedControl value={filter[0]} onChange={(show) => set({ show })} data={FILTERS.map(([value, label]) => ({ value, label }))} />
+        </SideScroll>
         <Group gap="sm">
           {tiles && <Badge variant="dot" color={STREAM_COLORS[streamState] ?? "gray"} tt="none">{streamState}</Badge>}
           {tasks.total !== null && <Text size="sm" c="dimmed">{tasks.items.length} of {tasks.total}</Text>}

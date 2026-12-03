@@ -32,6 +32,7 @@ import { useEventStream } from "../../hooks";
 import { useWorkChanged } from "../goals/goalSync";
 import { describe, fold, type Line, type TileFacts } from "../../terminal";
 import { Terminal } from "../../components/Terminal";
+import { SideScroll } from "../../components/SideScroll";
 import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusBadge } from "../../components/ui";
 import { statusLabel } from "../../components/status";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
@@ -404,6 +405,7 @@ export function TaskPage() {
       )}
       <Plan events={events} running={status === "running"} />
       <div ref={tabsTop}>
+      <SideScroll chosen={tab}>
       <SegmentedControl
         mb="md"
         value={tab}
@@ -416,6 +418,7 @@ export function TaskPage() {
           { value: "spend", label: "Spend" },
         ]}
       />
+      </SideScroll>
       </div>
       {tab === "reviews" && task.pr_url ? (
         reviewsFailed && !rounds ? (

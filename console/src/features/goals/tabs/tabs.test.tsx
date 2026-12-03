@@ -245,10 +245,10 @@ test("arrow keys move focus between tabs, and the roles and labels are present",
   expect(document.activeElement).toBe(first);
 });
 
-test("the tab bar scrolls sideways at phone width and the page does not", async () => {
+test("the tab bar sits in a box that scrolls sideways at phone width, and the page does not", async () => {
   renderPage(goal("paused"));
   const list = await screen.findByRole("tablist");
-  expect(list.classList.contains("mh-tab-scroll")).toBe(true);
-  expect(list.style.overflowX).toBe("auto");
-  expect(list.style.flexWrap).toBe("nowrap");
+  // components/SideScroll.css scrolls the box below sm; the bar itself no longer scrolls.
+  expect(list.parentElement!.classList.contains("mh-side-scroll")).toBe(true);
+  expect(list.classList.contains("mh-tab-scroll")).toBe(false);
 });

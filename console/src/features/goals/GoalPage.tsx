@@ -16,6 +16,7 @@ import { GoalStanding } from "./GoalStanding";
 import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
 import { useGoalNeeds } from "../overview/needsYou";
 import { goalBadge } from "../../components/Outside";
+import { SideScroll } from "../../components/SideScroll";
 import { EVENT_BY_DO, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
@@ -461,9 +462,11 @@ export function GoalPage() {
         activateTabWithKeyboard={false}
         mt="md"
       >
-        <Tabs.List mb="md" aria-label="Goal sections" className="mh-tab-scroll" style={{ flexWrap: "nowrap", overflowX: "auto", overflowY: "hidden" }}>
-          {GOAL_TABS.map((t) => <Tabs.Tab key={t.id} value={t.id} rightSection={marks[t.id] ? <NeedMark count={marks[t.id]} /> : undefined}>{t.label}</Tabs.Tab>)}
-        </Tabs.List>
+        <SideScroll chosen={active}>
+          <Tabs.List mb="md" aria-label="Goal sections">
+            {GOAL_TABS.map((t) => <Tabs.Tab key={t.id} value={t.id} rightSection={marks[t.id] ? <NeedMark count={marks[t.id]} /> : undefined}>{t.label}</Tabs.Tab>)}
+          </Tabs.List>
+        </SideScroll>
         {GOAL_TABS.map((t) => (
           <Tabs.Panel key={t.id} value={t.id}>
             <t.component {...tabProps} />
