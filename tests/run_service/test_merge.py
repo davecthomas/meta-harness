@@ -9,7 +9,7 @@ from temporalio.testing import ActivityEnvironment
 
 import meta_harness
 from meta_harness import versioning
-from meta_harness.run_service import activities, code_host, provenance
+from meta_harness.run_service import activities, code_host, provenance, security_review
 from meta_harness.run_service.code_host import CodeHostError
 from meta_harness.run_service.provenance import COMMIT, Provenance
 from meta_harness.run_service.shared import MergeRequest
@@ -394,13 +394,56 @@ async def test_merge_pr_holds_a_change_to_ci_or_deploy_files_for_an_operator(mon
 
 
 async def test_a_change_to_the_file_the_deploy_runs_to_name_the_version_is_held_too():
-    assert activities.OPERATOR_MERGE_PATHS == (".github/", "deploy/", "src/meta_harness/versioning.py")
     held = [
         p
         for p in ("src/meta_harness/versioning.py", "src/meta_harness/money.py")
         if p.startswith(activities.OPERATOR_MERGE_PATHS)
     ]
     assert held == ["src/meta_harness/versioning.py"]
+
+
+def test_the_files_that_define_the_controls_are_held_with_the_controls():
+    """A change that loosens the gate, the push gate, the review, the sandbox, the image, the egress list or the
+    config production runs with would otherwise merge on a code review alone, through the gap it opens."""
+    assert set(activities.HELD_PATHS) == {
+        ".github/",
+        "deploy/",
+        "src/meta_harness/versioning.py",
+        "src/meta_harness/run_service/activities.py",
+        "src/meta_harness/run_service/code_host.py",
+        "src/meta_harness/run_service/security_review.py",
+        "src/meta_harness/run_service/prompts/security-",
+        "src/meta_harness/tasks/workflow_changes.py",
+        "src/meta_harness/run_service/sandbox.py",
+        "images/",
+        "samples/temporal-run-task/Makefile",
+        "samples/temporal-run-task/egress-proxy/",
+        "config/",
+    }
+    assert all(activities.HELD_PATHS.values()), "each held path names the control it holds"
+    root = Path(meta_harness.__file__).parents[2]
+    for path in activities.HELD_PATHS:
+        if path.endswith("/"):
+            assert (root / path).is_dir(), path
+        elif not path.endswith("-"):
+            assert (root / path).is_file(), path
+    assert list((root / "src/meta_harness/run_service/prompts").glob("security-*"))
+
+
+async def test_a_pull_request_github_may_not_list_whole_is_held(monkeypatch):
+    """GitHub lists 3000 of a pull request's files at most, so a held file past that would go unseen."""
+
+    async def pull_request_files(repo, number):
+        return [{"path": f"src/f{i}.py", "previous_path": None} for i in range(security_review.MAX_FILES)]
+
+    monkeypatch.setattr(code_host, "pull_request_files", pull_request_files)
+    assert await activities.operator_merge_paths("o/r", 7) == [activities.UNLISTED]
+
+    async def fewer(repo, number):
+        return (await pull_request_files(repo, number))[:-1]
+
+    monkeypatch.setattr(code_host, "pull_request_files", fewer)
+    assert await activities.operator_merge_paths("o/r", 7) == []
 
 
 async def test_merge_pr_says_when_the_base_came_in_without_changing_the_diff(monkeypatch):

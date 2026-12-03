@@ -2205,16 +2205,36 @@ async def goal_auto_merge(goal_id: str) -> bool:
 # request that changes one is never merged on its review alone. At Chill and Standard an operator asks for the
 # merge, and the supervisor's merge does not count as one. At Assertive and YOLO a security review by another
 # model has to pass the commit first (security_review.py).
-# versioning.py is among them: the deploy and the VM's boot script run it to name the version.
-OPERATOR_MERGE_PATHS = (".github/", "deploy/", "src/meta_harness/versioning.py")
+# The files that define these controls are held as well, so a change cannot loosen the gate on its own merge.
+# Each path is a prefix, with the control it holds.
+HELD_PATHS: dict[str, str] = {
+    ".github/": "CI workflows, which run with the repo's secrets",
+    "deploy/": "the deploy, which applies Terraform as the project's owner and runs scripts as root on the VM",
+    "src/meta_harness/versioning.py": "the version the deploy and the VM's boot script name",
+    "src/meta_harness/run_service/activities.py": "this list, and the merge that reads it",
+    "src/meta_harness/run_service/code_host.py": "the push gate and every write to the code host",
+    "src/meta_harness/run_service/security_review.py": "the security review a held change needs at Assertive",
+    "src/meta_harness/run_service/prompts/security-": "the security review's prompt",
+    "src/meta_harness/tasks/workflow_changes.py": "a person's approval of a workflow change",
+    "src/meta_harness/run_service/sandbox.py": "the sandbox a run is kept in",
+    "images/": "the harness image every run starts from",
+    "samples/temporal-run-task/Makefile": "the egress allow list, which production builds its proxy from",
+    "samples/temporal-run-task/egress-proxy/": "the egress proxy production runs",
+    "config/": "models, harness profiles and the task policy production runs with",
+}
+OPERATOR_MERGE_PATHS = tuple(HELD_PATHS)
 HELD_FOR_OPERATOR = "held for an operator"
+# What a pull request that GitHub may not list whole is held as: a held file could be past the end of the list.
+UNLISTED = "files GitHub does not list"
 
 
 async def operator_merge_paths(repo: str, number: int) -> list[str]:
-    """The paths a pull request changes that only an operator merges, renamed files' old paths included."""
+    """The paths a pull request changes that only an operator merges, renamed files' old paths included. A
+    list cut short at GitHub's limit is held whole, since a held path could be among the files it leaves out."""
     files = await code_host.pull_request_files(repo, number)
     paths = {p for f in files for p in (f.get("path"), f.get("previous_path")) if p}
-    return sorted(p for p in paths if p.startswith(OPERATOR_MERGE_PATHS))
+    held = sorted(p for p in paths if p.startswith(OPERATOR_MERGE_PATHS))
+    return held + [UNLISTED] if len(files) >= security_review.MAX_FILES else held
 
 
 async def _pull_passed(request: MergeRequest, repo: str, number: int) -> bool:
