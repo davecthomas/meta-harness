@@ -1222,7 +1222,13 @@ or use those secrets after a merge. Renaming one counts as changing it (`OPERATO
 | Change | Approved before | Chill, Standard or no goal | Assertive or YOLO |
 |---|---|---|---|
 | `.github/workflows/` | Push | A signed-in person approves the exact change. | Another model's security review must pass. |
-| `.github/`, `deploy/` or `src/meta_harness/versioning.py` | Merge | Only an operator's Merge can merge it. | A security review must pass, unless an operator uses Merge. |
+| A held path (`HELD_PATHS`) | Merge | Only an operator's Merge can merge it. | A security review must pass, unless an operator uses Merge. |
+
+**Held paths.** `HELD_PATHS` in `run_service/activities.py` names each path and the control it holds: `.github/`,
+`deploy/`, `versioning.py`, the files that define the gate (`activities.py`, `code_host.py`, `security_review.py` and
+its prompt, `workflow_changes.py`), the sandbox, `images/`, the egress proxy and its allow list, and `config/`. A
+change to the gate's own files is held, so it cannot loosen the gate on its own merge. A pull request whose file list
+reaches GitHub's 3,000-file limit is held too, since a held file could be past the end of the list.
 
 An operator's Merge doesn't replace the approval before a push. A Task Manager request never counts as an operator's.
 The push and merge check the approval themselves. For a security review, they also check the current autonomy level.
