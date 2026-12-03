@@ -138,3 +138,13 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
 }
 .mh-card-link .mh-card-link-target:focus-visible { outline: none; }
 .mh-card-link:has(.mh-card-link-target:focus-visible) { outline: 2px solid var(--mantine-primary-color-filled); outline-offset: 2px; }
+
+/* Header controls below the sm breakpoint (48em): 44 px touch targets, and Stop everything as an icon so the
+   bar fits a 360 px screen. Its name stays as the button's label. */
+@media (max-width: 47.99em) {
+  .header-touch { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .header-stop { min-width: 44px; width: 44px; height: 44px; padding: 0; }
+  .header-stop .mantine-Button-label { display: none; }
+  .header-stop .mantine-Button-section { margin: 0; }
+  body { overflow-x: hidden; }
+}

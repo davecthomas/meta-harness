@@ -410,3 +410,25 @@ test("an admin page opened by someone who is not an admin says so, and offers a 
   expect(viewing.textContent).toContain("You are viewing Muxxy as a regular user, who cannot open this page.");
   expect(within(viewing).getByRole("button", { name: "Back to sysadmin view" })).toBeTruthy();
 });
+
+test("at 360 px wide every header control is in the header, and the touch ones carry the 44 px class", async () => {
+  const width = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 360 });
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["admin"] });
+    if (url.startsWith("/v1/kill-switch")) return respond({ engaged: false, draining: false, running: 1 });
+    return respond({ goals: [], total: 0 }, 200);
+  });
+
+  renderAt("/goals");
+
+  const stop = await screen.findByRole("button", { name: "Stop everything" });
+  const header = document.querySelector("header") as HTMLElement;
+  expect(header.contains(stop)).toBe(true);
+  expect(stop.className).toContain("header-stop");
+  for (const name of [/^Needs you/, "Toggle theme", "Your account"]) {
+    const control = within(header).getByRole("button", { name });
+    expect(control.className).toContain("header-touch");
+  }
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+});

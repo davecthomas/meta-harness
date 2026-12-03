@@ -212,8 +212,8 @@ export function App() {
               <Image src={symbol} alt="Muxxy" h={LOGO_HEIGHT} w="auto" fit="contain" hiddenFrom="sm" />
             </Anchor>
           </Group>
-          <Group gap="xs" wrap="nowrap">
-            {who && <NewVersion />}
+          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+            {who && <Box visibleFrom="sm"><NewVersion /></Box>}
             {who && admin && <KillSwitchButton />}
             {who && <CommandPalette admin={admin} />}
             {who && <Inbox />}
@@ -361,7 +361,7 @@ function ColorSchemeToggle() {
   }
   return (
     <Tooltip label={dark ? "Light theme" : "Dark theme"}>
-      <ActionIcon variant="default" size="lg" onClick={() => choose(dark ? "light" : "dark")} aria-label="Toggle theme">
+      <ActionIcon variant="default" size="lg" className="header-touch" onClick={() => choose(dark ? "light" : "dark")} aria-label="Toggle theme">
         {dark ? <IconSun size={18} stroke={1.6} /> : <IconMoon size={18} stroke={1.6} />}
       </ActionIcon>
     </Tooltip>
@@ -372,7 +372,7 @@ function UserMenu({ who, view }: { who: string; view: View | null }) {
   return (
     <Menu position="bottom-end" width={280}>
       <Menu.Target>
-        <UnstyledButton aria-label="Your account">
+        <UnstyledButton aria-label="Your account" className="header-touch">
           <Avatar name={who} color="initials" radius="xl" size={34} />
         </UnstyledButton>
       </Menu.Target>
