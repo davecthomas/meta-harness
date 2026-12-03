@@ -234,7 +234,7 @@ class Tracker(Protocol):
 
 
 # A heading line of a description as the planner reads it, `#` to `######`, and the words it holds.
-HEADING_LINE = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
+HEADING_LINE = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.MULTILINE)
 
 
 def has_section(body: str, heading: str) -> bool:
