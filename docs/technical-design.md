@@ -1001,8 +1001,12 @@ accept a new key before it replaces an old one.
   registered when keys change and before each run they pay for.
 - When user keys are on, the goal's owner pays. An admin with no keys uses the deployment's. Any other user without
   keys can't create a goal, and their goals' model calls fail with a message that says what to do.
-- If an owner's keys pay, models from providers they have no key for are skipped. If none are left, the task ends and
-  says what to do.
+- If an owner's keys pay, models from providers they have no key for are skipped, reviewers included. If none are
+  left, the task ends and says what to do.
+- A user may set one provider's key alone, so each tier lists two models of each provider, and the reviewers do too.
+  A one-key user's failed run moves on to their provider's second model, and their work is reviewed by it. Saving AI
+  models refuses a document that leaves such a user a tier with no model or a model with no reviewer
+  (`ai_models.one_provider`).
 - A run's grant names the profile. `user_keys.stamp` adds it to other model calls that user's keys pay for, including
   the writing pass.
 - Embeddings and the deployment's own work use the deployment's keys. If a user's key is missing, the call fails and
