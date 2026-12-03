@@ -178,6 +178,7 @@ test("the time a task waits for the code host's checks counts as waiting, and is
   // Queued for 5 seconds, then the two waits for checks.
   expect(sum.waited).toBe((5 + 300 + 420) * 1000);
   expect(sum.waited).toBeLessThan(sum.elapsed);
+  expect(sum.worked).toBe(sum.elapsed - sum.waited);
 
   // A wait for checks still going counts up to now.
   const going = steps([ev("task_created", { status: "queued" }), ev("task_admitted", {}, 5), ...run(3, "task", "standard", 60, "0.05"), ev("pull_request_opened", { pr_url: "https://github.com/o/r/pull/9" }, 4)]);
