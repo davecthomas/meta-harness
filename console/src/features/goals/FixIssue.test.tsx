@@ -101,7 +101,7 @@ test("the draft shows beside the issue's text; accept sends the edited draft onc
   const draft = await openDraft();
   expect(asked.find((a) => a.url === DRAFT_URL)?.body).toEqual({ ref: REF });
   // Each part beside what the issue has now: no checks, and the paths it names.
-  expect(within(draft).getByTestId("fix-now-acceptance_checks").textContent).toBe("Nothing");
+  expect(within(draft).getByTestId("fix-now-acceptance_checks").textContent).toBe("None parsed");
   expect(within(draft).getByTestId("fix-now-paths").textContent).toBe("Paths: src/save.py");
   expect(within(draft).getByText("Its paths may not cover the change: it leaves out the tests")).toBeTruthy();
   const checks = within(draft).getByRole("textbox", { name: "Draft of Acceptance checks" }) as HTMLTextAreaElement;
