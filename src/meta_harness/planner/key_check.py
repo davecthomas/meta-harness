@@ -25,14 +25,16 @@ def _request(provider: str, key: str) -> tuple[str, dict[str, str]]:
         return "https://api.anthropic.com/v1/models?limit=1", {"x-api-key": key, "anthropic-version": "2023-06-01"}
     if provider == "openai":
         return "https://api.openai.com/v1/models", {"Authorization": f"Bearer {key}"}
+    if provider == "typesafe":
+        return "https://api.typesafe.ai/v1/models", {"Authorization": f"Bearer {key}"}
     return "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", {"x-goog-api-key": key}
 
 
 # The answers that mean the key does not work. An OpenAI key may be limited to making model calls: it is then
 # refused its list of models (403), and works for what Muxxy uses it for. Google answers 400 for a wrong key.
-REFUSALS = {"anthropic": (401, 403), "openai": (401,), "google": (400, 401, 403)}
+REFUSALS = {"anthropic": (401, 403), "openai": (401,), "google": (400, 401, 403), "typesafe": (401, 403)}
 # The answers that mean the provider knows the key: used too fast (429), or OpenAI's limited key.
-KNOWN = {"anthropic": (429,), "openai": (403, 429), "google": (429,)}
+KNOWN = {"anthropic": (429,), "openai": (403, 429), "google": (429,), "typesafe": (429,)}
 
 
 async def check(provider: str, key: str, transport: httpx.AsyncBaseTransport | None = None) -> None:

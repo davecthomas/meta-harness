@@ -98,7 +98,7 @@ def test_a_user_sets_a_key_and_reads_back_only_that_it_is_set(keys):
     ana = _user("ana")
 
     before = client.get("/v1/me/keys", headers=_as(ana)).json()
-    assert before["enabled"] is True and [k["set"] for k in before["keys"]] == [False, False, False]
+    assert before["enabled"] is True and [k["set"] for k in before["keys"]] == [False, False, False, False]
 
     saved = client.put("/v1/me/keys/anthropic", json={"key": f"  {KEY}\n"}, headers=_as(ana))
 
@@ -113,12 +113,27 @@ def test_a_user_sets_a_key_and_reads_back_only_that_it_is_set(keys):
     assert KEY not in json.dumps(events.events), "nor is it in an event"
 
 
+def test_a_typesafe_key_for_jev_is_the_users_own_and_goes_in_their_profile(keys):
+    """Jev, the router's classifier, runs on the user's own TypeSafe key, as every other model does."""
+    client, gateway, _, store = keys
+    ana = _user("ana")
+
+    listed = {k["provider"]: k["name"] for k in client.get("/v1/me/keys", headers=_as(ana)).json()["keys"]}
+    assert listed["typesafe"] == "TypeSafe (Jev)"
+    assert client.put("/v1/me/keys/typesafe", json={"key": KEY}, headers=_as(ana)).status_code == 200
+    ref = user_keys.credential_ref(ana, "typesafe")
+    assert ref != user_keys.credential_ref(_user("bo"), "typesafe"), "no two users share one"
+    assert (store / "meta-harness" / ref).read_text() == KEY
+    assert gateway.profiles[user_keys.user_id(ana)] == {"providers": {"typesafe": {"credential_ref": ref}}}
+
+
 @pytest.mark.parametrize(
     ("provider", "host", "header"),
     [
         ("anthropic", "api.anthropic.com", "x-api-key"),
         ("openai", "api.openai.com", "authorization"),
         ("google", "generativelanguage.googleapis.com", "x-goog-api-key"),
+        ("typesafe", "api.typesafe.ai", "authorization"),
     ],
 )
 def test_a_key_is_checked_with_its_own_provider_in_a_header_and_never_in_the_address(keys, provider, host, header):
@@ -136,6 +151,7 @@ def test_a_key_is_checked_with_its_own_provider_in_a_header_and_never_in_the_add
         ("anthropic", 403, 422, "Anthropic refused this key"),
         ("openai", 401, 422, "OpenAI refused this key"),
         ("google", 400, 422, "Google refused this key"),
+        ("typesafe", 401, 422, "TypeSafe (Jev) refused this key"),
         ("anthropic", 404, 502, "Anthropic could not check the key"),
         ("openai", httpx.ConnectError("down"), 502, "OpenAI could not be reached"),
     ],
@@ -200,7 +216,7 @@ def test_one_users_keys_are_not_anothers(keys):
 
     theirs = client.get("/v1/me/keys", headers=_as(bo)).json()
 
-    assert [k["set"] for k in theirs["keys"]] == [False, False, False]
+    assert [k["set"] for k in theirs["keys"]] == [False, False, False, False]
     assert user_keys.user_id(bo) not in gateway.profiles
 
 
@@ -226,7 +242,7 @@ def test_a_bad_key_an_unknown_provider_and_a_gateway_that_refuses_each_say_what_
     short = client.put("/v1/me/keys/anthropic", json={"key": "sk with spaces"}, headers=_as(ana))
     assert short.status_code == 422 and "paste the whole key" in short.json()["detail"]
     unknown = client.put("/v1/me/keys/mistral", json={"key": KEY}, headers=_as(ana))
-    assert unknown.status_code == 404 and "Use one of anthropic, openai, google" in unknown.json()["detail"]
+    assert unknown.status_code == 404 and "Use one of anthropic, openai, google, typesafe" in unknown.json()["detail"]
 
     gateway.refuse = "credential_rejected"
     refused = client.put("/v1/me/keys/google", json={"key": KEY}, headers=_as(ana))

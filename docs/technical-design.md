@@ -991,8 +991,8 @@ their console session must return it. Otherwise, the planner asks GitHub for no 
   and push access to every GitHub repo in it. The change records `goal_acts_as_changed`.
 
 **Model keys.** `MH_USER_KEYS` is `off`, `gcp:<project>` or `file:<directory>`. Any other value stops the service. A
-user can save one key each for Anthropic, OpenAI and Google. The provider must accept a new key before it replaces an
-old one.
+user can save one key each for Anthropic, OpenAI, Google and TypeSafe, whose key pays for Jev. The provider must
+accept a new key before it replaces an old one.
 
 - Keys are stored only in the selected secret store, never in an event or log. Postgres has the key's id, its last
   four characters, and when it was saved. Model profiles contain key ids, not keys. The HTTP Gateway profile is

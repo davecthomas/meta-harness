@@ -97,7 +97,8 @@ Every record that exists when this change is deployed gets an owner in one migra
 
 ## Model keys
 
-A user has up to three keys, one for each provider: Anthropic, OpenAI and Google.
+A user has one key for each provider: Anthropic, OpenAI, Google and TypeSafe. TypeSafe's key pays for Jev, the
+router's classifier.
 
 1. The user pastes their keys into Settings.
 2. Muxxy writes each key to Secret Manager and keeps only its ID. Muxxy builds the ID from the user's ID and
