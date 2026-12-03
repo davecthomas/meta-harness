@@ -1,6 +1,7 @@
 import { Anchor, Group, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import type { MhEvent } from "../../api";
+import { when } from "../../components/ui";
 import { CandidateName } from "./words";
 
 // Where each of a task's runs came from, as the run service recorded it before the run started (the
@@ -57,9 +58,28 @@ export function originText(origin: RunOrigin): string {
   return parts.join(", ");
 }
 
+const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+
+// When a run began and ended: it starts at its run_provenance event and ends at the last event with its run id.
+// A run with no later event is still going.
+export function runSpan(origin: RunOrigin, events: MhEvent[]): string {
+  const start = events.find((e) => e.event_type === PROVENANCE_EVENT && e.position === origin.position);
+  if (!start) return "";
+  const last = events
+    .filter((e) => (e.run_id ?? e.payload?.run_id) === origin.runId && e.position > origin.position)
+    .sort((a, b) => b.position - a.position)[0];
+  if (!last) return `${when(start.time_utc)} to now, still running`;
+  const from = new Date(start.time_utc);
+  const to = new Date(last.time_utc);
+  const end = sameDay(from, to)
+    ? to.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZoneName: "short" })
+    : when(last.time_utc);
+  return `${when(start.time_utc)} to ${end}`;
+}
+
 export function RunProvenance({ events }: { events: MhEvent[] }) {
   const origins = provenanceOf(events);
-  if (!origins.length) return null;
+  if (!origins.length) return <Text size="sm" c="dimmed" data-testid="run-provenance-none">Not recorded for this task's runs</Text>;
   const parent = origins.find((o) => o.parentTaskId)?.parentTaskId;
   return (
     <Stack gap={4} data-testid="run-provenance">
@@ -70,7 +90,7 @@ export function RunProvenance({ events }: { events: MhEvent[] }) {
       )}
       {origins.map((o) => (
         <Group key={o.position} gap="xs" wrap="nowrap" data-testid="run-origin">
-          <Text size="sm">{originText(o)}</Text>
+          <Text size="sm">{originText(o)} · {runSpan(o, events)}</Text>
           <CandidateName pair={o.candidate} />
         </Group>
       ))}
