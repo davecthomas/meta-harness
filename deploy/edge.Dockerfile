@@ -25,4 +25,8 @@ COPY --from=console /console/dist ./console/dist
 ARG MH_VERSION=
 ENV PATH=/app/.venv/bin:$PATH \
     MH_VERSION=$MH_VERSION
+# Run as a system user with a fixed UID and no login shell. It reads /app and writes nothing.
+RUN groupadd --system --gid 10001 edge \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin edge
+USER 10001:10001
 CMD ["sh", "-c", "exec mh edge serve --host 0.0.0.0 --port ${PORT:-8080}"]

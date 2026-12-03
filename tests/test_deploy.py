@@ -992,3 +992,16 @@ def test_the_gateway_restart_waits_for_running_calls_and_systemd_waits_longer():
     graceful = int(re.search(r"--timeout-graceful-shutdown (\d+)", unit).group(1))
     stop = int(re.search(r"^TimeoutStopSec=(\d+)$", unit, re.M).group(1))
     assert stop > graceful, "systemd waits longer than uvicorn does"
+
+
+def test_the_edge_image_runs_as_a_non_root_user():
+    lines = [ln.strip() for ln in (ROOT / "deploy" / "edge.Dockerfile").read_text().splitlines()]
+    start = max(i for i, ln in enumerate(lines) if ln.startswith("FROM "))
+    stage = lines[start:]
+    users = [i for i, ln in enumerate(stage) if ln.startswith("USER ")]
+    assert users, "the last stage sets no USER"
+    user = stage[users[-1]].split()[1].split(":")[0]
+    assert user not in ("root", "0")
+    last_copy = max(i for i, ln in enumerate(stage) if ln.startswith("COPY "))
+    cmd = next(i for i, ln in enumerate(stage) if ln.startswith("CMD "))
+    assert last_copy < users[-1] < cmd
