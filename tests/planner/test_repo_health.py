@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import db
-from meta_harness.planner import repos
+from meta_harness.planner import repo_health, repos
 from meta_harness.run_service import code_host
 
 from .test_planner import OPERATOR, migrated  # noqa: F401
@@ -228,3 +228,49 @@ def test_the_last_deploy_is_read_from_the_default_branchs_checks_whoever_merged(
         "title": "fix/plain-text: every screen says what it shows (#773)",
     }
     assert found[green]["deployed"] is None, "its deploy job did not run on the newest commit"
+
+
+def test_a_running_deploy_is_found_by_name_and_shown_running(world, named, monkeypatch):  # noqa: F811
+    """A running check has no duration yet. It is still the deploy job: the card asks for no name."""
+    client, _, _, _ = world
+    red, green = named
+
+    async def check_details(repo, ref):
+        deploy = {"name": "deploy to Google Cloud", "seconds": None, "status": "in_progress", "conclusion": None,
+                  "started_at": "2026-12-02T23:45:00Z", "completed_at": None, "url": "https://run/2"}  # fmt: skip
+        return (
+            [{"name": "tests", "seconds": 300, "status": "completed", "conclusion": "success"}, deploy]
+            if repo == red
+            else []
+        )
+
+    async def head_commit(repo):
+        return {"sha": "abc123", "title": "a change"}
+
+    monkeypatch.setattr(code_host, "check_details", check_details)
+    monkeypatch.setattr(code_host, "head_commit", head_commit)
+    _feature(client, repos=[red], statement="Add CSV export")
+
+    found = _health(client, red, green)
+
+    assert (found[red]["deploy_check"], found[red]["deploy_check_found"]) == ("deploy to Google Cloud", True)
+    assert (found[red]["deployed"]["state"], found[red]["deployed"]["check"]) == ("running", "deploy to Google Cloud")
+
+
+def test_gather_looks_for_the_deploy_job_among_all_names_else_among_the_timed_checks(world, named):  # noqa: F811
+    """A running deploy is in the names, not in the usual times. With no names, the timed checks are read."""
+    client, _, tasks, events = world[0], world[1], world[3], world[1]
+    red, _ = named
+    _feature(client, repos=[red], statement="Add CSV export")
+    key = red.lower()
+    timed = {key: {"tests": 300}}
+    row = lambda found: next(r for r in found if r["repo"] == red)  # noqa: E731
+
+    running = row(repo_health.gather(tasks, events, timed, None, {key: ["tests", "deploy to Google Cloud"]}))
+    assert (running["deploy_check"], running["deploy_check_found"]) == ("deploy to Google Cloud", True)
+
+    timed_only = row(repo_health.gather(tasks, events, {key: {"tests": 300, "deploy prod": 90}}))
+    assert (timed_only["deploy_check"], timed_only["deploy_check_found"]) == ("deploy prod", True)
+
+    none = row(repo_health.gather(tasks, events, timed, None, {key: ["tests"]}))
+    assert (none["deploy_check"], none["deploy_check_found"]) == ("", False)
