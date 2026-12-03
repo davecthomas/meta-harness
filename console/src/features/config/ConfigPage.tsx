@@ -5,6 +5,7 @@ import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
 import { useAdmin } from "../../components/Role";
+import { SideScroll } from "../../components/SideScroll";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { DataTable, ErrorAlert, PageHeader, SectionTitle, when } from "../../components/ui";
 import { TaskPolicyView, type Staging } from "./ConfigViews";
@@ -52,6 +53,7 @@ export function ConfigPage() {
   // The repositories' settings are on the Repos page, with everything else about a repo: the old address goes there.
   if (kind === "repos") return <Navigate to="/repos?tab=settings" replace />;
   if (!kinds) return error ? <ErrorAlert error={error} /> : <Center h={240}><Loader /></Center>;
+  const shown = kinds.some((k) => tabbed(k) && k.kind === kind) ? kind : kinds.find(tabbed)?.kind ?? null;
   return (
     <>
       <PageHeader
@@ -63,13 +65,15 @@ export function ConfigPage() {
           Versions saved here are stored, but the services use them only once MH_CONFIG_SOURCE is db.
         </Alert>
       )}
-      <Tabs value={kinds.some((k) => tabbed(k) && k.kind === kind) ? kind : kinds.find(tabbed)?.kind ?? null} onChange={(value) => value && setParams({ kind: value })} keepMounted={false}>
-        <Tabs.List mb="lg">
-          {kinds.filter(tabbed).map((k) => (
-            // The tab names the kind alone, so the row fits one line; its version is in the panel under it.
-            <Tabs.Tab key={k.kind} value={k.kind}>{k.title}</Tabs.Tab>
-          ))}
-        </Tabs.List>
+      <Tabs value={shown} onChange={(value) => value && setParams({ kind: value })} keepMounted={false}>
+        <SideScroll chosen={shown}>
+          <Tabs.List mb="lg">
+            {kinds.filter(tabbed).map((k) => (
+              // The tab names the kind alone, so the row fits one line; its version is in the panel under it.
+              <Tabs.Tab key={k.kind} value={k.kind}>{k.title}</Tabs.Tab>
+            ))}
+          </Tabs.List>
+        </SideScroll>
         {kinds.filter(tabbed).map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
             <KindPanel summary={k} onSaved={reload} maxSandboxes={maxSandboxes} />

@@ -323,6 +323,8 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         readOnly={s.readOnly}
         placeholder={s.readOnly ? undefined : "Add a model"}
         nothingFoundMessage="No model by that name"
+        w="100%"
+        maw={{ base: "100%", sm: 860 }}
         data-testid={`tier-allowed-${tier.name}`}
       />
       <Reasons reasons={s.reasons(`${at}:allowed`)} />

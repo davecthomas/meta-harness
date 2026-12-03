@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAdmin } from "../../components/Role";
+import { SideScroll } from "../../components/SideScroll";
 import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
@@ -200,9 +201,11 @@ export function ReposPage() {
         actions={admin && tab === "health" ? <Button component={Link} to="/repos?tab=settings&add=1" variant="default" leftSection={<IconPlus size={16} />}>Add repository</Button> : undefined}
       />
       <Tabs value={tab} onChange={(value) => navigate(tabs.find((t) => t.value === value)?.to ?? "/repos")} keepMounted={false}>
-        <Tabs.List mb="lg">
-          {tabs.map((t) => <Tabs.Tab key={t.value} value={t.value}>{t.label}</Tabs.Tab>)}
-        </Tabs.List>
+        <SideScroll chosen={tab}>
+          <Tabs.List mb="lg">
+            {tabs.map((t) => <Tabs.Tab key={t.value} value={t.value}>{t.label}</Tabs.Tab>)}
+          </Tabs.List>
+        </SideScroll>
         <Tabs.Panel value="health">
           <Text size="sm" c="dimmed" mb="sm">{SAYS_HEALTH}</Text>
           <Health />

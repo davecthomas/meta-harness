@@ -8,6 +8,7 @@ import { SimilarShown } from "./SimilarShown";
 import { DataTable, Empty, ErrorAlert, PageHeader, SectionTitle, when } from "../../components/ui";
 import { GoalCosts } from "./GoalCosts";
 import { useOutside } from "../../components/Outside";
+import { SideScroll } from "../../components/SideScroll";
 import { KeyNumbers } from "./KeyNumbers";
 import { CostChart, seriesColor, usd } from "./CostChart";
 
@@ -222,7 +223,9 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
       <Paper p="md" mb="lg" withBorder>
         <Stack gap="sm">
           <Group gap="md" align="flex-end" wrap="wrap">
-            <SegmentedControl aria-label="Range" value={range} onChange={(v) => set({ range: v, ...(v === "custom" ? span : { from: null, to: null }) })} data={RANGES} />
+            <SideScroll chosen={range}>
+              <SegmentedControl aria-label="Range" value={range} onChange={(v) => set({ range: v, ...(v === "custom" ? span : { from: null, to: null }) })} data={RANGES} />
+            </SideScroll>
             {custom && (
               <>
                 <TextInput type="date" label="From" value={span.from} max={span.to} onChange={(e) => set({ from: e.currentTarget.value })} />

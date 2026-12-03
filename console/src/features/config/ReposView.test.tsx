@@ -52,7 +52,7 @@ test("a listed repository is removed here, one already listed is not offered aga
 
   expect(within(screen.getByTestId("repo-o/b")).getAllByText("not saved").length).toBeGreaterThan(0);
   expect(within(screen.getByTestId("repo-o/a")).queryByText("not saved")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Remove o/a" }));
+  fireEvent.click(within(screen.getByTestId("rows-table")).getByRole("button", { name: "Remove o/a" }));
   expect(staged).toEqual([[["repos", "o/a"], undefined]]);
 
   fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
@@ -96,5 +96,18 @@ test("when a repo's checks cannot be read, the deploy check says why and takes a
       <MemoryRouter><ReposView staging={{ document: { repos }, original: { repos }, stage: () => undefined, reasons: () => [] }} /></MemoryRouter>
     </MantineProvider>,
   );
-  expect((await screen.findByTestId("deploy-check-unread-o/r")).textContent).toContain("Type the check's name instead");
+  expect((await screen.findAllByTestId("deploy-check-unread-o/r"))[0].textContent).toContain("Type the check's name instead");
+});
+
+test("on a phone each repository is a card with its values and its Remove button", async () => {
+  const staged = show({ "o/a": { default_checks: ["make test"], deploy_check: "deploy" }, "o/b": {} });
+
+  const card = within(await screen.findByTestId("card-o/a"));
+  expect(card.getByText("o/a")).toBeTruthy();
+  expect(card.getByText("make test")).toBeTruthy();
+  expect(card.getByText("Default acceptance checks")).toBeTruthy();
+  expect(card.getByText("Deploy job")).toBeTruthy();
+  expect(within(screen.getByTestId("card-o/b")).getByRole("button", { name: "Remove o/b" })).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "Remove o/a" }));
+  expect(staged).toEqual([[["repos", "o/a"], undefined]]);
 });
