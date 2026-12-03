@@ -586,3 +586,18 @@ test("a plan of a few tasks shows them all on its page", async () => {
   expect(await screen.findByTestId("draft-store")).toBeTruthy();
   expect(screen.getByTestId("draft-ui")).toBeTruthy();
 });
+
+test("a planning goal with no plan and no planning task shows that AI is planning", async () => {
+  show({ ...planned(), plan: null, planning_task_id: null });
+  expect(await screen.findByText("AI is planning this goal")).toBeTruthy();
+  expect(screen.getByTestId("plan-waiting")).toBeTruthy();
+  expect(screen.queryByTestId("plan-drafting")).toBeNull();
+});
+
+test("a goal that waits for the choice of unready issues does not say AI is planning", async () => {
+  const p = served({ ...planned(), plan: null, planning_task_id: null });
+  show({ ...p, decision: { ...p.decision!, state: "choosing" } as any });
+  await screen.findByText("The plan");
+  expect(screen.queryByText("AI is planning this goal")).toBeNull();
+  expect(screen.queryByTestId("plan-waiting")).toBeNull();
+});
