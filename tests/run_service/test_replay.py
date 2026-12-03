@@ -168,6 +168,14 @@ SCENARIOS = {
     },
     # After the worker-restart patch: the worker stops under the first run, and the same run is taken up again.
     "patched-worker-restart": {"verdicts": [CLEAN], "goal_id": "g-1", "auto_merge": True, "worker_restarts": 1},
+    # After the review-loop-worker-restart patch: the worker stops under the loop's wait for checks, and the loop
+    # goes on where it was.
+    "patched-review-loop-worker-restart": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "loop_restarts": 1,
+    },
     # After the review-follow-ups patch: a second round's new finding on code the first passed is a follow-up,
     # and the pull request merges with no second fix run.
     "patched-review-follow-ups": {
