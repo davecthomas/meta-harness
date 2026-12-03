@@ -347,6 +347,41 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
                 reasons.append(
                     f"{job.name} runs on the profile {profile}, which lacks the {job.tool} tool. Pick a profile that has it"
                 )
+    return reasons + one_provider(router, jobs)
+
+
+def one_provider(router: dict[str, Any], jobs: dict[str, Any]) -> list[str]:
+    """What a user with one provider's key would lack: a tier with no model of that provider, or a tier's
+    model that no other model of that provider reviews. Users may set one key only (docs/specs/multi-user.md),
+    and a pull request is reviewed by a model other than the one that wrote it."""
+    from meta_harness import user_keys
+    from meta_harness.run_service import routing
+
+    def provider(model: str) -> str | None:
+        return routing.provider_of(model.partition(":")[0])
+
+    tiers = [t for t in router.get("tiers") or [] if isinstance(t, dict)]
+    reviewers = [str(m) for m in ((jobs.get("pr_review") or {}).get("models") or [])]
+    found = {p for t in tiers for m in _tier_models(t) if (p := provider(m))}
+    reasons = []
+    for each in sorted(found):
+        name = user_keys.NAMES.get(each, each)
+        for tier in tiers:
+            mine = [m for m in _tier_models(tier) if provider(m) == each]
+            if not mine:
+                reasons.append(
+                    f"tier {tier.get('name')} has no {name} model, so a user with only {name}'s key cannot run "
+                    f"its tasks. Add one of {name}'s models to it"
+                )
+            for model in mine:
+                others = [
+                    r for r in reviewers if provider(r) == each and r.partition(":")[2] != model.partition(":")[2]
+                ]
+                if not others:
+                    reasons.append(
+                        f"no other {name} model reviews {model}, so a user with only {name}'s key gets no review "
+                        f"of tier {tier.get('name')}'s work. Add a second {name} model to Review a pull request"
+                    )
     return reasons
 
 

@@ -167,6 +167,9 @@ def test_the_worker_routes_with_the_active_versions_when_the_source_is_the_datab
     assert client.put("/v1/config/profiles", json={"document": profiles}).status_code == 200
     # The router a service reads is the models document's: the tiers kind is where it came from.
     models = client.get("/v1/config/ai_models").json()["document"]
+    # A tier on Claude alone: the other tiers too, so no user with one provider's key is left without one.
+    for tier in models["router"]["tiers"]:
+        tier["models"] = [m for m in tier["models"] if "/claude:" in m]
     models["router"]["tiers"][0]["models"] = ["harness:pi-swift/claude:claude-sonnet-5"]
     models["router"]["tiers"][0]["allowed"].append("claude:claude-sonnet-5")
     saved = client.put("/v1/config/ai_models", json={"document": models})
@@ -618,7 +621,12 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
     document["jobs"]["clean_up"]["models"] = ["claude:claude-haiku-5-5"]
     document["jobs"]["size"]["models"] = []
     document["jobs"]["plan"]["models"] = ["openai-responses:gpt-6-sol", "claude:claude-opus-5-5"]
-    document["jobs"]["pr_review"]["models"] = ["openai-responses:gpt-6-sol"]
+    # Sol first; each provider keeps a second model, so a user with one key still gets a review.
+    reviewers = ["openai-responses:gpt-6-sol", "openai-responses:gpt-5.6-luna", "claude:claude-opus-5-5"]
+    document["jobs"]["pr_review"]["models"] = [*reviewers, "claude:claude-sonnet-5-5"]
+    document["jobs"]["pr_review"]["allowed"] = list(
+        dict.fromkeys([*document["jobs"]["pr_review"]["allowed"], *document["jobs"]["pr_review"]["models"]])
+    )
     saved = client.put("/v1/config/ai_models", json={"document": document})
     assert saved.status_code == 200, saved.text
 
@@ -631,7 +639,7 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
         "harness:pi-plan/claude:claude-opus-5-5",
     ]
     assert store.current_document("task_policy")["review"]["reviewers"] == [
-        "harness:pi-review/openai-responses:gpt-6-sol"
+        f"harness:pi-review/{model}" for model in document["jobs"]["pr_review"]["models"]
     ]
     assert (writing.settings()["engine"], writing.settings()["model"]) == ("claude", "claude-haiku-5-5")
     assert writing.settings()["max_response_tokens"] == 8000, "the file's other settings stay"
