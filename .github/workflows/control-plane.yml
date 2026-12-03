@@ -188,13 +188,19 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      # A console-only change skips the control plane's tests, and one of them reads the console's strings: the
-      # slop scan of every string a person sees (tests/outbound/test_fixed_strings.py). It runs here instead.
+      # A console-only change skips the control plane's tests, and some of them read the console's source: the
+      # slop scan of every string a person sees (tests/outbound/test_fixed_strings.py), the rule that no page
+      # decides from a record's raw fields (tests/planner/test_needs.py) and the product's name
+      # (tests/outbound/test_product_name.py). They run here instead. Without the second, two console-only pull
+      # requests merged with a decision of their own, and main's checks failed after each.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         if: needs.scope.outputs.scope == 'console'
         with:
           version: "0.12.5"
-      - name: the console's strings keep the writing rules
+      - name: the console's strings keep the writing rules, and its pages decide nothing
         if: needs.scope.outputs.scope == 'console'
         working-directory: .
-        run: uv sync --locked && uv run pytest -q tests/outbound/test_fixed_strings.py -k console_shows
+        run: |
+          uv sync --locked
+          uv run pytest -q tests/outbound/test_fixed_strings.py -k console_shows
+          uv run pytest -q -m "not db" tests/planner/test_needs.py tests/outbound/test_product_name.py

@@ -52,7 +52,7 @@ LINK_COLUMNS = (
     "labels, dropped, "
     # The issue's size and what its sizing found, why it is held if it is, whether an operator ran it anyway, and
     # the issues an operator split it into.
-    "size, sizing, held_reason, run_anyway, split_into, content_hash, approved_hash, "
+    "size, sizing, held_reason, held_kind, run_anyway, split_into, content_hash, approved_hash, "
     # What the planner last told the issue's tracker about its task (tracker_progress.py).
     "progress, "
     # The reason the planner last gave the issue's tracker for not starting it (tracker_replies.py).
@@ -601,15 +601,16 @@ def earlier_copy(conn: psycopg.Connection, goal_id: str, ref: str, content: str)
     return row[0] if row else None
 
 
-def set_link_held(conn: psycopg.Connection, ref: str, reason: str | None) -> None:
-    """Hold the issue for an operator, saying why, or with None let it go on to be a task. An issue split, or
-    being split, keeps the reason its split recorded. A hold clears a refusal from before: the card says one."""
+def set_link_held(conn: psycopg.Connection, ref: str, reason: str | None, kind: str | None = None) -> None:
+    """Hold the issue for an operator, saying why and what holds it (failures.HOLDS), or with None let it go on
+    to be a task. An issue split, or being split, keeps the reason its split recorded. A hold clears a refusal
+    from before: the card says one."""
     with conn.transaction():
         conn.execute(
-            "UPDATE planner.issue_link SET held_reason = %s, "
-            "refused_reason = CASE WHEN %s::text IS NULL THEN refused_reason END "
+            "UPDATE planner.issue_link SET held_reason = %s, held_kind = CASE WHEN %s::text IS NULL THEN NULL "
+            "ELSE %s END, refused_reason = CASE WHEN %s::text IS NULL THEN refused_reason END "
             "WHERE ref = %s AND split_into IS NULL",
-            (reason, reason, ref),
+            (reason, reason, kind, reason, ref),
         )
 
 
@@ -662,7 +663,7 @@ def release_for_task(conn: psycopg.Connection, ref: str, goal_id: str, linked: b
             return "gone"
         if row["split_into"] is not None and not row["run_anyway"]:
             return "split"
-        cur.execute("UPDATE planner.issue_link SET held_reason = NULL WHERE ref = %s", (ref,))
+        cur.execute("UPDATE planner.issue_link SET held_reason = NULL, held_kind = NULL WHERE ref = %s", (ref,))
         return "released"
 
 
@@ -725,7 +726,8 @@ def record_split(conn: psycopg.Connection, ref: str, created: list[str], reason:
     with conn.transaction():
         if created:
             conn.execute(
-                "UPDATE planner.issue_link SET split_into = %s, held_reason = %s WHERE ref = %s", (created, reason, ref)
+                "UPDATE planner.issue_link SET split_into = %s, held_reason = %s, held_kind = 'split' WHERE ref = %s",
+                (created, reason, ref),
             )
         else:
             conn.execute("UPDATE planner.issue_link SET split_into = NULL WHERE ref = %s", (ref,))
@@ -778,7 +780,8 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
             )
         # What the issue says now is what the operator let run: the next sweep records it (approved_hash).
         cur.execute(
-            "UPDATE planner.issue_link SET held_reason = NULL, run_anyway = true, approved_hash = NULL WHERE ref = %s",
+            "UPDATE planner.issue_link SET held_reason = NULL, held_kind = NULL, run_anyway = true, approved_hash = NULL "
+            "WHERE ref = %s",
             (ref,),
         )
         return _link(row)
@@ -818,7 +821,7 @@ def plan_keep(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, depen
         _plan_row(cur, goal_id, ref, repo)
         cur.execute(
             "UPDATE planner.issue_link SET planned_at = now(), plan_depends_on = %s, dropped = false, "
-            "held_reason = NULL WHERE ref = %s AND goal_id = %s",
+            "held_reason = NULL, held_kind = NULL WHERE ref = %s AND goal_id = %s",
             (list(dict.fromkeys(depends_on)), ref, goal_id),
         )
 
@@ -843,7 +846,8 @@ def plan_split(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, into
         if _plan_row(cur, goal_id, ref, repo) is None:
             return False
         cur.execute(
-            "UPDATE planner.issue_link SET split_into = %s, held_reason = %s, run_anyway = false, planned_at = now(), "
+            "UPDATE planner.issue_link SET split_into = %s, held_reason = %s, held_kind = 'by_plan', run_anyway = false, "
+            "planned_at = now(), "
             "dropped = false WHERE ref = %s",
             (into, reason, ref),
         )

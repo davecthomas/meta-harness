@@ -189,6 +189,8 @@ export interface Task {
   held?: TaskHold | null;
   // Who has the task, from the supervisor: null for a closed task, or one it has not looked at yet.
   standing?: TaskStanding | null;
+  // Whether the task has ended (closed, failed or canceled), as the Task API decides it.
+  ended?: boolean;
 }
 
 // A queued task's hold, from the scheduler. kind says what to do about it without reading the reason's words;

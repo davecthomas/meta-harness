@@ -1,5 +1,6 @@
 """What a goal needs from the operator now, read from its records alone, as the actions a page offers."""
 
+from meta_harness import said
 from meta_harness.planner import actions
 
 PR = "https://github.com/o/r/pull/7"
@@ -259,3 +260,13 @@ def test_a_workflow_change_that_waits_is_said_and_opens_the_task():
 
     assert (need["action"], need["asks"]) == ("open_task", "Approve a workflow change")
     assert need["what"].startswith("Retry the download changed a workflow file. Nothing is pushed until you")
+
+
+def test_a_planning_goal_whose_task_has_not_started_says_it_waits_and_offers_nothing():
+    """The Plan page draws this state, so no page reads the goal's raw status to decide it (test_needs.py)."""
+    found = actions.plan_decision({**_PLANNING, "plan_task_id": None}, None)
+    assert (found["state"], found["buttons"]) == ("waiting", [])
+    assert said.breaks(found["says"]) == []
+    assert actions.plan_decision({**_PLANNING, "plan_task_id": "t-1"}, None)["state"] == "drafting"
+    assert actions.plan_decision({**_PLANNING, "status": "active", "plan_task_id": None}, None)["state"] == "none"
+    assert actions.plan_decision({**_PLANNING, "plan_task_id": None}, None, choosing=True)["state"] == "choosing"

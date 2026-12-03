@@ -1593,6 +1593,12 @@ a task by its cause. `failures.from_words` reads a record with no cause in the t
 causes, one the earlier code writes during a deploy, or a code host's error, whose words say whether the host refused or
 was down. A reason no rule reads goes to a model once (`supervisor/diagnose.py`).
 
+**Holds.** The sweep records what holds an issue as `held_kind` on its link, beside the reason it writes for people:
+`failures.HOLDS` names each kind. A split records `split`, and a plan that splits an issue records `by_plan`.
+`failures.hold_of` reads a link by its kind. For a link held before this column existed, `failures.from_words` reads
+its reason's words. A task's own `reason_kind` says, in the same way, that no model could review its pull
+request, that its merge was held for an operator, or that the default branch already had its work.
+
 **Outside systems.** `outside.py` is the one registry: `github_actions`, `github_api`, `github_pulls`, `github_git`,
 `github_webhooks`, `tracker_github_issues`, `tracker_jira`, `model_provider`, `model_gateway`, `sandbox_host`, and
 Muxxy's own `temporal`, `database` and `event_service`. `classify` reads an exception or a recorded reason to the

@@ -386,7 +386,7 @@ export function TaskPage() {
                 {task.cancel_requested && status === "running" && " (cancel requested)"}
               </Text>
             )],
-            ...taskTimeFacts(task.created_at, events, status),
+            ...taskTimeFacts(task.created_at, events, !!task.ended),
             ["Repo", <Code>{task.repo}</Code>],
             ["Issue", <IssueLink issueRef={task.external_ref} />],
             ...(task.goal_id ? [["Goal", <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm" ff={goalName ? undefined : "monospace"}>{goalName ?? task.goal_id}</Anchor>] as [string, React.ReactNode]] : []),

@@ -81,11 +81,13 @@ def test_a_large_issue_is_split_first_then_run_and_is_never_set_aside(monkeypatc
     monkeypatch.setattr(aside.routing, "task_policy", lambda: {})
     large, gaps = "sized large: two parts. Split it, or run it anyway", "the goal is strict and the issue is missing"
     assert aside.why(_link(held_reason=large), None, YOLO) is None, "or the goal would end before its split"
-    assert not aside.runs_anyway(YOLO, "a", large) and aside.runs_anyway(YOLO, "a", gaps)
+    assert aside.why(_link(held_reason=gaps, held_kind="size"), None, YOLO) is None, "its recorded kind decides"
+    assert (aside.hold_kind("large"), aside.hold_kind("medium")) == ("size", "gaps")
+    assert not aside.runs_anyway(YOLO, "a", "size") and aside.runs_anyway(YOLO, "a", "gaps")
     tried["a"] = 1
-    assert aside.runs_anyway(YOLO, "a", large)
-    for held in (large, gaps):
-        assert not aside.runs_anyway({"autonomy": "standard"}, "a", held)
+    assert aside.runs_anyway(YOLO, "a", "size")
+    for kind in ("size", "gaps"):
+        assert not aside.runs_anyway({"autonomy": "standard"}, "a", kind)
 
 
 async def test_a_set_aside_task_that_is_at_work_again_keeps_the_goal_open(store):  # noqa: F811

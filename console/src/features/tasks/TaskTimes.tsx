@@ -17,11 +17,11 @@ export function endedAt(events: MhEvent[]): string | null {
   return last && ENDED.includes(last.payload.to) ? last.time_utc : null;
 }
 
-// The Created and Completed rows of a task's details.
-export function taskTimeFacts(created: string, events: MhEvent[], status: string): [string, ReactNode][] {
-  const ended = ENDED.includes(status) ? endedAt(events) : null;
+// The Created and Completed rows of a task's details. ended: whether the task has ended, as the server says.
+export function taskTimeFacts(created: string, events: MhEvent[], ended: boolean): [string, ReactNode][] {
+  const at = ended ? endedAt(events) : null;
   return [
     ["Created", <Text size="sm" data-testid="task-created">{when(created)}</Text>],
-    ["Completed", <Text size="sm" data-testid="task-completed" c={ended ? undefined : "dimmed"}>{ended ? when(ended) : "Not yet"}</Text>],
+    ["Completed", <Text size="sm" data-testid="task-completed" c={at ? undefined : "dimmed"}>{at ? when(at) : "Not yet"}</Text>],
   ];
 }

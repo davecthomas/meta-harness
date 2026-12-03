@@ -19,6 +19,7 @@ import { useGoalChanged, useGoalStream } from "../goals/goalSync";
 // What each state of a plan is called on its chip.
 const STATE_NAMES: Record<PlanAsk["state"], string> = {
   none: "No plan",
+  waiting: "Waiting to start",
   choosing: "Waiting for your choice",
   drafting: "Drafting",
   improving: "Being revised",

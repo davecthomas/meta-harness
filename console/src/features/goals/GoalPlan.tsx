@@ -322,10 +322,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 
   // While the planning task drafts, look again every few seconds for its plan.
   const drafting = !!shown?.planning_task_id;
-  // Planning with no plan and no planning task yet: the task waits its turn (for a sandbox, say). The page
-  // still says the plan is on its way, and looks again for the task. Not while planning waits for the person to
-  // choose among unready issues: the decision bar says that.
-  const waiting = !!shown && shown.status === "planning" && !shown.plan && !shown.planning_task_id && shown.decision?.state !== "choosing";
+  // Planning with no plan and no planning task yet: the task waits its turn (for a sandbox, say). The server
+  // serves that as the decision's state, and the page looks again for the task.
+  const waiting = shown?.decision?.state === "waiting";
   // The clock the planning times are told by: each second while the planner drafts, else each half minute.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

@@ -277,6 +277,13 @@ def _decision(
                 "says": "Some issues aren't ready. Planning starts after you choose which of them to include.",
                 "buttons": [],
             }
+        if goal["status"] == "planning":
+            # Planning was asked for, and its task has not started yet: it waits its turn, for a sandbox say.
+            return {
+                "state": "waiting",
+                "says": "The planner task is waiting for room to run. The plan appears here once it is written.",
+                "buttons": [],
+            }
         return {"state": "none", "says": "This goal has no plan.", "buttons": []}
     tasks = len(plan.get("drafts") or [])
     if goal["status"] != "planning":

@@ -12,27 +12,27 @@ const change = (position: number, to: string, time_utc: string): MhEvent =>
   ({ position, event_id: `e-${position}`, event_type: "task_status_changed", time_utc, source: "t", actor: null, run_id: null, task_id: "t-1", payload: { to } }) as MhEvent;
 
 const CREATED = "2025-03-04T10:00:00Z";
-const show = (events: MhEvent[], status: string) =>
-  render(<MantineProvider theme={theme}><Facts items={taskTimeFacts(CREATED, events, status)} /></MantineProvider>);
+const show = (events: MhEvent[], ended: boolean) =>
+  render(<MantineProvider theme={theme}><Facts items={taskTimeFacts(CREATED, events, ended)} /></MantineProvider>);
 
 test("an ended task shows its created and completed date, time and zone", () => {
-  show([change(1, "running", "2025-03-04T10:05:00Z"), change(2, "closed", "2025-03-04T11:30:00Z")], "closed");
+  show([change(1, "running", "2025-03-04T10:05:00Z"), change(2, "closed", "2025-03-04T11:30:00Z")], true);
   expect(screen.getByTestId("task-created").textContent).toBe(when(CREATED));
   expect(screen.getByTestId("task-completed").textContent).toBe(when("2025-03-04T11:30:00Z"));
   expect(screen.getByTestId("task-completed").textContent).toMatch(/2025/);
 });
 
 test("a running task shows Created and Not yet", () => {
-  show([change(1, "running", "2025-03-04T10:05:00Z")], "running");
+  show([change(1, "running", "2025-03-04T10:05:00Z")], false);
   expect(screen.getByTestId("task-created").textContent).toBe(when(CREATED));
   expect(screen.getByTestId("task-completed").textContent).toBe("Not yet");
 });
 
 test("a task retried after it failed shows its last end, or Not yet while it runs again", () => {
   const history = [change(1, "failed", "2025-03-04T10:30:00Z"), change(2, "queued", "2025-03-04T10:40:00Z"), change(3, "running", "2025-03-04T10:41:00Z")];
-  const { unmount } = show([...history, change(4, "failed", "2025-03-04T12:00:00Z")], "failed");
+  const { unmount } = show([...history, change(4, "failed", "2025-03-04T12:00:00Z")], true);
   expect(screen.getByTestId("task-completed").textContent).toBe(when("2025-03-04T12:00:00Z"));
   unmount();
-  show(history, "running");
+  show(history, false);
   expect(screen.getByTestId("task-completed").textContent).toBe("Not yet");
 });
