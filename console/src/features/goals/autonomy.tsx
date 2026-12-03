@@ -74,6 +74,7 @@ export function AutonomyPicker(props: { value: Autonomy; onChange: (value: Auton
   return (
     <div data-testid="autonomy">
       <SegmentedControl
+        className="mh-autonomy"
         size={props.size ?? "sm"}
         aria-label={props.label}
         disabled={props.disabled}
