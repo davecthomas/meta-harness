@@ -11,6 +11,7 @@ import { WaitLine } from "./WaitLine";
 import { useRowKeys } from "../../components/CommandPalette";
 import { DataTable, Empty, ErrorAlert, IssueLink, PageHeader, PrLink, StatusBadge, TitleLink, when } from "../../components/ui";
 import { shownStatus } from "./shownStatus";
+import { RowCards } from "../../components/RowCards";
 import { ConfirmButton } from "../../components/ConfirmButton";
 export { shownStatus };
 
@@ -133,6 +134,45 @@ export function TasksPage() {
   const navigate = useNavigate();
   const row = useRowKeys(tiles ? 0 : tasks.items.length, (i) => navigate(`/tasks/${tasks.items[i].id}`));
 
+  const waiting = filter[0] === "waiting";
+  // What each column shows for a task, for the table's cells and the phone's cards alike.
+  function taskCells(t: (typeof tasks.items)[number]) {
+    return {
+      name: <TitleLink to={`/tasks/${t.id}`} title={t.title} id={t.id} name={t.name} />,
+      status: (
+        <>
+          <Group gap={4} wrap="nowrap">
+            <StatusBadge status={shownStatus(t)} />
+            {showVerdicts && verdicts[t.id] && <VerdictBadge verdict={verdicts[t.id]} />}
+          </Group>
+          {!waiting && <WaitLine task={t} />}
+        </>
+      ),
+      why: <Text size="sm">{waitReason(t)}</Text>,
+      repo: <Text ff="monospace" size="xs">{t.repo}</Text>,
+      issue: <IssueLink issueRef={t.external_ref} />,
+      pr: t.pr_url ? <PrLink url={t.pr_url} /> : null,
+      updated: <Text size="sm" c="dimmed">{when(t.updated_at)}</Text>,
+    };
+  }
+  function clearBox(t: (typeof tasks.items)[number]) {
+    return (
+      <Checkbox
+        aria-label={`Clear ${t.title}`}
+        checked={picked.has(t.id)}
+        onChange={(e) => {
+          const on = e.currentTarget.checked;
+          setPicked((now) => {
+            const next = new Set(now);
+            if (on) next.add(t.id);
+            else next.delete(t.id);
+            return next;
+          });
+        }}
+      />
+    );
+  }
+
   return (
     <>
       <PageHeader title="Tasks" />
@@ -184,42 +224,44 @@ export function TasksPage() {
         </>
       ) : (
         tasks.items.length > 0 && (
-          <DataTable head={[...(clearable ? [""] : []), "Task", "Status", ...(filter[0] === "waiting" ? ["Why it is waiting"] : []), "Repo", "Issue", "Pull request", "Updated"]}>
-            {tasks.items.map((t, i) => (
-              <Table.Tr key={t.id} data-picked={row === i || undefined} bg={row === i ? "var(--mantine-color-default-hover)" : undefined}>
-                {clearable && (
-                  <Table.Td w={36}>
-                    <Checkbox
-                      aria-label={`Clear ${t.title}`}
-                      checked={picked.has(t.id)}
-                      onChange={(e) => {
-                        const on = e.currentTarget.checked;
-                        setPicked((now) => {
-                          const next = new Set(now);
-                          if (on) next.add(t.id);
-                          else next.delete(t.id);
-                          return next;
-                        });
-                      }}
-                    />
-                  </Table.Td>
-                )}
-                <Table.Td maw={420}><TitleLink to={`/tasks/${t.id}`} title={t.title} id={t.id} name={t.name} /></Table.Td>
-                <Table.Td maw={320}>
-                  <Group gap={4} wrap="nowrap">
-                    <StatusBadge status={shownStatus(t)} />
-                    {showVerdicts && verdicts[t.id] && <VerdictBadge verdict={verdicts[t.id]} />}
-                  </Group>
-                  {filter[0] !== "waiting" && <WaitLine task={t} />}
-                </Table.Td>
-                {filter[0] === "waiting" && <Table.Td maw={360}><Text size="sm">{waitReason(t)}</Text></Table.Td>}
-                <Table.Td><Text ff="monospace" size="xs">{t.repo}</Text></Table.Td>
-                <Table.Td><IssueLink issueRef={t.external_ref} /></Table.Td>
-                <Table.Td>{t.pr_url && <PrLink url={t.pr_url} />}</Table.Td>
-                <Table.Td><Text size="sm" c="dimmed">{when(t.updated_at)}</Text></Table.Td>
-              </Table.Tr>
-            ))}
-          </DataTable>
+          <RowCards
+            table={
+              <DataTable head={[...(clearable ? [""] : []), "Task", "Status", ...(waiting ? ["Why it is waiting"] : []), "Repo", "Issue", "Pull request", "Updated"]}>
+                {tasks.items.map((t, i) => {
+                  const c = taskCells(t);
+                  return (
+                    <Table.Tr key={t.id} data-picked={row === i || undefined} bg={row === i ? "var(--mantine-color-default-hover)" : undefined}>
+                      {clearable && <Table.Td w={36}>{clearBox(t)}</Table.Td>}
+                      <Table.Td maw={420}>{c.name}</Table.Td>
+                      <Table.Td maw={320}>{c.status}</Table.Td>
+                      {waiting && <Table.Td maw={360}>{c.why}</Table.Td>}
+                      <Table.Td>{c.repo}</Table.Td>
+                      <Table.Td>{c.issue}</Table.Td>
+                      <Table.Td>{c.pr}</Table.Td>
+                      <Table.Td>{c.updated}</Table.Td>
+                    </Table.Tr>
+                  );
+                })}
+              </DataTable>
+            }
+            cards={tasks.items.map((t, i) => {
+              const c = taskCells(t);
+              return {
+                key: t.id,
+                name: c.name,
+                picked: row === i,
+                fields: [
+                  ["Status", c.status],
+                  ...(waiting ? ([["Why it is waiting", c.why]] as [string, ReactNode][]) : []),
+                  ["Repo", c.repo],
+                  ["Issue", c.issue],
+                  ["Pull request", c.pr],
+                  ["Updated", c.updated],
+                ],
+                actions: clearable ? clearBox(t) : undefined,
+              };
+            })}
+          />
         )
       )}
       <div ref={tasks.sentinel} style={{ minHeight: 24 }}>
