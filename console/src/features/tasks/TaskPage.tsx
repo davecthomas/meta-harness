@@ -26,6 +26,7 @@ import { CompareAttempts, RunAttempts } from "./Attempts";
 import { Changes } from "./Changes";
 import { OpeningSummaryBadge, PullSummaries } from "./PullSummaries";
 import { provenanceFacts } from "./Provenance";
+import { taskTimeFacts } from "./TaskTimes";
 import { SpendLine, spendOf } from "./Spend";
 import { PROVENANCE_EVENT, RunProvenance } from "./RunProvenance";
 import { useEventStream } from "../../hooks";
@@ -178,7 +179,7 @@ export function TaskPage() {
         // Every step of the task's path too, however old, so the picture of it is whole.
         // turn_started too, so the header counts every turn and run, not only those on the loaded pages.
         // Every run's provenance too, for the details' list of where each run came from.
-        api.taskEvents([taskId], [...new Set(["run_prompt", "turn_started", PROVENANCE_EVENT, ...STEP_EVENTS])]).then((prompts) => {
+        api.taskEvents([taskId], [...new Set(["run_prompt", "turn_started", "task_status_changed", PROVENANCE_EVENT, ...STEP_EVENTS])]).then((prompts) => {
           if (stale) return;
           setEvents((current) => merge(current, prompts));
           // The terminal takes only the prompts: older steps reach it in order, as it scrolls up.
@@ -385,6 +386,7 @@ export function TaskPage() {
                 {task.cancel_requested && status === "running" && " (cancel requested)"}
               </Text>
             )],
+            ...taskTimeFacts(task.created_at, events, status),
             ["Repo", <Code>{task.repo}</Code>],
             ["Issue", <IssueLink issueRef={task.external_ref} />],
             ...(task.goal_id ? [["Goal", <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm" ff={goalName ? undefined : "monospace"}>{goalName ?? task.goal_id}</Anchor>] as [string, React.ReactNode]] : []),
