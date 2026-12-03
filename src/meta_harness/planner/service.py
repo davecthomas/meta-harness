@@ -1243,6 +1243,10 @@ def create_app(
     async def usual_seconds(repo: str) -> dict[str, int]:
         return (await head_checks(repo))[0]
 
+    async def check_names(repo: str) -> list[str]:
+        # Every check on the newest commit, running or not: a running deploy has no duration yet.
+        return [check["name"] for check in (await head_checks(repo))[1]]
+
     async def last_deploy(repo: str, deploy: str) -> dict | None:
         """The deploy job's run on the default branch's newest commit, whoever merged it: how it ended, when, its
         log, and the commit. None when that commit has no run of it, or skipped it, as a commit with nothing to
@@ -2415,7 +2419,7 @@ def create_app(
     )
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
-    repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy)
+    repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy, check_names)
     github_api.register(app, operator, events, github_transport)
     reach.register(app, operator, github_transport)
     acts_as_api.register(app, operator, load, events, github_transport)

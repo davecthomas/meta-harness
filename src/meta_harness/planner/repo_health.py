@@ -155,11 +155,16 @@ def _fix(repo: str) -> dict | None:
 
 
 def gather(
-    tasks: Any, events: Any, usual: dict[str, dict[str, int]], deploys: dict[str, dict] | None = None
+    tasks: Any,
+    events: Any,
+    usual: dict[str, dict[str, int]],
+    deploys: dict[str, dict] | None = None,
+    names: dict[str, list[str]] | None = None,
 ) -> list[dict]:
     """Every repo with an open goal or a registry entry, a failing base first, then by name. usual: each
     repo's checks with how long each usually takes, as far as they are known. deploys: each repo's deploy job
-    on its default branch's newest commit (last_deploy in the planner service)."""
+    on its default branch's newest commit (last_deploy in the planner service). names: each repo's check
+    names on that commit, running ones too, where the deploy job is looked for."""
     with db.connect(autocommit=True) as conn:
         goals = store.list_goals(conn, list(OPEN))
     registered = repos.registry()
@@ -209,14 +214,15 @@ def gather(
         name = entry.name if entry else work[key]["name"]
         base = _with_host(based.get(key), base_repair.current(key))
         times = usual.get(key) or {}
+        found_deploy = repos.found_deploy_check((names or {}).get(key) or times)
         found.append(
             {
                 "repo": name,
                 "registered": entry is not None,
                 "default_checks": list(entry.default_checks) if entry else [],
                 # The deploy check the settings name, else the one Muxxy found among the default branch's checks.
-                "deploy_check": (entry.deploy_check if entry else "") or repos.found_deploy_check(times),
-                "deploy_check_found": not (entry and entry.deploy_check) and bool(repos.found_deploy_check(times)),
+                "deploy_check": (entry.deploy_check if entry else "") or found_deploy,
+                "deploy_check_found": not (entry and entry.deploy_check) and bool(found_deploy),
                 "base": {**base, "found_by": titles.get(base["goal_id"], "")} if base else None,
                 # The outside system the base's failed checks are held by: they failed during its outage and
                 # count for nothing until they have run again (run_service/base_repair.py). None when not held.
@@ -245,6 +251,7 @@ def register(
     events: Any,
     usual_seconds: Callable[[str], Awaitable[dict[str, int]]],
     last_deploy: Callable[[str, str], Awaitable[dict | None]] | None = None,
+    check_names: Callable[[str], Awaitable[list[str]]] | None = None,
 ) -> None:
     @app.get("/v1/repos/health")
     async def repos_health(who: str = Depends(operator)) -> dict:
@@ -261,14 +268,19 @@ def register(
 
         usual: dict[str, dict[str, int]] = {}
         deploys: dict[str, dict] = {}
+        every: dict[str, list[str]] = {}
         for name in await asyncio.to_thread(names):
             if "/" in name and not name.startswith(("/", ".")):
                 usual[name.lower()] = await usual_seconds(name)
                 listed = repos.get(name)
-                deploy = (listed.deploy_check if listed else "") or repos.found_deploy_check(usual[name.lower()])
+                if check_names is not None:
+                    every[name.lower()] = await check_names(name)
+                deploy = (listed.deploy_check if listed else "") or repos.found_deploy_check(
+                    every.get(name.lower()) or usual[name.lower()]
+                )
                 if deploy and last_deploy is not None and (ran := await last_deploy(name, deploy)):
                     deploys[name.lower()] = ran
-        found = await asyncio.to_thread(gather, tasks, events, usual, deploys)
+        found = await asyncio.to_thread(gather, tasks, events, usual, deploys, every)
         # A base whose failed checks an outage holds is not counted as failing (run_service/base_repair.py).
         failing = sum(1 for r in found if r["base"] and r["base"]["state"] == "failing" and not r["held_by"])
         return {"repos": found, "failing": failing}
