@@ -125,7 +125,7 @@ class DraftFromSpecIn(BaseModel):
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    read_issue: Callable[[str, str | None, list[str], dict[str, str]], Awaitable[Any]],
+    read_issue: Callable[[str, str | None, list[str], dict[str, str], str], Awaitable[Any]],
     drafter: Callable[[str, str], Awaitable[SpecDraft]] | None = None,
 ) -> None:
     """Adds the route. read_issue reads an issue of a goal's tracker by ref, for a specification that is one:
@@ -145,7 +145,7 @@ def register(
         if spec.text is not None:
             name, text = (spec.name or "the specification").strip(), spec.text
         else:
-            issue = await read_issue(spec.ref, body.tracker, body.repos, body.tracker_settings)
+            issue = await read_issue(spec.ref, body.tracker, body.repos, body.tracker_settings, who)
             name, text = f"{spec.ref}: {issue.title}", issue.body or ""
         if not text.strip():
             raise HTTPException(
