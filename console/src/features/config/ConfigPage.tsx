@@ -230,7 +230,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       <Paper mb="lg" p="md">
         <Group justify="space-between" wrap="wrap" gap="md">
           <Stack gap={2} style={{ flex: "1 1 360px" }}>
-            <Text size="sm">
+            <Text size="sm" className="mh-wrap-phone" data-testid="config-version-line">
               Version {current.version} · {current.origin === "seed" ? "from the deployment's file" : `saved by ${current.edited_by}`} · {when(current.created_at)}
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>

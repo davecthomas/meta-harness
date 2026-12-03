@@ -61,6 +61,8 @@ test("each repo shows its checks on the main branch, what last went live and its
 
   const red = within(await screen.findByTestId("repo-health-acme/api"));
   expect(red.getByTestId("repo-base").textContent).toBe("1 check fails on the default branch, a fix is running");
+  // On a phone the repo's name breaks at the screen edge.
+  expect(red.getByRole("link", { name: "acme/api" }).classList.contains("mh-wrap-phone")).toBe(true);
   expect(red.getByText("npm test")).toBeTruthy();
   expect(red.getByText('on commit 4c1e9d0, found while working on "Add CSV export"')).toBeTruthy();
   expect(red.getByText("Usually 8m 20s")).toBeTruthy();

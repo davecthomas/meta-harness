@@ -75,7 +75,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
       <Stack gap="sm">
         <Group justify="space-between" wrap="wrap" gap="xs">
           <Group gap="xs" wrap="wrap">
-            <Anchor href={`https://github.com/${repo.repo}`} target="_blank" rel="noreferrer" ff="monospace" fw={500}>{repo.repo}</Anchor>
+            <Anchor href={`https://github.com/${repo.repo}`} target="_blank" rel="noreferrer" ff="monospace" fw={500} className="mh-wrap-phone">{repo.repo}</Anchor>
             {repo.base && <BaseBadge repo={repo} link={false} />}
           </Group>
           <Group gap="md">

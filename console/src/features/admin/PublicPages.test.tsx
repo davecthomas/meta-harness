@@ -54,6 +54,8 @@ test("the sysadmin edits the privacy policy, sees it drawn, and saves it", async
   expect(put?.url).toContain("/v1/admin/pages/privacy");
   expect(JSON.parse(put?.body ?? "{}")).toEqual({ body: "# Ours\n" });
   expect(screen.getByTestId("public-page-source").textContent).toContain("Last saved by dave@example.com");
+  // On a phone the email breaks at the screen edge.
+  expect(screen.getByTestId("public-page-source").classList.contains("mh-wrap-phone")).toBe(true);
   expect(screen.getByRole("button", { name: "Use Muxxy's own text" })).toBeTruthy();
 });
 
