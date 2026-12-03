@@ -28,7 +28,7 @@ export interface UserStatsAnswer {
 
 export const userStats = () => call<UserStatsAnswer>("/v1/sysadmin/users");
 
-const PROVIDERS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google" };
+const PROVIDERS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", typesafe: "TypeSafe (Jev)" };
 const when = (at: string | null) => (at ? new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "Never");
 
 function Figure({ label, value }: { label: string; value: string | number }) {

@@ -87,7 +87,7 @@ export interface ModelClientOptions {
 	gatewayUrl: string;
 	currentRun: () => RunContext;
 	onModelCall?: (call: ModelCallRecord) => void;
-	/** Total time to keep retrying a turn the gateway never answered. Default 3 minutes. */
+	/** Total time to keep retrying a turn the gateway never answered. Default 12 minutes. */
 	retryBudgetMs?: number;
 	/** First backoff delay. Doubles each attempt. Default 1 second. */
 	retryBaseDelayMs?: number;
@@ -97,7 +97,10 @@ export interface ModelClientOptions {
 	onRetry?: (message: string) => void;
 }
 
-export const RETRY_BUDGET_MS = 3 * 60 * 1000;
+// Longer than a gateway restart: it waits up to 600 seconds for running calls and refuses new ones meanwhile
+// (deploy/vm/units/mh-gateway.service), then takes a few seconds to start. A shorter budget fails a run whose
+// turn began during the wait.
+export const RETRY_BUDGET_MS = 12 * 60 * 1000;
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve) => {
