@@ -1041,3 +1041,16 @@ def test_local_stage_names_are_not_taken_for_outside_images(tmp_path):
     images = _outside_images(dockerfile)
     assert images == ["ghcr.io/astral-sh/uv:0.12.5", "node:22", "python:3.12"]
     assert not any(PINNED_IMAGE.match(image) for image in images)
+
+
+def test_the_edge_image_runs_as_a_non_root_user():
+    lines = [ln.strip() for ln in (ROOT / "deploy" / "edge.Dockerfile").read_text().splitlines()]
+    start = max(i for i, ln in enumerate(lines) if ln.startswith("FROM "))
+    stage = lines[start:]
+    users = [i for i, ln in enumerate(stage) if ln.startswith("USER ")]
+    assert users, "the last stage sets no USER"
+    user = stage[users[-1]].split()[1].split(":")[0]
+    assert user not in ("root", "0")
+    last_copy = max(i for i, ln in enumerate(stage) if ln.startswith("COPY "))
+    cmd = next(i for i, ln in enumerate(stage) if ln.startswith("CMD "))
+    assert last_copy < users[-1] < cmd
