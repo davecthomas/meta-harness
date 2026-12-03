@@ -704,6 +704,37 @@ The roles that talk to people use the first person. Each has its own place and m
 - **Task Manager:** gets each task merged and asks when it must. It speaks on the task's page, briefly: what it saw,
   did and needs. Code, tables and events call it `supervisor`.
 
+### What Muxxy says
+
+Every sentence and control a person sees follows one rule (`docs/specs/what-muxxy-says.md`):
+
+1. It is true now. It predicts no outcome, and a sentence about a wait names the time Muxxy next acts.
+2. It is said once on a page.
+3. It is the server's one verdict, the same on every page.
+4. It has the length and technical level of the reader's voice setting.
+5. It scales to the goal's autonomy, with no button for a step Muxxy takes itself.
+6. It holds no internals outside Details: no hash, model id, API path, JSON, field name or exception name.
+7. It links to what it names. An ask also says why it is the person's and which choice fits.
+
+`said.py` `breaks` finds what a sentence leaks, and each prediction or promise of a time on `said.REFUSED`. "As soon
+as" passes: it states a condition. `tests/test_principles.py` `CHANNELS` lists every channel whose texts the code can
+list: a task's served sentence, its standing and its diagnosis, a need, a hold, a Board line, a goal's budget alert,
+an outside system's sentence and a remedy's words. Every text of each passes `breaks`, at every voice and autonomy.
+`BREAKS_TODAY` names the texts that broke the rule when the test landed. A fix deletes its line, and the list takes
+no new one.
+
+`tests/test_said_rules.py` reads `src/meta_harness` for four kinds of case:
+
+- a reason, a detail or an error's text cut at a number of characters
+- an exception's class name in text that is not a log line
+- a decision made by matching a reason's words
+- a string with a phrase on `said.REFUSED`
+
+`tests/said_rules_cases.json` lists the cases from the day the test landed. The test matches a case by its file, its
+kind and its code, as `deploy/type_ratchet.py` matches a type error. A case the list lacks fails, even in a change
+that removes another. A listed case that is gone fails until the change deletes its line. The test exempts
+`from_words` in `supervisor/failures.py` by name, as the one function that may match a reason's words.
+
 ### One charter for every model
 
 Every model that decides something gets the charter (`config/charter.txt`, `src/meta_harness/charter.py`) before the

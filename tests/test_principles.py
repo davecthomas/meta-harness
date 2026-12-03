@@ -380,3 +380,219 @@ def test_p12_nothing_that_spends_starts_while_a_system_a_run_needs_is_down():
         if facts.needs_down and decision.owner == "supervisor":
             spends = decision.action in rules.SPENDS and decision.action not in rules.HOST_ONLY
             assert not spends, f"{decision.kind}: {decision.action} while {facts.needs_down} is down"
+
+
+# --- What Muxxy says: every channel that serves text for people, held to one rule (said.breaks) ---
+
+AUTONOMIES = ("ask", "standard", "full", "yolo")
+# Facts a sentence may name, and none: a sentence must read plainly with either.
+NAMED = ({"number": 903, "checks": ["lint", "test"], "round": 2, "key": "VL-7", "files": ["ci.yml"]}, {})
+# A recorded reason for each rule supervisor/explain.py matches, so the diagnosis each writes can be read.
+DIAGNOSED = {
+    "grant_spend_limit": "refused the run grant (422): spend_limit_usd 'input': '1000000.00'",
+    "grant_refused": "refused the run grant (403)",
+    "config": "HarnessConfigError: the profile names no model",
+    "spend_limit": "the task spent its $5.00 spend limit after 3 runs",
+    "no_change": "pi changed nothing",
+    "limit": "the run ended (max_turns)",
+    "model": "every candidate failed after 3 runs",
+    "infrastructure": "the run ended (harness_error)",
+    "clean_conflict": "review round 2 came back clean, and it conflicts with its base",
+    "fix_rounds": "the review used its 3 fix rounds",
+    "no_verdict": "the review got no verdict",
+}
+
+
+def _said_texts():
+    """A task's served sentence: every kind, at every voice, with its facts named and without."""
+    for kind in said.KINDS:
+        for voice in VOICES:
+            for facts in NAMED:
+                yield kind, said.say("", voice, kind, facts).text
+
+
+def _standing_texts():
+    """A standing's reason, ask and account, as a page cleans them (said.say), for every decision the rules
+    reach at every autonomy."""
+    for _, decision in _walk():
+        for text in (decision.reason, decision.ask, decision.saw):
+            if text:
+                yield decision.kind, said.say(text).text
+
+
+def _diagnosis_texts():
+    """A failure's diagnosis (supervisor/explain.py): what each rule writes, what an unmatched reason gets,
+    a budget hold, and an issue the planner refused."""
+    from meta_harness.supervisor import explain
+
+    assert {kind for kind, _, _ in explain.RULES} == set(DIAGNOSED), "a diagnosis rule with no sample reason here"
+    found = [explain.of_reason(reason) for reason in DIAGNOSED.values()]
+    found += [explain.of_reason("an unexpected stop"), explain.of_reason("an unexpected stop", unresolved=True)]
+    found += [
+        explain.of_reason(""),
+        explain.refused("the issue has no ## Acceptance checks"),
+        explain.refused("too vague"),
+    ]
+    found.append(explain.diagnose({"status": "running", "waiting_on": "budget", "status_reason": ""}))
+    for diagnosis in found:
+        kind = str(diagnosis["kind"]).split(":")[0]
+        for part in ("summary", "cause", "fix"):
+            yield kind, str(diagnosis[part])
+
+
+def _need_texts():
+    """A need's label and its sentence (planner/actions.py), for every action, wait and autonomy."""
+    waits = ("", "budget", "operator_review", "review", "workflow_change", "other")
+    link = {"ref": "o/r#7", "title": "Add a cache", "held_reason": "sized large: 14 files"}
+    plan = {"version": 2, "drafts": [{}, {}], "invalid": True, "invalid_said": ["A task names no repo."]}
+    for action in sorted({*actions.ASKS, *actions.ACTIONS, *actions.STATE_ACTIONS}):
+        for autonomy in AUTONOMIES:
+            goal = {"id": "g-1", "status": "active", "autonomy": autonomy, "max_usd": "10.00", "repos": []}
+            for waiting in waits:
+                task = {
+                    "id": "t-1",
+                    "name": "Add a cache",
+                    "status": "failed",
+                    "waiting_on": waiting,
+                    "pr_url": "https://github.com/o/r/pull/9",
+                    "status_reason": "the run ended (harness_error)",
+                    "standing": {"reason": "the task waits on its goal", "ask": "Resume the goal."},
+                }
+                need = {"action": action}
+                yield action, actions.asks(need, goal, task)
+                yield action, actions.said(need, goal, link, task, plan)
+            yield action, actions.said({"action": action}, goal, link, None, plan)
+
+
+def _hold_texts():
+    """Why an issue has not started, as a need says it (planner/actions.py `_held_said`): each known kind of
+    hold, the two it finds by a word, and one it does not know."""
+    reasons = [start for start, _ in actions._HELD]
+    reasons += ["Muxxy may not change a workflow file here", "its author changed it after an operator read it", "?"]
+    for reason in reasons:
+        yield reason, actions._held_said(reason)
+
+
+def _board_texts():
+    """A card's line on a goal's Board (planner/board.py `says`), over where an issue stands, how its task
+    ended, whether the goal ended, and what it waits on."""
+    from meta_harness.planner import board
+
+    wheres = ("queued", "running", "review", "stopped", "done")
+    statuses = ("", "failed", "canceled", "review_unresolved")
+    for where, status, ended, has_task in itertools.product(wheres, statuses, FLAGS, FLAGS):
+        row = {"ref": "o/r#7", "task_status": status, "task_id": "t-1" if has_task else "", "state": "open"}
+        yield where, board.says(row, where, {}, None, None, ended, None, set())
+    row = {"ref": "o/r#7", "state": "open", "pr_url": "https://github.com/o/r/pull/9", "depends_on": ["o/r#8"]}
+    others = {"o/r#8": {"state": "open"}}
+    yield "review", board.says(row, "review", {}, None, None, False, None, set())
+    yield "queued", board.says(row, "queued", others, None, None, False, None, set())
+    yield "queued", board.says(row, "queued", others, None, None, False, None, {"o/r#8"})
+    yield "need", board.says(row, "queued", {}, {"asks": "Merge"}, None, False, None, set())
+    yield "refused", board.says({**row, "refused_reason": "too vague"}, "stopped", {}, None, None, False, None, set())
+    yield (
+        "split",
+        board.says({**row, "split_into": ["o/r#9"], "replaced": True}, "done", {}, None, None, False, None, set()),
+    )
+    failed = {**row, "checks": {"state": "failed"}}
+    yield "checks", board.says(failed, "running", {}, None, None, False, None, set())
+
+
+def _goal_texts():
+    """A goal's budget alert (planner/goal_moves.py), in each state and under each way a budget stops."""
+    from meta_harness.planner import goal_moves
+
+    statuses = ("active", "budget_exhausted")
+    for spent, line, policy, status in itertools.product(
+        ("10.50", "12.00"), (None, "11.00"), ("enforce", "track"), statuses
+    ):
+        goal = {
+            "max_usd": "10.00",
+            "cost_usd": spent,
+            "budget_block_at": line,
+            "budget_policy": policy,
+            "status": status,
+        }
+        alert = goal_moves.budget_alert(goal)
+        for part in ("words", "title", "says"):
+            if alert[part]:
+                yield alert["state"], str(alert[part])
+
+
+def _outside_texts():
+    """The one sentence about each outside system that is down (outside.py)."""
+    for system in outside.SYSTEMS:
+        yield system.id, outside.says(system)
+
+
+def _remedy_texts():
+    """What each remedy says it did and what comes next (supervisor/remedies), as a page cleans it."""
+    from meta_harness.supervisor.remedies.registry import REMEDIES
+
+    for remedy_id, remedy in REMEDIES.items():
+        for text in (getattr(remedy, "did", ""), getattr(remedy, "next", "")):
+            if text:
+                yield remedy_id, said.say(text).text
+
+
+# Every channel whose texts the code can list, with the function that yields each as (what it is of, text).
+CHANNELS = {
+    "said": _said_texts,
+    "standing": _standing_texts,
+    "diagnosis": _diagnosis_texts,
+    "need": _need_texts,
+    "hold": _hold_texts,
+    "board": _board_texts,
+    "goal": _goal_texts,
+    "outside": _outside_texts,
+    "remedy": _remedy_texts,
+}
+# The channels no test can list, each with why, and where its check runs instead (docs/specs/what-muxxy-says.md).
+UNLISTED = {
+    "held and refused reasons as recorded": "written by the sweep from an issue's own words; a page shows them under Details",
+    "an API error's detail": "most are f-strings over the request; checked as served, by the services' error handler",
+    "model-written text": "differs each time; checked in the writing pass before it is stored or served",
+    "posts to a tracker or a code host": "go through outbound.prepare, which runs the writing pass",
+}
+# The texts that break the rule today, by channel and by what each is of. An issue that fixes one deletes its
+# line. Nothing is added here: a new text that breaks the rule is fixed, not listed.
+BREAKS_TODAY: set[tuple[str, str]] = {
+    ("said", "failed"),
+    ("said", "failure_unread"),
+    ("said", "retry_waiting"),
+    ("said", "retry_waiting_review"),
+    ("said", "starting"),
+    ("standing", "failed"),
+    ("standing", "failure_unread"),
+    ("standing", "retry_waiting"),
+    ("standing", "retry_waiting_review"),
+    ("standing", "set_aside"),
+    ("diagnosis", "config"),
+    ("diagnosis", "limit"),
+    ("remedy", "retry"),
+}
+
+
+@functools.cache
+def _channel_breaks() -> dict[tuple[str, str], str]:
+    """Every (channel, what it is of) with a text that breaks the rule, and one such text."""
+    found: dict[tuple[str, str], str] = {}
+    for channel, texts in CHANNELS.items():
+        for of, text in texts():
+            if said.breaks(text):
+                found.setdefault((channel, of), f"{text!r}: {said.breaks(text)}")
+    return found
+
+
+@pytest.mark.parametrize("channel", sorted(CHANNELS))
+def test_every_channel_serves_text_and_none_breaks_the_rule(channel: str):
+    """What Muxxy says: a sentence a person reads leaks nothing, predicts no outcome and promises no time
+    without naming one, on every channel, at every voice and autonomy."""
+    assert any(text for _, text in CHANNELS[channel]()), f"{channel}: the channel yields no text"
+    new = {key: why for key, why in _channel_breaks().items() if key[0] == channel and key not in BREAKS_TODAY}
+    assert new == {}, "a text that breaks the rule; fix its words, do not list it"
+
+
+def test_a_text_that_no_longer_breaks_the_rule_leaves_the_list():
+    gone = BREAKS_TODAY - set(_channel_breaks())
+    assert gone == set(), "fixed, so delete its line from BREAKS_TODAY"

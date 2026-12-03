@@ -54,3 +54,18 @@ def test_every_outside_sentence_is_said_as_written_by_both_writers() -> None:
         sentence = outside.says(system)
         assert said.say(sentence, {"tone": "casual", "detail": "low"}).text == sentence
         assert said.leaks(sentence) == []
+
+
+def test_breaks_refuses_each_prediction_and_each_time_promise_that_names_no_time():
+    for phrase in said.REFUSED:
+        assert said.refused(f"Muxxy retries it {phrase}.") != [], phrase
+        assert said.breaks(f"Muxxy retries it {phrase.upper()}.") != [], phrase
+
+
+def test_breaks_passes_a_condition_and_a_named_time():
+    assert said.breaks("Muxxy starts it as soon as there is room.") == []
+    assert said.breaks("Muxxy sends it back to review at 1:41 PM.") == []
+
+
+def test_breaks_returns_what_leaks_too():
+    assert said.breaks("GitHub answered at /repos/o/r, and it reads it again shortly.") == ["/repos/", "shortly"]

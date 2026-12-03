@@ -673,6 +673,37 @@ def leaks(text: str) -> list[str]:
     return [m.group(0) for pattern in LEAKS for m in [pattern.search(text)] if m]
 
 
+# What a sentence for a person may never say, besides what leaks (docs/technical-design.md, What Muxxy says): a
+# prediction of an outcome, or a promise of a time that names none. "As soon as" states a condition, so it passes.
+# The one list: tests/test_principles.py holds every channel's sentences to it, and tests/test_said_rules.py
+# every string in the source.
+REFUSED = (
+    "would fail",
+    "will fail",
+    "in a moment",
+    "within a minute",
+    "in a few minutes",
+    "shortly",
+    "soon",
+    "after a wait",
+    "after a short wait",
+)
+_CONDITION = re.compile(r"\bas soon as\b", re.I)
+_REFUSED = [(phrase, re.compile(rf"\b{re.escape(phrase)}\b", re.I)) for phrase in REFUSED]
+
+
+def refused(text: str) -> list[str]:
+    """The predictions and time promises in a text, by the phrase on `REFUSED`; empty when it holds none."""
+    plain = _CONDITION.sub("", text)
+    return [phrase for phrase, pattern in _REFUSED if pattern.search(plain)]
+
+
+def breaks(text: str) -> list[str]:
+    """Every way a sentence as served breaks the rule for what a person reads: what it leaks, and what it
+    predicts or promises without a time. Empty when it breaks nothing."""
+    return [*leaks(text), *refused(text)]
+
+
 def served(raw: str | None, kind: str | None = None, facts: dict[str, Any] | None = None) -> dict[str, Any]:
     """What the task read and a status event carry, so the console draws the server's words at its reader's
     voice: the words at the default voice, at every voice by "tone.detail", the kind, and the raw reason."""

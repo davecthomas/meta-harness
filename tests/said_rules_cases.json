@@ -1,0 +1,364 @@
+{
+ "costs/cloud_source.py": {
+  "slice": [
+   "listed.text[:300]",
+   "response.text[:300]"
+  ]
+ },
+ "costs/store.py": {
+  "slice": [
+   "error[:500]"
+  ]
+ },
+ "edge/app.py": {
+  "class": [
+   "type(err).__name__",
+   "type(err).__name__"
+  ]
+ },
+ "edge/logs.py": {
+  "slice": [
+   "response.text[:300]"
+  ]
+ },
+ "github_app.py": {
+  "slice": [
+   "response.text[:300]"
+  ]
+ },
+ "github_user.py": {
+  "slice": [
+   "response.text[:200]"
+  ]
+ },
+ "outbound/__init__.py": {
+  "class": [
+   "type(err).__name__"
+  ]
+ },
+ "outside.py": {
+  "slice": [
+   "why[:300]"
+  ],
+  "words": [
+   "_MARK.search(reason or '')",
+   "_MARK.search(reason)"
+  ]
+ },
+ "planner/actions.py": {
+  "words": [
+   "str((task or {}).get('status_reason') or '').startswith(NO_REVIEWER)"
+  ]
+ },
+ "planner/aside.py": {
+  "words": [
+   "ACCESS in held",
+   "held.startswith(LARGE)",
+   "held.startswith(LARGE)"
+  ]
+ },
+ "planner/assignees.py": {
+  "class": [
+   "type(err).__name__"
+  ]
+ },
+ "planner/auto_split.py": {
+  "slice": [
+   "str(err)[:500]"
+  ],
+  "words": [
+   "str(link.get('held_reason') or '').startswith('sized large')"
+  ]
+ },
+ "planner/base_fix.py": {
+  "slice": [
+   "why[:500]"
+  ]
+ },
+ "planner/board.py": {
+  "words": [
+   "reason.startswith(ALREADY_DONE_REASON)",
+   "reason.startswith(_FIXING_CHECKS)",
+   "word in reason"
+  ]
+ },
+ "planner/budget_api.py": {
+  "words": [
+   "HELD_FOR_GOAL not in (task.get('status_reason') or '')"
+  ]
+ },
+ "planner/drafting.py": {
+  "slice": [
+   "response.text[:300]"
+  ]
+ },
+ "planner/embeddings.py": {
+  "slice": [
+   "response.text[:200]"
+  ]
+ },
+ "planner/enrich.py": {
+  "slice": [
+   "response.text[:300]"
+  ]
+ },
+ "planner/fix_issue.py": {
+  "slice": [
+   "response.text[:300]"
+  ]
+ },
+ "planner/goal_costs.py": {
+  "class": [
+   "type(err).__name__"
+  ],
+  "slice": [
+   "f'{type(err).__name__}: {err}'[:300]"
+  ]
+ },
+ "planner/key_check.py": {
+  "class": [
+   "type(err).__name__"
+  ]
+ },
+ "planner/naming.py": {
+  "slice": [
+   "response.text[:300]"
+  ]
+ },
+ "planner/needs.py": {
+  "class": [
+   "type(err).__name__"
+  ]
+ },
+ "planner/overview.py": {
+  "class": [
+   "type(err).__name__",
+   "type(err).__name__",
+   "type(err).__name__",
+   "type(err).__name__"
+  ],
+  "phrase": [
+   "soon: The next report comes soon."
+  ],
+  "slice": [
+   "response.text[:300]"
+  ]
+ },
+ "planner/plan_api.py": {
+  "class": [
+   "type(err).__name__"
+  ],
+  "slice": [
+   "str(err)[:500]"
+  ]
+ },
+ "planner/planning.py": {
+  "words": [
+   "_LIMIT.search(str(task.get('status_reason') or ''))"
+  ]
+ },
+ "planner/plans.py": {
+  "words": [
+   "_ENDED.match(reason)",
+   "_SIZED.match(reason)",
+   "_STOPPED.match(reason)"
+  ]
+ },
+ "planner/service.py": {
+  "class": [
+   "type(err).__name__",
+   "type(err).__name__",
+   "type(err).__name__"
+  ],
+  "phrase": [
+   "in a moment: the update could not be written: {}. Ask again in a moment"
+  ],
+  "words": [
+   "'pick one' in (task.get('status_reason') or '')"
+  ]
+ },
+ "planner/sizing.py": {
+  "slice": [
+   "response.text[:300]"
+  ]
+ },
+ "planner/splits.py": {
+  "slice": [
+   "response.text[:300]"
+  ],
+  "words": [
+   "held.startswith(BY_PLAN)",
+   "str(link.get('held_reason') or '').startswith((SPLIT, BY_PLAN))"
+  ]
+ },
+ "planner/suggestions.py": {
+  "slice": [
+   "response.text[:300]"
+  ]
+ },
+ "planner/updates.py": {
+  "slice": [
+   "((task or {}).get('status_reason') or '')[:300]",
+   "response.text[:300]"
+  ],
+  "words": [
+   "str(task.get('status_reason') or '').startswith(NO_REVIEWER)"
+  ]
+ },
+ "planner/user_keys_api.py": {
+  "class": [
+   "type(err).__name__",
+   "type(err).__name__"
+  ],
+  "slice": [
+   "str(said.get('detail') or said.get('error') or answer.text)[:300]"
+  ]
+ },
+ "retrying.py": {
+  "class": [
+   "type(err).__name__",
+   "type(err).__name__"
+  ]
+ },
+ "run_service/activities.py": {
+  "slice": [
+   "detail[:500]",
+   "response.text[:200]"
+  ]
+ },
+ "run_service/base_activities.py": {
+  "slice": [
+   "detail[:500]"
+  ]
+ },
+ "run_service/harness_client.py": {
+  "slice": [
+   "str(d['output'])[:160]",
+   "text[:200]"
+  ]
+ },
+ "run_service/owner_route.py": {
+  "slice": [
+   "answer.text[:300]"
+  ]
+ },
+ "run_service/sandbox.py": {
+  "class": [
+   "type(err).__name__"
+  ],
+  "slice": [
+   "answer.text[:200]"
+  ]
+ },
+ "run_service/workflows.py": {
+  "class": [
+   "type(err.cause).__name__"
+  ],
+  "slice": [
+   "f'the review loop stopped: {err.cause or err}'[:500]",
+   "result.outcome_reason[:500]",
+   "str(err)[:500]",
+   "str(err.cause or err)[:300]",
+   "str(err.cause or err)[:500]"
+  ]
+ },
+ "run_service/writing.py": {
+  "class": [
+   "type(err).__name__"
+  ],
+  "slice": [
+   "response.text[:200]"
+  ]
+ },
+ "said.py": {
+  "phrase": [
+   "after a short wait: Muxxy retries it after a short wait.",
+   "after a wait: Muxxy sends it back to review after a wait.",
+   "in a moment: Its run begins in a moment.",
+   "shortly: It reads it again shortly.",
+   "would fail: The task failed, and another try would fail the same way."
+  ]
+ },
+ "supervisor/diagnose.py": {
+  "slice": [
+   "reason[:4000]",
+   "response.text[:300]"
+  ]
+ },
+ "supervisor/explain.py": {
+  "slice": [
+   "detail[:200]",
+   "detail[:240]"
+  ],
+  "words": [
+   "_NO_CHECKS.search(reason)",
+   "pattern.search(recorded)"
+  ]
+ },
+ "supervisor/failures.py": {
+  "words": [
+   "'(outside_system ' in text",
+   "_CHECK_RUNNING.search(reason or '')",
+   "_CLEAN_BLOCKED.search(reason or '')",
+   "_OUT_OF_RUN.search(reason or '')",
+   "_PERMANENT.search(reason or '')",
+   "_PERMANENT.search(text)",
+   "_PERMANENT.search(text)",
+   "_PERMANENT.search(text)",
+   "_RESTART.search(reason or '')",
+   "_TRANSIENT.search(text)",
+   "_TRANSIENT.search(text)",
+   "pattern.search(text)"
+  ]
+ },
+ "supervisor/loop.py": {
+  "class": [
+   "type(err).__name__"
+  ],
+  "slice": [
+   "reason[:500]",
+   "str(err)[:500]",
+   "str(err)[:500]"
+  ],
+  "words": [
+   "HELD_FOR_OPERATOR in str(task.get('status_reason') or '')",
+   "WAITS_FOR_BASE in reason",
+   "WAITS_FOR_BASE in str(task.get('status_reason') or '')",
+   "str(task.get('status_reason') or '').startswith(NO_REVIEWER)"
+  ]
+ },
+ "supervisor/remedies/drive.py": {
+  "phrase": [
+   "after a wait: ran it again, after a wait"
+  ]
+ },
+ "supervisor/rules.py": {
+  "phrase": [
+   "after a wait: its review was stopped by a problem outside the task, and the Task Manager sends it back to review after a wait",
+   "after a wait: the task failed because of a problem outside it, and the Task Manager retries it after a wait",
+   "shortly: Muxxy could not yet read why the task failed, and reads it again shortly",
+   "would fail: the task failed, and another try would fail the same way"
+  ]
+ },
+ "tasks/service.py": {
+  "slice": [
+   "reason[:500]"
+  ]
+ },
+ "trackers/jira.py": {
+  "class": [
+   "type(err).__name__"
+  ],
+  "phrase": [
+   "shortly: Jira did not answer {} {} after several tries ({}: {}). Try again shortly; Admin, Logs shows each attempt."
+  ],
+  "slice": [
+   "(response.text or 'no reason given')[:300]"
+  ]
+ },
+ "user_keys.py": {
+  "class": [
+   "type(err).__name__"
+  ]
+ }
+}
