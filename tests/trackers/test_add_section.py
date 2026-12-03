@@ -205,6 +205,13 @@ def test_only_a_heading_line_with_the_same_words_counts_as_the_section():
     assert has_section("Intro\n\n   ## acceptance  CHECKS\n", "Acceptance checks")
 
 
+def test_a_hash_that_ends_the_heading_text_is_kept_and_only_closing_hashes_are_dropped():
+    assert has_section("## C#\n", "C#")
+    assert not has_section("## C#\n", "C")
+    assert has_section("## C# ##\n", "C#")
+    assert has_section("## Notes ##\n", "Notes")
+
+
 def refusing_service(request: httpx.Request) -> httpx.Response:
     raise AssertionError(f"a refused text reached the tracker: {request.method} {request.url}")
 
