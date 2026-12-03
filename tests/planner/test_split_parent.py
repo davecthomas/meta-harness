@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from meta_harness import db, migrations
-from meta_harness.planner import split_issue, splits
+from meta_harness.planner import split_issue, splits, sweep
 from meta_harness.trackers.base import DONE, TrackerError
 from meta_harness.trackers.router import WithOwn
 from meta_harness.trackers import GitHubTracker, OwnTracker
@@ -231,7 +231,7 @@ async def test_a_split_with_an_open_part_keeps_its_goal_active(store):  # noqa: 
     assert not result.met and store["updates"] == []
 
 
-async def test_a_refused_close_leaves_the_goal_met_and_the_next_sweep_tries_again(store):  # noqa: F811
+async def test_a_refused_close_leaves_the_goal_met_and_the_next_sweep_tries_again(store, monkeypatch):  # noqa: F811
     store["links"] = _held("closed")
     _sweep_links(store)
     adapter = Board("close")
@@ -243,4 +243,23 @@ async def test_a_refused_close_leaves_the_goal_met_and_the_next_sweep_tries_agai
     assert result.met and adapter.open, "the tracker still lists the split issue open"
 
     adapter.fail = ""
-    assert await splits.close_done(adapter, store["links"]) == ["github:o/r#7"]
+    saved = []
+    monkeypatch.setattr(sweep, "_set_state", lambda ref, state: saved.append((ref, state)))
+    async def nothing(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(sweep, "_watch_canceled_pull_requests", nothing)
+    monkeypatch.setattr(sweep.tracker_progress, "write", nothing)
+    adapter.read = lambda ref: _read(adapter, ref)
+    met = {**_goal("met")}
+    for link in store["links"]:
+        link["task_id"] = None
+
+    follow = await sweep.follow_up_goal(met, adapter, Tasks(), Events())
+
+    assert adapter.open == [] and ("status", "github:o/r#7", DONE) in adapter.sent
+    assert follow.closed == ["github:o/r#7"] and saved == [("github:o/r#7", "closed")]
+
+
+async def _read(adapter, ref):
+    return SimpleNamespace(ref=ref, state="open" if adapter.open else "closed", title="t", labels=[])

@@ -255,6 +255,9 @@ async def follow_up_goal(
         await _refresh(link, issue)
     # A task that ended after its goal did (a merge, a cancel) is still told to its issue's tracker.
     result.told = await tracker_progress.write(goal, goal_tracker(tracker, goal), tasks, result.errors)
+    # A met goal is not swept, so a split issue whose close was refused is retried here; refresh_states
+    # records the close once the tracker shows it.
+    await splits.close_done(tracker, await asyncio.to_thread(_links, goal["id"]))
     result.errors.extend(await refresh_states(goal, tracker, events, result))
     await _watch_canceled_pull_requests(goal, tasks, events, host or code_host, result)
     await epics.close(goal, tracker, result.errors)
