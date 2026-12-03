@@ -13,6 +13,7 @@ import { APPROVE_PLAN, FixFacts, PLAN_CHANGED, REPLAN } from "./PlannerUpdates";
 import { reloadNeeds } from "../overview/needsYou";
 import { goalChanged } from "./goalSync";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
+import { AiTyping } from "../../components/AiWriting";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
@@ -321,6 +322,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 
   // While the planning task drafts, look again every few seconds for its plan.
   const drafting = !!shown?.planning_task_id;
+  // Planning with no plan and no planning task yet: the task waits its turn (for a sandbox, say). The page
+  // still says the plan is on its way, and looks again for the task.
+  const waiting = !!shown && shown.status === "planning" && !shown.plan && !shown.planning_task_id;
   // The clock the planning times are told by: each second while the planner drafts, else each half minute.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -328,10 +332,10 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
     return () => clearInterval(timer);
   }, [drafting]);
   useEffect(() => {
-    if (!drafting) return;
+    if (!drafting && !waiting) return;
     const timer = setInterval(() => !document.hidden && void load(), REFRESH_MS);
     return () => clearInterval(timer);
-  }, [drafting, load]);
+  }, [drafting, waiting, load]);
 
   // An approval writes each new task to the tracker, which can outlast the browser's wait for an answer. So
   // the page does not wait on the answer: it reads the plan again every two seconds, shows how many tasks
@@ -500,6 +504,12 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             </Text>
           </Group>
         </Alert>
+      )}
+      {waiting && (
+        <Stack gap={2} mb="md" data-testid="plan-waiting">
+          <AiTyping>AI is planning this goal</AiTyping>
+          <Text size="sm" c="dimmed">{goal.standing?.reason || "Waiting for the planning task to start."}</Text>
+        </Stack>
       )}
       {drafting && (
         <Alert color="blue" mb="md" title={plan ? `The planner task is writing version ${plan.version + 1} of the plan` : "The planner task is writing the plan"} data-testid="plan-drafting">

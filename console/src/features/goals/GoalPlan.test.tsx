@@ -586,3 +586,10 @@ test("a plan of a few tasks shows them all on its page", async () => {
   expect(await screen.findByTestId("draft-store")).toBeTruthy();
   expect(screen.getByTestId("draft-ui")).toBeTruthy();
 });
+
+test("a planning goal with no plan and no planning task shows that AI is planning", async () => {
+  show({ ...planned(), plan: null, planning_task_id: null });
+  expect(await screen.findByText("AI is planning this goal")).toBeTruthy();
+  expect(screen.getByTestId("plan-waiting")).toBeTruthy();
+  expect(screen.queryByTestId("plan-drafting")).toBeNull();
+});
