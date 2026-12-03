@@ -13,9 +13,10 @@ export const FOOTER_LOGO_HEIGHT = LOGO_HEIGHT;
 export const REPOSITORY = "https://github.com/davecthomas/meta-harness";
 
 // The foot of every page, after its content: it scrolls with the page. One dimmed line on a wide screen; on a
-// phone its parts stack. version: whether to read and show what runs. The sign-in screen leaves it out, since
-// /v1/version needs a session and the edge refuses it without one.
-export function Footer({ version = true }: { version?: boolean }) {
+// phone its parts stack. version: whether to read and show what runs. running: what runs, when the caller
+// already has it. The sign-in screen passes it from /auth/config, since /v1/version needs a session.
+type Running = { version: string; commit: string | null };
+export function Footer({ version = true, running }: { version?: boolean; running?: Running | null }) {
   return (
     <Flex
       component="footer"
@@ -31,7 +32,7 @@ export function Footer({ version = true }: { version?: boolean }) {
     >
       <Image src={lockup} alt="Muxxy" h={FOOTER_LOGO_HEIGHT} w="auto" fit="contain" data-testid="footer-logo" />
       <Text size="xs" c="dimmed" ta="center">{TAGLINE}</Text>
-      {version && <VersionTag />}
+      {running ? <VersionText running={running} /> : version && <VersionTag />}
       <Anchor href={REPOSITORY} target="_blank" rel="noreferrer" size="xs" c="dimmed">GitHub</Anchor>
       {/* Plain links, not routes: the edge serves these two pages itself, to anyone. */}
       <Anchor href="/privacy" target="_blank" rel="noreferrer" size="xs" c="dimmed">Privacy</Anchor>
@@ -42,11 +43,14 @@ export function Footer({ version = true }: { version?: boolean }) {
 
 // The version and the deployed commit. The commit links to it on GitHub.
 function VersionTag() {
-  const [running, setRunning] = useState<{ version: string; commit: string | null } | null>(null);
+  const [running, setRunning] = useState<Running | null>(null);
   useEffect(() => {
     api.version().then(setRunning, () => setRunning(null));
   }, []);
-  if (!running) return null;
+  return running ? <VersionText running={running} /> : null;
+}
+
+function VersionText({ running }: { running: Running }) {
   return (
     <Text size="xs" c="dimmed" data-testid="version">
       v{running.version}
