@@ -249,3 +249,12 @@ test("a report the goals have moved past is not shown as how things stand, and i
   expect(await screen.findByText("Two tasks are running.")).toBeTruthy();
   expect(screen.queryByTestId("work-report-stale")).toBeNull();
 });
+
+test("the note and the Written line hold a formatted time, not an ISO one", async () => {
+  const at = "2026-12-03T15:42:07.053627+00:00";
+  renderPanel(() => json({ report: { ...report, written_at: at }, written: false, stale: true, coming: true, note: "The next report comes soon." }));
+  expect(await screen.findByText("The next report comes soon.")).toBeTruthy();
+  const written = screen.getByTestId("work-report-written").textContent ?? "";
+  expect(written).toContain("Dec 3, 2026");
+  expect(document.body.textContent).not.toContain("2026-12-03T");
+});

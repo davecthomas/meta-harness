@@ -9,6 +9,7 @@ model is a mock HTTP Gateway or a fake writer: no model is called.
 import asyncio
 import functools
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -130,7 +131,8 @@ def test_two_goals_facts_give_one_report_and_an_unchanged_digest_writes_none(wor
     # A goal moves: its planning task ends, so its plan waits for approval.
     _planned(client, events, tasks, goals[0], [draft("store")])
     held = client.get("/v1/overview/report", params=SINCE, headers=OPERATOR).json()
-    assert held["written"] is False and report["written_at"] in held["note"], "the last is too recent"
+    assert held["written"] is False and report["written_at"] not in held["note"], "the last is too recent"
+    assert not re.search(r"\d{4}-\d{2}-\d{2}T", held["note"]), "no ISO timestamp in the note"
     assert held["stale"] is True, "the goals moved and no new report could be written: the page holds its words back"
     _settings(monkeypatch, min_seconds=1)
     client.app.state.overview.mine().latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
@@ -179,7 +181,8 @@ def test_past_max_usd_no_model_call_is_made_and_the_last_report_is_returned(worl
 
     assert writer.calls == 1, "past the day's limit no model is called"
     assert limited["written"] is False and limited["report"]["headline"] == "Report 1"
-    assert "$0.50 limit" in limited["note"] and limited["report"]["written_at"] in limited["note"]
+    assert "$0.50 limit" in limited["note"] and limited["report"]["written_at"] not in limited["note"]
+    assert not re.search(r"\d{4}-\d{2}-\d{2}T", limited["note"]), "no ISO timestamp in a note"
 
     # The day's spend is in the event log, so a restarted planner keeps to the limit too.
     restarted = overview.Overview(events, tasks, writer)
