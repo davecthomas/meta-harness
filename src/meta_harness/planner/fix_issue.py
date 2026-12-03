@@ -341,12 +341,12 @@ def register(
         Writes nothing to the tracker."""
         goal, link = await asyncio.to_thread(held_link, goal_id, body.ref)
         parts = marked_parts(link.get("sizing"))
-        if not parts:
+        kept = await asyncio.to_thread(issue_fix.kept, goal_id, body.ref)
+        if not parts and not (kept and not body.fresh):
             raise HTTPException(
                 status_code=409,
                 detail=f"Muxxy found nothing missing or unclear in {body.ref}, so there is nothing to fix. Reload the page",
             )
-        kept = await asyncio.to_thread(issue_fix.kept, goal_id, body.ref)
         if why := await running(link):
             later = "Its kept draft is offered once the task ends" if kept else "Fix with AI once the task ends"
             raise HTTPException(status_code=409, detail=f"{why}. {later}")
