@@ -36,7 +36,9 @@ export type Column = (typeof COLUMNS)[number]["key"];
 export type NeedOf = (issue: IssueProgress) => ServerNeed | undefined;
 export const NO_NEEDS: NeedOf = () => undefined;
 export function needOf(needs: readonly ServerNeed[]): NeedOf {
-  return (issue) => needs.find((n) => n.ref === issue.ref || (!!issue.task_id && n.task_id === issue.task_id));
+  // A split issue offers its part's need (need_ref, from the planner): it has no work of its own to ask about.
+  return (issue) =>
+    needs.find((n) => n.ref === (issue.need_ref ?? issue.ref) || (!issue.need_ref && !!issue.task_id && n.task_id === issue.task_id));
 }
 
 // The outside system an issue waits on, when the planner or its task's standing names one (components/Outside.tsx).
@@ -205,17 +207,19 @@ function IssueCard(props: {
 // The goal's progress: its issues done of all, and what its tasks spent against its budget.
 // goal: the goal, for how it stands against its budget: past it, the spend line says so and the bar changes color.
 export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgress[]; spend: Record<string, number>; budget: string | null; onSpend?: () => void; goal?: Goal }) {
-  const done = props.issues.filter((i) => columnOf(i) === "done").length;
+  // The parts of a split issue are counted, never the split issue itself: its parts did its work.
+  const counted = props.issues.filter((i) => !i.split_in_place);
+  const done = counted.filter((i) => columnOf(i) === "done").length;
   const spent = Object.values(props.spend).reduce((a, b) => a + b, 0);
   const budget = props.budget ? Number(props.budget) : null;
-  const projected = projection(spent, done, props.issues.length);
+  const projected = projection(spent, done, counted.length);
   const standing = props.goal ? budgetOf(props.goal).state : "ok";
   const words = props.goal ? budgetOf(props.goal).words : null;
   return (
     <Group gap="xl" mb="md" data-testid="goal-progress">
       <Stack gap={2} w={220}>
-        <Text size="xs" c="dimmed">{done} of {props.issues.length} issues done</Text>
-        <Progress value={(100 * done) / props.issues.length} color="teal" />
+        <Text size="xs" c="dimmed">{done} of {counted.length} issues done</Text>
+        <Progress value={counted.length ? (100 * done) / counted.length : 0} color="teal" />
       </Stack>
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">

@@ -107,20 +107,66 @@ def _at_work(ref: str, by_ref: dict[str, dict], seen: set[str]) -> bool:
     return (row.get("task_status") or "") in AT_WORK or bool(row.get("pr_url") and row.get("pr_state") != "closed")
 
 
-def split_column(row: dict, by_ref: dict[str, dict]) -> str:
-    """Where an open split issue stands: done once every part is done, running while one is at work."""
-    parts = list(row.get("split_into") or [])
-    if parts and all(_over(p, by_ref, frozenset({row["ref"]})) for p in parts):
+def _leaves(ref: str, by_ref: dict[str, dict], path: frozenset[str]) -> list[dict]:
+    """The parts that do an open split issue's work, through any split again, each once. A cycle adds nothing."""
+    row = by_ref.get(ref)
+    if row is None or ref in path:
+        return []
+    parts = in_place(row)
+    if not parts:
+        return [row]
+    found: dict[str, dict] = {}
+    for part in parts:
+        for leaf in _leaves(part, by_ref, path | {ref}):
+            found.setdefault(leaf["ref"], leaf)
+    return list(found.values())
+
+
+def parts_of(row: dict, by_ref: dict[str, dict], needed: set[str]) -> dict[str, list[str]]:
+    """How an open split issue's parts stand, by the refs in each state: done, needs (the list of needs asks
+    about it), at work, stopped and waiting (not started yet)."""
+    states: dict[str, list[str]] = {"done": [], "needs": [], "at_work": [], "stopped": [], "waiting": []}
+    for part in row.get("split_into") or []:
+        for leaf in _leaves(part, by_ref, frozenset({row["ref"]})):
+            ref, status = leaf["ref"], leaf.get("task_status") or ""
+            if finished(leaf):
+                state = "done"
+            elif ref in needed:
+                state = "needs"
+            elif _at_work(ref, by_ref, {row["ref"]}):
+                state = "at_work"
+            elif status in STOPPED or leaf.get("refused_reason"):
+                state = "stopped"
+            else:
+                state = "waiting"
+            if ref not in states[state]:
+                states[state].append(ref)
+    return states
+
+
+def split_column(row: dict, by_ref: dict[str, dict], needed: set[str] | None = None) -> str:
+    """Where an open split issue stands, never Queued: it has no work of its own. Done once every part is done,
+    Needs attention while a part needs a person, Stopped when a part stopped and none is at work, else Running:
+    its work is under way in its parts, at work or waiting their turn."""
+    states = parts_of(row, by_ref, needed or set())
+    if not any(states.values()):
+        return "running"
+    if not any(states[s] for s in ("needs", "at_work", "stopped", "waiting")):
         return "done"
-    return "running" if any(_at_work(p, by_ref, {row["ref"]}) for p in parts) else "queued"
+    if states["needs"]:
+        return "attention"
+    if states["stopped"] and not states["at_work"]:
+        return "stopped"
+    return "running"
 
 
-def column(row: dict, by_ref: dict[str, dict], asked: bool, held: str | None) -> str:
-    """The issue's column (COLUMNS). asked: the list of needs asks about it. held: the outside system holding it."""
+def column(row: dict, by_ref: dict[str, dict], asked: bool, held: str | None, needed: set[str] | None = None) -> str:
+    """The issue's column (COLUMNS). asked: the list of needs asks about it. held: the outside system holding it.
+    needed: the refs the list of needs asks about, for a split issue's parts."""
     if asked and not held:
         return "attention"
     if row.get("state") != "closed" and row.get("pr_state") != "merged" and replaced(row):
-        return split_column(row, by_ref)
+        return split_column(row, by_ref, needed)
     if finished(row):
         return "done"
     status = row.get("task_status") or ""
@@ -203,6 +249,18 @@ def says(
     return "Queued: waiting for its turn"
 
 
+def split_says(states: dict[str, list[str]]) -> str:
+    """An open split issue's line: how many parts it has and how they stand, naming each that needs a person."""
+    total = sum(len(refs) for refs in states.values())
+    said = [f"{len(states['done'])} done"] if states["done"] else []
+    if states["needs"]:
+        said.append(f"{len(states['needs'])} needs you ({', '.join(_short(r) for r in states['needs'])})")
+    for state, words in (("at_work", "at work"), ("stopped", "stopped"), ("waiting", "waiting to start")):
+        if states[state]:
+            said.append(f"{len(states[state])} {words}")
+    return f"Split into {total} {'part' if total == 1 else 'parts'}: {', '.join(said)}" if said else "Split"
+
+
 def fix_offer(row: dict, held: str | None) -> tuple[bool, str | None]:
     """Whether Fix with AI is offered on the issue, and what a person is told first when its task has already
     read the issue. Offered while the issue is open and its sizing marks something to draft; not for work an
@@ -279,12 +337,18 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
     for row in rows:
         task = by_id.get(row.get("task_id") or "")
         system = held[row["ref"]]
-        where = column(row, by_ref, asked[row["ref"]] is not None, system)
+        where = column(row, by_ref, asked[row["ref"]] is not None, system, needed)
+        open_split = row.get("state") != "closed" and row.get("pr_state") != "merged" and replaced(row)
+        states = parts_of(row, by_ref, needed) if open_split else None
         fixable, note = fix_offer(row, system)
         row.update(
             {
                 "column": where,
-                "says": says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed),
+                "says": split_says(states)
+                if states
+                else says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed),
+                # The ref whose need this card offers: a split issue offers its part's.
+                "need_ref": (states["needs"][0] if states and states["needs"] else None),
                 "at_work": (row.get("task_status") or "") in AT_WORK,
                 "split_in_place": replaced(row),
                 "held_by_system": system,
