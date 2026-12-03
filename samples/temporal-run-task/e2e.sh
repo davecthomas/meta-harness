@@ -21,6 +21,9 @@
 #   planned-goal  a goal with no issue tracker, through the planner: its planning task drafts a plan,
 #                 the plan is approved, each of its tasks runs to a pushed branch, and the planner
 #                 writes its update on the goal
+#   service-restart  a task through the Task API while its agent runs: the gateway restarts, then the events,
+#                 tasks, planner and scheduler services, each in deploy order. The task still ends ready with
+#                 one run and no failed turn
 #   egress      the per-run sandbox network rules (stack.sh egress-check)
 #   cleanup       no per-run sandbox container or network is left
 #
@@ -149,6 +152,11 @@ if step planned-goal env REF="e2e-$STAMP-planned-goal" DEMO=planned-goal ORIGIN=
   pass "planned-goal: a goal with no issue tracker was planned, approved and run, and the planner wrote its update"
 else
   fail "planned-goal: expected a plan, its two tasks ready with their branches, and the planner's update" planned-goal
+fi
+if step service-restart env REF="e2e-$STAMP-service-restart" DEMO=service-restart FAKE_TURN_SECONDS=8 ./stack.sh run; then
+  pass "service-restart: the gateway and each control-plane service restarted during a running task, which finished with one run and no failed turn"
+else
+  fail "service-restart: expected the task to finish with one run, no failed turn and a ready status" service-restart
 fi
 [ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
 

@@ -258,6 +258,11 @@ VM. Only the gateway uses it. It holds run grants, spend totals and model profil
 - **The gateway is down.** Muxxy repeats a request when that is safe. A failed turn ends its run, and the next
   candidate may start. Other features handle it themselves: the writing pass keeps the original text, for example.
   systemd restarts the gateway. There is only one.
+- **The gateway restarts.** A restart waits up to 600 seconds for running calls to answer, then refuses new ones. The
+  harness retries a call the restart refused. Run grants are in Redis, so the same grant key works afterwards. The
+  zero-cost end-to-end check proves it: its `service-restart` step restarts the fake gateway while a task's agent
+  runs, and the task finishes with one run and no failed turn. The fake keeps its grants in a file for that step. Its
+  grant check is the same.
 - **Redis is down before a turn.** The gateway makes no model call for that grant.
 - **Redis fails after the provider answers.** The turn can be lost, with its cost uncounted.
 - **Redis loses its data.** Existing grants stop working, and profiles and spend totals are gone. Calls on the
@@ -1142,6 +1147,13 @@ after the old one ends (`run_service/start.py`).
 
 - **Worker restart:** `run_harness` reconnects to the same run after its last event, and never starts pi twice. After
   a planned worker shutdown, the workflow reconnects up to five times. The next worker shutdown is a final failure.
+- **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
+  continues on the same grant, with no failed turn and no new run.
+- **Control-plane service restart:** the event service, task service, planner and scheduler keep their state in Postgres
+  and Temporal, so a restart does not stop a running task. The `service-restart` step of the end-to-end check
+  (`samples/temporal-run-task/e2e.sh`) restarts the gateway and then each of these, in deploy order
+  (`deploy/vm/services.sh`), while a task's agent runs. It passes when the task ends ready with one run, no failed
+  turn and no task stuck.
 - **Lost worker:** after 10 seconds without a heartbeat, Temporal tries `run_harness` again, up to three times in all.
   If the last try times out, the next candidate runs.
 - **Sent back:** run and review numbers continue, but fix counts restart. If its pull request has merged, the task

@@ -146,3 +146,18 @@ def test_a_structured_answer_is_the_least_its_schema_allows():
         "count": 1,
         "done": False,
     }
+
+
+def test_grants_kept_in_a_file_survive_a_restart(tmp_path):
+    path = str(tmp_path / "grants.json")
+    body = {"run_id": "run-task-e:run-1", "engine": "claude", "model": "m", "spend_limit_usd": "0.5"}
+    first = fake_gateway.Grants(path)
+    _, issued = first.issue(body)
+    first.charge(first.by_key(issued["grant_key"]))
+
+    second = fake_gateway.Grants(path)
+    grant = second.by_key(issued["grant_key"])
+    assert grant is not None and grant["spent_usd"] == str(fake_gateway.TURN_USD)
+    assert second.by_key("rg_unknown") is None
+    assert second.revoke("run-task-e:run-1")["revoked"]
+    assert fake_gateway.Grants(path).by_key(issued["grant_key"]) is None
