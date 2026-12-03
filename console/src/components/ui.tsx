@@ -136,7 +136,9 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 export function when(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return new Date(iso).toLocaleString(undefined, {
+    month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+  });
 }
 
 // A table in a bordered, scrolling container, with the header row given as labels.
