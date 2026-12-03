@@ -76,6 +76,18 @@ test("the AI models tab lays out each tier with its thinking level and its candi
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
 });
 
+test("the saved by line of the active version breaks at the screen edge on a phone", async () => {
+  stub(() => respond({}));
+  const served = globalThis.fetch;
+  const active = { ...VERSION, version: 2, origin: "edit", edited_by: "a.very.long.name@example.com" };
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === "/v1/config/ai_models" ? respond(active) : served(url, init)));
+  renderPage();
+
+  const line = await screen.findByTestId("config-version-line");
+  await waitFor(() => expect(line.textContent).toContain("saved by a.very.long.name@example.com"));
+  expect(line.classList.contains("mh-wrap-phone")).toBe(true);
+});
+
 test("an edit in place is staged and marked, and Review and save saves every change as the next version with its note", async () => {
   const saved: any[] = [];
   stub((body) => {
