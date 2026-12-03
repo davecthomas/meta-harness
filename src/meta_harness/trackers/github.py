@@ -276,6 +276,9 @@ class GitHubTracker:
     async def link_pull_request(self, ref: str, pr_url: str, title: str) -> None:
         """Nothing to do: GitHub links a pull request to the issue its description's `Closes` line names."""
 
+    async def link_branch(self, ref: str, url: str, branch: str) -> None:
+        """Nothing to do: the issue's pull request shows its branch."""
+
     async def assignee(self, ref: str) -> str:
         """The login of the issue's first assignee; "" when it has none."""
         repo, number = parse_ref(ref)

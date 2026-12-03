@@ -806,6 +806,15 @@ class JiraTracker:
         await self.mark(ref)
         await self._call("POST", f"/issue/{key}/remotelink", json=link)
 
+    async def link_branch(self, ref: str, url: str, branch: str) -> None:
+        """Adds the task's branch to the issue's links, named for the branch. Its address is the link's id, so
+        adding it again changes the one link."""
+        key = parse_ref(ref)
+        await self.mark(ref)
+        await self._call(
+            "POST", f"/issue/{key}/remotelink", json={"globalId": url, "object": {"url": url, "title": branch}}
+        )
+
     async def assignee(self, ref: str) -> str:
         """The account id of the issue's assignee; "" when it has none."""
         key = parse_ref(ref)

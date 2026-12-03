@@ -109,6 +109,11 @@ class WithOwn:
         if tracker:
             await tracker.link_pull_request(ref, pr_url, title)
 
+    async def link_branch(self, ref: str, url: str, branch: str) -> None:
+        tracker = self._told(ref)
+        if tracker:
+            await tracker.link_branch(ref, url, branch)
+
     async def add_section(self, ref: str, heading: str, text: str) -> None:
         # The issue's own content, not its progress: written whatever the tracker shows by itself.
         await self._of(ref).add_section(ref, heading, text)
@@ -218,6 +223,9 @@ class Trackers:
 
     async def link_pull_request(self, ref: str, pr_url: str, title: str) -> None:
         await self.for_ref(ref).link_pull_request(ref, pr_url, title)
+
+    async def link_branch(self, ref: str, url: str, branch: str) -> None:
+        await self.for_ref(ref).link_branch(ref, url, branch)
 
     async def add_section(self, ref: str, heading: str, text: str) -> None:
         await self.for_ref(ref).add_section(ref, heading, text)

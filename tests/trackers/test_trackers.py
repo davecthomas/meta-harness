@@ -153,6 +153,9 @@ class Other:
     async def link_pull_request(self, ref, pr_url, title):
         self.asked.append(("link_pull_request", ref, pr_url))
 
+    async def link_branch(self, ref, url, branch):
+        self.asked.append(("link_branch", ref, url))
+
     def url(self, ref):
         return f"https://other.example.com/{ref.removeprefix('other:')}"
 

@@ -105,6 +105,9 @@ class FakeTracker:
         self.comments = [*getattr(self, "comments", []), (ref, body)]
         return ""
 
+    async def link_branch(self, ref, url, branch):
+        self.branches = [*getattr(self, "branches", []), (ref, url)]
+
 
 class FakeTasks:
     def __init__(self):
