@@ -2,14 +2,20 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { useMediaQuery } from "@mantine/hooks";
 import { TasksPage } from "./TasksPage";
 import { theme } from "../../theme";
+
+vi.mock("@mantine/hooks", async (orig) => ({ ...(await orig<typeof import("@mantine/hooks")>()), useMediaQuery: vi.fn(() => true) }));
 
 function respond(body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.mocked(useMediaQuery).mockReturnValue(true);
+});
 
 const IN_REVIEW = {
   id: "t-1",
@@ -99,4 +105,19 @@ test("Pull request open shows each task's latest review verdict", async () => {
     </MantineProvider>,
   );
   expect(await screen.findByText("Clean")).toBeTruthy();
+});
+
+test("at phone width, view=tiles shows the list and no tile grid or view picker", async () => {
+  vi.mocked(useMediaQuery).mockReturnValue(false);
+  renderAt("/tasks?show=running&view=tiles", []);
+  expect(await screen.findByText("Add a root README")).toBeTruthy();
+  expect(document.querySelector(".tiles")).toBeNull();
+  expect(screen.queryByText("List")).toBeNull();
+});
+
+test("at desktop width, view=tiles shows the tiles", async () => {
+  vi.mocked(useMediaQuery).mockReturnValue(true);
+  renderAt("/tasks?show=running&view=tiles", []);
+  expect(await screen.findByText("Auto (1 up)")).toBeTruthy();
+  expect(document.querySelector(".tiles")).toBeTruthy();
 });
