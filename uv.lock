@@ -1,10 +1,10 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.12.*"
 
 [[package]]
 name = "ai-api-unified"
-version = "3.33.0"
+version = "3.43.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -12,9 +12,9 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b0/fc/2fa95d71bd87428f3d1f57d6f6c9d3b7a66f85c24414b811702060495833/ai_api_unified-3.33.0.tar.gz", hash = "sha256:a988286602bb7dfdcfd195111cd8a4d4cd9b6a840d9cd0374ac6f129911b62fe", size = 581553, upload-time = "2026-11-29T18:36:07.669Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/72/0e/7270b9c967e8b4fa7f92b1476c48316574e341e9e86d8d093b94a333b29f/ai_api_unified-3.43.0.tar.gz", hash = "sha256:b0c65b7f0c10a9ec37f62f2968bbddd7081e7d931c45ccd1f8d5db05f0cdd810", size = 612554, upload-time = "2026-12-02T20:45:58.043Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/19/39/779ab4dde89b152c820f7e3c7a31a3438f75d8f591a220e85ec44e49495f/ai_api_unified-3.33.0-py3-none-any.whl", hash = "sha256:1d16afec11bf01b07234a21cf9c98e5302d2358f6e0282a0eca37e3ce4000d89", size = 593902, upload-time = "2026-11-29T18:36:05.648Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/e9/0bafab8d23b560a33656fb8d616391669b9ef73d540ce992527ff4f70cf3/ai_api_unified-3.43.0-py3-none-any.whl", hash = "sha256:901215e42a045799ad93fcdd2ed277c5d4cbfefc1ba708859c533ea290509322", size = 624497, upload-time = "2026-12-02T20:45:56.494Z" },
 ]
 
 [package.optional-dependencies]
@@ -431,7 +431,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ai-api-unified", extras = ["openai", "anthropic", "typesafe"], specifier = "==3.33.0" },
+    { name = "ai-api-unified", extras = ["openai", "anthropic", "typesafe"], specifier = "==3.43.0" },
     { name = "click", specifier = "==8.5.1" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "httpx", specifier = "==0.29.0" },

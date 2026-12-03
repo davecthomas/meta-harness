@@ -1,6 +1,6 @@
 """Each user's own model provider keys, and the model profile the HTTP Gateway reads them through.
 
-A user has up to three keys, one for each provider (docs/specs/multi-user.md). A key is written once to a secret
+A user has one key for each provider (docs/specs/multi-user.md). TypeSafe's pays for Jev, the router's classifier. A key is written once to a secret
 store and never kept anywhere else: not in Postgres, not in a log, not in an event. Postgres holds only that a
 key is set, its last four characters for the user to tell keys apart, and its id.
 
@@ -35,9 +35,9 @@ import httpx
 
 from meta_harness import owners
 
-PROVIDERS = ("anthropic", "openai", "google")
+PROVIDERS = ("anthropic", "openai", "google", "typesafe")
 # What the console calls each provider.
-NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google"}
+NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google", "typesafe": "TypeSafe (Jev)"}
 SETTING = "MH_USER_KEYS"
 # The label of Muxxy's own API key at the gateway (HTTP_API_KEYS): the gateway keeps one issuer's keys apart
 # from another's by it, so it is part of every secret's name.
