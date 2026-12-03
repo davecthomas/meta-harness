@@ -112,8 +112,9 @@ test("the Goals list tells a goal not started from one paused after running", as
 
   renderAt("/goals", <GoalsPage />);
 
-  expect(await screen.findByText("Not started")).toBeTruthy();
-  expect(screen.getByText("Paused")).toBeTruthy();
+  const table = within(await screen.findByTestId("rows-table"));
+  expect(table.getByText("Not started")).toBeTruthy();
+  expect(table.getByText("Paused")).toBeTruthy();
 });
 
 function goal(status: string) {
@@ -333,8 +334,9 @@ test("the Goals list shows each goal's title, or the start of its description wh
 
   renderAt("/goals", <GoalsPage />);
 
-  expect(await screen.findByText("Save bugs")).toBeTruthy();
-  expect(screen.getByText(/^A description long enough .*…$/)).toBeTruthy();
+  const table = within(await screen.findByTestId("rows-table"));
+  expect(table.getByText("Save bugs")).toBeTruthy();
+  expect(table.getByText(/^A description long enough .*…$/)).toBeTruthy();
 });
 
 test("the board refreshes by itself: a card with no task shows its issue's title, then moves once its task runs", async () => {
