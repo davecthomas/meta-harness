@@ -87,6 +87,73 @@ export interface ModelClientOptions {
 	gatewayUrl: string;
 	currentRun: () => RunContext;
 	onModelCall?: (call: ModelCallRecord) => void;
+	/** Total time to keep retrying a turn the gateway never answered. Default 3 minutes. */
+	retryBudgetMs?: number;
+	/** First backoff delay. Doubles each attempt. Default 1 second. */
+	retryBaseDelayMs?: number;
+	/** Longest single backoff delay. Default 30 seconds. */
+	retryMaxDelayMs?: number;
+	/** Receives one line per retry. Default: console.warn. */
+	onRetry?: (message: string) => void;
+}
+
+export const RETRY_BUDGET_MS = 3 * 60 * 1000;
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal?.aborted) return resolve();
+		const timer = setTimeout(done, ms);
+		function done() {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", done);
+			resolve();
+		}
+		signal?.addEventListener("abort", done, { once: true });
+	});
+}
+
+function describeFetchError(error: unknown): string {
+	if (!(error instanceof Error)) return String(error);
+	const cause = (error as { cause?: { code?: string; message?: string } }).cause;
+	return cause?.code ?? cause?.message ?? error.message;
+}
+
+/**
+ * Sends the turn, retrying when the gateway never answered it: a refused or
+ * reset connection, or a 502 or 503. Every attempt sends the same body. Any
+ * other answer, provider errors included, returns at once.
+ */
+async function fetchTurn(
+	clientOptions: ModelClientOptions,
+	url: string,
+	init: RequestInit,
+	signal: AbortSignal | undefined,
+): Promise<Response> {
+	const budget = clientOptions.retryBudgetMs ?? RETRY_BUDGET_MS;
+	const base = clientOptions.retryBaseDelayMs ?? 1000;
+	const cap = clientOptions.retryMaxDelayMs ?? 30000;
+	const log = clientOptions.onRetry ?? ((message: string) => console.warn(message));
+	const started = Date.now();
+	for (let attempt = 1; ; attempt++) {
+		let reason: string;
+		try {
+			const response = await fetch(url, init);
+			if (response.status !== 502 && response.status !== 503) return response;
+			await response.body?.cancel().catch(() => {});
+			reason = `HTTP ${response.status}`;
+		} catch (error) {
+			if (signal?.aborted) throw error;
+			reason = describeFetchError(error);
+			if (Date.now() - started >= budget) throw error;
+		}
+		const remaining = budget - (Date.now() - started);
+		if (remaining <= 0) throw new Error(`HTTP Gateway unavailable after ${attempt} attempts (${reason})`);
+		const ceiling = Math.min(cap, base * 2 ** (attempt - 1));
+		const delay = Math.min(remaining, Math.round(ceiling / 2 + Math.random() * (ceiling / 2)));
+		log(`model client: retrying turn after ${reason} (attempt ${attempt} failed, waiting ${delay}ms)`);
+		await sleep(delay, signal);
+		if (signal?.aborted) throw new Error("aborted");
+	}
 }
 
 /**
@@ -176,12 +243,17 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 				const replaced = await options?.onPayload?.(body, model);
 				if (replaced !== undefined) body = replaced;
 
-				const response = await fetch(`${clientOptions.gatewayUrl}/v1/conversations/turn`, {
-					method: "POST",
-					headers: { "content-type": "application/json", authorization: `Bearer ${run.grantKey}` },
-					body: JSON.stringify(body),
-					signal: options?.signal,
-				});
+				const response = await fetchTurn(
+					clientOptions,
+					`${clientOptions.gatewayUrl}/v1/conversations/turn`,
+					{
+						method: "POST",
+						headers: { "content-type": "application/json", authorization: `Bearer ${run.grantKey}` },
+						body: JSON.stringify(body),
+						signal: options?.signal,
+					},
+					options?.signal,
+				);
 				await options?.onResponse?.(
 					{ status: response.status, headers: Object.fromEntries(response.headers.entries()) },
 					model,
