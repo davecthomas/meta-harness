@@ -46,16 +46,19 @@ export function useWorkChanged(reload: () => void): void {
 
 // The events that change what a page says about the work. A run's own chatter (a model call, a tool call, a
 // line of output) is not among them: it is followed on the task's page, by the task's own stream.
+// Every event type the server declares changes something a page shows (src/meta_harness/events/types.py
+// CHANGES); tests/events/test_changes.py fails this list when the two differ.
 export const WORK_EVENTS = [
-  "goal_created", "goal_changed", "goal_met", "goal_budget_reached", "goal_acts_as_changed", "goal_update_written",
-  "plan_requested", "plan_saved", "plan_updated", "plan_approved", "plan_approval_started", "plan_approval_stopped", "plan_fix_accepted", "plan_fix_dismissed",
-  "plan_review_started", "plan_review_finished", "plan_findings_settled",
-  "issue_added", "issue_joined", "issue_dropped", "issue_released", "issue_set_aside", "issue_statuses_chosen", "issue_closed", "issue_split", "issue_sized",
-  "task_created", "task_status_changed", "task_held", "task_unblocked", "task_cancel_requested",
-  "pull_request_opened", "pull_request_merged", "pull_request_closed", "pull_request_reviewed", "pull_request_checks",
-  "budget_hold", "budget_decision", "review_hold", "review_proceeded", "run_service_lost",
-  "operator_review_claimed", "operator_review_released", "operator_review_submitted",
-  "workflow_change_held", "workflow_change_approved",
+  "budget_decision", "budget_hold", "goal_acts_as_changed", "goal_budget_reached", "goal_changed", "goal_created",
+  "goal_met", "goal_update_written", "issue_added", "issue_closed", "issue_dropped", "issue_joined", "issue_not_ready",
+  "issue_refused", "issue_released", "issue_set_aside", "issue_sized", "issue_split", "issue_statuses_chosen",
+  "operator_review_claimed", "operator_review_released", "operator_review_submitted", "plan_approval_started",
+  "plan_approval_stopped", "plan_approved", "plan_findings_settled", "plan_fix_accepted", "plan_fix_dismissed",
+  "plan_requested", "plan_review_finished", "plan_review_started", "plan_saved", "plan_updated", "pull_request_checks",
+  "pull_request_closed", "pull_request_merged", "pull_request_opened", "pull_request_reviewed", "remedy_applied",
+  "review_hold", "review_proceeded", "run_service_lost", "task_cancel_requested", "task_created", "task_driven",
+  "task_held", "task_recovered", "task_retried", "task_standing", "task_status_changed", "task_unblocked",
+  "workflow_change_approved", "workflow_change_held",
 ];
 
 // Where the work's events are streamed from, starting at the newest.

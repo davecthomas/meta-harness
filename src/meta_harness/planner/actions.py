@@ -16,6 +16,8 @@ from meta_harness import outside
 from meta_harness import said as plain_words
 from meta_harness.planner import aside, plans, ready, splits, yolo
 from meta_harness.run_service.shared import NO_REVIEWER
+from meta_harness.supervisor import moves
+from meta_harness.supervisor.goals import COUNTS_AS
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
@@ -531,14 +533,8 @@ def for_bases(bases: list[dict]) -> list[dict]:
 # Whether a task is a person's to move, by who has it (the Task Manager's rules.OWNERS). Only the operator's
 # is: a task that waits on an outside system is nobody's, and is never in what needs anyone. Every owner is
 # here: tests/supervisor fails one that is not.
-ASKED_OF = {
-    "workflow": False,
-    "scheduler": False,
-    "planner": False,
-    "supervisor": False,
-    "operator": True,
-    "outside": False,
-}
+# Read from the Task Manager's one owner table (supervisor/goals.py COUNTS_AS), so the two never disagree.
+ASKED_OF = {owner: counts == "yours" for owner, counts in COUNTS_AS.items()}
 
 
 def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
@@ -548,6 +544,9 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     judged by its status."""
     standing = task.get("standing")
     if standing:
+        if moves.behind(standing, task):
+            # The task changed after the Task Manager last looked: it asks nothing until the next pass says.
+            return False
         asked = ASKED_OF.get(str(standing.get("owner") or ""), False)
         return asked and standing.get("situation") != "goal_not_active"
     status = task.get("status")

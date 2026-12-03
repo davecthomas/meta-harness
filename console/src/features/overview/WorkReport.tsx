@@ -182,7 +182,9 @@ export function WorkReport() {
         {report && !found?.stale && (
           <>
             <Text fw={600}>{report.headline}</Text>
-            <Items title="Needs you" items={report.needs_you.filter((row) => !calm.includes(row))} actions={actions} shown={withButtons} onDone={reread} />
+            {/* A goal is under Needs you only while the one list of needs asks something of it: the report's model may
+                word the row, and never decides that it is there. */}
+            <Items title="Needs you" items={report.needs_you.filter((row) => !calm.includes(row) && !!row.goal_id && needsOf(row.goal_id).length > 0)} actions={actions} shown={withButtons} onDone={reread} />
             <Items title="In progress" items={report.moving} />
             {/* A goal already under Needs you is not said again here: the report's model writes both lists. */}
             <Items title="Waiting" items={[...calm.map((row) => ({ ...row, what: "", why: "" })), ...report.not_moving.filter((row) => !row.goal_id || !report.needs_you.some((n) => n.goal_id === row.goal_id))]} actions={actions} shown={withButtons} onDone={reread} waits={waitsOn} />

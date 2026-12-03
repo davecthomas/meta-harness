@@ -146,7 +146,7 @@ export const tasksApi = {
   ): Promise<Page<Task>> => {
     const pr = params.pr === undefined ? undefined : String(params.pr);
     const r = await call<{ tasks: Task[]; total: number }>(
-      "/v1/tasks" + query({ status: params.statuses?.join(","), goal_id: params.goalId, pr, waiting: params.waiting ? "true" : undefined, has_it: params.hasIt, offset, limit }),
+      "/v1/tasks" + query({ status: params.statuses?.join(","), goal_id: params.goalId, pr, waiting: params.waiting === undefined ? undefined : String(params.waiting), has_it: params.hasIt, offset, limit }),
     );
     return { items: r.tasks, total: r.total };
   },
