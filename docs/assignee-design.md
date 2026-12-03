@@ -36,9 +36,10 @@ work. The owner is the fallback because every goal has one.
 | Case | Assignee |
 |---|---|
 | An issue created from a plan | The resolved assignee. |
-| A part created by a split | The resolved assignee, the same as the parent issue's. |
+| A part created by a split | The goal's resolved assignee (`assignees.assign_new`). It does not copy the parent issue's assignee, so the two differ when someone assigned the parent by hand. |
 | An issue a goal takes in with no assignee, when its task starts | The resolved assignee, set once when the task starts. |
 | An issue that already has an assignee | Unchanged. The meta-harness never overwrites an assignee. |
+| An issue assigned to Muxxy's own Jira account | It already has an assignee, so Muxxy keeps it and assigns no one else (`assignees.assign_started`). |
 
 ## Trackers
 
@@ -50,7 +51,9 @@ work. The owner is the fallback because every goal has one.
 
 A value in the tracker settings is stored in the tracker's own form. An
 operator or owner identity is mapped to the tracker's form by email where the
-tracker needs it.
+tracker needs it. GitHub's list of people holds logins and no emails, so the
+owner cannot be matched by email there. With no assignee chosen, a GitHub issue
+is left unassigned.
 
 ## When the tracker does not know the person
 
