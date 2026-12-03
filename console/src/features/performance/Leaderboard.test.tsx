@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import type { Board } from "./api";
 import { BoardChart, RankCard, along, decades } from "./Leaderboard";
@@ -67,4 +67,15 @@ test("the chart is logarithmic, so a figure a thousand times another still fits 
 test("with no figure to place, the rank says so and the board is still the measured pairs", () => {
   show(<RankCard board={{ ...BOARD, rank: null, of: 3, multiple_of_best: null, tasks: 0, rows: BOARD.rows.filter((r) => !r.muxxy) }} />);
   expect(screen.getByTestId("board-rank").textContent).toContain("No task finished in this range, so there is nothing to rank");
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("at phone width every model name shows in full above its bar", () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  show(<BoardChart board={BOARD} />);
+  const rows = screen.getAllByRole("listitem");
+  expect(rows.map((r) => r.firstElementChild?.textContent)).toEqual(["cursor · fast · no skills", "pi · opus · small", "Muxxy", "claude · opus · Heavy"]);
+  // No name is clamped to one line, and each sits above the row that holds its bar.
+  for (const row of rows) expect(row.querySelector("[data-line-clamp]")).toBeNull();
 });

@@ -277,3 +277,25 @@ test("the shares count every goal the same, and only completed goals when there 
   expect(parts.find((p) => p.stage === "planning")).toEqual({ stage: "planning", share: 0.5, usd: 5 });
   expect(composition([])[0].share).toBe(0);
 });
+
+test("at phone width the filters are hidden until Filters is pressed, then each one changes the page", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  const asked = show(COSTS, "/performance?model=claude-sonnet-5");
+  const button = await screen.findByRole("button", { name: "Filters (1)" });
+  expect(screen.queryByLabelText("Run type")).toBeNull();
+  expect(screen.queryByLabelText("Model")).toBeNull();
+  fireEvent.click(button);
+  // Goal and repository have one choice each, so only Model and Run type are offered.
+  const field = (label: string) => screen.getAllByLabelText(label).find((e) => e.tagName === "INPUT")!;
+  for (const [label, option, param] of [["Model", "claude-opus-5-5", "model"], ["Run type", "Reviews", "kind"]]) {
+    const before = asked.length;
+    fireEvent.focus(field(label));
+    fireEvent.click(field(label));
+    await waitFor(() => expect(screen.getAllByRole("option", { hidden: true }).map((o) => o.textContent)).toContain(option));
+    fireEvent.click(screen.getByRole("option", { name: option, hidden: true }));
+    await waitFor(() => expect(asked.length).toBeGreaterThan(before));
+    expect(asked[asked.length - 1]).toContain(`${param}=`);
+  }
+  expect(asked[asked.length - 1]).toContain("kind=review");
+  expect(screen.getByRole("button", { name: "Filters (2)" })).toBeTruthy();
+});
