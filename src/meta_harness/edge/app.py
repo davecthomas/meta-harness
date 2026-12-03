@@ -476,7 +476,9 @@ def create_app(
 
     @app.get("/auth/config")
     def auth_config() -> Response:
-        return private(JSONResponse({"google_client_id": client_id or None}))
+        # The version and commit are public: the sign-in footer shows them, and /v1/version needs a session.
+        body = {"google_client_id": client_id or None, "version": __version__, "commit": deployed_commit()}
+        return private(JSONResponse(body))
 
     @app.post("/auth/google")
     def sign_in(request: Request, credential: str = Body(embed=True)) -> Response:

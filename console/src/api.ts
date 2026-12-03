@@ -321,7 +321,7 @@ export const api = {
   // The newest `limit` events of these types, oldest first.
   recentEvents: (eventTypes: string[], limit: number) =>
     call<{ events: MhEvent[] }>("/v1/events" + query({ event_type: eventTypes.join(","), limit, before_position: Number.MAX_SAFE_INTEGER })).then((r) => r.events),
-  authConfig: () => call<{ google_client_id: string | null }>("/auth/config"),
+  authConfig: () => call<{ google_client_id: string | null; version?: string; commit?: string | null }>("/auth/config"),
   signIn: (credential: string) =>
     call<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }),
   signOut: () => call<{ signed_out: boolean }>("/auth/logout", { method: "POST" }),

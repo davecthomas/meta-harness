@@ -37,12 +37,14 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
   const button = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [running, setRunning] = useState<{ version: string; commit: string | null } | null>(null);
 
   useEffect(() => {
     let live = true;
     api
       .authConfig()
-      .then(async ({ google_client_id }) => {
+      .then(async ({ google_client_id, version, commit }) => {
+        if (live && version) setRunning({ version, commit: commit ?? null });
         if (!google_client_id) throw new Error("Google sign-in is not set up for this console. Ask your sysadmin to set it up.");
         const google = await loadGoogle();
         if (!live || !button.current) return;
@@ -65,7 +67,7 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
 
   return (
     // The splash names the product, above the card. The card is there from the first paint: the splash plays
-    // beside it and never holds sign-in back. The footer comes after, without the version: that needs a session.
+    // beside it and never holds sign-in back. The footer comes after, with the version from /auth/config: /v1/version needs a session.
     <>
     <Stack align="center" justify="center" gap="md" mih="70vh" py="lg">
       <Splash where="sign-in" />
@@ -89,7 +91,7 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
         </Stack>
       </Paper>
     </Stack>
-    <Footer version={false} />
+    <Footer version={false} running={running} />
     </>
   );
 }
