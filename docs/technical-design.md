@@ -1927,8 +1927,20 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
   change an `attribute_condition`. Apply a refused plan by hand with `make platform`.
 - **Deploy access:** GitHub has no Google Cloud key. Only this repo's main branch can sign in as `mh-deploy-sa`, which
   can give itself any role in the project. Checks, reviews, the guard and [merge approval](#run-lifecycle) protect it.
+- **Outside images:** `deploy/edge.Dockerfile`, `images/harness-pi/Dockerfile` and the sample egress proxy's
+  Dockerfile pin each outside image as `name:tag@sha256:<digest>`. A tag can move; the digest can't. The digest is
+  the multi-platform index's, so builds work on amd64 and arm64. To update a pin, change the tag and take the new
+  digest from `docker buildx imagetools inspect name:tag`. Use the top-level `Digest:` line, not a platform's.
+  `tests/test_deploy.py` fails if an outside image lacks a tag or digest.
 
 ### Updates and rollback
+
+`boot.sh` installs the tools it needs without running a downloaded script. It downloads the linux amd64 release
+archives of uv 0.12.5 and the Temporal CLI v1.10.0 from GitHub, checks each against a SHA-256 hash written in the
+script, and unpacks them into `/usr/local/bin` (Temporal's real path is `/usr/local/temporal/bin`, with a symlink). A
+wrong hash stops the boot, and the log names the file. The Ops Agent comes from Google's apt repository, with Google's
+signing key in a keyring file (`signed-by=`), pinned to major version 2. If that install fails, the boot or update
+logs it and goes on.
 
 A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal and running sandboxes stay up:
 
