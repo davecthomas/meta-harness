@@ -144,3 +144,22 @@ test("the goal's tabs topic names the five tabs", () => {
   const terms = topic!.blocks.find((b) => b.kind === "terms");
   expect(terms?.kind === "terms" ? terms.items.map(([name]) => name) : []).toEqual(["Overview", "Plan", "Work", "Spend", "Settings"]);
 });
+
+// vitest empties a stylesheet imported as text, so the file is read from disk.
+const nodeProcess = (globalThis as unknown as { process: { getBuiltinModule: (id: string) => { readFileSync: (path: string, enc: string) => string } } }).process;
+const css = nodeProcess.getBuiltinModule("node:fs").readFileSync("src/styles.css", "utf8");
+
+// jsdom draws no styles, so the phone rules are read from styles.css, below Mantine's sm (48em).
+test("on a phone the Help logo is at most a third of the screen tall and the wordmark fits its width", () => {
+  const phone = css.slice(css.indexOf("@media (max-width: 47.99em)"));
+  expect(phone).toMatch(/\.splash\[data-where="help"\] \.splash-octopus \{[^}]*max-height: 33\.333vh/);
+  expect(phone).toMatch(/\.splash-wordmark \{[^}]*max-width: 100%/);
+});
+
+test("Help's inline code carries the phone wrapping class", () => {
+  expect(css).toMatch(/\.mh-help-code \{ overflow-wrap: anywhere; \}/);
+  show("/help");
+  const code = document.querySelectorAll("code");
+  expect(code.length).toBeGreaterThan(0);
+  code.forEach((c) => expect(c.classList.contains("mh-help-code")).toBe(true));
+});
