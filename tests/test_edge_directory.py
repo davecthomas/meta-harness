@@ -155,6 +155,7 @@ def test_the_edge_answers_503_with_retry_after_until_it_has_read_the_users(tmp_p
     refused = client.get("/v1/goals")
 
     assert refused.status_code == 503 and refused.headers["Retry-After"] == "2"
+    assert refused.headers["X-MH-Not-Sent"] == "1"
     assert "could not be read yet" in refused.json()["detail"] and "Try again" in refused.json()["detail"]
     assert client.get("/v1/me").status_code == 503
     assert forwarded == [], "nothing is forwarded, with any role, on a guess"
