@@ -6,7 +6,9 @@
   "review": {
     "reviewers": [
       "harness:pi-review/claude:claude-opus-5-5",
-      "harness:pi-review/openai-responses:gpt-6-sol"
+      "harness:pi-review/openai-responses:gpt-6-sol",
+      "harness:pi-review/claude:claude-sonnet-5-5",
+      "harness:pi-review/openai-responses:gpt-5.6-luna"
     ],
     "max_rounds": 3
   },

@@ -1616,8 +1616,11 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_host.CheckRun]:
 @activity.defn
 async def review_policy(author_model: str) -> ReviewPolicy:
     """The task policy's reviewer pairs, resolved against the active harness profiles, without any pair
-    whose model wrote the pull request, so a different model always reviews."""
+    whose model wrote the pull request, so a different model always reviews. When the goal's owner pays with
+    their own keys, a pair whose provider they have no key for is left out too: its run could not start."""
     policy = routing.task_policy()["review"]
+    # The workflow's id is its task's, as goal_parallel_budget reads it.
+    providers = (await _who_pays(activity.info().workflow_id or "") or {}).get("providers")
     reviewers, unresolved = [], []
     for pair in policy["reviewers"]:
         try:
@@ -1626,8 +1629,11 @@ async def review_policy(author_model: str) -> ReviewPolicy:
             unresolved.append(f"{pair}: {err}")
             continue
         # By model, not engine: one model reached through two engines is still the author.
-        if candidate.model != author_model.partition(":")[2]:
-            reviewers.append(candidate)
+        if candidate.model == author_model.partition(":")[2]:
+            continue
+        if providers is not None and routing.provider_of(candidate.engine) not in (None, *providers):
+            continue
+        reviewers.append(candidate)
     return ReviewPolicy(
         reviewers=reviewers,
         max_rounds=int(policy["max_rounds"]),
