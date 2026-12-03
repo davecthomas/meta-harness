@@ -1584,6 +1584,15 @@ one owner:
 - `outside`: it waits on a system outside Muxxy that is down. The situation is `waits_on_outside`, the standing's
   `system` and `outside` name the system, and the reason is its one sentence (`outside.says`).
 
+**Causes.** A workflow records why a task failed as a fact beside the reason, where the failure happens. The fact is the
+type of the error an activity raised, or the reason the run ended, as `cause` in the task's `reason_facts`. Where the
+workflow decided the stop itself, the cause is its `reason_kind`. `supervisor/failures.py` `CAUSES` says what each cause
+comes to: a retry outside the task's tries, a retry within them, a wait for a named outside system, an ask for a
+permission, or a stop of the task's own. It also names the diagnosis `supervisor/explain.py` writes. `failures.of` reads
+a task by its cause. `failures.from_words` reads a record with no cause in the table by its words: one from before
+causes, one the earlier code writes during a deploy, or a code host's error, whose words say whether the host refused or
+was down. A reason no rule reads goes to a model once (`supervisor/diagnose.py`).
+
 **Outside systems.** `outside.py` is the one registry: `github_actions`, `github_api`, `github_pulls`, `github_git`,
 `github_webhooks`, `tracker_github_issues`, `tracker_jira`, `model_provider`, `model_gateway`, `sandbox_host`, and
 Muxxy's own `temporal`, `database` and `event_service`. `classify` reads an exception or a recorded reason to the

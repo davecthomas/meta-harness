@@ -242,8 +242,10 @@ def test_a_clean_pull_request_is_merged_whatever_the_tries_and_once_per_commit()
     from meta_harness.supervisor import failures, moves
 
     assert moves.ranked("merge_refused", _ready("clean")) == ("merge", "open_pull_request")
-    assert failures.merge_waits_on_checks('405: {"message":"Required status check \\"zero-cost\\" is in progress."}')
-    assert not failures.merge_waits_on_checks("405: At least 1 approving review is required")
+    assert failures.from_words(
+        '405: {"message":"Required status check \\"zero-cost\\" is in progress."}'
+    ).merge_waits_on_checks
+    assert not failures.from_words("405: At least 1 approving review is required").merge_waits_on_checks
 
 
 def test_a_pull_request_going_nowhere_is_started_over_on_the_current_base_once_before_anyone_is_asked():
@@ -458,8 +460,8 @@ def test_the_reason_a_clean_review_blocked_by_a_conflict_leaves_is_read_as_one()
         "review round 11 by r came back clean at 06daae279d3d, but the pull request conflicts with its base. "
         "No fix round was left to resolve it: the loop used its 3 fix rounds"
     )
-    assert failures.clean_blocked(reason) and failures.kind(reason) == "permanent"
-    assert not failures.clean_blocked("the review loop used its 3 fix rounds")
+    assert failures.from_words(reason).clean_blocked and failures.kind(reason) == "permanent"
+    assert not failures.from_words("the review loop used its 3 fix rounds").clean_blocked
 
 
 def test_a_task_held_at_its_own_spend_limit_is_raised_once_within_bounds_then_its_operators():

@@ -6,6 +6,13 @@ fine: a worker restarted under it, a sandbox did not start, every model was unav
 not answer. The first kind needs a person. The second needs only another try, and nothing used to give it
 one: a task that failed in an outage stayed failed after the outage ended.
 
+The code that records a stop records its cause beside the reason: the type of the error an activity raised, the
+reason a run ended, or the kind of stop the workflow decided (run_service/workflows.py, `cause` in a task's
+`reason_facts`, else its `reason_kind`). `CAUSES` says what each cause comes to, and `of` reads a task by it. A
+record with no cause in the table is read by its words (`from_words`), as every record was before causes were
+recorded: one from before the change, one the earlier code writes while a deploy restarts the services, or a
+cause the table does not know yet.
+
 `kind` reads the recorded reason and answers transient or permanent. It answers transient only for the
 errors named here, each one a failure of the control plane or of something it depends on; anything it does
 not recognize is permanent, so an unknown failure waits for a person rather than being run again and again.
@@ -18,6 +25,8 @@ for it at every level of autonomy.
 """
 
 import re
+from dataclasses import dataclass
+from typing import Any
 
 from meta_harness import outside as systems
 
@@ -89,17 +98,6 @@ _CLEAN_BLOCKED = re.compile(r"came back clean.*conflicts with its base", re.IGNO
 _OUT_OF_RUN = re.compile(r"\((?:max_turns|turn_limit|max_minutes|time_limit)\)", re.IGNORECASE)
 
 
-def out_of_run(reason: str | None) -> bool:
-    """Whether the task's run stopped at its turn or time limit before it finished."""
-    return bool(_OUT_OF_RUN.search(reason or ""))
-
-
-def clean_blocked(reason: str | None) -> bool:
-    """Whether an unresolved review loop ended clean, kept from merging only by a conflict with its base:
-    nothing in the review is left to fix, so a stronger model has nothing to try."""
-    return bool(_CLEAN_BLOCKED.search(reason or ""))
-
-
 # A merge the code host refused only because a required check on the head had not finished: the merge was asked
 # for a moment too early, usually just after the base was brought in and the checks started over.
 # The workflow's own words for it (run_service/workflows.py, _refused) come second, and the words for required
@@ -112,20 +110,8 @@ _CHECK_RUNNING = re.compile(
 )
 
 
-def merge_waits_on_checks(reason: str | None) -> bool:
-    """Whether the task's merge was refused because a required check was still running. Nothing about the task
-    was wrong, and the merge goes through once the check has reported."""
-    return bool(_CHECK_RUNNING.search(reason or ""))
-
-
 # A run the worker's own restart interrupted: a deploy restarts the worker on every merge.
 _RESTART = re.compile(r"WorkerShutdown|worker shutdown", re.IGNORECASE)
-
-
-def restart(reason: str | None) -> bool:
-    """Whether the task failed because the worker under it restarted. That is the control plane's doing, on
-    every deploy, so a retry after it is not one of the task's own tries."""
-    return bool(_RESTART.search(reason or "")) and not _PERMANENT.search(reason or "")
 
 
 # What only a person can give, by the words of the failure that lacked it (acting.py, github_app.py,
@@ -153,43 +139,149 @@ _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def permission(reason: str | None) -> str | None:
-    """What only a person can give that the failure lacked (PERMISSIONS), or None. A stronger model and another
-    try both fail the same way without it."""
-    text = reason or ""
-    for name, pattern in _PERMISSION:
-        if pattern.search(text):
+# What a cause comes to. retry_free: Muxxy's own restart stopped the task, so another try is none of its tries.
+# retry: the system let it down, and another try is one of its tries. wait: an outside system (`system`) is
+# named, and the task waits while that system is down. ask: only a person can give what it lacked
+# (`permission`). none: the stop was the task's own.
+DECISIONS = ("retry_free", "retry", "wait", "ask", "none")
+
+
+@dataclass(frozen=True)
+class Cause:
+    """What one recorded cause comes to: the decision, and what a page says of it."""
+
+    decision: str
+    # The diagnosis kind supervisor/explain.py writes for it; empty where the words still choose it.
+    diagnosis: str = ""
+    # The outside system a `wait` names (meta_harness/outside.py).
+    system: str = ""
+    # What only a person gives, for an `ask` (PERMISSIONS).
+    permission: str = ""
+    # The run stopped at its turn or time limit before it finished.
+    out_of_run: bool = False
+    # The review ended clean, and only a conflict with the base kept the merge.
+    clean_blocked: bool = False
+
+
+CAUSES: dict[str, Cause] = {
+    # --- the type of the error an activity raised ---
+    "WorkerShutdown": Cause("retry_free", "infrastructure"),
+    "SandboxUnavailable": Cause("wait", "infrastructure", system="sandbox_host"),
+    "HarnessUnavailable": Cause("wait", "infrastructure", system="sandbox_host"),
+    "ServiceLost": Cause("wait", "infrastructure", system="sandbox_host"),
+    "GatewayUnavailable": Cause("wait", system="model_gateway"),
+    "PlannerUnavailable": Cause("retry"),
+    "BudgetUnavailable": Cause("retry"),
+    "NoModelKey": Cause("ask", permission="model_key"),
+    "HarnessConfigError": Cause("none", "config"),
+    # --- the reason a run ended (the harness server's end_reason) ---
+    "max_turns": Cause("none", "limit", out_of_run=True),
+    "turn_limit": Cause("none", "limit", out_of_run=True),
+    "max_minutes": Cause("none", "limit", out_of_run=True),
+    "time_limit": Cause("none", "limit", out_of_run=True),
+    "spend_limit": Cause("none", "spend_limit"),
+    "model_error": Cause("wait", "model", system="model_provider"),
+    "harness_error": Cause("wait", "infrastructure", system="sandbox_host"),
+    "server_shutdown": Cause("wait", "infrastructure", system="sandbox_host"),
+    # --- the kind of stop the workflow decided (said.py KINDS) ---
+    "every_candidate_failed": Cause("wait", "model", system="model_provider"),
+    "no_attempt_finished": Cause("wait", "model", system="model_provider"),
+    "nothing_changed": Cause("none", "no_change"),
+    "spend_limit_used": Cause("none", "spend_limit"),
+    "fix_rounds_used": Cause("none", "fix_rounds"),
+    "clean_conflict_no_round": Cause("none", "clean_conflict", clean_blocked=True),
+}
+
+
+@dataclass(frozen=True)
+class Read:
+    """What a task's failure comes to, by its recorded cause or by its reason's words."""
+
+    # transient or permanent.
+    kind: str
+    # Whether the rules could tell: False sends the reason to a model once (diagnose.py).
+    known: bool = True
+    # Muxxy's own worker restarted under the task: a retry after it is none of the task's tries.
+    restart: bool = False
+    # What only a person can give that the failure lacked (PERMISSIONS), or None.
+    permission: str | None = None
+    # The id of the outside system the failure names (meta_harness/outside.py), or None.
+    outside: str | None = None
+    out_of_run: bool = False
+    clean_blocked: bool = False
+    # The merge was refused because a required check was still running.
+    merge_waits_on_checks: bool = False
+    # The diagnosis kind the cause names (supervisor/explain.py), or empty.
+    diagnosis: str = ""
+    # The cause the record named, when the table knows it.
+    cause: str = ""
+
+
+def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
+    """The cause a record names that the table knows: its `cause` fact, else its kind. Empty for neither."""
+    for name in (str((facts or {}).get("cause") or ""), str(reason_kind or "")):
+        if name in CAUSES:
             return name
-    return None
+    return ""
 
 
-def outside(reason: str | None) -> str | None:
-    """The id of the outside system the failure names (meta_harness/outside.py), or None when the failure was
-    the task's own, a person's permission, or Muxxy's own restart."""
+def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, Any] | None = None) -> Read:
+    """What a failure comes to: by its recorded cause when the table knows it, else by its reason's words."""
+    name = cause_of(reason_kind, facts)
+    if not name:
+        return from_words(reason)
+    cause = CAUSES[name]
+    return Read(
+        kind=TRANSIENT if cause.decision in ("retry_free", "retry", "wait") else PERMANENT,
+        restart=cause.decision == "retry_free",
+        permission=cause.permission or None,
+        outside=cause.system or None,
+        out_of_run=cause.out_of_run,
+        clean_blocked=cause.clean_blocked,
+        diagnosis=cause.diagnosis,
+        cause=name,
+    )
+
+
+def of(task: dict[str, Any]) -> Read:
+    """What a task's failure comes to, from its recorded reason, kind and facts."""
+    return read(task.get("status_reason"), task.get("reason_kind"), task.get("reason_facts"))
+
+
+def from_words(reason: str | None) -> Read:
+    """What a failure comes to by the words of its reason: the one place that matches a reason's words, for a
+    record with no cause the table knows. Anything it does not recognize is permanent, so an unknown failure
+    waits for a person rather than being run again and again."""
     text = reason or ""
-    if not text or permission(text):
-        return None
-    found = systems.classify(text)
-    if found is None:
-        return None
-    marked = "(outside_system " in text
-    return found.id if marked or not _PERMANENT.search(text) else None
-
-
-def known(reason: str | None) -> bool:
-    """Whether the rules here can tell the reason's kind: it names a failure of either kind."""
-    text = reason or ""
-    return bool(permission(text) or outside(text) or _PERMANENT.search(text) or _TRANSIENT.search(text))
+    permission = next((name for name, pattern in _PERMISSION if pattern.search(text)), None)
+    permanent = bool(_PERMANENT.search(text))
+    outside = None
+    if text and not permission:
+        found = systems.classify(text)
+        if found is not None and ("(outside_system " in text or not permanent):
+            outside = found.id
+    transient = bool(_TRANSIENT.search(text))
+    if not text or permission:
+        kind = PERMANENT
+    elif outside:
+        kind = TRANSIENT
+    elif permanent:
+        kind = PERMANENT
+    else:
+        kind = TRANSIENT if transient else PERMANENT
+    return Read(
+        kind=kind,
+        known=bool(permission or outside or permanent or transient),
+        restart=bool(_RESTART.search(text)) and not permanent,
+        permission=permission,
+        outside=outside,
+        out_of_run=bool(_OUT_OF_RUN.search(text)),
+        clean_blocked=bool(_CLEAN_BLOCKED.search(text)),
+        merge_waits_on_checks=bool(_CHECK_RUNNING.search(text)),
+    )
 
 
 def kind(reason: str | None) -> str:
-    """transient when the recorded reason names a failure of the system, else permanent. What lacks a person's
-    permission is permanent: only that person changes it."""
-    text = reason or ""
-    if not text or permission(text):
-        return PERMANENT
-    if outside(text):
-        return TRANSIENT
-    if _PERMANENT.search(text):
-        return PERMANENT
-    return TRANSIENT if _TRANSIENT.search(text) else PERMANENT
+    """transient when the reason's words name a failure of the system, else permanent: for a reason with no
+    record beside it, such as one a model is asked about (diagnose.py)."""
+    return from_words(reason).kind

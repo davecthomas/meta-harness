@@ -14,7 +14,7 @@ One task's own buttons are its standing's moves, which follow its goal's autonom
 
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 Diagnosis = dict[str, Any]
 
@@ -186,15 +186,23 @@ _NO_CHECKS = re.compile(r"no ## Acceptance checks")
 FAILED = ("failed", "review_unresolved")
 
 
-def of_reason(reason: str | None, unresolved: bool = False) -> Diagnosis:
-    """What a recorded failure line says, by the first rule it matches, else said as recorded. unresolved: the
-    line ended a review loop, not a run."""
+# The diagnoses whose words need nothing from the reason: a recorded cause that names one gets it whatever the
+# reason says.
+WORDLESS = ("config", "no_change", "limit", "model", "infrastructure", "clean_conflict", "no_verdict")
+
+
+def of_reason(reason: str | None, unresolved: bool = False, diagnosis: str = "") -> Diagnosis:
+    """What a recorded failure says. diagnosis: the kind its recorded cause names (failures.CAUSES), which is
+    then the one written. Without one, the first rule the line matches, else the line said as recorded.
+    unresolved: the line ended a review loop, not a run."""
     recorded = reason or ""
     detail = _unwrap(recorded)
-    for kind, pattern, write in RULES:
+    named = [rule for rule in RULES if rule[0] == diagnosis]
+    for kind, pattern, write in (*named, *RULES):
         match = pattern.search(recorded)
-        if match:
-            return {"kind": kind, "detail": detail, **write(match, detail)}
+        if match or (kind == diagnosis and kind in WORDLESS):
+            # A wordless diagnosis reads nothing of the match, so it is written without one.
+            return {"kind": kind, "detail": detail, **write(cast("re.Match[str]", match), detail)}
     return {
         "kind": f"other:{detail}",
         "summary": "The review loop ended without a clean review" if unresolved else "The task failed",
@@ -261,7 +269,9 @@ def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
         }
     if status not in FAILED:
         return None
-    found = of_reason(reason, unresolved=status == "review_unresolved")
+    from meta_harness.supervisor import failures
+
+    found = of_reason(reason, unresolved=status == "review_unresolved", diagnosis=failures.of(task).diagnosis)
     if situation == "review_clean_conflict":
         return {**found, "kind": "clean_conflict", **CLEAN_CONFLICT}
     return found

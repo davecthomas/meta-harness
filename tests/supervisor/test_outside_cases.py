@@ -55,7 +55,7 @@ def _failed(reason: str, **facts) -> Facts:
         "status": "failed",
         "goal": "active",
         "failure": failures.kind(reason),
-        "permission": failures.permission(reason) or "",
+        "permission": failures.from_words(reason).permission or "",
         "retry_due": True,
         "stronger_left": True,
     }
@@ -73,8 +73,8 @@ def _waits(decision: rules.Decision, system: str) -> None:
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_case_01_an_expired_github_token_goes_to_the_person_with_reconnect_at_every_level(level):
-    assert failures.permission(EXPIRED) == "github_connection" and failures.kind(EXPIRED) == "permanent"
-    assert failures.outside(EXPIRED) is None, "a refused token is no outage"
+    assert failures.from_words(EXPIRED).permission == "github_connection" and failures.kind(EXPIRED) == "permanent"
+    assert failures.from_words(EXPIRED).outside is None, "a refused token is no outage"
     decision = decide(_failed(EXPIRED, autonomy=level))
     assert (decision.owner, decision.situation) == ("operator", "needs_github_connection")
     assert decision.moves[0] == "reconnect_github" and "Reconnect GitHub" in decision.ask
@@ -84,17 +84,17 @@ def test_case_01_an_expired_github_token_goes_to_the_person_with_reconnect_at_ev
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_case_02_a_missing_github_app_goes_to_the_person_with_install_at_every_level(level):
-    assert failures.permission(NO_APP) == "github_app" and failures.kind(NO_APP) == "permanent"
+    assert failures.from_words(NO_APP).permission == "github_app" and failures.kind(NO_APP) == "permanent"
     decision = decide(_failed(NO_APP, autonomy=level))
     assert (decision.owner, decision.situation, decision.moves[0]) == ("operator", "needs_github_app", "install_app")
     assert decision.situation not in SETS_ASIDE and not decision.action
     refused = "GitHub POST /app/installations/7/access_tokens answered 403: Resource not accessible by integration"
-    assert failures.permission(refused) == "github_app"
+    assert failures.from_words(refused).permission == "github_app"
 
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_case_03_a_missing_model_key_goes_to_the_person_with_add_a_key_at_every_level(level):
-    assert failures.permission(NO_KEY) == "model_key" and failures.kind(NO_KEY) == "permanent"
+    assert failures.from_words(NO_KEY).permission == "model_key" and failures.kind(NO_KEY) == "permanent"
     for status in ("failed", "review_unresolved"):
         decision = decide(_failed(NO_KEY, status=status, pull="open" if status != "failed" else "none", autonomy=level))
         assert (decision.owner, decision.situation) == ("operator", "needs_model_key"), status
@@ -121,7 +121,7 @@ def test_case_04_github_not_answering_a_clone_or_a_merge_is_an_outage_not_the_ta
         "GitHub PUT /repos/o/r/pulls/9/merge answered 503: unavailable": "github_pulls",
     }
     for reason, system in reasons.items():
-        assert failures.outside(reason) == system and failures.kind(reason) == "transient", reason
+        assert failures.from_words(reason).outside == system and failures.kind(reason) == "transient", reason
         _waits(decide(_failed(reason, outside=system, autonomy=level)), system)
         # With GitHub up, it is retried as any failure of the system is: never on a stronger model first.
         assert decide(_failed(reason)).situation == "retry_due"
@@ -129,7 +129,7 @@ def test_case_04_github_not_answering_a_clone_or_a_merge_is_an_outage_not_the_ta
 
 def test_case_05_merge_checks_that_never_finish_wait_on_github_actions():
     reason = "its pull request merged as 0123456789ab; the merge commit's checks did not finish in 120 minutes: deploy"
-    assert failures.outside(reason) == "github_actions" and failures.kind(reason) == "transient"
+    assert failures.from_words(reason).outside == "github_actions" and failures.kind(reason) == "transient"
     for level in LEVELS:
         _waits(decide(_failed(reason, outside="github_actions", autonomy=level)), "github_actions")
     assert decide(_failed(reason)).action == "retry", "not a stronger model: nothing the task did failed"
@@ -137,7 +137,7 @@ def test_case_05_merge_checks_that_never_finish_wait_on_github_actions():
 
 def test_case_06_a_check_that_failed_with_no_output_asks_nobody_to_read_its_run():
     reason = "merged; deploy failed on the merge commit 0123456789ab with no output a fix run could act on, so no fix run started"
-    assert failures.outside(reason) == "github_actions"
+    assert failures.from_words(reason).outside == "github_actions"
     _waits(decide(_failed(reason, outside="github_actions")), "github_actions")
     from meta_harness.run_service import workflows
 
@@ -256,7 +256,7 @@ def test_case_13_a_review_that_got_no_verdict_because_the_model_failed_waits_or_
         "its review came back clean, and its security review gave no verdict: no reply from the model",
         "it changed .github/workflows/ci.yml, and its security review gave no verdict: timed out. Nothing was pushed",
     ):
-        assert failures.outside(reason) == "model_provider" and failures.kind(reason) == "transient", reason
+        assert failures.from_words(reason).outside == "model_provider" and failures.kind(reason) == "transient", reason
     unresolved = Facts("review_unresolved", pull="open", goal="active", failure="transient", retry_due=True)
     assert decide(unresolved).situation == "review_stopped", "with the provider up, it goes back to review"
     for level in LEVELS:
@@ -404,7 +404,7 @@ def test_case_18_a_database_that_cannot_be_read_never_turns_a_failed_task_into_t
 
 def test_case_19_workflows_that_keep_ending_are_muxxys_own_to_retry_not_the_persons():
     reason = "it has no RunTask workflow, for the 4th time: its workflows keep ending without finishing, so it was not started again"
-    assert failures.kind(reason) == "transient" and failures.outside(reason) == "temporal"
+    assert failures.kind(reason) == "transient" and failures.from_words(reason).outside == "temporal"
     assert decide(_failed(reason)).situation == "retry_due", "retried, not sent to a stronger model or a person"
     for level in LEVELS:
         _waits(decide(_failed(reason, outside="temporal", autonomy=level)), "temporal")
@@ -423,7 +423,11 @@ def test_case_20_every_page_has_one_place_to_read_an_outage_from_instead_of_some
 
 def test_case_21_a_check_a_merge_did_not_break_is_still_nobodys_failure():
     reason = "its pull request merged as 0123456789ab; the merge commit's checks: passed, but for deploy, which this merge did not break"
-    assert outside.classify(reason) is None and failures.outside(reason) is None and failures.permission(reason) is None
+    assert (
+        outside.classify(reason) is None
+        and failures.from_words(reason).outside is None
+        and failures.from_words(reason).permission is None
+    )
 
 
 # --- the rule, for every combination ---

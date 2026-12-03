@@ -121,7 +121,7 @@ def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[di
             and link.get("split_into") is None
             and not link.get("dropped")
             and not task.get("pr_url")
-            and failures.out_of_run(task.get("status_reason"))
+            and failures.of(task).out_of_run
             and (task.get("complexity") == "high" or last_tier(events, task["id"]) == "complex")
         ):
             found.append((link, task["id"]))

@@ -681,7 +681,9 @@ async def test_a_merge_refused_for_required_checks_says_so_in_plain_words(env, c
     assert not re.search(r"\b[0-9a-f]{7,40}\b", result.outcome_reason)
     from meta_harness.supervisor import failures
 
-    assert failures.merge_waits_on_checks(result.outcome_reason), "the Task Manager reads it as a wait on checks"
+    assert failures.from_words(result.outcome_reason).merge_waits_on_checks, (
+        "the Task Manager reads it as a wait on checks"
+    )
 
 
 async def test_a_merge_refused_for_a_rule_a_person_meets_names_the_pull_request_and_not_the_refusal(env):

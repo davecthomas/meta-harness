@@ -263,7 +263,7 @@ class Supervisor:
 
         A system that went quiet with no success since (unsettled) is tried by one task at a time: that task
         goes, the others still wait, and whether it works or fails settles the system for all of them."""
-        system = failures.outside(task.get("status_reason"))
+        system = failures.of(task).outside
         if not system:
             return "", False
         state = self._health.of(system)
@@ -327,11 +327,11 @@ class Supervisor:
         # The last review passed the commit the pull request is at, whatever the workflow's reason says.
         drives = int(task.get("drives") or 0)
         restart_retries = int(task.get("restart_retries") or 0)
-        restarted = status == "failed" and failures.restart(task.get("status_reason"))
+        restarted = status == "failed" and failures.of(task).restart
         passed_head = bool(seen.clean_head) and pull is not None and seen.clean_head == pull.head_sha
         stopped = status in ("failed", "review_unresolved")
         failure = await self._failure(task) if stopped else "permanent"
-        permission = failures.permission(reason) if stopped else None
+        permission = failures.of(task).permission if stopped else None
         if failure == NO_KEY:
             failure, permission = failures.PERMANENT, permission or "model_key"
         waits_on, after_outside = self._outside(task, now) if stopped and not permission else ("", False)
@@ -392,8 +392,7 @@ class Supervisor:
                 raise_left=task.get("waiting_on") == "budget" and await asyncio.to_thread(self._may_raise, task, goal),
                 own_limit=task.get("waiting_on") == "budget" and for_task(task),
                 over_ceiling=task.get("waiting_on") == "budget" and await asyncio.to_thread(over_ceiling, task),
-                clean_review=status == "review_unresolved"
-                and (failures.clean_blocked(task.get("status_reason")) or passed_head),
+                clean_review=status == "review_unresolved" and (failures.of(task).clean_blocked or passed_head),
                 reviews=seen.rounds,
                 clean_reviews=seen.clean,
                 findings_open=seen.findings_open,
@@ -428,8 +427,9 @@ class Supervisor:
         """Whether the task's failure was the system's or its own: by the rules (failures.kind) when its reason
         names a failure they know, else as a model read it once (diagnose.py), recorded in the ledger."""
         reason = str(task.get("status_reason") or "")
-        if not reason or failures.known(reason):
-            return failures.kind(reason)
+        found = failures.of(task)
+        if not reason or found.known:
+            return found.kind
         because = reason[:500]
         found = await asyncio.to_thread(ledger.finding, task["id"], "diagnose", because)
         if found:
@@ -496,7 +496,7 @@ class Supervisor:
             and not stronger
             and not task.get("pr_url")
             and bool(ref)
-            and failures.out_of_run(task.get("status_reason"))
+            and failures.of(task).out_of_run
             and ledger.tries_for_issue(ref, "auto_split") < remedy_tries(policy, "auto_split")
         )
         return {"stronger_left": stronger, "fix_again_left": again, "split_left": split}
@@ -729,13 +729,13 @@ def _merge_refused_at(task: dict, head: str) -> bool:
     if not asked:
         return False
     # A refusal for a required check that has not run is GitHub's to clear, not a person's (_checks_never_ran).
-    return not failures.merge_waits_on_checks(task.get("status_reason"))
+    return not failures.of(task).merge_waits_on_checks
 
 
 def _checks_never_ran(task: dict, head: str) -> bool:
     """Whether the task's merge was asked for MERGE_ASKS_PER_HEAD times at this commit and each time refused
     only because a required check had not run: its checks never started."""
-    if not head or not failures.merge_waits_on_checks(task.get("status_reason")):
+    if not head or not failures.of(task).merge_waits_on_checks:
         return False
     asked = 0
     # Newest first: only the asks since the checks were last restarted at this commit count.

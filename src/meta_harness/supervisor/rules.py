@@ -327,7 +327,7 @@ def retry_coming(
     since = now - datetime.fromisoformat(str(changed)) if changed else timedelta.max
     drives = int(task.get("drives") or 0)
     restart_retries = int(task.get("restart_retries") or 0)
-    restarted = failures.restart(task.get("status_reason"))
+    restarted = failures.of(task).restart
     if drives_left is None:
         drives_left = restart_retries < MAX_RESTART_RETRIES if restarted else drives < MAX_DRIVES
     wait = retry_wait(drives, restart_retries, restarted)

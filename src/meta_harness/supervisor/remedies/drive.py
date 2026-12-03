@@ -80,7 +80,7 @@ class Retry(Drive):
 
     def counted(self, task: dict) -> bool:
         # A retry after the worker's own restart is not one of the task's tries.
-        return not failures.restart(task.get("status_reason"))
+        return not failures.of(task).restart
 
     def enabled(self, policy: dict) -> bool:
         """Whether the task policy leaves the retry remedy on: `remedies.retry` set to 0 turns it off."""
