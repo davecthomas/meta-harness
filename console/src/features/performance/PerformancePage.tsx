@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Alert, Anchor, Card, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import { IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { api, type CostFilter, type Costs } from "../../api";
 import { SimilarShown } from "./SimilarShown";
@@ -163,6 +164,9 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
     () => Object.fromEntries(FILTERS[category].flatMap((f) => (params.get(f.name) ? [[f.name, params.get(f.name)!]] : []))),
     [params, category],
   );
+  // Below the sm breakpoint (48em) the filters fold behind a button that says how many are set.
+  const phone = useMediaQuery("(max-width: 47.99em)") ?? false;
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [costs, setCosts] = useState<Costs | null>(null);
   const [error, setError] = useState<string | null>(null);
   // An outside system that is down now: the page says so, since its numbers take in the time it was down.
@@ -192,6 +196,9 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked]);
 
+  // A filter with a value always shows, so it can be cleared; one with a single choice has nothing to pick.
+  const shown = costs ? FILTERS[category].filter((f) => filters[f.name] || (costs.choices[f.name]?.length ?? 0) > 1) : [];
+  const setCount = Object.keys(filters).length;
   const label = (key: string) => (costs ? costLabel(key, costs, category) : key);
   // A series' color is its place among every value its dimension takes, so filtering never repaints the rest.
   const dimension = breakdown.group_by === "kind" ? "kind" : breakdown.group_by;
@@ -233,17 +240,20 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
                 <Text size="sm" c="dimmed" h={36} style={{ display: "flex", alignItems: "center" }}>{breakdown.label}</Text>
               </Stack>
             )}
-            {costs &&
-              FILTERS[category]
-                // A filter with a value always shows, so it can be cleared; one with a single choice has nothing to pick.
-                .filter((f) => filters[f.name] || (costs.choices[f.name]?.length ?? 0) > 1)
+            {costs && phone && shown.length > 0 && (
+              <Button variant="default" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}>
+                Filters{setCount > 0 ? ` (${setCount})` : ""}
+              </Button>
+            )}
+            {costs && (!phone || filtersOpen) &&
+              shown
                 .map((f) => (
                   <MultiSelect
                     key={f.name}
                     label={f.label}
                     placeholder="All"
                     clearable
-                    w={190}
+                    w={phone ? "100%" : 190}
                     data={[...new Set([...(costs.choices[f.name] ?? []), ...(filters[f.name] ?? "").split(",").filter(Boolean)])].map((value) => ({
                       value,
                       label:
