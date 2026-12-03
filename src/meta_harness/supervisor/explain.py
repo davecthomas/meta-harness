@@ -14,7 +14,7 @@ One task's own buttons are its standing's moves, which follow its goal's autonom
 
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 Diagnosis = dict[str, Any]
 
@@ -201,7 +201,8 @@ def of_reason(reason: str | None, unresolved: bool = False, diagnosis: str = "")
     for kind, pattern, write in (*named, *RULES):
         match = pattern.search(recorded)
         if match or (kind == diagnosis and kind in WORDLESS):
-            return {"kind": kind, "detail": detail, **write(match, detail)}
+            # A wordless diagnosis reads nothing of the match, so it is written without one.
+            return {"kind": kind, "detail": detail, **write(cast("re.Match[str]", match), detail)}
     return {
         "kind": f"other:{detail}",
         "summary": "The review loop ended without a clean review" if unresolved else "The task failed",

@@ -279,7 +279,7 @@ class RunTask:
         # The kind and facts of how the task ends (said.py KINDS), set where its outcome is decided and read when
         # its status is written. Data only: no activity, timer or signal changes, so replay is unaffected.
         self._why: tuple[str, dict] | None = None
-        # Why the last run stopped: the type of the error run_harness raised, or the reason the run ended.
+        # The type of the error run_harness last raised: why a run that never ended stopped.
         self._cause = ""
 
     @workflow.signal
@@ -720,7 +720,9 @@ class RunTask:
                     pending.insert(0, candidate)
                     continue
                 if decision == "final":
-                    self._because("run_ended_for_good", run=attempt, cause=self._cause)
+                    self._because(
+                        "run_ended_for_good", run=attempt, cause=harness.end_reason if harness else self._cause
+                    )
                     raise _failed(f"run {attempt} on {candidate.label} ended for good: {detail}", attempts)
             next_tier = self._escalation(route_result, request) if not prepared.pinned else None
             if next_tier is None:
@@ -2334,7 +2336,6 @@ class RunTask:
             return None, "final", detail, run_spent
         run_spent = self._run_cost(run_id, harness.grant_spent_usd, left)
         detail = f"ended {harness.status} ({harness.end_reason})"
-        self._cause = harness.end_reason
         if harness.status == "FINISHED":
             return harness, "finished", detail, run_spent
         if harness.end_reason in NEXT_CANDIDATE_END_REASONS:
