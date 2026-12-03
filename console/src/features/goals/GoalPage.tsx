@@ -408,7 +408,7 @@ export function GoalPage() {
           <>
             <RunningTimer goal={goal} />
             {phone ? (
-              <Group gap="sm" wrap="nowrap">
+              <Group gap="sm" wrap="wrap" justify="flex-end">
                 {buttons.slice(0, PHONE_BUTTONS).map((b) => b.node)}
                 {buttons.length > PHONE_BUTTONS && (
                   <Menu position="bottom-end" withinPortal>
