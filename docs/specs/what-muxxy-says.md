@@ -34,7 +34,8 @@ showed the report, and the same defect came back on another screen. The causes, 
 
 Every sentence and control a person sees is:
 
-1. true now. It predicts nothing, and a wait names the time Muxxy acts.
+1. true now. It predicts no outcome. A sentence about a wait names the clock time Muxxy next acts, and the server
+   replaces it once that time passes.
 2. said once on a page.
 3. the server's one verdict, the same on every page.
 4. at the length and technical level of the reader's voice setting.
@@ -53,19 +54,27 @@ from the record's kind and facts. It grows from today's `said.served`:
 | --- | --- |
 | `kind` | The stable id in `said.KINDS`. |
 | `text`, `voices` | What happened, why, and what comes next, at the default voice and at every voice. As today, with `why` added to each `Kind`. |
-| `until`, `late` | When Muxxy next acts, as a time, and the sentence shown once that time has passed with nothing done. |
-| `owner` | Whose move it is: Muxxy, the person, or an outside system by its id. |
-| `why`, `suggested` | For an ask: why it is the person's, and the choice that fits, or none. |
+| `until` | For a wait: the clock time Muxxy next acts, which the sentence names. |
+| `why`, `suggested` | For an ask outside a task, such as a need or an issue left open. Why it is the person's, and the choice that fits, or none. |
 | `refs` | Each issue, task, pull request or goal the sentence names: its type, label and address. |
 | `raw` | The reason as recorded, whole. Shown only under Details. |
 
 `said.KINDS` is the only place such sentences live. A decision's `reason` and `ask`, a hold's reason and an error's text
-stay as log text and reach a page only as `raw`. The sentence and the moves scale to the goal's autonomy on the server.
+stay as log text and reach a page only as `raw`.
 
-A failure's diagnosis stays, and its words move into `said.py`. `FailureGroups` groups failures by a diagnosis's `kind`.
-`Remedies.tsx` picks its buttons from `remedies` and its Configuration tab from the kind. Both keep working: the
-diagnosis kinds, their remedies and the `retry_more` of a used-up spend limit stay as they are. What changes is how
-`explain` picks the kind: from the recorded cause, where today it matches the reason's words.
+**Waits.** The Task Manager computes `until` as a clock time: when the task stopped, plus its rule's wait
+(`RETRY_WAITS`). When that time passes, its next pass serves the sentence for what happened then, and the
+`task_standing` event sends it. The console picks no sentence by the clock, so `said` has one sentence at a time.
+
+**Buttons.** The modules that decide a task's buttons today keep deciding them: `moves` and `recommended` on its
+standing (`supervisor/moves.py`), and a need's action in `planner/actions.py`. `said.py` decides no button. It scales a
+sentence's length to the goal's autonomy.
+
+**One verdict for a failure.** A failure's diagnosis stays. `FailureGroups` groups failures by a diagnosis's `kind`.
+`Remedies.tsx` picks its buttons from `remedies` and its Configuration tab from the kind. The diagnosis kinds, their
+remedies and the `retry_more` of a used-up spend limit stay as they are. `explain` builds its `summary`, `cause` and
+`fix` from the same `Kind` as the served sentence, so both say one thing. A task's page draws the served sentence alone.
+A list of failures across tasks draws the diagnosis.
 
 ### Record each cause where the stop happens
 
@@ -73,23 +82,26 @@ The code that records a stop records its cause as a fact beside the reason: `cau
 one fixed list, and `held_kind` on an issue's link. It also records any fact the words carried, such as what a
 second model found missing after a run changed nothing.
 
-One table, `CAUSES`, gives two things for each cause. The first is whose it is: the task's own, Muxxy's systems, an
-outside system, or a permission only a person gives. `failures.py` decides from that. The second is its diagnosis kind
-and remedies, which `explain` serves. Every decision and every sentence reads the cause.
+`failures.py`, `rules.py` and `explain.py` read the cause itself. A worker restart and a missing model key are two
+causes with two decisions, whoever owns them. One table, `CAUSES`, gives each cause its decision (retry outside the
+task's tries, retry within them, wait for an outside system, ask a person, or none) and its diagnosis kind and
+remedies. The cause's owner only labels the sentence.
 
-A record with no cause goes through one function that matches words as today. Records from before the change have
-none, and so do records the earlier code writes while a deploy restarts the services. A cause missing from the table
-is `unknown`, and its sentence says Muxxy could not tell why.
+A record with no cause goes through one function, `failures.from_words`, that matches words as today. Records from
+before the change have none, and so do records the earlier code writes while a deploy restarts the services. A cause
+missing from the table is `unknown`: it decides as a permanent failure does today, and its sentence says Muxxy could
+not tell why.
 
 `RunTask` already passes `reason_facts` to `set_task_status`, so a `cause` in it changes no workflow command and needs
-no `workflow.patched`. A new activity or timer would need one. The time in `until` comes from the Task Manager's own
-wait (`RETRY_WAITS`), which is outside the workflow. The Task Manager and the planner record their stops outside
-`RunTask` too. The migration for `held_kind` only adds a nullable column.
+no `workflow.patched`. This design adds no activity and no timer to a workflow. The Task Manager and the planner record
+their stops outside `RunTask`. The migration for `held_kind` only adds a nullable column.
 
 ### One rule function, on every channel
 
-`said.breaks(text)` returns what `said.leaks` returns, plus each prediction and each time promise with no time in
-it. `tests/test_principles.py` gets `CHANNELS`: every channel that serves text for people, each with a function that
+`said.breaks(text)` returns what `said.leaks` returns, plus each sentence that predicts an outcome or promises a time
+without naming one. It runs on the sentence as served, with its facts filled in.
+
+`tests/test_principles.py` gets `CHANNELS`: each channel whose texts the code can list. Each has a function that
 yields every text it can serve. Every text passes `breaks` at every voice and every autonomy level. The channels:
 
 - a task's `said`, and its standing and diagnosis
@@ -98,38 +110,56 @@ yields every text it can serve. Every text passes `breaks` at every voice and ev
 - a goal's moves and budget alert, and the plan's decision
 - an outside system's sentence
 - a remedy's `next`
-- text a model writes: updates, Overview reports and answers, narratives, next steps, plan findings and gaps, sizing
-  reasons
-- text posted to a tracker or a code host
 
-Two channels cannot be walked from the code, so each gets its check where the text passes.
+The test lists each text that breaks the rule on the day it lands, by channel and kind. The kind `failure_unread`
+is one, for "shortly". The issue that fixes it removes the entry.
 
-- **Model-written text.** `said.checked(text, voice)` runs `breaks` inside the writing pass (`writing.check` in
-  `run_service/writing.py`), which `outbound.prepare` already calls for every post. Some channels the console shows
-  give their model the writing rules in the prompt and never call the pass. Each model-written channel calls it, and a
-  test fails one that does not, so no caller can forget the check as callers forgot `said.leaks`. A text that breaks
-  the rule goes back for one rewrite, within the channel's daily limit. What still breaks is left out, with the text as
-  written under Details.
-- **An API error's `detail`.** The services raise `HTTPException` in over 270 places, and most details are f-strings or
-  other expressions that change with the request. A test checks the literal parts of each detail with `breaks`. The
-  API tests build their own clients in 55 files, so one fixture in `tests/conftest.py` wraps `TestClient` for all of
-  them. It fails a test whose error answer breaks the rule, which checks each error a test reaches as served.
+Two more channels cannot be listed from the code. Each gets its check where the text passes.
 
-### Tests whose counts only fall
+**Model-written text.** Updates, Overview reports and answers, narratives, next steps, plan findings and gaps, sizing
+reasons, and model-written posts to a tracker or a code host. The writing pass (`run_service/writing.py`) gains a
+last step, `said.checked`, after its rewrite. `outbound.prepare` reaches the pass through `writing.check_all`. Every
+model-written channel the console shows calls the pass too, and a test fails one that skips it, as the sizing reasons
+do today. Today the pass sends on the original text when a rewrite fails or runs out of time. With `checked`:
 
-Two tests land before any fix, so no parallel work adds a case while the other issues fix the rest. Each holds an
-allowlist whose counts may only fall, as `tests/test_type_ratchet.py` does.
+- A sentence that still breaks the rule is left out of the text.
+- On a console channel, a text with nothing left shows "Muxxy wrote this, and it did not come out plain." The text as
+  written is under Details.
+- On a tracker or a code host, a post with nothing left is withheld. The pass records that as an event admins see,
+  with the text as written.
+- When the channel's daily limit is spent, the pass calls no rewrite, and leaves out the same sentences.
 
-- **Server** (`src/meta_harness`): a slice under 4,000 characters on a reason; `type(err).__name__` in text that is
-  not a log call; a regular expression, `startswith` or `in` test on a reason field; a string literal `breaks`
-  refuses.
-- **Console** (`console/src`, by the `typescript` AST): a raw field drawn outside `Said`, `Details`, `ErrorAlert`,
-  `errorText` or `ReadFailed`; a name drawn outside `IssueLink`, `TaskName`, `PrLink` or Details; a string with a
-  time promise or a first-person future; a read of an error's `message` outside `ErrorAlert` and `errorText`.
+**An API error's `detail`.** The services raise `HTTPException` in over 270 places, and most details are f-strings
+whose interpolated error is the raw part. Each service's app installs one handler for `HTTPException`. It takes the
+internals out of the `detail` with `said.py`'s `_SCRUB` patterns, keeps its remedy sentence whole, and logs the
+detail as raised. A test fails an app without the handler. In tests, an autouse fixture in `tests/conftest.py`
+replaces `TestClient`, which 55 test files construct themselves. It fails a test whose error answer breaks the rule.
 
-Each test computes its own starting counts on the day it lands, from the definitions above, and records them in its
-allowlist. `breaks` and the console test read the refused phrases from one list. "As soon as" is off that list: it
-states a condition and promises no time.
+### Tests that fail each new case
+
+Two tests land before any fix, so no parallel work adds a case while the other issues fix the rest. Each finds cases by
+kind and keeps a list of the cases that exist on the day it lands. The test matches a case by its file, its kind and its
+code, never its line, as `deploy/type_ratchet.py` matches a type error. A case missing from the list fails the test,
+even when the same change removes another. A listed case that is gone fails until the change deletes its entry, so the
+list only shrinks.
+
+**Server** (`src/meta_harness`):
+
+- a slice `[:N]` of any length on a reason or a detail that goes to a task's status, a standing, an event or an API
+  answer. One named constant holds the only cap, for Temporal's payload size.
+- `type(err).__name__` in text that does not go to a log call.
+- a regular expression, `startswith` or `in` test on a reason field. `failures.from_words` is exempt by name for
+  good.
+- a string literal `breaks` refuses.
+
+**Console** (`console/src`, by the `typescript` AST):
+
+- a raw field drawn outside `Said`, `Details`, `ErrorAlert`, `errorText` or `ReadFailed`. A call to `say` or
+  `sayInline` on a raw field outside `Said` is such a case.
+- a name drawn outside `IssueLink`, `TaskName`, `PrLink` or Details.
+- a string with a promise of a time or a first-person future. `breaks` and this test read the refused phrases from one
+  list. "As soon as" is off that list: it states a condition and promises no time.
+- a read of an error's `message` outside `ErrorAlert` and `errorText`.
 
 ### The console only draws
 
@@ -137,13 +167,22 @@ One component, `Said`, draws a served sentence at the reader's voice, its `refs`
 shared `Details` fold. `ErrorAlert` and `errorText` draw errors. The console holds labels, headings and Help. It holds
 no sentence about the state of a task, an issue, a goal or a plan.
 
+`Said` lands first, drawing the sentence the server sends today. The server changes a sentence only after a page
+draws it.
+
 ### One event list, one store
 
-Each event type in `events/types.py` declares what it changes: a task's sentence, an issue's, a goal's, the plan's, or
-the needs. The console keeps one store of served sentences, counts and needs. It listens to the event stream once,
-reloads what an event's type declares, and every page reads from the store. The console builds `WORK_EVENTS` from the
-server's declarations, and a test fails an event type with none. The server serves a standing older than its task's last
-change as "Checking it" with no moves.
+Each `EventType` in `events/types.py` declares, in code, what it changes: a task's sentence, an issue's, a goal's, the
+plan's, the needs, or nothing. No payload changes. A test fails a type that declares none of these. A cost event or
+a settings event declares nothing, and the console reloads nothing for it.
+
+The console keeps one store of served sentences, counts and needs. It listens to the event stream once, reloads what
+an event's type declares, and every page reads from the store. The console builds `WORK_EVENTS` from the server's
+declarations. The store keeps the slower timed read `goalSync.ts` has today, since the stream can drop an event.
+
+A task can change before the Task Manager's next pass. `moves.served` already keeps a move only while the task's
+current status allows it, for the moves of a wait and for cancel. One table gives every move the statuses it applies
+in, so a retried task offers no Retry and its other buttons stay.
 
 ## Issues
 
@@ -152,19 +191,22 @@ holds the earlier texts, and nobody has filed the new issues.
 
 | Order | Issue | What it does |
 | --- | --- | --- |
-| 1 | New: the rule and the server's tests | The rule in the design doc, `said.breaks`, `CHANNELS`, and the server's counting tests. Blocks every server issue. |
-| 1 | New: the console's test | The console counting test. Blocks VL-15039. |
-| 2 | New: record causes | `cause`, `held_kind` and `CAUSES`, with `explain` picking its diagnosis kind from the cause. Blocks VL-15038, VL-15051 and VL-15053. |
-| 2 | New: log text stays in the log | Whole reasons, no character cuts, no exception names in text for people. |
+| 1 | New: the rule and the server's tests | The rule in the design doc, `said.breaks`, `CHANNELS`, and the server test of new cases. Blocks every server issue. |
+| 1 | New: the console's test and `Said` | The console test of new cases. `Said` and `Details`, with the Task Manager panel drawing today's served sentence. Blocks VL-15038 and VL-15039. |
+| 2 | New: record causes | `cause`, `held_kind` and `CAUSES`, with `failures.py`, `rules.py` and `explain.py` reading the cause. Blocks VL-15038, VL-15051 and VL-15053. |
+| 2 | New: log text stays in the log | Whole reasons, no character cuts, no exception names in text for people, and the API error handler. Blocks VL-15040. |
 | 3 | VL-15038 | A stopped task has one writer: what stopped it, what would let it go on, what Muxxy does now and when. Blocks VL-15039, VL-15041 and VL-15044. |
 | 3 | VL-15053 | A run the sandbox blocks says so through a `blocked` tool, and is neither retried on a stronger model nor split. |
 | 3 | VL-15051 | Each kind of hold has the one ask that lifts it. |
 | 4 | VL-15052 | Every served sentence has `refs`, and every ask has `why` and `suggested`. |
 | 4 | VL-15041 | Sentences and controls scale to the goal's autonomy. Relates to VL-14650, which covers what Muxxy does. |
-| 4 | New: check model-written text | `said.checked` inside the writing pass, and the test-client check of API errors. Covers VL-14421. |
-| 5 | VL-15039 | `Said` and `Details`, and the task page says each thing once. Blocks VL-15040 and VL-15044. |
-| 6 | VL-15040 | Every other page draws through `Said`, and the console test's counts reach zero. |
+| 4 | New: check model-written text | `said.checked` as the writing pass's last step, on every model-written channel. Covers VL-14421. |
+| 5 | VL-15039 | The task page says each thing once, through `Said`. Blocks VL-15040 and VL-15044. |
+| 6 | VL-15040 | Every other page draws through `Said`, and the console test's list is empty but for its permanent entries. |
 | 6 | VL-15044 | Event declarations, the one store, one owner table, and counts that count each task once. |
+
+VL-15053 and VL-15044 change what Muxxy does as well as what it says: which failures Muxxy retries, and how it counts
+tasks. Each keeps a test of today's behavior for the cases it leaves alone.
 
 Two issues leave the label, since they are about what Muxxy does:
 
