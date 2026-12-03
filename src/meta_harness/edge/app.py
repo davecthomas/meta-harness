@@ -452,7 +452,7 @@ def create_app(
                     "Try again in a few seconds; if it lasts, the planner is down: see Admin, Logs"
                 },
                 status_code=503,
-                headers={"Retry-After": str(NOT_READY_RETRY_SECONDS)},
+                headers={"Retry-After": str(NOT_READY_RETRY_SECONDS), "X-MH-Not-Sent": "1"},
             )
         )
 
@@ -722,7 +722,7 @@ def create_app(
                         JSONResponse(
                             {"detail": f"Muxxy is updating and is not back yet ({why}). Try again in a minute"},
                             status_code=503,
-                            headers={"Retry-After": "5"},
+                            headers={"Retry-After": "5", "X-MH-Not-Sent": "1"},
                         )
                     )
                 log.warning("%s %s: %s; trying again in %.2fs", request.method, request.url.path, why, pause)

@@ -498,7 +498,7 @@ pages up to date. The console uses the REST API that other callers use.
 **Connections.** Every request goes through the edge. The browser never connects to Temporal, Postgres, a tracker or a
 sandbox, and holds no service key.
 
-**When it fails.** It tries an API request up to four times, and repeats a change only after a 429 or 503. If it cannot
+**When it fails.** It tries an API request up to four times, and repeats a change only after a 503 the edge marks with `X-MH-Not-Sent: 1`. If it cannot
 tell whether a change worked, it says so and asks the user to check. A dropped stream resumes from the last event.
 Closing the browser stops nothing.
 

@@ -420,6 +420,7 @@ def test_a_service_that_stays_down_is_a_503_saying_the_meta_harness_is_updating(
 
     assert response.status_code == 503
     assert "updating" in response.json()["detail"] and response.headers["retry-after"] == "5"
+    assert response.headers["x-mh-not-sent"] == "1"
 
 
 def test_an_admin_reads_logs_from_cloud_logging_with_the_edges_own_token(tmp_path, monkeypatch):
