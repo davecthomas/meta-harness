@@ -120,9 +120,11 @@ def test_a_task_out_of_turns_on_the_strongest_model_is_the_planners_to_split_whi
 def test_a_run_out_of_turns_or_time_is_read_from_its_reason():
     from meta_harness.supervisor import failures
 
-    assert failures.out_of_run("run 1 on harness:pi-careful/claude:opus ended for good: ended ERROR (max_turns): x")
-    assert failures.out_of_run("ended ERROR (max_minutes)")
-    assert not failures.out_of_run("ended ERROR (spend_limit)") and not failures.out_of_run(None)
+    assert failures.from_words(
+        "run 1 on harness:pi-careful/claude:opus ended for good: ended ERROR (max_turns): x"
+    ).out_of_run
+    assert failures.from_words("ended ERROR (max_minutes)").out_of_run
+    assert not failures.from_words("ended ERROR (spend_limit)").out_of_run and not failures.from_words(None).out_of_run
 
 
 def test_a_goal_that_asks_first_is_offered_the_action_the_supervisor_would_take_as_its_first_button():

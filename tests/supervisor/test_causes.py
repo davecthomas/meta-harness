@@ -1,0 +1,176 @@
+"""A task's failure is read from the cause recorded beside its reason (supervisor/failures.py CAUSES), and only
+a record with no cause the table knows is read by its words."""
+
+import pytest
+from temporalio.exceptions import ApplicationError
+
+from meta_harness import outside, said
+from meta_harness.run_service import workflows
+from meta_harness.supervisor import explain, failures
+
+# Each cause as a workflow records it: its kind, its facts, and the reason written beside them.
+RECORDED = {
+    "WorkerShutdown": (
+        "run_error",
+        "WorkerShutdown: Worker is shutting down and this activity did not complete in time",
+    ),
+    "SandboxUnavailable": ("run_system_down", "SandboxUnavailable: the sandbox did not start"),
+    "HarnessUnavailable": ("run_system_down", "HarnessUnavailable: the harness server did not answer"),
+    "ServiceLost": ("run_system_down", "ServiceLost: the run's database stopped under it"),
+    "GatewayUnavailable": ("run_system_down", "GatewayUnavailable: the HTTP Gateway did not answer"),
+    "PlannerUnavailable": ("run_error", "PlannerUnavailable: the planner could not be asked"),
+    "BudgetUnavailable": ("run_error", "BudgetUnavailable: the budget could not be read"),
+    "NoModelKey": ("run_no_model_key", "NoModelKey: the goal's owner has set no model key"),
+    "HarnessConfigError": ("run_config_error", "HarnessConfigError: the profile names no model"),
+    "max_turns": (
+        "run_ended_for_good",
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (max_turns): None",
+    ),
+    "turn_limit": (
+        "run_ended_for_good",
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (turn_limit): None",
+    ),
+    "max_minutes": (
+        "run_ended_for_good",
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (max_minutes): None",
+    ),
+    "time_limit": (
+        "run_ended_for_good",
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (time_limit): None",
+    ),
+    "spend_limit": (
+        "run_ended_for_good",
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (spend_limit): None",
+    ),
+    "model_error": (
+        "run_ended_for_good",
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (model_error): None",
+    ),
+    "harness_error": (
+        "run_ended_for_good",
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (harness_error): None",
+    ),
+    "server_shutdown": (
+        "run_ended_for_good",
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (server_shutdown): None",
+    ),
+    "every_candidate_failed": ("every_candidate_failed", "every candidate failed (3 runs)"),
+    "no_attempt_finished": ("no_attempt_finished", "none of the 3 attempts finished"),
+    "nothing_changed": ("nothing_changed", "pi changed nothing"),
+    "spend_limit_used": ("spend_limit_used", "the task spent its $5.00 spend limit after 3 runs"),
+    "fix_rounds_used": ("fix_rounds_used", "the review loop used its 3 fix rounds"),
+    "clean_conflict_no_round": (
+        "clean_conflict_no_round",
+        "review round 2 by harness:pi-review/claude:opus came back clean at 0123456789ab, but the pull request "
+        "conflicts with its base. No fix round was left to resolve it: the loop used its 3 fix rounds",
+    ),
+}
+DECIDED = ("kind", "restart", "permission", "outside", "out_of_run", "clean_blocked")
+
+
+def _task(cause: str) -> dict:
+    kind, reason = RECORDED[cause]
+    facts = {} if cause == kind else {"cause": cause}
+    return {"status": "failed", "status_reason": reason, "reason_kind": kind, "reason_facts": facts}
+
+
+def test_every_cause_has_a_record_here_and_names_only_what_exists():
+    assert set(RECORDED) == set(failures.CAUSES), "a cause with no recorded example, or an example of no cause"
+    kinds = {kind for kind, _, _ in explain.RULES}
+    for name, cause in failures.CAUSES.items():
+        assert cause.decision in failures.DECISIONS, name
+        assert (cause.decision == "wait") == bool(cause.system), f"{name}: a wait names its system, and only a wait"
+        assert (cause.decision == "ask") == bool(cause.permission), f"{name}: an ask names what is asked for"
+        assert not cause.system or cause.system in outside.IDS, name
+        assert not cause.permission or cause.permission in failures.PERMISSIONS, name
+        assert not cause.diagnosis or cause.diagnosis in kinds, name
+        assert RECORDED[name][0] in said.KINDS, f"{name}: recorded with a kind that has no sentence"
+
+
+@pytest.mark.parametrize("cause", sorted(failures.CAUSES))
+def test_a_cause_decides_what_its_reasons_words_decided(cause: str):
+    """Reading the cause changes no decision for a reason the words already read right."""
+    task = _task(cause)
+    by_cause, by_words = failures.of(task), failures.from_words(task["status_reason"])
+    assert by_cause.cause == cause and by_cause.known
+    for part in DECIDED:
+        assert getattr(by_cause, part) == getattr(by_words, part), (cause, part)
+
+
+def test_a_cause_decides_whatever_else_the_reason_says():
+    """The words of an error's own text no longer change the decision. A run the harness stopped, whose error
+    happens to mention a spend limit, read as the task's own failure by its words. Its cause says the sandbox
+    host stopped it."""
+    reason = (
+        "run 1 on harness:pi/claude:opus ended for good: ended ERROR (harness_error): the container was killed "
+        "while it logged 'spend limit reached'"
+    )
+    task = {"status_reason": reason, "reason_kind": "run_ended_for_good", "reason_facts": {"cause": "harness_error"}}
+    by_words = failures.from_words(reason)
+    assert (by_words.kind, by_words.outside) == (failures.PERMANENT, None)
+    found = failures.of(task)
+    assert (found.kind, found.outside) == (failures.TRANSIENT, "sandbox_host")
+
+
+def test_a_record_with_no_cause_the_table_knows_is_read_by_its_words():
+    """A record from before causes, one the earlier code writes during a deploy, and a cause not in the table."""
+    reason = "WorkerShutdown: Worker is shutting down and this activity did not complete in time"
+    for kind, facts in ((None, None), ("run_error", {}), ("run_error", {"cause": "SomethingNew"})):
+        task = {"status_reason": reason, "reason_kind": kind, "reason_facts": facts}
+        assert failures.of(task) == failures.from_words(reason)
+        assert failures.of(task).restart
+    unread = failures.of({"status_reason": "something nobody expected", "reason_kind": "run_error"})
+    assert (unread.kind, unread.known) == (failures.PERMANENT, False)
+
+
+def test_every_error_type_and_end_reason_a_workflow_tells_apart_is_a_cause():
+    """What the workflow itself names: the error types it gives a kind or the next candidate, the end reasons it
+    gives the next candidate, and its worker's restart. A code host's error is left to its words, which say
+    whether the host refused or was down."""
+    by_words = {"CodeHostError"}
+    named = {*workflows.ERROR_KINDS, *workflows.NEXT_CANDIDATE_ERROR_TYPES, workflows.WORKER_SHUTDOWN}
+    named |= set(workflows.NEXT_CANDIDATE_END_REASONS)
+    assert named - set(failures.CAUSES) == by_words
+
+
+def test_a_workflow_records_the_type_of_an_error_it_did_not_decide_as_its_cause():
+    assert workflows._error_kind(ApplicationError("the worker stopped", type="WorkerShutdown")) == (
+        "run_error",
+        {"cause": "WorkerShutdown"},
+    )
+    assert workflows._error_kind(ApplicationError("no key", type="NoModelKey")) == (
+        "run_no_model_key",
+        {"cause": "NoModelKey"},
+    )
+    assert workflows._error_kind(RuntimeError("anything else")) == ("run_error", {})
+
+
+def test_a_cause_names_its_diagnosis_whatever_the_reason_says():
+    """A review a worker restart stopped is said as the system's stop, with its kind and remedies as before."""
+    task = {
+        "status": "review_unresolved",
+        "status_reason": "the review loop stopped: the activity did not finish",
+        "reason_kind": "review_loop_stopped",
+        "reason_facts": {"cause": "WorkerShutdown"},
+    }
+    assert explain.diagnose(task)["kind"] == "infrastructure"
+    assert explain.diagnose({**task, "reason_facts": {}})["kind"] == "no_verdict"
+
+
+@pytest.mark.parametrize("cause", sorted(name for name, cause in failures.CAUSES.items() if cause.diagnosis))
+def test_a_causes_diagnosis_is_the_one_its_reasons_words_gave(cause: str):
+    """Where the words found a diagnosis, the cause names the same one, with the same remedies. Where they found
+    none ("The task failed", with the raw reason), the cause now names one."""
+    task = _task(cause)
+    by_cause = explain.diagnose(task)
+    by_words = explain.diagnose({**task, "reason_kind": None, "reason_facts": None})
+    assert by_cause["kind"] == failures.CAUSES[cause].diagnosis
+    if not str(by_words["kind"]).startswith("other:"):
+        assert (by_cause["kind"], by_cause["remedies"]) == (by_words["kind"], by_words["remedies"])
+
+
+def test_a_cause_names_a_diagnosis_where_the_words_found_none():
+    for cause in ("HarnessUnavailable", "ServiceLost"):
+        task = _task(cause)
+        assert explain.diagnose({**task, "reason_facts": None})["summary"] == "The task failed"
+        assert explain.diagnose(task)["kind"] == "infrastructure"

@@ -279,6 +279,8 @@ class RunTask:
         # The kind and facts of how the task ends (said.py KINDS), set where its outcome is decided and read when
         # its status is written. Data only: no activity, timer or signal changes, so replay is unaffected.
         self._why: tuple[str, dict] | None = None
+        # Why the last run stopped: the type of the error run_harness raised, or the reason the run ended.
+        self._cause = ""
 
     @workflow.signal
     def operator_message(self, message: OperatorMessage) -> None:
@@ -718,7 +720,7 @@ class RunTask:
                     pending.insert(0, candidate)
                     continue
                 if decision == "final":
-                    self._because("run_ended_for_good", run=attempt)
+                    self._because("run_ended_for_good", run=attempt, cause=self._cause)
                     raise _failed(f"run {attempt} on {candidate.label} ended for good: {detail}", attempts)
             next_tier = self._escalation(route_result, request) if not prepared.pinned else None
             if next_tier is None:
@@ -1544,7 +1546,7 @@ class RunTask:
         except ActivityError as err:
             if isinstance(err.cause, CancelledError):
                 raise
-            self._because("review_loop_stopped")
+            self._because("review_loop_stopped", cause=getattr(err.cause, "type", None))
             return "review_unresolved", f"the review loop stopped: {err.cause or err}"[:500]
 
     async def _after_merge(self, loop: "_Loop", reason: str) -> tuple[str, str]:
@@ -2326,11 +2328,13 @@ class RunTask:
             )
             run_spent = self._run_cost(run_id, cleanup.grant_spent_usd, left)
             detail = f"run_harness failed ({kind}): {err.cause}"
+            self._cause = kind
             if kind in NEXT_CANDIDATE_ERROR_TYPES or isinstance(err.cause, TimeoutError):
                 return None, "next_candidate", detail, run_spent
             return None, "final", detail, run_spent
         run_spent = self._run_cost(run_id, harness.grant_spent_usd, left)
         detail = f"ended {harness.status} ({harness.end_reason})"
+        self._cause = harness.end_reason
         if harness.status == "FINISHED":
             return harness, "finished", detail, run_spent
         if harness.end_reason in NEXT_CANDIDATE_END_REASONS:
@@ -2417,8 +2421,8 @@ UNKNOWN_ERROR = "run_error"
 
 def _error_kind(err: BaseException) -> tuple[str, dict]:
     """The kind of a failure the workflow did not decide itself (said.py KINDS), from its type."""
-    kind = ERROR_KINDS.get(getattr(err, "type", None) or "", UNKNOWN_ERROR)
-    return kind, {}
+    cause = getattr(err, "type", None) or ""
+    return ERROR_KINDS.get(cause, UNKNOWN_ERROR), ({"cause": cause} if cause else {})
 
 
 def _pull_named(pr_url: str) -> str:

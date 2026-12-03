@@ -295,22 +295,6 @@
    "pattern.search(recorded)"
   ]
  },
- "supervisor/failures.py": {
-  "words": [
-   "'(outside_system ' in text",
-   "_CHECK_RUNNING.search(reason or '')",
-   "_CLEAN_BLOCKED.search(reason or '')",
-   "_OUT_OF_RUN.search(reason or '')",
-   "_PERMANENT.search(reason or '')",
-   "_PERMANENT.search(text)",
-   "_PERMANENT.search(text)",
-   "_PERMANENT.search(text)",
-   "_RESTART.search(reason or '')",
-   "_TRANSIENT.search(text)",
-   "_TRANSIENT.search(text)",
-   "pattern.search(text)"
-  ]
- },
  "supervisor/loop.py": {
   "class": [
    "type(err).__name__"

@@ -206,7 +206,8 @@ def retry_coming(task: dict, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     reason = str(task.get("status_reason") or "")
     # A reason the rules cannot read was read once by a model, which the ledger kept (supervisor.loop._failure).
-    failure = failures.kind(reason) if failures.known(reason) else ledger.finding(task["id"], "diagnose", reason[:500])
+    found = failures.of(task)
+    failure = found.kind if found.known else ledger.finding(task["id"], "diagnose", reason[:500])
     goal, autonomy = "none", "standard"
     if task.get("goal_id"):
         with db.connect(autocommit=True) as conn:
