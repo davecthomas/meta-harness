@@ -236,6 +236,11 @@ start_fake_gateway() {
     return 0
   fi
   log "starting the fake HTTP Gateway on $FAKE_GATEWAY_HOST:$GATEWAY_PORT, no model calls, log: $PWD/$1"
+  # Its grants go in a file, so the service-restart demo's gateway restart keeps them, as the real gateway's
+  # Redis does. A gateway started fresh begins with none.
+  mkdir -p "$RUNS_DIR"
+  [ -n "${FAKE_GATEWAY_GRANTS:-}" ] || export FAKE_GATEWAY_GRANTS="$RUNS_DIR/fake-gateway-grants.json"
+  [ -n "${GATEWAY_RESTARTING:-}" ] || rm -f "$FAKE_GATEWAY_GRANTS"
   set -m
   nohup "$PY" -m meta_harness.run_service.fake_gateway --host "$FAKE_GATEWAY_HOST" --port "$GATEWAY_PORT" \
     >"$1" 2>&1 </dev/null &
@@ -270,6 +275,39 @@ start_gateway() {
     log "started with HTTP_REDIS_URL set. Stop it and let this script start one."
     exit 1
   }
+}
+
+# restart_gateway: restarts the fake gateway this run started, as an update does: it stops taking
+# connections, waits for the calls in flight, exits, and a new one starts on the same port with the same
+# grants. A call made in between is refused, and the harness tries it again.
+restart_gateway() {
+  [ -n "$gateway_pid" ] || { log "no gateway of this run to restart"; return 1; }
+  log "restarting the gateway"
+  kill -TERM -- "-$gateway_pid" 2>/dev/null || true
+  wait "$gateway_pid" 2>/dev/null || true
+  GATEWAY_RESTARTING=1 start_fake_gateway "gateway-restarted.log"
+}
+
+# restart_service NAME: restarts one control-plane service that scripts/services.sh started, and waits for
+# its /health. The service stops the way `services.sh stop` stops it.
+restart_service() {
+  local name=$1 port pid second
+  case "$name" in
+    events) port=8301 ;;
+    tasks) port=8302 ;;
+    planner) port=8303 ;;
+    scheduler) port=8304 ;;
+    *) log "no control-plane service named $name"; return 1 ;;
+  esac
+  pid=$(cat "$ROOT/stack/$name.pid" 2>/dev/null) || { log "$name has no pid file in $ROOT/stack"; return 1; }
+  log "restarting $name"
+  pkill -P "$pid" 2>/dev/null || true
+  kill "$pid" 2>/dev/null || true
+  for second in $(seq 1 30); do
+    kill -0 "$pid" 2>/dev/null || curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || break
+    sleep 1
+  done
+  "$ROOT/scripts/services.sh" start
 }
 
 # start_worker LOG: starts a worker and waits until it polls the task queue.
@@ -487,6 +525,37 @@ cmd_run() {
       wait_for_status "$second" ready
       check_in_turn "$first" "$second"
       log "the scheduler ran $first, then $second once $first's pull request was open"
+      ;;
+    service-restart)
+      # A task through the Task API, as in task-api. While its agent runs, the gateway restarts, and then
+      # each control-plane service, in the deploy order of deploy/vm/services.sh. The task must still finish
+      # with one run, no failed turn, and a ready status. e2e.sh sets FAKE_TURN_SECONDS so the run lasts.
+      local origin="$RUNS_DIR/$REF/origin.git" task_id run_pid status=0 service
+      make_origin "$origin"
+      task_id=$("$PY" -m meta_harness.cli task create --ref "$REF" --repo "$origin" --type feature \
+        --title "Create hello.txt" --description "Create hello.txt containing one short friendly greeting." \
+        --check "test -s hello.txt" | awk '{print $1}')
+      [ -n "$task_id" ] || { log "the Task API did not create the task"; exit 1; }
+      log "the Task API created task $task_id"
+      "$PY" -m meta_harness.cli run start "$task_id" --wait >"$RUNS_DIR/$REF/run-start.log" 2>&1 &
+      run_pid=$!
+      wait_for_log "$CANCEL_AT"
+      restart_gateway
+      for service in events tasks planner scheduler; do
+        restart_service "$service"
+      done
+      wait "$run_pid" || status=$?
+      cat "$RUNS_DIR/$REF/run-start.log"
+      [ "$status" -eq 0 ] || { log "run start ended with status $status"; exit 1; }
+      # The review loop adds a review run, so count the runs that are not reviews.
+      [ "$(grep '^run: run ' "$RUNS_DIR/$REF/run-start.log" | grep -vc 'tier review')" = 1 ] \
+        || { log "expected exactly one run besides the review"; exit 1; }
+      grep -q '^run: run 1 on .*: finished' "$RUNS_DIR/$REF/run-start.log" \
+        || { log "expected run 1 to finish"; exit 1; }
+      ! grep -q 'model call failed' worker.log || { log "a turn failed. See worker.log"; exit 1; }
+      "$PY" -m meta_harness.cli task get "$task_id" | grep -q '"status": "ready"' \
+        || { log "expected task $task_id to be ready, not stuck"; exit 1; }
+      log "task $task_id finished with one run and no failed turn, across a restart of the gateway, events, tasks, planner and scheduler"
       ;;
     planned-goal)
       # A goal with no issue tracker, driven through the planner as the console would (planned_goal.py):

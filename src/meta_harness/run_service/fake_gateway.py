@@ -33,11 +33,18 @@ goal, is answered with the least its response_schema allows: each string
 "Fake <its name>", each enum its first value, each list empty.
 Each turn takes FAKE_TURN_SECONDS (default 2) and costs TURN_USD, so the
 cancel and restart demos have time to act and the spend-limit demo trips
-on turn 2. Grants live in memory. Run grants work as on the real gateway:
+on turn 2. Grants live in memory, or in the FAKE_GATEWAY_GRANTS file. Run grants work as on the real gateway:
 the worker authenticates with GATEWAY_API_KEY, pi with the grant key, and a
 run that has spent its limit gets 402 run_grant_spend_limit.
 
-Environment: GATEWAY_API_KEY (default local-dev-key), FAKE_TURN_SECONDS.
+A restart (SIGTERM) works as the HTTP Gateway's does: it stops taking new
+connections, waits for the calls in flight to answer, and exits. With
+FAKE_GATEWAY_GRANTS set to a file path, grants and grant keys are kept in that
+file and read back at startup, so a run's grant survives a restart, as it does in
+the real gateway's Redis. The grant check is the same either way.
+
+Environment: GATEWAY_API_KEY (default local-dev-key), FAKE_TURN_SECONDS,
+FAKE_GATEWAY_GRANTS (optional).
 """
 
 import argparse
@@ -45,6 +52,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -79,10 +87,24 @@ SPEND_LIMIT_PATTERN = re.compile(r"[0-9]{1,6}(\.[0-9]{1,12})?")
 class Grants:
     """Run grants in memory, keyed by run id, with each grant key pointing at its run."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: str | None = None) -> None:
         self.lock = threading.Lock()
         self.grants: dict[str, dict[str, Any]] = {}
         self.keys: dict[str, str] = {}
+        self.path = path
+        if path and os.path.exists(path):
+            with open(path) as handle:
+                saved = json.load(handle)
+            self.grants, self.keys = saved["grants"], saved["keys"]
+
+    def save(self) -> None:
+        """Writes the grants to the file, if there is one. The caller holds the lock."""
+        if not self.path:
+            return
+        temporary = f"{self.path}.{os.getpid()}.tmp"
+        with open(temporary, "w") as handle:
+            json.dump({"grants": self.grants, "keys": self.keys}, handle)
+        os.replace(temporary, self.path)
 
     def issue(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         run_id = str(body.get("run_id", ""))
@@ -111,6 +133,7 @@ class Grants:
                 }
                 self.grants[run_id] = grant
             self.keys[key] = run_id
+            self.save()
             return 200, {**self.public(grant), "grant_key": key, "created": created}
 
     def get(self, run_id: str) -> dict[str, Any] | None:
@@ -123,6 +146,7 @@ class Grants:
             grant = self.grants.pop(run_id, None)
             for key in [k for k, v in self.keys.items() if v == run_id]:
                 del self.keys[key]
+            self.save()
         return {"run_id": run_id, "revoked": grant is not None, "spent_usd": grant["spent_usd"] if grant else "0"}
 
     def by_key(self, key: str) -> dict[str, Any] | None:
@@ -133,13 +157,14 @@ class Grants:
     def charge(self, grant: dict[str, Any]) -> None:
         with self.lock:
             grant["spent_usd"] = str(Decimal(grant["spent_usd"]) + TURN_USD)
+            self.save()
 
     @staticmethod
     def public(grant: dict[str, Any]) -> dict[str, Any]:
         return {k: grant[k] for k in ("run_id", "engine", "model", "spend_limit_usd", "spent_usd", "expires_at")}
 
 
-GRANTS = Grants()
+GRANTS = Grants(os.environ.get("FAKE_GATEWAY_GRANTS") or None)
 
 
 def tool_result_problem(messages: list[Any]) -> str | None:
@@ -410,12 +435,19 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8099)
     args = parser.parse_args()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
-    server.daemon_threads = True
+    # A restart waits for the calls in flight: server_close joins their threads.
+    server.daemon_threads = False
     log(f"listening on http://{args.host}:{args.port}, {TURN_SECONDS:g}s and ${TURN_USD} per turn, no model calls")
+    # shutdown() waits for serve_forever, so it runs in another thread, not in the signal handler.
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        log("stopping: no new connections, waiting for calls in flight")
+        server.server_close()
+        log("stopped")
 
 
 if __name__ == "__main__":
