@@ -49,6 +49,8 @@ test("the path is drawn in rows, with the return a review's findings caused and 
   expect(within(second).getByText("Now")).toBeTruthy();
   expect(screen.getByTestId("path-back").textContent).toContain("2 findings to fix");
   expect(screen.getByTestId("path-totals").textContent).toMatch(/2 runs|3 runs/);
+  const line = screen.getByTestId("path-totals").textContent ?? "";
+  expect(line).toMatch(/: .* working, .* waiting|: .* working ·/);
   expect(screen.getByText(/10m · \$3\.50/)).toBeTruthy();
 });
 

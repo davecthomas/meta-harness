@@ -220,6 +220,10 @@ export function TaskPath(props: { system?: string | null; doing?: string | null;
   }, [going]);
   if (!path.length) return <Text size="sm" c="dimmed">Nothing yet: the task hasn't started. Each step shows here as it happens.</Text>;
   const sum = totals(path, now);
+  // Each figure is rounded to whole seconds first, so the working and waiting shown add up to the total shown.
+  const totalSec = Math.max(0, Math.round(sum.elapsed / 1000));
+  const waitSec = Math.min(totalSec, Math.max(0, Math.round(sum.waited / 1000)));
+  const workSec = totalSec - waitSec;
   const said = summary(path, path.at(-1)!.now ? props.doing : null);
   const chosen = path.find((s) => s.key === picked) ?? null;
   const all = rows(path);
@@ -229,7 +233,7 @@ export function TaskPath(props: { system?: string | null; doing?: string | null;
       {/* The time from start is the page's pulse: large, and counted by the second while the task goes on. */}
       <Text size="sm" c="dimmed" mb="sm" data-testid="path-totals">
         <Text span fz={28} fw={700} lh={1.1} ff="monospace" c={path.at(-1)!.now ? "blue" : "var(--mantine-color-text)"} mr={4} data-testid="path-elapsed">{span(sum.elapsed)}</Text>{" "}
-        from start to {path.at(-1)!.now ? "now" : "end"}, {span(sum.waited)} of it waiting{sum.checks ? ` (${span(sum.checks)} for checks)` : ""}
+        from start to {path.at(-1)!.now ? "now" : "end"}: {span(workSec * 1000)} working{waitSec ? `, ${span(waitSec * 1000)} waiting` : ""}{waitSec && sum.checks ? ` (${span(sum.checks)} for checks)` : ""}
         {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {usd(props.usd ?? sum.usd)}
       </Text>
       <Stack gap={2} mb="sm" data-testid="path-summary">
