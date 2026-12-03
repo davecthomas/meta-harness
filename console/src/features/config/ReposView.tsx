@@ -4,6 +4,7 @@ import { Anchor, Badge, Button, Group, Modal, Paper, Select, Stack, Table, Text,
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
+import { RowCards } from "../../components/RowCards";
 import { DataTable } from "../../components/ui";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
@@ -78,6 +79,34 @@ export function ReposView({ staging: s }: { staging: Staging }) {
     </Text>
   );
 
+  const checksField = (name: string, r: any) => (
+    <InlineField
+      kind="tags"
+      label={`Default acceptance checks of ${name}`}
+      value={r.default_checks ?? []}
+      monospace
+      placeholder="A command, Enter to add"
+      empty={<Text size="sm" c="dimmed">None: a task runs only the checks its issue names</Text>}
+      changed={changed(s, ["repos", name, "default_checks"])}
+      reasons={s.reasons(`repo:${name}:default_checks`)}
+      readOnly={s.readOnly}
+      onCommit={(v) => s.stage(["repos", name, "default_checks"], v)}
+    />
+  );
+  const removeButton = (name: string) =>
+    !s.readOnly && (
+      <Button
+        size="compact-sm"
+        color="red"
+        variant="light"
+        leftSection={<IconTrash size={14} />}
+        aria-label={`Remove ${name}`}
+        onClick={() => s.stage(["repos", name], undefined)}
+      >
+        Remove
+      </Button>
+    );
+
   return (
     <Stack gap="sm">
       {unlisted && (
@@ -105,50 +134,45 @@ export function ReposView({ staging: s }: { staging: Staging }) {
             {installLine || <span />}
             {add}
           </Group>
-          <DataTable head={["Repository", "Default acceptance checks", "Deploy job", ""]}>
-            {Object.entries(repos).map(([name, r]) => (
-              <Table.Tr key={name} data-testid={`repo-${name}`}>
-                <Table.Td>
-                  <Anchor href={`https://github.com/${name}`} target="_blank" ff="monospace" size="sm">{name}</Anchor>
+          <RowCards
+            table={
+              <DataTable head={["Repository", "Default acceptance checks", "Deploy job", ""]}>
+                {Object.entries(repos).map(([name, r]) => (
+                  <Table.Tr key={name} data-testid={`repo-${name}`}>
+                    <Table.Td>
+                      <Anchor href={`https://github.com/${name}`} target="_blank" ff="monospace" size="sm">{name}</Anchor>
+                      {s.original.repos?.[name] === undefined && <Badge size="xs" color="yellow" variant="light" tt="none">not saved</Badge>}
+                      <Reasons reasons={s.reasons(`repo:${name}`)} />
+                    </Table.Td>
+                    <Table.Td>
+                      {checksField(name, r)}
+                    </Table.Td>
+                    <Table.Td>
+                      <DeployCheck name={name} value={r.deploy_check ?? ""} staging={s} />
+                    </Table.Td>
+                    <Table.Td>
+                      <Group justify="flex-end">{removeButton(name)}</Group>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </DataTable>
+            }
+            cards={Object.entries(repos).map(([name, r]) => ({
+              key: name,
+              name: (
+                <>
+                  <Anchor href={`https://github.com/${name}`} target="_blank" ff="monospace" size="sm" fw={600}>{name}</Anchor>
                   {s.original.repos?.[name] === undefined && <Badge size="xs" color="yellow" variant="light" tt="none">not saved</Badge>}
                   <Reasons reasons={s.reasons(`repo:${name}`)} />
-                </Table.Td>
-                <Table.Td>
-                  <InlineField
-                    kind="tags"
-                    label={`Default acceptance checks of ${name}`}
-                    value={r.default_checks ?? []}
-                    monospace
-                    placeholder="A command, Enter to add"
-                    empty={<Text size="sm" c="dimmed">None: a task runs only the checks its issue names</Text>}
-                    changed={changed(s, ["repos", name, "default_checks"])}
-                    reasons={s.reasons(`repo:${name}:default_checks`)}
-                    readOnly={s.readOnly}
-                    onCommit={(v) => s.stage(["repos", name, "default_checks"], v)}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <DeployCheck name={name} value={r.deploy_check ?? ""} staging={s} />
-                </Table.Td>
-                <Table.Td>
-                  {!s.readOnly && (
-                    <Group justify="flex-end">
-                      <Button
-                        size="compact-sm"
-                        color="red"
-                        variant="light"
-                        leftSection={<IconTrash size={14} />}
-                        aria-label={`Remove ${name}`}
-                        onClick={() => s.stage(["repos", name], undefined)}
-                      >
-                        Remove
-                      </Button>
-                    </Group>
-                  )}
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </DataTable>
+                </>
+              ),
+              fields: [
+                ["Default acceptance checks", checksField(name, r)],
+                ["Deploy job", <DeployCheck name={name} value={r.deploy_check ?? ""} staging={s} />],
+              ],
+              actions: removeButton(name),
+            }))}
+          />
         </>
       )}
       {!s.readOnly && <RemovedRows what="repository" rows={removedEntries(s, "repos")} />}
