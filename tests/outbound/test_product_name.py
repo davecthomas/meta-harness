@@ -36,10 +36,6 @@ ALLOWED_PARTS: list[tuple[str, re.Pattern[str]]] = [
         re.compile(r"\bai:meta-harness\b|\bmeta-harness:[\w{}-]+"),
     ),
     (
-        "a commit trailer key the code writes and reads back from main's history",
-        re.compile(r"\bMeta-Harness-[A-Za-z]+"),
-    ),
-    (
         "a container label key the sandbox finds its containers and networks by",
         re.compile(r"\bmeta-harness\.(?:run_id|ref|sample)\b"),
     ),
@@ -49,6 +45,11 @@ ALLOWED_PARTS: list[tuple[str, re.Pattern[str]]] = [
     ),
     ("a directory on the services' machine", re.compile(r"/var/lib/meta-harness/")),
 ]
+
+# Commit trailer keys the code writes and reads back from main's history, cut out only in the files that
+# write them. Any other "Meta-Harness-..." string, or one in another file, still fails.
+TRAILER_FILES = {"src/meta_harness/run_service/provenance.py", "src/meta_harness/run_service/run_provenance.py"}
+TRAILER_KEY = re.compile(r"\bMeta-Harness-(?:Goal|Task|Run|Model|Round|By|Version|Issue)\b")
 
 # Strings allowed by file and the string's opening words, each with its reason.
 ALLOWED_STRINGS: list[tuple[str, str, str]] = [
@@ -91,7 +92,9 @@ def _allowed_string(file: str, text: str) -> bool:
     )
 
 
-def _rest(text: str) -> str:
+def _rest(file: str, text: str) -> str:
+    if file in TRAILER_FILES:
+        text = TRAILER_KEY.sub(" ", text)
     for _, part in ALLOWED_PARTS:
         text = part.sub(" ", text)
     return text
@@ -103,7 +106,7 @@ def name_hits(strings: list[tuple[str, int, str]]) -> list[str]:
     for file, line, text in strings:
         if _allowed_string(file, text):
             continue
-        hit = PRODUCT_NAME.search(_rest(text))
+        hit = PRODUCT_NAME.search(_rest(file, text))
         if hit:
             shown = " ".join(text.split())
             found.append(f'{file}:{line}: "{hit.group(0)}" in "{shown[:120]}"')
@@ -156,7 +159,10 @@ def test_the_check_finds_each_spelling_and_leaves_the_allowed_cases_alone():
         ("src/meta_harness/trackers/github.py", 11, "A meta-harness goal's issues"),
         ("src/meta_harness/c.py", 12, "A meta-harness goal's issues"),
         ("console/src/a.tsx", 13, f"{TAGLINE}, by the meta-harness"),
+        ("console/src/a.tsx", 14, "Meta-Harness-Task: t-1"),
+        ("src/meta_harness/run_service/run_provenance.py", 15, "Meta-Harness-Issue: 4"),
+        ("src/meta_harness/run_service/run_provenance.py", 16, "Meta-Harness-Console"),
     ]
     found = name_hits(planted)
-    assert [line.split(":")[1] for line in found] == ["3", "4", "5", "6", "12", "13"], found
+    assert [line.split(":")[1] for line in found] == ["3", "4", "5", "6", "12", "13", "14", "16"], found
     assert found[0].startswith('console/src/a.tsx:3: "meta-harness" in "Assigned to the meta-harness"')
