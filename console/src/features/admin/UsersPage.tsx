@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader, when } from "../../components/ui";
+import { RowCards } from "../../components/RowCards";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too.
@@ -64,6 +65,52 @@ export function UsersPage() {
       setEmail("");
       setRole("user");
     });
+  // The cells of one user's row, shared by the table and the phone cards. The suffix keeps labels apart.
+  const parts = (u: ConsoleUser, suffix: string) => {
+    const gone = u.status === "deprovisioned";
+    const lastAdmin = u.role === "admin" && !gone && admins === 1;
+    return {
+      gone,
+      name: <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>{u.email}{u.email === me && <Text span size="xs" c="dimmed"> (you)</Text>}</Text>,
+      role: gone ? (
+        <Text size="sm" c="dimmed">{u.role === "admin" ? "Admin" : "Regular user"}</Text>
+      ) : (
+        <Stack gap={2}>
+          <NativeSelect
+            aria-label={`Role of ${u.email}${suffix}`}
+            size="xs"
+            w={150}
+            data={ROLES}
+            value={u.role}
+            disabled={busy || lastAdmin}
+            onChange={(e) => {
+              const next = e.currentTarget.value;
+              if (next === "admin") setPromoting(u.email);
+              else void act(() => api.setUserRole(u.email, next));
+            }}
+          />
+          {lastAdmin && <Text size="sm" c="dimmed">The only admin: make someone else an admin first.</Text>}
+        </Stack>
+      ),
+      status: <Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{STATUS_NAME[u.status] ?? u.status}</Badge>,
+      by: <Text size="sm" c="dimmed">{u.invited_by}, {when(u.invited_at)}</Text>,
+      last: <Text size="sm" c="dimmed">{u.last_sign_in_at ? when(u.last_sign_in_at) : "Never"}</Text>,
+      actions: (
+        <>
+          {u.status === "invited" && <Button size="compact-xs" onClick={() => setInviting(u)}>Email invite</Button>}
+          {gone ? (
+            <Button size="compact-xs" variant="light" loading={busy} onClick={() => void act(() => api.inviteUser(u.email, u.role))}>Invite again</Button>
+          ) : confirming === u.email ? (
+            <Button size="compact-xs" color="red" loading={busy} onClick={() => void act(() => api.deprovisionUser(u.email))}>Confirm: end their access</Button>
+          ) : (
+            <Button size="compact-xs" variant="light" color="red" disabled={lastAdmin} onClick={() => setConfirming(u.email)}>
+              {u.status === "invited" ? "Remove" : "End access"}
+            </Button>
+          )}
+        </>
+      ),
+    };
+  };
   return (
     <>
       <PageHeader title="Users" description="An admin can change the configuration, use the kill switch and open the sysadmin pages." />
@@ -125,62 +172,34 @@ export function UsersPage() {
       </Paper>
       {users && users.length === 0 && <Empty>No one has been invited yet. Until someone is, only the admins in the deployment's MH_CONSOLE_ADMINS setting can sign in. Invite an account above to manage access here.</Empty>}
       {users && users.length > 0 && (
-        <DataTable head={["User", "Role", "Status", "Invited by", "Last sign-in", ""]}>
-          {users.map((u) => {
-            const gone = u.status === "deprovisioned";
-            const lastAdmin = u.role === "admin" && !gone && admins === 1;
-            return (
-              <Table.Tr key={u.email} data-testid={`user-${u.email}`} opacity={gone ? 0.6 : 1}>
-                <Table.Td>
-                  <Text size="sm" fw={500}>{u.email}{u.email === me && <Text span size="xs" c="dimmed"> (you)</Text>}</Text>
-                </Table.Td>
-                <Table.Td>
-                  {gone ? (
-                    <Text size="sm" c="dimmed">{u.role === "admin" ? "Admin" : "Regular user"}</Text>
-                  ) : (
-                    <Stack gap={2}>
-                      <NativeSelect
-                        aria-label={`Role of ${u.email}`}
-                        size="xs"
-                        w={150}
-                        data={ROLES}
-                        value={u.role}
-                        disabled={busy || lastAdmin}
-                        onChange={(e) => {
-                          const next = e.currentTarget.value;
-                          if (next === "admin") setPromoting(u.email);
-                          else void act(() => api.setUserRole(u.email, next));
-                        }}
-                      />
-                      {lastAdmin && <Text size="sm" c="dimmed">The only admin: make someone else an admin first.</Text>}
-                    </Stack>
-                  )}
-                </Table.Td>
-                <Table.Td><Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{STATUS_NAME[u.status] ?? u.status}</Badge></Table.Td>
-                <Table.Td><Text size="sm" c="dimmed">{u.invited_by}, {when(u.invited_at)}</Text></Table.Td>
-                <Table.Td><Text size="sm" c="dimmed">{u.last_sign_in_at ? when(u.last_sign_in_at) : "Never"}</Text></Table.Td>
-                <Table.Td>
-                  <Group gap="xs" justify="flex-end" wrap="nowrap">
-                    {u.status === "invited" && (
-                      <>
-                        <Button size="compact-xs" onClick={() => setInviting(u)}>Email invite</Button>
-                      </>
-                    )}
-                    {gone ? (
-                      <Button size="compact-xs" variant="light" loading={busy} onClick={() => void act(() => api.inviteUser(u.email, u.role))}>Invite again</Button>
-                    ) : confirming === u.email ? (
-                      <Button size="compact-xs" color="red" loading={busy} onClick={() => void act(() => api.deprovisionUser(u.email))}>Confirm: end their access</Button>
-                    ) : (
-                      <Button size="compact-xs" variant="light" color="red" disabled={lastAdmin} onClick={() => setConfirming(u.email)}>
-                        {u.status === "invited" ? "Remove" : "End access"}
-                      </Button>
-                    )}
-                  </Group>
-                </Table.Td>
-              </Table.Tr>
-            );
+        <RowCards
+          table={
+            <DataTable head={["User", "Role", "Status", "Invited by", "Last sign-in", ""]}>
+              {users.map((u) => {
+                const { gone, name, role, status, by, last, actions } = parts(u, "");
+                return (
+                  <Table.Tr key={u.email} data-testid={`user-${u.email}`} opacity={gone ? 0.6 : 1}>
+                    <Table.Td>{name}</Table.Td>
+                    <Table.Td>{role}</Table.Td>
+                    <Table.Td>{status}</Table.Td>
+                    <Table.Td>{by}</Table.Td>
+                    <Table.Td>{last}</Table.Td>
+                    <Table.Td><Group gap="xs" justify="flex-end" wrap="nowrap">{actions}</Group></Table.Td>
+                  </Table.Tr>
+                );
+              })}
+            </DataTable>
+          }
+          cards={users.map((u) => {
+            const { name, role, status, by, last, actions } = parts(u, " (card)");
+            return {
+              key: `user-${u.email}`,
+              name,
+              fields: [["Role", role], ["Status", status], ["Invited by", by], ["Last sign-in", last]],
+              actions,
+            };
           })}
-        </DataTable>
+        />
       )}
       </>
       )}
