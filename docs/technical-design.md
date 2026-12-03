@@ -1930,6 +1930,13 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
 
 ### Updates and rollback
 
+`boot.sh` installs the tools it needs without running a downloaded script. It downloads the linux amd64 release
+archives of uv 0.12.5 and the Temporal CLI v1.10.0 from GitHub, checks each against a SHA-256 hash written in the
+script, and unpacks them into `/usr/local/bin` (Temporal's real path is `/usr/local/temporal/bin`, with a symlink). A
+wrong hash stops the boot, and the log names the file. The Ops Agent comes from Google's apt repository, with Google's
+signing key in a keyring file (`signed-by=`), pinned to major version 2. If that install fails, the boot or update
+logs it and goes on.
+
 A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal and running sandboxes stay up:
 
 1. Run `mh migrate` beside the services. Never restart the `mh-migrate` unit, because that stops the API services.
