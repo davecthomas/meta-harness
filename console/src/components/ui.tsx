@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useMediaQuery } from "@mantine/hooks";
 import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core";
 import { IconInfoCircle } from "@tabler/icons-react";
 import { issueUrl } from "../api";
@@ -9,12 +10,18 @@ import { useAdmin } from "./Role";
 
 // Small pieces every page shares, so each page reads as layout and data.
 
+// Whether the screen is below Mantine's sm breakpoint (48em), where a page makes room for what matters most.
+export function usePhone(): boolean {
+  return !!useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
+}
+
 // A page's title with its actions beside it, and its description below both, across the page's width.
 export function PageHeader(props: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
+  const phone = usePhone();
   return (
     <Stack gap={6} mb="lg">
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
-        <Title order={2} style={{ textWrap: "balance", overflowWrap: "anywhere", minWidth: 0, flex: "1 1 320px" }}>{props.title}</Title>
+        <Title order={2} size={phone ? "h4" : undefined} style={{ textWrap: "balance", overflowWrap: "anywhere", minWidth: 0, flex: "1 1 320px" }}>{props.title}</Title>
         {props.actions && <Group gap="sm">{props.actions}</Group>}
       </Group>
       {props.description && <Text c="dimmed" size="sm" component="div">{props.description}</Text>}
@@ -166,11 +173,11 @@ export function LabelTip({ label, info }: { label: ReactNode; info: string }) {
 // hover or focus.
 export function Facts({ items }: { items: ([string, ReactNode] | [string, ReactNode, string])[] }) {
   return (
-    <Table variant="vertical" withTableBorder layout="fixed">
+    <Table variant="vertical" withTableBorder layout="fixed" className="mh-facts">
       <Table.Tbody>
         {items.map(([label, value, info]) => (
           <Table.Tr key={label}>
-            <Table.Th w={180}>
+            <Table.Th w={180} className="mh-facts-label">
               {info ? <LabelTip label={label} info={info} /> : label}
             </Table.Th>
             <Table.Td style={{ overflowWrap: "anywhere" }}>{value}</Table.Td>
