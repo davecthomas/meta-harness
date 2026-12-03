@@ -23,6 +23,9 @@ class Fake:
     async def link_pull_request(self, ref, url, title):
         self.calls.append(("link", ref, url))
 
+    async def link_branch(self, ref, url, branch):
+        self.calls.append(("branch", ref, url))
+
     async def comment(self, ref, body):
         self.calls.append(("comment", ref, body))
         return ""

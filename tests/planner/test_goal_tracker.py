@@ -39,6 +39,9 @@ class FakeJira(FakeTracker):
     async def link_pull_request(self, ref: str, pr_url: str, title: str) -> None:
         self.told.append(("link", ref, pr_url))
 
+    async def link_branch(self, ref: str, url: str, branch: str) -> None:
+        self.told.append(("branch", ref, url))
+
     async def comment(self, ref: str, body: str) -> str:
         if self.refuse_comments:
             raise TrackerError("Jira refused POST /issue/comment (403): no permission", retryable=False, status=403)
@@ -317,8 +320,23 @@ def test_a_jira_issue_is_told_how_its_task_goes_once_per_change_and_done_closes_
     ]
     assert sweep()["told"] == [] and len(jira.told) == 2, "nothing new, nothing written"
 
+    # The pull request opens while the task works: the issue links its branch and its pull request and says so,
+    # and stays In Progress.
     pr = "https://github.com/davecthomas/meta-harness/pull/9"
-    task.update(status="ready", pr_url=pr)
+    branch = f"mh/{task['id']}"
+    tree = f"https://github.com/{task['repo']}/tree/{branch}"
+    where = f"Branch: {branch}. Pull request: {pr}"
+    task.update(pr_url=pr)
+    jira.told.clear()
+    assert sweep()["told"] == [ref]
+    assert _unsigned(jira.told) == [
+        ("branch", ref, tree),
+        ("link", ref, pr),
+        ("comment", ref, f"The task opened a pull request, and its review is under way. {where}"),
+    ]
+    assert sweep()["told"] == [] and len(jira.told) == 3, "told once"
+
+    task.update(status="ready")
     jira.refuse_comments = True
     failed = sweep()
     assert failed["told"] == [] and any("could not tell its tracker in_review" in e for e in failed["errors"])
@@ -327,8 +345,9 @@ def test_a_jira_issue_is_told_how_its_task_goes_once_per_change_and_done_closes_
     assert sweep()["told"] == [ref], "the write that failed is made again"
     assert _unsigned(jira.told) == [
         ("status", ref, "in_review"),
+        ("branch", ref, tree),
         ("link", ref, pr),
-        ("comment", ref, f"A pull request is open, and it is ready to merge: {pr}"),
+        ("comment", ref, f"A pull request is open, and it is ready to merge. {where}"),
     ]
 
     task["status"] = "closed"
@@ -337,7 +356,7 @@ def test_a_jira_issue_is_told_how_its_task_goes_once_per_change_and_done_closes_
     assert jira.told[0] == ("status", ref, "done") and _unsigned(jira.told)[-1] == (
         "comment",
         ref,
-        f"Done: the pull request merged. {pr}",
+        f"Done: the pull request merged. {where}",
     )
     assert jira.issues[ref].state == "closed"
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] in ("met", "active"), done
@@ -387,7 +406,12 @@ def test_what_a_task_tells_its_issue():
     pr = "https://github.com/o/r/pull/9"
     working = {"id": "t-1", "status": "running", "pr_url": pr}
     assert told_for(working).key == "in_progress", "the first word is that work started, pull request or not"
-    assert told_for(working, "in_progress") is None, "the agents' own review of a new pull request says nothing"
+    opened = told_for(working, "in_progress")
+    assert (opened.key, opened.status) == (f"pr_open:{pr}", None), "a new pull request is said, and In Progress stays"
+    assert "Branch: mh/t-1. Pull request: " + pr in opened.comment
+    assert told_for(working, opened.key) is None, "said once"
+    restarted = told_for({**working, "pr_url": "https://github.com/o/r/pull/10"}, opened.key)
+    assert restarted.key == "pr_open:https://github.com/o/r/pull/10", "a new pull request after a restart is said too"
     again = told_for(working, f"in_review:ready:{pr}")
     assert again.status == "in_progress" and again.key != "in_progress", "back at work after a person's review"
     assert told_for({**working, "resume": "merge"}, f"in_review:ready:{pr}") is None, (

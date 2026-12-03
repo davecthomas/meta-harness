@@ -440,6 +440,12 @@ and works for a goal with no outside tracker.
 creates planned ones. In Jira and Muxxy's tracker, it also updates status, links pull requests and adds comments.
 GitHub closes an issue through the pull request's `Closes` line.
 
+While a task works, `planner/tracker_progress.py` tells its Jira issue each change once, keyed on the issue's saved
+progress. Started, a pull request opened, in review, done, failed and canceled each post one comment. A comment names
+the task's branch and its pull request once it has them. A pull request that opens while the issue is In Progress is
+told then, with the issue left In Progress. A new pull request after the task starts over is told again. Each write
+links the branch (`link_branch`) and the pull request, at every level of autonomy.
+
 `WithOwn` (`trackers/router.py`) sends progress comments, status changes and pull request links only to a tracker
 that writes progress, so GitHub shows those itself. `comment(ref, body, progress=False)` posts a comment that is not
 progress on any tracker, and `post` returns whether a comment was sent. `planner/tracker_replies.py` uses both to tell

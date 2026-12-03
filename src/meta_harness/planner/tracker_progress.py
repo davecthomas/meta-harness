@@ -1,4 +1,5 @@
-"""Telling an issue's tracker how its task is going: its status, a comment, and the pull request's link.
+"""Telling an issue's tracker how its task is going: its status, a comment, and links to the task's branch and pull
+request.
 
 Only for a tracker whose adapter asks for it (`writes_progress`). Jira does: nothing there shows a task's
 progress otherwise, and an issue is done only when something moves it to Done, which is also what lets a goal
@@ -55,6 +56,25 @@ class Told:
     every_tracker: bool = False
 
 
+def branch_of(task: dict) -> str:
+    """The task's branch, once it has pushed one (it has a pull request); "" before. The run service names it for
+    the task (run_service/activities.py)."""
+    return f"mh/{task['id']}" if task.get("pr_url") else ""
+
+
+def branch_url(task: dict) -> str:
+    """Where the task's branch is on the code host; "" before it has one, or for a repo not on GitHub."""
+    branch, repo = branch_of(task), str(task.get("repo") or "")
+    return f"https://github.com/{repo}/tree/{branch}" if branch and repo.count("/") == 1 else ""
+
+
+def _where(task: dict) -> str:
+    """The branch and the pull request a comment names, once the task has them."""
+    if not task.get("pr_url"):
+        return ""
+    return f" Branch: {branch_of(task)}. Pull request: {task['pr_url']}"
+
+
 def told_for(task: dict, before: str | None = None) -> Told | None:
     """What the task's state says to its issue's tracker, given what the tracker was last told (before); None
     when there is nothing new to say: a task that has not started, or one at work that the tracker already
@@ -65,29 +85,44 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
     # no commit hash, model id or code host's answer (said.py).
     plain = plain_words.inline(why, TRACKER_VOICE)
     if status in ("running", "taken_over"):
-        started = Told("in_progress", IN_PROGRESS, f"The meta-harness started work on this issue (task {task['id']}).")
+        started = Told(
+            "in_progress",
+            IN_PROGRESS,
+            f"The meta-harness started work on this issue (task {task['id']}).{_where(task)}",
+        )
         if not before or before in ("failed", "canceled"):
             return started
         # At work with a pull request, the issue goes back to in progress only from a review a person was
         # waiting on, and only when the work is more than the merge they asked for: the agents' own review of
         # a new pull request, and a merge under way, leave the issue where it is.
         if pr_url and before.startswith("in_review:") and task.get("resume") != "merge":
-            return Told(f"in_progress:{pr_url}", IN_PROGRESS, f"Work is going on again on the pull request: {pr_url}")
+            return Told(
+                f"in_progress:{pr_url}", IN_PROGRESS, f"Work is going on again on the pull request.{_where(task)}"
+            )
+        # A pull request the issue was not told of opened: its own, or a new one after the task started over.
+        if pr_url and pr_url not in before:
+            return Told(
+                f"pr_open:{pr_url}", None, f"The task opened a pull request, and its review is under way.{_where(task)}"
+            )
         return None
     if status in ("ready", "review_unresolved") and pr_url:
         waits = "it is ready to merge" if status == "ready" else "its review left findings for a person to settle"
-        return Told(f"in_review:{status}:{pr_url}", IN_REVIEW, f"A pull request is open, and {waits}: {pr_url}")
+        return Told(f"in_review:{status}:{pr_url}", IN_REVIEW, f"A pull request is open, and {waits}.{_where(task)}")
     if status == "closed" and why.startswith(ALREADY_DONE_REASON):
         # The run changed nothing because the base branch has the work: no pull request will close the issue.
         found = why.removeprefix(ALREADY_DONE_REASON).strip().rstrip(".")
         said = f"Already done: {found}. No change was needed, so the task opened no pull request."
         return Told(ALREADY_DONE, DONE, said, generated=True, every_tracker=True)
     if status == "closed":
-        return Told("done", DONE, f"Done: the pull request merged. {pr_url}".strip())
+        return Told("done", DONE, f"Done: the pull request merged.{_where(task)}")
     if status == "failed":
-        return Told("failed", None, f"The task failed: {plain or 'no reason was recorded'}. An operator can retry it.")
+        return Told(
+            "failed",
+            None,
+            f"The task failed: {plain or 'no reason was recorded'}. An operator can retry it.{_where(task)}",
+        )
     if status == "canceled":
-        return Told("canceled", None, f"The task was canceled: {plain or 'no reason was recorded'}.")
+        return Told("canceled", None, f"The task was canceled: {plain or 'no reason was recorded'}.{_where(task)}")
     return None
 
 
@@ -118,7 +153,9 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
                     await tracker.set_status(ref, told.status)
                     accepted = True
             if task.get("pr_url") and _takes(tracker, "tells_progress", ref):
-                await tracker.link_pull_request(ref, task["pr_url"], task.get("title") or task["pr_url"])
+                if branch_url(task):
+                    await tracker.link_branch(ref, branch_url(task), branch_of(task))
+                await tracker.link_pull_request(ref, task["pr_url"], _pull_title(task))
                 accepted = True
             if _takes(tracker, "tells_progress", ref):
                 signed = Provenance(COMMENT, goal=goal["id"], task=task["id"])
@@ -142,6 +179,13 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
         await asyncio.to_thread(_save, link["ref"], told.key)
         written.append(link["ref"])
     return written
+
+
+def _pull_title(task: dict) -> str:
+    """The pull request's link text: its number and the task's title."""
+    number = str(task["pr_url"]).rstrip("/").rsplit("/", 1)[-1]
+    title = task.get("title") or ""
+    return f"Pull request #{number}: {title}" if number.isdigit() and title else title or task["pr_url"]
 
 
 def _takes(tracker: Tracker, check: str, *args: str) -> bool:

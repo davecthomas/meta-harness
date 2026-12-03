@@ -203,6 +203,10 @@ class Tracker(Protocol):
         """Records the pull request on the issue, where the tracker does not find it by itself."""
         ...
 
+    async def link_branch(self, ref: str, url: str, branch: str) -> None:
+        """Records the task's branch on the issue, where the tracker does not show it by itself."""
+        ...
+
     async def assignee(self, ref: str) -> str:
         """Who the issue is assigned to, as the id `assign` takes and `choices("assignee")` lists (GitHub: a
         login; Jira: an account id; the own tracker: a console user's email). "" when no one is."""

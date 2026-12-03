@@ -209,6 +209,9 @@ class OwnTracker:
         await asyncio.to_thread(self._all, query, (status, state, row["id"]))
         return True
 
+    async def link_branch(self, ref: str, url: str, branch: str) -> None:
+        """Nothing to do: the issue keeps its pull request, which shows its branch."""
+
     async def link_pull_request(self, ref: str, pr_url: str, title: str) -> None:
         query = "UPDATE planner.own_issue SET pr_url = %s, updated_at = now() WHERE id = %s RETURNING id"
         if not await asyncio.to_thread(self._all, query, (pr_url, parse_ref(ref))):
