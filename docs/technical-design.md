@@ -491,7 +491,7 @@ the issue, the person and what to do.
 ## Edge and sign-in
 
 The edge is the only way into Muxxy for users. It runs on Cloud Run, serves the console, and forwards API requests to
-the services on the private VM. Firebase Hosting gives it a web address.
+the services on the private VM. Firebase Hosting gives it a web address. Its container runs as a non-root user (UID 10001) that can read the app and writes nothing.
 
 **Why Muxxy uses them.** The VM has no public address. The edge checks who is asking before a request reaches the VM.
 
