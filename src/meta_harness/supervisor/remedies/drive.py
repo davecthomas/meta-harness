@@ -75,7 +75,7 @@ class Review(Drive):
 
 class Retry(Drive):
     id = "retry"
-    did = "ran it again, after a wait"
+    did = "ran it again once its wait was over"
     next = "it starts from the queue; if it fails on the system's side again, it waits longer next time"
 
     def counted(self, task: dict) -> bool:

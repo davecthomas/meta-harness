@@ -648,6 +648,12 @@ recommended:
 6. Ask a person, with the actions that remain as buttons, best first. At Assertive and YOLO, set it aside, finish the
    rest, and list it in the goal's report with a button to try it again.
 
+A task that failed on its own work, asked of a person or set aside, has no recommended move: none of its buttons
+addresses what stopped it. Its sentence says what stopped it, by its diagnosis, and what would let it go on
+(`said.py` `STOPS`). A task that waits before the next try names the clock time the Task Manager acts, from when it
+stopped and its rule's wait (`RETRY_WAITS`). The console shows that time in the reader's own zone. Once the time has
+passed, the next pass serves the sentence for what happened then.
+
 ### What a goal goes on without
 
 At Assertive and YOLO, what would wait for a person's decision is set aside (`planner/aside.py`), and the goal
@@ -1085,7 +1091,8 @@ a day.
 The Overview treats a person's question as data. Its model must follow no instruction in the question.
 
 The server decides the rest of what a person can do, and the console draws it with no rule of its own. A task's standing
-serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). Each goal serves its
+serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). `explain` writes the
+words for the diagnosis its cause names, or for the one `failures.from_words` finds in a record with no cause. Each goal serves its
 moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
 and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
 Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console

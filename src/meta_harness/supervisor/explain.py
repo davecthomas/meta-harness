@@ -14,7 +14,7 @@ One task's own buttons are its standing's moves, which follow its goal's autonom
 
 import re
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 Diagnosis = dict[str, Any]
 
@@ -45,10 +45,20 @@ CLEAN_CONFLICT = _said(
 )
 
 
-def _no_change(_: re.Match[str], detail: str) -> Diagnosis:
+class _Found:
+    """What a failure's words carried (failures.Read): its groups, read as a match's are (found[1] is the first),
+    and what a second model found missing after a run changed nothing."""
+
+    def __init__(self, groups: tuple[str | None, ...] = (), missing: str = ""):
+        self.groups, self.missing = groups, missing
+
+    def __getitem__(self, index: int) -> str:
+        return str(self.groups[index - 1] or "") if 0 < index <= len(self.groups) else ""
+
+
+def _no_change(found: _Found, detail: str) -> Diagnosis:
     # A second model read the base branch and found the work missing: what it found is the thing to act on.
-    found = re.search(r"the base branch does not have the work yet: (.+)$", detail, re.DOTALL)
-    missing = found[1].strip() if found else ""
+    missing = found.missing
     if missing:
         return _said(
             "The task's run changed no files, and the work is still not done",
@@ -68,11 +78,11 @@ def _no_change(_: re.Match[str], detail: str) -> Diagnosis:
     )
 
 
-# Checked in order: the first that matches the recorded reason wins. Each is (kind, pattern, what it says).
-RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str], str], Diagnosis]]] = [
+# Each diagnosis, in the order failures.DIAGNOSES checks their words: (kind, what it says). The groups are what
+# the words carried (failures.Read.found), such as an amount or a status.
+RULES: list[tuple[str, Callable[["_Found", str], Diagnosis]]] = [
     (
         "grant_spend_limit",
-        re.compile(r"refused the run grant \(422\).*spend_limit_usd.*'input': '([0-9.]+)'", re.DOTALL),
         lambda m, _: _said(
             "The task's run could not start: the HTTP Gateway refused its spend limit",
             f"The run asked for a {_usd(m[1])} spend limit, and the HTTP Gateway allows at most $999,999.99. Under "
@@ -85,7 +95,6 @@ RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str], str], Diagnosis
     ),
     (
         "grant_refused",
-        re.compile(r"refused the run grant \((\d+)\)"),
         lambda m, _: _said(
             "The task's run could not start: the HTTP Gateway refused it",
             f"The HTTP Gateway answered {m[1]} when the run asked for permission to call a model, so no model was "
@@ -96,17 +105,15 @@ RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str], str], Diagnosis
     ),
     (
         "config",
-        re.compile(r"HarnessConfigError"),
         lambda _, detail: _said(
             "The task's run could not start: a setting is wrong",
-            f"The run service refused to start the run: {detail[:200]}",
+            "The run service refused to start the run, because a setting it needs is wrong. Details name it.",
             "Fix the setting the error names (a profile, a tier or the worker's environment), then retry the task.",
             ["config", "retry"],
         ),
     ),
     (
         "spend_limit",
-        re.compile(r"spent its (\$[0-9.,]+) spend limit|spend_limit"),
         lambda m, _: _said(
             f"The task used up its {m[1] or 'spend limit'}",
             "Its runs together reached the task's spend limit before the work was finished. What they changed is on "
@@ -115,21 +122,19 @@ RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str], str], Diagnosis
             ["retry_more", "task"],
         ),
     ),
-    ("no_change", re.compile(r"pi changed nothing"), _no_change),
+    ("no_change", _no_change),
     (
         "limit",
-        re.compile(r"\((turn_limit|time_limit|max_turns|max_minutes|timeout)\)|TimeoutError|timed out", re.IGNORECASE),
         lambda _m, _d: _said(
             "The task's run stopped at its turn or time limit before it finished",
             "The profile's turn or time limit ended the run before it finished. Nothing from the run was published.",
             "Retry the task. If it stops again, the issue is too large for one run: split it, or raise the profile's "
-            "max_turns or max_minutes.",
+            "turn or time limit.",
             ["retry", "config"],
         ),
     ),
     (
         "model",
-        re.compile(r"every candidate failed|model_error|none of the \d+ attempts finished"),
         lambda _m, _d: _said(
             "Every model tried for the task failed",
             "Each model's run ended on a model or provider error, so there were no models left to try. The usual "
@@ -141,7 +146,6 @@ RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str], str], Diagnosis
     ),
     (
         "infrastructure",
-        re.compile(r"harness_error|server_shutdown|sandbox|worker|container", re.IGNORECASE),
         lambda _m, _d: _said(
             "The sandbox or harness of the task's run stopped",
             "The run ended on an infrastructure error (the sandbox, the harness server or a worker restart), not on "
@@ -154,12 +158,10 @@ RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str], str], Diagnosis
     # to resolve it: what is left is the conflict, not the review (failures.clean_blocked).
     (
         "clean_conflict",
-        re.compile(r"came back clean.*conflicts with its base", re.DOTALL),
         lambda _m, _d: CLEAN_CONFLICT,
     ),
     (
         "fix_rounds",
-        re.compile(r"used its (\d+) fix rounds"),
         lambda m, _: _said(
             f"The review still asked for changes after {m[1]} fix rounds",
             "The pull request is open, and the findings from the last review are not fixed. Muxxy stops after that "
@@ -171,7 +173,6 @@ RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str], str], Diagnosis
     ),
     (
         "no_verdict",
-        re.compile(r"got no verdict|the review loop stopped"),
         lambda _m, _d: _said(
             "A review run ended without a verdict",
             "The pull request is open, but its review did not finish, so Muxxy does not know whether it can merge.",
@@ -181,7 +182,6 @@ RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str], str], Diagnosis
     ),
 ]
 
-_NO_CHECKS = re.compile(r"no ## Acceptance checks")
 # The failures that end a task: what a diagnosis is about, besides a budget hold.
 FAILED = ("failed", "review_unresolved")
 
@@ -195,14 +195,17 @@ def of_reason(reason: str | None, unresolved: bool = False, diagnosis: str = "")
     """What a recorded failure says. diagnosis: the kind its recorded cause names (failures.CAUSES), which is
     then the one written. Without one, the first rule the line matches, else the line said as recorded.
     unresolved: the line ended a review loop, not a run."""
+    from meta_harness.supervisor import failures
+
     recorded = reason or ""
     detail = _unwrap(recorded)
-    named = [rule for rule in RULES if rule[0] == diagnosis]
-    for kind, pattern, write in (*named, *RULES):
-        match = pattern.search(recorded)
-        if match or (kind == diagnosis and kind in WORDLESS):
-            # A wordless diagnosis reads nothing of the match, so it is written without one.
-            return {"kind": kind, "detail": detail, **write(cast("re.Match[str]", match), detail)}
+    words = failures.from_words(recorded)
+    found = _Found(words.found, words.missing)
+    writers = dict(RULES)
+    if diagnosis in writers and (words.diagnosis == diagnosis or diagnosis in WORDLESS):
+        return {"kind": diagnosis, "detail": detail, **writers[diagnosis](found, detail)}
+    if words.diagnosis in writers:
+        return {"kind": words.diagnosis, "detail": detail, **writers[words.diagnosis](found, detail)}
     return {
         "kind": f"other:{detail}",
         "summary": "The review loop ended without a clean review" if unresolved else "The task failed",
@@ -223,7 +226,9 @@ def named(reason: str | None) -> str | None:
 
 def refused(reason: str) -> Diagnosis:
     """Why the planner made no task for an issue, and what to do about it."""
-    no_checks = bool(_NO_CHECKS.search(reason))
+    from meta_harness.supervisor import failures
+
+    no_checks = failures.from_words(reason).no_checks
     if no_checks:
         return {
             "kind": "refused_no_checks",

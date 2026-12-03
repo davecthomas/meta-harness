@@ -111,8 +111,9 @@ KINDS: dict[str, Kind] = {
         "Its goal asks before Muxxy acts, so the first button does it.",
     ),
     "set_aside": Kind(
-        "Muxxy tried every step it takes by itself, so it set this task aside.",
-        "The goal goes on without it, and its buttons stay here for you.",
+        "{stopped}",
+        "{goes_on}",
+        "The rest of the goal goes on without it.",
     ),
     "waits_on_outside": Kind("{outside}", ""),
     "needs_github_connection": Kind(
@@ -137,7 +138,9 @@ KINDS: dict[str, Kind] = {
     "retry_after_outside": Kind(
         "The system this task was waiting on is back.", "Muxxy runs it again now, and that try is not one of its own."
     ),
-    "failure_unread": Kind("Muxxy has not read why the task failed yet.", "It reads it again shortly."),
+    "failure_unread": Kind(
+        "Muxxy has not read why the task failed yet.", "A model reads it on the next pass, and Muxxy acts on that."
+    ),
     "failed_long_ago": Kind(
         "The task failed on a problem outside it, too long ago for Muxxy to retry it by itself.",
         "Retry it if you still want the work, or close its issue.",
@@ -152,7 +155,7 @@ KINDS: dict[str, Kind] = {
     ),
     "retry_waiting": Kind(
         "The task failed on a problem outside it.",
-        "Muxxy retries it after a short wait.",
+        "Muxxy retries it at {at}.",
         "Nothing is needed from you.",
     ),
     "retry_due": Kind("The task failed on a problem outside it.", "Muxxy retries it now."),
@@ -160,10 +163,7 @@ KINDS: dict[str, Kind] = {
         "The task failed on the strongest model.", "Muxxy splits its issue into smaller ones, which run in its place."
     ),
     "failed_try_stronger": Kind("The task failed on its own work.", "Muxxy tries it once more with a stronger model."),
-    "failed": Kind(
-        "The task failed, and another try would fail the same way.",
-        "Retry it, or cancel it if you no longer want the work.",
-    ),
+    "failed": Kind("{stopped}", "{goes_on}"),
     "failed_goal_held": Kind(
         "The task failed on a problem outside it, and its goal is {goal}, so a retry would not start.",
         "Resume the goal, then retry the task.",
@@ -212,7 +212,7 @@ KINDS: dict[str, Kind] = {
         "Approve and push the change if it is right, or cancel the task.",
     ),
     "working": Kind("The task is running.", "Muxxy says when it needs anything."),
-    "starting": Kind("The task was started.", "Its run begins in a moment."),
+    "starting": Kind("The task was started.", "Its run begins once the scheduler gives it a sandbox."),
     "goal_planning": Kind("The task's goal is still planning.", "Approve the goal's plan to let it start."),
     "goal_not_active": Kind(
         "The task's goal is {goal}, so the task does not start.", "Resume the goal to let it start."
@@ -248,7 +248,7 @@ KINDS: dict[str, Kind] = {
         "Muxxy sends it back to review now.",
     ),
     "retry_waiting_review": Kind(
-        "The review of {pr} stopped on a problem outside the task.", "Muxxy sends it back to review after a wait."
+        "The review of {pr} stopped on a problem outside the task.", "Muxxy sends it back to review at {at}."
     ),
     "review_clean_conflict_resolve": Kind(
         "The review of {pr} passed, and a conflict with the default branch kept it from merging.",
@@ -538,6 +538,31 @@ def _sentence(text: str) -> str:
 _OUTSIDE = frozenset(outside.says(system) for system in outside.SYSTEMS)
 
 
+# What stopped a task that failed on its own work, by its diagnosis (supervisor/explain.py), and what would let it
+# go on. The last is a stop Muxxy could not name.
+STOPS: dict[str, tuple[str, str]] = {
+    "no_change": (
+        "The task's run changed no files.",
+        "Say in the issue what to change, with the file when you know it, then retry it.",
+    ),
+    "limit": (
+        "The task's run stopped at its turn or time limit before it finished.",
+        "Split the issue, or raise the run's limit, then retry it.",
+    ),
+    "spend_limit": ("The task used up its spend limit.", "Retry it with a higher limit, or split the issue."),
+    "config": ("The task's run could not start: a setting is wrong.", "A sysadmin fixes the setting, then retry it."),
+    "fix_rounds": (
+        "The review still asked for changes after its fix rounds.",
+        "Merge it as it is, retry it for more fix rounds, or fix the findings on its branch.",
+    ),
+    "no_verdict": ("A review run ended without a verdict.", "Retry it to review it again."),
+    "grant_refused": (
+        "The HTTP Gateway refused the run's request to call a model.",
+        "A sysadmin checks the gateway's models, then retry it.",
+    ),
+    "": ("The task failed, and Muxxy could not tell why from its record.", "Retry it, or cancel it."),
+}
+
 _ON = {
     "checks_pending": "checks that have not finished",
     "unknown": "GitHub, which has not said whether it can merge",
@@ -562,6 +587,9 @@ class _Facts(dict):
             return f"Pull request #{number}" if number else "Its pull request"
         if key == "outside":
             return outside.says(str(self.get("system") or "temporal"))
+        if key in ("stopped", "goes_on"):
+            stop = STOPS.get(str(self.get("stop") or ""), STOPS[""])
+            return stop[0] if key == "stopped" else stop[1]
         if key == "checks_found":
             return _FOUND.get(str(self.get("found") or "passed"), "passed")
         if key == "on_words":
@@ -585,6 +613,7 @@ class _Facts(dict):
             "how": "have not passed",
             "on": "its checks",
             "system_name": "an outside system",
+            "at": "the end of its wait",
         }
         return defaults.get(key, "")
 
@@ -717,6 +746,8 @@ def served(raw: str | None, kind: str | None = None, facts: dict[str, Any] | Non
         "raw": (raw or "").strip(),
         "kind": kind if kind in KINDS else None,
         "voices": every,
+        # When what the sentence says happens next is due, for a page to show in the reader's own time.
+        "until": str((facts or {}).get("until") or "") or None,
     }
 
 

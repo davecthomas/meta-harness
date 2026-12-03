@@ -129,6 +129,8 @@ export interface Served {
   raw: string;
   kind: string | null;
   voices: Record<string, string>;
+  // When what the sentence says happens next is due, as an ISO time; the sentence names it in UTC.
+  until?: string | null;
 }
 
 // The words to show: the server's at the reader's voice when it sent them, else the reason cleaned here, which

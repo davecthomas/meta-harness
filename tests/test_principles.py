@@ -425,7 +425,7 @@ def _diagnosis_texts():
     a budget hold, and an issue the planner refused."""
     from meta_harness.supervisor import explain
 
-    assert {kind for kind, _, _ in explain.RULES} == set(DIAGNOSED), "a diagnosis rule with no sample reason here"
+    assert {kind for kind, _ in explain.RULES} == set(DIAGNOSED), "a diagnosis rule with no sample reason here"
     found = [explain.of_reason(reason) for reason in DIAGNOSED.values()]
     found += [explain.of_reason("an unexpected stop"), explain.of_reason("an unexpected stop", unresolved=True)]
     found += [
@@ -556,21 +556,7 @@ UNLISTED = {
 }
 # The texts that break the rule today, by channel and by what each is of. An issue that fixes one deletes its
 # line. Nothing is added here: a new text that breaks the rule is fixed, not listed.
-BREAKS_TODAY: set[tuple[str, str]] = {
-    ("said", "failed"),
-    ("said", "failure_unread"),
-    ("said", "retry_waiting"),
-    ("said", "retry_waiting_review"),
-    ("said", "starting"),
-    ("standing", "failed"),
-    ("standing", "failure_unread"),
-    ("standing", "retry_waiting"),
-    ("standing", "retry_waiting_review"),
-    ("standing", "set_aside"),
-    ("diagnosis", "config"),
-    ("diagnosis", "limit"),
-    ("remedy", "retry"),
-}
+BREAKS_TODAY: set[tuple[str, str]] = set()
 
 
 @functools.cache

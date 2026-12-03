@@ -468,7 +468,7 @@ export const TOPICS: Topic[] = [
       },
       { kind: "text", text: "It can send a task back three times. Merges that are ready and retries after Muxxy restarts are extra. Starting over or pressing Retry begins a new count. A failure more than 24 hours old waits for you." },
       { kind: "text", text: "At Chill, the Task Manager asks before these steps, except for raising the limit. Muxxy can still split the issue without asking." },
-      { kind: "text", text: "When a task needs you, the Task Manager's panel says why. If it shows choices, the first is recommended. On the goal's page, the Get tasks moving button shows how many tasks it can help. Before it starts, it lists the step for each one." },
+      { kind: "text", text: "When a task needs you, the Task Manager's panel says why. If it shows choices, the one marked Recommended addresses what stopped the task. A task that failed on its own work marks none: its sentence says what would let it go on. On the goal's page, the Get tasks moving button shows how many tasks it can help. Before it starts, it lists the step for each one." },
       { kind: "heading", text: "Creating or planning a goal" },
       {
         kind: "terms",

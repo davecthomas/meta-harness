@@ -367,7 +367,7 @@ def test_a_failure_on_the_systems_side_is_retried_after_a_wait_and_the_tasks_own
         waiting = decide(Facts("failed", goal=goal, failure="transient"))
         assert (waiting.owner, waiting.action, waiting.situation) == ("supervisor", "wait", "retry_waiting")
     own = decide(Facts("failed", goal="active", failure="permanent", retry_due=True))
-    assert own.owner == "operator" and "would fail the same way" in own.reason
+    assert own.owner == "operator" and "every step it takes by itself" in own.reason
     used = decide(Facts("failed", goal="active", failure="transient", retry_due=True, drives_left=False))
     assert used.owner == "operator" and used.situation == "failed_retries_used"
     old = decide(Facts("failed", goal="active", failure="transient", retry_due=True, failed_long_ago=True))

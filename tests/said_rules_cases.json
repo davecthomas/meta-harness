@@ -255,15 +255,6 @@
    "response.text[:200]"
   ]
  },
- "said.py": {
-  "phrase": [
-   "after a short wait: Muxxy retries it after a short wait.",
-   "after a wait: Muxxy sends it back to review after a wait.",
-   "in a moment: Its run begins in a moment.",
-   "shortly: It reads it again shortly.",
-   "would fail: The task failed, and another try would fail the same way."
-  ]
- },
  "supervisor/diagnose.py": {
   "slice": [
    "reason[:4000]",
@@ -272,12 +263,7 @@
  },
  "supervisor/explain.py": {
   "slice": [
-   "detail[:200]",
    "detail[:240]"
-  ],
-  "words": [
-   "_NO_CHECKS.search(reason)",
-   "pattern.search(recorded)"
   ]
  },
  "supervisor/loop.py": {
@@ -292,19 +278,6 @@
   "words": [
    "WAITS_FOR_BASE in reason",
    "WAITS_FOR_BASE in str(task.get('status_reason') or '')"
-  ]
- },
- "supervisor/remedies/drive.py": {
-  "phrase": [
-   "after a wait: ran it again, after a wait"
-  ]
- },
- "supervisor/rules.py": {
-  "phrase": [
-   "after a wait: its review was stopped by a problem outside the task, and the Task Manager sends it back to review after a wait",
-   "after a wait: the task failed because of a problem outside it, and the Task Manager retries it after a wait",
-   "shortly: Muxxy could not yet read why the task failed, and reads it again shortly",
-   "would fail: the task failed, and another try would fail the same way"
   ]
  },
  "tasks/service.py": {
