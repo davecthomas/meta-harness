@@ -129,7 +129,7 @@ replace_egress() {
 # An in-place update. Postgres and Temporal keep running, the migrations are applied beside the running
 # services (a migration only adds, so the old code runs against the new schema), the sandbox images are
 # rebuilt only when their sources changed, the egress proxy (when its code, unit or the Makefile changed;
-# after draining and waiting for running tasks) and the HTTP Gateway restart only when they changed (a restart drops a running sandbox's model calls), and
+# after draining and waiting for running tasks) and the HTTP Gateway restart only when they changed (a restart waits up to 600 seconds for running model calls, then refuses them; the harness retries a refused call), and
 # the control-plane services restart one at a time, each healthy before the next, so at most one is down at
 # once. The update fails, and rolls back, when the proxy then runs another image or allowlist than expected.
 update_services() {

@@ -982,3 +982,10 @@ def test_stop_egress_removes_the_proxy_so_a_stopped_local_stack_stays_stopped():
     stack = (ROOT / "samples" / "temporal-run-task" / "stack.sh").read_text()
     body = stack[stack.index("stop_egress() {") :].split("\n}\n")[0]
     assert 'docker rm --force "$EGRESS_PROXY"' in body
+
+
+def test_the_gateway_restart_waits_for_running_calls_and_systemd_waits_longer():
+    """uvicorn waits 600 seconds for running model calls; systemd must not kill it before that."""
+    unit = (UNITS / "mh-gateway.service").read_text()
+    assert "--timeout-graceful-shutdown 600" in unit
+    assert "TimeoutStopSec=660" in unit
