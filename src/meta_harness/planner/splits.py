@@ -108,15 +108,19 @@ def plan_reason(parts: int, why: str = "") -> str:
 
 def was_split(link: dict) -> bool:
     """Whether the plan or the operator already split the issue, so nothing is left to choose about its split."""
-    return bool(link.get("split_into")) or str(link.get("held_reason") or "").startswith((SPLIT, BY_PLAN))
+    from meta_harness.supervisor import failures
+
+    return bool(link.get("split_into")) or failures.hold_of(link) in ("split", "by_plan")
 
 
 def view(link: dict) -> dict[str, Any]:
     """What the goal's page says of the issue's split, decided here so that the page and the operator's needs
     agree. replaced: its parts run in its place, so nothing about it is asked of anyone. split_for_size:
     whether its size was the reason. split_why: the reason recorded, if one was."""
+    from meta_harness.supervisor import failures
+
     held = str(link.get("held_reason") or "")
-    by_plan = held.startswith(BY_PLAN)
+    by_plan = failures.hold_of(link) == "by_plan"
     split = was_split(link)
     for_size = split and not by_plan and link.get("size") == "large"
     why = held.partition(f"{IN_PLACE}: ")[2] if by_plan else ""

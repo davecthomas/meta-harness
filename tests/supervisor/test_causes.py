@@ -174,3 +174,71 @@ def test_a_cause_names_a_diagnosis_where_the_words_found_none():
         task = _task(cause)
         assert explain.diagnose({**task, "reason_facts": None})["summary"] == "The task failed"
         assert explain.diagnose(task)["kind"] == "infrastructure"
+
+
+# --- what holds an issue, and what a task's own kind says ---
+
+HELD = {
+    "reread": "octo, who has no write access to o/r, changed it after an operator read it. Read the issue again",
+    "no_repo": "it names none of the goal's repos (o/a, o/b): add a line `Repo: <owner/name>` to its description",
+    "outsider": "opened by octo, who has no write access to o/r: read the issue, then use Run anyway",
+    "access": "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file: no workflow scope",
+    "outside": "it changes .github/workflows/ci.yml, and whether Muxxy may (outside_system github_api)",
+    "copy": "it is the same work as o/r#3, which this goal already has",
+    "after_plan": "it joined the goal after its plan was approved, so the plan does not cover it",
+    "size": "sized large: it touches 14 files. Split it, or run it anyway",
+    "gaps": "the goal is strict and the issue is missing acceptance checks. Add them, or run it anyway",
+    "split": "split into o/r#8, o/r#9, which run in its place",
+    "by_plan": "the plan split it into o/r#8 and o/r#9",
+}
+
+
+def test_every_hold_has_a_reason_here_and_its_words_name_it():
+    from meta_harness.planner import aside, splits
+
+    assert set(HELD) == set(failures.HOLDS)
+    for kind, reason in HELD.items():
+        assert failures.hold_of({"held_reason": reason}) == kind, kind
+    assert HELD["size"].startswith(aside.LARGE) and aside.ACCESS in HELD["access"]
+    assert HELD["split"].startswith(splits.SPLIT) and HELD["by_plan"].startswith(splits.BY_PLAN)
+
+
+def test_a_recorded_hold_is_read_whatever_its_reason_says():
+    link = {"held_reason": "sized large, and it changes a workflow file", "held_kind": "access"}
+    assert failures.hold_of(link) == "access"
+    assert failures.hold_of({**link, "held_kind": None}) == "size"
+    assert failures.hold_of({"held_reason": None, "held_kind": "size"}) == ""
+
+
+def test_every_hold_the_sweep_writes_names_its_kind():
+    """Each call of the sweep's _hold that holds an issue passes a kind: none is left to its words."""
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "src/meta_harness/planner/sweep.py"
+    calls = [
+        node
+        for node in ast.walk(ast.parse(source.read_text()))
+        if isinstance(node, ast.Call) and node.args and getattr(node.args[0], "id", "") == "_hold"
+    ]
+    assert len(calls) >= 8
+    for call in calls:
+        if isinstance(call.args[2], ast.Constant) and call.args[2].value is None:
+            continue
+        assert len(call.args) == 4, f"sweep.py:{call.lineno}: a hold with no kind"
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason", "flag"),
+    [
+        ("unreviewed", "the pull request has no reviewer: every model failed", "unreviewed"),
+        ("held_for_operator", "review passed; held for an operator: it changes deploy/", "held_for_operator"),
+        ("already_done", "the work is already on the base branch: in src/cache.py", "already_done"),
+    ],
+)
+def test_a_tasks_kind_says_what_its_reasons_words_said(kind: str, reason: str, flag: str):
+    task = {"status": "ready", "status_reason": reason, "reason_kind": kind, "reason_facts": {}}
+    assert getattr(failures.of(task), flag)
+    assert getattr(failures.from_words(reason), flag)
+    other = {**task, "reason_kind": "ready_for_merge"}
+    assert not getattr(failures.of(other), flag), "a record with a kind is read by its kind, not its words"

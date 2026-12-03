@@ -504,7 +504,7 @@ async def _take_in_one(
             "operator read it. Read the issue again, including its raw text, then use Run anyway"
         )
         if reason != existing.get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason)
+            await asyncio.to_thread(_hold, issue.ref, reason, "reread")
         result.held.append(issue.ref)
         return
     if existing and existing["task_id"]:
@@ -526,7 +526,7 @@ async def _take_in_one(
                 _save, issue.ref, goal["id"], goal["repos"][0], "open", issue.depends_on, None, None, title, labels
             )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason)
+            await asyncio.to_thread(_hold, issue.ref, reason, "no_repo")
         result.held.append(issue.ref)
         return
     # An outsider's issue waits for an operator to read it: anyone may open an issue, and its text becomes an
@@ -541,7 +541,7 @@ async def _take_in_one(
                 _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
             )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason)
+            await asyncio.to_thread(_hold, issue.ref, reason, "outsider")
         result.held.append(issue.ref)
         return
     # An issue in another status than its project asks for stays where it is, until it is in that status or the
@@ -590,7 +590,7 @@ async def _take_in_one(
                 _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
             )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason)
+            await asyncio.to_thread(_hold, issue.ref, reason, "outside" if unread is not None else "access")
         result.held.append(issue.ref)
         return
     # An issue that is the same work as one the goal already took in is a copy: built too, it is the same change
@@ -608,7 +608,7 @@ async def _take_in_one(
             "the same plan or with the same text. Remove this copy from the goal, or use Run anyway if both are meant"
         )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason)
+            await asyncio.to_thread(_hold, issue.ref, reason, "copy")
         result.held.append(issue.ref)
         return
     # A planned goal runs what its plan covers. An issue that joins after the plan was approved (its label put
@@ -630,7 +630,7 @@ async def _take_in_one(
                 _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
             )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason)
+            await asyncio.to_thread(_hold, issue.ref, reason, "after_plan")
         result.held.append(issue.ref)
         return
     # An issue refused before is looked at again each sweep, so one given its acceptance checks since, or
@@ -650,9 +650,9 @@ async def _take_in_one(
         and not splits.is_part(issue.body)
     ):
         held = sizing.hold_reason(size, sized, bool(goal.get("strict_issues")))
-        if held and not await asyncio.to_thread(aside.runs_anyway, goal, issue.ref, held):
+        if held and not await asyncio.to_thread(aside.runs_anyway, goal, issue.ref, aside.hold_kind(size)):
             if held != was_held:
-                await asyncio.to_thread(_hold, issue.ref, held)
+                await asyncio.to_thread(_hold, issue.ref, held, aside.hold_kind(size))
             result.held.append(issue.ref)
             return
     if not checks and not size:
@@ -1167,9 +1167,10 @@ def _set_status(ref: str, goal_id: str, status: str | None, awaits: str | None) 
         store.set_link_status(conn, ref, goal_id, status, awaits)
 
 
-def _hold(ref: str, reason: str | None) -> None:
+def _hold(ref: str, reason: str | None, kind: str | None = None) -> None:
+    """Hold the issue, saying why and what holds it (failures.HOLDS), or with None let it go on."""
     with db.connect(autocommit=True) as conn:
-        store.set_link_held(conn, ref, reason)
+        store.set_link_held(conn, ref, reason, kind)
 
 
 def _bind(ref, goal_id, repo, depends_on, task_id, title, labels) -> bool:

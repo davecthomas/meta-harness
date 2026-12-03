@@ -42,8 +42,7 @@ from typing import Any, Protocol
 from meta_harness import acting, db, fallback, outside, owners, said, user_keys
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness.run_service import code_host
-from meta_harness.run_service.activities import HELD_FOR_OPERATOR
-from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
+from meta_harness.run_service.shared import WAITS_FOR_BASE
 from meta_harness.run_service.code_host import CodeHostError
 from meta_harness.supervisor import diagnose, failures, ledger, pulls, remedies, standing
 from meta_harness.supervisor.remedies import registry
@@ -355,8 +354,8 @@ class Supervisor:
                 goal=goal["status"] if goal else "none",
                 waiting_on=task.get("waiting_on") or "",
                 cancel_requested=bool(task.get("cancel_requested")),
-                held_for_operator=HELD_FOR_OPERATOR in str(task.get("status_reason") or ""),
-                unreviewed=str(task.get("status_reason") or "").startswith(NO_REVIEWER),
+                held_for_operator=failures.of(task).held_for_operator,
+                unreviewed=failures.of(task).unreviewed,
                 # A planning task is taken up with Plan again, from its goal.
                 stopped_by_switch=bool(task.get("stopped_by_switch")) and task.get("task_type") != "plan",
                 head=pull.head_sha if pull is not None else "",

@@ -50,13 +50,6 @@
    "str((task or {}).get('status_reason') or '').startswith(NO_REVIEWER)"
   ]
  },
- "planner/aside.py": {
-  "words": [
-   "ACCESS in held",
-   "held.startswith(LARGE)",
-   "held.startswith(LARGE)"
-  ]
- },
  "planner/assignees.py": {
   "class": [
    "type(err).__name__"
@@ -65,9 +58,6 @@
  "planner/auto_split.py": {
   "slice": [
    "str(err)[:500]"
-  ],
-  "words": [
-   "str(link.get('held_reason') or '').startswith('sized large')"
   ]
  },
  "planner/base_fix.py": {
@@ -77,7 +67,6 @@
  },
  "planner/board.py": {
   "words": [
-   "reason.startswith(ALREADY_DONE_REASON)",
    "reason.startswith(_FIXING_CHECKS)",
    "word in reason"
   ]
@@ -185,10 +174,6 @@
  "planner/splits.py": {
   "slice": [
    "response.text[:300]"
-  ],
-  "words": [
-   "held.startswith(BY_PLAN)",
-   "str(link.get('held_reason') or '').startswith((SPLIT, BY_PLAN))"
   ]
  },
  "planner/suggestions.py": {
@@ -305,10 +290,8 @@
    "str(err)[:500]"
   ],
   "words": [
-   "HELD_FOR_OPERATOR in str(task.get('status_reason') or '')",
    "WAITS_FOR_BASE in reason",
-   "WAITS_FOR_BASE in str(task.get('status_reason') or '')",
-   "str(task.get('status_reason') or '').startswith(NO_REVIEWER)"
+   "WAITS_FOR_BASE in str(task.get('status_reason') or '')"
   ]
  },
  "supervisor/remedies/drive.py": {

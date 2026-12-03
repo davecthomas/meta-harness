@@ -27,6 +27,7 @@ from meta_harness import outside
 from meta_harness import said as plain_words
 from meta_harness.planner import needs as all_needs
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
+from meta_harness.supervisor import failures
 
 COLUMNS = ("queued", "running", "review", "done", "attention", "stopped")
 # A task at work: its run is going.
@@ -254,7 +255,8 @@ def already_done(row: dict, task: dict | None) -> str | None:
     branch; None otherwise."""
     status = (task or {}).get("status") or row.get("task_status")
     reason = str((task or {}).get("status_reason") or row.get("task_status_reason") or "")
-    if status != "closed" or not reason.startswith(ALREADY_DONE_REASON):
+    recorded = failures.read(reason, (task or {}).get("reason_kind"), (task or {}).get("reason_facts"))
+    if status != "closed" or not recorded.already_done:
         return None
     return reason[len(ALREADY_DONE_REASON) :].strip() or None
 

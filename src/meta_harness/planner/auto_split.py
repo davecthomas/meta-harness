@@ -44,7 +44,7 @@ def _held_large(goal_id: str, claimed: bool = False) -> list[dict]:
         link
         for link in links
         if link["state"] == "open"
-        and str(link.get("held_reason") or "").startswith("sized large")
+        and failures.hold_of(link) == "size"
         and (link.get("split_into") is None or (claimed and link.get("split_into") == []))
         and not link.get("run_anyway")
         and not link.get("task_id")

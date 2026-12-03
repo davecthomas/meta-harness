@@ -17,7 +17,7 @@ from meta_harness.config.kinds import remedy_tries
 from meta_harness.planner import splits
 from meta_harness.planner.store import MERGES_ITSELF, autonomy_of
 from meta_harness.run_service import routing
-from meta_harness.supervisor import ledger
+from meta_harness.supervisor import failures, ledger
 from meta_harness.supervisor.rules import SET_ASIDE
 
 # Part of the reason of each hold that only access lifts (sweep.py). It is asked for at once, at every level.
@@ -47,15 +47,22 @@ def why(link: dict[str, Any], task: dict[str, Any] | None, goal: dict[str, Any])
     # An issue that waits on a system outside Muxxy is not set aside: it runs when that system is back.
     if held and outside.marked(held) is not None:
         return None
-    return None if not held or ACCESS in held or held.startswith(LARGE) else held
+    if not held:
+        return None
+    return None if link.get("held_reason") and failures.hold_of(link) in ("access", "size") else held
 
 
-def runs_anyway(goal: dict[str, Any], ref: str, held: str) -> bool:
-    """Whether an issue a person would decide about for its size or its gaps runs as it is. A large one is
-    first the planner's to split (auto_split.py), and runs once that has been tried."""
+def hold_kind(size: str | None) -> str:
+    """What holds an issue sizing.hold_reason held: its size when it was sized large, else its gaps."""
+    return "size" if size == "large" else "gaps"
+
+
+def runs_anyway(goal: dict[str, Any], ref: str, kind: str) -> bool:
+    """Whether an issue a person would decide about for its size or its gaps (kind, failures.HOLDS) runs as it
+    is. A large one is first the planner's to split (auto_split.py), and runs once that has been tried."""
     if not asks_nobody(goal):
         return False
-    return not held.startswith(LARGE) or ledger.tries_for_issue(ref, "auto_split") >= remedy_tries(
+    return kind != "size" or ledger.tries_for_issue(ref, "auto_split") >= remedy_tries(
         routing.task_policy(), "auto_split"
     )
 

@@ -25,6 +25,7 @@ for it at every level of autonomy.
 """
 
 import re
+import dataclasses
 from dataclasses import dataclass
 from typing import Any
 
@@ -193,6 +194,31 @@ CAUSES: dict[str, Cause] = {
 }
 
 
+# What held an issue, recorded as `held_kind` on its link beside the reason (planner/sweep.py, planner/store.py).
+HOLDS = ("reread", "no_repo", "outsider", "access", "outside", "copy", "after_plan", "size", "gaps", "split", "by_plan")
+# The words each hold's reason starts with, for a link held before its kind was recorded. Two are found anywhere in
+# the reason: a hold for workflow access starts with the files, and one for an edit with the author's name.
+_HELD_STARTS = (
+    ("sized large", "size"),
+    ("the goal is strict", "gaps"),
+    ("opened by", "outsider"),
+    ("it names none of the goal's repos", "no_repo"),
+    ("it is the same work as", "copy"),
+    ("it joined the goal after", "after_plan"),
+    ("split into", "split"),
+    ("the plan split it", "by_plan"),
+)
+_HELD_WITHIN = (("Muxxy may not change a workflow file", "access"), ("changed it after an operator read it", "reread"))
+# The task's own kinds (said.py KINDS) that each say one thing a page or a rule reads, and the words that said it
+# before kinds were recorded (run_service/shared.py NO_REVIEWER, run_service/activities.py HELD_FOR_OPERATOR,
+# run_service/shared.py ALREADY_DONE_REASON).
+_SAID = {
+    "unreviewed": ("unreviewed", "the pull request has no reviewer", "start"),
+    "held_for_operator": ("held_for_operator", "held for an operator", "within"),
+    "already_done": ("already_done", "the work is already on the base branch: ", "start"),
+}
+
+
 @dataclass(frozen=True)
 class Read:
     """What a task's failure comes to, by its recorded cause or by its reason's words."""
@@ -215,6 +241,14 @@ class Read:
     diagnosis: str = ""
     # The cause the record named, when the table knows it.
     cause: str = ""
+    # No model could review the pull request (said.py `unreviewed`).
+    unreviewed: bool = False
+    # The merge was held for an operator, for files that run with Muxxy's own access (`held_for_operator`).
+    held_for_operator: bool = False
+    # The default branch already had the work (`already_done`).
+    already_done: bool = False
+    # What held an issue (HOLDS), read from a link's held reason; empty for none.
+    hold: str = ""
 
 
 def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
@@ -229,7 +263,15 @@ def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, An
     """What a failure comes to: by its recorded cause when the table knows it, else by its reason's words."""
     name = cause_of(reason_kind, facts)
     if not name:
-        return from_words(reason)
+        found = from_words(reason)
+        if not reason_kind:
+            return found
+        return dataclasses.replace(
+            found,
+            unreviewed=reason_kind == _SAID["unreviewed"][0],
+            held_for_operator=reason_kind == _SAID["held_for_operator"][0],
+            already_done=reason_kind == _SAID["already_done"][0],
+        )
     cause = CAUSES[name]
     return Read(
         kind=TRANSIENT if cause.decision in ("retry_free", "retry", "wait") else PERMANENT,
@@ -261,6 +303,14 @@ def from_words(reason: str | None) -> Read:
         if found is not None and ("(outside_system " in text or not permanent):
             outside = found.id
     transient = bool(_TRANSIENT.search(text))
+    said = {
+        flag: (text.startswith(words) if where == "start" else words in text)
+        for flag, (_, words, where) in _SAID.items()
+    }
+    hold = next((kind for start, kind in _HELD_STARTS if text.startswith(start)), "")
+    hold = hold or next((kind for words, kind in _HELD_WITHIN if words in text), "")
+    if "(outside_system " in text:
+        hold = "outside"
     if not text or permission:
         kind = PERMANENT
     elif outside:
@@ -278,7 +328,19 @@ def from_words(reason: str | None) -> Read:
         out_of_run=bool(_OUT_OF_RUN.search(text)),
         clean_blocked=bool(_CLEAN_BLOCKED.search(text)),
         merge_waits_on_checks=bool(_CHECK_RUNNING.search(text)),
+        hold=hold,
+        unreviewed=said["unreviewed"],
+        held_for_operator=said["held_for_operator"],
+        already_done=said["already_done"],
     )
+
+
+def hold_of(link: dict[str, Any]) -> str:
+    """What holds an issue (HOLDS): its link's recorded `held_kind`, else read from its held reason's words.
+    Empty when nothing holds it."""
+    if not link.get("held_reason"):
+        return ""
+    return str(link.get("held_kind") or "") or from_words(link.get("held_reason")).hold
 
 
 def kind(reason: str | None) -> str:
