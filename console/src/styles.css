@@ -158,6 +158,19 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
   body { overflow-x: hidden; }
 }
 
+/* Below sm (48em): each Facts label sits above its value at full width, and the autonomy choice wraps to two rows. */
+@media (max-width: 47.99em) {
+  .mh-facts, .mh-facts tbody, .mh-facts tr, .mh-facts th, .mh-facts td { display: block; width: 100%; }
+  .mh-facts .mh-facts-label { width: 100%; }
+  .mh-facts th { padding-bottom: 0; }
+  .mh-autonomy { display: flex; flex-wrap: wrap; width: 100%; }
+  .mh-autonomy .mantine-SegmentedControl-control { flex: 1 1 45%; }
+  .mh-autonomy .mantine-SegmentedControl-indicator { display: none; }
+  .mh-autonomy .mantine-SegmentedControl-label { white-space: nowrap; }
+  .mh-autonomy [data-active] .mantine-SegmentedControl-label,
+  .mh-autonomy .mantine-SegmentedControl-label[data-active] { background: var(--mantine-primary-color-filled); color: var(--mantine-color-white); }
+}
+
 /* Long unbroken text, such as an email in a "saved by" line or a repo name, breaks at the screen edge below
    the sm breakpoint (48em). IDs, hashes and code elsewhere keep their own wrapping, and wider screens are as before. */
 @media (max-width: 47.99em) {
