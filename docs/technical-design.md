@@ -462,6 +462,25 @@ again. Muxxy records each planned issue after creating it. If approval is interr
 already recorded. A crash before Muxxy records an issue can leave a duplicate. So can a lost response after it posts a
 comment.
 
+### Who an issue is assigned to
+
+Muxxy picks one person for a goal: the one named in the goal's tracker settings, else the goal's owner as that tracker
+knows them, else no one (`planner/assignees.py`, `person_for`). The owner is never guessed from an email. In Jira it is
+the account they saved in Settings. On GitHub it is the login they connected. In Muxxy's own tracker it is the email
+they sign in with.
+
+GitHub's list of people (`trackers/github.py`, `people`) holds logins and no emails, so the planner cannot match the
+goal's owner by email there. With no assignee named and no connected login, a GitHub issue stays unassigned.
+
+An issue created from a plan or a split gets this person right after it is created (`assign_new`). A part created by a
+split gets the goal's resolved assignee. It does not copy the parent issue's assignee, so the two differ when someone
+assigned the parent by hand. An issue a goal takes in is assigned when its task starts, only if it has no assignee
+(`assign_started`). An issue that already has one keeps it. That includes an issue assigned to Muxxy's own Jira account:
+Muxxy keeps that assignee and assigns no one else.
+
+A person the tracker refuses never stops the work. The issue is still created, and an `issue_not_assigned` event names
+the issue, the person and what to do.
+
 ## Edge and sign-in
 
 The edge is the only way into Muxxy for users. It runs on Cloud Run, serves the console, and forwards API requests to
