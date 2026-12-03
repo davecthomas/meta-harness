@@ -16,7 +16,10 @@ Environment=HTTP_ARTIFACT_DIR=/var/lib/meta-harness/gateway/artifacts
 # factory refuses them ("Unsupported COMPLETIONS engine: 'harness'") on the first model call.
 # On all interfaces so the egress proxy container reaches it through the Docker bridge. No firewall rule
 # admits port 8080 from outside the VM.
-ExecStart=/opt/ai-api-unified-http/.venv/bin/uvicorn ai_api_unified_http.app:create_app --factory --host 0.0.0.0 --port 8080
+# A restart waits for running model calls. The harness sets no limit on a model turn, so 600 seconds is the
+# bound: uvicorn stops waiting then. TimeoutStopSec is 60 seconds longer, so systemd waits past uvicorn.
+ExecStart=/opt/ai-api-unified-http/.venv/bin/uvicorn ai_api_unified_http.app:create_app --factory --host 0.0.0.0 --port 8080 --timeout-graceful-shutdown 600
+TimeoutStopSec=660
 Restart=always
 RestartSec=3
 
