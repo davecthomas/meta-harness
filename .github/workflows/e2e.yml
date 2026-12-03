@@ -60,7 +60,7 @@ jobs:
     # The task-api step runs the task service and event service on this Postgres.
     services:
       postgres:
-        image: postgres:16.4
+        image: postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412
         env:
           POSTGRES_USER: mh
           POSTGRES_PASSWORD: mh
