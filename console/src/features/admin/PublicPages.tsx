@@ -127,7 +127,7 @@ function PageEditor({ page, limit, onSaved }: { page: PublicPage; limit: number;
             {!page.shipped && <Button variant="default" disabled={busy} onClick={() => void act(() => pagesApi.reset(page.name), "The page is back to the text Muxxy came with.", "Use Muxxy's own text")}>Use Muxxy&apos;s own text</Button>}
           </Group>
           {done && <Text size="sm" data-testid="public-page-saved">{done}</Text>}
-          <Text size="xs" c="dimmed" data-testid="public-page-source">
+          <Text size="xs" c="dimmed" className="mh-wrap-phone" data-testid="public-page-source">
             {page.shipped ? "This is the text Muxxy came with." : `Last saved by ${page.saved_by}${page.saved_at ? ` on ${new Date(page.saved_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}.`}
           </Text>
         </Stack>
