@@ -95,3 +95,19 @@ test("an admin sets the domains an invite may go to, and Save waits for a change
   await waitFor(() => expect(asked).toContainEqual({ method: "PUT", url: "/v1/admin/invite-domains", body: { domains: ["example.com", "partner.org"] } }));
   await waitFor(() => expect(field.value).toBe("example.com, partner.org"));
 });
+
+test("each user also shows as a card with every column and every row button", async () => {
+  show();
+  const pat = await screen.findByTestId("card-user-pat@example.com");
+  expect(within(pat).getByText("pat@example.com")).toBeTruthy();
+  for (const label of ["Role", "Status", "Invited by", "Last sign-in"]) expect(within(pat).getByText(label)).toBeTruthy();
+  expect(within(pat).getByText("Invited")).toBeTruthy();
+  expect(within(pat).getByText("Never")).toBeTruthy();
+  expect(within(pat).getByText(/dave@example.com,/)).toBeTruthy();
+  expect(within(pat).getByLabelText("Role of pat@example.com (card)")).toBeTruthy();
+  expect(within(pat).getByRole("button", { name: "Email invite" })).toBeTruthy();
+  expect(within(pat).getByRole("button", { name: "Remove" })).toBeTruthy();
+  const dave = screen.getByTestId("card-user-dave@example.com");
+  expect(dave.textContent).toContain("(you)");
+  expect(within(dave).getByRole("button", { name: "End access" })).toBeTruthy();
+});
