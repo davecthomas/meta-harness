@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { useMediaQuery } from "@mantine/hooks";
 import { TasksPage } from "./TasksPage";
+import { waitReason } from "./WaitingToStart";
 import { theme } from "../../theme";
 
 vi.mock("@mantine/hooks", async (orig) => ({ ...(await orig<typeof import("@mantine/hooks")>()), useMediaQuery: vi.fn(() => true) }));
@@ -56,11 +57,11 @@ test("Running lists every task a workflow is working on, a running one with a pu
   const asked: string[] = [];
   renderAt("/tasks?show=running&view=list", asked);
 
-  expect(await screen.findByText("Add a root README")).toBeTruthy();
-  expect(screen.getByText("In review")).toBeTruthy();
+  expect(await screen.findAllByText("Add a root README")).toBeTruthy();
+  expect(screen.getAllByText("In review")).toBeTruthy();
   expect(asked[0]).toContain("status=running%2Ctaken_over");
   expect(asked[0]).not.toContain("pr=");
-  expect(screen.getByRole("link", { name: "#104" }).getAttribute("href")).toBe("https://github.com/o/r/pull/104");
+  expect(screen.getAllByRole("link", { name: "#104" })[0].getAttribute("href")).toBe("https://github.com/o/r/pull/104");
 });
 
 test("Pull request open lists the tasks waiting on someone, and clears the ones picked", async () => {
@@ -68,9 +69,9 @@ test("Pull request open lists the tasks waiting on someone, and clears the ones 
   const posted: string[] = [];
   renderAt("/tasks?show=ready&view=list", asked, posted);
 
-  expect(await screen.findByText("Fix the crash")).toBeTruthy();
+  expect(await screen.findAllByText("Fix the crash")).toBeTruthy();
   expect(asked[0]).toContain("status=ready%2Creview_unresolved");
-  fireEvent.click(screen.getByRole("checkbox", { name: "Clear Fix the crash" }));
+  fireEvent.click(screen.getAllByRole("checkbox", { name: "Clear Fix the crash" })[0]);
   // Clearing asks first, saying what happens to each task, and clears only from its dialog.
   fireEvent.click(screen.getByRole("button", { name: "Clear selected (1)" }));
   expect(await screen.findByText(/A task whose pull request merged is marked done, and any other task is canceled/)).toBeTruthy();
@@ -104,13 +105,13 @@ test("Pull request open shows each task's latest review verdict", async () => {
       </MemoryRouter>
     </MantineProvider>,
   );
-  expect(await screen.findByText("Clean")).toBeTruthy();
+  expect(await screen.findAllByText("Clean")).toBeTruthy();
 });
 
 test("at phone width, view=tiles shows the list and no tile grid or view picker", async () => {
   vi.mocked(useMediaQuery).mockReturnValue(false);
   renderAt("/tasks?show=running&view=tiles", []);
-  expect(await screen.findByText("Add a root README")).toBeTruthy();
+  expect(await screen.findAllByText("Add a root README")).toBeTruthy();
   expect(document.querySelector(".tiles")).toBeNull();
   expect(screen.queryByText("List")).toBeNull();
 });
@@ -120,4 +121,44 @@ test("at desktop width, view=tiles shows the tiles", async () => {
   renderAt("/tasks?show=running&view=tiles", []);
   expect(await screen.findByText("Auto (1 up)")).toBeTruthy();
   expect(document.querySelector(".tiles")).toBeTruthy();
+});
+
+test("at phone width, each task has a card with its status, repo, issue, pull request and updated time", async () => {
+  vi.mocked(useMediaQuery).mockReturnValue(false);
+  renderAt("/tasks?show=running&view=list", []);
+  const card = await screen.findByTestId("card-t-1");
+  const c = within(card);
+  expect(c.getByRole("link", { name: /Add a root README/ }).getAttribute("href")).toBe("/tasks/t-1");
+  for (const label of ["Status", "Repo", "Issue", "Pull request", "Updated"]) expect(c.getByText(label)).toBeTruthy();
+  expect(c.getByText("In review")).toBeTruthy();
+  expect(c.getByText("o/r")).toBeTruthy();
+  expect(c.getByRole("link", { name: "#104" }).getAttribute("href")).toBe("https://github.com/o/r/pull/104");
+  expect(c.getByText(/ago|2026|Nov/)).toBeTruthy();
+  expect(c.queryByText("Why it is waiting")).toBeNull();
+});
+
+test("the card keeps the clear checkbox on Pull request open", async () => {
+  vi.mocked(useMediaQuery).mockReturnValue(false);
+  renderAt("/tasks?show=ready&view=list", []);
+  const card = await screen.findByTestId("card-t-2");
+  expect(within(card).getByRole("checkbox", { name: "Clear Fix the crash" })).toBeTruthy();
+});
+
+test("on Queued or blocked, each card shows why the task is waiting", async () => {
+  vi.mocked(useMediaQuery).mockReturnValue(false);
+  const queued = { ...IN_REVIEW, status: "queued", pr_url: null, status_reason: "" };
+  const blocked = { ...queued, id: "t-3", title: "Other", status: "blocked", status_reason: "waits on an open issue" };
+  vi.stubGlobal("fetch", () => respond({ tasks: [queued, blocked], total: 2 }));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/tasks?show=waiting&view=list"]}>
+        <TasksPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  for (const id of ["t-1", "t-3"]) {
+    const card = await screen.findByTestId(`card-${id}`);
+    expect(within(card).getByText("Why it is waiting")).toBeTruthy();
+    expect(within(card).getByText(waitReason(id === "t-1" ? (queued as never) : (blocked as never)) ?? "")).toBeTruthy();
+  }
 });
