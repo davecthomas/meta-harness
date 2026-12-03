@@ -14,11 +14,12 @@ import psycopg
 import pytest
 
 from meta_harness import db, migrations
-from meta_harness.planner import split_issue, splits
+from meta_harness.planner import split_issue, splits, sweep
 from meta_harness.trackers.base import DONE, TrackerError
 from meta_harness.trackers.router import WithOwn
 from meta_harness.trackers import GitHubTracker, OwnTracker
 
+from .test_goal_met import Tasks, _check, _goal, _issue, store  # noqa: F401 - a fixture
 from .test_planner import Events
 
 REPO = "o/r"
@@ -177,3 +178,89 @@ async def test_a_failed_comment_or_close_leaves_the_split_unsaved_for_the_next_s
 
     adapter.fail = ""
     assert await splits.close_done(tracker, LINKS) == ["github:o/r#7"]
+
+
+class Board(Fake):
+    """The adapter with an open list: the split issue 7 stays listed until a close reaches it."""
+
+    def __init__(self, fail: str = "") -> None:
+        super().__init__(fail)
+        self.open = [_issue(7)]
+        self.open[0].ref = "github:o/r#7"
+
+    async def set_status(self, ref, status):
+        done = await super().set_status(ref, status)
+        self.open = [i for i in self.open if i.ref != ref]
+        return done
+
+    async def list_open(self, repo, label):
+        return self.open
+
+
+def _held(part_state: str) -> list[dict]:
+    return [
+        {"ref": "github:o/r#7", "state": "open", "split_into": ["github:o/r#8"], "goal_id": "g-test"},
+        {"ref": "github:o/r#8", "state": part_state, "split_into": None, "goal_id": "g-test"},
+    ]
+
+
+def _sweep_links(state):
+    state["others"] = {link["ref"]: link for link in state["links"]}
+
+
+async def test_a_goal_whose_only_open_issue_is_a_finished_split_is_met_and_the_split_is_closed(store):  # noqa: F811
+    store["links"] = _held("closed")
+    _sweep_links(store)
+    adapter = Board()
+
+    assert await splits.close_done(adapter, store["links"]) == ["github:o/r#7"]
+    result, _ = await _check(_goal(), tracker=adapter)
+
+    assert result.met and store["updates"] == ["g-test"]
+    assert ("status", "github:o/r#7", DONE) in adapter.sent and adapter.open == []
+
+
+async def test_a_split_with_an_open_part_keeps_its_goal_active(store):  # noqa: F811
+    store["links"] = _held("open")
+    _sweep_links(store)
+    adapter = Board()
+
+    assert await splits.close_done(adapter, store["links"]) == []
+    result, _ = await _check(_goal(), tracker=adapter)
+
+    assert not result.met and store["updates"] == []
+
+
+async def test_a_refused_close_leaves_the_goal_met_and_the_next_sweep_tries_again(store, monkeypatch):  # noqa: F811
+    store["links"] = _held("closed")
+    _sweep_links(store)
+    adapter = Board("close")
+    adapter.open = [_issue(7)]
+    adapter.open[0].ref = "github:o/r#7"
+
+    assert await splits.close_done(adapter, store["links"]) == []
+    result, _ = await _check(_goal(), tracker=adapter)
+    assert result.met and adapter.open, "the tracker still lists the split issue open"
+
+    adapter.fail = ""
+    saved = []
+    monkeypatch.setattr(sweep, "_set_state", lambda ref, state: saved.append((ref, state)))
+
+    async def nothing(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(sweep, "_watch_canceled_pull_requests", nothing)
+    monkeypatch.setattr(sweep.tracker_progress, "write", nothing)
+    adapter.read = lambda ref: _read(adapter, ref)
+    met = {**_goal("met")}
+    for link in store["links"]:
+        link["task_id"] = None
+
+    follow = await sweep.follow_up_goal(met, adapter, Tasks(), Events())
+
+    assert adapter.open == [] and ("status", "github:o/r#7", DONE) in adapter.sent
+    assert follow.closed == ["github:o/r#7"] and saved == [("github:o/r#7", "closed")]
+
+
+async def _read(adapter, ref):
+    return SimpleNamespace(ref=ref, state="open" if adapter.open else "closed", title="t", labels=[])

@@ -255,6 +255,9 @@ async def follow_up_goal(
         await _refresh(link, issue)
     # A task that ended after its goal did (a merge, a cancel) is still told to its issue's tracker.
     result.told = await tracker_progress.write(goal, goal_tracker(tracker, goal), tasks, result.errors)
+    # A met goal is not swept, so a split issue whose close was refused is retried here; refresh_states
+    # records the close once the tracker shows it.
+    await splits.close_done(tracker, await asyncio.to_thread(_links, goal["id"]))
     result.errors.extend(await refresh_states(goal, tracker, events, result))
     await _watch_canceled_pull_requests(goal, tasks, events, host or code_host, result)
     await epics.close(goal, tracker, result.errors)
@@ -374,6 +377,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     if any(task["id"] not in left or task["status"] not in aside.STOPPED for task in unfinished):
         return
     # The label may have picked up an issue since the sweep listed it: look once more before closing the goal.
+    by_ref = {link["ref"]: link for link in links}
     for repo in goal["repos"] if goal["label"] else []:
         try:
             issues = await epics.without(await goal_tracker(tracker, goal).list_open(repo, goal["label"]))
@@ -383,6 +387,9 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         for issue in issues:
             existing = await asyncio.to_thread(_link, issue.ref)
             mine = existing is not None and existing["goal_id"] == goal["id"]
+            # A split issue whose parts are all closed is done, even if the tracker would not close it.
+            if mine and existing is not None and splits.replaced_done(existing, by_ref):
+                continue
             if mine and existing is not None and (ready.set_aside(existing, goal) or existing.get("set_aside")):
                 continue
             removed = existing is not None and bool(existing.get("dropped"))
