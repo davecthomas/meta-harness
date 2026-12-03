@@ -587,8 +587,9 @@ test("a plan of a few tasks shows them all on its page", async () => {
   expect(screen.getByTestId("draft-ui")).toBeTruthy();
 });
 
-test("a planning goal with no plan and no planning task shows that AI is planning", async () => {
-  show({ ...planned(), plan: null, planning_task_id: null });
+test("a planning goal the server says waits for its planning task shows that AI is planning", async () => {
+  const p = served({ ...planned(), plan: null, planning_task_id: null });
+  show({ ...p, decision: { ...p.decision!, state: "waiting" } as any });
   expect(await screen.findByText("AI is planning this goal")).toBeTruthy();
   expect(screen.getByTestId("plan-waiting")).toBeTruthy();
   expect(screen.queryByTestId("plan-drafting")).toBeNull();
