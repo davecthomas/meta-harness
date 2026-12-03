@@ -3,13 +3,14 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { Anchor, Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
-import { goalTitle, api } from "../../api";
+import { goalTitle, api, type Goal } from "../../api";
 import { goalBadge } from "../../components/Outside";
 import { useInfinite } from "../../hooks";
 import { useRowKeys } from "../../components/CommandPalette";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, money, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
+import { RowCards } from "../../components/RowCards";
 import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when } from "../../components/ui";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
@@ -18,6 +19,40 @@ const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   ended: { label: "Ended", statuses: ["met", "canceled"] },
   all: { label: "All", statuses: [] },
 };
+
+const HEAD = ["Goal", "Status", "Cost", "Budget", "Issues come from", "Label", "Repos", "Created"];
+
+// What each column shows for a goal, for the table's cells and the phone's cards alike.
+function goalCells(g: Goal) {
+  return {
+    name: <TitleLink to={`/goals/${g.id}`} title={goalTitle(g)} id={g.id} />,
+    status: <StatusBadge status={goalBadge(g)} />,
+    cost: costOf(g) === null ? (
+      <Tooltip label={`The cost could not be read: ${g.cost_unknown ?? "no answer"}. Reload to try again.`} multiline w={280}>
+        <Text size="sm" c="dimmed" td="underline">unknown</Text>
+      </Tooltip>
+    ) : (
+      <Text size="sm" ff="monospace">{money(costOf(g)!)}</Text>
+    ),
+    budget: g.max_usd ? (
+      <Stack gap={3}>
+        <Text size="sm" ff="monospace">{money(Number(g.max_usd))}</Text>
+        {usedPercent(g) !== null && (
+          <Progress size="sm" value={Math.min(100, usedPercent(g)!)} color={budgetColor(budgetOf(g).state)} aria-label="Budget used" />
+        )}
+        <Text size="xs" c={budgetOf(g).words ? budgetColor(budgetOf(g).state) : "dimmed"}>
+          {budgetLine(g)}
+        </Text>
+      </Stack>
+    ) : (
+      <Text size="xs" c="dimmed">no budget</Text>
+    ),
+    source: <Text size="sm">{issueSourceLabel(g.modality)}</Text>,
+    label: g.label ? <Badge variant="outline" tt="none" radius="sm" miw="max-content">{g.label}</Badge> : <Text size="xs" c="dimmed">Picked issues</Text>,
+    repos: <>{g.repos.map((r) => <Text ff="monospace" size="xs" key={r}>{r}</Text>)}</>,
+    created: <Text size="sm" c="dimmed">{when(g.created_at)}</Text>,
+  };
+}
 
 export function GoalsPage() {
   const [params, setParams] = useSearchParams();
@@ -63,42 +98,39 @@ export function GoalsPage() {
       <ErrorAlert error={goals.error} />
       {goals.items.length ? (
         <>
-        <DataTable head={["Goal", "Status", "Cost", "Budget", "Issues come from", "Label", "Repos", "Created"]} minWidth={980}>
-          {shown.map((g, i) => (
-            <Table.Tr key={g.id} data-picked={picked === i || undefined} bg={picked === i ? "var(--mantine-color-default-hover)" : undefined}>
-              <Table.Td maw={420}><TitleLink to={`/goals/${g.id}`} title={goalTitle(g)} id={g.id} /></Table.Td>
-              <Table.Td><StatusBadge status={goalBadge(g)} /></Table.Td>
-              <Table.Td data-testid={`cost-${g.id}`}>
-                {costOf(g) === null ? (
-                  <Tooltip label={`The cost could not be read: ${g.cost_unknown ?? "no answer"}. Reload to try again.`} multiline w={280}>
-                    <Text size="sm" c="dimmed" td="underline">unknown</Text>
-                  </Tooltip>
-                ) : (
-                  <Text size="sm" ff="monospace">{money(costOf(g)!)}</Text>
-                )}
-              </Table.Td>
-              <Table.Td miw={150} data-testid={`budget-${g.id}`}>
-                {g.max_usd ? (
-                  <Stack gap={3}>
-                    <Text size="sm" ff="monospace">{money(Number(g.max_usd))}</Text>
-                    {usedPercent(g) !== null && (
-                      <Progress size="sm" value={Math.min(100, usedPercent(g)!)} color={budgetColor(budgetOf(g).state)} aria-label="Budget used" />
-                    )}
-                    <Text size="xs" c={budgetOf(g).words ? budgetColor(budgetOf(g).state) : "dimmed"}>
-                      {budgetLine(g)}
-                    </Text>
-                  </Stack>
-                ) : (
-                  <Text size="xs" c="dimmed">no budget</Text>
-                )}
-              </Table.Td>
-              <Table.Td><Text size="sm">{issueSourceLabel(g.modality)}</Text></Table.Td>
-              <Table.Td>{g.label ? <Badge variant="outline" tt="none" radius="sm" miw="max-content">{g.label}</Badge> : <Text size="xs" c="dimmed">Picked issues</Text>}</Table.Td>
-              <Table.Td>{g.repos.map((r) => <Text ff="monospace" size="xs" key={r}>{r}</Text>)}</Table.Td>
-              <Table.Td><Text size="sm" c="dimmed">{when(g.created_at)}</Text></Table.Td>
-            </Table.Tr>
-          ))}
-        </DataTable>
+        <RowCards
+          table={
+            <DataTable head={HEAD} minWidth={980}>
+              {shown.map((g, i) => {
+                const c = goalCells(g);
+                return (
+                  <Table.Tr key={g.id} data-picked={picked === i || undefined} bg={picked === i ? "var(--mantine-color-default-hover)" : undefined}>
+                    <Table.Td maw={420}>{c.name}</Table.Td>
+                    <Table.Td>{c.status}</Table.Td>
+                    <Table.Td data-testid={`cost-${g.id}`}>{c.cost}</Table.Td>
+                    <Table.Td miw={150} data-testid={`budget-${g.id}`}>{c.budget}</Table.Td>
+                    <Table.Td>{c.source}</Table.Td>
+                    <Table.Td>{c.label}</Table.Td>
+                    <Table.Td>{c.repos}</Table.Td>
+                    <Table.Td>{c.created}</Table.Td>
+                  </Table.Tr>
+                );
+              })}
+            </DataTable>
+          }
+          cards={shown.map((g, i) => {
+            const c = goalCells(g);
+            return {
+              key: g.id,
+              name: c.name,
+              picked: picked === i,
+              fields: [
+                [HEAD[1], c.status], [HEAD[2], c.cost], [HEAD[3], c.budget], [HEAD[4], c.source],
+                [HEAD[5], c.label], [HEAD[6], c.repos], [HEAD[7], c.created],
+              ],
+            };
+          })}
+        />
         <Text size="sm" mt="xs" data-testid="goal-totals">
           {shown.length} goal{shown.length === 1 ? "" : "s"} listed: {money(sum.cost)} spent
           {sum.budget !== null ? ` of ${money(sum.budget)} budgeted` : ""}.
