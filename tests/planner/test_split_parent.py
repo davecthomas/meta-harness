@@ -204,8 +204,8 @@ def _held(part_state: str) -> list[dict]:
     ]
 
 
-def _sweep_links(store):
-    store["others"] = {link["ref"]: link for link in store["links"]}
+def _sweep_links(state):
+    state["others"] = {link["ref"]: link for link in state["links"]}
 
 
 async def test_a_goal_whose_only_open_issue_is_a_finished_split_is_met_and_the_split_is_closed(store):  # noqa: F811
