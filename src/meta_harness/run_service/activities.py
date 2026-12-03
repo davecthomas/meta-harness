@@ -59,6 +59,7 @@ from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import charter, db, outbound, outside
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
+    owner_route,
     base_repair,
     code_host,
     events,
@@ -240,35 +241,57 @@ async def route(request: RouteRequest) -> RouteResult:
     # a provider they have a key for (docs/specs/multi-user.md).
     owner = await _who_pays(request.task_id) or {}
     router = routing.router(owner.get("models") or None)
+    config = router.config
     try:
-        decision = await router.aclassify_route(request.prompt, provider_options=options or None)
-        candidates = [routing.candidate(c.engine, c.model) for c in decision.candidates]
-        candidates = routing.with_a_key(candidates, owner.get("providers"), str(decision.tier))
+        if owner.get("profile_id"):
+            # The owner's keys pay for the router's classifiers too: the gateway runs them on their profile.
+            routed = await owner_route.classify(
+                owner_route.document(config), request.prompt, owner["profile_id"], options or None
+            )
+            tier, method, confidence, thinking = routed.tier, routed.method, routed.confidence, routed.thinking
+            pairs, classifier, usd, config_id = (
+                routed.candidates,
+                routed.classifier,
+                routed.classifier_usd,
+                routed.config_id,
+            )
+        else:
+            decision = await router.aclassify_route(request.prompt, provider_options=options or None)
+            tier, method, confidence = str(decision.tier), decision.method, decision.confidence
+            thinking = decision.thinking.value if decision.thinking is not None else None
+            pairs = [(c.engine, c.model) for c in decision.candidates]
+            classifier, usd, config_id = decision.classifier, str(decision.classifier_usd), decision.config_id
+        candidates = [routing.candidate(engine, model) for engine, model in pairs]
+        candidates = routing.with_a_key(candidates, owner.get("providers"), tier)
+    except owner_route.RouteError as err:
+        if err.retryable:
+            outside.gave_up("model_gateway", str(err))
+        raise ApplicationError(str(err), type="GatewayRouteError", non_retryable=not err.retryable) from err
     except ValueError as err:
         # An unknown tier in a hint, or a candidate the worker's startup check would have refused.
         raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
-    config = router.config
     activity.logger.info(
-        "route: tier %s (%s%s, by %s), %d candidates, classifier $%s",
-        decision.tier,
-        decision.method,
-        f", confidence {decision.confidence:.2f}" if decision.confidence is not None else "",
-        decision.classifier or "no classifier",
+        "route: tier %s (%s%s, by %s%s), %d candidates, classifier $%s",
+        tier,
+        method,
+        f", confidence {confidence:.2f}" if confidence is not None else "",
+        classifier or "no classifier",
+        ", on the owner's keys" if owner.get("profile_id") else "",
         len(candidates),
-        decision.classifier_usd,
+        usd,
     )
     return RouteResult(
-        tier=str(decision.tier),
-        method=decision.method,
-        confidence=decision.confidence,
+        tier=tier,
+        method=method,
+        confidence=confidence,
         # The tier's thinking level. Every turn of the tier's runs asks the HTTP Gateway for it.
-        thinking=decision.thinking.value if decision.thinking is not None else None,
+        thinking=thinking,
         candidates=candidates,
-        tiers=[tier.name for tier in config.tiers],
+        tiers=[t.name for t in config.tiers],
         on_exhausted=config.on_exhausted,
-        classifier_usd=str(decision.classifier_usd),
-        config_id=decision.config_id,
-        classifier=decision.classifier,
+        classifier_usd=usd,
+        config_id=config_id,
+        classifier=classifier,
     )
 
 

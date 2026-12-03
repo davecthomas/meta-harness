@@ -192,7 +192,7 @@ def test_the_keys_needed_are_for_the_providers_the_configured_models_use(keys, m
     current = config_store.current_document
     models = {
         "router": {
-            "classifier": {"engine": "google-gemini", "model": "g"},
+            "classifier": {"engine": "openai-decisions", "fallbacks": [{"engine": "jev", "model": "jev-latest"}]},
             "tiers": [{"name": "standard", "models": ["harness:pi-lean/claude:c"]}],
         },
         "jobs": {"similar_goals": {"models": ["google-gemini:e"]}, "pr_review": {"models": ["openai-responses:o"]}},
@@ -203,10 +203,11 @@ def test_the_keys_needed_are_for_the_providers_the_configured_models_use(keys, m
         shown = keys[0].get("/v1/me/keys", headers=_as(_user("ana"))).json()["keys"]
         return [k["provider"] for k in shown if k["needed"]]
 
-    # The classifier and similar goals are the deployment's to pay for, so Google's key is not asked for.
-    assert asked_for() == ["anthropic", "openai"]
+    # The router's classifiers run on the user's keys, Jev on TypeSafe's. Similar goals are the deployment's to
+    # pay for, so Google's key is not asked for.
+    assert asked_for() == ["anthropic", "openai", "typesafe"]
     models["jobs"]["write"] = {"models": ["google-gemini:w"]}
-    assert asked_for() == ["anthropic", "openai", "google"]
+    assert asked_for() == ["anthropic", "openai", "google", "typesafe"]
 
 
 def test_one_users_keys_are_not_anothers(keys):
@@ -350,7 +351,14 @@ def test_a_model_call_to_the_gateway_names_the_payers_profile_and_no_other_call_
         assert stamped("http://gateway.test/v1/embeddings") is None, "a call the gateway takes no profile on"
         assert stamped("http://elsewhere.test/v1/structured") is None, "not the gateway"
         assert stamped("http://gateway.test/v1/structured", token="a-runs-grant-key") is None, "the grant names it"
-    assert stamped("http://gateway.test/v1/structured") is None, "nobody to pay: the deployment's own work"
+    with user_keys.paying_for(None):
+        assert stamped("http://gateway.test/v1/structured") is None, "the deployment's own work, named as such"
+    with owners.acting_as(None):
+        assert stamped("http://gateway.test/v1/structured") is None, "a service's own request"
+    # Work that names nobody, not even the deployment, would put a user's work on the deployment's keys.
+    with pytest.raises(user_keys.NoPayer, match="named nobody to pay"):
+        stamped("http://gateway.test/v1/structured")
+    assert stamped("http://elsewhere.test/v1/structured") is None, "only a model call to the gateway is refused"
     with owners.acting_as(ana):
         assert stamped("http://gateway.test/v1/structured") == user_keys.user_id(ana), "a console user pays"
     with user_keys.paying_for(_user("bo")), pytest.raises(user_keys.NoKeys):
@@ -499,4 +507,4 @@ def test_a_google_model_needs_a_google_key():
 
     assert routing.provider_of("google-gemini") == "google"
     assert routing.provider_of("claude") == "anthropic" and routing.provider_of("openai-responses") == "openai"
-    assert routing.provider_of("jev") is None
+    assert routing.provider_of("jev") == "typesafe", "Jev, the router's classifier, runs on a TypeSafe key"

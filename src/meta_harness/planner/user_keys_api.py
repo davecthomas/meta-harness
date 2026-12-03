@@ -134,10 +134,9 @@ def needed() -> list[str]:
 
     try:
         document = config_store.current_document("ai_models")
-        tiers = (document.get("router") or {}).get("tiers") or []
         jobs = {name: job for name, job in (document.get("jobs") or {}).items() if name not in DEPLOYMENT_PAYS}
-        # Not the router's classifier: the deployment pays for it too.
-        models = ai_models.named({"router": {"tiers": tiers}, "jobs": jobs})
+        # The router's classifiers count too: they run on the user's keys (run_service/owner_route.py).
+        models = ai_models.named({"router": document.get("router") or {}, "jobs": jobs})
     except Exception as err:  # noqa: BLE001 - the page then asks for no key by name; a goal still needs one
         log.error("planner: the models that need a user's key could not be read: %s: %s", type(err).__name__, err)
         return []

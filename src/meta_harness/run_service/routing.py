@@ -164,6 +164,8 @@ ENGINE_PROVIDERS = (
     # The engine is named google-gemini: tested as "gemini" alone, a Google model passed as needing no key.
     ("google", "google"),
     ("gemini", "google"),
+    # Jev, the router's classifier, runs on a TypeSafe key.
+    ("jev", "typesafe"),
 )
 
 
