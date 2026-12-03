@@ -180,3 +180,16 @@ test("a refused save's reason about the router goes to its field, and one about 
   expect(reasonTarget("ai_models", DOC, "default_tier is required")).toBe("default_tier");
   expect(reasonTarget("ai_models", DOC, "Plan a goal has no model. Add at least one")).toBe("job:plan");
 });
+
+test("below sm the allowed-model fields take the screen's width, with no fixed width over 360px", async () => {
+  show();
+  const fields = [await screen.findByTestId("allowed-plan"), screen.getByTestId("allowed-pr_review"), screen.getByTestId("tier-allowed-standard")];
+  const over = (css: string) => [...css.matchAll(/(?:width|--[\w-]*width)\s*:\s*(\d+(?:\.\d+)?)(px|rem)/gi)].filter((m) => Number(m[1]) * (m[2] === "rem" ? 16 : 1) > 360);
+  for (const field of fields) {
+    for (const el of [field, ...field.querySelectorAll<HTMLElement>("*")]) expect(over(el.getAttribute("style") ?? "")).toEqual([]);
+  }
+  // A responsive max width is a rule inside a media query; outside one, the rules must name no wide width.
+  const base = [...document.querySelectorAll("style")].map((s) => (s.textContent ?? "").replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "")).join("");
+  expect(over(base)).toEqual([]);
+  expect(fields[0].querySelector('[style*="100%"], [class*="MultiSelect"]')).toBeTruthy();
+});
