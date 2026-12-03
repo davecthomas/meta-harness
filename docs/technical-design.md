@@ -1189,6 +1189,10 @@ after the old one ends (`run_service/start.py`).
 
 - **Worker restart:** `run_harness` reconnects to the same run after its last event, and never starts pi twice. After
   a planned worker shutdown, the workflow reconnects up to five times. The next worker shutdown is a final failure.
+- **Worker restart in the review loop:** a worker shutdown under any of the loop's other steps, such as its wait for
+  checks, ends neither the review nor a try of the task's. The loop waits for the new worker and goes on where the pull
+  request stands, up to five times, behind the `review-loop-worker-restart` patch. Its rounds count from the task's
+  runs, so none repeats.
 - **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
   continues on the same grant, with no failed turn and no new run.
 - **Control-plane service restart:** the event service, task service, planner and scheduler keep their state in Postgres

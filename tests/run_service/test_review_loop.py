@@ -127,6 +127,8 @@ class Script:
     comments: list = field(default_factory=list)
     # How many times the worker stops under the first run before it is left to finish.
     worker_restarts: int = 0
+    # How many times the worker stops under the loop's wait for checks, as a deploy does.
+    loop_restarts: int = 0
     base: list[str] = field(default_factory=list)
     base_asked: list[BaseRepairRequest] = field(default_factory=list)
     # The follow-ups each review after the first is found to have, in order (finding indexes). None left: none.
@@ -249,6 +251,9 @@ class Script:
         @activity.defn(name="wait_checks")
         async def wait_checks(request: ChecksRequest) -> ChecksResult:
             self.waited_on.append(request.head_sha)
+            if self.loop_restarts > 0:
+                self.loop_restarts -= 1
+                raise ApplicationError("Worker is shutting down", type="WorkerShutdown", non_retryable=True)
             state = self.checks.get(request.head_sha, "passed")
             failed = [FailedCheck("tests", "1 failed: test_app")] if state == "failed" else []
             return ChecksResult(state=state, failed=failed, passed=["tests"] if state == "passed" else [])
@@ -924,6 +929,27 @@ async def test_a_run_the_workers_restart_interrupts_is_taken_up_again_and_the_ta
     first, again, third, review = script.runs
     assert first.run_id == again.run_id == third.run_id, "the same run, which the activity re-attaches to"
     assert review.prompt == "review" and _kinds(result) == ["standard", "review"], "one attempt, not three"
+
+
+async def test_a_review_loop_the_workers_restart_stops_goes_on_where_it_was_and_merges(env):
+    """A deploy restarts the worker under the loop's wait for checks: that is no failure of the review and no
+    try of the task's, so the loop goes on once the worker is back (VL-15043)."""
+    script = Script(verdicts=[CLEAN], loop_restarts=2, auto_merge=True)
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "merged", result.outcome_reason
+    assert "review loop stopped" not in result.outcome_reason
+    assert len(script.waited_on) >= 3, "the wait for checks was asked again after each restart"
+    assert _kinds(result).count("review") == 1, "one review round, not one for each restart"
+
+
+async def test_a_worker_that_keeps_stopping_under_the_review_loop_ends_it_as_before(env):
+    script = Script(verdicts=[CLEAN], loop_restarts=50)
+
+    result = await _run(env, script)
+
+    assert result.outcome == "review_unresolved" and "WorkerShutdown" in result.outcome_reason
 
 
 async def test_a_worker_that_keeps_stopping_under_a_run_fails_it_in_the_end(env):

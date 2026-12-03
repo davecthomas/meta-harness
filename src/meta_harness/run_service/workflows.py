@@ -1275,7 +1275,12 @@ class RunTask:
         return result(outcome, reason, loop.published, loop.spent), attempts
 
     async def _review_loop(
-        self, loop: "_Loop", conflict: bool = False, standing: str = "", asked_for: bool = False
+        self,
+        loop: "_Loop",
+        conflict: bool = False,
+        standing: str = "",
+        asked_for: bool = False,
+        restarts: int = 0,
     ) -> tuple[str, str]:
         """The review loop on the task's pull request. Returns its outcome and why. With conflict, the pull
         request conflicts with its base, and the loop starts with the fix run that resolves it. With asked_for,
@@ -1548,7 +1553,26 @@ class RunTask:
         except ActivityError as err:
             if isinstance(err.cause, CancelledError):
                 raise
-            self._because("review_loop_stopped", cause=getattr(err.cause, "type", None))
+            # The worker stopped under one of the loop's steps: a deploy restarts it on every merge. That is not
+            # the review's failure, and no try of the task's. Once the new worker is up, the loop goes on where
+            # the pull request stands: its rounds are counted from the task's runs, so none repeats. Behind a
+            # patch, asked for only here, so a workflow that never meets a restart replays as it ran.
+            stopped_by = getattr(err.cause, "type", None)
+            if (
+                stopped_by == WORKER_SHUTDOWN
+                and restarts < WORKER_RESTARTS
+                and workflow.patched("review-loop-worker-restart")
+            ):
+                log.warning(
+                    "%s: the worker restarted under the review loop; going on once it is back (%d of %d)",
+                    info.workflow_id,
+                    restarts + 1,
+                    WORKER_RESTARTS,
+                )
+                await workflow.sleep(WORKER_RESTART_WAIT)
+                # The loop brings the base in first, which finds a conflict that is still there.
+                return await self._review_loop(loop, False, standing, asked_for, restarts + 1)
+            self._because("review_loop_stopped", cause=stopped_by)
             return "review_unresolved", f"the review loop stopped: {err.cause or err}"[:500]
 
     async def _after_merge(self, loop: "_Loop", reason: str) -> tuple[str, str]:
