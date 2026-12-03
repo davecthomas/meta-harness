@@ -4,6 +4,7 @@ from pathlib import Path
 import httpx
 from fastapi.testclient import TestClient
 
+from meta_harness import __version__
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.app import create_app
 
@@ -294,7 +295,9 @@ def test_nothing_signed_in_is_cacheable(tmp_path):
     client.post("/auth/google", json={"credential": token()}, headers={"origin": ORIGIN})
     for response in (client.get("/v1/me"), client.get("/v1/goals"), client.get("/auth/config")):
         assert response.headers["cache-control"] == "no-store"
-    assert client.get("/auth/config").json() == {"google_client_id": CLIENT_ID}
+    config = client.get("/auth/config").json()
+    assert config["google_client_id"] == CLIENT_ID
+    assert config["version"] == __version__ and "commit" in config
 
 
 def test_google_sign_in_without_a_session_key_refuses_to_start(tmp_path):
@@ -306,7 +309,7 @@ def test_google_sign_in_without_a_session_key_refuses_to_start(tmp_path):
 
 def test_locally_there_is_no_sign_in(tmp_path):
     client, _ = _edge(tmp_path)
-    assert client.get("/auth/config").json() == {"google_client_id": None}
+    assert client.get("/auth/config").json()["google_client_id"] is None
     assert client.post("/auth/google", json={"credential": "x"}).status_code == 404
 
 
@@ -420,6 +423,7 @@ def test_a_service_that_stays_down_is_a_503_saying_the_meta_harness_is_updating(
 
     assert response.status_code == 503
     assert "updating" in response.json()["detail"] and response.headers["retry-after"] == "5"
+    assert response.headers["x-mh-not-sent"] == "1"
 
 
 def test_an_admin_reads_logs_from_cloud_logging_with_the_edges_own_token(tmp_path, monkeypatch):

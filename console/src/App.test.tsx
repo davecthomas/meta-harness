@@ -208,12 +208,12 @@ test("the footer ends a signed-in page with the version and the deployed commit,
   expect(header.queryByRole("link", { name: "4a286e3" })).toBeNull();
 });
 
-test("the sign-in screen ends with the footer, without the version, which needs a session", async () => {
+test("the sign-in screen ends with the footer, with the version and commit from /auth/config", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     if (url === "/v1/me") return respond({ detail: "not signed in" }, 401);
-    if (url === "/auth/config") return respond({ google_client_id: "client.apps.googleusercontent.com" });
+    if (url === "/auth/config") return respond({ google_client_id: "client.apps.googleusercontent.com", version: "0.21.1", commit: "4a286e3c0ffee" });
     return respond({ detail: "not stubbed" }, 404);
   });
   vi.stubGlobal("google", {
@@ -227,9 +227,9 @@ test("the sign-in screen ends with the footer, without the version, which needs 
   expect(footer.getByText("The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale")).toBeTruthy();
   expect(footer.getByRole("link", { name: "GitHub" }).getAttribute("href")).toBe("https://github.com/davecthomas/meta-harness");
   expect(screen.getByTestId("google-sign-in")).toBeTruthy();
-  // Signed out, the version is not asked for: the edge would refuse it.
+  // Signed out, /v1/version is not asked for: the edge would refuse it.
   expect(asked).not.toContain("/v1/version");
-  expect(footer.queryByTestId("version")).toBeNull();
+  expect((await screen.findByTestId("version")).textContent).toBe("v0.21.1 \u00b7 4a286e3");
 });
 
 function stubSignedIn() {
