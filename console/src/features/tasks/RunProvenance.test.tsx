@@ -56,5 +56,43 @@ test("the task page lists each run and links the task that made this one", () =>
 test("a task with no recorded run shows nothing here", () => {
   render(<MantineProvider theme={theme}><MemoryRouter><RunProvenance events={[]} /></MemoryRouter></MantineProvider>);
   expect(screen.queryByTestId("run-provenance")).toBeNull();
-  expect(screen.queryByText(/No run has started yet/)).toBeNull();
+  expect(screen.getByText("Not recorded for this task's runs")).toBeTruthy();
+});
+
+const at = (position: number, type: string, runId: string, time: string): MhEvent => ({
+  ...ev(position, { run_id: runId, attempt: 1, kind: "task", candidate: "c", follows: null, workflow: 1 }),
+  event_type: type,
+  time_utc: time,
+});
+const show = (events: MhEvent[]) => {
+  render(<MantineProvider theme={theme}><MemoryRouter><RunProvenance events={events} /></MemoryRouter></MantineProvider>);
+  return screen.getAllByTestId("run-origin").map((n) => n.textContent ?? "");
+};
+
+test("each run's line shows its start and end, with the date and time zone", () => {
+  const [line] = show([
+    at(1, "run_provenance", "t:run-1", "2026-12-03T12:00:00Z"),
+    at(2, "run_prompt", "t:run-1", "2026-12-03T12:10:00Z"),
+  ]);
+  expect(line).toContain(" · ");
+  const [start, end] = line.split(" · ")[1].split(" to ");
+  expect(start).toMatch(/2026/);
+  expect(start).toMatch(/[A-Z]{2,}|GMT/);
+  expect(end).not.toMatch(/2026/);
+  expect(end).toMatch(/\d:\d\d/);
+});
+
+test("a run that ends on a later day shows both dates", () => {
+  const [line] = show([
+    at(1, "run_provenance", "t:run-1", "2026-12-03T12:00:00Z"),
+    at(2, "run_prompt", "t:run-1", "2026-12-06T12:00:00Z"),
+  ]);
+  const [start, end] = line.split(" · ")[1].split(" to ");
+  expect(start).toMatch(/Dec 3, 2026/);
+  expect(end).toMatch(/Dec 6, 2026/);
+});
+
+test("a run with no later event is still running", () => {
+  const [line] = show([at(1, "run_provenance", "t:run-1", "2026-12-03T12:00:00Z")]);
+  expect(line).toMatch(/still running/);
 });
