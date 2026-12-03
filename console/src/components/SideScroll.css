@@ -1,0 +1,27 @@
+/* Created by the meta-harness in run t-8c1bedbabe4f:run-1 on harness:pi-careful/claude:claude-opus-5-5. */
+
+/* A tab bar or a button group below the sm breakpoint (48em) scrolls sideways inside its box (SideScroll.tsx),
+   and fades at an edge that has more items past it. At sm and wider the box takes no part in the layout, so
+   the bar is drawn as it was before. */
+.mh-side-scroll { display: contents; }
+@media (max-width: 47.99em) {
+  .mh-side-scroll {
+    --mh-fade-start: 0px;
+    --mh-fade-end: 0px;
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    overscroll-behavior-x: contain;
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--mh-fade-start), #000 calc(100% - var(--mh-fade-end)), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 var(--mh-fade-start), #000 calc(100% - var(--mh-fade-end)), transparent 100%);
+  }
+  .mh-side-scroll[data-more-start] { --mh-fade-start: 32px; }
+  .mh-side-scroll[data-more-end] { --mh-fade-end: 32px; }
+  .mh-side-scroll > .mantine-Tabs-list { flex-wrap: nowrap; width: max-content; min-width: 100%; max-width: none; }
+  .mh-side-scroll > .mantine-Tabs-list .mantine-Tabs-tab { flex: 0 0 auto; white-space: nowrap; }
+  .mh-side-scroll > .mantine-SegmentedControl-root { width: max-content; }
+  .mh-side-scroll > .mantine-SegmentedControl-root .mantine-SegmentedControl-control { flex: 0 0 auto; }
+}
