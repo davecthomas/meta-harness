@@ -463,7 +463,7 @@ export function GoalPage() {
         mt="md"
       >
         <SideScroll chosen={active}>
-          <Tabs.List mb="md" aria-label="Goal sections">
+          <Tabs.List mb="md" aria-label="Goal sections" className="mh-tab-scroll" style={{ flexWrap: "nowrap", overflowX: "auto", overflowY: "hidden" }}>
             {GOAL_TABS.map((t) => <Tabs.Tab key={t.id} value={t.id} rightSection={marks[t.id] ? <NeedMark count={marks[t.id]} /> : undefined}>{t.label}</Tabs.Tab>)}
           </Tabs.List>
         </SideScroll>

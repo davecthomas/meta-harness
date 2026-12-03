@@ -20,7 +20,7 @@
   }
   .mh-side-scroll[data-more-start] { --mh-fade-start: 32px; }
   .mh-side-scroll[data-more-end] { --mh-fade-end: 32px; }
-  .mh-side-scroll > .mantine-Tabs-list { flex-wrap: nowrap; width: max-content; min-width: 100%; }
+  .mh-side-scroll > .mantine-Tabs-list { flex-wrap: nowrap; width: max-content; min-width: 100%; max-width: none; }
   .mh-side-scroll > .mantine-Tabs-list .mantine-Tabs-tab { flex: 0 0 auto; white-space: nowrap; }
   .mh-side-scroll > .mantine-SegmentedControl-root { width: max-content; }
   .mh-side-scroll > .mantine-SegmentedControl-root .mantine-SegmentedControl-control { flex: 0 0 auto; }
