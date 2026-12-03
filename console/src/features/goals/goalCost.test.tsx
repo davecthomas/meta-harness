@@ -81,9 +81,53 @@ test("the Goals page shows each goal's cost and budget used, an unknown cost wit
     "3 goals listed: $34.52 spent. The cost of 1 could not be read. Reload to try again.",
   );
   // The full label shows: a badge grows with its text instead of cutting it off.
-  expect(screen.getAllByText("meta-harness:console-ux-and-a-long-label").length).toBe(3);
+  expect(within(screen.getByTestId("rows-table")).getAllByText("meta-harness:console-ux-and-a-long-label").length).toBe(3);
   fireEvent.click(screen.getByRole("combobox", { name: "Sort goals" }));
   fireEvent.click(await screen.findByRole("option", { name: "Most expensive first", hidden: true }));
   const costs = screen.getAllByTestId(/^cost-/).map((cell) => cell.getAttribute("data-testid"));
   expect(costs).toEqual(["cost-g-1", "cost-g-2", "cost-g-3"]);
+});
+
+test("the Goals page shows a card for each goal, hidden from sm up, beside the unchanged table", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({ goals: [row("g-1", "34.10", "30.00"), row("g-2", "0.42", null)], total: 2 }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    ),
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals?show=all"]}>
+        <Routes>
+          <Route path="/goals" element={<GoalsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const cards = await screen.findByTestId("rows-cards");
+  expect(cards.className).toContain("mantine-hidden-from-sm");
+  for (const id of ["g-1", "g-2"]) {
+    const card = within(screen.getByTestId(`card-${id}`));
+    expect(cards.contains(screen.getByTestId(`card-${id}`))).toBe(true);
+    expect(card.getByRole("link", { name: `Goal ${id}` }).getAttribute("href")).toBe(`/goals/${id}`);
+    for (const label of ["Status", "Cost", "Budget", "Issues come from", "Label", "Repos", "Created"]) expect(card.getByText(label)).toBeTruthy();
+    expect(card.getByText("Canceled")).toBeTruthy();
+    expect(card.getByText("Issues that exist")).toBeTruthy();
+    expect(card.getByText("meta-harness:console-ux-and-a-long-label")).toBeTruthy();
+    expect(card.getByText("o/r")).toBeTruthy();
+    expect(card.getByText(/2026/)).toBeTruthy();
+  }
+  const g1 = within(screen.getByTestId("card-g-1"));
+  expect(g1.getByText("$34.10")).toBeTruthy();
+  expect(g1.getByText("$30.00")).toBeTruthy();
+  expect(g1.getByText("over by $4.10")).toBeTruthy();
+  expect(within(screen.getByTestId("card-g-2")).getByText("no budget")).toBeTruthy();
+
+  const table = screen.getByTestId("rows-table");
+  expect(table.className).toContain("mantine-visible-from-sm");
+  const heads = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+  expect(heads).toEqual(["Goal", "Status", "Cost", "Budget", "Issues come from", "Label", "Repos", "Created"]);
+  expect(within(table).getAllByRole("row").length).toBe(3);
 });
