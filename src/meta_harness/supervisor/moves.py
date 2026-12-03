@@ -143,6 +143,19 @@ def account(facts: "Facts") -> str:
     return ", and ".join(parts)
 
 
+def behind(standing: dict, task: dict) -> bool:
+    """Whether the task's status changed after the Task Manager last looked at it (its standing's checked_at)."""
+    changed, checked = str(task.get("status_changed_at") or ""), str(standing.get("checked_at") or "")
+    if not changed or not checked:
+        return False
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(changed) > datetime.fromisoformat(checked)
+    except ValueError:
+        return False
+
+
 def served(standing: dict | None, task: dict) -> dict | None:
     """The task's standing as a page reads it: the moves a person is offered now, best first, the one marked as
     recommended, and what went wrong (explain.diagnose). The console draws these and decides nothing.
@@ -162,6 +175,10 @@ def served(standing: dict | None, task: dict) -> dict | None:
     if owner == "outside" or (status == "queued" and (task.get("held") or {}).get("kind") == "outside"):
         return {**standing, "moves": [], "recommended": None, "diagnosis": diagnosis}
     asked = owner == "operator" or situation == "set_aside"
+    # The standing is a pass behind a task whose status changed after the Task Manager last looked at it: a retried
+    # task is queued again, and its old Retry would be refused. Its ranked moves wait for the next pass; what a
+    # person may always do is still offered below.
+    asked = asked and not behind(standing, task)
     offered = [str(move) for move in standing.get("moves") or []] if asked else []
     waits = str(task.get("waiting_on") or "")
     offered = [

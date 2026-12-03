@@ -30,7 +30,9 @@ export function Overview() {
   // What needs the operator: the one list, which the header's inbox counts too (needsYou.ts).
   const { items, waiting, error } = useNeedsYou(acted);
   const goals = useInfinite((offset, limit) => api.goals(OPEN_GOALS, offset, limit), 1, "open-goals");
-  const running = useInfinite((offset, limit) => api.tasks({ statuses: ["running"] }, offset, limit), 1, "running");
+  // Running counts work an agent is doing now: a task held for a budget or a review is the Needs list's, not this
+  // tile's, so each task counts once.
+  const running = useInfinite((offset, limit) => api.tasks({ statuses: ["running"], waiting: false }, offset, limit), 1, "running");
   const queued = useInfinite((offset, limit) => api.tasks({ statuses: ["queued", "blocked"] }, offset, limit), 1, "queued");
 
   // The counts read again the moment anything in the work changes, with the list and the report (goalSync.ts).
