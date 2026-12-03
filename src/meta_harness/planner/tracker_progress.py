@@ -152,10 +152,12 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
                 if _takes(tracker, "tells_status", ref, told.status):
                     await tracker.set_status(ref, told.status)
                     accepted = True
-            if task.get("pr_url") and _takes(tracker, "tells_progress", ref):
-                if branch_url(task):
-                    await tracker.link_branch(ref, branch_url(task), branch_of(task))
-                await tracker.link_pull_request(ref, task["pr_url"], _pull_title(task))
+            # The loop goes on only for a link whose task was read (told is None without one).
+            shown: dict = task or {}
+            if shown.get("pr_url") and _takes(tracker, "tells_progress", ref):
+                if branch_url(shown):
+                    await tracker.link_branch(ref, branch_url(shown), branch_of(shown))
+                await tracker.link_pull_request(ref, shown["pr_url"], _pull_title(shown))
                 accepted = True
             if _takes(tracker, "tells_progress", ref):
                 signed = Provenance(COMMENT, goal=goal["id"], task=task["id"])
