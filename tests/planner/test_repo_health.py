@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import db
-from meta_harness.planner import repos
+from meta_harness.planner import repo_health, repos
 from meta_harness.run_service import code_host
 
 from .test_planner import OPERATOR, migrated  # noqa: F401
@@ -255,3 +255,22 @@ def test_a_running_deploy_is_found_by_name_and_shown_running(world, named, monke
 
     assert (found[red]["deploy_check"], found[red]["deploy_check_found"]) == ("deploy to Google Cloud", True)
     assert (found[red]["deployed"]["state"], found[red]["deployed"]["check"]) == ("running", "deploy to Google Cloud")
+
+
+def test_gather_looks_for_the_deploy_job_among_all_names_else_among_the_timed_checks(world, named):  # noqa: F811
+    """A running deploy is in the names, not in the usual times. With no names, the timed checks are read."""
+    client, _, tasks, events = world[0], world[1], world[3], world[1]
+    red, _ = named
+    _feature(client, repos=[red], statement="Add CSV export")
+    key = red.lower()
+    timed = {key: {"tests": 300}}
+    row = lambda found: next(r for r in found if r["repo"] == red)  # noqa: E731
+
+    running = row(repo_health.gather(tasks, events, timed, None, {key: ["tests", "deploy to Google Cloud"]}))
+    assert (running["deploy_check"], running["deploy_check_found"]) == ("deploy to Google Cloud", True)
+
+    timed_only = row(repo_health.gather(tasks, events, {key: {"tests": 300, "deploy prod": 90}}))
+    assert (timed_only["deploy_check"], timed_only["deploy_check_found"]) == ("deploy prod", True)
+
+    none = row(repo_health.gather(tasks, events, timed, None, {key: ["tests"]}))
+    assert (none["deploy_check"], none["deploy_check_found"]) == ("", False)
