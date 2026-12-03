@@ -76,7 +76,7 @@ def _task(cause: str) -> dict:
 
 def test_every_cause_has_a_record_here_and_names_only_what_exists():
     assert set(RECORDED) == set(failures.CAUSES), "a cause with no recorded example, or an example of no cause"
-    kinds = {kind for kind, _, _ in explain.RULES}
+    kinds = {kind for kind, _ in explain.RULES}
     for name, cause in failures.CAUSES.items():
         assert cause.decision in failures.DECISIONS, name
         assert (cause.decision == "wait") == bool(cause.system), f"{name}: a wait names its system, and only a wait"
@@ -242,3 +242,13 @@ def test_a_tasks_kind_says_what_its_reasons_words_said(kind: str, reason: str, f
     assert getattr(failures.from_words(reason), flag)
     other = {**task, "reason_kind": "ready_for_merge"}
     assert not getattr(failures.of(other), flag), "a record with a kind is read by its kind, not its words"
+
+
+def test_explain_picks_no_diagnosis_by_its_own_words():
+    """The one place that matches a failure's words is failures.from_words: explain only writes what it names."""
+    import json
+    from pathlib import Path
+
+    listed = json.loads((Path(__file__).resolve().parents[1] / "said_rules_cases.json").read_text())
+    assert "words" not in listed.get("supervisor/explain.py", {})
+    assert {kind for kind, _ in failures.DIAGNOSES} == {kind for kind, _ in explain.RULES}

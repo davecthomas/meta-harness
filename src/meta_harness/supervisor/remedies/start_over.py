@@ -19,7 +19,10 @@ class StartOver(Drive):
     id = "start_over"
     action = "restart"
     did = "closed its pull request and started it over from the current default branch"
-    next = "it runs fresh, with a new pull request; if that does not come clean either, I will ask you"
+    next = (
+        "it runs fresh, with a new pull request; if that does not come clean either, the Task Manager takes the "
+        "next step its goal allows"
+    )
 
     def of(self, task: dict) -> int | None:
         return remedy_tries(routing.task_policy(), self.id)

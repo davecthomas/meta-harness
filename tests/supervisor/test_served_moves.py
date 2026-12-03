@@ -70,7 +70,8 @@ def test_a_failed_task_a_person_has_offers_retry_and_never_a_cancel_the_task_api
     served = _served(Facts("failed", goal="active", failure="permanent", autonomy=autonomy), status_reason="x")
     if autonomy in ("full", "yolo"):
         assert served["situation"] == "set_aside"
-    assert served["moves"] == ["retry"] and served["recommended"] == "retry"
+    # Retry stays a choice, and none is marked: no move offered addresses what stopped the task (VL-15038).
+    assert served["moves"] == ["retry"] and served["recommended"] is None
 
 
 @pytest.mark.parametrize("autonomy", LEVELS)

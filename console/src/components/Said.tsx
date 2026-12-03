@@ -8,7 +8,7 @@ import { say, sayServed, type Served } from "../said";
 export function Said({ served, raw, inline = false }: { served?: Partial<Served> | null; raw?: string | null; inline?: boolean }) {
   const written = (served?.raw ?? raw ?? "").trim();
   // A record from before the server sent a sentence is cleaned here, inside Said only.
-  const text = served?.voices ? sayServed(served) : say(written);
+  const text = local(served?.voices ? sayServed(served) : say(written), served?.until);
   if (!text) return null;
   // Inside a sentence the page draws the fold once, after its paragraph (SaidDetails).
   if (inline) return <>{text}</>;
@@ -21,10 +21,19 @@ export function Said({ served, raw, inline = false }: { served?: Partial<Served>
   );
 }
 
+// The sentence with the time it names in UTC (rules._at) shown in the reader's own time zone.
+function local(text: string, until?: string | null): string {
+  if (!until || !text) return text;
+  const at = new Date(until);
+  if (Number.isNaN(at.getTime())) return text;
+  const utc = `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")} UTC`;
+  return text.replace(utc, at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" }));
+}
+
 // The fold for a sentence drawn inline: the text as written, when it says more than the sentence.
 export function SaidDetails({ served, raw }: { served?: Partial<Served> | null; raw?: string | null }) {
   const written = (served?.raw ?? raw ?? "").trim();
-  const text = served?.voices ? sayServed(served) : say(written);
+  const text = local(served?.voices ? sayServed(served) : say(written), served?.until);
   return written && written !== text ? <Details>{written}</Details> : null;
 }
 

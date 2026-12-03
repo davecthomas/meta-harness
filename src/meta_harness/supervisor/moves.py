@@ -172,8 +172,10 @@ def served(standing: dict | None, task: dict) -> dict | None:
     # A task that ended cannot be canceled: the Task API refuses it, so no button offers it. A review is given
     # back only while someone holds it, which is read from the task below.
     offered = [move for move in offered if (move != "cancel" or status in CANCELABLE) and move != "release_review"]
-    # Only a move the supervisor ranked for a person is recommended: the ones always open to a person are not.
-    recommended = offered[0] if asked and offered else None
+    # Only a move the supervisor ranked for a person is recommended: the ones always open to a person are not. A
+    # task that failed on its own work, asked of a person or set aside, has none: no move it is offered addresses
+    # what stopped it (its sentence says what does, said.py STOPS), so none is marked as the one to press.
+    recommended = offered[0] if asked and offered and situation not in ("failed", "set_aside") else None
     if status == "canceled" and situation == "canceled" and task.get("task_type") != "plan":
         offered.append("retry")
     if status == "running" and task.get("pr_url") and not task.get("review_claimed_by") and not waits:

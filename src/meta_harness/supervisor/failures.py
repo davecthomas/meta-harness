@@ -219,6 +219,32 @@ _SAID = {
 }
 
 
+# The diagnosis a failure's words name (supervisor/explain.py writes each), checked in order: the first that matches
+# wins. Read only for a record with no cause the table knows (CAUSES), in from_words.
+DIAGNOSES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "grant_spend_limit",
+        re.compile(r"refused the run grant \(422\).*spend_limit_usd.*'input': '([0-9.]+)'", re.DOTALL),
+    ),
+    ("grant_refused", re.compile(r"refused the run grant \((\d+)\)")),
+    ("config", re.compile(r"HarnessConfigError")),
+    ("spend_limit", re.compile(r"spent its (\$[0-9.,]+) spend limit|spend_limit")),
+    ("no_change", re.compile(r"pi changed nothing")),
+    (
+        "limit",
+        re.compile(r"\((turn_limit|time_limit|max_turns|max_minutes|timeout)\)|TimeoutError|timed out", re.IGNORECASE),
+    ),
+    ("model", re.compile(r"every candidate failed|model_error|none of the \d+ attempts finished")),
+    ("infrastructure", re.compile(r"harness_error|server_shutdown|sandbox|worker|container", re.IGNORECASE)),
+    ("clean_conflict", re.compile(r"came back clean.*conflicts with its base", re.DOTALL)),
+    ("fix_rounds", re.compile(r"used its (\d+) fix rounds")),
+    ("no_verdict", re.compile(r"got no verdict|the review loop stopped")),
+)
+# What a second model found missing after a run changed nothing, and an issue refused for having no checks.
+_MISSING = re.compile(r"the base branch does not have the work yet: (.+)$", re.DOTALL)
+_NO_CHECKS = re.compile(r"no ## Acceptance checks")
+
+
 @dataclass(frozen=True)
 class Read:
     """What a task's failure comes to, by its recorded cause or by its reason's words."""
@@ -249,6 +275,12 @@ class Read:
     already_done: bool = False
     # What held an issue (HOLDS), read from a link's held reason; empty for none.
     hold: str = ""
+    # What the words carried for the diagnosis: an amount, a status, a count (explain.py reads them).
+    found: tuple[str | None, ...] = ()
+    # What a second model found missing after a run changed nothing.
+    missing: str = ""
+    # The issue was refused for having no acceptance checks.
+    no_checks: bool = False
 
 
 def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
@@ -307,6 +339,8 @@ def from_words(reason: str | None) -> Read:
         flag: (text.startswith(words) if where == "start" else words in text)
         for flag, (_, words, where) in _SAID.items()
     }
+    named = next(((kind, match) for kind, pattern in DIAGNOSES if (match := pattern.search(text))), None)
+    missing = _MISSING.search(text)
     hold = next((kind for start, kind in _HELD_STARTS if text.startswith(start)), "")
     hold = hold or next((kind for words, kind in _HELD_WITHIN if words in text), "")
     if "(outside_system " in text:
@@ -329,6 +363,10 @@ def from_words(reason: str | None) -> Read:
         clean_blocked=bool(_CLEAN_BLOCKED.search(text)),
         merge_waits_on_checks=bool(_CHECK_RUNNING.search(text)),
         hold=hold,
+        diagnosis=named[0] if named else "",
+        found=named[1].groups() if named else (),
+        missing=missing[1].strip() if missing else "",
+        no_checks=bool(_NO_CHECKS.search(text)),
         unreviewed=said["unreviewed"],
         held_for_operator=said["held_for_operator"],
         already_done=said["already_done"],

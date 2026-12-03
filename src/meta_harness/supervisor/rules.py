@@ -22,7 +22,7 @@ from being left with no one again.
 """
 
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from meta_harness import outside
@@ -237,6 +237,10 @@ class Facts:
     retry_due: bool = False
     # Whether the task failed longer ago than the supervisor retries by itself: an old failure is a person's.
     failed_long_ago: bool = False
+    # When the wait before the supervisor's next try ends, as an ISO time; empty when it is not known.
+    retry_at: str = ""
+    # What stopped a failed task, as its diagnosis names it (supervisor/explain.py); empty when nothing did.
+    diagnosis: str = ""
     # For a blocked task: where the issues it waits on stand, and which of them is in the way.
     dependency: str = "open"
     blocker: str = ""
@@ -376,6 +380,15 @@ class Decision:
 def _pr(facts: Facts) -> str:
     """The task's pull request by its number, as a person is told of it."""
     return f"pull request #{facts.number}" if facts.number else "its pull request"
+
+
+def _at(facts: Facts) -> dict[str, Any]:
+    """When the Task Manager next acts on a waiting task, as a sentence names it (a clock time in UTC, which the
+    console shows in the reader's own) and as the ISO time `said` serves as `until`."""
+    if not facts.retry_at:
+        return {}
+    when = datetime.fromisoformat(facts.retry_at).astimezone(UTC)
+    return {"at": f"{when:%H:%M} UTC", "until": when.isoformat()}
 
 
 def _named(facts: Facts) -> dict[str, Any]:
@@ -544,7 +557,7 @@ def _failed(facts: Facts) -> Decision:
         return Decision(
             "supervisor",
             "failure_unread",
-            "Muxxy could not yet read why the task failed, and reads it again shortly",
+            "Muxxy could not yet read why the task failed, and a model reads it on the next pass",
             action="wait",
             kind="failure_unread",
         )
@@ -578,9 +591,10 @@ def _failed(facts: Facts) -> Decision:
             return Decision(
                 "supervisor",
                 "retry_waiting",
-                "the task failed because of a problem outside it, and the Task Manager retries it after a wait",
+                "the task failed because of a problem outside it, and the Task Manager retries it once its wait is over",
                 action="wait",
                 kind="retry_waiting",
+                facts=_at(facts),
             )
         return Decision(
             "supervisor",
@@ -608,14 +622,14 @@ def _failed(facts: Facts) -> Decision:
     return Decision(
         "operator",
         "failed",
-        "the task failed, and another try would fail the same way"
+        "the task failed on its own work, and Muxxy has taken every step it takes by itself"
         if facts.failure == "permanent"
         else f"the task failed because of a problem outside it, and its goal is {facts.goal}, so a retry would not start",
         ask="Retry it, or cancel it if you no longer want the work."
         if facts.failure == "permanent"
         else "Resume the goal, then retry the task.",
         kind="failed" if facts.failure == "permanent" else "failed_goal_held",
-        facts={"goal": facts.goal},
+        facts={"goal": facts.goal, **({"stop": facts.diagnosis} if facts.diagnosis else {})},
     )
 
 
@@ -893,10 +907,11 @@ def _parked(facts: Facts) -> Decision:
             return Decision(
                 "supervisor",
                 "retry_waiting",
-                "its review was stopped by a problem outside the task, and the Task Manager sends it back to review after a wait",
+                "its review was stopped by a problem outside the task, and the Task Manager sends it back to review "
+                "once its wait is over",
                 action="wait",
                 kind="retry_waiting_review",
-                facts=_named(facts),
+                facts={**_named(facts), **_at(facts)},
             )
     if facts.status == "review_unresolved" and facts.clean_review:
         # The review passed: what is left is the conflict, which a fresh set of fix rounds resolves first. A

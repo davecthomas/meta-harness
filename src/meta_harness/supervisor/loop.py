@@ -44,7 +44,7 @@ from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness.run_service import code_host
 from meta_harness.run_service.shared import WAITS_FOR_BASE
 from meta_harness.run_service.code_host import CodeHostError
-from meta_harness.supervisor import diagnose, failures, ledger, pulls, remedies, standing
+from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing
 from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
@@ -377,6 +377,10 @@ class Supervisor:
                 permission=permission or "",
                 retry_due=_since_status(task, now)
                 >= RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)],
+                retry_at=_retry_at(
+                    task, RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)]
+                ),
+                diagnosis=str((explain.diagnose(task) or {}).get("kind") or "").split(":")[0] if stopped else "",
                 failed_long_ago=_since_status(task, now) > RETRY_WINDOW,
                 # Only a wait can go stale: any other situation is acted on, or is an operator's already.
                 stale=stale,
@@ -758,6 +762,12 @@ def _restarted_at(task: dict, head: str) -> bool:
         row["remedy"] == "restart_checks" and row["outcome"] != "failed" and row.get("finding") == head
         for row in ledger.read(task_id=task["id"], limit=50)
     )
+
+
+def _retry_at(task: dict, wait: timedelta) -> str:
+    """When the wait before the next try of a stopped task ends, as an ISO time; empty with no time kept."""
+    changed = task.get("status_changed_at")
+    return (datetime.fromisoformat(str(changed)) + wait).isoformat() if changed else ""
 
 
 def _since_status(task: dict, now: datetime) -> timedelta:

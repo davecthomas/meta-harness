@@ -30,11 +30,13 @@ class RetryStronger(Stronger):
     id = "retry_stronger"
     action = "retry"
     did = "ran it again on the complex tier, with a stronger model"
-    next = "if it fails again, I will ask you what to do"
+    next = "if it fails again, the Task Manager takes the next step its goal allows"
 
 
 class FixAgain(Stronger):
     id = "fix_again"
     action = "review"
     did = "sent it back for another review, its fixes on the complex tier"
-    next = "if the review still has findings after these fix rounds, I will ask you"
+    next = (
+        "if the review still has findings after these fix rounds, the Task Manager takes the next step its goal allows"
+    )

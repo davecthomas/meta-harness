@@ -46,7 +46,11 @@ async def test_a_remedy_is_recorded_with_why_what_was_done_and_what_comes_next()
         3,
         "started",
     )
-    assert row["because"] and row["did"] == "ran it again, after a wait" and "starts from the queue" in row["next"]
+    assert (
+        row["because"]
+        and row["did"] == "ran it again once its wait was over"
+        and "starts from the queue" in row["next"]
+    )
     assert ledger.read(goal_id="g-remedy")[0]["task_id"] == failed["id"]
     [(kind, payload, fields)] = [e for e in events.emitted if e[0] == "remedy_applied"]
     assert fields["task_id"] == failed["id"] and payload["outcome"] in OUTCOMES
@@ -92,7 +96,7 @@ async def test_a_task_that_failed_on_its_own_runs_once_more_on_the_complex_tier_
     assert standard["complexity"] == "high", "its next route is the complex tier"
     [row] = ledger.read(task_id=standard["id"])
     assert (row["remedy"], row["try"], row["of"]) == ("retry_stronger", 1, 1)
-    assert "stronger model" in row["did"] and "ask you" in row["next"]
+    assert "stronger model" in row["did"] and "the Task Manager takes the next step" in row["next"]
     # The task already ran on the complex tier has no stronger model to try: an operator decides.
     assert ledger.read(task_id=complex_["id"]) == []
 
