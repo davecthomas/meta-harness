@@ -263,6 +263,8 @@ export interface IssueProgress {
   says?: string;
   at_work?: boolean;
   split_in_place?: boolean;
+  // For a split issue whose part needs a person: that part's ref, whose need its card offers.
+  need_ref?: string | null;
   held_by_system?: string | null;
   fixable?: boolean;
   fix_note?: string | null;

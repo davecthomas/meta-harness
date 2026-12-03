@@ -536,6 +536,11 @@ ref or its task. Its card and the Graph show that need's button (`needOf` in `Go
 was canceled, with no need, is in Stopped, which shows only when it has a card. An issue with no task is Done
 when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged.
 
+**A split issue** has no work of its own, so it is never in Queued (`split_column` in `planner/board.py`). It is Done
+once every part is done, in Needs attention while a part needs a person, Stopped when a part stopped and none is at
+work, and Running otherwise. Its card says how its parts stand and names each that needs you. It offers that part's
+need (`need_ref`). The progress figure counts the parts and leaves the split issue out.
+
 ## Google Cloud
 
 Google Cloud hosts Muxxy. One Compute Engine VM runs the services, Temporal, Postgres, the HTTP Gateway, Redis and the

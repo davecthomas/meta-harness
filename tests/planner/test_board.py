@@ -99,7 +99,10 @@ def test_a_split_issue_stands_where_its_parts_do():
     running = _row("github:o/r#2", task_id="t2", task_status="running")
     done = _row("github:o/r#3", task_id="t3", task_status="closed", state="closed")
     found = _place([parent, running, done])
-    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == ("running", "Split into 2: open")
+    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == (
+        "running",
+        "Split into 2 parts: 1 done, 1 at work",
+    )
     running.update(task_status="closed", state="closed")
     parent = _row("github:o/r#1", split_into=["github:o/r#2", "github:o/r#3"], replaced=True)
     assert _place([parent, running, done])["github:o/r#1"]["column"] == "done"
@@ -210,13 +213,14 @@ def _closed(n: int) -> dict:
     return _part(n, "closed", state="closed")
 
 
-def test_an_open_split_issue_runs_only_while_a_part_is_at_work_and_is_done_once_every_part_is():
-    assert _column(_split(1, 11, 12), _part(11, None), _part(12, "queued")) == "queued"
+def test_an_open_split_issue_is_never_queued_and_stands_where_its_parts_do():
+    assert _column(_split(1, 11, 12), _part(11, None), _part(12, "queued")) == "running"
     assert _column(_split(1, 11, 12), _part(11, "running"), _part(12, "queued")) == "running"
     opened = _part(11, "queued", pr_url=PR, pr_state="open")
     assert _column(_split(1, 11, 12), opened, _part(12, "queued")) == "running"
-    assert _column(_split(1, 11, 12), _closed(11), _part(12, "queued")) == "queued"
-    assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "queued")) == "queued"
+    assert _column(_split(1, 11, 12), _closed(11), _part(12, "queued")) == "running"
+    assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "queued")) == "stopped"
+    assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "running")) == "running"
     assert _column(_part(11, "failed"), _split(1, 11, 12), _part(12, "queued")) == "stopped"
     assert _column(_split(1, 11, 12), _closed(11), _closed(12)) == "done"
     merged = _part(11, "closed", pr_url=PR, pr_state="merged")
@@ -226,10 +230,10 @@ def test_an_open_split_issue_runs_only_while_a_part_is_at_work_and_is_done_once_
 
 def test_an_issue_split_again_runs_once_work_starts_at_any_level_and_a_cycle_does_not_loop():
     middle = _split(11, 21)
-    assert _column(_split(1, 11, 12), dict(middle), _part(12, "queued"), _part(21, "queued")) == "queued"
+    assert _column(_split(1, 11, 12), dict(middle), _part(12, "queued"), _part(21, "queued")) == "running"
     assert _column(_split(1, 11, 12), dict(middle), _part(12, "queued"), _part(21, "running")) == "running"
     assert _column(_split(1, 11, 12), dict(middle), _closed(12), _closed(21)) == "done"
-    assert _column(_split(1, 11, 12), _split(11, 1), _part(12, "queued")) == "queued"
+    assert _column(_split(1, 11, 12), _split(11, 1), _part(12, "queued")) == "running"
     # Both parts split again into one issue: it counts once for each.
     assert _column(_split(1, 10), _split(10, 11, 12), _split(11, 21), _split(12, 21), _closed(21)) == "done"
 
@@ -248,16 +252,18 @@ def test_a_split_issues_own_task_does_not_move_it_unless_it_runs_or_was_run_anyw
     for asks in ({"task_status": "failed"}, {"task_status": "review_unresolved"}, {"task_waiting_on": "budget"}):
         left = _split(1, 11, 12, task_id="t-1", **{"task_status": "running", **asks})
         found = _place([left, *(dict(p) for p in parts)])[_ref(1)]
-        assert (found["column"], found["says"], found["split_in_place"]) == ("running", "Split into 2: open", True)
+        said = "Split into 2 parts: 1 at work, 1 waiting to start"
+        assert (found["column"], found["says"], found["split_in_place"]) == ("running", said, True)
     anyway = _split(1, 11, 12, replaced=False, task_id="t-1", task_status="failed")
     assert _column(anyway, *(dict(p) for p in parts)) == "stopped"
 
 
 def test_a_split_issues_line_says_how_many_it_became_and_whether_it_is_open():
     old = _row(_ref(6), **SPLIT, held_reason="split into #61, #62, which run in its place")
-    assert (_place([old])[_ref(6)]["column"], _place([dict(old)])[_ref(6)]["says"]) == ("queued", "Split: open")
-    assert _place([_split(1, 11, 12), _part(11, "running")])[_ref(1)]["says"] == "Split into 2: open"
-    assert _place([_split(1, 11, 12), _closed(11), _closed(12)])[_ref(1)]["says"] == "Split into 2: all done"
+    assert (_place([old])[_ref(6)]["column"], _place([dict(old)])[_ref(6)]["says"]) == ("running", "Split")
+    running = _place([_split(1, 11, 12), _part(11, "running"), _part(12, "queued")])[_ref(1)]["says"]
+    assert running == "Split into 2 parts: 1 at work, 1 waiting to start"
+    assert _place([_split(1, 11, 12), _closed(11), _closed(12)])[_ref(1)]["says"] == "Split into 2 parts: 2 done"
     assert _place([_split(1, 11, 12, state="closed")])[_ref(1)]["says"] == "Split into 2: closed"
     own = _split(1, 11, 12, task_id="t-1", task_status="canceled", pr_state="merged")
     assert _place([own])[_ref(1)]["says"] == "Split into 2: open"
@@ -266,3 +272,20 @@ def test_a_split_issues_line_says_how_many_it_became_and_whether_it_is_open():
 def test_fix_with_ai_is_offered_before_the_pull_request_merges_and_not_after():
     assert _place([_row(missing=["paths"], pr_url=PR, pr_state="open")])["github:o/r#1"]["fixable"]
     assert not _place([_row(missing=["paths"], pr_url=PR, pr_state="merged")])["github:o/r#1"]["fixable"]
+
+
+def test_a_split_issue_whose_part_needs_a_person_is_in_needs_attention_naming_that_part_with_its_button():
+    """The goal never waits with nothing asked: the split issue offers its part's own need."""
+    need = {"ref": _ref(12), "task_id": "t-12", "action": "retry", "what": "It failed."}
+    rows = [_split(1, 11, 12, 13), _closed(11), _part(12, "failed"), _part(13, "running")]
+    found = _place(rows, needs=[need])[_ref(1)]
+    assert (found["column"], found["need_ref"]) == ("attention", _ref(12))
+    assert found["says"] == "Split into 3 parts: 1 done, 1 needs you (o/r#12), 1 at work"
+    assert _place([_split(1, 11, 12), _closed(11), _part(12, "running")])[_ref(1)]["need_ref"] is None
+
+
+@pytest.mark.parametrize("states", [("queued", None), ("failed", "running"), ("closed", "queued"), ("blocked", None)])
+def test_no_split_issue_is_ever_queued(states):
+    first, second = states
+    for needs in ((), ({"ref": _ref(11), "action": "retry"},)):
+        assert _column(_split(1, 11, 12), _part(11, first), _part(12, second), needs=needs) != "queued"

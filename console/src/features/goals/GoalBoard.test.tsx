@@ -4,7 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { IssueProgress, Task } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, standing, type Column } from "./GoalBoard";
+import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, needOf, standing, type Column } from "./GoalBoard";
 import type { ServerNeed } from "../overview/needsYou";
 import boardSource from "./GoalBoard.tsx?raw";
 import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../../components/boxBorder";
@@ -225,4 +225,16 @@ test("a card's title is a real link to its task, the card is no link itself, and
 test("no part of a card stops a click: the title's link covers the card and controls sit above it", () => {
   const card = boardSource.slice(boardSource.indexOf("function IssueCard"), boardSource.indexOf("export function GoalProgress"));
   expect(card).not.toContain("stopPropagation");
+});
+
+
+test("a split issue offers its part's need, and the progress figure counts its parts, not it", () => {
+  const need = { ref: "github:o/r#12", task_id: "t-12", action: "retry" } as unknown as ServerNeed;
+  const split = { ref: "github:o/r#1", task_id: null, split_in_place: true, need_ref: "github:o/r#12" } as unknown as IssueProgress;
+  expect(needOf([need])(split)).toBe(need);
+  expect(needOf([need])({ ...split, need_ref: null } as IssueProgress)).toBeUndefined();
+  const part = (n: number, column: string) => ({ ref: `github:o/r#${n}`, column }) as unknown as IssueProgress;
+  const issues = [{ ...split, column: "attention" } as IssueProgress, part(11, "done"), part(12, "attention")];
+  render(<MantineProvider theme={theme}><GoalProgress issues={issues} spend={{}} budget={null} /></MantineProvider>);
+  expect(screen.getByText("1 of 2 issues done")).toBeTruthy();
 });
