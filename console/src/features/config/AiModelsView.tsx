@@ -29,7 +29,8 @@ function AllowedList({ job, staging: s, offered, allowed }: { job: AiModelJob; s
         readOnly={s.readOnly}
         placeholder={s.readOnly ? undefined : "Add a model"}
         nothingFoundMessage="No model by that name"
-        maw={860}
+        w="100%"
+        maw={{ base: "100%", sm: 860 }}
       />
       <Reasons reasons={s.reasons(`job:${job.key}:allowed`)} />
     </div>
