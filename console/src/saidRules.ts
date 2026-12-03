@@ -1,0 +1,123 @@
+// The console's half of what Muxxy says (docs/specs/what-muxxy-says.md): the cases a page may not add. A page
+// draws server text through Said, an error through ErrorAlert or errorText, a name through IssueLink, TaskName or
+// PrLink, and holds no promise of a time. saidRules.test.ts finds each case in console/src and fails a new one.
+import ts from "typescript";
+
+// What a sentence may never say: the same list as src/meta_harness/said.py REFUSED, which
+// tests/test_said_rules.py checks. "As soon as" states a condition, so it passes.
+export const REFUSED = [
+  "would fail",
+  "will fail",
+  "in a moment",
+  "within a minute",
+  "in a few minutes",
+  "shortly",
+  "soon",
+  "after a wait",
+  "after a short wait",
+] as const;
+
+// Fields that hold text written for the log, or a decision's own words: a page draws them through Said.
+export const RAW = new Set([
+  "status_reason", "reason", "refused_reason", "held_reason", "why", "detail", "error", "last_error", "end_reason",
+  "message", "ask", "saw", "cause", "summary", "fix",
+]);
+// The components and helpers inside which each kind of case is drawn right.
+const DRAWS_TEXT = new Set(["Said", "Details", "ErrorAlert", "ReadFailed"]);
+const DRAWS_NAME = new Set(["IssueLink", "TaskName", "PrLink", "Details"]);
+const READS_ERRORS = new Set(["errorText", "ErrorAlert"]);
+const CLEANS = new Set(["say", "sayInline"]);
+const NAMES = new Set(["refLabel", "shortRef"]);
+
+export type Kind = "raw" | "name" | "promise" | "message";
+export interface Case { file: string; kind: Kind; code: string }
+
+// What a text refuses: each phrase of REFUSED it holds, "as soon as" taken out first.
+export function refused(text: string): string[] {
+  const plain = text.replace(/\bas soon as\b/gi, "");
+  return REFUSED.filter((phrase) => new RegExp(`\\b${phrase.replace(/ /g, "\\s+")}\\b`, "i").test(plain));
+}
+
+// The value an expression shows, past the wrappers that keep it: String(x), moneyText(x), x ?? y, x?.y, a ? x : y.
+function shown(node: ts.Expression): ts.Expression[] {
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node)) return shown(node.expression);
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["String", "moneyText"].includes(node.expression.text) && node.arguments[0]) {
+    return shown(node.arguments[0]);
+  }
+  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+    return [...shown(node.left), ...shown(node.right)];
+  }
+  if (ts.isConditionalExpression(node)) return [...shown(node.whenTrue), ...shown(node.whenFalse)];
+  return [node];
+}
+
+const isRaw = (node: ts.Expression) => ts.isPropertyAccessExpression(node) && RAW.has(node.name.text);
+
+// The names of the JSX elements, the calls and the functions a node sits inside.
+function within(node: ts.Node): Set<string> {
+  const names = new Set<string>();
+  for (let at: ts.Node | undefined = node.parent; at; at = at.parent) {
+    if (ts.isJsxElement(at)) names.add(at.openingElement.tagName.getText());
+    else if (ts.isJsxSelfClosingElement(at)) names.add(at.tagName.getText());
+    else if (ts.isCallExpression(at)) names.add(at.expression.getText());
+    else if ((ts.isFunctionDeclaration(at) || ts.isVariableDeclaration(at)) && at.name) names.add(at.name.getText());
+  }
+  return names;
+}
+
+const meets = (names: Set<string>, allowed: Set<string>) => [...names].some((name) => allowed.has(name));
+
+// Every case in one file's source.
+export function cases(source: string, file: string): Case[] {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const found: Case[] = [];
+  const add = (kind: Kind, node: ts.Node) => found.push({ file, kind, code: node.getText().replace(/\s+/g, " ") });
+  const drawn = (expression: ts.Expression, node: ts.Node) => {
+    const names = within(node);
+    for (const value of shown(expression)) {
+      if (isRaw(value) && !meets(names, DRAWS_TEXT)) add("raw", value);
+    }
+  };
+  const visit = (node: ts.Node) => {
+    // Drawn on the page: a JSX child, a template's part, or a + operand.
+    if (ts.isJsxExpression(node) && node.expression && !ts.isJsxAttribute(node.parent)) drawn(node.expression, node);
+    if (ts.isTemplateSpan(node)) drawn(node.expression, node);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      drawn(node.left, node);
+      drawn(node.right, node);
+    }
+    // say or sayInline on a raw field outside Said: the page cleans text the server should have written.
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && CLEANS.has(node.expression.text)) {
+      const names = within(node);
+      if (node.arguments.some((arg) => shown(arg).some(isRaw)) && !meets(names, DRAWS_TEXT)) add("raw", node);
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && NAMES.has(node.expression.text) && !meets(within(node), DRAWS_NAME)) {
+      add("name", node);
+    }
+    if (ts.isJsxExpression(node) && node.expression && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "pr_url"
+      && !ts.isJsxAttribute(node.parent) && !meets(within(node), DRAWS_NAME)) {
+      add("name", node.expression);
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "message" && ["err", "error", "e"].includes(node.expression.getText())
+      && !meets(within(node), READS_ERRORS)) {
+      add("message", node);
+    }
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) || ts.isJsxText(node)) {
+      if (!(node.parent && ts.isImportDeclaration(node.parent)) && refused(node.text).length && !inRefusedList(node)) add("promise", node);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  return found;
+}
+
+// The list of refused phrases itself is no promise.
+function inRefusedList(node: ts.Node): boolean {
+  for (let at: ts.Node | undefined = node.parent; at; at = at.parent) {
+    if (ts.isVariableDeclaration(at) && at.name.getText() === "REFUSED") return true;
+  }
+  return false;
+}
+
+// A case as the list keeps it: file, kind and code, never a line, as deploy/type_ratchet.py keeps a type error.
+export const key = (found: Case) => `${found.file}\t${found.kind}\t${found.code}`;

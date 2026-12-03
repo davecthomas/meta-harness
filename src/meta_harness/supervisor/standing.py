@@ -13,7 +13,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg.rows import dict_row
 
-from meta_harness import outside
+from meta_harness import outside, said
 from meta_harness.supervisor.rules import WAITS_ON_OUTSIDE, Decision, over
 
 
@@ -46,9 +46,10 @@ def save(conn: psycopg.Connection, task_id: str, decision: Decision) -> bool:
     """Save where a pass found the task. A task still in the situation it was in keeps when it entered it and
     what the supervisor did there; one in a new situation starts again. Returns whether the situation is new."""
     row = conn.execute(
-        "INSERT INTO supervisor.standing (task_id, owner, situation, reason, ask, moves, saw, system) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+        "INSERT INTO supervisor.standing (task_id, owner, situation, reason, ask, moves, saw, system, kind, facts) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
         "ON CONFLICT (task_id) DO UPDATE SET owner = EXCLUDED.owner, reason = EXCLUDED.reason, ask = EXCLUDED.ask, "
+        "kind = EXCLUDED.kind, facts = EXCLUDED.facts, "
         "moves = EXCLUDED.moves, saw = EXCLUDED.saw, system = EXCLUDED.system, checked_at = now(), "
         "since = CASE WHEN standing.situation = EXCLUDED.situation THEN standing.since ELSE now() END, "
         "attempts = CASE WHEN standing.situation = EXCLUDED.situation THEN standing.attempts ELSE 0 END, "
@@ -65,6 +66,8 @@ def save(conn: psycopg.Connection, task_id: str, decision: Decision) -> bool:
             Jsonb(list(decision.moves)) if decision.moves else None,
             decision.saw or None,
             decision.system or None,
+            decision.kind or None,
+            Jsonb(decision.facts) if decision.facts else None,
         ),
     ).fetchone()
     return bool(row[0])
@@ -96,7 +99,7 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 "SELECT task_id, owner, situation, reason, ask, since, checked_at, attempts, last_error, "
-                "coalesce(moves, '[]'::jsonb) AS moves, coalesce(saw, '') AS saw, system "
+                "coalesce(moves, '[]'::jsonb) AS moves, coalesce(saw, '') AS saw, system, kind, facts "
                 "FROM supervisor.standing WHERE task_id = ANY(%s)",
                 (task_ids,),
             )
@@ -116,6 +119,9 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
             "over": over(row["owner"], row["situation"]),
             "system": row["system"] or "",
             "outside": (row["system"] or None) if row["owner"] == "outside" else None,
+            # What a person reads for the standing, at every voice (said.py `served`): the decision's sentence, or
+            # for a row from before kinds, its reason cleaned.
+            "said": said.served(row["reason"], row["kind"], row["facts"]),
         }
         for row in rows
     }
@@ -138,6 +144,7 @@ def unread() -> dict:
         "over": False,
         "system": "database",
         "outside": "database",
+        "said": said.served(outside.says("database")),
     }
 
 
