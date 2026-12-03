@@ -69,6 +69,33 @@ def test_the_vm_state_lives_on_the_data_disk():
     assert "--db-filename /var/lib/meta-harness/temporal.db" in temporal
 
 
+# A postgres image reference: "postgres:" then a tag, so volume paths such as
+# "postgres:/var/lib/postgresql/data" and the compose service key do not match.
+POSTGRES_IMAGE = re.compile(r"(?<![\w/.-])postgres:(?P<tag>\w[\w.-]*)(?:@sha256:(?P<digest>[^\s\"']*))?")
+
+
+def test_every_postgres_image_is_pinned_to_one_multi_platform_digest():
+    """A tag can be pushed again; the digest names the one image the VM, compose and CI all run."""
+    files = [
+        UNITS / "mh-postgres.service",
+        ROOT / "compose.yaml",
+        WORKFLOWS / "control-plane.yml",
+        WORKFLOWS / "e2e.yml",
+    ]
+    refs = [(path.name, match) for path in files for match in POSTGRES_IMAGE.finditer(path.read_text())]
+    assert sorted(name for name, _ in refs) == [
+        "compose.yaml",
+        "control-plane.yml",
+        "control-plane.yml",
+        "e2e.yml",
+        "mh-postgres.service",
+    ]
+    for name, match in refs:
+        assert match["tag"] == "16.4", (name, match[0])
+        assert match["digest"] and re.fullmatch(r"[0-9a-f]{64}", match["digest"]), (name, match[0])
+    assert len({match["digest"] for _, match in refs}) == 1, [match[0] for _, match in refs]
+
+
 def test_the_deploy_workflow_waits_for_every_check_main_runs():
     """A renamed CI job would leave the deploy waiting for a check that never comes."""
     jobs = set()
