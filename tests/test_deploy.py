@@ -175,7 +175,7 @@ def test_an_update_keeps_the_databases_running_and_restarts_services_one_at_a_ti
     assert "systemctl start mh-postgres mh-temporal" in update
     assert "for unit in mh-events mh-tasks mh-planner mh-scheduler mh-worker; do" in update
     assert 'restart "$unit"' in update
-    # A gateway or egress restart drops a running sandbox's model calls, so each restarts only when it changed.
+    # A gateway or egress restart disturbs running sandbox model calls, so each restarts only when it changed.
     assert "if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in update
     assert "verify_egress" in update
     assert 'GW_PREVIOUS" ] || changed deploy/vm/units/mh-gateway.service' in update
@@ -989,3 +989,6 @@ def test_the_gateway_restart_waits_for_running_calls_and_systemd_waits_longer():
     unit = (UNITS / "mh-gateway.service").read_text()
     assert "--timeout-graceful-shutdown 600" in unit
     assert "TimeoutStopSec=660" in unit
+    graceful = int(re.search(r"--timeout-graceful-shutdown (\d+)", unit).group(1))
+    stop = int(re.search(r"^TimeoutStopSec=(\d+)$", unit, re.M).group(1))
+    assert stop > graceful, "systemd waits longer than uvicorn does"
