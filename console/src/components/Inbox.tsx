@@ -62,7 +62,7 @@ export function Inbox() {
       <Popover.Target>
         <Tooltip label={count ? `${count} ${count === 1 ? "thing needs" : "things need"} you` : "Nothing needs you"}>
           <Indicator label={count} size={16} disabled={!count} color="red" offset={4}>
-            <ActionIcon variant="default" size="lg" aria-label={`Needs you, ${count} items`}>
+            <ActionIcon variant="default" size="lg" className="header-touch" aria-label={`Needs you, ${count} items`}>
               <IconInbox size={18} />
             </ActionIcon>
           </Indicator>
