@@ -6,9 +6,9 @@
 # Gateway at GATEWAY_URL with the run's grant key. The task's repo is mounted
 # at /workspace.
 
-FROM ghcr.io/astral-sh/uv:0.12.5 AS uv
+FROM ghcr.io/astral-sh/uv:0.12.5@sha256:e85be844203885286c60ffad8a858d48afb6c5a5c237ca0e67f12e74b8f174b1 AS uv
 
-FROM node:22.23.3-bookworm-slim
+FROM node:22.23.3-bookworm-slim@sha256:3ed98443660ff48413b5af19ecefce3b9d50845a901a43420d47cc63a9fddbe9
 
 # git: pi's tools run git in the task repo's clone. ripgrep and fd-find: pi's
 # grep and find tools use rg and fd (or fdfind), and the per-run sandbox's
