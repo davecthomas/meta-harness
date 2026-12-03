@@ -1927,6 +1927,11 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
   change an `attribute_condition`. Apply a refused plan by hand with `make platform`.
 - **Deploy access:** GitHub has no Google Cloud key. Only this repo's main branch can sign in as `mh-deploy-sa`, which
   can give itself any role in the project. Checks, reviews, the guard and [merge approval](#run-lifecycle) protect it.
+- **Outside images:** `deploy/edge.Dockerfile`, `images/harness-pi/Dockerfile` and the sample egress proxy's
+  Dockerfile pin each outside image as `name:tag@sha256:<digest>`. A tag can move; the digest can't. The digest is
+  the multi-platform index's, so builds work on amd64 and arm64. To update a pin, change the tag and take the new
+  digest from `docker buildx imagetools inspect name:tag`. Use the top-level `Digest:` line, not a platform's.
+  `tests/test_deploy.py` fails if an outside image lacks a tag or digest.
 
 ### Updates and rollback
 

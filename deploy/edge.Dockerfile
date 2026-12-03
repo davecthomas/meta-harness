@@ -2,7 +2,7 @@
 #
 #   gcloud builds submit --config deploy/cloudbuild-edge.yaml .
 
-FROM node:22.23.3-bookworm-slim AS console
+FROM node:22.23.3-bookworm-slim@sha256:3ed98443660ff48413b5af19ecefce3b9d50845a901a43420d47cc63a9fddbe9 AS console
 WORKDIR /console
 COPY console/package.json console/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -11,8 +11,8 @@ COPY console/ ./
 COPY tests/said_cases.json /tests/said_cases.json
 RUN npm run build
 
-FROM python:3.12.11-slim-bookworm
-COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /usr/local/bin/uv
+FROM python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7
+COPY --from=ghcr.io/astral-sh/uv:0.12.5@sha256:e85be844203885286c60ffad8a858d48afb6c5a5c237ca0e67f12e74b8f174b1 /uv /usr/local/bin/uv
 # git: uv installs ai-api-unified from its git repo.
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

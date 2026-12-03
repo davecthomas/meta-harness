@@ -992,3 +992,52 @@ def test_the_gateway_restart_waits_for_running_calls_and_systemd_waits_longer():
     graceful = int(re.search(r"--timeout-graceful-shutdown (\d+)", unit).group(1))
     stop = int(re.search(r"^TimeoutStopSec=(\d+)$", unit, re.M).group(1))
     assert stop > graceful, "systemd waits longer than uvicorn does"
+
+
+PINNED_DOCKERFILES = (
+    ROOT / "deploy" / "edge.Dockerfile",
+    ROOT / "images" / "harness-pi" / "Dockerfile",
+    ROOT / "samples" / "temporal-run-task" / "egress-proxy" / "Dockerfile",
+)
+PINNED_IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*@sha256:[0-9a-f]{64}$")
+
+
+def _outside_images(dockerfile: Path) -> list[str]:
+    """Each image a FROM or COPY --from= line pulls from a registry, leaving out the file's own stage names."""
+    stages: set[str] = set()
+    images: list[str] = []
+    for line in dockerfile.read_text().splitlines():
+        words = line.split()
+        if len(words) >= 2 and words[0].upper() == "FROM":
+            source = next(word for word in words[1:] if not word.startswith("--"))
+            if source not in stages:
+                images.append(source)
+            if len(words) >= 4 and words[-2].upper() == "AS":
+                stages.add(words[-1])
+        elif words and words[0].upper() == "COPY":
+            for word in words[1:]:
+                if word.startswith("--from="):
+                    source = word.removeprefix("--from=")
+                    if source not in stages and not source.isdigit():
+                        images.append(source)
+    return images
+
+
+def test_every_outside_image_is_pinned_by_tag_and_digest():
+    """A tag can be moved to another image; the index digest cannot, and still builds on amd64 and arm64."""
+    for dockerfile in PINNED_DOCKERFILES:
+        images = _outside_images(dockerfile)
+        assert images, dockerfile
+        for image in images:
+            assert PINNED_IMAGE.match(image), f"{dockerfile.relative_to(ROOT)}: {image} needs name:tag@sha256:<64 hex>"
+
+
+def test_local_stage_names_are_not_taken_for_outside_images(tmp_path):
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(
+        "FROM ghcr.io/astral-sh/uv:0.12.5 AS uv\nFROM uv AS again\nFROM node:22\n"
+        "COPY --from=uv /uv /bin/\nCOPY --from=0 /x /y\nCOPY --from=python:3.12 /a /b\n"
+    )
+    images = _outside_images(dockerfile)
+    assert images == ["ghcr.io/astral-sh/uv:0.12.5", "node:22", "python:3.12"]
+    assert not any(PINNED_IMAGE.match(image) for image in images)
