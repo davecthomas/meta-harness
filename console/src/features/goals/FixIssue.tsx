@@ -181,8 +181,8 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
                   <Text size="xs" c="dimmed">{d.doubted ? doubtText({ part: d.part as "acceptance_checks" | "paths", reason: d.reason }) : "Missing from the issue"}</Text>
                   <SimpleGrid cols={2} spacing="sm">
                     <Stack gap={2}>
-                      <Text size="xs" c="dimmed">The issue has</Text>
-                      <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }} data-testid={`fix-now-${d.part}`}>{now ?? "Nothing"}</Text>
+                      <Text size="xs" c="dimmed">Parsed from the issue: checks and paths only, not its full text</Text>
+                      <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }} data-testid={`fix-now-${d.part}`}>{now ?? "None parsed"}</Text>
                     </Stack>
                     <Textarea
                       label="Draft"
