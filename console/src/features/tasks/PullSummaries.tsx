@@ -2,6 +2,7 @@ import { Badge, Group, Paper, Stack, Text, Tooltip } from "@mantine/core";
 import type { MhEvent } from "../../api";
 import { provenance, summariesOf, type PullSummary, type SummarySource } from "./summaries";
 import { SubTitle } from "../../components/ui";
+import { Markdown } from "../../components/Markdown";
 
 // A summary's source as a badge, with what that means on hover.
 export function SummaryBadge({ source, size = "sm" }: { source: SummarySource; size?: "xs" | "sm" }) {
@@ -23,7 +24,7 @@ function SummaryCard({ summary }: { summary: PullSummary }) {
           <SummaryBadge source={summary.source} />
         </Group>
         {summary.source !== "run" && <Text size="sm" c="orange.8">{says}</Text>}
-        <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{summary.text}</Text>
+        <Markdown>{summary.text}</Markdown>
       </Stack>
     </Paper>
   );

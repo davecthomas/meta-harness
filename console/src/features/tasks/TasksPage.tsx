@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Alert, Badge, Button, Checkbox, Group, SegmentedControl, Table, Text } from "@mantine/core";
 import { api } from "../../api";
 import { useInfinite } from "../../hooks";
@@ -48,7 +49,10 @@ const NONE: Record<string, ReactNode> = {
 
 export function TasksPage() {
   const [params, setParams] = useSearchParams();
-  const tiles = params.get("view") === "tiles";
+  // Tiles need room: below the sm breakpoint the page shows the list, and the address stays as it is.
+  const wide = useMediaQuery("(min-width: 48em)", true, { getInitialValueInEffect: false });
+  const asked_tiles = params.get("view") === "tiles";
+  const tiles = asked_tiles && wide;
   // No size in the URL: Auto, which follows how many tasks the tab lists. A size the operator picks stays.
   const picked_size = [1, 4, 16, 32].find((s) => String(s) === params.get("size")) as TileSize | undefined;
   const auto = picked_size === undefined;
@@ -118,7 +122,7 @@ export function TasksPage() {
   }
 
   function set(next: { show?: string; view?: string }) {
-    const view = next.view ?? (tiles ? (auto ? "auto" : String(size)) : "list");
+    const view = next.view ?? (asked_tiles ? (auto ? "auto" : String(size)) : "list");
     setParams({
       show: next.show ?? filter[0],
       ...(view === "list" ? { view: "list" } : view === "auto" ? { view: "tiles" } : { view: "tiles", size: view }),
@@ -137,11 +141,11 @@ export function TasksPage() {
         <Group gap="sm">
           {tiles && <Badge variant="dot" color={STREAM_COLORS[streamState] ?? "gray"} tt="none">{streamState}</Badge>}
           {tasks.total !== null && <Text size="sm" c="dimmed">{tasks.items.length} of {tasks.total}</Text>}
-          <SegmentedControl
+          {wide && <SegmentedControl
             value={tiles ? (auto ? "auto" : String(size)) : "list"}
             onChange={(view) => set({ view })}
             data={[VIEWS[0], { value: "auto", label: `Auto (${size} up)` }, ...VIEWS.slice(1)]}
-          />
+          />}
         </Group>
       </Group>
       <ErrorAlert error={tasks.error} />

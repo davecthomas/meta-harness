@@ -307,7 +307,7 @@ export function InviteEmailEditor() {
             {!saved.shipped && <Button variant="default" disabled={busy} onClick={() => void act(inviteApi.reset, "The email is back to the text Muxxy came with.", "Use Muxxy's own text")}>Use Muxxy&apos;s own text</Button>}
           </Group>
           {done && <Text size="sm" data-testid="invite-email-saved">{done}</Text>}
-          <Text size="xs" c="dimmed" data-testid="invite-email-source">
+          <Text size="xs" c="dimmed" className="mh-wrap-phone" data-testid="invite-email-source">
             {saved.shipped ? "This is the text Muxxy came with." : `Last saved by ${saved.saved_by}${saved.saved_at ? ` on ${new Date(saved.saved_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}.`}
           </Text>
         </Stack>

@@ -162,6 +162,8 @@ test("the sysadmin edits the text, sees the email change as they type, and saves
   await waitFor(() => expect(asked).toEqual([{ method: "PUT", body: { subject: WORDS.subject, body: "## Welcome\n\nGlad you are here, {email}." } }]));
   expect((await screen.findByTestId("invite-email-saved")).textContent).toBe("Saved. The next invite uses this text.");
   expect(screen.getByTestId("invite-email-source").textContent).toContain("Last saved by dave@example.com");
+  // On a phone the email breaks at the screen edge.
+  expect(screen.getByTestId("invite-email-source").classList.contains("mh-wrap-phone")).toBe(true);
 
   // Back to the text Muxxy came with, in one press.
   fireEvent.click(screen.getByRole("button", { name: "Use Muxxy's own text" }));
