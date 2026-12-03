@@ -6,12 +6,16 @@ afterEach(() => vi.unstubAllGlobals());
 const reply = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
 
 function service(...steps: (number | Error)[]) {
+  return serviceWith({}, ...steps);
+}
+
+function serviceWith(headers: Record<string, string>, ...steps: (number | Error)[]) {
   const seen: string[] = [];
   vi.stubGlobal("fetch", async (path: string) => {
     const step = steps[Math.min(seen.length, steps.length - 1)];
     seen.push(path);
     if (step instanceof Error) throw step;
-    return reply(step, { detail: `status ${step}`, ok: step === 200 });
+    return new Response(JSON.stringify({ detail: `status ${step}`, ok: step === 200 }), { status: step, headers });
   });
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   return seen;
@@ -34,9 +38,17 @@ test("a read is tried again after the network fails, and reports the last answer
 });
 
 test("a change is repeated only when it was turned away unread", async () => {
-  const unread = service(503, 200);
+  const unread = serviceWith({ "X-MH-Not-Sent": "1" }, 503, 200);
   await call("/v1/goals", { method: "POST", body: "{}" });
   expect(unread).toHaveLength(2);
+
+  const unmarked = service(503, 200);
+  await expect(call("/v1/goals", { method: "POST", body: "{}" })).rejects.toMatchObject({ status: 503 });
+  expect(unmarked).toHaveLength(1);
+
+  const limited = service(429, 200);
+  await expect(call("/v1/goals", { method: "POST", body: "{}" })).rejects.toMatchObject({ status: 429 });
+  expect(limited).toHaveLength(1);
 
   const maybeMade = service(502, 200);
   await expect(call("/v1/goals", { method: "POST", body: "{}" })).rejects.toBeInstanceOf(ApiError);
