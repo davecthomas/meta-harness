@@ -166,11 +166,11 @@ export function LabelTip({ label, info }: { label: ReactNode; info: string }) {
 // hover or focus.
 export function Facts({ items }: { items: ([string, ReactNode] | [string, ReactNode, string])[] }) {
   return (
-    <Table variant="vertical" withTableBorder layout="fixed">
+    <Table variant="vertical" withTableBorder layout="fixed" className="mh-facts">
       <Table.Tbody>
         {items.map(([label, value, info]) => (
           <Table.Tr key={label}>
-            <Table.Th w={180}>
+            <Table.Th w={180} className="mh-facts-label">
               {info ? <LabelTip label={label} info={info} /> : label}
             </Table.Th>
             <Table.Td style={{ overflowWrap: "anywhere" }}>{value}</Table.Td>
