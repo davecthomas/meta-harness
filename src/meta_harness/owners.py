@@ -24,6 +24,9 @@ _asking: ContextVar[str | None] = ContextVar("mh_asking", default=None)
 # They also see what belongs to no goal: the deployment's own tasks and events, such as a deploy's smoke task
 # or a change of configuration.
 _admin: ContextVar[bool] = ContextVar("mh_asking_admin", default=False)
+# Whether this work named who it is for (ask_as or acting_as), nobody included. Work that never named anyone, such
+# as a loop a service starts, is told apart by it from a service's own request.
+_named: ContextVar[bool] = ContextVar("mh_asking_named", default=False)
 
 
 def ask_as(user: str | None, role: str | None = None) -> None:
@@ -31,6 +34,7 @@ def ask_as(user: str | None, role: str | None = None) -> None:
     edge sends it. It holds for the request's own task and for the threads and tasks started from it."""
     _asking.set(user.strip().lower() if user and user.strip() else None)
     _admin.set(role == "admin")
+    _named.set(True)
 
 
 # What a service sends another when it calls for a console user: the user, and whether they are an admin. The
@@ -64,16 +68,23 @@ def acting_as(user: str | None, admin: bool = False) -> Iterator[None]:
     inside it, the stores read what that owner may see."""
     token = _asking.set(user.strip().lower() if user and user.strip() else None)
     role = _admin.set(admin)
+    named = _named.set(True)
     try:
         yield
     finally:
         _asking.reset(token)
         _admin.reset(role)
+        _named.reset(named)
 
 
 def asking_admin() -> bool:
     """Whether the console user asking is an admin."""
     return _admin.get()
+
+
+def named() -> bool:
+    """Whether this work named who it is for: a request, or a service's work for one owner. Nobody counts."""
+    return _named.get()
 
 
 def asking() -> str | None:

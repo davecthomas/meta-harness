@@ -438,11 +438,12 @@ def create_app(
         )
 
     async def title_untitled() -> None:
-        """At startup: title each goal that has none yet, one at a time."""
+        """At startup: title each goal that has none yet, one at a time, on its owner's keys."""
         with app.state.pool.connection() as conn:
             goals = store.untitled(conn)
         for goal in goals:
-            await title_one(goal)
+            with user_keys.paying_for(owners.owner_of(goal)):
+                await title_one(goal)
 
     async def issues_to_plan(goal: dict) -> list:
         """The issues a goal's planning task plans over (issues_found), without those that wait for a status.
@@ -660,7 +661,9 @@ def create_app(
                 await each(await listed(followed_up_goals, "follow-up"), follow_up_one, "follow-up")
                 # The canceled tasks of no goal, which no goal's sweep lists.
                 try:
-                    await follow_up_goalless(tasks, events, host)
+                    # Tasks of no goal: the deployment's own work, which its keys pay for.
+                    with user_keys.paying_for(None):
+                        await follow_up_goalless(tasks, events, host)
                 except Exception as err:  # noqa: BLE001 - logged; the next follow-up tries again
                     log.error("planner: the follow-up of tasks of no goal failed: %s: %s", type(err).__name__, err)
 
@@ -669,7 +672,7 @@ def create_app(
                 alerts_read_at = now
                 try:
                     # The deployment's own work: the GitHub App, never a user's token.
-                    with acting.as_operator(""):
+                    with acting.as_operator(""), user_keys.paying_for(None):
                         await security_alerts.file_all(tracker, events)
                 except Exception as err:  # noqa: BLE001 - logged; the next day's read tries again
                     log.error("planner: the read of security alerts failed: %s: %s", type(err).__name__, err)

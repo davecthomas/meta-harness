@@ -202,8 +202,10 @@ ai-api-unified does that work, so Muxxy's workflows and its pi client have no co
   It does this after an outage, a rate limit, a used-up quota or a rejected key. Agent runs have no such list. Muxxy
   starts the next candidate in a new run.
 
-**Connections.** The worker passes the router a task's prompt and limits. The router calls the classifier's provider
-with the deployment's keys. The configuration service reads the model catalog. Shipped agent runs use Claude and
+**Connections.** The worker passes the router a task's prompt and limits. When the goal's owner pays with their own
+keys, the worker sends the router document to the gateway's `POST /v1/route` with their profile, and the classifiers
+run on their keys, Jev on their TypeSafe key (`run_service/owner_route.py`). Otherwise the worker's own router calls
+the classifiers with the deployment's keys. The configuration service reads the model catalog. Shipped agent runs use Claude and
 OpenAI models. The gateway also has Gemini support, but no shipped model uses it.
 
 **When it fails.** A classifier that cannot be built, such as one with no key, is skipped with a warning. Invalid
@@ -1005,6 +1007,9 @@ accept a new key before it replaces an old one.
   the writing pass.
 - Embeddings and the deployment's own work use the deployment's keys. If a user's key is missing, the call fails and
   never uses the deployment's instead.
+- Every model call to the gateway names who pays: a goal's owner (`user_keys.paying_for`), the console user asking,
+  or the deployment (`paying_for(None)`, or a service's own request). `user_keys.stamp` refuses a call that names
+  nobody (`NoPayer`), so a path that forgets the owner fails instead of billing the deployment.
 
 ### Needs and reports
 

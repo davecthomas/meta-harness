@@ -52,6 +52,11 @@ class KeyError_(RuntimeError):
     """A user's key could not be stored, read or removed. The message says what to do."""
 
 
+class NoPayer(RuntimeError):
+    """A model call named nobody to pay for it while users' own keys are on. It is not made, since the
+    deployment's keys would pay for a user's work. The message says what to do."""
+
+
 class NoKeys(RuntimeError):
     """The user a model call is for has set no model key, and is not an admin whose work the deployment's keys
     pay for. The message says what to do."""
@@ -59,7 +64,9 @@ class NoKeys(RuntimeError):
 
 # Whose keys pay for the model calls made now: the owner of the goal being worked on. A service names them
 # around its own work for a goal (paying_for). A console user's own request needs no naming: they pay.
-_payer: ContextVar[str | None] = ContextVar("mh_payer", default=None)
+# paying_for(None) names the deployment; work that never names a payer reads UNNAMED.
+UNNAMED = object()
+_payer: ContextVar[Any] = ContextVar("mh_payer", default=UNNAMED)
 # Set by a service that can read the database: a user's profile id, None when the deployment's keys pay for
 # their work, or NoKeys. Unset, as in a process that never names a payer, every call uses the deployment's keys.
 _resolve: Callable[[str], str | None] | None = None
@@ -79,7 +86,8 @@ _providers: Callable[[str], list[str] | None] | None = None
 
 @contextmanager
 def paying_for(email: str | None) -> Iterator[None]:
-    """A service's own work for one goal: inside it, model calls are paid for with that goal's owner's keys."""
+    """A service's own work for one goal: inside it, model calls are paid for with that goal's owner's keys.
+    None: the deployment's own work, which its keys pay for."""
     token = _payer.set(email.strip().lower() if email and email.strip() else None)
     try:
         yield
@@ -89,7 +97,13 @@ def paying_for(email: str | None) -> Iterator[None]:
 
 def payer() -> str | None:
     """Whose keys pay for a model call made now: the named payer, else the console user asking, else nobody."""
-    return _payer.get() or owners.asking()
+    named = _payer.get()
+    return owners.asking() if named is UNNAMED else named
+
+
+def named() -> bool:
+    """Whether the work making a call now named who pays: a payer, the deployment, or a request's user."""
+    return _payer.get() is not UNNAMED or owners.named()
 
 
 # A payer's profile as another service told this one, for a service that cannot work it out itself: the run
@@ -146,6 +160,7 @@ def stamp(request: httpx.Request) -> None:
 
     Raises:
         NoKeys: The payer has set no key, and their work is not the deployment's to pay for.
+        NoPayer: Users' keys are on, and the work named nobody to pay: not even the deployment.
     """
     job = request.headers.get(JOB_HEADER)
     if job is not None:
@@ -157,6 +172,11 @@ def stamp(request: httpx.Request) -> None:
         return
     if request.url.path not in PROFILE_PATHS or request.headers.get("Authorization") != f"Bearer {key}":
         return
+    if not named() and enabled():
+        raise NoPayer(
+            f"a model call to {request.url.path} named nobody to pay, so it was not made. The deployment's keys "
+            "would have paid for a user's work. This is a fault in Muxxy, not a setting: report it with this line"
+        )
     who = payer()
     if who and (found := _resolve(who)):
         if job:
