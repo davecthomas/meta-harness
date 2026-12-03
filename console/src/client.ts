@@ -46,8 +46,8 @@ export const SIGNED_OUT = "mh:signed-out";
 export const retries = { attempts: 4, baseMs: 400, capMs: 4000 };
 // The edge and its host answer these when a service could not: a restart, a timeout, a dropped connection.
 const READ_AGAIN = new Set([408, 425, 429, 500, 502, 503, 504]);
-// Turned away unread, so even a change can go again.
-const SEND_AGAIN = new Set([429, 503]);
+// A change goes again only when the edge says it never sent it on: it marks that 503 with this header.
+const NOT_SENT = "X-MH-Not-Sent";
 
 function waitBefore(attempt: number, response?: Response): number {
   const asked = Number(response?.headers.get("Retry-After"));
@@ -58,7 +58,7 @@ function waitBefore(attempt: number, response?: Response): number {
 }
 
 // A transient failure is tried again with backoff before the page hears of it. A read is repeated after any of
-// them; a change only when it cannot have been made. Every retry is logged to the browser's console.
+// them; a change only when the edge marks it as never sent. Every retry is logged to the browser's console.
 async function send(path: string, init: RequestInit): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
   const reads = method === "GET" || method === "HEAD";
@@ -67,7 +67,8 @@ async function send(path: string, init: RequestInit): Promise<Response> {
     let failure: unknown;
     try {
       response = await fetch(path, init);
-      if (response.ok || !(reads ? READ_AGAIN : SEND_AGAIN).has(response.status)) return response;
+      const again = reads ? READ_AGAIN.has(response.status) : response.status === 503 && response.headers.get(NOT_SENT) === "1";
+      if (response.ok || !again) return response;
     } catch (err) {
       failure = err;
       // The network failed, and a change may have arrived before it did.

@@ -452,7 +452,7 @@ def create_app(
                     "Try again in a few seconds; if it lasts, the planner is down: see Admin, Logs"
                 },
                 status_code=503,
-                headers={"Retry-After": str(NOT_READY_RETRY_SECONDS)},
+                headers={"Retry-After": str(NOT_READY_RETRY_SECONDS), "X-MH-Not-Sent": "1"},
             )
         )
 
@@ -476,7 +476,9 @@ def create_app(
 
     @app.get("/auth/config")
     def auth_config() -> Response:
-        return private(JSONResponse({"google_client_id": client_id or None}))
+        # The version and commit are public: the sign-in footer shows them, and /v1/version needs a session.
+        body = {"google_client_id": client_id or None, "version": __version__, "commit": deployed_commit()}
+        return private(JSONResponse(body))
 
     @app.post("/auth/google")
     def sign_in(request: Request, credential: str = Body(embed=True)) -> Response:
@@ -722,7 +724,7 @@ def create_app(
                         JSONResponse(
                             {"detail": f"Muxxy is updating and is not back yet ({why}). Try again in a minute"},
                             status_code=503,
-                            headers={"Retry-After": "5"},
+                            headers={"Retry-After": "5", "X-MH-Not-Sent": "1"},
                         )
                     )
                 log.warning("%s %s: %s; trying again in %.2fs", request.method, request.url.path, why, pause)
