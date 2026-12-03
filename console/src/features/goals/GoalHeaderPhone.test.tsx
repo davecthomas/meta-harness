@@ -1,0 +1,78 @@
+// Created by the meta-harness in run t-db6a29b9efeb:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MantineProvider } from "@mantine/core";
+import { afterEach, expect, test, vi } from "vitest";
+import { GoalPage } from "./GoalPage";
+import { theme } from "../../theme";
+import { forgetNeeds } from "../overview/needsYou";
+
+const GOAL = {
+  id: "g-1", statement: "Fix issue #55", repos: ["o/r"], label: "mh:fix", modality: "fix", status: "active", auto_merge: false,
+  max_usd: null, priority: 0, created_by: "dave", created_at: "2026-11-08T20:40:00Z", started_at: "2026-11-08T20:41:00Z",
+  closed_at: null, issues: [], moves: ["sweep", "pause", "cancel"], ended: false, planning: false,
+};
+
+function respond(body: unknown) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+}
+
+function phone(on: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: on && query.includes("max-width"), media: query, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false,
+  }));
+}
+
+function show() {
+  const posted: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { posted.push(url); return respond(GOAL); }
+    if (url === "/v1/goals/g-1") return respond(GOAL);
+    if (url.startsWith("/v1/goals/g-1/cancel-effects")) return respond({ canceled: [], stopped: [], left: [] });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond({});
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals/g-1"]}>
+        <Routes><Route path="/goals/:goalId" element={<GoalPage />} /></Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  return posted;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forgetNeeds();
+});
+
+test("on a phone the header keeps two buttons in a row and the rest work from a More menu", async () => {
+  phone(true);
+  const posted = show();
+  await screen.findByRole("button", { name: "Pause" });
+  expect(screen.getByRole("button", { name: "Check for new issues now" })).toBeTruthy();
+  const more = screen.getByRole("button", { name: "More" });
+  expect(more.getAttribute("style") ?? "").toContain("2.75rem");
+  // The others are behind the menu, not in the row.
+  expect(screen.queryByRole("button", { name: "Add issues" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Cancel goal" })).toBeNull();
+  fireEvent.click(more);
+  expect(await screen.findByRole("menuitem", { name: "Add issues" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Cancel goal", hidden: true }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("The goal stops picking up new issues.", { exact: false })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await waitFor(() => expect(posted).toContain("/v1/goals/g-1/pause"));
+});
+
+test("on a desktop every header button shows and there is no More menu", async () => {
+  phone(false);
+  show();
+  for (const name of ["Check for new issues now", "Pause", "Add issues", "Cancel goal"]) {
+    expect(await screen.findByRole("button", { name })).toBeTruthy();
+  }
+  expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+});

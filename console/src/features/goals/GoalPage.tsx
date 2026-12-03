@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { Button, Center, Group, Loader, Stack, Tabs, Text } from "@mantine/core";
-import { IconArrowBackUp, IconDownload, IconListCheck, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
+import { ActionIcon, Button, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
+import { IconArrowBackUp, IconDownload, IconDots, IconListCheck, IconPlayerPause, IconPlayerPlay, IconX } from "@tabler/icons-react";
 import { IssuesPicker } from "./IssuesPicker";
 import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
@@ -21,7 +21,7 @@ import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
 import { useEventStream } from "../../hooks";
-import { ErrorAlert, PageHeader, StatusBadge } from "../../components/ui";
+import { ErrorAlert, PageHeader, StatusBadge, usePhone } from "../../components/ui";
 import { afterFailedChange } from "../../client";
 
 // How often an open goal's page rereads its issues.
@@ -42,7 +42,16 @@ const MOVE_BUTTONS: Partial<Record<GoalMove, { label: string; action: "pause" | 
 // The tab each ?do= link opens: the one that holds what it asks for.
 const TAB_BY_DO: Record<string, string> = { approve: "plan", replan: "plan", budget: "settings", issues: "work" };
 
+// One of the header's action buttons. run: what its menu item does on a phone; own: it has a dialog of its own, so
+// the menu item presses the button itself.
+type HeaderButton = { key: string; label: string; icon: ReactNode; node: ReactNode; run?: () => void; own?: boolean };
+
+// How many action buttons stay in the header's row on a phone; the rest go behind the "More" button.
+const PHONE_BUTTONS = 2;
+
 export function GoalPage() {
+  const phone = usePhone();
+  const hidden = useRef<Record<string, HTMLDivElement | null>>({});
   const { goalId = "" } = useParams();
   const [goal, setGoal] = useState<(Goal & { issues: Issue[] }) | null>(null);
   const [tasks, setTasks] = useState<Record<string, Task>>({});
@@ -309,6 +318,51 @@ export function GoalPage() {
   const sources = (goal.source ?? []).map((x) => x.trim()).filter(Boolean);
   const sourceText = sources.length > 1 ? sources.slice(0, -1).join(", ") + " and " + sources[sources.length - 1] : (sources[0] ?? "");
 
+  // The header's action buttons, best first. On a phone the first few stay in a row and the rest go in a menu.
+  const buttons: HeaderButton[] = [];
+  for (const move of goal.moves ?? []) {
+    const button = MOVE_BUTTONS[move];
+    if (move === "raise_budget") buttons.push({ key: move, label: "Raise budget", icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} onResumed={() => void act(async () => undefined)} /> });
+    else if (button) {
+      buttons.push({
+        key: move,
+        label: button.label,
+        icon: button.icon,
+        run: () => void act(() => api.goalAction(goal.id, button.action)),
+        node: (
+          <Button key={move} variant={button.variant} leftSection={button.icon} onClick={() => act(() => api.goalAction(goal.id, button.action))}>
+            {button.label}
+          </Button>
+        ),
+      });
+    }
+  }
+  if (open) buttons.push({ key: "add", label: "Add issues", icon: <IconListCheck size={16} />, run: () => setPicking(true), node: <Button key="add" variant="default" leftSection={<IconListCheck size={16} />} onClick={() => setPicking(true)}>Add issues</Button> });
+  if (goal.moves?.includes("cancel")) {
+    buttons.push({
+      key: "cancel",
+      label: "Cancel goal",
+      icon: <IconX size={16} />,
+      own: true,
+      node: (
+        <CancelGoal
+          key="cancel"
+          goalId={goal.id}
+          createdIssues={!!goal.planned && !!goal.plan_approved_at}
+          tracker={trackerTitle(goal.tracker ?? "github")}
+          onCancel={async (closeIssues) => {
+            let left: string[] = [];
+            await act(async () => {
+              left = (await api.cancelGoal(goal.id, closeIssues)).issues?.errors ?? [];
+            });
+            // The goal is canceled all the same: say which of its issues are still open, and why.
+            if (left.length) setError(`The goal is canceled, and ${left.length === 1 ? "one of its issues" : `${left.length} of its issues`} could not be closed: ${left.join("; ")}. Close ${left.length === 1 ? "it" : "them"} in ${trackerTitle(goal.tracker ?? "github")}.`);
+          }}
+        />
+      ),
+    });
+  }
+
   return (
     <>
       <PageHeader
@@ -353,34 +407,28 @@ export function GoalPage() {
         actions={
           <>
             <RunningTimer goal={goal} />
-            {/* The goal's moves, as the planner serves them (planner/goal_moves.py), best first. */}
-            {(goal.moves ?? []).map((move) => {
-              const button = MOVE_BUTTONS[move];
-              if (move === "raise_budget") return <ResumeBudget key={move} goalId={goal.id} goal={goal} onResumed={() => void act(async () => undefined)} />;
-              if (!button) return null;
-              return (
-                <Button key={move} variant={button.variant} leftSection={button.icon} onClick={() => act(() => api.goalAction(goal.id, button.action))}>
-                  {button.label}
-                </Button>
-              );
-            })}
-            {open && (
-              <Button variant="default" leftSection={<IconListCheck size={16} />} onClick={() => setPicking(true)}>Add issues</Button>
-            )}
-            {goal.moves?.includes("cancel") && (
-              <CancelGoal
-                goalId={goal.id}
-                createdIssues={!!goal.planned && !!goal.plan_approved_at}
-                tracker={trackerTitle(goal.tracker ?? "github")}
-                onCancel={async (closeIssues) => {
-                  let left: string[] = [];
-                  await act(async () => {
-                    left = (await api.cancelGoal(goal.id, closeIssues)).issues?.errors ?? [];
-                  });
-                  // The goal is canceled all the same: say which of its issues are still open, and why.
-                  if (left.length) setError(`The goal is canceled, and ${left.length === 1 ? "one of its issues" : `${left.length} of its issues`} could not be closed: ${left.join("; ")}. Close ${left.length === 1 ? "it" : "them"} in ${trackerTitle(goal.tracker ?? "github")}.`);
-                }}
-              />
+            {phone ? (
+              <Group gap="sm" wrap="wrap" justify="flex-end">
+                {buttons.slice(0, PHONE_BUTTONS).map((b) => b.node)}
+                {buttons.length > PHONE_BUTTONS && (
+                  <Menu position="bottom-end" withinPortal>
+                    <Menu.Target>
+                      <ActionIcon variant="default" size={44} aria-label="More" title="More"><IconDots size={20} /></ActionIcon>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      {buttons.slice(PHONE_BUTTONS).map((b) => (
+                        <Menu.Item key={b.key} leftSection={b.icon} onClick={b.run ?? (() => hidden.current[b.key]?.querySelector("button")?.click())}>{b.label}</Menu.Item>
+                      ))}
+                    </Menu.Dropdown>
+                  </Menu>
+                )}
+                {/* A button with a dialog of its own stays mounted here, out of sight, so its dialog survives the menu closing. */}
+                {buttons.slice(PHONE_BUTTONS).filter((b) => b.own).map((b) => (
+                  <div key={b.key} hidden ref={(el) => { hidden.current[b.key] = el; }}>{b.node}</div>
+                ))}
+              </Group>
+            ) : (
+              buttons.map((b) => b.node)
             )}
           </>
         }
