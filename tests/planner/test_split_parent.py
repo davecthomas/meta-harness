@@ -245,6 +245,7 @@ async def test_a_refused_close_leaves_the_goal_met_and_the_next_sweep_tries_agai
     adapter.fail = ""
     saved = []
     monkeypatch.setattr(sweep, "_set_state", lambda ref, state: saved.append((ref, state)))
+
     async def nothing(*args, **kwargs):
         return []
 
