@@ -994,7 +994,14 @@ def test_an_uncounted_drive_is_none_of_the_tasks_tries_and_tasks_are_listed_by_w
         conn.execute("DELETE FROM supervisor.standing")
         standing.save(conn, task["id"], Decision("operator", "failed", "the task failed", ask="Retry it."))
         standing.save(conn, other["id"], Decision("scheduler", "queued", "it waits for the scheduler"))
-        paused = Decision("operator", "goal_not_active", "its goal is paused", ask="Resume the goal.")
+        paused = Decision(
+            "operator",
+            "goal_not_active",
+            "its goal is paused",
+            ask="Resume the goal.",
+            kind="goal_not_active",
+            facts={"goal": "paused"},
+        )
         standing.save(conn, held["id"], paused)
 
     yours = api.get("/v1/tasks?has_it=operator", headers=_as(CALLER_KEY)).json()
@@ -1009,6 +1016,14 @@ def test_an_uncounted_drive_is_none_of_the_tasks_tries_and_tasks_are_listed_by_w
     read = api.get(f"/v1/tasks/{task['id']}", headers=_as(CALLER_KEY)).json()["standing"]
     for served in (listed, read):
         assert (served["moves"], served["recommended"], served["diagnosis"]) == (["cancel"], None, None)
+    # What a person reads for the standing comes served with it: the decision's sentence when it has a kind, and the
+    # reason cleaned for a row with none.
+    from meta_harness import said
+
+    assert read["said"]["kind"] is None and read["said"]["raw"] == "the task failed"
+    kept = api.get(f"/v1/tasks/{held['id']}", headers=_as(CALLER_KEY)).json()["standing"]["said"]
+    assert kept["kind"] == "goal_not_active"
+    assert kept["text"] == said.kind_text("goal_not_active", {"goal": "paused"})
     assert api.get("/v1/tasks?has_it=scheduler", headers=_as(CALLER_KEY)).json()["total"] == 1
     assert api.get("/v1/tasks?has_it=nobody", headers=_as(CALLER_KEY)).status_code == 422
 

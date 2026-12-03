@@ -1,3 +1,4 @@
+import type { Served } from "./said";
 // The console's only way to Muxxy: the /v1 REST API, through the edge (src/meta_harness/edge).
 // In the cloud the edge needs a Google sign-in session (/auth); locally it names the operator itself.
 
@@ -189,6 +190,8 @@ export interface Task {
   held?: TaskHold | null;
   // Who has the task, from the supervisor: null for a closed task, or one it has not looked at yet.
   standing?: TaskStanding | null;
+  // What a person reads for the task's last status change, at every voice (said.py `served`).
+  said?: Served | null;
   // Whether the task has ended (closed, failed or canceled), as the Task API decides it.
   ended?: boolean;
 }
@@ -246,6 +249,8 @@ export interface TaskStanding {
   diagnosis?: Diagnosis | null;
   // What the task's reviews came to, in a sentence; empty when it has had none.
   saw?: string;
+  // What a person reads for the standing, at every voice (said.py `served`).
+  said?: Served | null;
 }
 
 // What the reader can open or do from a failure's message, where it covers more than one task. One task's own

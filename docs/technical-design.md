@@ -1875,6 +1875,10 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 - **Choices:** if a service can list valid values, offer that list and refuse unknown names. Mark saved values that no
   longer match. If the list can't be read, say why and allow typing.
 - **Updates:** use the shared signals, so every part that shows the work changes together (`goals/goalSync.ts`).
+- **Text:** a page draws server text about the state of work through `Said` (`components/Said.tsx`), at the reader's
+  voice, with the text as written in one `Details` fold. The task read and its standing carry that text as `said`.
+  `saidRules.test.ts` lists today's raw fields, unlinked names, time promises and error messages by file and code,
+  and fails each new one.
 - **Task timeline steps:** the Timeline tab opens on a list of the task's steps (`tasks/StepList.tsx`), with a summary of
   what Muxxy is doing now, from the task's status. Earlier tries are closed. The diagram is a second view.
 - **Task timeline:** each kind of box has its own icon and color (`tasks/kinds.ts`). Teal, red, yellow and gray show how

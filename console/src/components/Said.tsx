@@ -1,0 +1,39 @@
+import { Text } from "@mantine/core";
+import type { ReactNode } from "react";
+import { say, sayServed, type Served } from "../said";
+
+// What a person reads for a status change or a decision: the sentence the server wrote at the reader's voice
+// (said.py `served`), with the text as written one click away. The one place a page draws server text about the
+// state of work: docs/specs/what-muxxy-says.md, and the console's test of new cases (saidRules.test.ts).
+export function Said({ served, raw, inline = false }: { served?: Partial<Served> | null; raw?: string | null; inline?: boolean }) {
+  const written = (served?.raw ?? raw ?? "").trim();
+  // A record from before the server sent a sentence is cleaned here, inside Said only.
+  const text = served?.voices ? sayServed(served) : say(written);
+  if (!text) return null;
+  // Inside a sentence the page draws the fold once, after its paragraph (SaidDetails).
+  if (inline) return <>{text}</>;
+  const body = written && written !== text ? <Details>{written}</Details> : null;
+  return (
+    <>
+      <Text size="sm" span>{text}</Text>
+      {body}
+    </>
+  );
+}
+
+// The fold for a sentence drawn inline: the text as written, when it says more than the sentence.
+export function SaidDetails({ served, raw }: { served?: Partial<Served> | null; raw?: string | null }) {
+  const written = (served?.raw ?? raw ?? "").trim();
+  const text = served?.voices ? sayServed(served) : say(written);
+  return written && written !== text ? <Details>{written}</Details> : null;
+}
+
+// The one fold for text as written: a recorded reason, a model's id, an error's message. Closed until opened.
+export function Details({ children, label = "Details" }: { children: ReactNode; label?: string }) {
+  return (
+    <details data-testid="said-details" style={{ marginTop: 4 }}>
+      <summary style={{ cursor: "pointer", fontSize: "var(--mantine-font-size-xs)", color: "var(--mantine-color-dimmed)" }}>{label}</summary>
+      <Text size="xs" c="dimmed" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{children}</Text>
+    </details>
+  );
+}
