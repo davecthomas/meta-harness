@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { StepList, summary } from "./StepList";
 import { IconArrowBackUp, IconNote } from "@tabler/icons-react";
@@ -201,6 +202,8 @@ export function TaskPath(props: { system?: string | null; doing?: string | null;
   // A link that names a run opens on that run's step.
   const [picked, setPicked] = useState<string | null>(props.pick ?? null);
   const [view, setView] = useState<"list" | "diagram">(readView);
+  // Below Mantine's sm breakpoint the diagram runs top to bottom, at the screen's width.
+  const narrow = !!useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
   const choose = (next: string) => {
     setView(next as "list" | "diagram");
     try {
@@ -230,6 +233,16 @@ export function TaskPath(props: { system?: string | null; doing?: string | null;
   const said = summary(path, path.at(-1)!.now ? props.doing : null);
   const chosen = path.find((s) => s.key === picked) ?? null;
   const all = rows(path);
+  const pick = (s: Step) => {
+    // A box opens where its details are: a review its round in Reviews, a run its terminal, checks the
+    // Checks tab, a pull request its changes. A wait, which has nowhere else to go, opens below the path.
+    const target = opens(s);
+    if (target === "reviews") return props.onOpenReviews(s.round);
+    if (target === "terminal") return props.onOpenRun(s.runId!);
+    if (target && props.onOpenTab) return props.onOpenTab(target);
+    setPicked(picked === s.key ? null : s.key);
+    if (s.runId && picked !== s.key) props.onPickRun?.(s.runId);
+  };
   const width = COLUMNS.length * WIDE + (COLUMNS.length - 1) * GAP;
   return (
     <div data-testid="task-path">
@@ -252,6 +265,32 @@ export function TaskPath(props: { system?: string | null; doing?: string | null;
         <StepList path={path} events={props.events} now={now} pick={props.pick} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
       ) : (
       <>
+      {narrow ? (
+        <Stack gap="md" data-testid="path-stacked" style={{ minWidth: 0 }}>
+          {all.map((row, r) => (
+            <Stack key={row.steps[0].key} gap="xs" data-testid={`path-row-${r}`}>
+              {r > 0 && (
+                <Group gap={4} wrap="nowrap">
+                  <IconArrowBackUp size={13} color="var(--mantine-color-dimmed)" />
+                  <Text size="xs" c="dimmed">{row.back}</Text>
+                </Group>
+              )}
+              {COLUMNS.map((c, column) => {
+                const here = row.steps.filter((s) => s.column === column);
+                if (!here.length) return null;
+                return (
+                  <Stack key={c} gap={6} data-testid={`path-stage-${r}-${column}`}>
+                    <Text size="xs" fw={700} c="dimmed" tt="uppercase">{c}</Text>
+                    {here.map((s) => (
+                      <StepCard key={s.key} step={s} planner={props.planner} now={now} checks={props.system ? null : props.checks} picked={picked === s.key} onPick={() => pick(s)} />
+                    ))}
+                  </Stack>
+                );
+              })}
+            </Stack>
+          ))}
+        </Stack>
+      ) : (
       <div style={{ overflowX: "auto", paddingBottom: 8 }}>
         <div style={{ width, minWidth: width }}>
           <div style={{ display: "grid", gridTemplateColumns: `repeat(${COLUMNS.length}, ${WIDE}px)`, columnGap: GAP, marginBottom: 8 }}>
@@ -279,17 +318,7 @@ export function TaskPath(props: { system?: string | null; doing?: string | null;
                             now={now}
                             checks={props.system ? null : props.checks}
                             picked={picked === s.key}
-                            onPick={() => {
-                              // A box opens where its details are: a review its round in Reviews, a run its
-                              // terminal, checks the Checks tab, a pull request its changes. A wait, which has
-                              // nowhere else to go, opens below the path.
-                              const target = opens(s);
-                              if (target === "reviews") return props.onOpenReviews(s.round);
-                              if (target === "terminal") return props.onOpenRun(s.runId!);
-                              if (target && props.onOpenTab) return props.onOpenTab(target);
-                              setPicked(picked === s.key ? null : s.key);
-                              if (s.runId && picked !== s.key) props.onPickRun?.(s.runId);
-                            }}
+                            onPick={() => pick(s)}
                           />
                         ))}
                       </Stack>
@@ -301,6 +330,7 @@ export function TaskPath(props: { system?: string | null; doing?: string | null;
           })}
         </div>
       </div>
+      )}
       {chosen && <Picked step={chosen} events={props.events} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />}
       </>
       )}
