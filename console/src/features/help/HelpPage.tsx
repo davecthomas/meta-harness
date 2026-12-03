@@ -27,7 +27,7 @@ function Marked({ text }: { text: string }) {
     parts.push(
       found[2]
         ? <Anchor key={found.index} component={Link} to={addressOf(found[2])} inherit>{found[1]}</Anchor>
-        : <Code key={found.index} fz="0.9em">{found[3]}</Code>,
+        : <Code key={found.index} fz="0.9em" className="mh-help-code">{found[3]}</Code>,
     );
     at = found.index + found[0].length;
   }

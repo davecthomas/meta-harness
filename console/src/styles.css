@@ -139,6 +139,15 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
 .mh-card-link .mh-card-link-target:focus-visible { outline: none; }
 .mh-card-link:has(.mh-card-link-target:focus-visible) { outline: 2px solid var(--mantine-primary-color-filled); outline-offset: 2px; }
 
+/* Help on a phone (below Mantine's sm, 48em): the logo takes at most a third of the screen's height, its
+   wordmark stays within the screen's width, and inline code in the topics wraps at the screen edge. */
+@media (max-width: 47.99em) {
+  .splash[data-where="help"] .splash-octopus { max-height: 33.333vh; width: min(70vw, 33.333vh); }
+  .splash[data-where="help"] .splash-name,
+  .splash[data-where="help"] .splash-wordmark { max-width: 100%; }
+  .mh-help-code { overflow-wrap: anywhere; }
+}
+
 /* Header controls below the sm breakpoint (48em): 44 px touch targets, and Stop everything as an icon so the
    bar fits a 360 px screen. Its name stays as the button's label. */
 @media (max-width: 47.99em) {
