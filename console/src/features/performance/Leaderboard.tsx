@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Card, Group, Modal, Stack, Table, Text } from "@mantine/core";
 import symbol from "../../brand/muxxy-symbol.svg";
 import type { Board, BoardRow } from "./api";
@@ -39,36 +40,47 @@ export function along(value: number, ticks: number[]): number {
 }
 
 export function BoardChart({ board }: { board: Board }) {
+  // Below the sm breakpoint a name goes above its bar and wraps, so it shows in full.
+  const phone = useMediaQuery("(max-width: 47.99em)") ?? false;
   if (board.rows.length === 0) return null;
   const ticks = decades(board.rows.map((r) => r.value));
+  const side = phone ? 0 : 210;
   return (
     <Card withBorder padding="lg" mb="lg" data-testid="board-chart">
       <Group justify="space-between" align="baseline" wrap="wrap" gap="xs" mb="sm">
         <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Harness Efficiency Leaderboard · dollar-hours per successful task</Text>
       </Group>
       <Stack gap={4} role="list" aria-label="Dollar-hours per successful task, cheapest first">
-        {board.rows.map((row) => (
-          <Group key={`${row.rank}`} gap="sm" wrap="nowrap" role="listitem" data-testid={row.muxxy ? "board-bar-muxxy" : "board-bar"}>
-            <Text size="xs" w={210} ta="right" fw={row.muxxy ? 700 : 400} c={row.muxxy ? undefined : "dimmed"} lineClamp={1} style={{ flex: "none" }}>
+        {board.rows.map((row) => {
+          const name = (
+            <Text size="xs" w={phone ? undefined : 210} ta={phone ? "left" : "right"} fw={row.muxxy ? 700 : 400} c={row.muxxy ? undefined : "dimmed"} lineClamp={phone ? undefined : 1} style={{ flex: "none" }}>
               <Name row={row} size={14} />
             </Text>
-            <div style={{ position: "relative", flex: 1, height: 16, borderLeft: "1px solid var(--mantine-color-default-border)" }}>
-              {ticks.slice(1).map((tick) => (
-                <div key={tick} aria-hidden style={{ position: "absolute", left: `${along(tick, ticks) * 100}%`, top: 0, bottom: 0, borderLeft: "1px dashed var(--mantine-color-default-border)" }} />
-              ))}
-              <div
-                style={{
-                  position: "absolute", left: 0, top: 3, height: 10, borderRadius: 2,
-                  width: `max(3px, ${along(row.value, ticks) * 100}%)`,
-                  background: row.muxxy ? "var(--mantine-color-violet-5)" : "var(--mantine-color-gray-6)",
-                }}
-              />
-            </div>
-            <Text size="xs" w={52} fw={row.muxxy ? 700 : 400} style={{ flex: "none", fontVariantNumeric: "tabular-nums" }}>{figure(row.value)}</Text>
-          </Group>
-        ))}
+          );
+          return (
+            <Stack key={`${row.rank}`} gap={2} role="listitem" data-testid={row.muxxy ? "board-bar-muxxy" : "board-bar"}>
+              {phone && name}
+              <Group gap="sm" wrap="nowrap">
+                {!phone && name}
+                <div style={{ position: "relative", flex: 1, height: 16, borderLeft: "1px solid var(--mantine-color-default-border)" }}>
+                  {ticks.slice(1).map((tick) => (
+                    <div key={tick} aria-hidden style={{ position: "absolute", left: `${along(tick, ticks) * 100}%`, top: 0, bottom: 0, borderLeft: "1px dashed var(--mantine-color-default-border)" }} />
+                  ))}
+                  <div
+                    style={{
+                      position: "absolute", left: 0, top: 3, height: 10, borderRadius: 2,
+                      width: `max(3px, ${along(row.value, ticks) * 100}%)`,
+                      background: row.muxxy ? "var(--mantine-color-violet-5)" : "var(--mantine-color-gray-6)",
+                    }}
+                  />
+                </div>
+                <Text size="xs" w={52} fw={row.muxxy ? 700 : 400} style={{ flex: "none", fontVariantNumeric: "tabular-nums" }}>{figure(row.value)}</Text>
+              </Group>
+            </Stack>
+          );
+        })}
         <Group gap="sm" wrap="nowrap" aria-hidden>
-          <div style={{ width: 210, flex: "none" }} />
+          <div style={{ width: side, flex: "none" }} />
           <div style={{ position: "relative", flex: 1, height: 16 }}>
             {ticks.map((tick) => (
               <Text key={tick} size="xs" c="dimmed" style={{ position: "absolute", left: `${along(tick, ticks) * 100}%`, transform: "translateX(-50%)" }}>
@@ -78,7 +90,7 @@ export function BoardChart({ board }: { board: Board }) {
           </div>
           <div style={{ width: 52, flex: "none" }} />
         </Group>
-        <Text size="xs" c="dimmed" data-testid="board-scale-note" style={{ marginLeft: 222 }}>
+        <Text size="xs" c="dimmed" data-testid="board-scale-note" style={{ marginLeft: phone ? 0 : 222 }}>
           Logarithmic scale
         </Text>
       </Stack>

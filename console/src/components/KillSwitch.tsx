@@ -122,7 +122,7 @@ export function KillSwitchButton() {
     return (
       <>
         <Tooltip label="Muxxy could not read the kill switch. This still stops every running task and starts no new ones">
-          <Button size="xs" color="red" variant="light" leftSection={<IconPlayerStop size={14} />} onClick={() => setChange("stop")}>
+          <Button className="header-stop" aria-label="Stop everything" size="xs" color="red" variant="light" leftSection={<IconPlayerStop size={14} />} onClick={() => setChange("stop")}>
             Stop everything
           </Button>
         </Tooltip>
@@ -136,12 +136,12 @@ export function KillSwitchButton() {
   return (
     <>
       {state.engaged ? (
-        <Button size="xs" color="teal" leftSection={<IconPlayerPlay size={14} />} onClick={() => setChange("lift")}>
+        <Button className="header-stop" aria-label="Lift kill switch" size="xs" color="teal" leftSection={<IconPlayerPlay size={14} />} onClick={() => setChange("lift")}>
           Lift kill switch
         </Button>
       ) : (
         <Tooltip label="Kill switch: stops every running task and starts no new ones">
-          <Button size="xs" color="red" variant="light" leftSection={<IconPlayerStop size={14} />} onClick={() => setChange("stop")}>
+          <Button className="header-stop" aria-label="Stop everything" size="xs" color="red" variant="light" leftSection={<IconPlayerStop size={14} />} onClick={() => setChange("stop")}>
             Stop everything
           </Button>
         </Tooltip>
