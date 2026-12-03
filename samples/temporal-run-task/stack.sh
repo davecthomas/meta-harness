@@ -547,8 +547,9 @@ cmd_run() {
       wait "$run_pid" || status=$?
       cat "$RUNS_DIR/$REF/run-start.log"
       [ "$status" -eq 0 ] || { log "run start ended with status $status"; exit 1; }
-      [ "$(grep -c '^run: run ' "$RUNS_DIR/$REF/run-start.log")" = 1 ] \
-        || { log "expected exactly one run"; exit 1; }
+      # The review loop adds a review run, so count the runs that are not reviews.
+      [ "$(grep '^run: run ' "$RUNS_DIR/$REF/run-start.log" | grep -vc 'tier review')" = 1 ] \
+        || { log "expected exactly one run besides the review"; exit 1; }
       grep -q '^run: run 1 on .*: finished' "$RUNS_DIR/$REF/run-start.log" \
         || { log "expected run 1 to finish"; exit 1; }
       ! grep -q 'model call failed' worker.log || { log "a turn failed. See worker.log"; exit 1; }
