@@ -1,5 +1,6 @@
 """A user's own model provider keys (docs/specs/multi-user.md): set, see and remove them. Never a key back."""
 
+import contextvars
 import json
 import uuid
 
@@ -356,8 +357,10 @@ def test_a_model_call_to_the_gateway_names_the_payers_profile_and_no_other_call_
     with owners.acting_as(None):
         assert stamped("http://gateway.test/v1/structured") is None, "a service's own request"
     # Work that names nobody, not even the deployment, would put a user's work on the deployment's keys.
+    # In a context that never named anyone, as a loop a service starts: another test's request may have named
+    # someone in this thread's own context.
     with pytest.raises(user_keys.NoPayer, match="named nobody to pay"):
-        stamped("http://gateway.test/v1/structured")
+        contextvars.Context().run(stamped, "http://gateway.test/v1/structured")
     assert stamped("http://elsewhere.test/v1/structured") is None, "only a model call to the gateway is refused"
     with owners.acting_as(ana):
         assert stamped("http://gateway.test/v1/structured") == user_keys.user_id(ana), "a console user pays"
