@@ -35,21 +35,55 @@ if ! command -v docker >/dev/null || ! command -v redis-server >/dev/null; then
   apt-get install -y -q git make curl jq ca-certificates python3 docker.io redis-server
 fi
 systemctl enable --now docker redis-server
+# fetch_archive URL SHA256 FILE: downloads a release archive to FILE and checks its SHA-256 against the hash
+# written in this script. A wrong hash stops the boot, and the log names the file that failed. The archive is
+# unpacked by the caller, never run.
+fetch_archive() {
+  local url=$1 sha=$2 file=$3
+  curl -sSfL --retry 3 -o "$file" "$url"
+  if ! echo "$sha  $file" | sha256sum --check --status; then
+    log "the SHA-256 of $file does not match the hash in boot.sh (downloaded from $url). Nothing was installed."
+    return 1
+  fi
+}
+TOOLS_TMP=$(mktemp -d)
+trap 'rm -rf "$TOOLS_TMP"' EXIT
+UV_VERSION=0.12.5
+UV_SHA256=68a509da24b06b4223a1c0175fb5eb5bc79342b76cbeff0cfe51ac3f5b17b6b2
 if [ ! -x /usr/local/bin/uv ]; then
-  curl -LsSf https://astral.sh/uv/0.12.5/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+  fetch_archive "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
+    "$UV_SHA256" "$TOOLS_TMP/uv.tar.gz"
+  tar -xzf "$TOOLS_TMP/uv.tar.gz" -C /usr/local/bin --strip-components=1 \
+    uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
 fi
+TEMPORAL_VERSION=1.10.0
+TEMPORAL_SHA256=521f461f3d108902763bb71e85cd0fd382dc9357b59604ae03da6ae734d16890
 if [ ! -x /usr/local/bin/temporal ]; then
-  curl -sSf https://temporal.download/cli.sh | sh -s -- --version v1.10.0 --dir /usr/local/temporal
+  fetch_archive "https://github.com/temporalio/cli/releases/download/v${TEMPORAL_VERSION}/temporal_cli_${TEMPORAL_VERSION}_linux_amd64.tar.gz" \
+    "$TEMPORAL_SHA256" "$TOOLS_TMP/temporal.tar.gz"
+  mkdir -p /usr/local/temporal/bin
+  tar -xzf "$TOOLS_TMP/temporal.tar.gz" -C /usr/local/temporal/bin temporal
   ln -sf /usr/local/temporal/bin/temporal /usr/local/bin/temporal
 fi
 
 # The Ops Agent ships the journal, every mh-* unit's output, to Cloud Logging for the console's Logs page.
-# Pinned to major version 2. Logs are a convenience: a failure here is logged and never stops a boot or
+# Installed from Google's signed apt repository, pinned to major version 2. Logs are a convenience: a failure here is logged and never stops a boot or
 # an update. It runs near the end, once this commit is checked out.
 ops_agent() {
   if ! systemctl list-unit-files google-cloud-ops-agent.service >/dev/null 2>&1; then
-    curl -fsSo /tmp/add-ops-agent-repo.sh https://dl.google.com/cloudagents/add-google-cloud-ops-agent-repo.sh
-    bash /tmp/add-ops-agent-repo.sh --also-install --version=2.*.*
+    local key=/usr/share/keyrings/google-cloud-ops-agent.gpg codename
+    # Google's signing key, in a keyring file that only this repository's entry trusts (signed-by=).
+    curl -fsSL --retry 3 -o "$TOOLS_TMP/ops-agent-key" https://packages.cloud.google.com/apt/doc/apt-key.gpg || return 1
+    if grep -q "BEGIN PGP" "$TOOLS_TMP/ops-agent-key"; then
+      gpg --dearmor -o "$key" <"$TOOLS_TMP/ops-agent-key" || return 1
+    else
+      install -m 0644 "$TOOLS_TMP/ops-agent-key" "$key" || return 1
+    fi
+    codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+    echo "deb [signed-by=$key] https://packages.cloud.google.com/apt google-cloud-ops-agent-$codename-all main" \
+      >/etc/apt/sources.list.d/google-cloud-ops-agent.list || return 1
+    apt-get update -q || return 1
+    apt-get install -y -q 'google-cloud-ops-agent=2.*' || return 1
   fi
   if ! cmp -s "$MH/deploy/vm/ops-agent.yaml" /etc/google-cloud-ops-agent/config.yaml; then
     install -m 0644 "$MH/deploy/vm/ops-agent.yaml" /etc/google-cloud-ops-agent/config.yaml
