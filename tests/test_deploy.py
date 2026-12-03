@@ -992,3 +992,37 @@ def test_the_gateway_restart_waits_for_running_calls_and_systemd_waits_longer():
     graceful = int(re.search(r"--timeout-graceful-shutdown (\d+)", unit).group(1))
     stop = int(re.search(r"^TimeoutStopSec=(\d+)$", unit, re.M).group(1))
     assert stop > graceful, "systemd waits longer than uvicorn does"
+
+
+def _boot_lines() -> list[str]:
+    text = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    return [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+
+
+def test_boot_pipes_no_download_into_a_shell():
+    for line in _boot_lines():
+        assert not re.search(r"\|\s*(env\s+\S+=\S+\s+)*(sudo\s+)?(ba|z)?sh\b", line), line
+
+
+def test_boot_runs_no_downloaded_install_script():
+    text = "\n".join(_boot_lines())
+    assert "install.sh" not in text
+    assert "cli.sh" not in text
+    assert "add-ops-agent-repo" not in text and "add-google-cloud-ops-agent-repo" not in text
+    assert not re.search(r"\b(ba)?sh\s+/tmp/", text)
+
+
+def test_boot_checks_the_uv_and_temporal_archives_before_unpacking():
+    text = "\n".join(_boot_lines())
+    assert "sha256sum --check" in text
+    for name, var in (("uv", "UV_SHA256"), ("temporal", "TEMPORAL_SHA256")):
+        assert re.search(rf"^{var}=[0-9a-f]{{64}}$", text, re.M), var
+        fetch = text.index(f'"${var}"')
+        unpack = text.index(f'tar -xzf "$TOOLS_TMP/{name}.tar.gz"')
+        assert fetch < unpack
+
+
+def test_boot_installs_the_ops_agent_from_the_signed_repository():
+    text = "\n".join(_boot_lines())
+    assert "signed-by=" in text
+    assert "google-cloud-ops-agent=2.*" in text
