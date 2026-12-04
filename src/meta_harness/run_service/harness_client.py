@@ -125,12 +125,12 @@ def describe(event: dict[str, Any]) -> str | None:
         case "tool_call":
             return f"runs tool {d['tool']} {json.dumps(d['args'], ensure_ascii=False)[:160]}"
         case "tool_result":
-            return f"tool {d['tool']} failed: {str(d['output'])[:160]}" if d["is_error"] else f"tool {d['tool']} done"
+            return f"tool {d['tool']} failed: {d['output']}" if d["is_error"] else f"tool {d['tool']} done"
         case "file_changed":
             return f"file changed: {d['path']}"
         case "turn_finished":
             text = " ".join(str(d.get("text") or "").split())
-            return f"turn {d['turn']} finished: {text[:200]}" if text else f"turn {d['turn']} finished"
+            return f"turn {d['turn']} finished: {text}" if text else f"turn {d['turn']} finished"
         case "compacted":
             return f"pi compacted the conversation ({d['reason']})"
         case "run_finished":
