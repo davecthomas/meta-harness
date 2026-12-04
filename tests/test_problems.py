@@ -143,3 +143,52 @@ def test_each_reported_problem_is_something_the_sysadmin_is_told_of_with_the_log
     assert first["search"] == "could not read goal g-1: timeout. Reload the page" and first["signature"] == "abc"
     assert second["what"] == "The tasks reported a warning once in the last day: no billing export table yet."
     assert actions.for_problems([]) == []
+
+
+def test_version_2_says_where_it_was_logged_its_mark_and_the_tasks_and_goals_it_named():
+    """System health keeps each problem for a week from these (meta_harness/health, VL-15200)."""
+    sent: list[tuple[dict, dict]] = []
+    reporter = problems.Reporter("planner", lambda kind, payload, **fields: sent.append((payload, fields)))
+    record = logging.LogRecord(
+        "meta_harness.planner",
+        logging.WARNING,
+        "/srv/mh/src/meta_harness/planner/updates.py",
+        42,
+        "goal %s and task %s could not be written",
+        ("g-073fb2a27c1c", "t-61885281a206"),
+        None,
+    )
+    record.problem = "setup"
+
+    reporter.emit(record)
+
+    payload, fields = sent[0]
+    assert fields["schema_version"] == problems.VERSION == 2
+    assert payload["logger"] == "meta_harness.planner"
+    assert (payload["path"], payload["line"]) == ("src/meta_harness/planner/updates.py", 42)
+    assert payload["mark"] == "setup"
+    assert payload["named"] == ["g-073fb2a27c1c", "t-61885281a206"]
+    # A mark that is not a kind is left out.
+    other = logging.LogRecord("meta_harness.x", logging.ERROR, "/x.py", 1, "boom", (), None)
+    other.problem = "urgent"
+    reporter.emit(other)
+    assert "mark" not in sent[1][0] and sent[1][0]["named"] == []
+
+
+def test_a_held_hour_sends_every_id_it_named_and_when_it_began():
+    """Review of VL-15200: the ids held records named were lost, and their count was stamped with the send."""
+    sent: list[dict] = []
+    clock, wall = [0.0], [1_000_000.0]
+    reporter = problems.Reporter(
+        "planner", lambda kind, payload, **fields: sent.append(payload), clock=lambda: clock[0], wall=lambda: wall[0]
+    )
+    for n in range(3):
+        clock[0], wall[0] = 60.0 * n, 1_000_000.0 + 60 * n
+        reporter.emit(_record(logging.WARNING, "task %s could not be read", f"t-00000000000{n}"))
+    clock[0] = problems.HOLD_SECONDS + 1
+    reporter.emit(_record(logging.WARNING, "task %s could not be read", "t-000000000009"))
+
+    assert len(sent) == 2
+    held = sent[1]
+    assert held["count"] == 3 and held["named"] == ["t-000000000001", "t-000000000002", "t-000000000009"]
+    assert held["held_since"].startswith("1970-01-12T13:47:40")

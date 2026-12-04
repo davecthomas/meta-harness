@@ -17,6 +17,10 @@ The same problem is sent once an hour at most, with how many times it happened s
 problem that repeats every few seconds is one item and not a flood. A problem is the same when the same line
 of code logged it: its logger and its message before the values were filled in.
 
+Version 2 of the event also says where the problem was logged (its logger, file and line), the kind its log
+call marked it with, if any (`extra={"problem": "setup"}`), and the task and goal ids its message named. System
+health (meta_harness/health) keeps each problem for a week from these, and works out its kind and priority.
+
 A service calls `install` once at startup. Nothing here raises: a problem that cannot be reported is dropped,
 since reporting it is not worth a service.
 """
@@ -39,6 +43,25 @@ RETRY = re.compile(r"trying again in|try \d+ of \d+|; retrying|will retry|is tri
 # Loggers whose records are never sent: the event client's own (it would report its own failure to report), and
 # libraries that log at warning for what is not this deployment's to fix.
 SKIPPED = ("meta_harness.events", "meta_harness.problems", "httpx", "httpcore", "asyncio", "uvicorn.access")
+# The kinds a log call may mark its problem with, as `extra={"problem": kind}` (docs/specs/system-health.md).
+MARKS = ("setup", "work", "defect")
+# A task's or a goal's id in a message: what the problem is about.
+NAMED = re.compile(r"\b[tg]-[0-9a-f]{12}\b")
+# The event's version with where the problem was logged, its mark and what it named.
+VERSION = 2
+
+
+def where(record: logging.LogRecord) -> str:
+    """The file that logged the record, from the package down, as GitHub shows it under src/."""
+    path = str(record.pathname or "").replace("\\", "/")
+    found = path.rfind("/meta_harness/")
+    return f"src{path[found:]}" if found >= 0 else path.rsplit("/", 1)[-1]
+
+
+def mark(record: logging.LogRecord) -> str | None:
+    """The kind the log call marked its problem with, or None when it marked none."""
+    found = getattr(record, "problem", None)
+    return found if found in MARKS else None
 
 
 def signature(record: logging.LogRecord) -> str:
@@ -64,14 +87,23 @@ def reportable(record: logging.LogRecord) -> bool:
 class Reporter(logging.Handler):
     """Sends each reportable record on as a `service_problem` event, the same one once an hour at most."""
 
-    def __init__(self, service: str, emit: Callable[..., Any], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        service: str,
+        emit: Callable[..., Any],
+        clock: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
+    ) -> None:
         super().__init__(level=logging.WARNING)
         self.service = service
         self._emit = emit
         self._clock = clock
+        self._wall = wall
         self._lock = threading.Lock()
-        # For each problem: when it was last sent, and how many times it has happened since.
-        self._seen: dict[str, tuple[float, int]] = {}
+        # For each problem: when it was last sent, how many times it has happened since, when the first of those
+        # happened (wall clock), and the task and goal ids they named. A held record's ids and time are kept, so
+        # the next send says what the hour held and when, not only what its own record said.
+        self._seen: dict[str, tuple[float, int, float | None, frozenset[str]]] = {}
         self._sending = threading.local()
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -83,29 +115,47 @@ class Reporter(logging.Handler):
                 return
             name = signature(record)
             now = self._clock()
+            message = record.getMessage()
+            named = frozenset(NAMED.findall(message))
             with self._lock:
-                last, waiting = self._seen.get(name, (None, 0))
+                last, waiting, held_since, held_named = self._seen.get(name, (None, 0, None, frozenset()))
                 if last is not None and now - last < HOLD_SECONDS:
-                    self._seen[name] = (last, waiting + 1)
+                    since = held_since if held_since is not None else self._wall()
+                    self._seen[name] = (last, waiting + 1, since, held_named | named)
                     return
-                self._seen[name] = (now, 0)
+                self._seen[name] = (now, 0, None, frozenset())
             self._sending.now = True
             try:
+                marked = mark(record)
                 self._emit(
                     EVENT,
                     {
                         "service": self.service,
                         "level": record.levelname,
                         "signature": name,
-                        "message": record.getMessage()[:MESSAGE_CHARS],
+                        "message": message[:MESSAGE_CHARS],
                         "count": waiting + 1,
+                        "logger": record.name,
+                        "path": where(record),
+                        "line": record.lineno,
+                        **({"mark": marked} if marked else {}),
+                        "named": sorted(named | held_named),
+                        # When the first held record happened: the held part of `count` is counted then.
+                        **({"held_since": _iso(held_since)} if waiting and held_since is not None else {}),
                     },
                     actor=self.service,
+                    schema_version=VERSION,
                 )
             finally:
                 self._sending.now = False
         except Exception:  # noqa: BLE001 - reporting a problem never becomes one
             return
+
+
+def _iso(at: float) -> str:
+    from datetime import UTC, datetime
+
+    return datetime.fromtimestamp(at, UTC).isoformat()
 
 
 def install(service: str, emit: Callable[..., Any]) -> Reporter:

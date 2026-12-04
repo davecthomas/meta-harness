@@ -57,7 +57,7 @@ from meta_harness import fallback, outbound
 from meta_harness import charter
 from meta_harness import said as plain_words
 from meta_harness.outbound import rules as writing_rules
-from meta_harness import acting, auth, db, github_user, overrides, owners, retrying, user_keys
+from meta_harness import acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
 from meta_harness.config import api as config_api
 from meta_harness.config import programs as config_programs
@@ -151,6 +151,7 @@ from meta_harness.supervisor import explain, ledger
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
+from meta_harness.health import store as health_store
 from meta_harness.tasks.client import TaskApiError, TaskClient
 
 log = logging.getLogger("meta_harness.planner")
@@ -660,11 +661,23 @@ def create_app(
             log.error("planner: could not list the goals for the %s: %s: %s", what, type(err).__name__, err)
             return []
 
+    def health_sweep() -> None:
+        """System health's pass: outside systems' health read once, so an outage behind a problem says so as the
+        list of needs reads it (actions.waits_out). Never raises."""
+        try:
+            systems = outside.health_now()
+        except Exception as err:  # noqa: BLE001 - a problem is then judged with no outage behind it
+            log.warning("system health: outside systems' health could not be read: %s", err)
+            systems = None
+        health_store.sweep(events, lambda problem: actions.waits_out(problem, systems))
+
     async def sweep_forever() -> None:
         followed_up_at: float | None = None
         alerts_read_at: float | None = None
         while True:
             await each(await listed(swept_goals, "sweep"), sweep_one, "sweep")
+            # System health: each problem the services logged, kept with its kind and priority (meta_harness/health).
+            await asyncio.to_thread(health_sweep)
             # A goal no sweep covers, a met one most of all, keeps its issues' labels and its canceled tasks'
             # pull request ends true for costs by label and by outcome, less often.
             now = asyncio.get_running_loop().time()

@@ -1900,6 +1900,11 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 
 - **Errors:** every error says what to do. `problems.py` reports the same error, or the same warning that isn't a
   retry, at most once an hour. Admins see the last day's problems and any settings using fallbacks in `GET /v1/needs`.
+- **System health** (`health/`, docs/specs/system-health.md): version 2 of `service_problem` also says where the
+  problem was logged, the kind its log call marked (`extra={"problem": "setup"}`) and the tasks and goals it named.
+  Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
+  out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
+  `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.
 - **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the
   [grant counter](#spend), not the gateway's cost log.
 

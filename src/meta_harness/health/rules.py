@@ -1,0 +1,121 @@
+"""A logged problem's kind and priority, from its log call's mark and its sightings (docs/specs/system-health.md).
+
+The kind decides what happens to a problem. A log call that knows its kind marks it, and that mark wins. Otherwise
+the first rule that matches decides: an outside system's outage behind it; a warning that names the same few tasks
+or goals, which belongs to that work; and every other problem, which is a defect Muxxy may file and fix.
+
+Only a defect has a priority. It is high while any line holds: its count or its spread over the last day, or hours
+on end with no hour free of it, which the sysadmin sets; or an ERROR the scheduler or the run service logged in the
+last day, which stopped tasks. A problem the setting lines made high falls only after a day under all of them, so
+it never flaps. One the ERROR rule alone made high falls once that day no longer holds such an ERROR.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+OUTAGE, SETUP, WORK, DEFECT = "outage", "setup", "work", "defect"
+KINDS = (OUTAGE, SETUP, WORK, DEFECT)
+HIGH, NORMAL = "high", "normal"
+# What made a problem high: the sysadmin's lines, or the ERROR rule.
+BY_LINES, BY_ERROR = "lines", "error"
+# The levels a defect is at whatever names it.
+ERRORS = ("ERROR", "CRITICAL")
+# The services whose ERROR stops tasks from starting or finishing.
+STOPPING = ("scheduler", "run service")
+# How many different tasks or goals a warning may name in a week and still belong to that work.
+SPREAD_WEEK = 3
+# The longest gap between two sightings of a problem that goes on: the reporter holds a problem an hour, then
+# sends at its next record, so a problem every fifty minutes is sent about every hundred.
+GAP = timedelta(hours=2)
+DAY = timedelta(days=1)
+
+
+@dataclass(frozen=True)
+class Lines:
+    """The sysadmin's lines for a high defect (the System health settings' `high.*`), with the spec's defaults."""
+
+    per_day: int = 20
+    spread: int = 3
+    hours: int = 6
+
+
+@dataclass(frozen=True)
+class Sighting:
+    """One report of a problem: when, from which service, at what level, how many times since the last one, and
+    the task and goal ids its message named."""
+
+    at: datetime
+    service: str
+    level: str
+    count: int
+    named: tuple[str, ...] = ()
+
+
+def kind(mark: str | None, sightings: list[Sighting], outage: bool) -> str:
+    """The problem's kind from its mark and its last week of sightings. outage: an outside system's outage is
+    behind it (actions.waits_out)."""
+    if mark in (SETUP, WORK, DEFECT):
+        return mark
+    if outage:
+        return OUTAGE
+    if any(s.level in ERRORS for s in sightings):
+        return DEFECT
+    named = {n for s in sightings for n in s.named}
+    if sightings and all(s.named for s in sightings) and len(named) < SPREAD_WEEK:
+        return WORK
+    return DEFECT
+
+
+def hours_on_end(sightings: list[Sighting], now: datetime) -> float:
+    """How many hours the problem has gone on up to now with no hour free of it: 0 when it last happened more than
+    a gap ago."""
+    times = sorted((s.at for s in sightings), reverse=True)
+    if not times or now - times[0] > GAP:
+        return 0.0
+    start = times[0]
+    for at in times[1:]:
+        if start - at > GAP:
+            break
+        start = at
+    return (now - start).total_seconds() / 3600
+
+
+def lines_hold(sightings: list[Sighting], lines: Lines, now: datetime) -> bool:
+    """Whether any of the sysadmin's lines holds: its count or its spread over the last day, or its hours on end."""
+    day = [s for s in sightings if now - s.at <= DAY]
+    if sum(s.count for s in day) >= lines.per_day:
+        return True
+    if len({n for s in day for n in s.named}) >= lines.spread:
+        return True
+    return hours_on_end(sightings, now) >= lines.hours
+
+
+def error_holds(sightings: list[Sighting], now: datetime) -> bool:
+    """Whether the scheduler or the run service logged it at ERROR in the last day."""
+    return any(now - s.at <= DAY and s.level in ERRORS and s.service in STOPPING for s in sightings)
+
+
+@dataclass(frozen=True)
+class Priority:
+    """A problem's priority, what made it high, and when the lines last stopped holding for one they made high."""
+
+    priority: str = NORMAL
+    high_by: str | None = None
+    quiet_since: datetime | None = None
+
+
+def priority(
+    of_kind: str, sightings: list[Sighting], lines: Lines, now: datetime, was: Priority = Priority()
+) -> Priority:
+    """The problem's priority now, from what it was at the last sweep. Only a defect is ever high."""
+    if of_kind != DEFECT:
+        return Priority()
+    if lines_hold(sightings, lines, now):
+        return Priority(HIGH, BY_LINES)
+    if was.priority == HIGH and was.high_by == BY_LINES:
+        quiet = was.quiet_since or now
+        if now - quiet < DAY:
+            return Priority(HIGH, BY_LINES, quiet)
+    if error_holds(sightings, now):
+        return Priority(HIGH, BY_ERROR)
+    return Priority()
