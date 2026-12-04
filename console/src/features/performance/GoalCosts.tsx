@@ -4,6 +4,7 @@ import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { DataTable, ErrorAlert, SectionTitle } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { usd } from "../../money";
 import { CHART_CSS, seriesColor } from "./CostChart";
 import type { GoalCosts as Found } from "./api";
@@ -50,7 +51,7 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
   const [listed, setListed] = useState(false);
   useEffect(() => {
     setError(null);
-    api.goalCosts({ from, to }).then(setFound, (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.goalCosts({ from, to }).then(setFound, (err) => setError(errorText(err)));
   }, [from, to]);
   if (error) return <ErrorAlert error={error} />;
   if (!found || !found.goals.length) return null;
