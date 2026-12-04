@@ -112,7 +112,9 @@ def _export_table(http: httpx.Client, headers: dict, dataset: str) -> str:
     project, name = dataset.split(".")
     listed = http.get(TABLES_URL.format(project=project, dataset=name), headers=headers, params={"maxResults": 1000})
     if listed.status_code != 200:
-        raise CloudCostError(f"BigQuery would not list {dataset}'s tables ({listed.status_code}): {said.capped(listed.text)}")
+        raise CloudCostError(
+            f"BigQuery would not list {dataset}'s tables ({listed.status_code}): {said.capped(listed.text)}"
+        )
     tables = [t["tableReference"]["tableId"] for t in listed.json().get("tables") or []]
     for prefix in EXPORT_PREFIXES:
         found = sorted(t for t in tables if t.startswith(prefix))
