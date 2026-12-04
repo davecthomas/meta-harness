@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { beforeEach, expect, test } from "vitest";
-import type { MhEvent } from "../../api";
+import type { MhEvent, TaskStanding } from "../../api";
 import { theme } from "../../theme";
 import { TaskPath } from "./TaskPath";
 import { steps } from "./path";
@@ -35,27 +35,28 @@ const RETRIED = (): MhEvent[] => [
   ev("pull_request_checks", { state: "pending", failed: [] }, 1),
 ];
 
-function show(events: MhEvent[], doing?: string) {
+function show(events: MhEvent[], standing?: TaskStanding) {
   render(
     <MantineProvider theme={theme}>
-      <TaskPath events={events} doing={doing} onOpenRun={() => undefined} onOpenReviews={() => undefined} />
+      <TaskPath events={events} standing={standing} onOpenRun={() => undefined} onOpenReviews={() => undefined} />
     </MantineProvider>,
   );
 }
 
 beforeEach(() => localStorage.clear());
 
-test("the steps are one list by default: the earlier try is closed and named, and Now is only on the last step", () => {
+const STANDING = { owner: "workflow", situation: "running", reason: "", ask: null, since: "2026-12-01T19:50:00Z", checked_at: "2026-12-01T19:50:00Z", attempts: 0, last_error: null, step: { name: "Running", owner: "workflow" } } as TaskStanding;
+
+test("the steps are one list by default: the earlier try is closed and named, and no step is marked Now", () => {
   const events = RETRIED();
-  show(events, "its pull request is open, waiting for its checks at 0123456789ab");
+  show(events, STANDING);
   const list = screen.getByTestId("step-list");
-  expect(within(list).getByTestId("try-1").textContent).toBe("▸ Try 1: run 1 finished, but pi changed nothing. Muxxy ran it again.");
+  expect(within(list).getByTestId("try-1").textContent).toBe("▸ Try 1: Run 1 finished, but pi changed nothing. Muxxy ran it again.");
   expect(within(list).queryByText(/Earlier try failed/)).toBeNull();
-  const marked = within(list).getAllByText("Now");
-  expect(marked).toHaveLength(1);
-  const path = steps(events);
-  expect(screen.getByTestId(`list-step-${path.at(-1)!.key}`).textContent).toContain("Now");
-  expect(screen.getByTestId("path-summary").textContent).toContain("Muxxy is working: its pull request is open, waiting for its checks.");
+  expect(within(list).queryByText("Now")).toBeNull();
+  // The step and its owner are the standing's, drawn under the steps.
+  expect(within(list).getByTestId("standing-step").textContent).toBe("Running: The workflow");
+  expect(screen.getByTestId("path-summary").textContent).toBe("Running: The workflow");
   // A step that came again says why, never only that it came back.
   for (const again of within(list).queryAllByTestId("step-again")) expect(again.textContent).not.toMatch(/^(back again|Queued again)$/i);
 
@@ -78,11 +79,11 @@ test("a step opens to show its times and words, and the chosen view is kept", ()
   expect(screen.getByTestId("path-row-0")).toBeTruthy();
 });
 
-test("the summary says what the task does, and an ended task says its outcome with no Now", () => {
+test("the summary is the standing's step, and an ended task says its outcome in the past tense", () => {
   const ended = [...RETRIED(), ev("task_status_changed", { from: "running", to: "closed", reason: "merged" }, 5)];
   const path = steps(ended);
-  expect(path.some((s) => s.now)).toBe(false);
-  expect(summary(path)).toEqual({ now: "Closed: merged.", next: "" });
-  expect(summary([])).toMatchObject({ now: "Nothing has happened yet." });
-  expect(summary(steps(RETRIED())).next).toBe("Next, a review once the checks pass, or a fix if they fail.");
+  expect(summary(path)).toBe("Closed: merged.");
+  expect(summary(path, { ...STANDING, over: true })).toBe("Closed: merged.");
+  expect(summary([])).toBe("Nothing has happened yet.");
+  expect(summary(steps(RETRIED()), STANDING)).toBe("Running: The workflow");
 });
