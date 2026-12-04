@@ -74,10 +74,15 @@ def template_signature(record: logging.LogRecord) -> str:
     return hashlib.sha256(f"{record.name}\x1f{record.msg}".encode()).hexdigest()[:16]
 
 
+# A signature before version 3: 16 hex digits. Version 3's has 24, so a row keyed by one is never mistaken for a row
+# keyed by the other, and none is worked out twice.
+TEMPLATE_ONLY = re.compile(r"^[0-9a-f]{16}$")
+
+
 def with_path(template: str, path: str) -> str:
     """The signature of the problem a template signature names in one file. System health works it out for a row
     or a version 2 event from its template signature and path, so it matches what version 3 sends."""
-    return hashlib.sha256(f"{template}\x1f{path}".encode()).hexdigest()[:16]
+    return hashlib.sha256(f"{template}\x1f{path}".encode()).hexdigest()[:24]
 
 
 def signature(record: logging.LogRecord) -> str:

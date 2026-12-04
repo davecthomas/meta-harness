@@ -1926,9 +1926,12 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   Health page.
 - **System health** (`health/`, docs/specs/system-health.md): version 2 of `service_problem` also says where the
   problem was logged, the kind its log call marked (`extra={"problem": "setup"}`) and the tasks and goals it named.
-  Version 3's signature includes the file the log call is in, with the older logger-and-template signature as
-  `template_signature`. A row keyed before then moves whole to its new signature before each ingest
-  (`store.resign`), and a version 2 event is kept under the signature version 3 sends for it.
+  Version 3's signature (24 hex digits) includes the file the log call is in, with the older logger-and-template
+  signature (16) as `template_signature`. A row keyed by an older one moves whole to its new signature before each
+  ingest (`store.resign`), merging with a row already there; a version 2 event is kept under the signature version
+  3 sends for it; a row another file makes for the same template takes the moved row's lasting choices; a call
+  naming an older signature acts on the row moved from it (`store.current`). Rolling back past this change files
+  duplicates (docs/specs/system-health.md, Signatures).
   Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
@@ -1938,8 +1941,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
   type (GitHub has none), with their label, moved to the pick-up status and assigned to their assignee. An open
-  issue that already holds the signature, or the template signature an issue filed before version 3 names, is
-  linked and commented on instead. The tracker is checked (label, issue
+  issue that already holds the signature, or, filed before version 3, the template signature and the problem's
+  file, is linked and commented on instead. The tracker is checked (label, issue
   type) before the `health_issue` job drafts the title and the Problem, Fix and Tests sections; the draft is kept
   on the row until filed, so a retry pays for no other, and a failed draft waits a day (three a day in all).
   Before the model or the issue sees a log message, credentials, email addresses, addresses other than the code

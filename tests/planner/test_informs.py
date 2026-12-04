@@ -175,3 +175,32 @@ def test_an_unreadable_event_service_informs_of_nothing_and_is_logged_once(
     said = [r for r in caplog.records if "what informs a sysadmin could not be read" in r.getMessage()]
     assert [r.levelno for r in said] == [logging.INFO]
     needs._informs_down.clear()
+
+
+def test_an_event_from_before_signatures_held_the_file_names_the_row_moved_from_it_or_none(migrated: Any) -> None:  # noqa: F811
+    """Review of VL-15223: an older event's signature is the template two files' rows now share. The row moved
+    from it holds its problem; failing that, the row whose issue the event names; else the item shows no row."""
+    moved, shared = uuid.uuid4().hex[:16], uuid.uuid4().hex[:16]
+    now = datetime.now(UTC)
+    rows = [
+        (f"{moved}-a", moved, moved, "moved row", None),
+        (f"{moved}-b", moved, None, "other file", None),
+        (f"{shared}-a", shared, None, "first file", "VL-2"),
+        (f"{shared}-b", shared, None, "second file", None),
+    ]
+    with db.connect(autocommit=True) as conn:
+        for signature, template, split_from, message, ref in rows:
+            conn.execute(
+                "INSERT INTO planner.health_problem (signature, template_signature, split_from, service, level, "
+                "message, first_seen, last_seen, issue_ref) VALUES (%s, %s, %s, 'planner', 'ERROR', %s, %s, %s, %s)",
+                (signature, template, split_from, message, now, now, ref),
+            )
+    try:
+        found = informs._problems({moved, shared, f"{moved}-b"})
+        assert found({"signature": moved})["message"] == "moved row"
+        assert found({"signature": f"{moved}-b"})["message"] == "other file"
+        assert found({"signature": shared, "ref": "VL-2"})["message"] == "first file"
+        assert found({"signature": shared}) == {}, "two rows share it, and the event names no issue"
+    finally:
+        with db.connect(autocommit=True) as conn:
+            conn.execute("DELETE FROM planner.health_problem WHERE signature = ANY(%s)", ([r[0] for r in rows],))

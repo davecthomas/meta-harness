@@ -17,6 +17,7 @@ from typing import Any
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from meta_harness import db, problems
 from meta_harness.health import rules
@@ -76,7 +77,7 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
     mark = payload.get("mark") if payload.get("mark") in problems.MARKS else None
     second = "logger" in payload
     service, level = str(payload.get("service") or "a service"), str(payload.get("level") or "ERROR")
-    conn.execute(
+    made = conn.execute(
         "INSERT INTO planner.health_problem (signature, template_signature, service, logger, level, path, line, "
         "message, mark, first_seen, last_seen, samples) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, ARRAY[%s]) "
         "ON CONFLICT (signature) DO UPDATE SET service = EXCLUDED.service, "
@@ -91,7 +92,9 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
         # A row kept past its quiet week for a sysadmin's choice starts again when the problem comes back.
         "first_seen = CASE WHEN health_problem.last_seen < EXCLUDED.first_seen - interval '7 days' "
         "THEN EXCLUDED.first_seen ELSE LEAST(health_problem.first_seen, EXCLUDED.first_seen) END, "
-        "last_seen = GREATEST(health_problem.last_seen, EXCLUDED.last_seen), updated_at = now()",
+        "last_seen = GREATEST(health_problem.last_seen, EXCLUDED.last_seen), updated_at = now() "
+        # Whether the row is new: xmax is 0 on a row this statement inserted.
+        "RETURNING (xmax = 0)",
         (
             name,
             template,
@@ -108,7 +111,9 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
             SAMPLES,
             second,
         ),
-    )
+    ).fetchone()
+    if made and made[0] and template and template != name:
+        _inherit(conn, name, template)
     count = max(1, int(payload.get("count") or 1))
     held = _at({"time_utc": payload.get("held_since")}) if payload.get("held_since") else None
     if held is not None and count > 1 and held < at:
@@ -128,74 +133,159 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
 
 
 # Every table that names a problem by its signature, besides health_problem: what resign moves with a row.
-NAMED_BY_SIGNATURE = ("planner.health_sighting", "planner.health_auto_start", "planner.health_spend")
+NAMED_BY_SIGNATURE = ("planner.health_auto_start", "planner.health_spend")
+# How far along a row's state is, for which of two rows a merge keeps: the one a sysadmin or a fix took further.
+FURTHER = {rules.SEEN: 1, rules.SUGGESTED: 2, rules.FILED: 3, rules.DISMISSED: 5}
+# What a row describes of its newest event, which a merge takes from the row the newer events reached.
+NEWEST = ("service", "logger", "level", "path", "line", "message", "mark", "samples")
+
+
+def _inherit(conn: psycopg.Connection, signature: str, template: str) -> None:
+    """Gives a new row the lasting choices of the row moved from its template signature, which another file logged
+    under the same template before signatures included the file: a kind a sysadmin chose, a dismissal for good, and
+    what keeps a fix from starting on its own (a dismissal once, a fix that came back, a start that failed). So a
+    problem the sysadmin settled never comes back as new because it was logged from another file."""
+    conn.execute(
+        "UPDATE planner.health_problem n SET kind_chosen = m.kind_chosen, kind_chosen_by = m.kind_chosen_by, "
+        "first_dismissed_at = m.first_dismissed_at, regressed_count = m.regressed_count, "
+        "auto_failed_at = m.auto_failed_at, "
+        "state = CASE WHEN m.state = 'dismissed' AND m.dismissed_until IS NULL THEN 'dismissed' ELSE n.state END, "
+        "dismissed_for = CASE WHEN m.state = 'dismissed' AND m.dismissed_until IS NULL THEN m.dismissed_for END, "
+        "dismissed_reason = CASE WHEN m.state = 'dismissed' AND m.dismissed_until IS NULL "
+        "THEN m.dismissed_reason END, "
+        "dismissed_by = CASE WHEN m.state = 'dismissed' AND m.dismissed_until IS NULL THEN m.dismissed_by END, "
+        "dismissed_at = CASE WHEN m.state = 'dismissed' AND m.dismissed_until IS NULL THEN m.dismissed_at END "
+        "FROM (SELECT * FROM planner.health_problem WHERE split_from = %s AND signature <> %s "
+        "ORDER BY last_seen DESC LIMIT 1) m WHERE n.signature = %s",
+        (template, signature, signature),
+    )
+
+
+def _further(row: dict[str, Any]) -> int:
+    if row["state"] == rules.DISMISSED and row.get("dismissed_until") is None:
+        return 6
+    return FURTHER.get(row["state"], 4)
+
+
+def _merged(old: dict[str, Any], kept: dict[str, Any]) -> dict[str, Any]:
+    """One row from two rows of the same problem: the one taken further (dismissed for good, then dismissed, a fix
+    under way or done, filed, suggested, seen; the newer on a tie) with what it lacks from the other, the newest
+    event's description, the earliest first sighting and dismissal and failed start, the latest last sighting, and
+    the most times it came back."""
+    base, other = (old, kept) if _further(old) > _further(kept) else (kept, old)
+    merged = {column: base[column] if base[column] is not None else other[column] for column in kept}
+    newer = kept if kept["last_seen"] >= old["last_seen"] else old
+    merged.update({column: newer[column] for column in NEWEST})
+    for column, pick in (
+        ("first_seen", min), ("last_seen", max), ("first_dismissed_at", min), ("auto_failed_at", min),
+        ("regressed_count", max),
+    ):  # fmt: skip
+        values = [row[column] for row in (old, kept) if row[column] is not None]
+        merged[column] = pick(values) if values else None
+    return merged
+
+
+def _write(conn: psycopg.Connection, row: dict[str, Any], insert: bool) -> None:
+    """Writes a whole row of health_problem: a new one, or over the one with its signature."""
+    values = {c: Jsonb(v) if isinstance(v, dict) else v for c, v in row.items() if c != "updated_at"}
+    columns = list(values)
+    if insert:
+        query = sql.SQL("INSERT INTO planner.health_problem ({}) VALUES ({})").format(
+            sql.SQL(", ").join(map(sql.Identifier, columns)), sql.SQL(", ").join(sql.Placeholder() * len(columns))
+        )
+        conn.execute(query, list(values.values()))
+        return
+    sets = [c for c in columns if c != "signature"]
+    query = sql.SQL("UPDATE planner.health_problem SET {}, updated_at = now() WHERE signature = %s").format(
+        sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(c)) for c in sets)
+    )
+    conn.execute(query, [values[c] for c in sets] + [row["signature"]])
 
 
 def resign(conn: psycopg.Connection) -> int:
-    """Moves each row keyed before a problem's signature included its file (no template_signature) to the signature
-    version 3 sends for it, so the next event of the problem finds its row. The row moves whole, with every choice a
-    sysadmin made on it, its issue, its goal and its fix, and so do its sightings, its automatic starts, its spend
-    and its sysadmin goal's source. Its old signature is kept as its template signature, which its issue's body
-    names, so filing finds that issue again (health/filing.py). A row with no path keeps its signature: a version 1
-    event has none either. Returns how many rows moved.
+    """Moves each row keyed by a signature from before version 3 (16 hex digits, the logger and the template alone)
+    to the signature version 3 sends for its file, so the next event of the problem finds its row. Returns how many
+    rows moved. Never raises: a failure is logged, and the next ingest tries again.
 
-    It runs before each ingest. The planner still running the old code keys rows by the old signature until it
-    restarts, so a one-time migration could leave rows it wrote after: this finds those too."""
+    The row moves whole, with every choice a sysadmin made on it, its issue, its goal and its fix, and so do its
+    sightings, its automatic starts, its spend and its sysadmin goal's source. Its old signature is kept as its
+    template signature, which its issue's body names, and as split_from, which a Health page call naming it and a
+    new row from another file read. When a row already holds the new signature (the planner still running the old
+    code ingested a version 3 event), the two are merged. A row with no path keeps its signature, as a version 1
+    event with none does. A row keyed by a version 3 signature is never worked out again: an event fills its
+    template signature.
+
+    It runs before each ingest, since the planner still running the old code keys rows by the old signature until
+    the deploy restarts it, so a one-time migration could leave rows it wrote after."""
+    try:
+        return _resign(conn)
+    except Exception as err:  # noqa: BLE001 - the ingest goes on; each event finds or makes its row all the same
+        log.error(
+            "system health could not move the problems kept before signatures included their file: %s: %s. The next "
+            "pass tries again; until then such a problem's new events land on a new row",
+            type(err).__name__, err, extra={"problem": "defect"},
+        )  # fmt: skip
+        return 0
+
+
+def _resign(conn: psycopg.Connection) -> int:
     moved = 0
-    with conn.transaction():
-        rows = conn.execute(
-            "SELECT signature, path FROM planner.health_problem WHERE template_signature IS NULL ORDER BY signature "
-            "FOR UPDATE"
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        rows = cur.execute(
+            "SELECT * FROM planner.health_problem WHERE template_signature IS NULL AND signature ~ %s "
+            "ORDER BY signature FOR UPDATE",
+            (problems.TEMPLATE_ONLY.pattern,),
         ).fetchall()
-        if not rows:
-            return 0
-        columns = [
-            str(c.name)
-            for c in conn.execute("SELECT * FROM planner.health_problem LIMIT 0").description or []
-            if c.name not in ("signature", "template_signature")
-        ]
-        for old, path in rows:
-            new = problems.with_path(old, path) if path else old
-            taken = (
-                new != old
-                and conn.execute("SELECT 1 FROM planner.health_problem WHERE signature = %s", (new,)).fetchone()
-            )
-            if new == old or taken:
-                if taken:
-                    # Only a row the new code keyed already holds it, so neither is dropped: the old one keeps its
-                    # signature, its choices with it, and is forgotten after its quiet week like any other.
-                    log.info(
-                        "system health kept problem %s under its old signature, since %s already holds its new one",
-                        old, new,
-                    )  # fmt: skip
-                conn.execute(
-                    "UPDATE planner.health_problem SET template_signature = signature WHERE signature = %s", (old,)
+        for old in rows:
+            signature = str(old["signature"])
+            if not old["path"]:
+                cur.execute(
+                    "UPDATE planner.health_problem SET template_signature = signature WHERE signature = %s",
+                    (signature,),
                 )
                 continue
-            listed = sql.SQL(", ").join(sql.Identifier(c) for c in columns)
-            conn.execute(
-                sql.SQL(
-                    "INSERT INTO planner.health_problem (signature, template_signature, {columns}) "
-                    "SELECT %s, signature, {columns} FROM planner.health_problem WHERE signature = %s"
-                ).format(columns=listed),
-                (new, old),
+            new = problems.with_path(signature, str(old["path"]))
+            kept = cur.execute(
+                "SELECT * FROM planner.health_problem WHERE signature = %s FOR UPDATE", (new,)
+            ).fetchone()
+            row = _merged(old, kept) if kept else dict(old)
+            row.update(signature=new, template_signature=signature, split_from=signature)
+            _write(conn, row, insert=kept is None)
+            cur.execute(
+                "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named) "
+                "SELECT %s, position, at, service, level, count, named FROM planner.health_sighting "
+                "WHERE signature = %s ON CONFLICT DO NOTHING",
+                (new, signature),
             )
             for table in NAMED_BY_SIGNATURE:
-                conn.execute(
+                cur.execute(
                     sql.SQL("UPDATE {} SET signature = %s WHERE signature = %s").format(
                         sql.Identifier(*table.split("."))
                     ),
-                    (new, old),
+                    (new, signature),
                 )
-            conn.execute(
+            cur.execute(
                 "UPDATE planner.goal SET source = ARRAY[%s, %s]::text[] WHERE source = ARRAY[%s, %s]::text[]",
-                (SOURCE, new, SOURCE, old),
+                (SOURCE, new, SOURCE, signature),
             )
-            conn.execute("DELETE FROM planner.health_problem WHERE signature = %s", (old,))
+            # Its sightings go with it: they were copied to the new signature above.
+            cur.execute("DELETE FROM planner.health_problem WHERE signature = %s", (signature,))
             moved += 1
     if moved:
         log.info("system health moved %s problems to signatures that include their file", moved)
     return moved
+
+
+def current(conn: psycopg.Connection, signature: str) -> str:
+    """The signature a problem is kept under now: its own, or, for a signature from before version 3 that a Health
+    page or a call in flight still holds, the row's that was moved from it. Unchanged when neither is kept."""
+    if conn.execute("SELECT 1 FROM planner.health_problem WHERE signature = %s", (signature,)).fetchone():
+        return signature
+    row = conn.execute(
+        "SELECT signature FROM planner.health_problem WHERE split_from = %s ORDER BY last_seen DESC LIMIT 1",
+        (signature,),
+    ).fetchone()
+    return str(row[0]) if row else signature
 
 
 def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -> int:
@@ -672,6 +762,7 @@ def one(conn: psycopg.Connection, signature: str, now: datetime | None = None) -
         NotFound: No problem has that signature.
     """
     now = now or datetime.now(UTC)
+    signature = current(conn, signature)
     with conn.cursor(row_factory=dict_row) as cur:
         found = cur.execute("SELECT * FROM planner.health_problem WHERE signature = %s", (signature,)).fetchone()
     if found is None:
@@ -702,6 +793,7 @@ def dismiss(
     if not reason.strip():
         raise Refused("a dismissal needs a reason. Say why the problem is not worth fixing")
     span = rules.DISMISS_FOR[held_for]
+    signature = current(conn, signature)
     with conn.transaction():
         problem = _row(conn, signature)
         if problem["state"] not in rules.DISMISSABLE:
@@ -744,6 +836,7 @@ def undismiss(
     """Undoes a dismissal: the problem is seen again, and suggested at once when it is a defect and suggestions
     are on."""
     now = now or datetime.now(UTC)
+    signature = current(conn, signature)
     with conn.transaction():
         problem = _row(conn, signature)
         if problem["state"] != rules.DISMISSED:
@@ -782,6 +875,7 @@ def choose_kind(
     now = now or datetime.now(UTC)
     if of_kind is not None and of_kind not in rules.KINDS:
         raise Refused(f"a problem's kind is one of {', '.join(rules.KINDS)}, not {of_kind!r}. Pick one of those")
+    signature = current(conn, signature)
     with conn.transaction():
         problem = _row(conn, signature)
         conn.execute(

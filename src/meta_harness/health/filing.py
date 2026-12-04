@@ -5,8 +5,8 @@ sweep finds it high. `suggestions` off, or System health off (a setting that is 
 unset), files nothing: the refusal says which setting and where to fix it.
 
 Filing looks first for an open issue that already holds the signature: the one the problem was filed as, else one
-carrying the System health label whose body names the signature, or its template signature, which an issue filed
-before signatures included the file names. When it finds one, it links the problem to it
+carrying the System health label whose body names the signature, or, for an issue filed before signatures included
+the file, its template signature and its file. When it finds one, it links the problem to it
 and comments with the new counts. Otherwise it checks the tracker can take the issue (its label, its issue type),
 then the `health_issue` job drafts the title and the Problem, Fix and Tests sections from the facts the services
 logged and the code around the line that logged it. Code writes the facts, one message as its template, and the
@@ -462,7 +462,8 @@ async def _comment(tracker: Any, ref: str, text: str) -> None:
 
 async def _existing(writer: Any, health: health_settings.Settings, problem: dict[str, Any]) -> str | None:
     """The ref of an open issue that holds the problem's signature: the one it was filed as, else one carrying the
-    label whose body names it, else its template signature. None when there is none.
+    label whose body names it, else one filed before signatures included the file that names its template signature
+    and its file. None when there is none.
 
     Raises:
         FilingError: The tracker's open issues could not be read, so a second issue for the signature could be
@@ -484,12 +485,20 @@ async def _existing(writer: Any, health: health_settings.Settings, problem: dict
             f"problem: {err}. File it again once the tracker answers"
         ) from err
     named = next((issue.ref for issue in found if signature in (issue.body or "")), None)
-    # An issue filed before signatures included the file names the template signature: the problem's own row then,
-    # or one of the rows the problem split into by file. Linking to it files no second issue for the same lines.
-    template = str(problem["row"].get("template_signature") or "")
-    if named is None and template and template != signature:
-        named = next((issue.ref for issue in found if template in (issue.body or "")), None)
+    if named is None:
+        named = next((issue.ref for issue in found if _filed_before(problem, issue.body or "")), None)
     return named
+
+
+def _filed_before(problem: dict[str, Any], body: str) -> bool:
+    """Whether an issue filed before signatures included the file holds this problem: its body names the problem's
+    template signature and, as where it was logged, the problem's file. Another file's problem from the same
+    template files its own issue: its row took the moved row's dismissal for good, so a dismissed one files none."""
+    row = problem["row"]
+    template, path = str(row.get("template_signature") or ""), str(row.get("path") or "")
+    if not template or template == problem["signature"] or not path:
+        return False
+    return f"`{template}`" in body and (f"- Where: `{path}:" in body or f"- Where: `{path}`" in body)
 
 
 async def _check_tracker(writer: Any, health: health_settings.Settings) -> None:

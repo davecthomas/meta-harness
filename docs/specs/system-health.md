@@ -44,31 +44,46 @@ Each signature is one **problem**, kept in a new table, `planner.health_problem`
 ### Signatures
 
 A signature is the logger, the message template and the file the log call is in, from version 3 of
-`service_problem`. Two files that log the same words under the same logger are two problems, each with its own
-counts and file. Before version 3 the signature was the logger and the template alone, and such files shared one
-row whose counts added up and whose file flipped with each event. Version 3 also sends that older signature as
-`template_signature`, and the row keeps it.
+`service_problem`: 24 hex digits, where the older signatures have 16. Two files that log the same words under the
+same logger are two problems, each with its own counts and file. Before version 3 the signature was the logger and
+the template alone, and such files shared one row whose counts added up and whose file flipped with each event.
+Version 3 also sends that older signature as `template_signature`, and the row keeps it.
 
 The rows production kept carry what a sysadmin chose (a kind, a dismissal), filed issues, goals, fixes and
 verification. A new signature would make each a new problem, filed a second time with its choices gone. So:
 
-- **Rows move whole.** Before each ingest, a row with no template signature moves to the signature version 3
+- **Rows move whole.** Before each ingest, a row keyed by a 16-digit signature moves to the signature version 3
   sends for its file (`problems.with_path` of its signature and path), with its sightings, automatic starts and
-  spend, and its sysadmin goal's source. Its old signature becomes its template signature. A row with no path keeps
-  its signature, since a version 1 event says no path either. This runs at each ingest rather than once in the
-  migration, because the planner still running the old code during a deploy writes rows under the old signature
-  until it restarts.
+  spend, and its sysadmin goal's source. Its old signature becomes its template signature and its `split_from`.
+  A row with no path keeps its signature, since a version 1 event says no path either. A row keyed by a 24-digit
+  signature is never worked out again: its next event fills its template signature. This runs at each ingest
+  rather than once in the migration, because the planner still running the old code during a deploy writes rows
+  under the old signature until it restarts. A move that fails is logged as an error and tried at the next pass.
+- **Two rows of one problem merge.** When the old planner already made a row under the new signature, the moved
+  row merges into it. The row taken further (dismissed for good, dismissed, a fix under way or done, filed,
+  suggested, seen) wins, with what it lacks taken from the other, the newest event's description, the earliest
+  first sighting, dismissal and failed start, and the most times it came back.
+- **Another file keeps what was settled.** A new row whose template signature is a moved row's `split_from`
+  takes that row's chosen kind, its dismissal when it is for good, and what keeps a fix from starting on its own
+  (a dismissal once, a fix that came back, a start that failed).
 - **Old events land on the new rows.** A version 2 event, from a service the deploy has not restarted yet, is
   kept under `problems.with_path` of its signature and path, which is what version 3 sends for the same line.
-- **Old issues are found again.** An issue filed before version 3 names the template signature. Filing looks for
-  an open labeled issue naming the signature, then for one naming the template signature, so it links rather
-  than files again. An issue filed since names the signature alone, so a problem from another file never links
-  to it.
+- **Old issues are found again.** An issue filed before version 3 names the template signature and the file.
+  Filing looks for an open labeled issue naming the signature, then for one naming both the template signature
+  and the problem's file, so that file's problem links rather than files again. Another file's problem from the
+  same template files its own issue, unless the template was dismissed for good. An issue filed since names the
+  signature alone.
+- **Old signatures still answer.** A Health page call naming a 16-digit signature acts on the row moved from it,
+  and the Inbox shows an older event under the row moved from its signature, or the row whose issue it names. When
+  two rows share it and the event names no issue, the item shows no row.
 - **The hourly hold starts again.** Each service holds a problem for an hour in its memory, so the deploy that
   brings version 3 sends each problem once more at its next record, as any restart does.
-
-A sysadmin goal made before the move keeps its problem, since its source names the new signature. A Health page
-link holding an old signature finds no problem; the page lists it under the new one.
+- **The event service restarts first.** The deploy restarts the event service before the services that send
+  problems (`update_services` in `deploy/vm/services.sh`), so it knows version 3 before any version 3 event reaches
+  it.
+- **Rolling back past this change files duplicates.** The older code keys rows by the template signature again,
+  and searches issue bodies for it, so a problem filed since version 3 is filed a second time and its choices
+  stay on the row the older code no longer reads. Fix forward instead.
 
 ### Kind
 
@@ -253,7 +268,7 @@ one issue in the configured tracker and project. `suggestions` off files nothing
   when the task policy's `credential_redaction` is off, because a log message can hold a token. The redact
   stage otherwise follows that policy, so this call passes a switch that turns it on.
 - **Once for a signature.** Before filing, Muxxy looks for an open issue with the label whose body holds the
-  signature, or else its template signature, which an issue filed before version 3 names (see Signatures). If it
+  signature, or else, for an issue filed before version 3, its template signature and its file (see Signatures). If it
   finds one, it links the problem to it and comments with the new counts.
 
 While a problem is `filed`, Muxxy comments on its issue at most once a day: when its priority changed, or its

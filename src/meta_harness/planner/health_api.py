@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from meta_harness import auth, outbound, outside
+from meta_harness import auth, db, outbound, outside
 from meta_harness.health import filing, fixing, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions
@@ -141,6 +141,7 @@ def register(
         """Files the problem as an issue in the System health settings' tracker, or links it to the open issue
         that already holds its signature, with a comment carrying the new counts."""
         try:
+            signature = await asyncio.to_thread(_current, signature)
             filed = await filing.file(signature, tracker, events, who)
         except store.NotFound:
             raise HTTPException(status_code=404, detail=_gone(signature)) from None
@@ -166,6 +167,7 @@ def register(
         """Starts a sysadmin goal on the filed problem's issue, with System health's goal budget as a hard cap, and
         moves the problem to fixing."""
         try:
+            signature = await asyncio.to_thread(_current, signature)
             goal = await asyncio.to_thread(fixing.start, signature, events, who)
         except store.NotFound:
             raise HTTPException(status_code=404, detail=_gone(signature)) from None
@@ -228,6 +230,12 @@ def register(
             except store.Refused as err:
                 raise HTTPException(status_code=422, detail=str(err)) from None
         return {"signature": signature, "kind": body.kind}
+
+
+def _current(signature: str) -> str:
+    """The signature the problem is kept under now, for a page that still holds one from before version 3."""
+    with db.connect(autocommit=True) as conn:
+        return store.current(conn, signature)
 
 
 def _gone(signature: str) -> str:
