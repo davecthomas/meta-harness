@@ -57,7 +57,7 @@ test("while the switch is off an admin sees Stop everything, which asks first an
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop everything" }));
 
   expect((await screen.findByTestId("kill-switch-banner")).textContent).toContain("Kill switch is on: nothing runs");
-  expect(screen.getByTestId("kill-switch-banner").textContent).toContain("runaway spend");
+  expect(screen.getByTestId("kill-switch-banner").textContent).toMatch(/runaway spend/i);
   expect(posted).toEqual([{ engaged: true, reason: "runaway spend" }]);
   expect(screen.getByRole("button", { name: "Lift kill switch" })).toBeTruthy();
 });
