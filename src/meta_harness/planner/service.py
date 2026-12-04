@@ -52,6 +52,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from meta_harness import said
 from meta_harness import fallback, outbound
 from meta_harness import charter
 from meta_harness import said as plain_words
@@ -790,6 +791,7 @@ def create_app(
             )
 
     app = FastAPI(title="meta-harness planner", lifespan=lifespan)
+    said.install_scrubber(app)
 
     @app.exception_handler(user_keys.NoKeys)
     async def no_keys(request: Request, err: user_keys.NoKeys) -> JSONResponse:
