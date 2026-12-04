@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button, Group, Modal, NumberInput, Stack, Text, Tooltip } from "@mantine/core";
-import { IconArrowBackUp, IconGitMerge } from "@tabler/icons-react";
+import { Text } from "@mantine/core";
+import { IconGitMerge } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { offeredMoves } from "./TaskManagerPanel";
@@ -9,7 +9,6 @@ import { offeredMoves } from "./TaskManagerPanel";
 // served standing offers one of its moves to a person (moves.served): a step Muxxy takes itself is never among
 // them, and a task an outside system holds has none. Cancel is the Task Manager's panel's.
 const MERGES = ["merge", "resolve_and_merge", "merge_as_is"];
-const RETRIES = ["retry", "retry_stronger"];
 
 // What each action does, said on the button's tooltip and in its dialog, so none has to be guessed.
 export function describe(action: "retry" | "merge" | "cancel" | "done", task: Task): string {
@@ -47,45 +46,22 @@ function useRetryRule(task: Task): { says: string; reason: string } {
   return { says: "", reason: rule.reason };
 }
 
-// Retry, with a spend limit to choose, and Merge, each saying what it does, when the task's served moves offer
-// them. A merged task's end is Muxxy's to record (the supervisor's pull_request_ended), so none offers Mark done.
-export function TaskActions({ task, merged, onChanged, onError }: {
+// Merge, saying what it does, when the task's served moves offer it. Retry is the Task Manager's move, drawn once
+// in its panel. A merged task's end is Muxxy's to record (the supervisor's pull_request_ended), so none offers Mark done.
+export function TaskActions({ task, merged, onChanged }: {
   task: Task;
   // Whether the task's pull request merged, as its events record.
   merged: boolean;
   onChanged: (task: Task) => void;
   onError: (message: string) => void;
 }) {
-  const [retrying, setRetrying] = useState(false);
-  const [limit, setLimit] = useState<number | string>(Number(task.max_usd ?? 10) || 10);
-  const [busy, setBusy] = useState(false);
-
-  async function run(action: () => Promise<Task>) {
-    setBusy(true);
-    try {
-      onChanged(await action());
-      setRetrying(false);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const { says, reason } = useRetryRule(task);
   const offered = offeredMoves(task);
   const canMerge = offered.some((move) => MERGES.includes(move)) && !merged;
-  const canRetry = offered.some((move) => RETRIES.includes(move));
   return (
     <>
       {says && <Text size="sm" c="dimmed">{says}</Text>}
       {reason && <Text size="sm" c="dimmed">{reason}</Text>}
-      {canRetry && !says && (
-
-        <Tooltip label={describe("retry", task)} multiline w={320}>
-          <Button variant="light" leftSection={<IconArrowBackUp size={16} />} onClick={() => setRetrying(true)}>Retry</Button>
-        </Tooltip>
-      )}
       {canMerge && (
         <ConfirmButton
           label="Merge"
@@ -97,24 +73,6 @@ export function TaskActions({ task, merged, onChanged, onError }: {
           onConfirm={async () => onChanged(await api.mergeTask(task.id))}
         />
       )}
-      <Modal opened={retrying} onClose={() => setRetrying(false)} title="Retry the task">
-        <Stack gap="md">
-          <Text size="sm">{describe("retry", task)}</Text>
-          <NumberInput
-            label="Spend limit"
-            description="For all the runs of this retry."
-            prefix="$"
-            min={0.1}
-            decimalScale={2}
-            value={limit}
-            onChange={setLimit}
-          />
-          <Group justify="flex-end">
-            <Button variant="default" onClick={() => setRetrying(false)}>Not now</Button>
-            <Button loading={busy} disabled={!(Number(limit) > 0)} onClick={() => void run(() => api.retryTask(task.id, Number(limit)))}>Retry</Button>
-          </Group>
-        </Stack>
-      </Modal>
     </>
   );
 }
