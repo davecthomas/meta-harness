@@ -117,7 +117,7 @@ _RESTART = re.compile(r"WorkerShutdown|worker shutdown", re.IGNORECASE)
 
 # What only a person can give, by the words of the failure that lacked it (acting.py, github_app.py,
 # run_service/activities.py NoModelKey, planner/user_keys_api.py).
-PERMISSIONS = ("github_connection", "model_key", "github_app")
+PERMISSIONS = ("github_connection", "model_key", "github_app", "sandbox")
 _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "github_connection",
@@ -128,6 +128,8 @@ _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     ("model_key", re.compile(r"NoModelKey|has set no model key|Add a model key|NoKeys", re.IGNORECASE)),
+    # The agent's blocked tool ended the run (run_service/workflows.py: "run N ended blocked: ...").
+    ("sandbox", re.compile(r"\bended blocked: ")),
     (
         "github_app",
         re.compile(
@@ -188,6 +190,9 @@ CAUSES: dict[str, Cause] = {
     "every_candidate_failed": Cause("wait", "model", system="model_provider"),
     "no_attempt_finished": Cause("wait", "model", system="model_provider"),
     "nothing_changed": Cause("none", "no_change"),
+    # The agent's blocked tool ended the run: the sandbox, its profile or a missing permission stopped the work.
+    # A stronger model or a split meets the same wall, so a person is asked at every level of autonomy.
+    "sandbox_blocked": Cause("ask", permission="sandbox"),
     "spend_limit_used": Cause("none", "spend_limit"),
     "fix_rounds_used": Cause("none", "fix_rounds"),
     "clean_conflict_no_round": Cause("none", "clean_conflict", clean_blocked=True),
