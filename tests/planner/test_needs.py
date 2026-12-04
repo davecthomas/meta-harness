@@ -341,12 +341,11 @@ def test_an_unreadable_event_service_is_said_to_a_sysadmin_only():
         sweep_seconds=0, titler=_no_title,
     )  # fmt: skip
     with TestClient(app) as client:
-        titles = [n["title"] for n in client.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]]
-        assert titles == ["Cannot read settings reports"]
-        actions_served = {
-            n["action"] for n in client.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
-        }
-        assert actions_served == {"check_events"}
+        served = client.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
+        # System health's needs come from its own table, which other tests may leave rows in: these are the
+        # event service's.
+        events = [n for n in served if n["action"] != "check_health"]
+        assert [(n["action"], n["title"]) for n in events] == [("check_events", "Cannot read settings reports")]
         assert client.get("/v1/needs", headers=_as("ana@example.com", "user")).json()["needs"] == []
 
 

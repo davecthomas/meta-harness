@@ -58,11 +58,13 @@ export interface HealthProblem {
   // What the Logs page searches for to show it.
   search: string;
   // The buttons its row offers, decided by the planner from its state.
-  buttons: ("dismiss" | "open_logs")[];
+  buttons: ("dismiss" | "undismiss" | "open_logs")[];
 }
 
 export interface HealthList {
   problems: HealthProblem[];
+  // Problems quiet for over a week, kept for a sysadmin's choice (a kind, or a dismissal for good).
+  quiet: HealthProblem[];
   // The repo the services' code is in, for a link to the line that logged a problem; empty while none is set.
   repo: string;
   suggestions: boolean;
@@ -92,7 +94,10 @@ export const adminApi = {
   health: () => call<HealthList>("/v1/sysadmin/health"),
   dismissProblem: (signature: string, holdFor: string, reason: string) =>
     call<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason }) }),
-  setProblemKind: (signature: string, kind: string) =>
+  undismissProblem: (signature: string) =>
+    call<{ signature: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/undismiss`, { method: "POST" }),
+  // kind null gives the problem's kind back to the rules.
+  setProblemKind: (signature: string, kind: string | null) =>
     call<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind }) }),
   reviewers: (days: number) => call<{ since: string; until: string; reviewers: ReviewerRow[] }>("/v1/reviewers" + query({ days })),
   // The names of the checks on the newest commit of a repo's default branch: what its deploy check is picked from.

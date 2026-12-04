@@ -18,6 +18,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
 
 const LIST: HealthList = {
   repo: "o/muxxy",
+  quiet: [],
   suggestions: true,
   kinds: ["outage", "setup", "work", "defect"],
   dismiss_for: ["day", "week", "good"],
@@ -128,7 +129,42 @@ test("a problem's kind is picked from the planner's kinds, and the page reads th
   fireEvent.click(within(listbox).getByRole("option", { name: "Defect", hidden: true }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-setup/kind", method: "PUT", body: { kind: "defect" } }]));
   await waitFor(() => expect(screen.queryByTestId("health-setup")).toBeNull());
-  expect(within(screen.getByTestId("health-defect")).getByText("Set by a sysadmin")).toBeTruthy();
+});
+
+// Opens a row's kind picker and returns its options.
+async function kindOptions(row: HTMLElement): Promise<HTMLElement> {
+  const kind = within(row).getByLabelText("Kind");
+  fireEvent.click(kind);
+  return waitFor(() => document.getElementById(kind.getAttribute("aria-controls") ?? "")!);
+}
+
+test("picking the rules' own kind pins it, and a chosen kind is given back to the rules", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  serve(sent, () => ({ ...LIST, problems: [LIST.problems[1], { ...LIST.problems[2], kind_chosen: true }] }));
+  draw();
+  const setup = within(await screen.findByTestId("health-setup")).getByTestId("health-problem");
+  // Not chosen: the rules' kind shows unpicked, so picking it sends it.
+  expect((within(setup).getByLabelText("Kind") as HTMLInputElement).placeholder).toBe("Setup, by the rules");
+  fireEvent.click(within(await kindOptions(setup)).getByRole("option", { name: "Setup", hidden: true }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-setup/kind", method: "PUT", body: { kind: "setup" } }]));
+  const work = within(screen.getByTestId("health-work")).getByTestId("health-problem");
+  fireEvent.click(within(await kindOptions(work)).getByRole("option", { name: "As the rules decide", hidden: true }));
+  await waitFor(() => expect(sent.at(-1)).toEqual({ url: "/v1/sysadmin/health/sig-work/kind", method: "PUT", body: { kind: null } }));
+});
+
+test("a dismissal is undone with a button that says what it is doing, and quiet problems with a choice are one press away", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  const dismissed = problem({ state: "dismissed", buttons: ["undismiss", "open_logs"], dismissed: { for: "good", until: null, reason: "not ours", by: "root@example.com" } });
+  serve(sent, () => ({ ...LIST, problems: [dismissed], quiet: [problem({ signature: "sig-quiet", kind_chosen: true, state: "seen", buttons: ["open_logs"] })] }));
+  draw();
+  const row = await screen.findByTestId("health-problem");
+  expect(row.textContent).toContain("For good");
+  fireEvent.click(within(row).getByRole("button", { name: "Undo dismissal" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/undismiss", method: "POST", body: null }]));
+  const quiet = screen.getByTestId("health-quiet");
+  expect(within(quiet).queryByTestId("health-problem")).toBeNull();
+  fireEvent.click(within(quiet).getByRole("button", { name: "Show 1 quiet problem with a choice kept" }));
+  expect(within(quiet).getByTestId("health-problem").getAttribute("data-signature")).toBe("sig-quiet");
 });
 
 test("with suggestions off the page says so and links to where they are turned on; an empty week says so", async () => {

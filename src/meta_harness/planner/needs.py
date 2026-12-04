@@ -222,6 +222,20 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read the services' settings reports: %s", err)
             found += [{**n, "goal": ""} for n in _unreadable("settings reports", err)]
+    if owners.asking_admin():
+        try:
+            # System health's high problems and problems with Muxxy's own systems: the deployment's, so a
+            # sysadmin's alone (health/store.py, the Health page's rows).
+            from meta_harness.health import store as health_store
+
+            with db.connect(autocommit=True) as conn:
+                rows = health_store.listed(conn)
+            found += [{**need, "goal": ""} for need in actions.for_health(rows)]
+        except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
+            log.warning("could not read System health's problems: %s", err, extra={"problem": "defect"})
+            # An empty list must not read as a clean one: the Health page itself says what it cannot read.
+            what = "The planner could not read System health's problems. The Health page says why."
+            found.append({**actions.health_need(what, "Cannot read System health", "health:unread"), "goal": ""})
     # Held work is in no need, whatever listed it: the served list is the last word.
     waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}
     found = [

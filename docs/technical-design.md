@@ -1914,8 +1914,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
-  `planner/health_api.py`) lists each problem of the week by kind, with Dismiss and a kind of their choosing, which
-  each sweep keeps (`kind_chosen`, `dismissed_*` on the row). A logged problem is never a need.
+  `planner/health_api.py`) lists each problem of the week by kind, with Dismiss and a kind of their choosing, both
+  undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
+  A logged problem is a need only as `check_health` (`actions.for_health`): the high defects nobody dismissed, and
+  each problem with one of Muxxy's own systems in the last day.
   `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.
 - **Sysadmin goals** (`health/goals.py`): only this code makes one, for a kept problem and its issue picked by ref.
   Its owner and creator are `system`, a name the users' store and the edge refuse to any person. Its source is

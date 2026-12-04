@@ -14,7 +14,7 @@
     POST       /v1/goals/{id}/issues/fix-draft, /fix-accept  draft and write what an issue lacks (fix_issue.py)
     GET, PUT   /v1/config/{kind}              configuration, with versions and rollback (meta_harness.config.api)
     GET, POST  /v1/admin/users                the console's users: invite, set a role, deprovision (users.py)
-    GET, POST  /v1/sysadmin/health            the Health page: each problem, its dismissal and kind (health_api.py)
+    GET, POST, PUT  /v1/sysadmin/health       the Health page: each problem, its dismissal and kind (health_api.py)
     GET        /v1/costs                      costs over time, by source, goal, model and more (costs/api.py)
     GET, PUT   /v1/me/settings                the signed-in user's own settings
     GET        /v1/activity                   every pull request opened lately, by repo, for the Repos page's Activity

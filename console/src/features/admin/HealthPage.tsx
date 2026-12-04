@@ -3,6 +3,7 @@ import { Anchor, Button, Code, Group, Loader, Select, Stack, Table, Text, Textar
 import { IconFileText } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
+import { ActionButton } from "../../components/ActionButton";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
@@ -74,23 +75,30 @@ function Dismiss({ problem, choices, onDone }: { problem: HealthProblem; choices
   );
 }
 
+// The value that gives a problem's kind back to the rules, offered once a sysadmin chose one.
+const RULES = "rules";
+
+// A kind a sysadmin has not chosen shows as the rules' kind, unpicked, so picking that same kind pins it.
 function KindPicker({ problem, kinds, onDone, onError }: { problem: HealthProblem; kinds: string[]; onDone: () => Promise<void>; onError: (text: string) => void }) {
   const [busy, setBusy] = useState(false);
+  const label = (kind: string) => KINDS[kind]?.label ?? kind;
+  const data = kinds.map((value) => ({ value, label: label(value) }));
   return (
     <Select
       size="xs"
-      w={120}
+      w={150}
       aria-label="Kind"
-      data={kinds.map((value) => ({ value, label: KINDS[value]?.label ?? value }))}
-      value={problem.kind}
+      data={problem.kind_chosen ? [...data, { value: RULES, label: "As the rules decide" }] : data}
+      value={problem.kind_chosen ? problem.kind : null}
+      placeholder={`${label(problem.kind)}, by the rules`}
       allowDeselect={false}
       disabled={busy}
       rightSection={busy ? <Loader size={12} /> : undefined}
       onChange={async (kind) => {
-        if (!kind || kind === problem.kind) return;
+        if (!kind || (problem.kind_chosen && kind === problem.kind)) return;
         setBusy(true);
         try {
-          await api.setProblemKind(problem.signature, kind);
+          await api.setProblemKind(problem.signature, kind === RULES ? null : kind);
           await onDone();
         } catch (err) {
           onError(errorText(err));
@@ -128,7 +136,6 @@ function Row({ problem, list, commit, onDone, onError }: { problem: HealthProble
       <Table.Td>
         <Stack gap={4}>
           <KindPicker problem={problem} kinds={list.kinds} onDone={onDone} onError={onError} />
-          {problem.kind_chosen && <Text size="xs" c="dimmed">Set by a sysadmin</Text>}
           {problem.kind === "defect" && (
             <StateLabel state={problem.priority === "high" ? "attention" : "info"}>{problem.priority === "high" ? "High priority" : "Normal priority"}</StateLabel>
           )}
@@ -143,6 +150,23 @@ function Row({ problem, list, commit, onDone, onError }: { problem: HealthProble
       <Table.Td>
         <Group gap="xs" wrap="nowrap">
           {problem.buttons.includes("dismiss") && <Dismiss problem={problem} choices={list.dismiss_for} onDone={onDone} />}
+          {problem.buttons.includes("undismiss") && (
+            <ActionButton
+              size="xs"
+              variant="default"
+              doing="Undoing…"
+              run={async () => {
+                try {
+                  await api.undismissProblem(problem.signature);
+                  await onDone();
+                } catch (err) {
+                  onError(errorText(err));
+                }
+              }}
+            >
+              Undo dismissal
+            </ActionButton>
+          )}
           {problem.buttons.includes("open_logs") && (
             <Button size="xs" variant="default" leftSection={<IconFileText size={14} />} component={Link} to={`/sysadmin/logs?minutes=10080&q=${encodeURIComponent(problem.search)}`}>
               Open logs
@@ -160,6 +184,7 @@ export function HealthPage() {
   const [list, setList] = useState<HealthList | null>(null);
   const [commit, setCommit] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showQuiet, setShowQuiet] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -210,6 +235,17 @@ export function HealthPage() {
           )}
         </Stack>
       ))}
+      {list && list.quiet.length > 0 && (
+        // Problems quiet for over a week are kept only for a choice a sysadmin made, which stays undoable here.
+        <Stack gap="xs" mb="lg" data-testid="health-quiet">
+          <Group>
+            <Button size="xs" variant="subtle" onClick={() => setShowQuiet((open) => !open)}>
+              {showQuiet ? "Hide" : "Show"} {list.quiet.length} quiet {list.quiet.length === 1 ? "problem" : "problems"} with a choice kept
+            </Button>
+          </Group>
+          {showQuiet && <DataTable head={HEAD}>{list.quiet.map(row)}</DataTable>}
+        </Stack>
+      )}
     </>
   );
 }

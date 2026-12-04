@@ -1,8 +1,11 @@
 """The Health page's calls: each problem the services logged, and what a sysadmin decides on its row.
 
-    GET  /v1/sysadmin/health                          every problem of the last week, in the page's order
+    GET  /v1/sysadmin/health                          every problem of the last week, in the page's order, and
+                                                      apart those kept quiet for a sysadmin's choice
     POST /v1/sysadmin/health/{signature}/dismiss      dismiss it for a day, a week or for good, with a reason
-    PUT  /v1/sysadmin/health/{signature}/kind         set its kind, which every sweep keeps for the signature
+    POST /v1/sysadmin/health/{signature}/undismiss    undo its dismissal
+    PUT  /v1/sysadmin/health/{signature}/kind         set its kind, which every sweep keeps for the signature, or
+                                                      give it back to the rules with none
 
 The problems are the deployment's, so only a sysadmin reads or changes them: the edge lets only a sysadmin reach
 /v1/sysadmin, and admin_only holds the same rule here (docs/specs/system-health.md).
@@ -14,9 +17,10 @@ from collections.abc import Callable
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from meta_harness import auth
+from meta_harness import auth, outside
 from meta_harness.health import rules, store
 from meta_harness.health import settings as health_settings
+from meta_harness.planner import actions
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -27,7 +31,8 @@ class Dismissal(BaseModel):
 
 
 class KindChoice(BaseModel):
-    kind: str
+    # None gives the problem's kind back to the rules.
+    kind: str | None = None
 
 
 def _settings() -> tuple[rules.Lines, bool, str]:
@@ -41,6 +46,16 @@ def _settings() -> tuple[rules.Lines, bool, str]:
     return settings.lines, settings.suggestions, settings.repo
 
 
+def _outage() -> Callable[[dict], bool]:
+    """Whether an outside system's outage is behind a problem, as the sweep judges it (actions.waits_out)."""
+    try:
+        systems = outside.health_now()
+    except Exception as err:  # noqa: BLE001 - judged with no outage behind it; the next sweep reads again
+        log.warning("the Health page could not read outside systems' health: %s", err, extra={"problem": "defect"})
+        systems = None
+    return lambda problem: actions.waits_out(problem, systems)
+
+
 def register(app: FastAPI, operator: Callable[..., str]) -> None:
     """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too."""
 
@@ -51,9 +66,10 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
         picked from."""
         _, suggestions, repo = _settings()
         with app.state.pool.connection() as conn:
-            found = store.listed(conn)
+            found, quiet = store.listed(conn), store.listed(conn, quiet=True)
         return {
             "problems": found,
+            "quiet": quiet,
             "repo": repo,
             "suggestions": suggestions,
             "kinds": list(rules.KINDS),
@@ -73,13 +89,27 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
                 raise HTTPException(status_code=409, detail=str(err)) from None
         return {"signature": signature, "state": rules.DISMISSED}
 
-    @app.put("/v1/sysadmin/health/{signature}/kind", dependencies=[Depends(auth.admin_only)])
-    def choose_kind(signature: str, body: KindChoice, who: str = Depends(operator)) -> dict:
-        """Sets the problem's kind. Muxxy keeps that choice for the signature from then on, over its rules."""
+    @app.post("/v1/sysadmin/health/{signature}/undismiss", dependencies=[Depends(auth.admin_only)])
+    def undismiss(signature: str, who: str = Depends(operator)) -> dict:
+        """Undoes the problem's dismissal: it is seen again, and suggested at once when it is a defect."""
         lines, suggestions, _ = _settings()
         with app.state.pool.connection() as conn:
             try:
-                store.choose_kind(conn, signature, body.kind, who, lines, suggestions)
+                store.undismiss(conn, signature, _outage(), lines, suggestions)
+            except store.NotFound:
+                raise HTTPException(status_code=404, detail=_gone(signature)) from None
+            except store.Refused as err:
+                raise HTTPException(status_code=409, detail=str(err)) from None
+        return {"signature": signature}
+
+    @app.put("/v1/sysadmin/health/{signature}/kind", dependencies=[Depends(auth.admin_only)])
+    def choose_kind(signature: str, body: KindChoice, who: str = Depends(operator)) -> dict:
+        """Sets the problem's kind. Muxxy keeps that choice for the signature from then on, over its rules. With
+        no kind, the rules decide again."""
+        lines, suggestions, _ = _settings()
+        with app.state.pool.connection() as conn:
+            try:
+                store.choose_kind(conn, signature, body.kind, who, _outage(), lines, suggestions)
             except store.NotFound:
                 raise HTTPException(status_code=404, detail=_gone(signature)) from None
             except store.Refused as err:
@@ -89,6 +119,6 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
 
 def _gone(signature: str) -> str:
     return (
-        f"no problem {signature} was logged in the last week: it may have gone quiet. Read the Health page again "
+        f"there is no problem {signature}: it went quiet for a week and was forgotten. Read the Health page again "
         "for the problems there are now"
     )

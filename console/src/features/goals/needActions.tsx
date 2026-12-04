@@ -131,7 +131,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onD
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events"
+  | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "fix_base" | "choose_issues" | "grant_github";
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
 // changes: a fix's changes as a count for each kind. fixes: why the fix was drafted, each gap with what settles it.
@@ -283,6 +283,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     // A service's setting that fell back to its default: the logs name it, the value and how to fix it.
     case "fix_setting":
       return <Button size="xs" variant="default" component={Link} to="/sysadmin/logs">Open the logs</Button>;
+    // System health's high problems, or a problem with Muxxy's own systems: decided on the Health page.
+    case "check_health":
+      return <Button size="xs" variant="default" component={Link} to="/sysadmin/health">Open System health</Button>;
     // The event service could not be read, so what the services reported is not known: the logs, at the planner's
     // warning. fix_problem is no longer served (a logged problem is on the Health page) and goes once no planner
     // that serves it is running.

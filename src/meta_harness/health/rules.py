@@ -150,8 +150,8 @@ def state(
     now: datetime,
     dismissal: Dismissal | None = None,
 ) -> str:
-    """The problem's state now, from what it was. A defect seen this week moves to suggested while suggestions are
-    on, and a problem no longer a defect goes back to seen. A dismissal holds until its time ends, or until the
+    """The problem's state now, from what it was. A defect seen this week is suggested while suggestions are on;
+    one no longer a defect, one gone quiet past its week, or any once suggestions are off, goes back to seen. A dismissal holds until its time ends, or until the
     problem rises to high (rose) after one that was not for good. current: the problem was seen in the last week.
     Filing and fixing are moved on by what files and fixes, never here."""
     back = SUGGESTED if of_kind == DEFECT and suggestions and current else SEEN
@@ -159,8 +159,6 @@ def state(
         if dismissal is None or dismissal.until is None:
             return DISMISSED
         return back if now >= dismissal.until or rose else DISMISSED
-    if was == SEEN:
+    if was in (SEEN, SUGGESTED):
         return back
-    if was == SUGGESTED and of_kind != DEFECT:
-        return SEEN
     return was

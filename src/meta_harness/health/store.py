@@ -9,6 +9,7 @@ Health page's: what it shows, and what a sysadmin decides on a problem's row, wh
 """
 
 import logging
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -62,7 +63,9 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
         "path = COALESCE(NULLIF(EXCLUDED.path, ''), health_problem.path), "
         "line = COALESCE(EXCLUDED.line, health_problem.line), message = EXCLUDED.message, "
         "mark = CASE WHEN %s THEN EXCLUDED.mark ELSE health_problem.mark END, "
-        "first_seen = LEAST(health_problem.first_seen, EXCLUDED.first_seen), "
+        # A row kept past its quiet week for a sysadmin's choice starts again when the problem comes back.
+        "first_seen = CASE WHEN health_problem.last_seen < EXCLUDED.first_seen - interval '7 days' "
+        "THEN EXCLUDED.first_seen ELSE LEAST(health_problem.first_seen, EXCLUDED.first_seen) END, "
         "last_seen = GREATEST(health_problem.last_seen, EXCLUDED.last_seen), updated_at = now()",
         (
             name,
@@ -150,14 +153,16 @@ def _worked(
     lines: rules.Lines,
     suggestions: bool,
     now: datetime,
+    may_rise: bool = True,
 ) -> None:
     """Works out one problem's kind, priority and state again, keeps what changed, and updates the row in place.
-    A kind a sysadmin chose wins over the rules'."""
+    A kind a sysadmin chose wins over the rules'. may_rise: whether a rise to high may end a timed dismissal. Only
+    a sweep's new sightings may: a kind changed by hand never lifts a dismissal."""
     of_kind = problem.get("kind_chosen") or rules.kind(problem["mark"], seen, behind)
     was = rules.Priority(problem["priority"], problem["high_by"], problem["quiet_since"])
     now_is = rules.priority(of_kind, seen, lines, now, was)
     dismissal = rules.Dismissal(problem.get("dismissed_until")) if problem["state"] == rules.DISMISSED else None
-    rose = now_is.priority == rules.HIGH and was.priority != rules.HIGH
+    rose = may_rise and now_is.priority == rules.HIGH and was.priority != rules.HIGH
     state = rules.state(
         problem["state"], of_kind, suggestions, rose, now - problem["last_seen"] <= WEEK, now, dismissal
     )
@@ -191,7 +196,11 @@ def refresh(
     """Works out each problem's kind, priority and state again from its last week, forgets what is older than
     that, and returns the problems. outage: whether an outside system's outage is behind a problem
     (actions.waits_out, given the problem's service, message and last_at). suggestions: the System health setting,
-    which lets a defect move on to suggested."""
+    which lets a defect move on to suggested.
+
+    The rows are locked while they are worked out, so a dismissal or a kind the Health page commits meanwhile
+    waits for this pass and is never written over with what the pass read before it. The page's calls lock one
+    row each and hold no other, so the two never wait on each other in a circle."""
     now = now or datetime.now(UTC)
     with conn.transaction():
         # A problem unseen for a week is over: one kept, then, always has a sighting in the week it is read over.
@@ -202,9 +211,10 @@ def refresh(
             (now - WEEK,),
         )
         conn.execute("DELETE FROM planner.health_sighting WHERE at < %s", (now - WEEK,))
-        week = _sightings(conn, now - WEEK)
         with conn.cursor(row_factory=dict_row) as cur:
-            found = cur.execute("SELECT * FROM planner.health_problem ORDER BY last_seen DESC").fetchall()
+            found = cur.execute("SELECT * FROM planner.health_problem ORDER BY signature FOR UPDATE").fetchall()
+        found.sort(key=lambda p: p["last_seen"], reverse=True)
+        week = _sightings(conn, now - WEEK)
         for problem in found:
             behind = outage({**problem, "last_at": problem["last_seen"].isoformat()})
             _worked(conn, problem, week.get(problem["signature"], []), behind, lines, suggestions, now)
@@ -240,91 +250,137 @@ class Refused(ValueError):
     """What the sysadmin asked cannot be done to the problem as it stands: the message says why and what to do."""
 
 
-# How a row on the Health page is ordered: kind, defect first, then high before normal, a dismissed one last.
+# How a row on the Health page is ordered: kind, defect first, then a dismissed one after the rest, then high
+# before normal.
 KIND_ORDER = (rules.DEFECT, rules.SETUP, rules.OUTAGE, rules.WORK)
+# A word holding a digit: an id, a count, a time or an address, which changes from one time a line is logged to
+# the next.
+CHANGES = re.compile(r"\S*\d\S*")
 
 
 def _counts(conn: psycopg.Connection, now: datetime) -> dict[str, dict[str, Any]]:
-    """Each problem's counts for the last hour, day and week, and the tasks and goals it named in the week."""
-    rows = conn.execute(
-        "SELECT signature, "
-        "COALESCE(sum(count) FILTER (WHERE at >= %s), 0), COALESCE(sum(count) FILTER (WHERE at >= %s), 0), "
-        "COALESCE(sum(count), 0), "
-        "COALESCE(array_agg(DISTINCT n) FILTER (WHERE n IS NOT NULL), '{}') "
-        "FROM planner.health_sighting LEFT JOIN LATERAL unnest(named) AS n ON true "
-        "WHERE at >= %s GROUP BY signature",
+    """Each problem's counts for the last hour, day and week, the tasks and goals it named in the week, and the
+    task its newest sighting named. The counts and the names are read apart, since one sighting names several."""
+    counted = conn.execute(
+        "SELECT signature, COALESCE(sum(count) FILTER (WHERE at >= %s), 0), "
+        "COALESCE(sum(count) FILTER (WHERE at >= %s), 0), COALESCE(sum(count), 0) "
+        "FROM planner.health_sighting WHERE at >= %s GROUP BY signature",
         (now - timedelta(hours=1), now - rules.DAY, now - WEEK),
     ).fetchall()
+    named = dict(
+        conn.execute(
+            "SELECT signature, array_agg(DISTINCT n ORDER BY n) FROM planner.health_sighting, unnest(named) AS n "
+            "WHERE at >= %s GROUP BY signature",
+            (now - WEEK,),
+        ).fetchall()
+    )
+    newest = dict(
+        conn.execute(
+            "SELECT DISTINCT ON (signature) signature, n FROM planner.health_sighting, unnest(named) AS n "
+            "WHERE at >= %s AND n LIKE 't-%%' ORDER BY signature, at DESC, position DESC, n",
+            (now - WEEK,),
+        ).fetchall()
+    )
     return {
-        signature: {"hour": int(hour), "day": int(day), "week": int(week), "named": sorted(named or [])}
-        for signature, hour, day, week, named in rows
+        signature: {
+            "hour": int(hour),
+            "day": int(day),
+            "week": int(week),
+            "named": list(named.get(signature) or []),
+            "newest_task": newest.get(signature) or "",
+        }
+        for signature, hour, day, week in counted
     }
 
 
 def buttons(problem: dict[str, Any]) -> list[str]:
     """What the Health page offers on a problem's row, by its state: Dismiss for the states the diagram sends to
-    dismissed, and the logs on every row."""
-    return (["dismiss"] if problem["state"] in rules.DISMISSABLE else []) + ["open_logs"]
+    dismissed, its undoing for a dismissed one, and the logs on every row."""
+    if problem["state"] in rules.DISMISSABLE:
+        return ["dismiss", "open_logs"]
+    if problem["state"] == rules.DISMISSED:
+        return ["undismiss", "open_logs"]
+    return ["open_logs"]
+
+
+def search(message: str) -> str:
+    """What the Logs page searches for to find every time a problem was logged. The event carries the message as
+    written, with its values filled in, not the log call's template, and the Logs page searches the text as
+    written. So it is the longest stretch of the message with no word holding a digit, which every time the line
+    was logged has in common."""
+    stretches = [" ".join(part.split()) for part in CHANGES.split(message)]
+    longest = max(stretches, key=len, default="").strip(" .,:;()'\"")
+    return longest[:60]
 
 
 def _iso(at: datetime | None) -> str | None:
     return at.isoformat() if at else None
 
 
-def listed(conn: psycopg.Connection, now: datetime | None = None) -> list[dict[str, Any]]:
+def _under(problem: dict[str, Any], counted: dict[str, Any]) -> str:
+    """What a work problem is listed under: the task its newest sighting named, else the first task it named,
+    else the first goal. One that names no task or goal is listed under nothing."""
+    if problem["kind"] != rules.WORK:
+        return ""
+    named = counted["named"]
+    tasks = [n for n in named if n.startswith("t-")]
+    return counted["newest_task"] or (tasks[0] if tasks else "") or (named[0] if named else "")
+
+
+def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
+    named = counted["named"]
+    return {
+        "signature": problem["signature"],
+        "service": problem["service"],
+        "logger": problem["logger"],
+        "level": problem["level"],
+        "path": problem["path"],
+        "line": problem["line"],
+        "message": problem["message"],
+        "kind": problem["kind"],
+        "kind_chosen": bool(problem["kind_chosen"]),
+        "priority": problem["priority"],
+        "state": problem["state"],
+        "first_seen": _iso(problem["first_seen"]),
+        "last_seen": _iso(problem["last_seen"]),
+        "counts": {k: counted[k] for k in ("hour", "day", "week")},
+        "tasks": [n for n in named if n.startswith("t-")],
+        "goals": [n for n in named if n.startswith("g-")],
+        "under": _under(problem, counted),
+        "dismissed": (
+            {
+                "for": problem["dismissed_for"],
+                "until": _iso(problem["dismissed_until"]),
+                "reason": problem["dismissed_reason"] or "",
+                "by": problem["dismissed_by"] or "",
+            }
+            if problem["state"] == rules.DISMISSED
+            else None
+        ),
+        "search": search(problem["message"]),
+        "buttons": buttons(problem),
+    }
+
+
+def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = False) -> list[dict[str, Any]]:
     """Every problem seen in the last week, as the Health page shows it, in its order: by kind, defect first, then
-    high before normal, a dismissed one after the rest, the newest first. A word that names one task or goal
-    (`under`) is what a work problem is listed under. The counts and names come from its sightings, so a problem
-    the rules left the counts of a moment ago reads them as they are."""
+    a dismissed one after the rest, then high before normal, the newest first. `under` is what a work problem is
+    listed under. quiet: instead, the problems kept past their quiet week for a sysadmin's choice (a kind they
+    chose, or a dismissal for good), so the choice can still be undone."""
     now = now or datetime.now(UTC)
     with conn.cursor(row_factory=dict_row) as cur:
         found = cur.execute(
-            "SELECT * FROM planner.health_problem WHERE last_seen >= %s ORDER BY last_seen DESC", (now - WEEK,)
+            f"SELECT * FROM planner.health_problem WHERE last_seen {'<' if quiet else '>='} %s ORDER BY last_seen DESC",
+            (now - WEEK,),
         ).fetchall()
     counts = _counts(conn, now)
-    rows = []
-    for problem in found:
-        counted = counts.get(problem["signature"], {"hour": 0, "day": 0, "week": 0, "named": []})
-        named = counted["named"]
-        rows.append(
-            {
-                "signature": problem["signature"],
-                "service": problem["service"],
-                "logger": problem["logger"],
-                "level": problem["level"],
-                "path": problem["path"],
-                "line": problem["line"],
-                "message": problem["message"],
-                "kind": problem["kind"],
-                "kind_chosen": bool(problem["kind_chosen"]),
-                "priority": problem["priority"],
-                "state": problem["state"],
-                "first_seen": _iso(problem["first_seen"]),
-                "last_seen": _iso(problem["last_seen"]),
-                "counts": {k: counted[k] for k in ("hour", "day", "week")},
-                "tasks": [n for n in named if n.startswith("t-")],
-                "goals": [n for n in named if n.startswith("g-")],
-                "under": named[0] if problem["kind"] == rules.WORK and named else "",
-                "dismissed": (
-                    {
-                        "for": problem["dismissed_for"],
-                        "until": _iso(problem["dismissed_until"]),
-                        "reason": problem["dismissed_reason"] or "",
-                        "by": problem["dismissed_by"] or "",
-                    }
-                    if problem["state"] == rules.DISMISSED
-                    else None
-                ),
-                # What the Logs page searches for to show it: the start of its message.
-                "search": " ".join(problem["message"].split())[:60],
-                "buttons": buttons(problem),
-            }
-        )
+    empty = {"hour": 0, "day": 0, "week": 0, "named": [], "newest_task": ""}
+    rows = [_shown(problem, counts.get(problem["signature"], empty)) for problem in found]
     rows.sort(
         key=lambda r: (
             KIND_ORDER.index(r["kind"]) if r["kind"] in KIND_ORDER else len(KIND_ORDER),
-            r["priority"] != rules.HIGH,
             r["state"] == rules.DISMISSED,
+            r["priority"] != rules.HIGH,
         )
     )
     return rows
@@ -365,27 +421,71 @@ def dismiss(
         )
 
 
-def choose_kind(
+def _again(
+    conn: psycopg.Connection,
+    problem: dict[str, Any],
+    outage: Callable[[dict[str, Any]], bool],
+    lines: rules.Lines,
+    suggestions: bool,
+    now: datetime,
+) -> None:
+    """Works one problem out again at once after a sysadmin's change, so the page shows what it did. It never
+    lifts a dismissal: only a sweep's new sightings do."""
+    seen = _sightings(conn, now - WEEK, problem["signature"]).get(problem["signature"], [])
+    behind = outage({**problem, "last_at": problem["last_seen"].isoformat()})
+    _worked(conn, problem, seen, behind, lines, suggestions, now, may_rise=False)
+
+
+def undismiss(
     conn: psycopg.Connection,
     signature: str,
-    of_kind: str,
-    by: str,
+    outage: Callable[[dict[str, Any]], bool] = lambda problem: False,
     lines: rules.Lines = rules.Lines(),
     suggestions: bool = True,
     now: datetime | None = None,
 ) -> None:
-    """Sets the kind a sysadmin chose for a problem, which every sweep keeps for its signature from then on, and
-    works out its priority and state again at once, so the page shows what the choice did."""
+    """Undoes a dismissal: the problem is seen again, and suggested at once when it is a defect and suggestions
+    are on."""
     now = now or datetime.now(UTC)
-    if of_kind not in rules.KINDS:
+    with conn.transaction():
+        problem = _row(conn, signature)
+        if problem["state"] != rules.DISMISSED:
+            raise Refused(
+                f"the problem is {problem['state']}, not dismissed, so there is no dismissal to undo. "
+                "Read the Health page again for its state"
+            )
+        conn.execute(
+            "UPDATE planner.health_problem SET state = 'seen', dismissed_for = NULL, dismissed_until = NULL, "
+            "dismissed_reason = NULL, dismissed_by = NULL, dismissed_at = NULL, updated_at = now() "
+            "WHERE signature = %s",
+            (signature,),
+        )
+        problem.update(state=rules.SEEN, dismissed_until=None)
+        _again(conn, problem, outage, lines, suggestions, now)
+
+
+def choose_kind(
+    conn: psycopg.Connection,
+    signature: str,
+    of_kind: str | None,
+    by: str,
+    outage: Callable[[dict[str, Any]], bool] = lambda problem: False,
+    lines: rules.Lines = rules.Lines(),
+    suggestions: bool = True,
+    now: datetime | None = None,
+) -> None:
+    """Sets the kind a sysadmin chose for a problem, which every sweep keeps for its signature from then on, or,
+    with none, gives the choice back to the rules. It works out the priority and state again at once, so the page
+    shows what the choice did. A dismissed problem stays dismissed."""
+    now = now or datetime.now(UTC)
+    if of_kind is not None and of_kind not in rules.KINDS:
         raise Refused(f"a problem's kind is one of {', '.join(rules.KINDS)}, not {of_kind!r}. Pick one of those")
     with conn.transaction():
         problem = _row(conn, signature)
         conn.execute(
             "UPDATE planner.health_problem SET kind_chosen = %s, kind_chosen_by = %s, updated_at = now() "
             "WHERE signature = %s",
-            (of_kind, by, signature),
+            (of_kind, by if of_kind else None, signature),
         )
         problem["kind_chosen"] = of_kind
-        seen = _sightings(conn, now - WEEK, signature).get(signature, [])
-        _worked(conn, problem, seen, False, lines, suggestions, now)
+        _again(conn, problem, outage, lines, suggestions, now)
