@@ -68,6 +68,13 @@ READ_ACTIONS = {"actions": "read"}
 # A repo's code scanning alerts, and its dependency (Dependabot) alerts.
 READ_CODE_ALERTS = {"security_events": "read"}
 READ_DEPENDENCY_ALERTS = {"vulnerability_alerts": "read"}
+# How GitHub says an installation lacks a permission, as a 422 to a token or an alerts read.
+NOT_GRANTED = re.compile(r"permissions requested are not granted|not accessible by integration|not accessible to", re.I)
+# Each kind of security alert, the permission that reads it, and the grant that fixes a refusal, in the App's words.
+ALERT_KINDS = (
+    ("code_scanning", READ_CODE_ALERTS, "code-scanning/alerts", "Code scanning alerts: Read-only"),
+    ("dependency", READ_DEPENDENCY_ALERTS, "dependabot/alerts", "Dependabot alerts: Read-only"),
+)
 # Re-running a pull request's failed GitHub Actions jobs, once, before a fix run is sent for them.
 WRITE_ACTIONS = {"actions": "write"}
 # A check run's GitHub Actions workflow run, from its details link.
@@ -87,6 +94,23 @@ class CodeHostError(RuntimeError):
         self.retryable = retryable
         # The code host's HTTP status, when it answered one.
         self.status = status
+
+
+def not_granted(err: CodeHostError) -> bool:
+    """Whether the code host refused for a permission the installation lacks: a grant only the sysadmin can give,
+    where any other refusal is an outage or a bug."""
+    return err.status == 403 or (err.status == 422 and bool(NOT_GRANTED.search(str(err))))
+
+
+class AlertsPartlyRead(CodeHostError):
+    """One kind of security alert could not be read for a reason other than a missing grant. `found` holds the
+    alerts of the kinds that were read, so they are still filed."""
+
+    def __init__(self, err: CodeHostError, found: list[dict[str, Any]]) -> None:
+        super().__init__(str(err), retryable=err.retryable, status=err.status)
+        self.found = found
+        # The refs of the issues filed for `found`, once a caller has filed them.
+        self.filed: list[str] = []
 
 
 @dataclass
@@ -1005,21 +1029,36 @@ async def security_alerts(repo: str) -> list[dict[str, Any]]:
     it is, the version that fixes it when one does, and its address. A repo with a kind of alert turned off
     has none of that kind.
 
+    Each kind is read on its own. A kind refused for a missing grant is logged, naming the grant, and the other
+    kind is still read: an installation may hold one grant and not the other.
+
     Raises:
-        CodeHostError: The alerts could not be read, as when the app lacks the permission.
+        AlertsPartlyRead: A kind could not be read for another reason, as an outage. It carries the alerts of the
+            kinds that were read.
     """
     found: list[dict[str, Any]] = []
-    for kind, permissions, path in (
-        ("code_scanning", READ_CODE_ALERTS, f"/repos/{repo}/code-scanning/alerts"),
-        ("dependency", READ_DEPENDENCY_ALERTS, f"/repos/{repo}/dependabot/alerts"),
-    ):
+    failed: CodeHostError | None = None
+    for kind, permissions, where, grant in ALERT_KINDS:
         try:
-            alerts = await _github(repo, permissions, "GET", path, params={"state": "open", "per_page": 100})
+            alerts = await _github(
+                repo, permissions, "GET", f"/repos/{repo}/{where}", params={"state": "open", "per_page": 100}
+            )
         except CodeHostError as err:
             # Turned off for the repo, or never set up: the code host answers 404, and there is nothing to file.
             if err.status == 404:
                 continue
-            raise
+            if not_granted(err):
+                log.warning(
+                    'the %s alerts of %s could not be read: %s. Grant the GitHub App "%s" on it',
+                    kind.replace("_", " "),
+                    repo,
+                    err,
+                    grant,
+                    extra={"problem": "setup"},
+                )
+                continue
+            failed = failed or err
+            continue
         for alert in alerts or []:
             if kind == "code_scanning":
                 rule = alert.get("rule") or {}
@@ -1044,6 +1083,8 @@ async def security_alerts(repo: str) -> list[dict[str, Any]]:
                     "url": str(alert.get("html_url") or ""),
                 }
             )
+    if failed is not None:
+        raise AlertsPartlyRead(failed, found) from failed
     return found
 
 
