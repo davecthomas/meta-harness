@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Anchor, Badge, Button, Group, Stack, Text, UnstyledButton } from "@mantine/core";
-import { IconAlertTriangle, IconArrowBackUp, IconCheck, IconCircleDot, IconCloudOff, IconPointFilled, IconX } from "@tabler/icons-react";
-import type { MhEvent } from "../../api";
-import { sayInline } from "../../said";
+import { Anchor, Button, Group, Stack, Text, UnstyledButton } from "@mantine/core";
+import { IconAlertTriangle, IconArrowBackUp, IconCheck, IconCloudOff, IconPointFilled, IconX } from "@tabler/icons-react";
+import type { MhEvent, TaskStanding } from "../../api";
+import { Said } from "../../components/Said";
+import { ownerName, stepOwner } from "./owners";
 import { Timeline } from "./Timeline";
 import { rows, type Step, type Tone } from "./path";
 import { About, numbers } from "./TaskPath";
@@ -36,30 +37,23 @@ function tries(path: Step[]): Try[] {
   return out.filter((t) => t.items.length);
 }
 
-// What the task is doing now and why, then what comes next, from its newest step. doing: what its status
-// says it is doing, when it is at work: the run service's own words for the step.
-export function summary(path: Step[], doing?: string | null): { now: string; next: string } {
+// The step the task is at, as the task's standing serves it, and who owns it. A task with no open standing
+// is over, or has none yet: its newest step is a past event, in the past tense. The path marks no step and
+// predicts none: the supervisor names the step and its owner (moves.step_of).
+export function summary(path: Step[], standing?: TaskStanding | null): string {
   const last = path.at(-1);
-  if (!last) return { now: "Nothing has happened yet.", next: "Each step shows here as it happens." };
-  if (!last.now) return { now: `${last.title}${last.detail ? `: ${last.detail}` : ""}.`, next: "" };
-  const working = sayInline(doing);
-  const now = working ? `Muxxy is working: ${working}.` : `Now: ${last.title}${last.detail ? `. ${last.detail}` : ""}.`;
-  const next: Partial<Record<Step["kind"], string>> = {
-    wait: "Next, a run starts.",
-    run: "Next, Muxxy opens or updates the pull request.",
-    pull_request: "Next, its checks run.",
-    checks: "Next, a review once the checks pass, or a fix if they fail.",
-    review: "Next, a fix for what it finds, or the merge.",
-    merged: "Next, Muxxy waits for the checks on the merge.",
-    merge_checks: "Next, the task ends once these pass.",
-  };
-  return { now, next: next[last.kind] ?? "" };
+  if (!last) return "Nothing has happened yet.";
+  const owner = ownerName(stepOwner({ standing }));
+  if (standing?.step && !standing.over) return owner ? `${standing.step.name}: ${owner}` : standing.step.name;
+  const { title, detail } = last;
+  return `${title}${detail ? `: ${detail}` : ""}.`;
 }
 
-// A task's steps as one list, oldest first, the current one last and marked Now. Earlier tries are closed.
+// A task's steps as one list, oldest first, and under them the step the task's standing names, with its owner,
+// while the task is not over. Earlier tries are closed.
 // A step that came again says why. A step opens to show its times, its notes and its run.
 // pick: the step a link named, open from the start, in a try that shows.
-export function StepList(props: { path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
+export function StepList(props: { standing?: TaskStanding | null; path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
   const all = tries(props.path);
   const [open, setOpen] = useState<string | null>(props.pick ?? null);
   const [shown, setShown] = useState<Set<number>>(() => new Set(all.flatMap((t, n) => (t.items.some((i) => i.step.key === props.pick) ? [n] : []))));
@@ -76,7 +70,7 @@ export function StepList(props: { path: Step[]; events: MhEvent[]; now: number; 
                 aria-expanded={!closed}
                 data-testid={`try-${n + 1}`}
               >
-                <Text size="sm" fw={600}>{`${closed ? "▸" : "▾"} Try ${n + 1}: ${t.ended!.detail}`}</Text>
+                <Text size="sm" fw={600}>{`${closed ? "▸" : "▾"} Try ${n + 1}: `}<Said raw={t.ended!.detail} inline /></Text>
               </UnstyledButton>
             )}
             {!closed && (
@@ -98,27 +92,27 @@ export function StepList(props: { path: Step[]; events: MhEvent[]; now: number; 
           </li>
         );
       })}
+      {props.standing && !props.standing.over && props.standing.step && (
+        <li data-testid="standing-step" data-owner={stepOwner({ standing: props.standing })}>
+          <Text size="sm" fw={600}>{summary(props.path, props.standing)}</Text>
+        </li>
+      )}
     </Stack>
   );
 }
 
 function Line({ step, now, open, onToggle }: { step: Step; now: number; open: boolean; onToggle: () => void }) {
-  const mark = step.now
-    ? { Icon: IconCircleDot, color: "blue", label: "Now" }
-    : step.kind === "outside"
-      ? { Icon: IconCloudOff, color: "gray", label: "Waiting on a service" }
-      : MARKS[step.tone];
-  const said = [step.title, step.detail].filter(Boolean).join(": ");
+  const mark = step.kind === "outside" ? { Icon: IconCloudOff, color: "gray", label: "Waiting on a service" } : MARKS[step.tone];
   const figures = numbers(step, now);
   return (
     <UnstyledButton onClick={onToggle} aria-expanded={open} w="100%" data-testid={`list-step-${step.key}`} py={2}>
       <Group gap={8} wrap="nowrap" align="flex-start">
         <mark.Icon size={16} color={`var(--mantine-color-${mark.color}-6)`} style={{ flexShrink: 0, marginTop: 2 }} aria-label={mark.label || undefined} />
-        <Text size="sm" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} fw={step.now ? 600 : undefined}>
-          {said}
+        <Text size="sm" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+          {step.title}
+          {step.detail && <>: <Said raw={step.detail} inline /></>}
           {figures && <Text span size="xs" c="dimmed" ff="monospace">{` · ${figures}`}</Text>}
         </Text>
-        {step.now && <Badge size="xs" color="blue" variant="filled" style={{ flexShrink: 0 }}>Now</Badge>}
       </Group>
     </UnstyledButton>
   );
