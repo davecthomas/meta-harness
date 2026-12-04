@@ -1,15 +1,4 @@
 {
- "costs/cloud_source.py": {
-  "slice": [
-   "listed.text[:300]",
-   "response.text[:300]"
-  ]
- },
- "costs/store.py": {
-  "slice": [
-   "error[:500]"
-  ]
- },
  "edge/app.py": {
   "class": [
    "type(err).__name__",
