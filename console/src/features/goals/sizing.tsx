@@ -11,6 +11,7 @@ import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons
 import { ApiError, api, type Goal, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
+import { errorText } from "../../components/ReadFailed";
 
 const GAP_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "acceptance checks",
@@ -101,7 +102,7 @@ export function SplitModal(props: {
     let live = true;
     api.splitDrafts(props.goalId, props.issue.ref).then(
       (found) => live && found.drafts.length > 0 && setDrafts(found.drafts),
-      (err) => live && setDraftError(err instanceof Error ? err.message : String(err)),
+      (err) => live && setDraftError(errorText(err)),
     ).finally(() => live && setDrafting(false));
     return () => {
       live = false;
@@ -123,7 +124,7 @@ export function SplitModal(props: {
       props.onSplit(made.created);
       props.onClose();
     } catch (err) {
-      const said = err instanceof Error ? err.message : String(err);
+      const said = errorText(err);
       // A 409: the split was claimed first (by Muxxy or another person), or the goal closed. Keep the drafts.
       setError(err instanceof ApiError && err.status === 409 ? `${said.replace(/\.$/, "")}. ${NOT_SAVED}` : said);
     } finally {
@@ -251,7 +252,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
       setError(null);
       props.onChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setRunning(false);
     }

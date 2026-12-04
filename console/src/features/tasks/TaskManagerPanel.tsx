@@ -11,6 +11,7 @@ import { when } from "../../components/ui";
 import { usd } from "../../money";
 import { retryLimit } from "./Remedies";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
+import { stepOwner } from "./owners";
 import { Said, SaidDetails } from "../../components/Said";
 
 // The Task Manager, at the head of a task's page: who has the task, what the Task Manager saw, and for a task
@@ -209,7 +210,7 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
     return (
       <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
         <WaitsOnOutside system={system} size="lg" />
-        <Text size="sm" mt={2}><Said served={standing.said} raw={standing.reason} inline /></Text>
+        <Text size="sm" mt={2} data-owner={stepOwner(task)}><Said served={standing.said} raw={standing.reason} inline /></Text>
         <SaidDetails served={standing.said} raw={standing.reason} />
       </VoicePanel>
     );
@@ -220,7 +221,7 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
   const moves = offeredMoves(task);
   return (
     <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
-      <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3}>{standing.over ? OVER : aside ? SET_ASIDE : OPENING[standing.owner] ?? ""}</Text>
+      <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3} data-owner={stepOwner(task)}>{standing.over ? OVER : aside ? SET_ASIDE : OPENING[standing.owner] ?? ""}</Text>
       <Text size="sm" mt={2}>
         {standing.owner === "workflow" && task.status_reason ? <Said served={task.said} raw={task.status_reason} inline /> : <Said served={standing.said} raw={standing.reason} inline />}
         {standing.saw ? ` ${say(standing.saw)}` : ""}
