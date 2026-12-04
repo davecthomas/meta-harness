@@ -2952,5 +2952,11 @@
       "reason"
     ],
     "additionalProperties": true
+  },
+  "model_text v1": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": true
   }
 }

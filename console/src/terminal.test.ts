@@ -18,9 +18,30 @@ function event(event_type: string, payload: Record<string, unknown>, extra: Part
 }
 
 suite("terminal lines", () => {
-  it("shows a tool call as a command", () => {
-    const line = describe(event("tool_call", { tool: "write", args: { path: "hello.txt" } }));
-    expect(line).toEqual({ position: 1, kind: "tool", text: '20:00:01 $ write {"path":"hello.txt"}' });
+  it("shows a tool call as a person reads it: a command as typed, a file tool with its file", () => {
+    expect(describe(event("tool_call", { tool: "write", args: { path: "hello.txt" } }))?.text).toBe("20:00:01 write hello.txt");
+    expect(describe(event("tool_call", { tool: "bash", args: { command: "cd console && npm test" } }))?.text).toBe("20:00:01 $ cd console && npm test");
+    expect(describe(event("tool_call", { tool: "grep", args: { pattern: "Said", path: "src" } }))?.text).toBe("20:00:01 grep Said in src");
+    // Arguments the harness cut to a preview of their JSON still show their command.
+    const cut = { truncated: true, chars: 5341, preview: '{"command":"cd /workspace && python3 - <<\'E\'\\nimport re\\n' };
+    expect(describe(event("tool_call", { tool: "bash", args: cut }))?.text).toBe("20:00:01 $ cd /workspace && python3 - <<'E'\nimport re\n");
+  });
+
+  it("shows output with its own line breaks, its first lines open and the rest folded", () => {
+    const short = describe(event("tool_result", { output: "ok\n2 passed" }));
+    expect(short).toEqual({ position: 1, kind: "result", text: "20:00:01\n  ok\n  2 passed" });
+    const text = Array.from({ length: 10 }, (_, n) => `line ${n + 1}`).join("\n");
+    const long = describe(event("tool_result", { output: { truncated: true, chars: text.length + 500, preview: text } }));
+    expect(long?.text).toBe("20:00:01\n  line 1\n  line 2\n  line 3\n  line 4\n  line 5\n  line 6\n  … 4 more lines");
+    expect(long?.detail).toBe("line 7\nline 8\nline 9\nline 10\n… 500 more characters were not kept");
+    expect(long?.folded).toBe(true);
+    expect(long?.text).not.toContain('"preview"');
+  });
+
+  it("shows the model's words as they come, and a turn's words once", () => {
+    expect(describe(event("model_text", { turn: 3, text: "Checking the failing test first." }))?.text).toBe("20:00:01 Checking the failing test first.");
+    expect(describe(event("turn_finished", { text: "Checking the failing test first.", text_shown: true }))).toBeNull();
+    expect(describe(event("turn_finished", { text: "From an older run." }))?.kind).toBe("text");
   });
 
   it("marks a failed tool result as an error", () => {
