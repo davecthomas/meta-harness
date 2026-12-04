@@ -319,6 +319,9 @@ Muxxy gets typed events from pi and has no terminal output to parse.
   removes provider keys from its environment, and stops at startup if pi can reach another model provider.
 - **Numbered events** let a worker reconnect after the last one it read. Sending the same run again returns the run
   in progress.
+- **The model's words** come as `model_text` when each model call returns, before its tools run. The server asks the
+  agent, in pi's system prompt, to say in one line what it does next and why. A task's Terminal shows those words, each
+  command as typed, and each output as text with the rest folded under its first lines.
 
 **Connections.** The worker sends the prompt, profile, skills, grant key and messages. The server returns events, usage
 and a record of the run. All of it passes through the egress proxy. pi's turns go through the same proxy to the

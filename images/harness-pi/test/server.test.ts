@@ -288,6 +288,12 @@ test("runs a task, streams typed events, re-attaches by run_id, and continues th
 		"event ids count up from 1",
 	);
 	assert.equal(events.find((e) => e.type === "file_changed")!.data.path, "hello.txt");
+	// The model's words come as its call returns, ahead of the turn's end, and the turn says they were shown.
+	const said = events.findIndex((e) => e.type === "model_text" && e.data.text === "Done.");
+	const ended = events.findIndex((e, i) => i > said && e.type === "turn_finished");
+	assert.ok(said >= 0 && ended > said, `model_text before turn_finished in ${types.join(",")}`);
+	assert.equal(events[ended]!.data.text_shown, true);
+	assert.equal(events.filter((e) => e.type === "turn_finished")[0]!.data.text_shown, false, "a turn with no words shows none");
 	const finished = events.at(-1)!;
 	assert.equal(finished.data.status, "FINISHED");
 	assert.equal(finished.data.end_reason, "completed");
@@ -298,6 +304,7 @@ test("runs a task, streams typed events, re-attaches by run_id, and continues th
 	// and the tool result in the HTTP Gateway's one shape for every engine.
 	assert.equal(gateway.requests.length, 2);
 	assert.equal(gateway.requests[0]!.authorization, "Bearer rg_grant-key-1");
+	assert.ok(String(gateway.requests[0]!.body.system_prompt).includes("Before each tool call, write one short line"), "the agent is asked to say what it does next");
 	assert.equal(gateway.requests[0]!.body.engine, undefined, "the grant decides the engine");
 	assert.equal(gateway.requests[0]!.body.model, undefined, "the grant decides the model");
 	assert.deepEqual(gateway.requests[0]!.body.prompt_cache, { retention: "extended", key: "task-1" });

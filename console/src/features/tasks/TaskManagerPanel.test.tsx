@@ -46,14 +46,15 @@ function show(over: Partial<TaskStanding>, status = "review_unresolved", failure
   return sent;
 }
 
-test("a task that waits on a person says so under the Task Manager's mark, with what it saw", () => {
+test("a task that waits on a person says so under the Task Manager's mark, with its reason once", () => {
   show({});
 
   const panel = screen.getByTestId("task-manager-panel");
   expect(screen.getByTestId("voice-mark-manager").getAttribute("aria-label")).toBe("Task Manager");
   expect(panel.textContent).toContain("I need you on this one.");
   expect(panel.textContent).toContain("Its review loop ended without a clean review, and its pull request conflicts with its base.");
-  expect(panel.textContent).toContain("4 of its 12 reviews passed, and the last left 2 findings open.");
+  // What it saw and what to do are not drawn: the reason is the one sentence.
+  expect(panel.textContent).not.toContain("4 of its 12 reviews passed");
 });
 
 test("a task nobody has is said to be over, not to be the Goal Planner's", () => {
@@ -110,16 +111,18 @@ test("a task the Task Manager is moving says what it is doing, in the first pers
 
   const panel = screen.getByTestId("task-manager-panel");
   expect(panel.textContent).toContain("I have this one.");
-  expect(panel.textContent).toContain("The code host would take its merge now. I have acted on it 2 times. I will check again within a minute.");
+  expect(panel.textContent).toContain("The code host would take its merge now. I have acted on it 2 times.");
+  expect(panel.textContent).not.toContain("I will check again");
   expect(screen.queryByTestId("task-manager-moves")).toBeNull();
 });
 
-test("a running task gets one quiet line, and an ask with no ranked moves still says what to do", () => {
+test("a running task gets one quiet line, and an ask with no ranked moves adds no line of its own", () => {
   show({ owner: "workflow", situation: "working", reason: "its RunTask workflow is running", ask: null, moves: [], saw: "" }, "running");
   expect(screen.getByTestId("task-manager-panel").textContent).toContain("Nothing for you to do: the task is running.");
 
   show({ situation: "budget_hold", reason: "its workflow is held: the task reached its spend limit, or its goal's budget", ask: "Raise its spend limit or its goal's budget to carry on, or end the task.", moves: [], saw: "" }, "running");
-  expect(screen.getAllByText(/Raise its spend limit or its goal's budget/)).toHaveLength(1);
+  expect(screen.queryByText(/Raise its spend limit or its goal's budget/)).toBeNull();
+  expect(screen.queryByText("What to do:")).toBeNull();
 });
 
 test("a closed task has no panel", () => {
@@ -145,7 +148,7 @@ test("the Task Manager says nothing written for the log: no API path, JSON, comm
   const panel = shown.textContent ?? "";
   expect(screen.getByTestId("said-details").textContent).toContain("/repos/o/r/pulls/437/merge");
   expect(panel).toContain("GitHub hasn't run this pull request's required checks yet");
-  expect(panel).toContain("My last try failed");
+  expect(panel).not.toContain("My last try failed");
   expect(leaks(panel)).toEqual([]);
 });
 
