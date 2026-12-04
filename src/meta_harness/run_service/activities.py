@@ -57,6 +57,7 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import charter, db, outbound, outside
+from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
     owner_route,
@@ -2368,7 +2369,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
         state=state,
         merge_sha=sha,
         head_sha=head,
-        detail=detail[:500],
+        detail=capped(detail),
         same_diff=same,
         checks=checks.state if checks else "",
         missing=list(checks.missing) if checks else [],
@@ -2403,5 +2404,5 @@ async def deliver_message(request: DeliverRequest) -> str:
         else:
             response = await http.post("/messages", json={"text": message.text, "when": message.when})
     if response.status_code >= 400:
-        return f"the harness server answered {response.status_code}: {response.text[:200]}"
+        return f"the harness server answered {response.status_code}: {response.text}"
     return "delivered"
