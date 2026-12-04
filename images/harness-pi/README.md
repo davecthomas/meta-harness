@@ -145,7 +145,7 @@ Each event has `id`, `type`, `run_id`, `time` and `data`.
 | `turn_finished` | `turn`, `stop_reason`, the assistant `text`, the number of `tool_calls` |
 | `review_submitted` | A review run's `verdict` (`clean` or `changes`), `summary`, `findings`, each a `path`, `line`, `body` and `blocking`, and `previous`, each earlier finding's `id` with `fixed` true or false, from `submit_review` |
 | `heartbeat` | `turns`, `elapsed_ms` |
-| `run_finished` | `status`, `end_reason`, `error`, `turns`, `elapsed_ms`, `usage`, and `review`: the verdict from `submit_review`, or null |
+| `run_finished` | `status`, `end_reason`, `error`, `turns`, `elapsed_ms`, `usage`, `review`: the verdict from `submit_review`, or null, and `blocked`: `what` and `needs` from `blocked`, or null |
 
 Text, arguments and tool output over 2,000 characters arrive as
 `{truncated, chars, preview}`.
@@ -165,6 +165,12 @@ Text, arguments and tool output over 2,000 characters arrive as
   review run with a verdict, `clean` or `changes`, a summary and findings. It
   refuses `changes` with no finding, and it writes nothing on the code host:
   the meta-harness run service posts the review after the run.
+- **`blocked(what, needs)`** (`extension/owned-tools.ts`) comes with `write`, like
+  `update_plan`. It ends the run with `end_reason` `blocked` and status
+  `FINISHED`, and reports `what` and `needs` in a `run_blocked` event, in
+  `run_finished` and in `/status`. Its prompt text says to use it when the
+  sandbox, the run profile or a missing permission stops the work, and never to
+  invent what the agent could not read.
 - **The task text as given.** `prompt()` runs with `expandPromptTemplates: false`.
 
 ## Tests

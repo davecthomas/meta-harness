@@ -17,6 +17,7 @@ export type RunEventType =
 	| "turn_finished"
 	| "review_submitted"
 	| "plan_updated"
+	| "run_blocked"
 	| "issue_drafted"
 	| "issue_planned"
 	| "plan_summarized"
