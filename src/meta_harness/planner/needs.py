@@ -228,7 +228,7 @@ def _unreadable(what: str, err: Exception) -> list[dict]:
     Only a sysadmin (or a service's own work) is told: the events are the deployment's."""
     if owners.asking() is not None and not owners.asking_admin():
         return []
-    text = f"The planner could not read the services' {what}: {type(err).__name__}. Check the event service."
+    text = f"The planner could not read the services' {what}. Check the event service."
     return [
         {
             "what": text,
