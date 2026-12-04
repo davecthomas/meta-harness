@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type RepoHealth, type ReposHealth } from "../../api";
 import { useWorkChanged } from "../goals/goalSync";
 import { heldBy } from "../../components/Outside";
+import { errorText } from "../../components/ReadFailed";
 
 // Every repo's health, read once and shared by whatever shows it: the Repos page, the sidebar's count and the
 // marker beside a repo. It is read again when the work changes (goalSync's WORK_CHANGED), so they move together.
@@ -49,7 +50,7 @@ export function useReposHealth(): { health: ReposHealth | null; error: string | 
   const reload = useCallback(() => {
     read().then(
       () => setError(null),
-      (err) => setError(err instanceof Error ? err.message : String(err)),
+      (err) => setError(errorText(err)),
     );
   }, []);
   useEffect(() => {
