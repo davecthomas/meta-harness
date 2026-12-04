@@ -101,6 +101,11 @@ function IssueCard(props: {
   const { issue, task } = props;
   const url = issueUrl(issue.ref);
   const to = issue.task_id ? `/tasks/${issue.task_id}` : null;
+  // A card with no task of its own, such as a split issue whose parts run in its place, opens its issue in its
+  // tracker, which lists the parts. Every card opens something.
+  const away = !to && url ? url : null;
+  const opens = Boolean(to || away);
+  const title = task?.name || task?.title || issue.title || shortRef(issue.ref);
   const checks = issue.checks?.state;
   const split = Boolean(issue.was_split);
   const held = issue.held_reason && !issue.task_id && !split && issue.state !== "closed" ? issue.held_reason : null;
@@ -113,11 +118,11 @@ function IssueCard(props: {
       withBorder
       p="xs"
       radius="sm"
-      onMouseEnter={to ? () => setHovered(true) : undefined}
-      onMouseLeave={to ? () => setHovered(false) : undefined}
+      onMouseEnter={opens ? () => setHovered(true) : undefined}
+      onMouseLeave={opens ? () => setHovered(false) : undefined}
       // Its title is a link to the task whose click area covers the card, below its controls (styles.css): a
       // click anywhere but a control opens the task, and so do Cmd-click and middle-click, in a new tab.
-      className={to ? "mh-card-link" : undefined}
+      className={opens ? "mh-card-link" : undefined}
       data-testid="issue-card"
       // The border the timeline and the graph use. A card that opens its task has the strong one under the pointer.
       style={{
@@ -130,10 +135,14 @@ function IssueCard(props: {
         <Text size="sm" fw={500} lineClamp={2} title={task?.title ?? issue.title ?? undefined}>
           {to ? (
             <Anchor component={Link} to={to} className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open task ${task?.title ?? issue.title ?? issue.ref}`}>
-              {task?.name || task?.title || issue.title || shortRef(issue.ref)}
+              {title}
+            </Anchor>
+          ) : away ? (
+            <Anchor href={away} target="_blank" rel="noreferrer" className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open issue ${title} in its tracker`}>
+              {title}
             </Anchor>
           ) : (
-            task?.name || task?.title || issue.title || shortRef(issue.ref)
+            title
           )}
         </Text>
         <Group gap={6}>
