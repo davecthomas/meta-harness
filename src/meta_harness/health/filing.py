@@ -44,7 +44,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from meta_harness import charter, db, outbound, retrying
-from meta_harness.health import rules, store
+from meta_harness.health import rules, spend, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
@@ -610,8 +610,12 @@ async def _drafted(
         drafted = await draft(problem, code, transport, named)
     except FilingError:
         await asyncio.to_thread(_set, problem["signature"], draft_failed_at=now)
+        # Counted against the month's budget at a fixed margin: the gateway gives no cost for a failed draft.
+        await asyncio.to_thread(spend.record, problem["signature"], spend.FAILED, spend.FAILED_DRAFT_USD, now)
         raise
     await asyncio.to_thread(_set, problem["signature"], draft=asdict(drafted), draft_failed_at=None)
+    # Paid now, whether or not its issue is ever filed.
+    await asyncio.to_thread(spend.record, problem["signature"], spend.DRAFT, drafted.usd_cost, now)
     return drafted, True
 
 
@@ -711,6 +715,7 @@ async def _file(
             where, outbound.BODY, outbound.GENERATED, Provenance(ISSUE, model=drafted.model, by=by), redact=True
         ),
     )
+    await asyncio.to_thread(spend.record, signature, spend.WRITING, spend.writing([title, text]), now)
     try:
         made = await writer.create_issue(health.repo, title, text, [health.label])
     except (TrackerError, ValueError) as err:
@@ -917,8 +922,8 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
 async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
     """System health's filing pass, after the problems are worked out: moves each problem a sysadmin goal ended on,
     and each merged fix toward verified or regressed (health/verifying.py), files what `file_issues` automatic
-    files, then tells each filed issue what changed, whatever the settings say now. host: the code host the deploys
-    are read from. Never raises: a failure is logged and tried at the next pass."""
+    files, starts what `auto_start` starts (health/starting.py), then tells each filed issue what changed, whatever
+    the settings say now. host: the code host the deploys are read from. Never raises: a failure is logged and tried at the next pass."""
     from meta_harness.health import fixing, verifying
 
     try:
@@ -947,6 +952,18 @@ async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
         # Every failure a filing can meet is caught where it happens: one reaching here is Muxxy's.
         log.error(
             "system health could not file its issues this pass: %s. It tries at the next",
+            err,
+            extra={"problem": "defect"},
+        )
+    try:
+        # Then a sysadmin goal on each filed high defect the automatic start's limits let start (health/starting.py).
+        from meta_harness.health import starting
+
+        health = await asyncio.to_thread(health_settings.current)
+        await asyncio.to_thread(starting.run, events, health)
+    except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
+        log.error(
+            "system health could not start its fixes on its own this pass: %s. It tries at the next",
             err,
             extra={"problem": "defect"},
         )

@@ -164,7 +164,7 @@ problems grouped by kind, `defect` first, high before normal. Each row shows:
 - Its buttons, by state: **File issue** for `suggested`. **Dismiss** for `suggested`, `filed` and `fixing`,
   the same three the state diagram sends to `dismissed`. **Fix it** for `filed` with its issue open, which starts
   a sysadmin goal on the issue. It is refused, with why, when the task policy keeps no slot for sysadmin goals
-  (`system_parallel` 0). The month's budget and the starts a day limit automatic start alone. **Open logs** on
+  (`system_parallel` 0), or as many sysadmin goals are open as `system_parallel` allows. The month's budget and the starts a day limit automatic start alone. **Open logs** on
   every row.
 
 With `suggestions` off, the page lists problems and offers no File issue or Fix it, and nothing is filed or
@@ -283,9 +283,23 @@ order, while all of these hold:
   start goals to fix itself. Fix it refuses such a problem too, and its row offers no Fix it.
 - The kill switch is off.
 
+The month's spend is, for each sysadmin goal open or changed this calendar month (UTC), the larger of its
+harvested costs and what the planner last recorded it spent, with the System line's other costs, what the open goals
+may still spend, and System health's own model calls: each issue draft when it is paid for, filed or not, a fixed
+$0.50 for a draft that failed, since the gateway gives no cost for one, and the writing pass over a drafted title and
+body. A start waits when its goal's budget, with the overage a blocking goal may run past it, could take that spend
+past `monthly_budget`, and while the model costs' last harvest failed or is over two harvests old. These limits bind
+automatic starts alone: `monthly_budget` caps what System health spends by itself, and Fix it is the sysadmin's
+choice. Every start, Fix it included, counts the open sysadmin goals against `system_parallel` under one lock, so
+they never number more. The kill switch counts as on while the scheduler drains. A problem filed again after a merged fix whose deploy never passed
+waits for the sysadmin as one that regressed does. A problem whose goal started on its
+own and ended with no merged fix never starts on its own again, and nor does one about the health code: logged by it,
+on a line in it or in the Health page's calls, or naming System health in its message. The one filed longest ago
+starts first.
+
 When a limit stops a start, the problem waits as `filed`, and the sysadmin's Needs you shows
-`start_health_goal`, saying which limit stopped it. Turning `auto_start` off starts nothing new and stops
-nothing running.
+`start_health_goal`, saying which limit stopped it. The Health page's row says the same, or that the problem starts
+on its own. Turning `auto_start` off starts nothing new and stops nothing running.
 
 ## Capacity
 

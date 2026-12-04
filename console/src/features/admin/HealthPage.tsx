@@ -199,6 +199,12 @@ function Row({ problem, list, commit, onDone, onError }: { problem: HealthProble
           {problem.goal_id && !problem.fix && (
             <Anchor component={Link} to={`/goals/${problem.goal_id}`} size="xs">Goal {problem.goal_id}</Anchor>
           )}
+          {problem.auto_start?.state === "held" && (
+            <Text size="xs" c="dimmed" component="div" data-testid="health-auto-held">Not starting on its own: <Said raw={problem.auto_start.why} inline /></Text>
+          )}
+          {problem.auto_start?.state === "starts" && (
+            <Text size="xs" c="dimmed" data-testid="health-auto-start">Starts its fix on its own</Text>
+          )}
           {problem.filing_error && (
             <Text size="xs" c="red" component="div">Not filed: <Said raw={problem.filing_error} inline /></Text>
           )}

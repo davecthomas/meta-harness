@@ -5,13 +5,14 @@ for the problem's issue (health/goals.py) and moves the problem to fixing, with 
 transaction that holds the row, so two presses never start two goals. Once that commits it records the goal's making
 and `health_goal_started`, whose `by` is the sysadmin, or AUTO_START for a goal the sweep starts by itself.
 
-The goal's budget is System health's `goal_budget`, in the mode `block`: a hard cap. The month's budget and the starts
-a day limit only automatic start, which is the sweep's to check before it calls `start`.
+The goal's budget is System health's `goal_budget`, in the mode `block`: a hard cap. Every start holds one lock while
+it counts the open sysadmin goals, so they never number more than `system_parallel`. The month's budget, a hard cap
+too, and the starts a day bind automatic starts alone (health/starting.py): Fix it is the sysadmin's own choice.
 """
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Callable
 
 import psycopg
 from psycopg.rows import dict_row
@@ -25,6 +26,12 @@ log = logging.getLogger("meta_harness.health")
 
 # The `by` of a goal System health started by itself, under its automatic start setting.
 AUTO_START = "auto_start"
+# The lock every start holds while it counts the open sysadmin goals, reads its limits and starts its goal.
+START_LOCK = "health_goal_start"
+
+
+class Held(store.Refused):
+    """An automatic start a limit held: the message names the limit and what to do."""
 
 
 def refusal(health: health_settings.Settings) -> str | None:
@@ -49,6 +56,24 @@ def slots_refusal() -> str | None:
             "never run. Set system_parallel above 0 under Configuration, Task policy"
         )
     return None
+
+
+def open_goals(conn: psycopg.Connection) -> int:
+    """How many sysadmin goals are open, one waiting on its plan among them."""
+    row = conn.execute(
+        "SELECT count(*) FROM planner.goal WHERE audience = %s AND status = ANY(%s)",
+        (owners.SYSADMIN, list(planner_store.OPEN_GOAL_STATUSES)),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def parallel_full(conn: psycopg.Connection) -> tuple[int, int] | None:
+    """The open sysadmin goals and the task policy's system_parallel when no other may open; None when one may."""
+    from meta_harness.config import store as config_store
+
+    slots = config_store.system_parallel()
+    running = open_goals(conn)
+    return (running, slots) if running >= slots else None
 
 
 def _open_goal(conn: psycopg.Connection, signature: str) -> tuple[str, str] | None:
@@ -118,7 +143,8 @@ def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
     merged, with the merge on the row (health/verifying.py), which needs the goal's events: without them, or when
     they cannot be read, a met goal's problem waits for the next pass. Any other end (met with nothing merged,
     canceled, or gone) moves it back to filed, keeping that goal, its status and when on the row, so the Health page
-    says what happened and Fix it may start another. Returns the problems moved. The sweep calls it at each pass."""
+    says what happened and Fix it may start another. A goal that started on its own and ended so marks the problem
+    (auto_failed_at): it never starts on its own again. Returns the problems moved. The sweep calls it at each pass."""
     now = now or datetime.now(UTC)
     moved = verifying.reopened(events)
     with db.connect(autocommit=True) as conn:
@@ -161,9 +187,10 @@ def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
         with db.connect(autocommit=True) as conn:
             went = conn.execute(
                 "UPDATE planner.health_problem SET state = %s, goal_ended_id = goal_id, goal_ended_status = %s, "
-                "goal_ended_at = %s, goal_id = NULL, updated_at = now() WHERE signature = %s AND state = %s "
-                "AND goal_id IS NOT DISTINCT FROM %s RETURNING signature",
-                (rules.FILED, status or "gone", now, signature, rules.FIXING, goal_id or None),
+                "goal_ended_at = %s, goal_id = NULL, auto_failed_at = CASE WHEN goal_started_by = %s "
+                "THEN COALESCE(auto_failed_at, %s) ELSE auto_failed_at END, updated_at = now() WHERE signature = %s "
+                "AND state = %s AND goal_id IS NOT DISTINCT FROM %s RETURNING signature",
+                (rules.FILED, status or "gone", now, AUTO_START, now, signature, rules.FIXING, goal_id or None),
             ).fetchone()
         if went:
             moved.append(signature)
@@ -180,15 +207,23 @@ def start(
     by: str,
     health: health_settings.Settings | None = None,
     now: datetime | None = None,
+    guard: Callable[[psycopg.Connection], str | None] | None = None,
 ) -> dict[str, Any]:
     """Starts a sysadmin goal on a filed problem's issue, moves the problem to fixing with the goal on its row, and
     records the goal's making and health_goal_started. Returns the goal. by: the sysadmin who pressed Fix it, or
     AUTO_START.
 
+    Every start, a sysadmin's or an automatic one, holds one lock while it counts the open sysadmin goals, so they
+    never number more than the task policy's system_parallel. guard: the automatic start's other limits
+    (health/starting.py), read under the same lock, so two sweeps never both pass a limit only one start fits; it
+    returns why the start is held, or None. The month's budget and the starts a day bind automatic starts alone:
+    Fix it is the sysadmin's own choice to spend, within the goal's own hard-capped budget.
+
     Raises:
         store.NotFound: No problem has that signature.
-        store.Refused: Suggestions or System health are off, no task slot is kept for System health, or the problem
-            is not one a goal starts on; the message says what to do.
+        store.Refused: Suggestions or System health are off, no task slot is kept for System health, as many
+            sysadmin goals are open as system_parallel allows, or the problem is not one a goal starts on; the
+            message says what to do. Held, a Refused, when an automatic start's limit held it.
     """
     now = now or datetime.now(UTC)
     health = health or health_settings.current()
@@ -197,6 +232,8 @@ def start(
     # A goal that ended since the last sweep no longer holds the problem at fixing.
     close_out(now, events)
     with db.connect(autocommit=True) as conn, conn.transaction():
+        # One start at a time: each counts the open goals, and reads the limits, after the one before it committed.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (START_LOCK,))
         with conn.cursor(row_factory=dict_row) as cur:
             problem = cur.execute(
                 "SELECT * FROM planner.health_problem WHERE signature = %s FOR UPDATE", (signature,)
@@ -204,6 +241,20 @@ def start(
         if problem is None:
             raise store.NotFound(signature)
         ref = _checked(conn, problem)
+        if full := parallel_full(conn):
+            running, slots = full
+            many = "goal is" if running == 1 else "goals are"
+            if guard is not None:
+                raise Held(
+                    f"{running} System health {many} open, the most system_parallel ({slots}) allows. It starts on "
+                    "its own when one ends"
+                )
+            raise store.Refused(
+                f"{running} System health {many} open, the most system_parallel ({slots}) allows. Wait for one to "
+                "end, or raise system_parallel under Configuration, Task policy"
+            )
+        if guard is not None and (held := guard(conn)):
+            raise Held(held)
         try:
             goal = goals.create(conn, signature, ref, health, events=None, start=True)
         except planner_store.GoalError as err:
@@ -215,6 +266,12 @@ def start(
             f"{verifying.FORGET_FIX}, updated_at = now() WHERE signature = %s",
             (rules.FIXING, goal["id"], now, by, signature),
         )
+        if by == AUTO_START:
+            # Counted against starts_per_day whatever becomes of the problem later.
+            conn.execute(
+                "INSERT INTO planner.health_auto_start (goal_id, signature, started_at) VALUES (%s, %s, %s)",
+                (goal["id"], signature, now),
+            )
         held = [link["ref"] for link in planner_store.links(conn, goal["id"])]
     if events is None:
         return goal
