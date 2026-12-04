@@ -46,7 +46,6 @@
  "src/meta_harness/planner/naming.py: planner: could not name %d tasks of %s: %s. They show their ",
  "src/meta_harness/planner/narratives.py: goal %s has no narrative for the Overview's summary: %s",
  "src/meta_harness/planner/narratives.py: the narrative of %s for %s could not be written: %s",
- "src/meta_harness/planner/needs.py: could not read the services' reported problems: %s",
  "src/meta_harness/planner/needs.py: could not read the services' settings reports: %s",
  "src/meta_harness/planner/needs.py: could not read the tasks of no goal that wait on the operato",
  "src/meta_harness/planner/needs.py: could not read what goal %s needs: %s: %s",

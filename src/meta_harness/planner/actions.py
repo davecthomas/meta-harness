@@ -690,37 +690,58 @@ def waits_out(problem: dict, health: "outside.Health | None") -> bool:
     return last <= state.recovered_at
 
 
-def for_problems(found: list[dict], health: "outside.Health | None" = None) -> list[dict]:
-    """What a service's reported problems need: one action for each problem of the last day (problems.recent),
-    newest first. The words are the service's own message, which says what to do next, with how often it
-    happened; the button opens the logs at it. A problem that is an outside system's outage is left out
-    (waits_out): health is which systems are down (outside.health)."""
-    out = []
+def for_health(found: list[dict]) -> list[dict]:
+    """What System health asks of the sysadmin while it files nothing itself: one action for the high defects
+    the Health page lists that nobody dismissed, and one for each problem with one of Muxxy's own systems (its
+    database, its task runner, its event record) in the last day, which no outside status page will report.
+    found: the Health page's rows (health/store.listed). The button opens the Health page."""
+    own, high = [], 0
     for problem in found:
-        if waits_out(problem, health):
+        if problem.get("state") == "dismissed":
             continue
-        service = str(problem.get("service") or "a service")
-        count = int(problem.get("count") or 1)
-        times = "once" if count == 1 else f"{count} times"
-        kind = "a warning" if str(problem.get("level")) == "WARNING" else "an error"
+        system = outside.classify(str(problem.get("message") or ""))
+        if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):
+            own.append((problem, system))
+        elif problem.get("kind") == "defect" and problem.get("priority") == "high":
+            high += 1
+    out = []
+    if high:
+        many = "problem" if high == 1 else "problems"
+        out.append(
+            {
+                "what": f"System health has {high} high {many}. Dismiss each, change its kind, or leave it for a fix.",
+                "title": f"{high} high {many} in System health",
+                "signature": "health:high",
+            }
+        )
+    for problem, system in own:
+        day = int(problem["counts"]["day"])
+        times = "once" if day == 1 else f"{day} times"
         message = str(problem.get("message") or "").strip().rstrip(".")
         out.append(
             {
-                "what": f"The {service} reported {kind} {times} in the last day: {message}.",
-                "ref": "",
-                "action": "fix_problem",
-                "task_id": "",
-                "pr_url": "",
-                "asks": ASKS["fix_problem"],
-                "title": f"{service}: {message[:80]}",
-                "goal_id": "",
-                # What the Logs page searches for to show it: the start of the message, which holds no value
-                # that changes from one time to the next more often than not.
-                "search": message[:60],
-                "signature": str(problem.get("signature") or ""),
+                "what": f"The {problem.get('service') or 'a service'} logged a problem with {system.name} {times} "
+                f"in the last day: {message}.",
+                "title": f"{system.name}: {message[:80]}",
+                "signature": f"health:{problem.get('signature')}",
             }
         )
-    return out
+    return [health_need(**need) for need in out]
+
+
+def health_need(what: str, title: str, signature: str) -> dict:
+    """One System health action in a need's shape: its button opens the Health page."""
+    return {
+        "what": what,
+        "ref": "",
+        "action": "check_health",
+        "task_id": "",
+        "pr_url": "",
+        "asks": ASKS["check_health"],
+        "title": title,
+        "goal_id": "",
+        "signature": signature,
+    }
 
 
 def _title(link: dict | None, task: dict | None) -> str:
@@ -750,8 +771,10 @@ ASKS = {
     "open_task": "Open the task",
     # A setting with a safe default that was set badly, so its service runs on the default (fallback.py).
     "fix_setting": "Fix a setting",
-    # A service logged an error, or a warning that is not a retry (meta_harness/problems.py).
-    "fix_problem": "Check an error",
+    # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
+    "check_health": "Decide on system problems",
+    # The event service could not be read, so what the services reported is not known (needs.py).
+    "check_events": "Check the event service",
     # A repo's base branch fails its standing checks, and a goal that asks before it acts found it.
     "fix_base": "Fix the default branch",
     # The operator's GitHub connection lacks a scope Muxxy asks for (github_user.SCOPE).
@@ -841,6 +864,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             need.get("what")
             or "Some issues aren't in the status their project needs. Choose which of them to include anyway."
         )
+    if action == "check_health":
+        return need.get("what") or "System health has problems that wait on a sysadmin."
     if action == "fix_base":
         return need.get("what") or "The repo's default branch fails its checks in the sandbox."
     if action == "accept_fix":

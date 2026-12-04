@@ -1,0 +1,124 @@
+"""The Health page's calls: each problem the services logged, and what a sysadmin decides on its row.
+
+    GET  /v1/sysadmin/health                          every problem of the last week, in the page's order, and
+                                                      apart those kept quiet for a sysadmin's choice
+    POST /v1/sysadmin/health/{signature}/dismiss      dismiss it for a day, a week or for good, with a reason
+    POST /v1/sysadmin/health/{signature}/undismiss    undo its dismissal
+    PUT  /v1/sysadmin/health/{signature}/kind         set its kind, which every sweep keeps for the signature, or
+                                                      give it back to the rules with none
+
+The problems are the deployment's, so only a sysadmin reads or changes them: the edge lets only a sysadmin reach
+/v1/sysadmin, and admin_only holds the same rule here (docs/specs/system-health.md).
+"""
+
+import logging
+from collections.abc import Callable
+
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+from meta_harness import auth, outside
+from meta_harness.health import rules, store
+from meta_harness.health import settings as health_settings
+from meta_harness.planner import actions
+
+log = logging.getLogger("meta_harness.planner")
+
+
+class Dismissal(BaseModel):
+    held_for: str = Field(alias="for")
+    reason: str = ""
+
+
+class KindChoice(BaseModel):
+    # None gives the problem's kind back to the rules.
+    kind: str | None = None
+
+
+def _settings() -> tuple[rules.Lines, bool, str]:
+    """The sysadmin's lines, whether suggestions are on, and the repo a problem's code is in. The shipped ones
+    when the settings cannot be read, which Needs you already names."""
+    try:
+        settings = health_settings.current()
+    except Exception as err:  # noqa: BLE001 - the page still lists the problems
+        log.warning("the Health page read the shipped System health settings: %s", err, extra={"problem": "setup"})
+        return rules.Lines(), True, ""
+    return settings.lines, settings.suggestions, settings.repo
+
+
+def _outage() -> Callable[[dict], bool]:
+    """Whether an outside system's outage is behind a problem, as the sweep judges it (actions.waits_out)."""
+    try:
+        systems = outside.health_now()
+    except Exception as err:  # noqa: BLE001 - judged with no outage behind it; the next sweep reads again
+        log.warning("the Health page could not read outside systems' health: %s", err, extra={"problem": "defect"})
+        systems = None
+    return lambda problem: actions.waits_out(problem, systems)
+
+
+def register(app: FastAPI, operator: Callable[..., str]) -> None:
+    """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too."""
+
+    @app.get("/v1/sysadmin/health", dependencies=[Depends(auth.admin_only)])
+    def health(who: str = Depends(operator)) -> dict:
+        """Every problem of the last week, by kind, defect first, high before normal, with the buttons its row
+        offers. repo: where its code is, for a link to the line; kinds and dismiss_for: what the row's choices are
+        picked from."""
+        _, suggestions, repo = _settings()
+        with app.state.pool.connection() as conn:
+            found, quiet = store.listed(conn), store.listed(conn, quiet=True)
+        return {
+            "problems": found,
+            "quiet": quiet,
+            "repo": repo,
+            "suggestions": suggestions,
+            "kinds": list(rules.KINDS),
+            "dismiss_for": list(rules.DISMISS_FOR),
+        }
+
+    @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])
+    def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:
+        """Dismisses the problem for the time picked, with the sysadmin's reason. It comes back as suggested
+        when that time ends, or when it reaches high after a dismissal that was not for good."""
+        with app.state.pool.connection() as conn:
+            try:
+                store.dismiss(conn, signature, body.held_for, body.reason, who)
+            except store.NotFound:
+                raise HTTPException(status_code=404, detail=_gone(signature)) from None
+            except store.Refused as err:
+                raise HTTPException(status_code=409, detail=str(err)) from None
+        return {"signature": signature, "state": rules.DISMISSED}
+
+    @app.post("/v1/sysadmin/health/{signature}/undismiss", dependencies=[Depends(auth.admin_only)])
+    def undismiss(signature: str, who: str = Depends(operator)) -> dict:
+        """Undoes the problem's dismissal: it is seen again, and suggested at once when it is a defect."""
+        lines, suggestions, _ = _settings()
+        with app.state.pool.connection() as conn:
+            try:
+                store.undismiss(conn, signature, _outage(), lines, suggestions)
+            except store.NotFound:
+                raise HTTPException(status_code=404, detail=_gone(signature)) from None
+            except store.Refused as err:
+                raise HTTPException(status_code=409, detail=str(err)) from None
+        return {"signature": signature}
+
+    @app.put("/v1/sysadmin/health/{signature}/kind", dependencies=[Depends(auth.admin_only)])
+    def choose_kind(signature: str, body: KindChoice, who: str = Depends(operator)) -> dict:
+        """Sets the problem's kind. Muxxy keeps that choice for the signature from then on, over its rules. With
+        no kind, the rules decide again."""
+        lines, suggestions, _ = _settings()
+        with app.state.pool.connection() as conn:
+            try:
+                store.choose_kind(conn, signature, body.kind, who, _outage(), lines, suggestions)
+            except store.NotFound:
+                raise HTTPException(status_code=404, detail=_gone(signature)) from None
+            except store.Refused as err:
+                raise HTTPException(status_code=422, detail=str(err)) from None
+        return {"signature": signature, "kind": body.kind}
+
+
+def _gone(signature: str) -> str:
+    return (
+        f"there is no problem {signature}: it went quiet for a week and was forgotten. Read the Health page again "
+        "for the problems there are now"
+    )

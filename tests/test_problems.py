@@ -113,36 +113,16 @@ def test_the_days_problems_are_one_entry_each_newest_first_and_an_old_one_is_ove
     assert [(p["signature"], p["count"]) for p in found] == [("a", 7), ("b", 1)]
 
 
-def test_each_reported_problem_is_something_the_sysadmin_is_told_of_with_the_logs_one_press_away():
-    from meta_harness.planner import actions
+def test_a_reported_problem_is_no_need_and_is_listed_on_the_health_page():
+    """A log line is a fact about the deployment: the Health page lists it, and Needs you asks only for decisions
+    (docs/specs/system-health.md). tests/planner/test_needs.py serves one and finds no need for it."""
+    import inspect
 
-    found = [
-        {
-            "signature": "abc",
-            "service": "planner",
-            "level": "ERROR",
-            "message": "could not read goal g-1: timeout. Reload the page.",
-            "count": 4,
-        },
-        {
-            "signature": "def",
-            "service": "tasks",
-            "level": "WARNING",
-            "message": "no billing export table yet",
-            "count": 1,
-        },
-    ]
+    from meta_harness.planner import actions, health_api, needs
 
-    first, second = actions.for_problems(found)
-
-    assert first["action"] == "fix_problem" and first["asks"] == "Check an error"
-    assert (
-        first["what"]
-        == "The planner reported an error 4 times in the last day: could not read goal g-1: timeout. Reload the page."
-    )
-    assert first["search"] == "could not read goal g-1: timeout. Reload the page" and first["signature"] == "abc"
-    assert second["what"] == "The tasks reported a warning once in the last day: no billing export table yet."
-    assert actions.for_problems([]) == []
+    assert "fix_problem" not in actions.ASKS and not hasattr(actions, "for_problems")
+    assert "problems.recent" not in inspect.getsource(needs)
+    assert "/v1/sysadmin/health" in inspect.getsource(health_api)
 
 
 def test_version_2_says_where_it_was_logged_its_mark_and_the_tasks_and_goals_it_named():

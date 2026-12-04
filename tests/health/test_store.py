@@ -105,7 +105,7 @@ def test_a_sweep_that_cannot_read_still_works_out_what_it_keeps_and_never_raises
             raise ConnectionError("the event service is down")
 
     worked: list[bool] = []
-    monkeypatch.setattr(store, "refresh", lambda conn, outage, lines: worked.append(True) or [])
+    monkeypatch.setattr(store, "refresh", lambda conn, outage, lines, suggestions: worked.append(True) or [])
     with caplog.at_level("WARNING"):
         store.sweep(Down())
     assert worked == [True]
@@ -161,8 +161,8 @@ def test_a_held_burst_counts_when_it_happened_not_when_it_was_sent(conn):
     assert found["sig-a"]["priority"] == rules.NORMAL
 
 
-def test_a_sweep_works_out_priority_with_the_sysadmins_lines(conn, monkeypatch):
-    given: list[rules.Lines] = []
-    monkeypatch.setattr(store, "refresh", lambda conn, outage, lines: given.append(lines) or [])
-    store.sweep(Events([]), lines=rules.Lines(per_day=5, spread=2, hours=3))
-    assert given == [rules.Lines(per_day=5, spread=2, hours=3)]
+def test_a_sweep_works_out_priority_with_the_sysadmins_lines_and_suggestions(conn, monkeypatch):
+    given: list[tuple[rules.Lines, bool]] = []
+    monkeypatch.setattr(store, "refresh", lambda conn, outage, lines, suggestions: given.append((lines, suggestions)))
+    store.sweep(Events([]), lines=rules.Lines(per_day=5, spread=2, hours=3), suggestions=False)
+    assert given == [(rules.Lines(per_day=5, spread=2, hours=3), False)]

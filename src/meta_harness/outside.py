@@ -27,7 +27,8 @@ planner and the scheduler agree, and the time a system recovered outlives a rest
 unreadable reads as up: nothing waits on a guess.
 
 Some systems are Muxxy's own (`ours`): Temporal, the database, the event service. A person is told to sit
-tight about them just the same, and the sysadmin still gets the problem (planner/actions.py, for_problems).
+tight about them just the same, and the sysadmin's Health page still lists the problem as a defect
+(planner/actions.py, waits_out).
 """
 
 import asyncio

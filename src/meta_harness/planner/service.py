@@ -14,6 +14,7 @@
     POST       /v1/goals/{id}/issues/fix-draft, /fix-accept  draft and write what an issue lacks (fix_issue.py)
     GET, PUT   /v1/config/{kind}              configuration, with versions and rollback (meta_harness.config.api)
     GET, POST  /v1/admin/users                the console's users: invite, set a role, deprovision (users.py)
+    GET, POST, PUT  /v1/sysadmin/health       the Health page: each problem, its dismissal and kind (health_api.py)
     GET        /v1/costs                      costs over time, by source, goal, model and more (costs/api.py)
     GET, PUT   /v1/me/settings                the signed-in user's own settings
     GET        /v1/activity                   every pull request opened lately, by repo, for the Repos page's Activity
@@ -82,6 +83,7 @@ from meta_harness.planner import (
     follow_ups,
     budget_api,
     github_api,
+    health_api,
     cancel_issues,
     cost_facts,
     drafting,
@@ -673,15 +675,16 @@ def create_app(
             log.warning("system health: outside systems' health could not be read: %s", err)
             systems = None
         try:
-            lines = health_settings.current().lines
+            settings = health_settings.current()
+            lines, suggestions = settings.lines, settings.suggestions
         except Exception as err:  # noqa: BLE001 - checked at startup; a later bad save keeps the shipped lines
             log.warning(
                 "system health: its settings could not be read, so the shipped lines hold: %s",
                 err,
                 extra={"problem": "setup"},
             )
-            lines = health_rules.Lines()
-        health_store.sweep(events, lambda problem: actions.waits_out(problem, systems), lines)
+            lines, suggestions = health_rules.Lines(), True
+        health_store.sweep(events, lambda problem: actions.waits_out(problem, systems), lines, suggestions)
 
     async def sweep_forever() -> None:
         followed_up_at: float | None = None
@@ -2597,6 +2600,7 @@ def create_app(
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)
     sysadmin.register(app, operator)
+    health_api.register(app, operator)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()

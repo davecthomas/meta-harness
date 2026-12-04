@@ -1812,7 +1812,7 @@ forwards the request with its service key. The receiving service checks the key 
   or event service for a user must send `X-MH-For`. Without it, the answer covers every user. The
   service sends `X-MH-For-Admin` only if it knows the user is an admin. Use `owners.py` to build both headers. The
   planner reads `X-MH-Role` with `X-MH-Actor` on every edge request, so an admin's Needs you lists the services'
-  problems and defaulted settings, and says so when it cannot read them.
+  defaulted settings, and says so when it cannot read them.
 - **What users see:** only their own goals, those goals' tasks and data, and events that name them as owner. Another
   user's goal returns 404. Through the task and event services, admins also see tasks and events that belong to no
   goal or user. A sysadmin goal (`audience` `sysadmin`) is seen only by an admin, the sysadmin: `may_see`,
@@ -1906,12 +1906,18 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 ### Errors and costs
 
 - **Errors:** every error says what to do. `problems.py` reports the same error, or the same warning that isn't a
-  retry, at most once an hour. Admins see the last day's problems and any settings using fallbacks in `GET /v1/needs`.
+  retry, at most once an hour. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the
+  Health page.
 - **System health** (`health/`, docs/specs/system-health.md): version 2 of `service_problem` also says where the
   problem was logged, the kind its log call marked (`extra={"problem": "setup"}`) and the tasks and goals it named.
   Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
+  A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
+  `planner/health_api.py`) lists each problem of the week by kind, with Dismiss and a kind of their choosing, both
+  undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
+  A logged problem is a need only as `check_health` (`actions.for_health`): the high defects nobody dismissed, and
+  each problem with one of Muxxy's own systems in the last day.
   `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.
 - **Sysadmin goals** (`health/goals.py`): only this code makes one, for a kept problem and its issue picked by ref.
   Its owner and creator are `system`, a name the users' store and the edge refuse to any person. Its source is

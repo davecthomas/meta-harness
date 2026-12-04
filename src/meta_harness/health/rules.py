@@ -125,3 +125,40 @@ def priority(
     if error_holds(sightings, now):
         return Priority(HIGH, BY_ERROR)
     return Priority()
+
+
+SEEN, SUGGESTED, FILED, FIXING, DISMISSED = "seen", "suggested", "filed", "fixing", "dismissed"
+# The states a sysadmin may dismiss a problem from: the three the state diagram sends to dismissed.
+DISMISSABLE = (SUGGESTED, FILED, FIXING)
+# How long a dismissal holds: a day, a week, or for good (no end).
+DISMISS_FOR = {"day": DAY, "week": timedelta(days=7), "good": None}
+
+
+@dataclass(frozen=True)
+class Dismissal:
+    """A dismissal's end, or None for one that is for good."""
+
+    until: datetime | None
+
+
+def state(
+    was: str,
+    of_kind: str,
+    suggestions: bool,
+    rose: bool,
+    current: bool,
+    now: datetime,
+    dismissal: Dismissal | None = None,
+) -> str:
+    """The problem's state now, from what it was. A defect seen this week is suggested while suggestions are on;
+    one no longer a defect, one gone quiet past its week, or any once suggestions are off, goes back to seen. A dismissal holds until its time ends, or until the
+    problem rises to high (rose) after one that was not for good. current: the problem was seen in the last week.
+    Filing and fixing are moved on by what files and fixes, never here."""
+    back = SUGGESTED if of_kind == DEFECT and suggestions and current else SEEN
+    if was == DISMISSED:
+        if dismissal is None or dismissal.until is None:
+            return DISMISSED
+        return back if now >= dismissal.until or rose else DISMISSED
+    if was in (SEEN, SUGGESTED):
+        return back
+    return was

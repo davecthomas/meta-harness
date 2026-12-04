@@ -315,7 +315,7 @@ def test_case_15_a_tracker_that_is_down_when_a_base_fix_starts_is_waited_on_and_
     assert set(outside.RUN_NEEDS) <= set(base_fix.START_NEEDS)
 
 
-def test_case_16_a_problem_that_is_an_outside_systems_outage_is_not_a_need_for_the_sysadmin():
+def test_case_16_a_problem_that_is_an_outside_systems_outage_is_known_as_one():
     now = datetime.now(UTC)
     github = {
         "service": "planner",
@@ -343,13 +343,13 @@ def test_case_16_a_problem_that_is_an_outside_systems_outage_is_not_a_need_for_t
         tracker_jira=outside.State("tracker_jira", recovered_at=now.timestamp() + 5),
         database=outside.State("database", down=True, since=now.timestamp() - 60),
     )
-    left = [need["signature"] for need in actions.for_problems(found, health)]
+    left = [p["signature"] for p in found if not actions.waits_out(p, health)]
     assert left == ["a3", "a4"], "GitHub's and Jira's outages are nobody's; Muxxy's own database is the sysadmin's"
-    # With every system up and never down, each is listed as before.
-    assert len(actions.for_problems(found, outside.Health())) == 4 and len(actions.for_problems(found)) == 4
+    # With every system up and never down, none is an outage.
+    assert not any(actions.waits_out(p, outside.Health()) or actions.waits_out(p, None) for p in found)
     later = {**github, "last_at": (now + timedelta(hours=1)).isoformat()}
     recovered = outside.Health(github_api=outside.State("github_api", recovered_at=now.timestamp()))
-    assert len(actions.for_problems([later], recovered)) == 1, "one that goes on after the recovery is a real problem"
+    assert not actions.waits_out(later, recovered), "one that goes on after the recovery is a real problem"
 
 
 async def test_case_17_a_yolo_plan_step_that_fails_on_infrastructure_waits_and_is_taken_again(monkeypatch, caplog):

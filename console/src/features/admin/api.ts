@@ -33,6 +33,46 @@ export interface ReviewerRow {
   cost_usd: string;
 }
 
+// One problem the services logged, as the Health page shows it (GET /v1/sysadmin/health).
+export interface HealthProblem {
+  signature: string;
+  service: string;
+  logger: string;
+  level: string;
+  path: string;
+  line: number | null;
+  message: string;
+  kind: string;
+  // Whether a sysadmin chose its kind, which every sweep keeps over the rules'.
+  kind_chosen: boolean;
+  priority: "high" | "normal";
+  state: string;
+  first_seen: string;
+  last_seen: string;
+  counts: { hour: number; day: number; week: number };
+  tasks: string[];
+  goals: string[];
+  // For a work problem, the task or goal it is listed under.
+  under: string;
+  dismissed: { for: string; until: string | null; reason: string; by: string } | null;
+  // What the Logs page searches for to show it.
+  search: string;
+  // The buttons its row offers, decided by the planner from its state.
+  buttons: ("dismiss" | "undismiss" | "open_logs")[];
+}
+
+export interface HealthList {
+  problems: HealthProblem[];
+  // Problems quiet for over a week, kept for a sysadmin's choice (a kind, or a dismissal for good).
+  quiet: HealthProblem[];
+  // The repo the services' code is in, for a link to the line that logged a problem; empty while none is set.
+  repo: string;
+  suggestions: boolean;
+  // What a problem's kind and a dismissal's time are picked from.
+  kinds: string[];
+  dismiss_for: string[];
+}
+
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
   logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string }) =>
@@ -51,6 +91,14 @@ export const adminApi = {
   setUserRole: (email: string, role: string) =>
     call<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "PATCH", body: JSON.stringify({ role }) }),
   deprovisionUser: (email: string) => call<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "DELETE" }),
+  health: () => call<HealthList>("/v1/sysadmin/health"),
+  dismissProblem: (signature: string, holdFor: string, reason: string) =>
+    call<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason }) }),
+  undismissProblem: (signature: string) =>
+    call<{ signature: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/undismiss`, { method: "POST" }),
+  // kind null gives the problem's kind back to the rules.
+  setProblemKind: (signature: string, kind: string | null) =>
+    call<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind }) }),
   reviewers: (days: number) => call<{ since: string; until: string; reviewers: ReviewerRow[] }>("/v1/reviewers" + query({ days })),
   // The names of the checks on the newest commit of a repo's default branch: what its deploy check is picked from.
   repoChecks: (repo: string) => call<{ repo: string; checks: string[] }>(`/v1/repos/${repo}/checks`),
