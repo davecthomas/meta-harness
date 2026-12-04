@@ -1,5 +1,6 @@
 import { Group, Stack, Text } from "@mantine/core";
 import { useEffect, useState } from "react";
+import { errorText } from "../../components/ReadFailed";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
@@ -22,7 +23,7 @@ export function useClassifierEngines(wanted: boolean): ClassifierList {
     setError(null);
     api.configClassifiers().then(
       (found) => !stale && setEngines(found),
-      (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
+      (err) => !stale && setError(errorText(err)),
     );
     return () => {
       stale = true;
