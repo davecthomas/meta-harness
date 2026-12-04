@@ -71,6 +71,20 @@ export interface HealthProblem {
   goal_id: string;
   // The last sysadmin goal that ended without fixing it, which sent it back to filed.
   goal_ended: { id: string; status: string; at: string | null } | null;
+  // Its fix once a sysadmin goal merged one: the merge, the deploy that holds it (deploy_note says what it waits
+  // for, or what the deploy time rests on), its verification, and how many times it came back after a deploy.
+  fix: {
+    sha: string;
+    pr_url: string;
+    merged_at: string | null;
+    deploy_check: string;
+    deployed_at: string | null;
+    deploy_note: string;
+    verified_at: string | null;
+    regressed: number;
+    regressed_at: string | null;
+    regressed_seen: number;
+  } | null;
 }
 
 export interface HealthList {

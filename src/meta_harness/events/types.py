@@ -991,6 +991,24 @@ REGISTRY: list[EventType] = [
             ["signature", "goal_id", "ref", "by"],
         ),
     ),
+    # A System health problem's fix moved on (health/verifying.py): to fix merged when its sysadmin goal merged a
+    # pull request, back to filed when that goal ended with none, to verified 24 quiet hours after the deploy that
+    # holds the merge, or to regressed and filed again when it came back. from: the state it left. goal_id: the
+    # sysadmin goal that worked it, which keeps the record a sysadmin's (owners.py); empty for none.
+    EventType(
+        "health_problem_changed",
+        1,
+        _object(
+            {
+                "signature": {"type": "string"},
+                "state": {"type": "string"},
+                "from": {"type": "string"},
+                "reason": {"type": "string"},
+                "goal_id": {"type": "string"},
+            },
+            ["signature", "state", "from", "reason"],
+        ),
+    ),
     # The planner filed an issue for an open security alert on a repo's code host (planner/security_alerts.py):
     # a code scanning or dependency alert of high or critical severity. ref is the issue.
     EventType(
@@ -1486,6 +1504,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "guardrail_blocked": (),
     "health_goal_started": (),
     "health_issue_filed": (),
+    "health_problem_changed": (),
     "invite_domains_changed": (),
     "invite_email_changed": (),
     "issue_added": ("issue", "needs"),

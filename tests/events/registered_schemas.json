@@ -3249,5 +3249,32 @@
       "by"
     ],
     "additionalProperties": true
+  },
+  "health_problem_changed v1": {
+    "type": "object",
+    "properties": {
+      "signature": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      },
+      "goal_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "signature",
+      "state",
+      "from",
+      "reason"
+    ],
+    "additionalProperties": true
   }
 }

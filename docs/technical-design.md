@@ -1954,12 +1954,21 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   why, while suggestions or System health are off, while the task policy keeps no slot for System health, for a
   problem the health code itself logged, one not filed, one whose issue is gone or closed, one a goal is already
   fixing, and one whose issue an open goal or a user's goal holds; a sysadmin goal that ended lets the issue go. A
-  row offers Fix it only when none of these hold. Each pass moves a fixing problem whose goal ended back to filed,
-  with that goal and its status on the row (`goal_ended_*`), and still reads its issue. A sysadmin goal's budget and
+  row offers Fix it only when none of these hold. Each pass moves a fixing problem whose goal met with a merged pull
+  request to fix merged, with the merge commit, its pull request, task and repo on the row (`fix_*`), and one whose
+  goal ended any other way back to filed, with that goal and its status on the row (`goal_ended_*`), and still reads
+  a fixing problem's issue. Verification (`health/verifying.py`) then waits for the deploy that holds the merge: the
+  repo's deploy check passing on the merge commit (its `merge_checks` event) or on the default branch's newest commit
+  once that holds it. With no deploy check, the merge time stands once the merge's checks end, or after 3 hours, and
+  the row says so. 24 hours after the deploy with no sighting, the problem is verified and its issue closed with a
+  comment. A sighting after the deploy reopens the issue with a comment saying when and how often, and files the
+  problem again with `regressed_count`, so it never starts on its own and Needs you asks for its Fix it at any
+  priority. A row is kept past its quiet week while fixing, fix merged or regressed, and a verified one for the week
+  after it was verified. `health_problem_changed` records each move. A sysadmin goal's budget and
   repos are the settings': `store.update` refuses `max_usd`, `budget_mode`, `budget_overage_percent` and `repos`.
   A logged problem is a need only as a decision (`actions.for_health`): `file_health_issue`, "File the issue", for
   each high suggested defect while filing is by the button, and with automatic filing for one a pass failed to
-  file or left unfiled, with why; `start_health_goal`, "Fix it", for each high defect whose row offers Fix it, while
+  file or left unfiled, with why; `start_health_goal`, "Fix it", for each high defect, or regressed problem, whose row offers Fix it, while
   filing is on, or, while the task policy keeps no slot for System health, one `fix_task_policy` whose button opens
   the task policy; while filing is off, one `check_health` for the high
   defects nobody dismissed or filed; and a `check_health` for each problem with one of Muxxy's own systems in the

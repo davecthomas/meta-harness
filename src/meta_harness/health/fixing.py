@@ -113,22 +113,65 @@ def _release(conn: psycopg.Connection, ref: str) -> None:
     )
 
 
-def close_out(now: datetime | None = None) -> list[str]:
-    """Moves each fixing problem whose sysadmin goal ended (met, canceled, or gone) back to filed, keeping that
-    goal, its status and when on the row, so the Health page says what happened and Fix it may start another.
-    Returns the problems moved. The sweep calls it at each pass."""
+def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
+    """Moves each fixing problem whose sysadmin goal ended on. A goal met with a merged pull request moves it to fix
+    merged, with the merge on the row (health/verifying.py), which needs the goal's events: without them, or when
+    they cannot be read, a met goal's problem waits for the next pass. Any other end (met with nothing merged,
+    canceled, or gone) moves it back to filed, keeping that goal, its status and when on the row, so the Health page
+    says what happened and Fix it may start another. Returns the problems moved. The sweep calls it at each pass."""
+    from meta_harness.health import verifying
+
     now = now or datetime.now(UTC)
     with db.connect(autocommit=True) as conn:
-        rows = conn.execute(
-            "UPDATE planner.health_problem p SET state = %s, goal_ended_id = p.goal_id, "
-            "goal_ended_status = COALESCE(e.status, 'gone'), goal_ended_at = %s, goal_id = NULL, updated_at = now() "
-            "FROM (SELECT h.signature, g.status FROM planner.health_problem h "
+        ended = conn.execute(
+            "SELECT h.signature, h.goal_id, g.status FROM planner.health_problem h "
             "LEFT JOIN planner.goal g ON g.id = h.goal_id WHERE h.state = %s "
-            "AND (g.id IS NULL OR NOT g.status = ANY(%s))) e "
-            "WHERE p.signature = e.signature AND p.state = %s RETURNING p.signature",
-            (rules.FILED, now, rules.FIXING, list(planner_store.OPEN_GOAL_STATUSES), rules.FIXING),
+            "AND (g.id IS NULL OR NOT g.status = ANY(%s)) ORDER BY h.signature",
+            (rules.FIXING, list(planner_store.OPEN_GOAL_STATUSES)),
         ).fetchall()
-    return [str(row[0]) for row in rows]
+    moved: list[str] = []
+    for signature, goal_id, status in ended:
+        signature, goal_id = str(signature), str(goal_id or "")
+        if status == "met":
+            if events is None:
+                continue
+            try:
+                merge = verifying.merge_of(events, goal_id)
+            except Exception as err:  # noqa: BLE001 - the next pass reads the goal's merges again
+                # The event service's reads retry; one still failing leaves a met fix unmoved, which is Muxxy's.
+                log.warning(
+                    "system health could not read the merges of goal %s, which met problem %s: %s. It reads them at "
+                    "the next pass", goal_id, signature, err, extra={"problem": "defect"},
+                )  # fmt: skip
+                continue
+            if merge is not None:
+                with db.connect(autocommit=True) as conn:
+                    went = verifying.merged(conn, signature, goal_id, merge, now)
+                if went:
+                    moved.append(signature)
+                    verifying.record(
+                        events,
+                        signature,
+                        rules.FIX_MERGED,
+                        rules.FIXING,
+                        f"{merge.pr_url or merge.sha} merged",
+                        goal_id,
+                    )
+                continue
+        with db.connect(autocommit=True) as conn:
+            went = conn.execute(
+                "UPDATE planner.health_problem SET state = %s, goal_ended_id = goal_id, goal_ended_status = %s, "
+                "goal_ended_at = %s, goal_id = NULL, updated_at = now() WHERE signature = %s AND state = %s "
+                "AND goal_id IS NOT DISTINCT FROM %s RETURNING signature",
+                (rules.FILED, status or "gone", now, signature, rules.FIXING, goal_id or None),
+            ).fetchone()
+        if went:
+            moved.append(signature)
+            verifying.record(
+                events, signature, rules.FILED, rules.FIXING, f"its goal ended {status or 'gone'} with no merged fix",
+                goal_id or None,
+            )  # fmt: skip
+    return moved
 
 
 def start(
@@ -152,7 +195,7 @@ def start(
     if why := refusal(health) or slots_refusal():
         raise store.Refused(why)
     # A goal that ended since the last sweep no longer holds the problem at fixing.
-    close_out(now)
+    close_out(now, events)
     with db.connect(autocommit=True) as conn, conn.transaction():
         with conn.cursor(row_factory=dict_row) as cur:
             problem = cur.execute(

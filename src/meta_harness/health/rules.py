@@ -128,6 +128,11 @@ def priority(
 
 
 SEEN, SUGGESTED, FILED, FIXING, DISMISSED = "seen", "suggested", "filed", "fixing", "dismissed"
+# A fix's states after its goal (health/verifying.py): its pull request merged, 24 quiet hours after its deploy, or
+# back after that deploy, which reopens the issue and files the problem again.
+FIX_MERGED, VERIFIED, REGRESSED = "fix_merged", "verified", "regressed"
+# The states a problem is kept in whatever its quiet week says: a fix is under way or waits on its deploy.
+KEPT = (FIXING, FIX_MERGED, REGRESSED)
 # The states a sysadmin may dismiss a problem from: the three the state diagram sends to dismissed.
 DISMISSABLE = (SUGGESTED, FILED, FIXING)
 # How long a dismissal holds: a day, a week, or for good (no end).
