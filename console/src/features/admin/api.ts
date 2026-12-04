@@ -60,7 +60,12 @@ export interface HealthProblem {
   // The buttons its row offers, decided by the planner from its state and whether filing is on.
   buttons: ("file_issue" | "dismiss" | "undismiss" | "open_logs")[];
   // The issue it is filed as, once it is.
-  issue: { ref: string; url: string } | null;
+  // closed_as: how the tracker closed it ("done" or "wont_do"), empty while open. missing: the tracker no longer
+  // has it, so the row offers File issue again.
+  issue: { ref: string; url: string; closed_as: string; missing: boolean } | null;
+  // Why its last filing failed, and whether an automatic pass left it unfiled.
+  filing_error: string;
+  filing_waits: boolean;
 }
 
 export interface HealthList {

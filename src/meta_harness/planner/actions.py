@@ -695,7 +695,8 @@ def for_health(found: list[dict], filing: str = "off") -> list[dict]:
     suggested defects are filed now (health/filing.mode): ask, automatic or off.
 
     With filing by the File issue button, each high suggested defect is a `file_health_issue` action, whose button
-    files it. With automatic filing the sweep files them, and nothing is asked. With filing off (suggestions or
+    files it. With automatic filing the sweep files them, and only one it failed to file, or left unfiled after a
+    pass, is asked, with why. With filing off (suggestions or
     System health off), one `check_health` action names the high defects nobody dismissed or filed, and its button
     opens the Health page, which says why filing is off. Each problem with one of Muxxy's own systems (its
     database, its task runner, its event record) in the last day is a `check_health` action whatever the setting,
@@ -708,7 +709,8 @@ def for_health(found: list[dict], filing: str = "off") -> list[dict]:
         if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):
             own.append((problem, system))
         elif problem.get("kind") == "defect" and problem.get("priority") == "high":
-            if filing == "ask" and problem.get("state") == "suggested":
+            waits = problem.get("state") == "suggested"
+            if waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
                 to_file.append(problem)
             elif filing == "off" and problem.get("state") in ("seen", "suggested"):
                 high += 1
@@ -737,14 +739,21 @@ def for_health(found: list[dict], filing: str = "off") -> list[dict]:
     return [health_need(**need) for need in out] + [file_need(problem) for problem in to_file]
 
 
+def _left_unfiled(problem: dict) -> bool:
+    """Whether automatic filing failed for the problem, or a pass left it unfiled."""
+    return bool(problem.get("filing_error") or problem.get("filing_waits"))
+
+
 def file_need(problem: dict) -> dict:
     """A high suggested defect as an action whose button files it as an issue. Its signature is the problem's,
-    which the button files."""
+    which the button files. One automatic filing failed for says why."""
     day = int((problem.get("counts") or {}).get("day") or 0)
     times = "once" if day == 1 else f"{day} times"
     message = str(problem.get("message") or "").strip().rstrip(".")
+    error = str(problem.get("filing_error") or "").strip().rstrip(".")
+    failed = f" Muxxy could not file it: {error}." if error else ""
     return {
-        "what": f"The {problem.get('service') or 'a service'} logged this {times} in the last day: {message}. "
+        "what": f"The {problem.get('service') or 'a service'} logged this {times} in the last day: {message}.{failed} "
         "File it as an issue so it can be fixed.",
         "ref": "",
         "action": "file_health_issue",

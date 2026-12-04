@@ -15,3 +15,16 @@ ALTER TABLE health_problem ADD COLUMN filing_tried_at timestamptz;
 ALTER TABLE health_problem ADD COLUMN filing_since timestamptz;
 ALTER TABLE health_problem ADD COLUMN issue_read_at timestamptz;
 ALTER TABLE health_problem ADD COLUMN samples text[] NOT NULL DEFAULT '{}';
+-- When the issue was found closed and how (done or wont_do, as its tracker says), so a close tied to a fix keeps
+-- the problem filed and a recurrence reopens it. issue_missing_at: when the issue could not be found (deleted),
+-- which offers filing it again; issue_read_error: why the last read failed, which slows reads to one a day.
+ALTER TABLE health_problem ADD COLUMN issue_closed_at timestamptz;
+ALTER TABLE health_problem ADD COLUMN issue_closed_as text;
+ALTER TABLE health_problem ADD COLUMN issue_missing_at timestamptz;
+ALTER TABLE health_problem ADD COLUMN issue_read_error text;
+-- The last draft the model wrote, kept until the issue is filed so a retry never pays for another; when drafting
+-- last failed; why the last filing failed; and when an automatic pass last left the problem unfiled.
+ALTER TABLE health_problem ADD COLUMN draft jsonb;
+ALTER TABLE health_problem ADD COLUMN draft_failed_at timestamptz;
+ALTER TABLE health_problem ADD COLUMN filing_error text;
+ALTER TABLE health_problem ADD COLUMN auto_seen_at timestamptz;

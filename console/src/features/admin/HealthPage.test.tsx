@@ -14,7 +14,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, ...more,
+  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, ...more,
 });
 
 const LIST: HealthList = {
@@ -183,7 +183,7 @@ test("File issue files a suggested problem, the page reads the list again, and t
   let reads = 0;
   serve(sent, () => {
     reads += 1;
-    const filed = problem({ state: "filed", buttons: ["dismiss", "open_logs"], issue: { ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9" } });
+    const filed = problem({ state: "filed", buttons: ["dismiss", "open_logs"], issue: { ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", closed_as: "", missing: false } });
     return { ...LIST, problems: [reads > 1 ? filed : problem({ buttons: ["file_issue", "dismiss", "open_logs"] })] };
   });
   draw();
@@ -226,4 +226,30 @@ test("Needs you's File the issue files the problem it names", async () => {
   fireEvent.click(screen.getByRole("button", { name: "File the issue" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/file", method: "POST", body: null }]));
   await waitFor(() => expect(done).toHaveBeenCalled());
+});
+
+test("a row says when its issue is gone or closed, and why its last filing failed", async () => {
+  const gone = problem({ state: "filed", buttons: ["file_issue", "dismiss", "open_logs"], issue: { ref: "jira:VL-9", url: "", closed_as: "", missing: true } });
+  const failed = problem({ signature: "sig-b", filing_error: "the tracker refused the issue: no such project", buttons: ["file_issue", "dismiss", "open_logs"] });
+  serve([], () => ({ ...LIST, problems: [gone, failed] }));
+  draw();
+  const [first, second] = await screen.findAllByTestId("health-problem");
+  expect(first.textContent).toContain("not found in the tracker");
+  expect(within(first).getByRole("button", { name: "File issue" })).toBeTruthy();
+  expect(second.textContent).toContain("Not filed:");
+  expect(second.textContent).toContain("no such project");
+});
+
+test("Needs you's File the issue says why when the planner refuses, beside the button", async () => {
+  serve([], () => LIST, true);
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <NeedButton need={{ what: "", ref: "", action: "file_health_issue", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={() => {}} away />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "File the issue" }));
+  expect(await screen.findByText(/a dismissal needs a reason/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open System health" }).getAttribute("href")).toBe("/sysadmin/health");
 });

@@ -232,7 +232,11 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
 
             with db.connect(autocommit=True) as conn:
                 rows = health_store.listed(conn)
-            how = health_filing.mode(health_settings.current())
+            try:
+                how = health_filing.mode(health_settings.current())
+            except Exception as err:  # noqa: BLE001 - the problems' needs still show, as with filing off
+                log.warning("could not read System health's settings: %s", err, extra={"problem": "setup"})
+                how = health_filing.OFF
             found += [{**need, "goal": ""} for need in actions.for_health(rows, how)]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read System health's problems: %s", err, extra={"problem": "defect"})

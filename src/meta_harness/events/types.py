@@ -958,8 +958,6 @@ REGISTRY: list[EventType] = [
             ["ref", "parent", "from_ref", "goal_id", "action"],
         ),
     ),
-    # The planner filed an issue for an open security alert on a repo's code host (planner/security_alerts.py):
-    # a code scanning or dependency alert of high or critical severity. ref is the issue.
     # System health filed one of Muxxy's own defects as an issue, or linked it to the open issue that already holds
     # its signature (linked). by: the sysadmin who pressed File issue, or "automatic". model and usd_cost: the
     # health_issue job's drafting, empty and "0" for a link, which drafts nothing (docs/specs/system-health.md).
@@ -978,6 +976,8 @@ REGISTRY: list[EventType] = [
             ["signature", "ref", "by"],
         ),
     ),
+    # The planner filed an issue for an open security alert on a repo's code host (planner/security_alerts.py):
+    # a code scanning or dependency alert of high or critical severity. ref is the issue.
     EventType(
         "security_alert_filed",
         1,

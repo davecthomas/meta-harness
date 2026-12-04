@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { IconCheck, IconGitMerge, IconRefresh } from "@tabler/icons-react";
 import { api, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { errorText } from "../../components/ReadFailed";
 import { ErrorAlert } from "../../components/ui";
 import { githubApi } from "../github/api";
 import { tasksApi } from "../tasks/api";
@@ -103,6 +104,38 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
     <Group gap="xs" wrap="wrap">
       {buttons}
       {error && <Text size="xs" c="red">{error}</Text>}
+    </Group>
+  );
+}
+
+// Files a System health problem as an issue. A refusal says why beside the button, and the Health page is a link
+// away for the rest of the problem.
+function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Group gap="xs" wrap="wrap">
+      <ActionButton
+        size="xs"
+        color="teal"
+        doing="Filing…"
+        run={async () => {
+          try {
+            await api.fileProblem(signature);
+            setError(null);
+            onDone();
+          } catch (err) {
+            setError(errorText(err));
+          }
+        }}
+      >
+        File the issue
+      </ActionButton>
+      {error && (
+        <>
+          <Text size="xs" c="red">{error}</Text>
+          <Button size="xs" variant="default" component={Link} to="/sysadmin/health">Open System health</Button>
+        </>
+      )}
     </Group>
   );
 }
@@ -289,19 +322,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <Button size="xs" variant="default" component={Link} to="/sysadmin/health">Open System health</Button>;
     // A high defect System health suggests: filed as an issue in the System health settings' tracker.
     case "file_health_issue":
-      return (
-        <ActionButton
-          size="xs"
-          color="teal"
-          doing="Filing…"
-          run={async () => {
-            await api.fileProblem(need.signature ?? "");
-            onDone();
-          }}
-        >
-          File the issue
-        </ActionButton>
-      );
+      return <FileHealthIssue signature={need.signature ?? ""} onDone={onDone} />;
     // The event service could not be read, so what the services reported is not known: the logs, at the planner's
     // warning. fix_problem is no longer served (a logged problem is on the Health page) and goes once no planner
     // that serves it is running.

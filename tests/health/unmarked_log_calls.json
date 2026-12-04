@@ -20,6 +20,7 @@
  "src/meta_harness/events/client.py: tail disconnected (%s); reconnecting from position %d",
  "src/meta_harness/github_status.py: GitHub's status page could not be read, so GitHub is taken a",
  "src/meta_harness/health/filing.py: system health could not file problem %s: %s. It is tried aga",
+ "src/meta_harness/health/filing.py: system health could not read %s, the issue of problem %s: %s",
  "src/meta_harness/health/filing.py: system health could not tell %s of problem %s: %s. It tries ",
  "src/meta_harness/health/filing.py: system health linked %s to %s but could not comment on it: %",
  "src/meta_harness/health/settings.py: System health could not read %s's list for its %s, so it is ",

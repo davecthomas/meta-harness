@@ -110,6 +110,15 @@ def register(app: FastAPI, operator: Callable[..., str], tracker: Any = None, ev
             raise HTTPException(status_code=422, detail=f"{err}. Nothing was filed") from None
         except filing.FilingError as err:
             raise HTTPException(status_code=502, detail=str(err)) from None
+        except Exception as err:  # noqa: BLE001 - every failure answers with what to do
+            log.error(
+                "File issue failed for problem %s: %s: %s", signature, type(err).__name__, err,
+                extra={"problem": "defect"},
+            )  # fmt: skip
+            raise HTTPException(
+                status_code=500,
+                detail="Muxxy could not file the problem. The planner's log says why. Try File issue again later",
+            ) from None
         return {"signature": signature, "state": rules.FILED, **filed}
 
     @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])

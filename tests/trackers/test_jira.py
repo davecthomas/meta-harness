@@ -935,3 +935,15 @@ async def test_the_calls_for_each_repo_made_at_once_share_one_search_and_a_faile
         await refused.list_open("o/r", None)
     down.answers[("POST", "/rest/api/2/search/jql")] = {"issues": [issue("VL-1")]}
     assert len(await refused.list_open("o/r", None)) == 1
+
+
+async def test_a_closed_issue_says_whether_its_work_was_done_or_will_not_be():
+    jira = Jira(
+        {
+            ("GET", "/rest/api/2/issue/VL-1"): issue("VL-1", state=("Won't Do", "done")),
+            ("GET", "/rest/api/2/issue/VL-2"): issue("VL-2", state=("Done", "done")),
+            ("GET", "/rest/api/2/issue/VL-3"): issue("VL-3"),
+        }
+    )
+    adapter = tracker(jira)
+    assert [(await adapter.read(f"jira:VL-{n}")).closed_as for n in (1, 2, 3)] == ["wont_do", "done", ""]

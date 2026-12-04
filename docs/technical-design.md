@@ -1928,17 +1928,21 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
   Filing (`health/filing.py`): File issue on a suggested defect's row (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
-  type, with their label, moved to the pick-up status and assigned to their assignee. An open issue that already
-  holds the signature (the one it was filed as, or one with the label whose body names it) is linked and commented
-  on instead. The `health_issue` job drafts the title and the Problem, Fix and Tests sections from the facts and the
-  code around the line; code writes the facts, the three newest messages and `Paths:`. Every text goes through
-  `outbound.prepare` with `Context(redact=True)`, which redacts whatever the task policy says, and the facts are
-  redacted before the model reads them. A filed issue is commented on at most once a day, when the problem's
-  priority or its day's or week's count moved by half; one a person closed dismisses the problem for good. An
-  automatic filing that fails waits an hour, and one pass files at most three. `health_issue_filed` records each.
+  type (GitHub has none), with their label, moved to the pick-up status and assigned to their assignee. An open
+  issue that already holds the signature is linked and commented on instead. The tracker is checked (label, issue
+  type) before the `health_issue` job drafts the title and the Problem, Fix and Tests sections; the draft is kept
+  on the row until filed, so a retry pays for no other, and a failed draft waits a day (three a day in all).
+  Before the model or the issue sees a log message, credentials, email addresses, addresses other than the code
+  host's and the titles of named goals and tasks are taken out, and the issue quotes one message as its template.
+  Every text goes through `outbound.prepare` with `Context(redact=True)`. A filed issue is read hourly (daily once
+  a read failed) and commented on at most once a day, when the priority changed or a count rose by half, and once
+  when the problem goes quiet. Closed as not to be done by a person, with no goal holding it, it dismisses the
+  problem for good, and reopened brings it back; any other close keeps the problem filed, and its return reopens
+  the issue. An issue that is gone is offered to be filed again. `health_issue_filed` records each filing.
   Suggestions or System health off files nothing.
   A logged problem is a need only as a decision (`actions.for_health`): `file_health_issue`, "File the issue", for
-  each high suggested defect while filing is by the button; while filing is off, one `check_health` for the high
+  each high suggested defect while filing is by the button, and with automatic filing for one a pass failed to
+  file or left unfiled, with why; while filing is off, one `check_health` for the high
   defects nobody dismissed or filed; and a `check_health` for each problem with one of Muxxy's own systems in the
   last day.
   `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.

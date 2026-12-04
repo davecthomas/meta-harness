@@ -316,3 +316,15 @@ async def test_a_github_issue_is_closed_as_not_planned_once():
     writes = len([c for c in apps.calls if c[1] == "PATCH"])
     assert await tracker.close_unplanned(REF) is False
     assert len([c for c in apps.calls if c[1] == "PATCH"]) == writes, "one closed already is left alone"
+
+
+def test_a_closed_github_issue_says_whether_it_was_completed_or_not_planned():
+    from meta_harness.trackers import github
+
+    base = {"number": 1, "title": "t", "body": "", "labels": []}
+    closed = [
+        github._issue("o/r", {**base, "state": "closed", "state_reason": reason}).closed_as
+        for reason in ("completed", "not_planned", None)
+    ]
+    assert closed == ["done", "wont_do", ""]
+    assert github._issue("o/r", {**base, "state": "open", "state_reason": "reopened"}).closed_as == ""

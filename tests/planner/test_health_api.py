@@ -203,7 +203,7 @@ def filing_on(monkeypatch) -> Iterator[tuple[TestClient, Filed]]:
 
     monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH))
 
-    async def drafted(problem, code, transport=None):
+    async def drafted(problem, code, transport=None, named=None):
         return filing.Draft("The update cannot be written", "It fails.", "Write it.", "A test.", "claude:m", "0.01")
 
     async def check_all(texts, transport=None):
@@ -249,7 +249,9 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
     assert (done.json()["ref"], done.json()["state"]) == ("jira:VL-9", "filed")
     assert len(tracker.created) == 1 and "`sig-err`" in tracker.created[0]
     row = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"][0]
-    assert row["issue"] == {"ref": "jira:VL-9", "url": "https://example.atlassian.net/browse/VL-9"}
+    assert row["issue"] == {
+        "ref": "jira:VL-9", "url": "https://example.atlassian.net/browse/VL-9", "closed_as": "", "missing": False,
+    }  # fmt: skip
     assert row["state"] == "filed" and "file_issue" not in row["buttons"]
     assert not any(n["action"] == "file_health_issue" for n in client.get("/v1/needs", headers=ROOT).json()["needs"])
     # Filing it again is refused with why, and an unknown problem is gone.
@@ -258,7 +260,9 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
     assert client.post("/v1/sysadmin/health/sig-none/file", headers=ROOT).status_code == 404
 
 
-def test_with_automatic_filing_a_high_problem_asks_nothing(filing_on, monkeypatch) -> None:
+def test_with_automatic_filing_only_a_high_problem_a_pass_left_unfiled_is_asked_with_why(
+    filing_on, monkeypatch
+) -> None:
     from dataclasses import replace
 
     from meta_harness.health import settings as health_settings
@@ -270,3 +274,39 @@ def test_with_automatic_filing_a_high_problem_asks_nothing(filing_on, monkeypatc
         store.refresh(conn)
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
     assert not any(n["action"] in ("file_health_issue", "check_health") for n in needs)
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.health_problem SET auto_seen_at = now(), filing_error = 'the tracker refused the issue: "
+            "no such project' WHERE signature = 'sig-err'"
+        )
+    [need] = [n for n in client.get("/v1/needs", headers=ROOT).json()["needs"] if n["action"] == "file_health_issue"]
+    assert "Muxxy could not file it: the tracker refused the issue: no such project." in need["what"]
+
+
+def test_health_needs_still_show_when_the_settings_cannot_be_read(filing_on, monkeypatch) -> None:
+    from meta_harness.health import settings as health_settings
+
+    client, _ = filing_on
+
+    def broken():
+        raise RuntimeError("no configuration")
+
+    monkeypatch.setattr(health_settings, "current", broken)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.health_sighting SET count = 30 WHERE signature = 'sig-err'")
+        store.refresh(conn)
+    needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
+    assert [n["signature"] for n in needs if n["action"] == "check_health"] == ["health:high"]
+
+
+def test_a_filing_that_fails_in_an_unforeseen_way_answers_with_what_to_do(filing_on, monkeypatch) -> None:
+    from meta_harness.health import filing
+
+    client, _ = filing_on
+
+    async def broken(*args, **kwargs):
+        raise KeyError("boom")
+
+    monkeypatch.setattr(filing, "file", broken)
+    failed = client.post("/v1/sysadmin/health/sig-err/file", headers=ROOT)
+    assert failed.status_code == 500 and "Try File issue again later" in failed.json()["detail"]

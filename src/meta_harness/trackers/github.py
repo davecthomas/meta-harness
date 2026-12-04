@@ -16,6 +16,8 @@ from meta_harness.run_service.code_host import acceptance_checks, issue_paths
 from collections.abc import Callable
 
 from meta_harness.trackers.base import (
+    CLOSED_DONE,
+    CLOSED_WONT_DO,
     ASSIGNEE,
     DONE,
     TODO,
@@ -95,6 +97,10 @@ def _issue(repo: str, data: dict) -> Issue:
         paths=issue_paths(body),
         author=(data.get("user") or {}).get("login") or "",
         author_association=data.get("author_association") or "",
+        # GitHub says why an issue closed: completed, or not planned.
+        closed_as={"completed": CLOSED_DONE, "not_planned": CLOSED_WONT_DO}.get(data.get("state_reason") or "", "")
+        if data["state"] == "closed"
+        else "",
     )
 
 

@@ -49,6 +49,8 @@ from meta_harness import outbound
 from meta_harness import retrying
 from meta_harness.run_service.code_host import acceptance_checks, issue_paths
 from meta_harness.trackers.base import (
+    CLOSED_DONE,
+    CLOSED_WONT_DO,
     ASSIGNEE,
     DONE,
     IN_PROGRESS,
@@ -437,6 +439,8 @@ class JiraTracker:
             parent=ref_for(key) if (key := (fields.get("parent") or {}).get("key")) else None,
             status=status,
             awaits_status=wanted if not done and wanted.lower() != status.strip().lower() else "",
+            # A done status with a name for work that will not be done (WONT_DO) was closed undone.
+            closed_as=(CLOSED_WONT_DO if status.strip().lower() in WONT_DO else CLOSED_DONE) if done else "",
         )
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:

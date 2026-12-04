@@ -302,9 +302,11 @@ def _counts(conn: psycopg.Connection, now: datetime, only: str | None = None) ->
 
 
 def buttons(problem: dict[str, Any]) -> list[str]:
-    """What the Health page offers on a problem's row, by its state: File issue for a suggested one, Dismiss for
+    """What the Health page offers on a problem's row, by its state: File issue for a suggested one, or a filed one
+    whose issue is gone, Dismiss for
     the states the diagram sends to dismissed, its undoing for a dismissed one, and the logs on every row."""
-    if problem["state"] == rules.SUGGESTED:
+    if problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at")):
+        # A filed problem whose issue is gone from the tracker is offered to be filed again.
         return ["file_issue", "dismiss", "open_logs"]
     if problem["state"] in rules.DISMISSABLE:
         return ["dismiss", "open_logs"]
@@ -371,8 +373,19 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "buttons": buttons(problem),
         # The issue it is filed as, once it is; kept while a later dismissal holds, since the issue is still there.
         "issue": (
-            {"ref": problem["issue_ref"], "url": problem.get("issue_url") or ""} if problem.get("issue_ref") else None
+            {
+                "ref": problem["issue_ref"],
+                "url": problem.get("issue_url") or "",
+                # Closed in the tracker (and how), or not found there.
+                "closed_as": problem.get("issue_closed_as") or "",
+                "missing": bool(problem.get("issue_missing_at")),
+            }
+            if problem.get("issue_ref")
+            else None
         ),
+        # Why its last filing failed, and whether an automatic pass left it unfiled.
+        "filing_error": problem.get("filing_error") or "",
+        "filing_waits": bool(problem.get("auto_seen_at")),
     }
 
 

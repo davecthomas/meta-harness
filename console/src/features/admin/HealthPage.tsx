@@ -141,11 +141,18 @@ function Row({ problem, list, commit, onDone, onError }: { problem: HealthProble
           )}
           <Text size="xs">{STATES[problem.state] ?? problem.state}</Text>
           {problem.issue && (
-            problem.issue.url ? (
-              <Anchor href={problem.issue.url} target="_blank" rel="noreferrer" size="xs">{problem.issue.ref.split(":").slice(1).join(":")}</Anchor>
-            ) : (
-              <Text size="xs">{problem.issue.ref}</Text>
-            )
+            <Group gap={4} wrap="nowrap">
+              {problem.issue.url ? (
+                <Anchor href={problem.issue.url} target="_blank" rel="noreferrer" size="xs">{problem.issue.ref.split(":").slice(1).join(":")}</Anchor>
+              ) : (
+                <Text size="xs">{problem.issue.ref}</Text>
+              )}
+              {problem.issue.missing && <Text size="xs" c="dimmed">not found in the tracker</Text>}
+              {!problem.issue.missing && problem.issue.closed_as && <Text size="xs" c="dimmed">closed</Text>}
+            </Group>
+          )}
+          {problem.filing_error && (
+            <Text size="xs" c="red" component="div">Not filed: <Said raw={problem.filing_error} inline /></Text>
           )}
           {problem.dismissed && (
             <Text size="xs" c="dimmed" component="div">

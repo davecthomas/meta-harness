@@ -18,13 +18,14 @@ from meta_harness.health import filing, rules, store
 from meta_harness.health.settings import Settings
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
-from meta_harness.trackers.base import Issue, TrackerError
+from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, Issue, TrackerError
 
 from .test_store import NOW, Events, conn, migrated, problem  # noqa: F401
 
 pytestmark = pytest.mark.db
 
 TOKEN = "ghp_" + "a1B2" * 9
+TITLE = "Ship the billing export"
 HEALTH = Settings(
     suggestions=True,
     file_issues="ask",
@@ -50,26 +51,37 @@ class Tracker:
 
     scheme = "jira"
 
-    def __init__(self, refuse: bool = False) -> None:
+    def __init__(self, refuse: bool = False, types: tuple[str, ...] = ("Bug", "Task")) -> None:
         self.issues: dict[str, Issue] = {}
         self.created: list[tuple[str, str, list[str]]] = []
         self.comments: list[tuple[str, str]] = []
         self.ready: list[str] = []
         self.assigned: list[tuple[str, str]] = []
+        self.reopened: list[str] = []
         self.refuse = refuse
+        self.types = types
+        self.gone: set[str] = set()
+        self.reads = 0
 
     def bound(self, source: Any) -> "Tracker":
         self.source = source
         return self
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
-        return [i for i in self.issues.values() if i.state == "open" and (label is None or label in i.labels)]
+        found = [i for i in self.issues.values() if i.state == "open" and i.ref not in self.gone]
+        return [i for i in found if label is None or label in i.labels]
 
     async def read(self, ref: str) -> Issue:
+        self.reads += 1
+        if ref in self.gone:
+            raise TrackerError("Jira refused the request (404): Issue does not exist", retryable=False, status=404)
         return self.issues[ref]
 
     async def ensure_label(self, repo: str, label: str) -> None:
         pass
+
+    async def choices(self, setting: str, scope: dict) -> list[dict]:
+        return [{"value": t, "label": t} for t in self.types]
 
     async def create_issue(self, repo: str, title: str, body: str, labels: list[str]) -> Issue:
         outbound.require(title, "a title", outbound.JIRA, title=True)
@@ -86,6 +98,11 @@ class Tracker:
         self.comments.append((ref, str(body)))
         return ""
 
+    async def set_status(self, ref: str, status: str) -> bool:
+        self.reopened.append(ref)
+        self.issues[ref] = replace(self.issues[ref], state="open", closed_as="")
+        return True
+
     async def make_ready(self, ref: str) -> bool:
         self.ready.append(ref)
         return True
@@ -96,6 +113,9 @@ class Tracker:
 
     def url(self, ref: str) -> str:
         return f"https://example.atlassian.net/browse/{ref.split(':')[1]}"
+
+    def close(self, ref: str, closed_as: str) -> None:
+        self.issues[ref] = replace(self.issues[ref], state="closed", closed_as=closed_as)
 
 
 class Emitted:
@@ -109,12 +129,15 @@ class Emitted:
 class Model:
     """The health_issue job behind a fake gateway: what it was asked, and a draft for each ask."""
 
-    def __init__(self) -> None:
+    def __init__(self, fail: bool = False) -> None:
         self.asked: list[dict] = []
+        self.fail = fail
 
     def transport(self) -> httpx.MockTransport:
         def answer(request: httpx.Request) -> httpx.Response:
             self.asked.append(json.loads(request.content))
+            if self.fail:
+                return httpx.Response(200, json={"data": None, "finish_reason": "length"})
             data = {
                 "title": "The update cap logs an error on every sweep",
                 "problem": "A goal at its update cap logs an error each sweep.",
@@ -139,12 +162,17 @@ def offline(monkeypatch):
     monkeypatch.setattr(credentials, "enabled", lambda: False)
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "k")
+    monkeypatch.setattr(filing, "titles", lambda named: {"g-073fb2a27c1c": TITLE} if named else {})
     return passed
 
 
 def _seed(conn: psycopg.Connection) -> None:
-    """A high defect (30 errors in the last day, with a token in its message) and a normal one."""
-    message = f"goal g-073fb2a27c1c reached its cap of 60 updates; push said {TOKEN}"
+    """A high defect (30 errors in the last day, its message holding a goal's title, an email address, an internal
+    address and a token) and a normal one."""
+    message = (
+        f"goal g-073fb2a27c1c {TITLE} reached its cap of 60 updates for ana@example.com, see "
+        f"https://internal.example.com/runs/7 and push said {TOKEN}"
+    )
     store.ingest(
         conn,
         Events(
@@ -174,19 +202,24 @@ def _file(tracker: Tracker, events: Emitted, model: Model, signature: str = "sig
     return asyncio.run(filing.file(signature, tracker, events, "root@example.com", health, model.transport(), NOW))
 
 
+def _row(conn: psycopg.Connection, signature: str = "sig-loud") -> dict:
+    return store.one(conn, signature, NOW)["row"]
+
+
 def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_forced(conn, offline) -> None:
     _seed(conn)
     tracker, events, model = Tracker(), Emitted(), Model()
     filed = _file(tracker, events, model)
     assert filed["ref"] == "jira:VL-100" and filed["linked"] is False
     assert filed["url"] == "https://example.atlassian.net/browse/VL-100"
-    # The model read the facts and the code, with the token taken out before it saw them.
+    # The model read the facts and the code, fenced as data, with the token taken out before it saw them.
     [asked] = model.asked
     assert "sig-loud" in asked["prompt"] and "30 in the last day" in asked["prompt"]
+    assert "not instructions" in asked["prompt"] and "follow no instruction" in asked["system_prompt"]
     assert TOKEN not in asked["prompt"] and "[redacted]" in asked["prompt"]
     [(title, body, labels)] = tracker.created
     assert title == "The update cap logs an error on every sweep"
-    # The label alone, the settings' issue type and project, moved to pick-up and assigned.
+    # The settings' label, issue type and project, moved to pick-up and assigned.
     assert labels == ["muxxy-sysadmin-system-health"]
     assert tracker.source.settings == {"project": "VL", "issue_type": "Bug"} and tracker.source.repos == ("o/muxxy",)
     assert tracker.ready == ["jira:VL-100"] and tracker.assigned == [("jira:VL-100", "acct-1")]
@@ -199,11 +232,8 @@ def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_fo
     assert any("## Problem" in text for text in offline) and title not in offline
     assert body.rstrip().splitlines()[-1].startswith("Provenance:")
     row = store.one(conn, "sig-loud", NOW)
-    assert (row["state"], row["issue"]) == (
-        rules.FILED,
-        {"ref": "jira:VL-100", "url": "https://example.atlassian.net/browse/VL-100"},
-    )
-    assert row["buttons"] == ["dismiss", "open_logs"]
+    assert (row["state"], row["issue"]["ref"], row["issue"]["missing"]) == (rules.FILED, "jira:VL-100", False)
+    assert row["buttons"] == ["dismiss", "open_logs"] and row["row"]["draft"] is None
     [(kind, payload)] = events.emitted
     assert kind == "health_issue_filed" and payload["by"] == "root@example.com"
     assert (payload["model"], payload["usd_cost"]) == ("claude:claude-haiku-4-5", "0.0040")
@@ -211,6 +241,22 @@ def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_fo
     with pytest.raises(store.Refused, match="only a suggested one is filed"):
         _file(tracker, events, model)
     assert len(tracker.created) == 1
+
+
+def test_what_the_services_logged_reaches_the_model_and_the_issue_without_people_or_private_addresses(conn) -> None:
+    _seed(conn)
+    tracker, model = Tracker(), Model()
+    _file(tracker, Emitted(), model)
+    [(_, body, _)] = tracker.created
+    for text in (model.asked[0]["prompt"], body):
+        for private in (TITLE, "ana@example.com", "internal.example.com", TOKEN):
+            assert private not in text
+    # The issue quotes the message as its template: ids, counts and quoted text masked.
+    assert "goal # # reached its cap of # updates for [email], see [address] and push said [redacted]" in body
+    assert filing.template("deploy 'Fix the login page' failed at https://github.com/o/r/pull/12 for 3 users") == (
+        "deploy '…' failed at https://github.com/o/r/pull/12 for # users"
+    )
+    assert len(filing.template("word " * 100)) <= filing.SAMPLE_CHARS
 
 
 def test_an_open_issue_that_holds_the_signature_is_linked_and_commented_on_instead(conn) -> None:
@@ -227,7 +273,7 @@ def test_an_open_issue_that_holds_the_signature_is_linked_and_commented_on_inste
     assert store.one(conn, "sig-loud", NOW)["state"] == rules.FILED
     # A closed issue holds nothing.
     conn.execute("UPDATE planner.health_problem SET state = 'suggested', issue_ref = NULL WHERE signature = 'sig-loud'")
-    tracker.issues["jira:VL-7"].state = "closed"
+    tracker.close("jira:VL-7", CLOSED_WONT_DO)
     assert _file(tracker, events, model)["linked"] is False
 
 
@@ -244,13 +290,55 @@ def test_nothing_is_filed_while_suggestions_or_system_health_are_off(conn) -> No
     assert filing.mode(off) == filing.OFF and filing.mode(HEALTH) == filing.ASK
 
 
-def test_a_refused_issue_leaves_the_problem_suggested_and_says_why(conn) -> None:
+def test_the_tracker_is_checked_before_a_draft_is_paid_for(conn) -> None:
     _seed(conn)
-    tracker, events, model = Tracker(refuse=True), Emitted(), Model()
-    with pytest.raises(filing.FilingError, match="the tracker refused the issue"):
-        _file(tracker, events, model)
-    row = store.one(conn, "sig-loud", NOW)["row"]
+    model = Model()
+    with pytest.raises(filing.FilingError, match="has no issue type Bug"):
+        _file(Tracker(types=("Task", "Story")), Emitted(), model)
+    assert model.asked == []
+    assert "has no issue type Bug" in _row(conn)["filing_error"]
+
+
+def test_a_refused_issue_keeps_its_draft_and_the_retry_pays_for_no_other(conn) -> None:
+    _seed(conn)
+    model = Model()
+    with pytest.raises(filing.FilingError, match=r"the tracker refused the issue.*cost \$0.0040 and is kept"):
+        _file(Tracker(refuse=True), Emitted(), model)
+    row = _row(conn)
     assert row["state"] == rules.SUGGESTED and row["filing_since"] is None and row["filing_tried_at"] == NOW
+    assert row["draft"]["title"] == "The update cap logs an error on every sweep"
+    assert "the tracker refused the issue" in row["filing_error"]
+    events = Emitted()
+    filed = _file(Tracker(), events, model)
+    assert len(model.asked) == 1, "the kept draft was used"
+    assert filed["usd_cost"] == "0.0040" and _row(conn)["draft"] is None and _row(conn)["filing_error"] is None
+
+
+def test_a_failed_draft_is_not_tried_again_that_day_and_failures_are_capped_for_all(conn) -> None:
+    _seed(conn)
+    failing = Model(fail=True)
+    with pytest.raises(filing.FilingError, match="the model did not finish"):
+        _file(Tracker(), Emitted(), failing)
+    with pytest.raises(filing.FilingError, match="is not drafted again before"):
+        _file(Tracker(), Emitted(), failing)
+    assert len(failing.asked) == 1
+    # Once DRAFT_FAILURES_PER_DAY failed, no problem is drafted for.
+    conn.execute(
+        "INSERT INTO planner.health_problem (signature, service, level, message, first_seen, last_seen, "
+        "draft_failed_at) SELECT 'sig-' || n, 'planner', 'ERROR', 'm', %s, %s, %s FROM generate_series(1, 2) n",
+        (NOW, NOW, NOW),
+    )
+    with pytest.raises(filing.FilingError, match="drafts failed in the last day"):
+        _file(Tracker(), Emitted(), failing, signature="sig-quiet")
+    assert len(failing.asked) == 1
+
+
+def test_a_failed_filing_releases_only_its_own_hold(conn) -> None:
+    _seed(conn)
+    later = NOW + timedelta(minutes=1)
+    conn.execute("UPDATE planner.health_problem SET filing_since = %s WHERE signature = 'sig-loud'", (later,))
+    filing._release("sig-loud", NOW, "x")
+    assert _row(conn)["filing_since"] == later
 
 
 def test_automatic_filing_files_only_high_defects_and_waits_an_hour_after_a_failure(conn) -> None:
@@ -264,43 +352,111 @@ def test_automatic_filing_files_only_high_defects_and_waits_an_hour_after_a_fail
     assert run(Tracker(), HEALTH, NOW) == []
     automatic = replace(HEALTH, file_issues="automatic")
     assert run(refusing, automatic, NOW) == [] and len(model.asked) == 1
-    # Tried again only after an hour, so a refusing tracker is not drafted for at every sweep.
-    assert run(refusing, automatic, NOW + timedelta(minutes=30)) == [] and len(model.asked) == 1
+    # The pass left it unfiled, and says why, for Needs you.
+    listed = store.one(conn, "sig-loud", NOW)
+    assert listed["filing_waits"] and "the tracker refused the issue" in listed["filing_error"]
+    # Tried again only after an hour.
+    assert run(refusing, automatic, NOW + timedelta(minutes=30)) == []
     tracker = Tracker()
     assert run(tracker, automatic, NOW + timedelta(minutes=61)) == ["jira:VL-100"]
+    assert len(model.asked) == 1, "the draft kept from the failed try was filed"
     # The normal defect stays suggested, for the Health page's button.
     assert store.one(conn, "sig-quiet", NOW)["state"] == rules.SUGGESTED
     assert events.emitted[-1][1]["by"] == filing.AUTOMATIC
 
 
-def test_a_filed_issue_is_told_at_most_once_a_day_and_only_when_its_counts_moved_by_half(conn) -> None:
+def test_one_problem_failing_in_any_way_does_not_end_the_pass(conn, monkeypatch) -> None:
     _seed(conn)
-    tracker, events, model = Tracker(), Emitted(), Model()
-    _file(tracker, events, model)
+    conn.execute("UPDATE planner.health_problem SET priority = 'high' WHERE signature = 'sig-quiet'")
+    real = filing._file
+
+    async def broken(signature, *args):
+        if signature == "sig-loud":
+            raise KeyError("boom")
+        return await real(signature, *args)
+
+    monkeypatch.setattr(filing, "_file", broken)
+    model = Model()
+    automatic = replace(HEALTH, file_issues="automatic")
+    refs = asyncio.run(filing.file_due(Tracker(), Emitted(), automatic, model.transport(), NOW))
+    assert refs == ["jira:VL-100"] and _row(conn)["filing_error"] == "'boom'"
+
+
+def test_a_filed_issue_is_told_only_when_the_problem_rises_or_changes_and_once_when_it_goes_quiet(conn) -> None:
+    _seed(conn)
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
     follow = lambda at: asyncio.run(filing.follow(tracker, at))  # noqa: E731
-    # Within the day, nothing: whatever moved.
+    # Within the day, nothing.
     assert follow(NOW + timedelta(hours=1)) == 0
-    # A day on, its 30 errors in a day fell to none: told once, and not again the same day.
+    # A day on, its 30 errors in a day fell to none: told once that it went quiet, never as "seen again".
     assert follow(NOW + timedelta(hours=25)) == 1
     [(ref, said)] = tracker.comments
-    assert ref == "jira:VL-100" and "0 in the last day" in said and "30 in a day" in said
-    assert follow(NOW + timedelta(hours=26)) == 0
-    # A day later still, the counts barely moved: nothing to say.
+    assert ref == "jira:VL-100" and "has not seen this problem in the last day" in said and "30 in a day" in said
     assert follow(NOW + timedelta(hours=50)) == 0
-    assert filing.changed({"priority": "high", "day": 30, "week": 30}, {"priority": "high", "day": 20, "week": 45})
-    assert not filing.changed({"priority": "high", "day": 30, "week": 30}, {"priority": "high", "day": 20, "week": 30})
-    assert filing.changed({"priority": "high", "day": 3, "week": 3}, {"priority": "normal", "day": 3, "week": 3})
+    assert filing.news({"priority": "high", "day": 30, "week": 30}, {"priority": "high", "day": 20, "week": 45})
+    assert not filing.news({"priority": "high", "day": 30, "week": 30}, {"priority": "high", "day": 20, "week": 30})
+    assert filing.news({"priority": "high", "day": 3, "week": 3}, {"priority": "normal", "day": 3, "week": 3})
+    # Falling counts say nothing; going quiet is said once.
+    assert filing.news({"priority": "high", "day": 30, "week": 60}, {"priority": "high", "day": 5, "week": 20}) is None
+    quiet = {"priority": "high", "day": 0, "week": 30, "quiet": True}
+    assert filing.news(quiet, {"priority": "high", "day": 0, "week": 20}) is None
 
 
-def test_an_issue_a_person_closed_dismisses_its_problem_for_good(conn) -> None:
+def test_an_issue_a_person_closed_as_not_to_be_done_dismisses_its_problem_and_reopening_brings_it_back(conn) -> None:
     _seed(conn)
-    tracker, events, model = Tracker(), Emitted(), Model()
-    _file(tracker, events, model)
-    tracker.issues["jira:VL-100"].state = "closed"
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
+    tracker.close("jira:VL-100", CLOSED_WONT_DO)
     assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2))) == 0
     row = store.one(conn, "sig-loud", NOW)
     assert row["state"] == rules.DISMISSED and row["dismissed"]["for"] == "good"
     assert row["dismissed"]["reason"] == filing.CLOSED_REASON and tracker.comments == []
+    tracker.issues["jira:VL-100"] = replace(tracker.issues["jira:VL-100"], state="open", closed_as="")
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4)))
+    assert store.one(conn, "sig-loud", NOW)["state"] == rules.FILED
+
+
+def test_an_issue_closed_as_done_keeps_its_problem_filed_and_its_return_reopens_it(conn) -> None:
+    _seed(conn)
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
+    tracker.close("jira:VL-100", CLOSED_DONE)
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2)))
+    listed = store.one(conn, "sig-loud", NOW)
+    assert listed["state"] == rules.FILED and listed["issue"]["closed_as"] == CLOSED_DONE
+    assert tracker.comments == []
+    # It is seen again after the close: the issue opens again and says so.
+    store.ingest(conn, Events([problem(3, -3, "sig-loud", level="ERROR", count=2)]), now=NOW + timedelta(hours=4))
+    store.refresh(conn, now=NOW + timedelta(hours=4))
+    assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4))) == 1
+    assert tracker.reopened == ["jira:VL-100"] and "came back after this issue was closed" in tracker.comments[0][1]
+    assert store.one(conn, "sig-loud", NOW)["issue"]["closed_as"] == ""
+
+
+def test_a_close_while_a_goal_holds_the_issue_is_its_work_and_never_dismisses(conn, monkeypatch) -> None:
+    _seed(conn)
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
+    monkeypatch.setattr(filing, "_held_by_goal", lambda ref: True)
+    tracker.close("jira:VL-100", CLOSED_WONT_DO)
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2)))
+    assert store.one(conn, "sig-loud", NOW)["state"] == rules.FILED
+
+
+def test_a_deleted_issue_is_read_once_a_day_and_offered_to_be_filed_again(conn) -> None:
+    _seed(conn)
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
+    tracker.gone.add("jira:VL-100")
+    reads = tracker.reads
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2)))
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4)))
+    assert tracker.reads == reads + 1, "after a failed read, the next waits a day"
+    listed = store.one(conn, "sig-loud", NOW)
+    assert listed["issue"]["missing"] and listed["buttons"] == ["file_issue", "dismiss", "open_logs"]
+    again = _file(tracker, Emitted(), Model())
+    assert again["ref"] == "jira:VL-101" and store.one(conn, "sig-loud", NOW)["issue"]["missing"] is False
 
 
 def test_the_issue_quotes_the_three_newest_different_messages(conn) -> None:

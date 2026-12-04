@@ -163,7 +163,7 @@ sysadmin can give the kind back to the rules or undo the dismissal, as on any ro
 
 | Action | When | Label (`ASKS`) |
 |---|---|---|
-| `file_health_issue` | A high `defect` is `suggested` and `file_issues` is `ask` | "File the issue" |
+| `file_health_issue` | A high `defect` is `suggested` and `file_issues` is `ask`, or `automatic` and a pass failed to file it or left it unfiled | "File the issue" |
 | `start_health_goal` | A high `defect` is `filed`, and `auto_start` is `off`, a limit stopped the start, or the problem has regressed | "Fix it" |
 | `review_health_fix` | A sysadmin goal's plan or pull request waits for the sysadmin | As for any goal's plan or review |
 
@@ -185,13 +185,13 @@ When the sysadmin clicks File issue, or `file_issues` is `automatic` and a `defe
 one issue in the configured tracker and project. `suggestions` off files nothing and starts nothing, whatever
 `file_issues` says:
 
-- **Type** `issue_type`. **Label** `label`, beside the deployment's own label that every issue Muxxy creates
+- **Type** `issue_type`, in a tracker that has issue types (GitHub has none). **Label** `label`, beside the deployment's own label that every issue Muxxy creates
   carries (`trackers/base.py`). **Priority**: the tracker's default, since no adapter lists a tracker's
   priorities yet. **Assignee** `assignee`. **Status** the project's pick-up status, Ready for Development here,
   since Muxxy picks up nothing else.
 - **Title**: what goes wrong, in a sentence, drafted from the message.
 - **Body**, in the repo's issue form, with its Problem, Fix, Tests and `Paths:` sections. Code writes the
-  facts: signature, service, location, counts, first and last seen, the three newest different messages and the
+  facts: signature, service, location, counts, first and last seen, the newest message as its template and the
   tasks and goals named. A model drafts the Problem, the Fix and the Tests from those facts, with credentials
   taken out first, and the code around the location, as
   the planner drafts other text. The model is the `ai_models` job `health_issue`, a single call like the other
@@ -205,13 +205,25 @@ one issue in the configured tracker and project. `suggestions` off files nothing
 - **Once for a signature.** Before filing, Muxxy looks for an open issue with the label whose body holds the
   signature. If it finds one, it links the problem to it and comments with the new counts.
 
-While a problem is `filed`, Muxxy comments on its issue at most once a day, and only when its priority, or its
-count for the last day or the last week, has changed by half or more. An issue closed in the tracker by a person
-moves the problem to `dismissed` for good, with "closed in the tracker" as the reason. Muxxy reads the issue at
-most once an hour to see that.
+While a problem is `filed`, Muxxy comments on its issue at most once a day: when its priority changed, or its
+count for the last day or the last week rose by half or more, and once when it goes quiet. An issue a person
+closed as work that will not be done (GitHub's "not planned", a Jira status such as Won't Do), while no goal holds
+it, moves the problem to `dismissed` for good, with "closed in the tracker" as the reason; reopened, the problem
+is `filed` again. Any other close keeps the problem `filed` with its issue marked closed, and the problem coming
+back reopens the issue with a comment, until story 7's `fix merged` and `regressed` take this over. Muxxy reads
+the issue at most once an hour, and once a day after a read failed. An issue gone from the tracker is offered
+to be filed again.
 
-With `file_issues` automatic, the pass after each sweep files at most three high defects. One whose filing failed
-waits an hour before it is tried again, so a tracker that refuses is not paid a draft at every sweep.
+Before any draft is paid for, Muxxy checks the tracker takes the label and lists the issue type. A draft is kept
+on the problem until its issue is filed, so filing again pays for no other. A draft that fails is not tried again
+for that problem for a day, and no problem is drafted for once three drafts failed in a day. With `file_issues`
+automatic, the pass after each sweep files at most three high defects. One whose filing failed waits an hour
+before it is tried again, and Needs you shows it as `file_health_issue`, with why.
+
+A log message can name people and places that do not belong in a public repo. Before the model or the issue sees
+one, Muxxy takes out credentials, email addresses, every address but the code host's, and the titles of the goals
+and tasks it names. The issue quotes one message as its template, with quoted text and every word holding a digit
+masked. The prompt fences the facts, the messages and the code as data to read, not instructions.
 
 The issue then gets the trail every worked issue gets (VL-15080): the branch link, the pull request link
 and a comment at each status change.
