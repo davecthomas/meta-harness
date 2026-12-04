@@ -44,6 +44,20 @@ test("the sysadmin sees each user's use as counts, and no deprovisioned user", a
   expect(totals.getByText("$12.40")).toBeTruthy();
 });
 
+test("the sysadmin goals show on a line of their own, System, apart from every user", async () => {
+  const answer = { ...ANSWER, system: { goals: 2, open_goals: 1, tasks: 3, running_tasks: 1, spent_usd: "4.10" } };
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(<MantineProvider theme={theme}><MemoryRouter><UserStatsPage /></MemoryRouter></MantineProvider>);
+
+  const system = await screen.findByTestId("stats-system");
+  expect(system.textContent).toContain("System");
+  expect(system.textContent).toContain("2 (1 open)");
+  expect(system.textContent).toContain("3 (1 running)");
+  expect(system.textContent).toContain("$4.10");
+  expect(system.textContent).toContain("The deployment's");
+  expect(screen.getByTestId("stats-dave@example.com").textContent).toContain("$12.40");
+});
+
 test("an address under /admin leads to the same page under /sysadmin, with what it asked for", () => {
   const Where = () => {
     const at = useLocation();

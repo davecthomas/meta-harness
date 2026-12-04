@@ -12,6 +12,11 @@ Only a console user is held to it: a request the edge forwards for a signed-in p
 (a sweep, the Task Manager) and an operator's key name nobody, and read everything.
 
 Sharing a goal later is one more clause in `may_see`: no caller changes.
+
+A sysadmin goal (`audience` sysadmin) is Muxxy's own: made by its code to fix a problem it logged, and owned by
+`system`, a name no console user can have (docs/specs/system-health.md). Only a sysadmin sees it, its tasks,
+events and costs: an admin is the sysadmin. `may_see`, `goal_clause` and `event_clause` say so, and every list
+follows from them.
 """
 
 from collections.abc import Iterator
@@ -27,6 +32,22 @@ _admin: ContextVar[bool] = ContextVar("mh_asking_admin", default=False)
 # Whether this work named who it is for (ask_as or acting_as), nobody included. Work that never named anyone, such
 # as a loop a service starts, is told apart by it from a service's own request.
 _named: ContextVar[bool] = ContextVar("mh_asking_named", default=False)
+
+# The owner of a sysadmin goal. No console user can have it: a user signs in with an email, and the users' store
+# and the edge refuse it besides (planner/users.py, edge/directory.py).
+SYSTEM = "system"
+# The audience of a sysadmin goal: only a sysadmin sees it.
+SYSADMIN = "sysadmin"
+
+
+def is_system(user: str | None) -> bool:
+    """Whether this name is the system's, which no console user may have."""
+    return bool(user) and str(user).strip().lower() == SYSTEM
+
+
+def for_sysadmin(goal: dict[str, Any]) -> bool:
+    """Whether this is a sysadmin goal, which only a sysadmin sees."""
+    return goal.get("audience") == SYSADMIN
 
 
 def ask_as(user: str | None, role: str | None = None) -> None:
@@ -112,14 +133,34 @@ def owner_of_goal(goal_id: str | None) -> str:
     return str(row[0] or "") if row else ""
 
 
-def may_see(user: str, goal: dict[str, Any]) -> bool:
-    """Whether this user may read or act on this goal. Today: only its owner."""
+def may_see(user: str, goal: dict[str, Any], admin: bool = False) -> bool:
+    """Whether this user may read or act on this goal: its owner, and for a sysadmin goal a sysadmin and
+    nobody else, its owner's name included."""
+    if for_sysadmin(goal):
+        return admin
     return owner_of(goal) == user.strip().lower()
 
 
-# The goals a user may see, as SQL: the one place a query outside the planner's goal store asks it. Sharing
-# later widens this as it widens may_see.
-_MY_GOALS = "SELECT id FROM planner.goal WHERE lower(COALESCE(owner, created_by)) = %s"
+def _visible() -> str:
+    """What may_see says, as a SQL condition on planner.goal's own columns that takes the asking user once."""
+    mine = "lower(COALESCE(owner, created_by)) = %s"
+    if _admin.get():
+        return f"(({mine} AND audience IS DISTINCT FROM '{SYSADMIN}') OR audience = '{SYSADMIN}')"
+    return f"({mine} AND audience IS DISTINCT FROM '{SYSADMIN}')"
+
+
+def goal_row_clause() -> tuple[str, list[str]] | None:
+    """A SQL condition on planner.goal's own columns and its values, holding goals to those whoever is asking
+    may see. None for a service's own work, which reads every goal. Sharing later widens this as it widens
+    may_see."""
+    user = asking()
+    return None if user is None else (_visible(), [user])
+
+
+def _my_goals() -> str:
+    """The ids of the goals whoever is asking may see, as SQL taking the user once: the one place a query
+    outside the planner's goal store asks it."""
+    return f"SELECT id FROM planner.goal WHERE {_visible()}"
 
 
 def goal_clause(column: str = "goal_id") -> tuple[str, list[str]] | None:
@@ -130,13 +171,15 @@ def goal_clause(column: str = "goal_id") -> tuple[str, list[str]] | None:
     if user is None:
         return None
     if _admin.get():
-        return f"({column} IS NULL OR {column} IN ({_MY_GOALS}))", [user]
-    return f"{column} IN ({_MY_GOALS})", [user]
+        return f"({column} IS NULL OR {column} IN ({_my_goals()}))", [user]
+    return f"{column} IN ({_my_goals()})", [user]
 
 
 def event_clause() -> tuple[str, list[str]] | None:
     """A SQL condition and its values that hold events to those whoever is asking may see. None for a service's
     own work, which reads every event.
+
+    A sysadmin goal's events are a sysadmin's: about one of the goals they may see (goal_clause).
 
     An event is a console user's when it is about one of their goals (its tags or its payload name the goal,
     or it is about one of the goal's tasks), or its payload names them as its owner, as their Overview report
@@ -144,9 +187,10 @@ def event_clause() -> tuple[str, list[str]] | None:
     user = asking()
     if user is None:
         return None
+    goals = _my_goals()
     mine = (
-        f"tags->>'goal_id' IN ({_MY_GOALS}) OR payload->>'goal_id' IN ({_MY_GOALS}) "
-        f"OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IN ({_MY_GOALS})) OR payload->>'owner' = %s"
+        f"tags->>'goal_id' IN ({goals}) OR payload->>'goal_id' IN ({goals}) "
+        f"OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IN ({goals})) OR payload->>'owner' = %s"
     )
     if _admin.get():
         # The deployment's own: about no goal and nobody's, and about no task or a task of no goal.
@@ -164,10 +208,19 @@ def sees_goal(conn: Any, goal_id: str | None) -> bool:
         return True
     if not goal_id:
         return _admin.get()
-    return conn.execute(f"SELECT 1 FROM ({_MY_GOALS}) mine WHERE id = %s", (user, goal_id)).fetchone() is not None
+    return conn.execute(f"SELECT 1 FROM ({_my_goals()}) mine WHERE id = %s", (user, goal_id)).fetchone() is not None
+
+
+def named_goal(goal_id: str, audience: str | None) -> str:
+    """How a goal is named to whoever is asking when it holds something they reach, such as an issue: by its
+    id, or for a sysadmin goal they may not see, as the system's."""
+    if audience == SYSADMIN and asking() is not None and not _admin.get():
+        return SYSTEM
+    return goal_id
 
 
 def allowed(goal: dict[str, Any]) -> bool:
-    """Whether whoever is asking may see this goal: its owner, or a service's own work."""
+    """Whether whoever is asking may see this goal: its owner, a sysadmin for a sysadmin goal, or a service's
+    own work."""
     user = asking()
-    return user is None or may_see(user, goal)
+    return user is None or may_see(user, goal, _admin.get())

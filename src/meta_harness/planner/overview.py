@@ -1035,10 +1035,14 @@ class Overviews:
     def __init__(self, events: Any, tasks: Any, writer: Writer | None = None, asker: Asker | None = None) -> None:
         self.events, self.tasks, self.writer, self.asker = events, tasks, writer, asker
         self.each: dict[str | None, Overview] = {}
+        # Whether each owner asked as an admin: their report between visits reads what they see on a visit,
+        # sysadmin goals included (owners.py).
+        self.admins: dict[str | None, bool] = {}
 
     def mine(self) -> Overview:
         """The Overview of whoever is asking (owners.asking)."""
         owner = owners.asking()
+        self.admins[owner] = owners.asking_admin()
         if owner not in self.each:
             self.each[owner] = Overview(self.events, self.tasks, self.writer, self.asker, owner=owner)
         return self.each[owner]
@@ -1056,7 +1060,7 @@ class Overviews:
         """The sweep's turn, for each owner whose Overview is open: a new report when their goals changed.
         One owner's failure is logged and does not stop the next owner's."""
         for owner, overview in list(self.each.items()):
-            with owners.acting_as(owner):
+            with owners.acting_as(owner, self.admins.get(owner, False)):
                 try:
                     await overview.refresh()
                 except OverviewError as err:
