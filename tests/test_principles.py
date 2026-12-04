@@ -349,7 +349,10 @@ def test_p9_no_step_spends_past_a_limit_and_a_budget_goes_to_its_owner():
             assert facts.raise_left, "a raise past what the rules allow"
         if decision.owner == "operator":
             # The task's page holds the button that raises the limit or the budget.
-            assert decision.situation in rules.ON_THE_PAGE or decision.kind == "asked_first", decision.kind
+            # A paused goal's task asks only for the goal's Resume, which its page also holds (VL-15209).
+            assert decision.situation in rules.ON_THE_PAGE or decision.kind in ("asked_first", rules.PAUSED_WAITS), (
+                decision.kind
+            )
     assert actions.ASKS["raise_budget"], "a goal's budget is raised with a button"
 
 
