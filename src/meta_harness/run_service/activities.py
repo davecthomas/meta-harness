@@ -56,7 +56,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
-from meta_harness import charter, db, outbound, outside
+from meta_harness import charter, db, outbound, outside, said
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
@@ -2317,6 +2317,32 @@ async def merge_lock(repo: str):
         await asyncio.to_thread(conn.close)
 
 
+def _base_brought_in(request: Any, head: str, stands: bool, moved: list[str]) -> None:
+    """Records that the base was brought into a reviewed pull request before it merged, and whether its review
+    stands: none of its changes moved, or the base changed lines beside them in `moved`, so it is reviewed again.
+    The task's steps show it, so a review round that follows a clean one says why it ran."""
+    facts: dict[str, Any] = {"base": request.base, "pr_url": request.pr_url, "files": moved}
+    with contextlib.suppress(code_host.CodeHostError, ValueError):
+        facts["number"] = code_host.pr_number(request.pr_url)[1]
+    kind = "base_in_review_stands" if stands else "base_in_review_again"
+    raw = f"brought {request.base} in at {head[:12]}; " + (
+        "the diff is the same" if stands else f"the change moved in {', '.join(moved) or 'files it could not read'}"
+    )
+    events.emit(
+        "base_brought_in",
+        {
+            "pr_url": request.pr_url,
+            "base": request.base,
+            "head_sha": head,
+            "review_stands": stands,
+            "moved": moved,
+            "said": said.served(raw, kind, facts),
+        },
+        task_id=request.task_id,
+        event_id=events.stable_id(request.task_id, "base_brought_in", head),
+    )
+
+
 @activity.defn
 async def merge_pr(request: MergeRequest) -> MergeResult:
     """Merges the pull request at the reviewed head commit, so nothing pushed after the review merges unreviewed.
@@ -2324,6 +2350,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     One merge at a time per repo: a task holds the repo's merge lock from checking that its branch holds the
     base's newest commit to merging, so no other pull request merges between the two."""
     same = False
+    moved: list[str] = []
     checks: code_host.ChecksState | None = None
     merged_by = provenance.Provenance(provenance.COMMIT, task=request.task_id)
     try:
@@ -2347,7 +2374,12 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                     repo, number, request.head_sha, request.base, request.kind, provenance=merged_by
                 )
                 if state == "head_changed" and head:
-                    same = await code_host.same_diff(repo, request.base, request.head_sha, head)
+                    found = await code_host.moved_files(repo, request.base, request.head_sha, head)
+                    same = found == []
+                    if detail.startswith(code_host.BROUGHT):
+                        moved = found if found is not None else []
+                        if request.task_id:
+                            _base_brought_in(request, head, same, moved)
                 if state == "blocked":
                     checks = await _refused_checks(repo, request.head_sha, request.base)
     except code_host.CodeHostError as err:
@@ -2372,6 +2404,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
         head_sha=head,
         detail=capped(detail),
         same_diff=same,
+        moved=moved,
         checks=checks.state if checks else "",
         missing=list(checks.missing) if checks else [],
     )

@@ -2,9 +2,9 @@ import { AiTyping } from "../../components/AiWriting";
 import { useEffect, useRef, useState } from "react";
 import { Anchor, Text } from "@mantine/core";
 import { api } from "../../api";
+import { errorText } from "../../components/ReadFailed";
 import type { GoalSpec } from "./SpecField";
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 // What a specification is called on the form: a file's name, or an issue's ref.
 export function specName(spec: GoalSpec): string {
@@ -75,7 +75,7 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
           filled.current = put;
           setMade({ title: found.title, statement: found.statement });
         },
-        (err) => !stale && setError(message(err)),
+        (err) => !stale && setError(errorText(err)),
       )
       .finally(() => !stale && setWriting(false));
     return () => {

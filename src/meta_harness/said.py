@@ -365,6 +365,14 @@ KINDS: dict[str, Kind] = {
     "back_to_review": Kind("{Pr} is open again.", "Its checks and a review come next."),
     "waiting_for_checks": Kind("{Pr} is open.", "Muxxy waits for its checks."),
     "reviewing": Kind("The checks of {pr} passed.", "Review {round} is running."),
+    "base_in_review_stands": Kind(
+        "Muxxy brought {base} into {pr}, and none of its changes moved.",
+        "Its last review still holds, so only its checks run again.",
+    ),
+    "base_in_review_again": Kind(
+        "Muxxy brought {base} into {pr}, and {base} changed lines next to its changes in {files}.",
+        "Its checks and a review run again.",
+    ),
     "fixing_checks": Kind("Checks failed on {pr}: {checks}.", "A fix run is working on them."),
     "fixing_findings": Kind("Review {round} of {pr} asked for changes.", "A fix run is making them."),
     "fixing_security": Kind("A security review asked for changes to {pr}.", "A fix run is making them."),
