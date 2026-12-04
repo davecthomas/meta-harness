@@ -167,7 +167,10 @@ test("a goal's tasks show what needs you first, then work going on, then waiting
   expect(screen.getByRole("img", { name: "Working" }).querySelector(".mh-spin")).toBeTruthy();
   expect(screen.getByRole("img", { name: "Queued" }).getAttribute("title")).toContain("It has not started");
 
-  fireEvent.click(screen.getByText("Finished (2)"));
+  // Done ones fold into one row at the top, which says how many of all are done.
+  const doneRow = screen.getByText("2 of 6 done");
+  expect(doneRow.compareDocumentPosition(screen.getByText("Stuck one")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(doneRow);
   expect((await screen.findByText("Dropped one")).style.textDecoration).toBe("line-through");
   expect(screen.getByText("Shipped one").style.textDecoration).not.toBe("line-through");
 });
