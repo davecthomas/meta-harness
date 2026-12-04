@@ -247,3 +247,30 @@ def test_the_gh_form_of_a_closing_reference_is_made_inert(no_pass):
 
     stray = _prepare("A ` tick. This fixes #12.", source=outbound.GENERATED)
     assert "fixes #\u200b12" in stray, "GitHub reads no issue number after a zero-width space"
+
+
+def test_a_post_whose_every_sentence_breaks_the_rule_is_withheld_and_its_event_recorded(monkeypatch):
+    sent: list[tuple] = []
+    monkeypatch.setattr(stages.events, "emit", lambda kind, payload, **fields: sent.append((kind, payload, fields)))
+    monkeypatch.setattr(writing, "enabled", lambda: True)
+    monkeypatch.setattr(writing, "findings", lambda text, source=None: [])
+    text = "It will be fixed soon. The export lands shortly."
+
+    for destination in (outbound.GITHUB, outbound.JIRA):
+        with pytest.raises(outbound.Blocked, match="withheld"):
+            _prepare(text, source=outbound.GENERATED, destination=destination)
+
+    assert [kind for kind, _, _ in sent] == ["post_withheld"] * 2
+    assert sent[0][1]["text"] == text and sent[0][1]["destination"] == outbound.GITHUB
+    assert sent[1][1]["destination"] == outbound.JIRA
+
+
+def test_a_post_with_a_sentence_left_is_posted_without_the_ones_that_break_the_rule(monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(stages.events, "emit", lambda *args, **fields: sent.append(args))
+    monkeypatch.setattr(writing, "enabled", lambda: True)
+    monkeypatch.setattr(writing, "findings", lambda text, source=None: [])
+
+    made = _prepare("It will be fixed soon. The export saves the file.", source=outbound.GENERATED)
+
+    assert made == "The export saves the file." and sent == []

@@ -617,10 +617,31 @@ async def test_an_issue_is_closed_as_work_that_will_not_be_done_by_its_workflows
 async def test_a_workflow_with_no_such_status_says_so_and_what_to_do():
     jira = workflow(("To Do", "new"))
 
-    with pytest.raises(TrackerError, match="no status for work that will not be done") as refused:
+    with pytest.raises(TrackerError, match="no move to a status for work that will not be done") as refused:
         await tracker(jira).close_unplanned("jira:VL-7")
 
-    assert "Close it in Jira" in str(refused.value) and moved(jira) == []
+    assert "When closing without doing it, or close the issue in Jira" in str(refused.value) and moved(jira) == []
+
+
+async def test_a_project_that_names_its_status_for_closing_without_doing_it_closes_there():
+    named = {
+        "transitions": [
+            *MOVES["transitions"],
+            {"id": "51", "to": status("Won't Do", "done")},
+            {"id": "71", "to": status("Abandoned", "done")},
+        ]
+    }
+    jira = workflow(("To Do", "new"), named)
+    site = Site(site=SITE, projects={"VL": {"unplanned_status": "Abandoned"}})
+    adapter = JiraTracker(site=lambda: site, transport=httpx.MockTransport(jira), email="bot@example.com", token="t")
+
+    assert await adapter.close_unplanned("jira:VL-7") is True
+    assert moved(jira) == ["71"], "the project's own status, before the usual Won't Do"
+
+    missing = workflow(("To Do", "new"))
+    adapter = JiraTracker(site=lambda: site, transport=httpx.MockTransport(missing), email="bot@example.com", token="t")
+    with pytest.raises(TrackerError, match="no move to 'Abandoned', the project's status for closing without doing it"):
+        await adapter.close_unplanned("jira:VL-7")
 
 
 # --- The status an issue needs before a goal takes it in -------------------------------------
