@@ -107,8 +107,8 @@ export function JsonDialog(props: {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
-    } catch (err) {
-      setError(`Not valid JSON: ${err instanceof Error ? err.message : String(err)}. Fix it and press Apply again.`);
+    } catch {
+      setError("Not valid JSON. Fix it and press Apply again.");
       return;
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
