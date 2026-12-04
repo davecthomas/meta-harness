@@ -30,6 +30,8 @@ WEEK = timedelta(days=7)
 # How old an event must be before it is read: positions come from a sequence, so an event can commit a moment
 # after a later position was read. Reading only what has settled keeps such an event from being skipped.
 SETTLED = timedelta(minutes=1)
+# The health code's own logger.
+OWN_LOGGER = "meta_harness.health"
 # How many of a problem's different messages are kept for the issue it is filed as.
 SAMPLES = 3
 
@@ -302,13 +304,30 @@ def _counts(conn: psycopg.Connection, now: datetime, only: str | None = None) ->
     }
 
 
+def own(problem: dict[str, Any]) -> bool:
+    """Whether the health code itself logged the problem: one that did never starts a goal, so a fault there cannot
+    start goals to fix itself."""
+    logger = str(problem.get("logger") or "")
+    return logger == OWN_LOGGER or logger.startswith(OWN_LOGGER + ".")
+
+
 def buttons(problem: dict[str, Any]) -> list[str]:
     """What the Health page offers on a problem's row, by its state: File issue for a suggested one, or a filed one
-    whose issue is gone, Dismiss for
+    whose issue is gone, Fix it for a filed one whose issue is open, Dismiss for
     the states the diagram sends to dismissed, its undoing for a dismissed one, and the logs on every row."""
     if problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at")):
         # A filed problem whose issue is gone from the tracker is offered to be filed again.
         return ["file_issue", "dismiss", "open_logs"]
+    if (
+        problem["state"] == rules.FILED
+        and problem.get("issue_ref")
+        and not problem.get("issue_closed_at")
+        and not problem.get("issue_held_by")
+        and not own(problem)
+    ):
+        # Its issue is open and no other goal holds it: a sysadmin goal may start on it (health/fixing.py), unless
+        # the health code logged it.
+        return ["fix_it", "dismiss", "open_logs"]
     if problem["state"] in rules.DISMISSABLE:
         return ["dismiss", "open_logs"]
     if problem["state"] == rules.DISMISSED:
@@ -380,6 +399,8 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
                 # Closed in the tracker (and how), or not found there.
                 "closed_as": problem.get("issue_closed_as") or "",
                 "missing": bool(problem.get("issue_missing_at")),
+                # Another goal that holds it, open or a user's, so no sysadmin goal may take it; empty when none.
+                "held_by": problem.get("issue_held_by") or "",
             }
             if problem.get("issue_ref")
             else None
@@ -387,7 +408,39 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         # Why its last filing failed, and whether an automatic pass left it unfiled.
         "filing_error": problem.get("filing_error") or "",
         "filing_waits": bool(problem.get("auto_seen_at")),
+        # The sysadmin goal started on its issue, once one is; kept while a later dismissal holds.
+        "goal_id": problem.get("goal_id") or "",
+        # The last sysadmin goal that ended without fixing it, which sent it back to filed.
+        "goal_ended": (
+            {
+                "id": problem["goal_ended_id"],
+                "status": problem.get("goal_ended_status") or "",
+                "at": _iso(problem.get("goal_ended_at")),
+            }
+            if problem.get("goal_ended_id")
+            else None
+        ),
     }
+
+
+def held(conn: psycopg.Connection, found: list[dict[str, Any]]) -> None:
+    """Marks each problem whose issue another goal holds (`issue_held_by`): an open goal, or a user's goal in any
+    status, which a new sysadmin goal may not take it from. A sysadmin goal that ended lets it go when one starts,
+    and the problem's own goal is no other."""
+    from meta_harness.planner.store import OPEN_GOAL_STATUSES
+
+    refs = [p["issue_ref"] for p in found if p.get("issue_ref")]
+    holding: dict[str, str] = {}
+    if refs:
+        rows = conn.execute(
+            "SELECT l.ref, l.goal_id FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
+            "WHERE l.ref = ANY(%s) AND NOT l.dropped AND (g.status = ANY(%s) OR g.audience IS DISTINCT FROM %s)",
+            (refs, list(OPEN_GOAL_STATUSES), "sysadmin"),
+        ).fetchall()
+        holding = {str(ref): str(goal_id) for ref, goal_id in rows}
+    for problem in found:
+        holder = holding.get(str(problem.get("issue_ref") or ""))
+        problem["issue_held_by"] = holder if holder and holder != problem.get("goal_id") else ""
 
 
 def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = False) -> list[dict[str, Any]]:
@@ -402,6 +455,7 @@ def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = 
             (now - WEEK,),
         ).fetchall()
     counts = _counts(conn, now)
+    held(conn, found)
     empty = {"hour": 0, "day": 0, "week": 0, "named": [], "newest_task": ""}
     rows = [_shown(problem, counts.get(problem["signature"], empty)) for problem in found]
     rows.sort(
@@ -425,6 +479,7 @@ def one(conn: psycopg.Connection, signature: str, now: datetime | None = None) -
         found = cur.execute("SELECT * FROM planner.health_problem WHERE signature = %s", (signature,)).fetchone()
     if found is None:
         raise NotFound(signature)
+    held(conn, [found])
     empty = {"hour": 0, "day": 0, "week": 0, "named": [], "newest_task": ""}
     return {**_shown(found, _counts(conn, now, signature).get(signature, empty)), "row": found}
 
@@ -497,11 +552,16 @@ def undismiss(
                 f"the problem is {problem['state']}, not dismissed, so there is no dismissal to undo. "
                 "Read the Health page again for its state"
             )
+        from meta_harness.planner.store import OPEN_GOAL_STATUSES
+
+        # A goal that ended while the problem was dismissed is no longer its goal.
         conn.execute(
             "UPDATE planner.health_problem SET state = 'seen', dismissed_for = NULL, dismissed_until = NULL, "
-            "dismissed_reason = NULL, dismissed_by = NULL, dismissed_at = NULL, updated_at = now() "
+            "dismissed_reason = NULL, dismissed_by = NULL, dismissed_at = NULL, updated_at = now(), "
+            "goal_id = CASE WHEN goal_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM planner.goal g "
+            "WHERE g.id = health_problem.goal_id AND g.status = ANY(%s)) THEN NULL ELSE goal_id END "
             "WHERE signature = %s",
-            (signature,),
+            (list(OPEN_GOAL_STATUSES), signature),
         )
         problem.update(state=rules.SEEN, dismissed_until=None)
         _again(conn, problem, outage, lines, suggestions, now)

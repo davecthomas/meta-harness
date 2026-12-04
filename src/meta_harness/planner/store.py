@@ -46,6 +46,9 @@ GOAL_COLUMNS = (
 AUTONOMY = ("ask", "standard", "full", "yolo")
 # The levels at which a pull request that passed its checks and review is merged with nobody asked.
 MERGES_ITSELF = ("full", "yolo")
+# What a sysadmin goal takes from the System health settings, which no change to the goal sets: its budget, a hard
+# cap, and its repo (docs/specs/system-health.md).
+SYSADMIN_SET = frozenset({"max_usd", "budget_mode", "budget_overage_percent", "repos"})
 # The levels a sysadmin goal may take: full and yolo let a model approve a workflow change. Its merging is System
 # health's auto_merge setting, read when its pull request is ready (docs/specs/system-health.md).
 SYSADMIN_AUTONOMY = ("ask", "standard")
@@ -303,6 +306,11 @@ def update(
             if fields["status"] not in GOAL_MOVES.get(row["status"], set()):
                 raise GoalError(f"a {row['status']} goal cannot become {fields['status']}")
         changed = {k: row[k] for k, v in fields.items() if row[k] != v}
+        if owners.for_sysadmin(row) and (locked := sorted(set(changed) & SYSADMIN_SET)):
+            raise GoalError(
+                f"a sysadmin goal's {', '.join(locked)} come from the System health settings. Change them under "
+                "Configuration, System health; a goal started after that takes them"
+            )
         if not changed:
             return _goal(row), {}
         repos_now = [name.lower() for name in fields.get("repos", row["repos"])]

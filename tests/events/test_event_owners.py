@@ -95,3 +95,23 @@ def test_an_admin_also_reads_the_deployments_own_events_and_still_none_of_anothe
     with TestClient(create_app(service_keys=KEYS)) as http:
         assert _seen(http, run, admin) == [4], "the event about no goal, and nothing of Ana's"
         assert _seen(http, run, {**_for(ana), "X-MH-Role": "admin"}) == [1, 2, 3, 4]
+
+
+def test_a_health_goal_started_event_is_a_sysadmins_alone():
+    """System health's start of a sysadmin goal names the goal, so only a sysadmin reads it (owners.event_clause)."""
+    run, goal = f"run-{uuid.uuid4().hex[:8]}", f"g-{uuid.uuid4().hex[:12]}"
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
+            "status, audience) VALUES (%s, 'system', 'system', 'Fix it.', %s, NULL, 'fix', 'operator', 'active', "
+            "'sysadmin')",
+            (goal, ["davecthomas/meta-harness"]),
+        )
+    started = {"signature": "meta_harness.planner:abc", "goal_id": goal, "ref": "jira:VL-9", "by": "root@example.com"}
+    with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
+        event = new_event("health_goal_started", "test", started, run_id=run, tags={"goal_id": goal})
+        assert http.post("/v1/events", json={"events": [event]}).status_code == 200
+        sysadmin = {**AUTH, "X-MH-Actor": _user("root"), "X-MH-Role": "admin"}
+        seen = http.get(f"/v1/events?run_id={run}", headers=sysadmin).json()["events"]
+        assert [e["payload"]["goal_id"] for e in seen] == [goal]
+        assert http.get(f"/v1/events?run_id={run}", headers=_for(_user("ana"))).json()["events"] == []

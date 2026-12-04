@@ -86,7 +86,8 @@ seen ──► suggested ──► filed ──► fixing ──► fix merged �
   it to `suggested`. With `suggestions` off it stays `seen`.
 - **suggested**: a `defect` waiting for the sysadmin, or for the setting that files it.
 - **filed**: an issue exists for it in the tracker.
-- **fixing**: a sysadmin goal is working that issue.
+- **fixing**: a sysadmin goal is working that issue. A goal that ends while the problem is still `fixing` sends it
+  back to `filed`, and the row names that goal.
 - **fix merged**: the fix's pull request merged. Muxxy waits for the deploy that holds it.
 - **verified**: 24 hours have passed since that deploy without the problem. The issue closes.
 - **regressed**: it came back after the deploy. The issue reopens, with a comment saying when and how often.
@@ -145,8 +146,10 @@ problems grouped by kind, `defect` first, high before normal. Each row shows:
 - The kind, the priority and the state. A filed problem links to its issue. A fixing one links to its goal
   and its pull request.
 - Its buttons, by state: **File issue** for `suggested`. **Dismiss** for `suggested`, `filed` and `fixing`,
-  the same three the state diagram sends to `dismissed`. **Fix it** for `filed`, which starts a sysadmin goal
-  on the issue. **Open logs** on every row.
+  the same three the state diagram sends to `dismissed`. **Fix it** for `filed` with its issue open, which starts
+  a sysadmin goal on the issue. It is refused, with why, when the task policy keeps no slot for sysadmin goals
+  (`system_parallel` 0). The month's budget and the starts a day limit automatic start alone. **Open logs** on
+  every row.
 
 With `suggestions` off, the page lists problems and offers no File issue or Fix it, and nothing is filed or
 started. With System health off, it offers no File issue either, and says which setting to fix.
@@ -261,7 +264,7 @@ order, while all of these hold:
 - The month's System health spend is under `monthly_budget`.
 - The problem has never regressed and was never dismissed.
 - The problem was not logged by the health code itself (`meta_harness.health`), so a fault there cannot
-  start goals to fix itself.
+  start goals to fix itself. Fix it refuses such a problem too, and its row offers no Fix it.
 - The kill switch is off.
 
 When a limit stops a start, the problem waits as `filed`, and the sysadmin's Needs you shows

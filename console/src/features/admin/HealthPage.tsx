@@ -151,6 +151,19 @@ function Row({ problem, list, commit, onDone, onError }: { problem: HealthProble
               {!problem.issue.missing && problem.issue.closed_as && <Text size="xs" c="dimmed">closed</Text>}
             </Group>
           )}
+          {problem.issue?.held_by && (
+            <Text size="xs" c="dimmed" component="div">
+              Held by <Anchor component={Link} to={`/goals/${problem.issue.held_by}`} size="xs">goal {problem.issue.held_by}</Anchor>. Remove it there to fix it here.
+            </Text>
+          )}
+          {problem.goal_ended && !problem.goal_id && (
+            <Text size="xs" c="dimmed" component="div">
+              <Anchor component={Link} to={`/goals/${problem.goal_ended.id}`} size="xs">Goal {problem.goal_ended.id}</Anchor> ended {problem.goal_ended.status} without a fix.
+            </Text>
+          )}
+          {problem.goal_id && (
+            <Anchor component={Link} to={`/goals/${problem.goal_id}`} size="xs">Goal {problem.goal_id}</Anchor>
+          )}
           {problem.filing_error && (
             <Text size="xs" c="red" component="div">Not filed: <Said raw={problem.filing_error} inline /></Text>
           )}
@@ -177,6 +190,22 @@ function Row({ problem, list, commit, onDone, onError }: { problem: HealthProble
               }}
             >
               File issue
+            </ActionButton>
+          )}
+          {problem.buttons.includes("fix_it") && (
+            <ActionButton
+              size="xs"
+              doing="Starting…"
+              run={async () => {
+                try {
+                  await api.fixProblem(problem.signature);
+                  await onDone();
+                } catch (err) {
+                  onError(errorText(err));
+                }
+              }}
+            >
+              Fix it
             </ActionButton>
           )}
           {problem.buttons.includes("dismiss") && <Dismiss problem={problem} choices={list.dismiss_for} onDone={onDone} />}

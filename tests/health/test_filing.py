@@ -233,7 +233,8 @@ def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_fo
     assert body.rstrip().splitlines()[-1].startswith("Provenance:")
     row = store.one(conn, "sig-loud", NOW)
     assert (row["state"], row["issue"]["ref"], row["issue"]["missing"]) == (rules.FILED, "jira:VL-100", False)
-    assert row["buttons"] == ["dismiss", "open_logs"] and row["row"]["draft"] is None
+    # Filed, its open issue may be fixed by a sysadmin goal (health/fixing.py).
+    assert row["buttons"] == ["fix_it", "dismiss", "open_logs"] and row["row"]["draft"] is None
     [(kind, payload)] = events.emitted
     assert kind == "health_issue_filed" and payload["by"] == "root@example.com"
     assert (payload["model"], payload["usd_cost"]) == ("claude:claude-haiku-4-5", "0.0040")

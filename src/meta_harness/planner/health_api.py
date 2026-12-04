@@ -6,6 +6,7 @@
     POST /v1/sysadmin/health/{signature}/undismiss    undo its dismissal
     POST /v1/sysadmin/health/{signature}/file         file it as an issue, or link it to the open issue that
                                                       already holds its signature (health/filing.py)
+    POST /v1/sysadmin/health/{signature}/fix          start a sysadmin goal on its filed issue (health/fixing.py)
     PUT  /v1/sysadmin/health/{signature}/kind         set its kind, which every sweep keeps for the signature, or
                                                       give it back to the rules with none
 
@@ -13,15 +14,16 @@ The problems are the deployment's, so only a sysadmin reads or changes them: the
 /v1/sysadmin, and admin_only holds the same rule here (docs/specs/system-health.md).
 """
 
+import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from meta_harness import auth, outbound, outside
-from meta_harness.health import filing, rules, store
+from meta_harness.health import filing, fixing, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions
 
@@ -68,9 +70,26 @@ def _filing() -> tuple[str, str]:
     return filing.mode(settings), filing.refusal(settings) or ""
 
 
-def register(app: FastAPI, operator: Callable[..., str], tracker: Any = None, events: Any = None) -> None:
+def _fixing() -> str:
+    """Why Fix it is off now, saying what to fix: the settings, or no task slot kept for System health. Empty when a
+    goal may start."""
+    try:
+        settings = health_settings.current()
+    except Exception as err:  # noqa: BLE001 - nothing is started while the settings cannot be read
+        return f"the System health settings could not be read: {err}. {health_settings.FIX}"
+    return fixing.refusal(settings) or fixing.slots_refusal() or ""
+
+
+def register(
+    app: FastAPI,
+    operator: Callable[..., str],
+    tracker: Any = None,
+    events: Any = None,
+    started: Callable[[dict, str], Awaitable[None]] | None = None,
+) -> None:
     """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too.
-    tracker and events: what File issue writes to and records on."""
+    tracker and events: what File issue writes to and records on. started: what sets a goal Fix it started going,
+    as a goal a person creates is (its first sweep); None leaves it to the next timed sweep."""
 
     @app.get("/v1/sysadmin/health", dependencies=[Depends(auth.admin_only)])
     def health(who: str = Depends(operator)) -> dict:
@@ -85,6 +104,10 @@ def register(app: FastAPI, operator: Callable[..., str], tracker: Any = None, ev
             # Nothing is filed while filing is off: the page says why, and offers no File issue.
             for problem in (*found, *quiet):
                 problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
+        if _fixing():
+            # Nothing is started either, for the same reasons.
+            for problem in (*found, *quiet):
+                problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
         return {
             "problems": found,
             "quiet": quiet,
@@ -120,6 +143,34 @@ def register(app: FastAPI, operator: Callable[..., str], tracker: Any = None, ev
                 detail="Muxxy could not file the problem. The planner's log says why. Try File issue again later",
             ) from None
         return {"signature": signature, "state": rules.FILED, **filed}
+
+    @app.post("/v1/sysadmin/health/{signature}/fix", dependencies=[Depends(auth.admin_only)])
+    async def fix_it(signature: str, who: str = Depends(operator)) -> dict:
+        """Starts a sysadmin goal on the filed problem's issue, with System health's goal budget as a hard cap, and
+        moves the problem to fixing."""
+        try:
+            goal = await asyncio.to_thread(fixing.start, signature, events, who)
+        except store.NotFound:
+            raise HTTPException(status_code=404, detail=_gone(signature)) from None
+        except store.Refused as err:
+            raise HTTPException(status_code=409, detail=str(err)) from None
+        except Exception as err:  # noqa: BLE001 - every failure answers with what to do
+            log.error(
+                "Fix it failed for problem %s: %s: %s", signature, type(err).__name__, err, extra={"problem": "defect"}
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Muxxy could not start a goal on the problem. The planner's log says why. Try Fix it again later",
+            ) from None
+        if started is not None:
+            try:
+                await started(goal, who)
+            except Exception as err:  # noqa: BLE001 - the goal is made and active: the next timed sweep starts it
+                log.warning(
+                    "goal %s: its first sweep could not start now, and the next one starts it: %s", goal["id"], err,
+                    extra={"problem": "defect"},
+                )  # fmt: skip
+        return {"signature": signature, "state": rules.FIXING, "goal_id": goal["id"]}
 
     @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])
     def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:

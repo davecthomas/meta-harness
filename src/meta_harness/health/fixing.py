@@ -1,0 +1,197 @@
+"""Fix it: a sysadmin goal started on a filed problem's issue (docs/specs/system-health.md, Sysadmin goals).
+
+A sysadmin presses Fix it on a filed problem's row, or on its `start_health_goal` need. `start` makes the sysadmin goal
+for the problem's issue (health/goals.py) and moves the problem to fixing, with the goal on its row, in one
+transaction that holds the row, so two presses never start two goals. Once that commits it records the goal's making
+and `health_goal_started`, whose `by` is the sysadmin, or AUTO_START for a goal the sweep starts by itself.
+
+The goal's budget is System health's `goal_budget`, in the mode `block`: a hard cap. The month's budget and the starts
+a day limit only automatic start, which is the sweep's to check before it calls `start`.
+"""
+
+import logging
+from datetime import UTC, datetime
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+
+from meta_harness import db, owners
+from meta_harness.health import filing, goals, rules, store
+from meta_harness.health import settings as health_settings
+from meta_harness.planner import store as planner_store
+
+log = logging.getLogger("meta_harness.health")
+
+# The `by` of a goal System health started by itself, under its automatic start setting.
+AUTO_START = "auto_start"
+
+
+def refusal(health: health_settings.Settings) -> str | None:
+    """Why no goal may be started with these settings, saying what to fix; None when one may. The same as filing's:
+    with suggestions or System health off, nothing is filed or started."""
+    why = filing.refusal(health)
+    return why.replace("Muxxy files nothing", "Muxxy fixes nothing") if why else None
+
+
+def slots_refusal() -> str | None:
+    """Why a sysadmin goal's tasks could not run now, from the task policy's slots kept for them; None when they
+    can."""
+    from meta_harness.config import store as config_store
+
+    try:
+        slots = config_store.system_parallel()
+    except Exception as err:  # noqa: BLE001 - the scheduler cannot read it either, so nothing would run
+        return f"the task policy could not be read: {err}. Fix it under Configuration, Task policy"
+    if slots <= 0:
+        return (
+            "the task policy keeps no task slots for System health (system_parallel is 0), so its goal's tasks would "
+            "never run. Set system_parallel above 0 under Configuration, Task policy"
+        )
+    return None
+
+
+def _open_goal(conn: psycopg.Connection, signature: str) -> tuple[str, str] | None:
+    """The open sysadmin goal made for this problem, as (id, status), or None."""
+    row = conn.execute(
+        "SELECT id, status FROM planner.goal WHERE source = ARRAY[%s, %s]::text[] AND audience = 'sysadmin' "
+        "AND status = ANY(%s) ORDER BY created_at DESC LIMIT 1",
+        (goals.SOURCE, signature, list(planner_store.OPEN_GOAL_STATUSES)),
+    ).fetchone()
+    return (str(row[0]), str(row[1])) if row else None
+
+
+def _checked(conn: psycopg.Connection, problem: dict[str, Any]) -> str:
+    """The issue a goal may be started on for the problem, as its ref.
+
+    Raises:
+        store.Refused: The problem is not one a goal starts on; the message says why and what to do.
+    """
+    if store.own(problem):
+        raise store.Refused(
+            "the health code itself logged this problem, and a fault there never starts a goal to fix itself. Fix "
+            "its issue by hand, or start a goal on it from New goal"
+        )
+    if found := _open_goal(conn, problem["signature"]):
+        raise store.Refused(f"goal {found[0]} is already fixing this problem ({found[1]}). Open that goal")
+    if problem["state"] != rules.FILED:
+        raise store.Refused(
+            f"the problem is {problem['state']}, and a goal starts only on a filed one. Read the Health page again "
+            "for its state"
+        )
+    ref = problem.get("issue_ref")
+    if not ref:
+        raise store.Refused("no issue is filed for this problem yet. Press File issue first")
+    if problem.get("issue_missing_at"):
+        raise store.Refused(f"{ref} is gone from the tracker. Press File issue to file the problem again")
+    if problem.get("issue_closed_at"):
+        raise store.Refused(f"{ref} is closed in the tracker. Reopen it there, then press Fix it again")
+    _release(conn, str(ref))
+    return str(ref)
+
+
+def _release(conn: psycopg.Connection, ref: str) -> None:
+    """Lets go of the issue when a sysadmin goal that ended still holds it, so the new goal takes it.
+
+    Raises:
+        store.Refused: An open goal, or a user's goal, holds the issue; the message names it and what to do.
+    """
+    row = conn.execute(
+        "SELECT l.goal_id, g.status, g.audience FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
+        "WHERE l.ref = %s AND NOT l.dropped",
+        (ref,),
+    ).fetchone()
+    if row is None:
+        return
+    goal_id, status, audience = str(row[0]), str(row[1]), row[2]
+    if audience == owners.SYSADMIN and status not in planner_store.OPEN_GOAL_STATUSES:
+        planner_store.drop_ref(conn, goal_id, ref)
+        return
+    raise store.Refused(
+        f"{ref} is held by goal {goal_id}, which is {status}. Open that goal and remove the issue from it, then press "
+        "Fix it again"
+    )
+
+
+def close_out(now: datetime | None = None) -> list[str]:
+    """Moves each fixing problem whose sysadmin goal ended (met, canceled, or gone) back to filed, keeping that
+    goal, its status and when on the row, so the Health page says what happened and Fix it may start another.
+    Returns the problems moved. The sweep calls it at each pass."""
+    now = now or datetime.now(UTC)
+    with db.connect(autocommit=True) as conn:
+        rows = conn.execute(
+            "UPDATE planner.health_problem p SET state = %s, goal_ended_id = p.goal_id, "
+            "goal_ended_status = COALESCE(e.status, 'gone'), goal_ended_at = %s, goal_id = NULL, updated_at = now() "
+            "FROM (SELECT h.signature, g.status FROM planner.health_problem h "
+            "LEFT JOIN planner.goal g ON g.id = h.goal_id WHERE h.state = %s "
+            "AND (g.id IS NULL OR NOT g.status = ANY(%s))) e "
+            "WHERE p.signature = e.signature AND p.state = %s RETURNING p.signature",
+            (rules.FILED, now, rules.FIXING, list(planner_store.OPEN_GOAL_STATUSES), rules.FIXING),
+        ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def start(
+    signature: str,
+    events: Any,
+    by: str,
+    health: health_settings.Settings | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Starts a sysadmin goal on a filed problem's issue, moves the problem to fixing with the goal on its row, and
+    records the goal's making and health_goal_started. Returns the goal. by: the sysadmin who pressed Fix it, or
+    AUTO_START.
+
+    Raises:
+        store.NotFound: No problem has that signature.
+        store.Refused: Suggestions or System health are off, no task slot is kept for System health, or the problem
+            is not one a goal starts on; the message says what to do.
+    """
+    now = now or datetime.now(UTC)
+    health = health or health_settings.current()
+    if why := refusal(health) or slots_refusal():
+        raise store.Refused(why)
+    # A goal that ended since the last sweep no longer holds the problem at fixing.
+    close_out(now)
+    with db.connect(autocommit=True) as conn, conn.transaction():
+        with conn.cursor(row_factory=dict_row) as cur:
+            problem = cur.execute(
+                "SELECT * FROM planner.health_problem WHERE signature = %s FOR UPDATE", (signature,)
+            ).fetchone()
+        if problem is None:
+            raise store.NotFound(signature)
+        ref = _checked(conn, problem)
+        try:
+            goal = goals.create(conn, signature, ref, health, events=None, start=True)
+        except planner_store.GoalError as err:
+            raise store.Refused(str(err)) from err
+        conn.execute(
+            "UPDATE planner.health_problem SET state = %s, goal_id = %s, goal_started_at = %s, goal_started_by = %s, "
+            "updated_at = now() WHERE signature = %s",
+            (rules.FIXING, goal["id"], now, by, signature),
+        )
+        held = [link["ref"] for link in planner_store.links(conn, goal["id"])]
+    if events is None:
+        return goal
+    # The goal is made and kept: a record that fails is logged, and the start still stands.
+    try:
+        goals.announce(events, goal, held)
+    except Exception as err:  # noqa: BLE001 - the goal stands without its goal_created record
+        log.error(
+            "goal %s, started for problem %s, was not recorded as made: %s: %s", goal["id"], signature,
+            type(err).__name__, err, extra={"problem": "defect"},
+        )  # fmt: skip
+    try:
+        events.emit(
+            "health_goal_started",
+            {"signature": signature, "goal_id": goal["id"], "ref": ref, "by": by},
+            # The sysadmin who pressed Fix it, or the system for an automatic start.
+            actor=owners.SYSTEM if by == AUTO_START else by,
+            tags={"goal_id": goal["id"]},
+        )
+    except Exception as err:  # noqa: BLE001 - the goal stands; the Inbox misses this one start
+        log.error(
+            "goal %s, started for problem %s, was not recorded as started: %s: %s", goal["id"], signature,
+            type(err).__name__, err, extra={"problem": "defect"},
+        )  # fmt: skip
+    return goal

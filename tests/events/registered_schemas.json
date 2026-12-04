@@ -3225,5 +3225,29 @@
       "by"
     ],
     "additionalProperties": true
+  },
+  "health_goal_started v1": {
+    "type": "object",
+    "properties": {
+      "signature": {
+        "type": "string"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      },
+      "by": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "signature",
+      "goal_id",
+      "ref",
+      "by"
+    ],
+    "additionalProperties": true
   }
 }
