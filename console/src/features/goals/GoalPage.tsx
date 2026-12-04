@@ -17,6 +17,7 @@ import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
 import { useGoalNeeds } from "../overview/needsYou";
 import { goalBadge } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
+import { ActionButton } from "../../components/ActionButton";
 import { EVENT_BY_DO, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
@@ -32,12 +33,13 @@ const REFRESH_MS = 5000;
 const REFRESH_FAILED = "The goal could not be refreshed";
 
 // What each served goal move's button says and does; raise_budget and cancel have dialogs of their own.
-const MOVE_BUTTONS: Partial<Record<GoalMove, { label: string; action: "pause" | "resume" | "reopen" | "sweep"; icon: ReactNode; variant?: string }>> = {
-  start: { label: "Start", action: "resume", icon: <IconPlayerPlay size={16} /> },
-  resume: { label: "Resume", action: "resume", icon: <IconPlayerPlay size={16} /> },
-  reopen: { label: "Reopen goal", action: "reopen", icon: <IconArrowBackUp size={16} /> },
-  sweep: { label: "Check for new issues now", action: "sweep", icon: <IconDownload size={16} /> },
-  pause: { label: "Pause", action: "pause", icon: <IconPlayerPause size={16} />, variant: "default" },
+// doing: what the button says from the click until the service answers (ActionButton).
+const MOVE_BUTTONS: Partial<Record<GoalMove, { label: string; doing: string; action: "pause" | "resume" | "reopen" | "sweep"; icon: ReactNode; variant?: string }>> = {
+  start: { label: "Start", doing: "Starting…", action: "resume", icon: <IconPlayerPlay size={16} /> },
+  resume: { label: "Resume", doing: "Resuming…", action: "resume", icon: <IconPlayerPlay size={16} /> },
+  reopen: { label: "Reopen goal", doing: "Reopening…", action: "reopen", icon: <IconArrowBackUp size={16} /> },
+  sweep: { label: "Check for new issues now", doing: "Checking…", action: "sweep", icon: <IconDownload size={16} /> },
+  pause: { label: "Pause", doing: "Pausing…", action: "pause", icon: <IconPlayerPause size={16} />, variant: "default" },
 };
 
 // The tab each ?do= link opens: the one that holds what it asks for.
@@ -258,6 +260,18 @@ export function GoalPage() {
     if (goal) document.title = `${goalTitle(goal)} · Muxxy`;
   }, [goal]);
 
+  // What a phone's menu item is doing until the service answers: its menu closes on the click, so the header
+  // says it in the button's place.
+  const [doing, setDoing] = useState<string | null>(null);
+  async function doingThen(words: string, action: () => Promise<unknown>) {
+    setDoing(words);
+    try {
+      await action();
+    } finally {
+      setDoing(null);
+    }
+  }
+
   async function act(action: () => Promise<unknown>) {
     try {
       await action();
@@ -329,11 +343,11 @@ export function GoalPage() {
         key: move,
         label: button.label,
         icon: button.icon,
-        run: () => void act(() => api.goalAction(goal.id, button.action)),
+        run: () => void doingThen(button.doing, () => act(() => api.goalAction(goal.id, button.action))),
         node: (
-          <Button key={move} variant={button.variant} leftSection={button.icon} onClick={() => act(() => api.goalAction(goal.id, button.action))}>
+          <ActionButton key={move} variant={button.variant} leftSection={button.icon} doing={button.doing} run={() => act(() => api.goalAction(goal.id, button.action))}>
             {button.label}
-          </Button>
+          </ActionButton>
         ),
       });
     }
@@ -408,6 +422,7 @@ export function GoalPage() {
         actions={
           <>
             <RunningTimer goal={goal} />
+            {doing && <Group gap={6} aria-live="polite"><Loader size={14} /><Text size="sm">{doing}</Text></Group>}
             {phone ? (
               <Group gap="sm" wrap="wrap" justify="flex-end">
                 {buttons.slice(0, PHONE_BUTTONS).map((b) => b.node)}
