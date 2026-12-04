@@ -3,6 +3,7 @@ import { Button, Group, Text } from "@mantine/core";
 import { IconEye } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { errorText } from "./ReadFailed";
 
 // A sysadmin can see the console as a regular user does: the admin menus and pages go, and the edge and the
 // services treat every request as a regular user's until they switch back. The edge keeps which view it is in
@@ -30,7 +31,7 @@ export function ViewAsBanner() {
     try {
       await switchView("sysadmin");
     } catch (err) {
-      setError(`Could not switch back (${err instanceof Error ? err.message : String(err)}). Press the button again, or sign out and sign in.`);
+      setError(`Could not switch back (${errorText(err)}). Press the button again, or sign out and sign in.`);
       setBusy(false);
     }
   };

@@ -1,8 +1,4 @@
 [
- "components/Inbox.tsx\traw\titem.detail",
- "components/NavTree.tsx\tmessage\terr.message",
- "components/ViewAs.tsx\tmessage\terr.message",
- "components/ViewAs.tsx\traw\terr.message",
  "features/admin/AdminPages.tsx\tmessage\terr.message",
  "features/admin/AdminPages.tsx\tmessage\terr.message",
  "features/admin/AdminPages.tsx\traw\tp.reason",
