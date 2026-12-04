@@ -131,12 +131,12 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onD
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem"
+  | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "fix_base" | "choose_issues" | "grant_github";
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
 // changes: a fix's changes as a count for each kind. fixes: why the fix was drafted, each gap with what settles it.
 // rerun, link: for fix_base, whether its failed checks can be run again, and the page of the first one.
-// search: for fix_problem, the words the Logs page looks for to show the problem.
+// search: for fix_problem and check_events, the words the Logs page looks for to show the problem.
 // scope, issues: for grant_github, the GitHub permission asked for and the refs of the issues held until it is given.
 export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[] };
 
@@ -283,8 +283,11 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     // A service's setting that fell back to its default: the logs name it, the value and how to fix it.
     case "fix_setting":
       return <Button size="xs" variant="default" component={Link} to="/sysadmin/logs">Open the logs</Button>;
+    // The event service could not be read, so what the services reported is not known: the logs, at the planner's
+    // warning. fix_problem is no longer served (a logged problem is on the Health page) and goes once no planner
+    // that serves it is running.
+    case "check_events":
     case "fix_problem":
-      // A service's own error: the logs, at that message, over the last day.
       return <Button size="xs" variant="default" component={Link} to={`/sysadmin/logs?minutes=1440${need.search ? `&q=${encodeURIComponent(need.search)}` : ""}`}>Open the logs</Button>;
     default: {
       const url = need.ref ? issueUrl(need.ref) : null;

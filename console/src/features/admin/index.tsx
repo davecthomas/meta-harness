@@ -1,7 +1,8 @@
 import { Navigate, useLocation, useParams } from "react-router-dom";
-import { IconChartBar, IconCloud, IconFileText, IconHistory, IconRocket, IconScale, IconShieldLock, IconUsers } from "@tabler/icons-react";
+import { IconChartBar, IconCloud, IconFileText, IconHeartbeat, IconHistory, IconRocket, IconScale, IconShieldLock, IconUsers } from "@tabler/icons-react";
 import { UsersPage } from "./UsersPage";
 import { AuditPage, CloudPage, DeploysPage } from "./AdminPages";
+import { HealthPage } from "./HealthPage";
 import { LogsPage } from "./LogsPage";
 import { PublicPagesPage } from "./PublicPages";
 import { ReviewersPage } from "./ReviewersPage";
@@ -27,6 +28,7 @@ export const feature: Feature = {
     { path: "/admin/repos", element: <Navigate to="/config?kind=repos" replace /> },
     { path: "/admin/kill-switch", element: <Navigate to="/" replace /> },
     { path: "/sysadmin/deploys", element: <DeploysPage /> , admin: true },
+    { path: "/sysadmin/health", element: <HealthPage /> , admin: true },
     { path: "/sysadmin/logs", element: <LogsPage /> , admin: true },
     { path: "/sysadmin/audit", element: <AuditPage /> , admin: true },
     { path: "/sysadmin/cloud", element: <CloudPage /> , admin: true },
@@ -39,6 +41,7 @@ export const feature: Feature = {
     { section: "Admin", label: "Users", to: "/sysadmin/users", icon: IconUsers, admin: true },
     { section: "Admin", label: "Privacy and terms", to: "/sysadmin/pages", icon: IconShieldLock, admin: true },
     { section: "Admin", label: "Deploys", to: "/sysadmin/deploys", icon: IconRocket, admin: true },
+    { section: "Admin", label: "Health", to: "/sysadmin/health", icon: IconHeartbeat, admin: true },
     { section: "Admin", label: "Logs", to: "/sysadmin/logs", icon: IconFileText, admin: true },
     { section: "Admin", label: "Audit", to: "/sysadmin/audit", icon: IconHistory, admin: true },
     { section: "Admin", label: "Reviewer findings", to: "/sysadmin/reviewers", icon: IconScale, admin: true },

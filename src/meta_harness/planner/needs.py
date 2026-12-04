@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, github_user, outside, owners, problems
+from meta_harness import db, github_user, outside, owners
 from meta_harness.planner import actions, budget, plans, store
 
 log = logging.getLogger("meta_harness.planner")
@@ -181,9 +181,11 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     """Everything that needs the operator now, and apart from it the work an outside system holds.
 
     The needs: each open goal's, then each task of no goal that waits on the operator, then each setting a
-    service runs on the default for. A goal that cannot be read is logged and left out; the rest are still
-    listed. The held work is in no need: it is listed by itself, each item with the system that holds it
-    (`held_by`), so a page can show it without deciding anything."""
+    service runs on the default for. A problem a service logged is no need: it is a fact about the deployment,
+    listed on the sysadmin's Health page (planner/health_api.py), and reaches this list only as a decision. A
+    goal that cannot be read is logged and left out; the rest are still listed. The held work is in no need: it
+    is listed by itself, each item with the system that holds it (`held_by`), so a page can show it without
+    deciding anything."""
     found: list[dict] = []
     held: list[dict] = []
     with db.connect(autocommit=True) as conn:
@@ -220,15 +222,6 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read the services' settings reports: %s", err)
             found += [{**n, "goal": ""} for n in _unreadable("settings reports", err)]
-        try:
-            # What the services reported as going wrong in the last day (meta_harness/problems.py). The event
-            # service answers a user who is not a sysadmin with none: these are the deployment's.
-            # An outside system's outage is nobody's to fix: its problems are left out while it lasts.
-            health = outside.health_now()
-            found += [{**need, "goal": ""} for need in actions.for_problems(problems.recent(events), health)]
-        except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
-            log.warning("could not read the services' reported problems: %s", err)
-            found += [{**n, "goal": ""} for n in _unreadable("reported problems", err)]
     # Held work is in no need, whatever listed it: the served list is the last word.
     waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}
     found = [
@@ -266,10 +259,10 @@ def _unreadable(what: str, err: Exception) -> list[dict]:
         {
             "what": text,
             "ref": "",
-            "action": "fix_problem",
+            "action": "check_events",
             "task_id": "",
             "pr_url": "",
-            "asks": actions.ASKS["fix_problem"],
+            "asks": actions.ASKS["check_events"],
             "title": f"Cannot read {what}",
             "goal_id": "",
             "search": "could not read the services",

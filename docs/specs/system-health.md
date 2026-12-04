@@ -152,7 +152,8 @@ With `suggestions` off, the page lists problems and offers no File issue or Fix 
 started.
 
 A sysadmin can change a problem's kind on its row, for example from `setup` to `defect`. Muxxy keeps that
-choice for the signature from then on.
+choice for the signature from then on. A problem with a chosen kind, or dismissed for good, is kept past its quiet
+week, so the choice holds when it comes back. The page lists only the problems seen in the last week.
 
 ## Needs you
 
@@ -168,8 +169,9 @@ choice for the signature from then on.
 A `setup` problem is not a new action. When its remedy already has one (`grant_github`, `fix_setting`), Needs
 you serves that action. A second action that only borrowed the label would ask twice, or label the wrong move.
 
-A normal-priority `defect` never reaches Needs you. It waits on the Health page. `fix_problem` is removed in
-a later pull request, once no running code reads it.
+A normal-priority `defect` never reaches Needs you. It waits on the Health page. The planner no longer serves
+`fix_problem`. The console keeps its button until no running planner serves it. When the event service cannot be
+read, Needs you says so as `check_events`, "Check the event service", whose button opens the logs.
 
 ## Filing the issue
 

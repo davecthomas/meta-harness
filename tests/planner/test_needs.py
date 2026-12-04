@@ -299,8 +299,10 @@ def _actions(client, who: str, role: str) -> set[str]:
     return {n["action"] for n in response.json()["needs"]}
 
 
-def test_a_sysadmin_sees_service_problems_and_bad_settings_and_another_user_sees_neither(edge):
-    assert {"fix_problem", "fix_setting"} <= _actions(edge, "root@example.com", "admin")
+def test_a_sysadmin_sees_bad_settings_and_another_user_does_not_and_a_logged_problem_is_no_need(edge):
+    # A service's logged error is listed on the Health page, never as a need (docs/specs/system-health.md).
+    admin = _actions(edge, "root@example.com", "admin")
+    assert "fix_setting" in admin and "fix_problem" not in admin
     assert not {"fix_problem", "fix_setting"} & _actions(edge, "ana@example.com", "user")
 
 
@@ -340,7 +342,11 @@ def test_an_unreadable_event_service_is_said_to_a_sysadmin_only():
     )  # fmt: skip
     with TestClient(app) as client:
         titles = [n["title"] for n in client.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]]
-        assert "Cannot read reported problems" in titles and "Cannot read settings reports" in titles
+        assert titles == ["Cannot read settings reports"]
+        actions_served = {
+            n["action"] for n in client.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
+        }
+        assert actions_served == {"check_events"}
         assert client.get("/v1/needs", headers=_as("ana@example.com", "user")).json()["needs"] == []
 
 
