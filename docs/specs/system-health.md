@@ -149,7 +149,7 @@ problems grouped by kind, `defect` first, high before normal. Each row shows:
   on the issue. **Open logs** on every row.
 
 With `suggestions` off, the page lists problems and offers no File issue or Fix it, and nothing is filed or
-started.
+started. With System health off, it offers no File issue either, and says which setting to fix.
 
 A sysadmin can change a problem's kind on its row, for example from `setup` to `defect`. Muxxy keeps that
 choice for the signature from then on. A problem with a chosen kind, or dismissed for good, is kept past its quiet
@@ -174,10 +174,10 @@ A normal-priority `defect` never reaches Needs you. It waits on the Health page.
 `fix_problem`. The console keeps its button until no running planner serves it. When the event service cannot be
 read, Needs you says so as `check_events`, "Check the event service", whose button opens the logs.
 
-Until story 4 files high defects, a sysadmin's Needs you holds one `check_health` action, "Decide on system
-problems", for the high defects nobody dismissed, and one for each problem with one of Muxxy's own systems (its
-database, task runner or event record) in the last day, which `fix_problem` used to raise. Its button opens the
-Health page.
+While filing is off (`suggestions` or System health off), a sysadmin's Needs you holds one `check_health` action,
+"Decide on system problems", for the high defects nobody dismissed or filed. Whatever the settings, it holds one
+for each problem with one of Muxxy's own systems (its database, task runner or event record) in the last day,
+which `fix_problem` used to raise. Its button opens the Health page, which says why filing is off.
 
 ## Filing the issue
 
@@ -185,15 +185,18 @@ When the sysadmin clicks File issue, or `file_issues` is `automatic` and a `defe
 one issue in the configured tracker and project. `suggestions` off files nothing and starts nothing, whatever
 `file_issues` says:
 
-- **Type** `issue_type`. **One label**, `label`. **Priority**: the tracker's highest for high, its default
-  for normal. **Assignee** `assignee`. **Status** Ready for Development, since Muxxy picks up nothing else.
+- **Type** `issue_type`. **Label** `label`, beside the deployment's own label that every issue Muxxy creates
+  carries (`trackers/base.py`). **Priority**: the tracker's default, since no adapter lists a tracker's
+  priorities yet. **Assignee** `assignee`. **Status** the project's pick-up status, Ready for Development here,
+  since Muxxy picks up nothing else.
 - **Title**: what goes wrong, in a sentence, drafted from the message.
 - **Body**, in the repo's issue form, with its Problem, Fix, Tests and `Paths:` sections. Code writes the
-  facts: signature, service, location, counts, first and last seen, three sample messages and the tasks and
-  goals named. A model drafts the Problem and the Fix from those facts and the code around the location, as
+  facts: signature, service, location, counts, first and last seen, the three newest different messages and the
+  tasks and goals named. A model drafts the Problem, the Fix and the Tests from those facts, with credentials
+  taken out first, and the code around the location, as
   the planner drafts other text. The model is the `ai_models` job `health_issue`, a single call like the other
-  jobs in `config/ai_models.py`, and its spend counts against `monthly_budget`. `Paths:` names the logging
-  file's directory.
+  jobs in `config/ai_models.py`. `health_issue_filed` records its model and its cost, which story 7 counts
+  against `monthly_budget`. `Paths:` names the logging file's directory.
 - **Written through `outbound.prepare`**, as `Context(destination, kind="body", source="generated")` for the
   body and `kind="comment"` for a comment. `destination` is `jira`, `github` or `own`, from the tracker.
   `source="generated"` sends the text through the writing pass. Redaction is forced on for these posts even
@@ -202,9 +205,13 @@ one issue in the configured tracker and project. `suggestions` off files nothing
 - **Once for a signature.** Before filing, Muxxy looks for an open issue with the label whose body holds the
   signature. If it finds one, it links the problem to it and comments with the new counts.
 
-While a problem is `filed`, Muxxy comments on its issue at most once a day, and only when its priority or its
-counts have changed by half or more. An issue closed in the tracker by a person moves the problem to
-`dismissed` for good, with "closed in the tracker" as the reason.
+While a problem is `filed`, Muxxy comments on its issue at most once a day, and only when its priority, or its
+count for the last day or the last week, has changed by half or more. An issue closed in the tracker by a person
+moves the problem to `dismissed` for good, with "closed in the tracker" as the reason. Muxxy reads the issue at
+most once an hour to see that.
+
+With `file_issues` automatic, the pass after each sweep files at most three high defects. One whose filing failed
+waits an hour before it is tried again, so a tracker that refuses is not paid a draft at every sweep.
 
 The issue then gets the trail every worked issue gets (VL-15080): the branch link, the pull request link
 and a comment at each status change.
@@ -325,7 +332,7 @@ the number in the bar.
   commit, `verified` after 24 quiet hours, and `regressed` reopening the issue.
 - A needs test: `fix_problem` is never served, a normal `defect` never reaches Needs you, and a non-sysadmin
   is served none of the new actions.
-- A filing test: one issue per signature, the label alone, Ready for Development, the body through
+- A filing test: one issue per signature, the `label` setting's label, the pick-up status, the body through
   `outbound.prepare` as `Context(destination, kind="body", source="generated")` with redaction forced on,
   and a second filing for the same signature commenting instead.
 - A visibility test: a sysadmin goal, its tasks, events and costs are absent from every route for a

@@ -63,7 +63,7 @@ def test_the_page_lists_defects_first_high_before_normal_and_work_under_the_task
     assert (loud["kind"], loud["priority"], loud["state"]) == (rules.DEFECT, rules.HIGH, rules.SUGGESTED)
     assert loud["counts"] == {"hour": 0, "day": 30, "week": 30}
     assert loud["goals"] == ["g-073fb2a27c1c"] and loud["tasks"] == []
-    assert loud["buttons"] == ["dismiss", "open_logs"]
+    assert loud["buttons"] == ["file_issue", "dismiss", "open_logs"]
     work = rows[-1]
     assert work["under"] == "t-61885281a206" and work["tasks"] == ["t-61885281a206"]
     # A problem that is no defect is seen, and offers only its logs.
@@ -187,7 +187,11 @@ def test_a_dismissal_and_a_chosen_kind_are_undone(conn: psycopg.Connection) -> N
     store.dismiss(conn, "sig-a", "good", "known", "root@example.com", now=NOW)
     store.undismiss(conn, "sig-a", now=NOW)
     row = store.listed(conn, now=NOW)[0]
-    assert (row["state"], row["dismissed"], row["buttons"]) == (rules.SUGGESTED, None, ["dismiss", "open_logs"])
+    assert (row["state"], row["dismissed"], row["buttons"]) == (
+        rules.SUGGESTED,
+        None,
+        ["file_issue", "dismiss", "open_logs"],
+    )
     with pytest.raises(store.Refused, match="no dismissal to undo"):
         store.undismiss(conn, "sig-a", now=NOW)
     store.choose_kind(conn, "sig-a", rules.SETUP, "root@example.com", now=NOW)

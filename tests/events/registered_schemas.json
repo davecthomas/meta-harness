@@ -3196,5 +3196,34 @@
       "named"
     ],
     "additionalProperties": true
+  },
+  "health_issue_filed v1": {
+    "type": "object",
+    "properties": {
+      "signature": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      },
+      "by": {
+        "type": "string"
+      },
+      "linked": {
+        "type": "boolean"
+      },
+      "model": {
+        "type": "string"
+      },
+      "usd_cost": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "signature",
+      "ref",
+      "by"
+    ],
+    "additionalProperties": true
   }
 }

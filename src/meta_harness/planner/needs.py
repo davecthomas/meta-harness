@@ -226,11 +226,14 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
         try:
             # System health's high problems and problems with Muxxy's own systems: the deployment's, so a
             # sysadmin's alone (health/store.py, the Health page's rows).
+            from meta_harness.health import filing as health_filing
+            from meta_harness.health import settings as health_settings
             from meta_harness.health import store as health_store
 
             with db.connect(autocommit=True) as conn:
                 rows = health_store.listed(conn)
-            found += [{**need, "goal": ""} for need in actions.for_health(rows)]
+            how = health_filing.mode(health_settings.current())
+            found += [{**need, "goal": ""} for need in actions.for_health(rows, how)]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read System health's problems: %s", err, extra={"problem": "defect"})
             # An empty list must not read as a clean one: the Health page itself says what it cannot read.

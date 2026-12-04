@@ -960,6 +960,24 @@ REGISTRY: list[EventType] = [
     ),
     # The planner filed an issue for an open security alert on a repo's code host (planner/security_alerts.py):
     # a code scanning or dependency alert of high or critical severity. ref is the issue.
+    # System health filed one of Muxxy's own defects as an issue, or linked it to the open issue that already holds
+    # its signature (linked). by: the sysadmin who pressed File issue, or "automatic". model and usd_cost: the
+    # health_issue job's drafting, empty and "0" for a link, which drafts nothing (docs/specs/system-health.md).
+    EventType(
+        "health_issue_filed",
+        1,
+        _object(
+            {
+                "signature": {"type": "string"},
+                "ref": {"type": "string"},
+                "by": {"type": "string"},
+                "linked": {"type": "boolean"},
+                "model": {"type": "string"},
+                "usd_cost": {"type": "string"},
+            },
+            ["signature", "ref", "by"],
+        ),
+    ),
     EventType(
         "security_alert_filed",
         1,
@@ -1451,6 +1469,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "goal_titled": (),
     "goal_update_written": ("goal",),
     "guardrail_blocked": (),
+    "health_issue_filed": (),
     "invite_domains_changed": (),
     "invite_email_changed": (),
     "issue_added": ("issue", "needs"),

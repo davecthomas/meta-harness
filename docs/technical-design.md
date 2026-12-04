@@ -1488,7 +1488,8 @@ it closes the task. Closing it without a merge cancels the task.
 - **Posting:** text for trackers and code hosts goes through `outbound.prepare`. Adapters accept only its `Checked`
   result (`outbound/__init__.py`). If credential redaction fails, nothing is posted. If another stage fails, such as
   the writing pass, the text continues unchanged (`run_service/writing.py`).
-- **Credential redaction:** it's off unless `credential_redaction` is `true`. If the policy can't be read, Muxxy uses
+- **Credential redaction:** it's off unless `credential_redaction` is `true`, or the text's `Context` sets `redact`,
+  as System health's issues do, since a log message can hold a token. If the policy can't be read, Muxxy uses
   the last value it read. If it never read one, redaction is on. Muxxy logs each credential's type, never its value.
   It doesn't redact personal data (`outbound/credentials.py`).
 - **Provenance:** posts, except titles, and code-host commits record where they came from. Run records use only
@@ -1925,8 +1926,21 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, with Dismiss and a kind of their choosing, both
   undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
-  A logged problem is a need only as `check_health` (`actions.for_health`): the high defects nobody dismissed, and
-  each problem with one of Muxxy's own systems in the last day.
+  Filing (`health/filing.py`): File issue on a suggested defect's row (`POST /v1/sysadmin/health/{signature}/file`),
+  or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
+  type, with their label, moved to the pick-up status and assigned to their assignee. An open issue that already
+  holds the signature (the one it was filed as, or one with the label whose body names it) is linked and commented
+  on instead. The `health_issue` job drafts the title and the Problem, Fix and Tests sections from the facts and the
+  code around the line; code writes the facts, the three newest messages and `Paths:`. Every text goes through
+  `outbound.prepare` with `Context(redact=True)`, which redacts whatever the task policy says, and the facts are
+  redacted before the model reads them. A filed issue is commented on at most once a day, when the problem's
+  priority or its day's or week's count moved by half; one a person closed dismisses the problem for good. An
+  automatic filing that fails waits an hour, and one pass files at most three. `health_issue_filed` records each.
+  Suggestions or System health off files nothing.
+  A logged problem is a need only as a decision (`actions.for_health`): `file_health_issue`, "File the issue", for
+  each high suggested defect while filing is by the button; while filing is off, one `check_health` for the high
+  defects nobody dismissed or filed; and a `check_health` for each problem with one of Muxxy's own systems in the
+  last day.
   `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.
 - **Sysadmin goals** (`health/goals.py`): only this code makes one, for a kept problem and its issue picked by ref.
   Its owner and creator are `system`, a name the users' store and the edge refuse to any person. Its source is
@@ -2288,7 +2302,7 @@ name used more than once in the code has its module beside it.
 | `Deslop` | `Stage` | Runs the writing pass on model-written text, except titles. |
 | `Fit` | `Stage` | Cuts text to the destination's limit. |
 | `Inert` | `Stage` | Stops GitHub mentions and issue-closing references from acting. |
-| `Redact` | `Stage` | Redacts credentials when the task policy turns redaction on. |
+| `Redact` | `Stage` | Redacts credentials when the task policy turns redaction on, or the text's `Context` asks. |
 | `Result` | none (dataclass) | Returns a stage's text and what it did. |
 | `StageOutcome` | none (dataclass) | Records what one stage did, for the caller's report. |
 | `Stamp` | `Stage` | Adds the provenance line last. |

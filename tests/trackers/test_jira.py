@@ -162,6 +162,14 @@ def _created(jira: Jira) -> list[dict]:
     return [body["fields"] for method, path, body in jira.asked if (method, path) == ("POST", "/rest/api/2/issue")]
 
 
+async def test_an_issue_is_created_as_the_type_its_source_names():
+    """System health's issues are of the type its settings name, whatever the project's own type is."""
+    jira = Jira({("POST", "/rest/api/2/issue"): {"key": "VL-9"}, ("GET", "/rest/api/2/issue/VL-9"): issue("VL-9")})
+    adapter = tracker(jira, source=Source(repos=("o/r",), settings={"project": "VL", "issue_type": "Bug"}))
+    await adapter.create_issue("o/r", "Cap", "Body.", ["muxxy-sysadmin-system-health"])
+    assert _created(jira)[-1]["issuetype"] == {"name": "Bug"}
+
+
 async def test_an_epic_is_created_with_its_goals_label_and_muxxys():
     jira = Jira(
         {("POST", "/rest/api/2/issue"): {"key": "VL-9"}, ("GET", "/rest/api/2/issue/VL-9"): issue("VL-9", "Export")}

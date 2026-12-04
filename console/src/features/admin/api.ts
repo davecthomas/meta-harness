@@ -57,8 +57,10 @@ export interface HealthProblem {
   dismissed: { for: string; until: string | null; reason: string; by: string } | null;
   // What the Logs page searches for to show it.
   search: string;
-  // The buttons its row offers, decided by the planner from its state.
-  buttons: ("dismiss" | "undismiss" | "open_logs")[];
+  // The buttons its row offers, decided by the planner from its state and whether filing is on.
+  buttons: ("file_issue" | "dismiss" | "undismiss" | "open_logs")[];
+  // The issue it is filed as, once it is.
+  issue: { ref: string; url: string } | null;
 }
 
 export interface HealthList {
@@ -71,6 +73,9 @@ export interface HealthList {
   // What a problem's kind and a dismissal's time are picked from.
   kinds: string[];
   dismiss_for: string[];
+  // How a suggested defect is filed: by its File issue button (ask), by the planner (automatic), or not at all
+  // (off), with why it is off.
+  filing: { mode: "ask" | "automatic" | "off"; off_because: string };
 }
 
 // The admin feature's calls; src/api.ts spreads them into `api`.
@@ -96,6 +101,9 @@ export const adminApi = {
     call<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason }) }),
   undismissProblem: (signature: string) =>
     call<{ signature: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/undismiss`, { method: "POST" }),
+  // Files the problem as an issue, or links it to the open issue that already holds its signature.
+  fileProblem: (signature: string) =>
+    call<{ signature: string; state: string; ref: string; url: string; linked: boolean }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/file`, { method: "POST" }),
   // kind null gives the problem's kind back to the rules.
   setProblemKind: (signature: string, kind: string | null) =>
     call<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind }) }),

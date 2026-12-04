@@ -30,6 +30,8 @@ WEEK = timedelta(days=7)
 # How old an event must be before it is read: positions come from a sequence, so an event can commit a moment
 # after a later position was read. Reading only what has settled keeps such an event from being skipped.
 SETTLED = timedelta(minutes=1)
+# How many of a problem's different messages are kept for the issue it is filed as.
+SAMPLES = 3
 
 
 def _at(event: dict[str, Any]) -> datetime | None:
@@ -57,8 +59,11 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
     service, level = str(payload.get("service") or "a service"), str(payload.get("level") or "ERROR")
     conn.execute(
         "INSERT INTO planner.health_problem (signature, service, logger, level, path, line, message, mark, "
-        "first_seen, last_seen) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+        "first_seen, last_seen, samples) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, ARRAY[%s]) "
         "ON CONFLICT (signature) DO UPDATE SET service = EXCLUDED.service, "
+        # The three newest different messages, which a filed issue quotes.
+        "samples = CASE WHEN EXCLUDED.message = ANY(health_problem.samples) THEN health_problem.samples "
+        f"ELSE (ARRAY[EXCLUDED.message] || health_problem.samples)[1:{SAMPLES}] END, "
         "logger = COALESCE(NULLIF(EXCLUDED.logger, ''), health_problem.logger), level = EXCLUDED.level, "
         "path = COALESCE(NULLIF(EXCLUDED.path, ''), health_problem.path), "
         "line = COALESCE(EXCLUDED.line, health_problem.line), message = EXCLUDED.message, "
@@ -78,6 +83,7 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
             mark,
             at,
             at,
+            message,
             second,
         ),
     )
@@ -258,27 +264,29 @@ KIND_ORDER = (rules.DEFECT, rules.SETUP, rules.OUTAGE, rules.WORK)
 CHANGES = re.compile(r"\S*\d\S*")
 
 
-def _counts(conn: psycopg.Connection, now: datetime) -> dict[str, dict[str, Any]]:
+def _counts(conn: psycopg.Connection, now: datetime, only: str | None = None) -> dict[str, dict[str, Any]]:
     """Each problem's counts for the last hour, day and week, the tasks and goals it named in the week, and the
-    task its newest sighting named. The counts and the names are read apart, since one sighting names several."""
+    task its newest sighting named. The counts and the names are read apart, since one sighting names several.
+    only: one problem's signature, to read that one alone."""
+    one_of = "AND (%s::text IS NULL OR signature = %s) "
     counted = conn.execute(
         "SELECT signature, COALESCE(sum(count) FILTER (WHERE at >= %s), 0), "
         "COALESCE(sum(count) FILTER (WHERE at >= %s), 0), COALESCE(sum(count), 0) "
-        "FROM planner.health_sighting WHERE at >= %s GROUP BY signature",
-        (now - timedelta(hours=1), now - rules.DAY, now - WEEK),
+        f"FROM planner.health_sighting WHERE at >= %s {one_of}GROUP BY signature",
+        (now - timedelta(hours=1), now - rules.DAY, now - WEEK, only, only),
     ).fetchall()
     named = dict(
         conn.execute(
             "SELECT signature, array_agg(DISTINCT n ORDER BY n) FROM planner.health_sighting, unnest(named) AS n "
-            "WHERE at >= %s GROUP BY signature",
-            (now - WEEK,),
+            f"WHERE at >= %s {one_of}GROUP BY signature",
+            (now - WEEK, only, only),
         ).fetchall()
     )
     newest = dict(
         conn.execute(
             "SELECT DISTINCT ON (signature) signature, n FROM planner.health_sighting, unnest(named) AS n "
-            "WHERE at >= %s AND n LIKE 't-%%' ORDER BY signature, at DESC, position DESC, n",
-            (now - WEEK,),
+            f"WHERE at >= %s AND n LIKE 't-%%' {one_of}ORDER BY signature, at DESC, position DESC, n",
+            (now - WEEK, only, only),
         ).fetchall()
     )
     return {
@@ -294,8 +302,10 @@ def _counts(conn: psycopg.Connection, now: datetime) -> dict[str, dict[str, Any]
 
 
 def buttons(problem: dict[str, Any]) -> list[str]:
-    """What the Health page offers on a problem's row, by its state: Dismiss for the states the diagram sends to
-    dismissed, its undoing for a dismissed one, and the logs on every row."""
+    """What the Health page offers on a problem's row, by its state: File issue for a suggested one, Dismiss for
+    the states the diagram sends to dismissed, its undoing for a dismissed one, and the logs on every row."""
+    if problem["state"] == rules.SUGGESTED:
+        return ["file_issue", "dismiss", "open_logs"]
     if problem["state"] in rules.DISMISSABLE:
         return ["dismiss", "open_logs"]
     if problem["state"] == rules.DISMISSED:
@@ -359,6 +369,10 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         ),
         "search": search(problem["message"]),
         "buttons": buttons(problem),
+        # The issue it is filed as, once it is; kept while a later dismissal holds, since the issue is still there.
+        "issue": (
+            {"ref": problem["issue_ref"], "url": problem.get("issue_url") or ""} if problem.get("issue_ref") else None
+        ),
     }
 
 
@@ -384,6 +398,21 @@ def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = 
         )
     )
     return rows
+
+
+def one(conn: psycopg.Connection, signature: str, now: datetime | None = None) -> dict[str, Any]:
+    """One problem as the Health page shows it, with its row as kept (`row`): what filing its issue reads.
+
+    Raises:
+        NotFound: No problem has that signature.
+    """
+    now = now or datetime.now(UTC)
+    with conn.cursor(row_factory=dict_row) as cur:
+        found = cur.execute("SELECT * FROM planner.health_problem WHERE signature = %s", (signature,)).fetchone()
+    if found is None:
+        raise NotFound(signature)
+    empty = {"hour": 0, "day": 0, "week": 0, "named": [], "newest_task": ""}
+    return {**_shown(found, _counts(conn, now, signature).get(signature, empty)), "row": found}
 
 
 def _row(conn: psycopg.Connection, signature: str) -> dict[str, Any]:

@@ -131,14 +131,15 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onD
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health"
+  | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "fix_base" | "choose_issues" | "grant_github";
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
 // changes: a fix's changes as a count for each kind. fixes: why the fix was drafted, each gap with what settles it.
 // rerun, link: for fix_base, whether its failed checks can be run again, and the page of the first one.
 // search: for fix_problem and check_events, the words the Logs page looks for to show the problem.
 // scope, issues: for grant_github, the GitHub permission asked for and the refs of the issues held until it is given.
-export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[] };
+// signature: for file_health_issue, the problem its button files.
+export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[]; signature?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -286,6 +287,21 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     // System health's high problems, or a problem with Muxxy's own systems: decided on the Health page.
     case "check_health":
       return <Button size="xs" variant="default" component={Link} to="/sysadmin/health">Open System health</Button>;
+    // A high defect System health suggests: filed as an issue in the System health settings' tracker.
+    case "file_health_issue":
+      return (
+        <ActionButton
+          size="xs"
+          color="teal"
+          doing="Filing…"
+          run={async () => {
+            await api.fileProblem(need.signature ?? "");
+            onDone();
+          }}
+        >
+          File the issue
+        </ActionButton>
+      );
     // The event service could not be read, so what the services reported is not known: the logs, at the planner's
     // warning. fix_problem is no longer served (a logged problem is on the Health page) and goes once no planner
     // that serves it is running.

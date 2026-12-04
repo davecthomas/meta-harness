@@ -585,20 +585,24 @@ class JiraTracker:
     async def create_issue(
         self, repo: str, title: str, body: str, labels: list[str], parent: str | None = None
     ) -> Issue:
-        """Creates the issue in the goal's project. For a goal with several repos its description says which
-        one it is for, the way the planner reads it back. With parent, a Jira issue's ref, the issue is created
+        """Creates the issue in the goal's project, of the type the bound source names (`issue_type`), else the
+        project's. For a goal with several repos its description says which one it is for, the way the planner
+        reads it back. With parent, a Jira issue's ref, the issue is created
         under that issue (its `fields.parent`). When Jira refuses the parent (400, naming it), the issue is
         created again without one and a warning is logged: the returned Issue's `parent` is then None, so the
         caller can tell a person to set it."""
         outbound.require(title, "an issue's title", outbound.JIRA, title=True)
         outbound.require(body, "an issue's body", outbound.JIRA)
         several = self.source is not None and len(self.source.repos) > 1
-        await self._check_name(self._project(), "issue_type", self._site().issue_type_of(self._project()))
+        # The bound source may name the type itself, as System health's issues do (its `issue_type` setting).
+        named = str((self.source.settings if self.source else {}).get("issue_type") or "").strip()
+        kind = named or self._site().issue_type_of(self._project())
+        await self._check_name(self._project(), "issue_type", kind)
         fields = {
             "project": {"key": self._project()},
             "summary": title,
             "description": f"{body.rstrip()}\n\nRepo: {repo}\n" if several else body,
-            "issuetype": {"name": self._site().issue_type_of(self._project())},
+            "issuetype": {"name": kind},
             "labels": list(dict.fromkeys([*labels, self.label()])),
         }
         under = REF.match(parent or "")
