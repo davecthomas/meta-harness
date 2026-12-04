@@ -8,6 +8,7 @@ import { Paper, Text, Title, useMantineColorScheme } from "@mantine/core";
 import { api, type SettingDefaults, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { AutonomyPicker, autonomyOf, mergesItself } from "../goals/autonomy";
+import { errorText } from "../../components/ReadFailed";
 import { ErrorAlert, Facts, PageHeader } from "../../components/ui";
 
 const APPEARANCES = [
@@ -57,7 +58,7 @@ export function SettingsPage() {
         latest.current = s;
         setSettings(s);
       },
-      (err) => setError(err instanceof Error ? err.message : String(err)),
+      (err) => setError(errorText(err)),
     );
     api.repos().then((r) => setRepos(r.map((x) => x.name)), () => setRepos([]));
     api.settingDefaults().then((d) => { defaultsNow.current = d; setDefaults(d); }, () => setDefaults(null));
@@ -79,7 +80,7 @@ export function SettingsPage() {
         setVoice({ tone: stored.overrides?.voice?.tone ?? defaultsNow.current?.voice?.tone, detail: stored.overrides?.voice?.detail ?? defaultsNow.current?.voice?.detail });
         return null;
       } catch (err) {
-        return err instanceof Error ? err.message : String(err);
+        return errorText(err);
       }
     };
     const next = queue.current.then(run, run);
