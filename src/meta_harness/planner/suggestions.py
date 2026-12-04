@@ -32,7 +32,7 @@ from meta_harness import db, retrying
 from meta_harness.said import capped
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import planning, plans, updates, voice
+from meta_harness.planner import planning, plans, split_rule, updates, voice
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -437,7 +437,7 @@ def accept(goal: dict, who: str, events: Any) -> dict:
                 "this goal has no fix waiting for its current plan: the plan changed since it was suggested. "
                 "Ask for an update to see where the plan stands"
             )
-        invalid = plans.validate(row["drafts"], goal["repos"], row["items"], row["issues"])
+        invalid = plans.validate(row["drafts"], goal["repos"], row["items"], row["issues"], split_rule.max_parts())
         note = "The planner's suggested fix: " + "; ".join(f["change"] for f in row["fixes"])
         plan = plans.save(
             conn,
