@@ -71,12 +71,13 @@ def _filing() -> tuple[str, str]:
 
 
 def _fixing() -> str:
-    """Why Fix it is off now, saying what to fix; empty when a goal may start."""
+    """Why Fix it is off now, saying what to fix: the settings, or no task slot kept for System health. Empty when a
+    goal may start."""
     try:
         settings = health_settings.current()
     except Exception as err:  # noqa: BLE001 - nothing is started while the settings cannot be read
         return f"the System health settings could not be read: {err}. {health_settings.FIX}"
-    return fixing.refusal(settings) or ""
+    return fixing.refusal(settings) or fixing.slots_refusal() or ""
 
 
 def register(

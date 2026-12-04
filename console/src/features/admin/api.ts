@@ -62,12 +62,15 @@ export interface HealthProblem {
   // The issue it is filed as, once it is.
   // closed_as: how the tracker closed it ("done" or "wont_do"), empty while open. missing: the tracker no longer
   // has it, so the row offers File issue again.
-  issue: { ref: string; url: string; closed_as: string; missing: boolean } | null;
+  // held_by: another goal that holds it, so Fix it waits until that goal lets it go.
+  issue: { ref: string; url: string; closed_as: string; missing: boolean; held_by: string } | null;
   // Why its last filing failed, and whether an automatic pass left it unfiled.
   filing_error: string;
   filing_waits: boolean;
   // The sysadmin goal Fix it started on its issue, once one is; empty before.
   goal_id: string;
+  // The last sysadmin goal that ended without fixing it, which sent it back to filed.
+  goal_ended: { id: string; status: string; at: string | null } | null;
 }
 
 export interface HealthList {

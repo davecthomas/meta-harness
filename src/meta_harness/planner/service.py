@@ -2610,7 +2610,8 @@ def create_app(
         if goal["status"] == "active":
             asyncio.create_task(sweep_one(goal))
         elif goal["status"] == "planning":
-            await plan_one(goal, who)
+            # Planned as its owner's work, not the sysadmin's who pressed Fix it.
+            await plan_one(goal, owners.owner_of(goal) or "planner")
 
     health_api.register(app, operator, tracker, events, health_goal_started)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the

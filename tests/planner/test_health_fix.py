@@ -6,9 +6,11 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import sql
 
 from meta_harness import db, owners
 from meta_harness.health import fixing, goals, rules, store
@@ -32,7 +34,7 @@ HEALTH = Settings(
 
 
 @pytest.fixture(autouse=True)
-def slots(monkeypatch):
+def slots(monkeypatch: pytest.MonkeyPatch) -> None:
     """Two task slots kept for System health, as the task policy ships."""
     from meta_harness.config import store as config_store
 
@@ -40,7 +42,7 @@ def slots(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def clean():
+def clean() -> Iterator[None]:
     """No other test's problems: they would be this one's needs."""
     with db.connect(autocommit=True) as conn:
         conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
@@ -49,7 +51,7 @@ def clean():
         conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
 
 
-def _filed(logger: str = "meta_harness.planner", count: int = 30, **row) -> tuple[str, str]:
+def _filed(logger: str = "meta_harness.planner", count: int = 30, **row: Any) -> tuple[str, str]:
     """A high defect filed as an issue no other test holds. Returns its signature and the issue's ref."""
     signature = f"{logger}:{uuid.uuid4().hex}"
     ref = row.pop("issue_ref", f"github:{REPO}#{_number()}")
@@ -67,11 +69,16 @@ def _filed(logger: str = "meta_harness.planner", count: int = 30, **row) -> tupl
             (signature, now, count),
         )
         for column, value in row.items():
-            conn.execute(f"UPDATE planner.health_problem SET {column} = %s WHERE signature = %s", (value, signature))
+            conn.execute(
+                sql.SQL("UPDATE planner.health_problem SET {} = %s WHERE signature = %s").format(
+                    sql.Identifier(column)
+                ),
+                (value, signature),
+            )
     return signature, ref
 
 
-def _row(signature: str) -> dict:
+def _row(signature: str) -> dict[str, Any]:
     with db.connect(autocommit=True) as conn:
         return store.one(conn, signature)["row"]
 
@@ -108,7 +115,7 @@ def test_fix_it_is_refused_while_the_settings_start_nothing(health: Settings, sa
     assert _row(signature)["state"] == rules.FILED and events.events == []
 
 
-def test_fix_it_is_refused_with_no_slot_kept_for_system_health(monkeypatch) -> None:
+def test_fix_it_is_refused_with_no_slot_kept_for_system_health(monkeypatch: pytest.MonkeyPatch) -> None:
     from meta_harness.config import store as config_store
 
     monkeypatch.setattr(config_store, "system_parallel", lambda: 0)
@@ -146,7 +153,7 @@ def test_each_problem_a_goal_may_not_start_on_is_refused_with_why() -> None:
     ]
 
 
-def goal_ref(goal: dict) -> str:
+def goal_ref(goal: dict[str, Any]) -> str:
     with db.connect(autocommit=True) as conn:
         return planner_store.links(conn, goal["id"])[0]["ref"]
 
@@ -188,7 +195,7 @@ def test_a_filed_high_defect_offers_fix_it_on_its_row_and_in_needs_you() -> None
 
 
 @pytest.fixture
-def client(monkeypatch) -> Iterator[TestClient]:
+def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     from meta_harness.health import settings as health_settings
 
     monkeypatch.setattr(health_settings, "current", lambda: HEALTH)
@@ -226,7 +233,9 @@ def test_only_a_sysadmin_presses_fix_it_and_it_answers_with_the_goal(client: Tes
     assert client.post("/v1/sysadmin/health/sig-none/fix", headers=ROOT).status_code == 404
 
 
-def test_with_the_settings_off_the_page_offers_no_fix_it_and_a_press_says_why(client: TestClient, monkeypatch) -> None:
+def test_with_the_settings_off_the_page_offers_no_fix_it_and_a_press_says_why(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from meta_harness.health import settings as health_settings
 
     monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH, suggestions=False))
@@ -235,3 +244,111 @@ def test_with_the_settings_off_the_page_offers_no_fix_it_and_a_press_says_why(cl
     assert "fix_it" not in row["buttons"]
     refused = client.post(f"/v1/sysadmin/health/{signature}/fix", headers=ROOT)
     assert refused.status_code == 409 and "Turn them on under Configuration" in refused.json()["detail"]
+
+
+def _cancel(goal_id: str) -> None:
+    with db.connect(autocommit=True) as conn:
+        planner_store.update(conn, goal_id, status="canceled")
+
+
+def test_a_goal_that_ends_sends_its_problem_back_to_filed_and_fix_it_starts_another() -> None:
+    events = Events()
+    signature, ref = _filed()
+    first = fixing.start(signature, events, "root@example.com", HEALTH)
+    assert fixing.close_out() == []
+    _cancel(first["id"])
+    assert fixing.close_out() == [signature]
+    row = _row(signature)
+    assert (row["state"], row["goal_id"]) == (rules.FILED, None)
+    assert (row["goal_ended_id"], row["goal_ended_status"]) == (first["id"], "canceled")
+    assert row["goal_started_by"] == "root@example.com"
+    with db.connect(autocommit=True) as conn:
+        shown = store.one(conn, signature)
+    assert shown["buttons"] == ["fix_it", "dismiss", "open_logs"] and shown["goal_ended"]["status"] == "canceled"
+    # The ended goal lets the issue go, and the new goal takes it.
+    second = fixing.start(signature, events, "root@example.com", HEALTH)
+    assert second["id"] != first["id"] and goal_ref(second) == ref
+    assert (_row(signature)["state"], _row(signature)["goal_id"]) == (rules.FIXING, second["id"])
+
+
+def test_a_press_before_the_sweep_closes_out_an_ended_goal_still_starts_another() -> None:
+    signature, _ = _filed()
+    first = fixing.start(signature, Events(), "root@example.com", HEALTH)
+    _cancel(first["id"])
+    assert fixing.start(signature, Events(), "root@example.com", HEALTH)["id"] != first["id"]
+
+
+def test_a_fixing_problems_issue_is_still_read() -> None:
+    from meta_harness.health import filing
+
+    signature, _ = _filed()
+    fixing.start(signature, Events(), "root@example.com", HEALTH)
+    assert signature in filing._followed()
+
+
+def test_an_issue_a_users_goal_holds_offers_no_fix_it_and_says_which_goal() -> None:
+    signature, ref = _filed()
+    with db.connect(autocommit=True) as conn:
+        other = planner_store.create(conn, "dave", planner_store.NewGoal(statement="x", repos=[REPO], label=None))
+        planner_store.add_refs(conn, other["id"], [(ref, REPO)])
+        planner_store.update(conn, other["id"], status="canceled")
+        shown = store.one(conn, signature)
+    assert shown["issue"]["held_by"] == other["id"] and "fix_it" not in shown["buttons"]
+    assert not [n for n in actions.for_health([shown], "ask") if n["action"] == "start_health_goal"]
+    with pytest.raises(store.Refused, match=f"held by goal {other['id']}, which is canceled. Open that goal"):
+        fixing.start(signature, Events(), "root@example.com", HEALTH)
+
+
+def test_with_no_slot_one_need_names_the_task_policy_instead_of_a_fix_it_that_would_fail() -> None:
+    signature, _ = _filed()
+    with db.connect(autocommit=True) as conn:
+        rows = store.listed(conn)
+    needs = actions.for_health(rows, "ask", "the task policy keeps no task slots for System health")
+    assert [n["action"] for n in needs] == ["fix_task_policy"]
+    assert needs[0]["asks"] == "Fix the task policy" and "no task slots" in needs[0]["what"]
+    assert [n["signature"] for n in actions.for_health(rows, "ask")] == [signature]
+
+
+def test_undoing_a_dismissal_forgets_a_goal_that_ended_and_keeps_an_open_one() -> None:
+    signature, _ = _filed()
+    goal = fixing.start(signature, Events(), "root@example.com", HEALTH)
+    with db.connect(autocommit=True) as conn:
+        store.dismiss(conn, signature, "day", "later", "root@example.com")
+        store.undismiss(conn, signature)
+        assert _row(signature)["goal_id"] == goal["id"]
+        store.dismiss(conn, signature, "day", "later", "root@example.com")
+    _cancel(goal["id"])
+    with db.connect(autocommit=True) as conn:
+        store.undismiss(conn, signature)
+    assert _row(signature)["goal_id"] is None
+
+
+class Broken(Events):
+    """An event service that refuses every record."""
+
+    def emit(self, event_type: str, payload: dict | None = None, **fields: Any) -> str:
+        raise RuntimeError("the event service is down")
+
+
+def test_a_start_stands_when_its_records_fail(caplog: pytest.LogCaptureFixture) -> None:
+    signature, _ = _filed()
+    goal = fixing.start(signature, Broken(), "root@example.com", HEALTH)
+    assert _row(signature)["goal_id"] == goal["id"]
+    assert "was not recorded as started" in caplog.text
+    other, _ = _filed()
+    assert fixing.start(other, None, "root@example.com", HEALTH)["status"] == "active"
+
+
+def test_a_sysadmin_goals_budget_and_repo_are_the_settings_and_no_change_sets_them(client: TestClient) -> None:
+    signature, _ = _filed()
+    goal = fixing.start(signature, Events(), "root@example.com", HEALTH)
+    for change in ({"max_usd": "90"}, {"budget_overage_percent": 50}):
+        refused = client.patch(f"/v1/goals/{goal['id']}", json=change, headers=ROOT)
+        assert refused.status_code in (409, 422), refused.text
+        assert "Configuration, System health" in refused.json()["detail"], refused.text
+    with db.connect(autocommit=True) as conn:
+        with pytest.raises(planner_store.GoalError, match="max_usd come from the System health settings"):
+            planner_store.update(conn, goal["id"], max_usd=Decimal("90"))
+        with pytest.raises(planner_store.GoalError, match="repos come from the System health settings"):
+            planner_store.update(conn, goal["id"], repos=["davecthomas/other"])
+        assert Decimal(str(planner_store.get(conn, goal["id"])["max_usd"])) == Decimal("25")

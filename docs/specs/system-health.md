@@ -86,7 +86,8 @@ seen ──► suggested ──► filed ──► fixing ──► fix merged �
   it to `suggested`. With `suggestions` off it stays `seen`.
 - **suggested**: a `defect` waiting for the sysadmin, or for the setting that files it.
 - **filed**: an issue exists for it in the tracker.
-- **fixing**: a sysadmin goal is working that issue.
+- **fixing**: a sysadmin goal is working that issue. A goal that ends while the problem is still `fixing` sends it
+  back to `filed`, and the row names that goal.
 - **fix merged**: the fix's pull request merged. Muxxy waits for the deploy that holds it.
 - **verified**: 24 hours have passed since that deploy without the problem. The issue closes.
 - **regressed**: it came back after the deploy. The issue reopens, with a comment saying when and how often.

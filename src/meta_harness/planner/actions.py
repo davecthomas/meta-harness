@@ -690,9 +690,10 @@ def waits_out(problem: dict, health: "outside.Health | None") -> bool:
     return last <= state.recovered_at
 
 
-def for_health(found: list[dict], filing: str = "off") -> list[dict]:
+def for_health(found: list[dict], filing: str = "off", slots: str = "") -> list[dict]:
     """What System health asks of the sysadmin. found: the Health page's rows (health/store.listed). filing: how
-    suggested defects are filed now (health/filing.mode): ask, automatic or off.
+    suggested defects are filed now (health/filing.mode): ask, automatic or off. slots: why the task policy keeps
+    no task slot for System health's goals (health/fixing.slots_refusal), empty when it keeps some.
 
     With filing by the File issue button, each high suggested defect is a `file_health_issue` action, whose button
     files it. With automatic filing the sweep files them, and only one it failed to file, or left unfiled after a
@@ -703,7 +704,8 @@ def for_health(found: list[dict], filing: str = "off") -> list[dict]:
     since no outside status page will report it.
 
     A high defect filed as an issue, whose row offers Fix it, is a `start_health_goal` action while filing is on (the
-    same settings start goals), and its button starts a sysadmin goal on the issue."""
+    same settings start goals), and its button starts a sysadmin goal on the issue. While the task policy keeps no
+    slot for those goals, one `fix_task_policy` action says so instead, and its button opens the task policy."""
     own, high, to_file, to_fix = [], 0, [], []
     for problem in found:
         if problem.get("state") == "dismissed":
@@ -741,11 +743,29 @@ def for_health(found: list[dict], filing: str = "off") -> list[dict]:
                 "signature": f"health:{problem.get('signature')}",
             }
         )
+    if to_fix and slots:
+        return [health_need(**need) for need in out] + [file_need(p) for p in to_file] + [slots_need(slots)]
     return (
         [health_need(**need) for need in out]
         + [file_need(problem) for problem in to_file]
         + [fix_need(problem) for problem in to_fix]
     )
+
+
+def slots_need(why: str) -> dict:
+    """The task policy keeps no task slot for System health's goals, so no high defect's Fix it could start one: one
+    action, whose button opens the task policy."""
+    return {
+        "what": f"A high problem waits for a fix, and no goal can start on it: {why.rstrip('.')}.",
+        "ref": "",
+        "action": "fix_task_policy",
+        "task_id": "",
+        "pr_url": "",
+        "asks": ASKS["fix_task_policy"],
+        "title": "No task slots for System health",
+        "goal_id": "",
+        "signature": "health:slots",
+    }
 
 
 def _left_unfiled(problem: dict) -> bool:
@@ -843,6 +863,8 @@ ASKS = {
     "file_health_issue": "File the issue",
     # A high defect filed as an issue, fixed by a sysadmin goal its button starts (for_health).
     "start_health_goal": "Fix it",
+    # The task policy keeps no slot for System health's goals (system_parallel), so none can start (for_health).
+    "fix_task_policy": "Fix the task policy",
     # The event service could not be read, so what the services reported is not known (needs.py).
     "check_events": "Check the event service",
     # A repo's base branch fails its standing checks, and a goal that asks before it acts found it.
@@ -938,6 +960,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or "System health has problems that wait on a sysadmin."
     if action == "file_health_issue":
         return need.get("what") or "System health has a high problem to file as an issue."
+    if action == "fix_task_policy":
+        return need.get("what") or "The task policy keeps no task slot for System health's goals."
     if action == "start_health_goal":
         return need.get("what") or "System health has a high problem filed as an issue, waiting for a fix."
     if action == "fix_base":

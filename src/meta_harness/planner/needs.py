@@ -241,7 +241,10 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             except Exception as err:  # noqa: BLE001 - the problems' needs still show, as with filing off
                 log.warning("could not read System health's settings: %s", err, extra={"problem": "setup"})
                 how = health_filing.OFF
-            found += [{**need, "goal": ""} for need in actions.for_health(rows, how)]
+            from meta_harness.health import fixing as health_fixing
+
+            slots = health_fixing.slots_refusal() or ""
+            found += [{**need, "goal": ""} for need in actions.for_health(rows, how, slots)]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read System health's problems: %s", err, extra={"problem": "defect"})
             # An empty list must not read as a clean one: the Health page itself says what it cannot read.

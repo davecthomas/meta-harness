@@ -781,13 +781,13 @@ async def file_due(
 
 
 def _followed() -> list[str]:
-    """The problems whose issue is read: each filed one, and each dismissed because its issue was closed, which
-    its reopening brings back."""
+    """The problems whose issue is read: each filed or fixing one, and each dismissed because its issue was closed,
+    which its reopening brings back."""
     with db.connect(autocommit=True) as conn:
         rows = conn.execute(
-            "SELECT signature FROM planner.health_problem WHERE issue_ref IS NOT NULL AND (state = %s OR "
+            "SELECT signature FROM planner.health_problem WHERE issue_ref IS NOT NULL AND (state = ANY(%s) OR "
             "(state = %s AND dismissed_reason = %s AND dismissed_until IS NULL))",
-            (rules.FILED, rules.DISMISSED, CLOSED_REASON),
+            ([rules.FILED, rules.FIXING], rules.DISMISSED, CLOSED_REASON),
         ).fetchall()
     return [row[0] for row in rows]
 
@@ -882,7 +882,9 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
         ref = str(row["issue_ref"])
         writer = _by_ref(tracker, ref)
         try:
-            if await _read(writer, problem, now) == "stop":
+            if await _read(writer, problem, now) == "stop" or row["state"] == rules.FIXING:
+                # A fixing problem's issue is read, so a close or a deletion is seen, and told nothing: its goal
+                # is working it.
                 continue
             closed = row.get("issue_closed_at")
             if closed is not None:
@@ -916,6 +918,17 @@ async def sweep(tracker: Any, events: Any) -> None:
     """System health's filing pass, after the problems are worked out: files what `file_issues` automatic files,
     then tells each filed issue what changed, whatever the settings say now. Never raises: a failure is logged and
     tried at the next pass."""
+    from meta_harness.health import fixing
+
+    try:
+        # A sysadmin goal that ended sends its problem back to filed, so Fix it may start another.
+        await asyncio.to_thread(fixing.close_out)
+    except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
+        log.error(
+            "system health could not close out its ended goals this pass: %s. It tries at the next",
+            err,
+            extra={"problem": "defect"},
+        )
     try:
         health = await asyncio.to_thread(health_settings.current)
         if not refusal(health):

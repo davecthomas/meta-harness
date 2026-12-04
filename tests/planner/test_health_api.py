@@ -251,6 +251,7 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
     row = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"][0]
     assert row["issue"] == {
         "ref": "jira:VL-9", "url": "https://example.atlassian.net/browse/VL-9", "closed_as": "", "missing": False,
+        "held_by": "",
     }  # fmt: skip
     assert row["state"] == "filed" and "file_issue" not in row["buttons"]
     assert not any(n["action"] == "file_health_issue" for n in client.get("/v1/needs", headers=ROOT).json()["needs"])
