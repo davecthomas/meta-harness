@@ -26,6 +26,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from meta_harness import said
 from meta_harness import auth, db, owners
 from meta_harness.events import store
 
@@ -138,6 +139,7 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
             pool.close()
 
     app = FastAPI(title="meta-harness event service", lifespan=lifespan)
+    said.install_scrubber(app)
 
     def _filters(run_id, task_id, event_type, source, goal_id=None) -> dict[str, str]:
         given = {"run_id": run_id, "task_id": task_id, "event_type": event_type, "source": source, "goal_id": goal_id}

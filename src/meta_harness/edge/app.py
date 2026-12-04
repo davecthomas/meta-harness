@@ -62,6 +62,7 @@ from fastapi import Body, FastAPI, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
+from meta_harness import said
 from meta_harness import __version__, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.logs import EDGE, UNITS, LogsError, read_logs
@@ -420,6 +421,7 @@ def create_app(
         return is_admin(who) and not as_user(request)
 
     app = FastAPI(title="meta-harness edge", docs_url=None, redoc_url=None)
+    said.install_scrubber(app)
 
     def signed_in(request: Request) -> tuple[str, JSONResponse | None]:
         """Who is asking, and the refusal to send when they may not. With Google sign-in on, only a
