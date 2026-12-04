@@ -305,8 +305,8 @@ def run(events: Any, health: health_settings.Settings, now: datetime | None = No
                     type(err).__name__, err, extra={"problem": "defect"},
                 )  # fmt: skip
                 holds[signature] = (
-                    f"starting its fix failed: {type(err).__name__}: {err}. It is tried again at the next pass, or "
-                    "press Fix it"
+                    "its fix could not start on its own. It is tried again at the next pass, or press Fix it; the "
+                    "planner's log says why"
                 )
                 continue
             started.append(str(goal["id"]))

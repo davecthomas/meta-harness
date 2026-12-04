@@ -343,7 +343,7 @@ def test_one_problem_that_fails_to_start_is_held_with_why_and_the_pass_goes_on(
 
     monkeypatch.setattr(fixing, "start", flaky)
     assert len(starting.run(Events(), AUTO)) == 1
-    assert "starting its fix failed: RuntimeError: the database went away" in _row(first)["auto_held"]
+    assert "could not start on its own" in _row(first)["auto_held"]
     assert _row(second)["state"] == rules.FIXING
     assert "could not start a fix on problem" in caplog.text
 
