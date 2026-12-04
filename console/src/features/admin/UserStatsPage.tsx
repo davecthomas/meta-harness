@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Badge, Card, Group, SimpleGrid, Table, Text } from "@mantine/core";
 import { call } from "../../client";
 import { DataTable, Empty, ErrorAlert, PageHeader } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 
 // One user as the sysadmin sees them: who they are and how much they use. Counts only, never their work.
 export interface UserStats {
@@ -46,7 +47,7 @@ export function UserStatsPage() {
   const [found, setFound] = useState<UserStatsAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    userStats().then(setFound, (err) => setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to try again.`));
+    userStats().then(setFound, (err) => setError(`${errorText(err)}. Reload the page to try again.`));
   }, []);
   const users = (found?.users ?? []).filter((u) => u.status !== "deprovisioned");
   return (
