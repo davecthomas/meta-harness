@@ -837,6 +837,12 @@ can't be approved. Those reasons go back to the planning model, so they name its
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
+**Splitting.** `planner/split_rule.py` holds one rule for the planner, the sizer and a Split draft. Work is too
+large for one task only when one run can't finish it or one review can't check it. The same edit across many files
+is one change. An issue becomes at most `max_split_parts` tasks, 8 by default, and a plan that splits one into more
+can't be approved. When an issue says how to divide its work, the planner follows it. Settings shows the number
+and the rule.
+
 **Spending.** Each planning run has a limit. Runs Muxxy starts itself share `max_unasked_usd`, $12 by default.
 They include continuations, resize runs, suggested fixes, automatic reviews and their fixes, and YOLO's replans and
 review fixes. Muxxy records whether a person or Muxxy requested each run. No more starts once that limit or the goal's
