@@ -85,6 +85,8 @@ class Outcome:
     model: str = ""
     usd_cost: str = "0"
     before: str = ""
+    # Every sentence of the text broke the rule, so `said.checked` left nothing: `before` holds the text as written.
+    emptied: bool = False
 
 
 def record(kind: str, outcomes: list[Outcome | None], **extra: Any) -> dict[str, Any] | None:
@@ -373,7 +375,30 @@ def _checked(outcome: Outcome) -> Outcome:
     if text != outcome.text:
         outcome.before = outcome.before or outcome.text
         outcome.text, outcome.kept = text, True
+        outcome.emptied = not text.strip()
     return outcome
+
+
+def spent_today() -> Decimal:
+    """What the writing pass's rewrites cost today (UTC), from the cost records."""
+    from meta_harness import db
+
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT coalesce(sum(usd), 0) FROM costs.daily_cost WHERE source = 'model' AND item = 'writing' "
+            "AND day = (now() AT TIME ZONE 'utc')::date"
+        ).fetchone()
+    return Decimal(row[0]) if row else Decimal(0)
+
+
+def limit_spent() -> bool:
+    """Whether the day's limit on rewrites is spent: `writing_pass.daily_max_usd`, when it is set. No limit
+    set, or costs that cannot be read, leave the rewrite on, since the pass never stops a post."""
+    try:
+        limit = settings().get("daily_max_usd")
+        return limit is not None and spent_today() >= Decimal(str(limit))
+    except Exception:  # noqa: BLE001 - an unreadable limit must not fail a post
+        return False
 
 
 async def check(text: str, transport: httpx.AsyncBaseTransport | None = None) -> Outcome | None:
@@ -396,6 +421,9 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None) -> O
             return outcome
         if len(text) > MAX_REWRITE_CHARS:
             outcome.reason = f"the text is over {MAX_REWRITE_CHARS} characters, too long to rewrite"
+            return outcome
+        if await asyncio.to_thread(limit_spent):
+            outcome.reason = "the daily limit for rewrites is spent, so the text was not rewritten"
             return outcome
         config = settings()
         outcome.model = f"{config['engine']}:{config['model']}"
