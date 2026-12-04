@@ -161,6 +161,27 @@ def behind(standing: dict, task: dict) -> bool:
         return False
 
 
+# The step a task is at, by the owner of its situation. A situation that names a step of its own is below.
+STEP_OF_OWNER = {
+    "scheduler": "Waiting to start",
+    "workflow": "Running",
+    "supervisor": "Supervising",
+    "planner": "Planning",
+    "operator": "Waiting for a person",
+    "outside": "Waiting on an outside system",
+}
+# The steps of a closed task, in the past tense: it has none left, and nobody owns it.
+CLOSED_STEP = "Closed"
+STEP_PREFIXES = (("review", "Review"), ("merge", "Merge"), ("checks_", "Checks"), ("failed", "Failed"))
+
+
+def step_of(owner: str, situation: str) -> dict:
+    """The task's current step and the owner of that step, from the owner and situation the rules returned, so the
+    step's owner is the owner the Task Manager panel shows."""
+    named = next((name for prefix, name in STEP_PREFIXES if situation.startswith(prefix)), "")
+    return {"name": named or STEP_OF_OWNER.get(owner, "Waiting"), "owner": owner}
+
+
 def served(standing: dict | None, task: dict, autonomy: str | None = None) -> dict | None:
     """The task's standing as a page reads it: the moves a person is offered now, best first, the one marked as
     recommended, and what went wrong (explain.diagnose). The console draws these and decides nothing.
@@ -173,12 +194,24 @@ def served(standing: dict | None, task: dict, autonomy: str | None = None) -> di
     review to the agent: there the moves hold only the person's."""
     from meta_harness.supervisor import explain
 
-    if standing is None:
-        return None
     status = str(task.get("status") or "")
+    if standing is None:
+        # A closed task has no record: its standing is its last step, in the past tense, with no owner.
+        if status != "closed":
+            return None
+        return {
+            "owner": "",
+            "situation": "closed",
+            "over": True,
+            "step": {"name": CLOSED_STEP, "owner": ""},
+            "moves": [],
+            "recommended": None,
+            "diagnosis": explain.diagnose(task, "closed"),
+        }
     owner = str(standing.get("owner") or "")
     situation = str(standing.get("situation") or "")
     diagnosis = explain.diagnose(task, situation)
+    standing = {**standing, "step": step_of(owner, situation)}
     if owner == "outside" or (status == "queued" and (task.get("held") or {}).get("kind") == "outside"):
         return {**standing, "moves": [], "recommended": None, "diagnosis": diagnosis}
     asked = owner == "operator" or situation == "set_aside"
