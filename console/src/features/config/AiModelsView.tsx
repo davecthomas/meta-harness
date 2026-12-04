@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ActionIcon, Badge, Button, Code, Group, MultiSelect, Stack, Text, Tooltip } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconInfoCircle, IconPlus, IconTrash } from "@tabler/icons-react";
+import { errorText } from "../../components/ReadFailed";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { Facts, SectionTitle } from "../../components/ui";
@@ -138,7 +139,7 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
   const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
-    api.aiModels().then(setPage, (err) => setFailed(err instanceof Error ? err.message : String(err)));
+    api.aiModels().then(setPage, (err) => setFailed(errorText(err)));
   }, []);
 
   const [embedding, setEmbedding] = useState<string[]>([]);
