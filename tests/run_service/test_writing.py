@@ -334,3 +334,33 @@ async def test_a_failed_rewrite_still_goes_through_said_checked(monkeypatch):
 
     assert seen and "shortly" not in outcome.text
     assert "robust" in outcome.text
+
+
+async def test_at_the_daily_limit_no_rewrite_is_called_and_breaking_sentences_are_left_out(monkeypatch):
+    asked: list = []
+    monkeypatch.setattr(writing, "limit_spent", lambda: True)
+    text = SLOPPY + "It will be fixed soon.\n"
+
+    outcome = await writing.check(text, _gateway(PLAIN, asked=asked))
+
+    assert asked == [] and not outcome.rewritten
+    assert "daily limit" in outcome.reason
+    assert "soon" not in outcome.text and "robust" in outcome.text
+    assert outcome.kept and not outcome.emptied
+
+
+async def test_under_the_daily_limit_the_rewrite_is_called(monkeypatch):
+    asked: list = []
+    monkeypatch.setattr(writing, "limit_spent", lambda: False)
+
+    outcome = await writing.check(SLOPPY, _gateway(PLAIN, asked=asked))
+
+    assert len(asked) == 1 and outcome.kept
+
+
+def test_the_limit_is_spent_only_when_one_is_set_and_the_day_has_reached_it(monkeypatch):
+    monkeypatch.setattr(writing, "spent_today", lambda: __import__("decimal").Decimal("1.50"))
+    base = writing._filed()
+    for limit, spent in ((None, False), ("2.00", False), ("1.50", True)):
+        monkeypatch.setattr(writing, "settings", lambda limit=limit: {**base, "daily_max_usd": limit})
+        assert writing.limit_spent() is spent
