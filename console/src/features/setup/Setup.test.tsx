@@ -182,3 +182,11 @@ test("a setup that cannot be read says so, and never shows as done", async () =>
   expect((await screen.findByTestId("read-failed")).textContent).toContain("Could not read your setup");
   expect(screen.queryByTestId("setup")).toBeNull();
 });
+
+test("a failed setup read returns no raw error message", async () => {
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("socket hang up 10.0.0.7")));
+  open("/setup");
+  const text = (await screen.findByTestId("read-failed")).textContent ?? "";
+  expect(text).toContain("Muxxy could not be reached");
+  expect(text).not.toContain("socket hang up");
+});

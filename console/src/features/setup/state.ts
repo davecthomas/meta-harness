@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type GitHubConnection, type UserSettings } from "../../api";
+import { errorText } from "../../components/ReadFailed";
 import { keysApi, type ModelKeys } from "../keys/ModelKeys";
 
 export type StepKey = "github" | "key" | "workspace" | "goal";
@@ -70,7 +71,7 @@ export function useSetup(): { setup: Setup | null; error: string | null; reload:
           setSetup(found);
           setError(null);
         },
-        (err) => setError(err instanceof Error ? err.message : String(err)),
+        (err) => setError(errorText(err)),
       ),
     [],
   );
