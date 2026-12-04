@@ -475,7 +475,7 @@ export const TOPICS: Topic[] = [
         items: [
           ["You need a model key", "Press Open Settings and save a key under Model keys. Then create the goal again."],
           ["A provider refused your key", "Paste the whole key again, or get a new one from the provider."],
-          ["A key could not be checked", "Save it again in a few minutes."],
+          ["A key could not be checked", "Save it again. If the check still fails, look at the provider's status page."],
           ["You need to connect GitHub", "Press Connect GitHub, then create the goal again."],
           ["A repository is missing or refused", "Check that your GitHub account can push to it. In [Settings](/settings), check Accounts and organizations Muxxy uses. If connecting GitHub is off, ask the sysadmin to add the repository."],
           ["Issues that already exist is unavailable", "Ask the sysadmin to set up an issue tracker. You can still start from a spec file or a description."],
