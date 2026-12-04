@@ -18,13 +18,14 @@ variable "edge_image" {
 }
 
 variable "machine_type" {
-  # 32 vCPU and 128 GB: MH_MAX_SANDBOXES (12, deploy/vm/boot.sh) runs, each a sandbox at its profile's cap
-  # of 6 GB and the run's own Postgres at 2 GB (sandbox.DATABASE_MEMORY), 96 GB at most, and 16 GB for
-  # Postgres, Temporal, Redis, the HTTP Gateway, the egress proxy and the services. A run's vCPU are a cap,
-  # not a reservation, and an agent spends most of a run waiting on its model, so twelve share 32 vCPU and
-  # slow down, not fail, when several test at once. Raised from e2-standard-16 for more users (2026-11-29).
-  # tests/test_deploy.py checks this sum. A change here stops the VM, changes it and starts it again
-  # (allow_stopping_for_update), which stops the runs on it.
+  # 48 vCPU and 192 GB: MH_MAX_SANDBOXES (14, deploy/vm/boot.sh) runs and a deploy's smoke task, each a
+  # sandbox at its profile's cap of 6 GB and the run's own Postgres at 2 GB (sandbox.DATABASE_MEMORY), 120 GB
+  # at most, and 16 GB for Postgres, Temporal, Redis, the HTTP Gateway, the egress proxy and the services.
+  # A run's vCPU are a cap, not a reservation, and an agent spends most of a run waiting on its model, so the
+  # runs share 48 vCPU and slow down, not fail, when several test at once. Raised from e2-standard-32 for the
+  # task slots kept for system health (docs/specs/system-health.md, 2026-12-04). tests/test_deploy.py checks
+  # this sum. A change here stops the VM, changes it and starts it again (allow_stopping_for_update), which
+  # stops the runs on it: the deploy drains them first.
   type    = string
-  default = "e2-standard-32"
+  default = "n2-standard-48"
 }

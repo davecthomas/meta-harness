@@ -242,15 +242,15 @@ def test_the_platform_stack_lets_the_deploy_account_apply_it():
 
 # Memory in GB of the machine types the deployment's VM may be. A type not listed fails the check below,
 # so a new one is added here with its memory.
-MACHINE_MEMORY_GB = {"e2-standard-8": 32, "e2-standard-16": 64, "e2-standard-32": 128}
+MACHINE_MEMORY_GB = {"e2-standard-8": 32, "e2-standard-16": 64, "e2-standard-32": 128, "n2-standard-48": 192}
 # What the VM keeps for Postgres, Temporal, Redis, the HTTP Gateway, the egress proxy and the services.
 CONTROL_PLANE_GB = 16
 
 
 def test_the_vm_holds_every_sandbox_the_running_limit_allows():
-    """MH_MAX_SANDBOXES runs, each a sandbox at the largest profile's memory cap and its own database, plus the
-    control plane, fit the VM, so raising the limit, a profile's memory or the database's without a bigger VM
-    fails here, not on the VM."""
+    """MH_MAX_SANDBOXES runs and a deploy's smoke task, which runs whatever else is running, each a sandbox at the
+    largest profile's memory cap and its own database, plus the control plane, fit the VM, so raising the limit,
+    a profile's memory or the database's without a bigger VM fails here, not on the VM."""
     from meta_harness.run_service import sandbox
 
     variables = (ROOT / "deploy" / "terraform" / "release" / "variables.tf").read_text()
@@ -261,8 +261,9 @@ def test_the_vm_holds_every_sandbox_the_running_limit_allows():
 
     assert machine in MACHINE_MEMORY_GB, f"add {machine}'s memory to MACHINE_MEMORY_GB"
     database = int(sandbox.DATABASE_MEMORY.removesuffix("g"))
-    assert running * (largest + database) + CONTROL_PLANE_GB <= MACHINE_MEMORY_GB[machine], (machine, running)
-    assert running == 12, "the deployment runs up to twelve tasks at once (2026-11-29)"
+    with_smoke = running + 1
+    assert with_smoke * (largest + database) + CONTROL_PLANE_GB <= MACHINE_MEMORY_GB[machine], (machine, running)
+    assert running == 14, "twelve tasks, and two slots kept for system health (2026-12-04)"
     policy = json.loads((ROOT / "config" / "task_policy.json").read_text())
     assert policy["max_parallel"] <= running, "the shipped task policy runs no more tasks than the VM holds"
 
