@@ -3,8 +3,8 @@
 A problem with no mark is sorted by System health's rules, and an unmarked error is a defect Muxxy may file and
 fix (docs/specs/system-health.md). A log call that knows its kind says so, `extra={"problem": "setup"}` or
 `"work"`, so new code marks it. unmarked_log_calls.json lists the calls there were with no mark, by file and
-the start of their message. A call the list lacks fails, even in a change that removes another; a listed call
-that is gone fails until the list is written again:
+the start of their message. A call the list lacks fails, even in a change that removes another. A listed call
+that is gone fails nothing, so parallel changes never meet in the list; this tidies it:
 
     HEALTH_MARKS_WRITE=1 uv run pytest -q tests/health/test_marks.py
 """
@@ -75,7 +75,9 @@ def test_no_change_adds_a_warning_or_an_error_with_no_mark():
         "these log calls have no problem mark. Mark each with extra={'problem': 'setup'} or 'work' when it knows "
         f"its kind (docs/specs/system-health.md), or say why it is a defect: {added}"
     )
-    assert not gone, f"gone from src/: write the list again with HEALTH_MARKS_WRITE=1: {gone}"
+    # A call gone from src/ is no failure: a change that rewords or removes one outside its own paths would
+    # otherwise edit this list beside every other change doing the same. HEALTH_MARKS_WRITE=1 tidies it.
+    del gone
 
 
 def test_a_marked_call_is_left_out():

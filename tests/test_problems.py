@@ -173,3 +173,22 @@ def test_version_2_says_where_it_was_logged_its_mark_and_the_tasks_and_goals_it_
     other.problem = "urgent"
     reporter.emit(other)
     assert "mark" not in sent[1][0] and sent[1][0]["named"] == []
+
+
+def test_a_held_hour_sends_every_id_it_named_and_when_it_began():
+    """Review of VL-15200: the ids held records named were lost, and their count was stamped with the send."""
+    sent: list[dict] = []
+    clock, wall = [0.0], [1_000_000.0]
+    reporter = problems.Reporter(
+        "planner", lambda kind, payload, **fields: sent.append(payload), clock=lambda: clock[0], wall=lambda: wall[0]
+    )
+    for n in range(3):
+        clock[0], wall[0] = 60.0 * n, 1_000_000.0 + 60 * n
+        reporter.emit(_record(logging.WARNING, "task %s could not be read", f"t-00000000000{n}"))
+    clock[0] = problems.HOLD_SECONDS + 1
+    reporter.emit(_record(logging.WARNING, "task %s could not be read", "t-000000000009"))
+
+    assert len(sent) == 2
+    held = sent[1]
+    assert held["count"] == 3 and held["named"] == ["t-000000000001", "t-000000000002", "t-000000000009"]
+    assert held["held_since"].startswith("1970-01-12T13:47:40")

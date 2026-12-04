@@ -119,9 +119,12 @@ def harvest_all(
                 with _warned_lock:
                     warned.pop(source, None)
             except Exception as err:  # noqa: BLE001 - one source's failure is its own
-                if _warn_now(source, str(err), warned, clock()):
-                    # A source not set up yet, such as a billing export with no table (docs/specs/system-health.md).
+                warn = _warn_now(source, str(err), warned, clock())
+                if warn and isinstance(err, cloud_source.NoExportTable):
+                    # A billing export with no table yet is the sysadmin's to set up (docs/specs/system-health.md).
                     log.warning("could not harvest %s costs: %s", source, err, extra={"problem": "setup"})
+                elif warn:
+                    log.warning("could not harvest %s costs: %s", source, err)
                 else:
                     log.debug("could not harvest %s costs, again: %s", source, err)
                 store.failed(conn, source, str(err))

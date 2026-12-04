@@ -23,31 +23,35 @@ log = logging.getLogger("meta_harness.health")
 # How many events one read takes, and how many reads one ingest makes at most: a backlog is read over sweeps.
 PAGE = 500
 PAGES = 20
-# How long a problem and its sightings are kept: a week, and a day more so a week's counts are always whole.
-KEPT = timedelta(days=8)
+# How long a problem is kept once it stops: a week, the window its kind and priority are read over.
 WEEK = timedelta(days=7)
+# How old an event must be before it is read: positions come from a sequence, so an event can commit a moment
+# after a later position was read. Reading only what has settled keeps such an event from being skipped.
+SETTLED = timedelta(minutes=1)
 
 
-def _at(event: dict[str, Any]) -> datetime:
+def _at(event: dict[str, Any]) -> datetime | None:
+    """When the event happened, or None when its time cannot be read."""
     text = str(event.get("time_utc") or event.get("created_at") or "")
     try:
         return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
     except ValueError:
-        return datetime.now(UTC)
+        return None
 
 
-def _sighted(conn: psycopg.Connection, event: dict[str, Any]) -> None:
+def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> None:
     """Records one service_problem event: its sighting, and its problem's row as the newest event says it.
-    A version 1 event names its tasks and goals from its message, and says nothing of where it was logged."""
+    A version 1 event names its tasks and goals from its message, says nothing of where it was logged, and
+    leaves a problem's mark as it was; a version 2 event's mark, or none, replaces it."""
     payload = event.get("payload") or {}
     name = str(payload.get("signature") or "")
     if not name:
         return
-    at = _at(event)
     message = str(payload.get("message") or "")
     named = payload.get("named")
     named = sorted({str(n) for n in named}) if isinstance(named, list) else sorted(set(problems.NAMED.findall(message)))
     mark = payload.get("mark") if payload.get("mark") in problems.MARKS else None
+    second = "logger" in payload
     service, level = str(payload.get("service") or "a service"), str(payload.get("level") or "ERROR")
     conn.execute(
         "INSERT INTO planner.health_problem (signature, service, logger, level, path, line, message, mark, "
@@ -56,7 +60,7 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any]) -> None:
         "logger = COALESCE(NULLIF(EXCLUDED.logger, ''), health_problem.logger), level = EXCLUDED.level, "
         "path = COALESCE(NULLIF(EXCLUDED.path, ''), health_problem.path), "
         "line = COALESCE(EXCLUDED.line, health_problem.line), message = EXCLUDED.message, "
-        "mark = COALESCE(EXCLUDED.mark, health_problem.mark), "
+        "mark = CASE WHEN %s THEN EXCLUDED.mark ELSE health_problem.mark END, "
         "first_seen = LEAST(health_problem.first_seen, EXCLUDED.first_seen), "
         "last_seen = GREATEST(health_problem.last_seen, EXCLUDED.last_seen), updated_at = now()",
         (
@@ -70,33 +74,59 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any]) -> None:
             mark,
             at,
             at,
+            second,
         ),
     )
+    count = max(1, int(payload.get("count") or 1))
+    held = _at({"time_utc": payload.get("held_since")}) if payload.get("held_since") else None
+    if held is not None and count > 1 and held < at:
+        # The records the reporter held since its last send happened from held_since on, not when this was sent:
+        # they count then, so a burst days ago does not count as today's. Their row is the event's position, negated.
+        conn.execute(
+            "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (name, -int(event["position"]), held, service, level, count - 1, named),
+        )
+        count = 1
     conn.execute(
         "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-        (name, int(event["position"]), at, service, level, max(1, int(payload.get("count") or 1)), named),
+        (name, int(event["position"]), at, service, level, count, named),
     )
 
 
-def ingest(conn: psycopg.Connection, events: Any) -> int:
-    """Reads the service_problem events after the last position read, each once, and records them. Returns how
-    many it read. A read that fails stops this ingest where it is; the next sweep goes on from there."""
+def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -> int:
+    """Reads the service_problem events after the last position read, each once, and records those of the last
+    week. Returns how many it read. It stops at the first event too new to have settled, which the next sweep
+    reads. A read that fails raises, and the next sweep goes on from where this one stopped."""
+    now = now or datetime.now(UTC)
     read = 0
     for _ in range(PAGES):
+        row = conn.execute("SELECT position FROM planner.health_cursor WHERE id = 1").fetchone()
+        after = int(row[0]) if row else 0
+        page = sorted(events.read(after, PAGE, event_type=problems.EVENT).get("events") or [], key=_position)
+        settled = []
+        for event in page:
+            at = _at(event)
+            if at is not None and now - at < SETTLED:
+                break
+            settled.append((event, at))
         with conn.transaction():
-            row = conn.execute("SELECT position FROM planner.health_cursor WHERE id = 1 FOR UPDATE").fetchone()
-            after = int(row[0]) if row else 0
-            page = events.read(after, PAGE, event_type=problems.EVENT).get("events") or []
-            for event in page:
-                _sighted(conn, event)
-            if page:
-                last = max(int(e["position"]) for e in page)
+            for event, at in settled:
+                # An event older than the week a problem is read over, or with no time, counts for nothing.
+                if at is not None and now - at <= WEEK:
+                    _sighted(conn, event, at)
+            if settled:
+                last = _position(settled[-1][0])
                 conn.execute("UPDATE planner.health_cursor SET position = %s WHERE id = 1", (last,))
-        read += len(page)
-        if len(page) < PAGE:
+        read += len(settled)
+        if len(settled) < PAGE:
             break
     return read
+
+
+def _position(event: dict[str, Any]) -> int:
+    return int(event["position"])
 
 
 def _sightings(conn: psycopg.Connection, since: datetime) -> dict[str, list[rules.Sighting]]:
@@ -120,8 +150,9 @@ def refresh(
     given the problem's service, message and last_at)."""
     now = now or datetime.now(UTC)
     with conn.transaction():
-        conn.execute("DELETE FROM planner.health_sighting WHERE at < %s", (now - KEPT,))
-        conn.execute("DELETE FROM planner.health_problem WHERE last_seen < %s", (now - KEPT,))
+        # A problem unseen for a week is over: one kept, then, always has a sighting in the week it is read over.
+        conn.execute("DELETE FROM planner.health_problem WHERE last_seen < %s", (now - WEEK,))
+        conn.execute("DELETE FROM planner.health_sighting WHERE at < %s", (now - WEEK,))
         week = _sightings(conn, now - WEEK)
         with conn.cursor(row_factory=dict_row) as cur:
             found = cur.execute("SELECT * FROM planner.health_problem ORDER BY last_seen DESC").fetchall()
@@ -148,7 +179,11 @@ def sweep(events: Any, outage: Callable[[dict[str, Any]], bool] = lambda problem
     health is worth no sweep of the planner's, and a failure here is logged and tried again at the next."""
     try:
         with db.connect(autocommit=True) as conn:
-            ingest(conn, events)
+            try:
+                ingest(conn, events)
+            except Exception as err:  # noqa: BLE001 - what is already kept is still worked out below
+                # The event service's own reads retry and log their failure; this says what it held up.
+                log.warning("system health read no new problems this pass: %s. The next pass reads them", err)
             refresh(conn, outage)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         log.error("system health could not be worked out this pass: %s. It is tried again at the next", err)

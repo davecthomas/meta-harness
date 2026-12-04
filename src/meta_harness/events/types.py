@@ -348,6 +348,7 @@ REGISTRY: list[EventType] = [
                 "line": {"type": "integer"},
                 "mark": {"enum": ["setup", "work", "defect"]},
                 "named": {"type": "array", "items": {"type": "string"}},
+                "held_since": {"type": "string"},
             },
             ["service", "level", "signature", "message", "count", "logger", "path", "line", "named"],
         ),

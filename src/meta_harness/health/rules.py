@@ -24,9 +24,9 @@ ERRORS = ("ERROR", "CRITICAL")
 STOPPING = ("scheduler", "run service")
 # How many different tasks or goals a warning may name in a week and still belong to that work.
 SPREAD_WEEK = 3
-# The longest gap between two sightings of a problem that goes on: the reporter sends one at most once an hour,
-# and a sighting comes a little after the hour it counts.
-GAP = timedelta(minutes=90)
+# The longest gap between two sightings of a problem that goes on: the reporter holds a problem an hour, then
+# sends at its next record, so a problem every fifty minutes is sent about every hundred.
+GAP = timedelta(hours=2)
 DAY = timedelta(days=1)
 
 

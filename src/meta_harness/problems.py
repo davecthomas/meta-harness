@@ -87,14 +87,23 @@ def reportable(record: logging.LogRecord) -> bool:
 class Reporter(logging.Handler):
     """Sends each reportable record on as a `service_problem` event, the same one once an hour at most."""
 
-    def __init__(self, service: str, emit: Callable[..., Any], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        service: str,
+        emit: Callable[..., Any],
+        clock: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
+    ) -> None:
         super().__init__(level=logging.WARNING)
         self.service = service
         self._emit = emit
         self._clock = clock
+        self._wall = wall
         self._lock = threading.Lock()
-        # For each problem: when it was last sent, and how many times it has happened since.
-        self._seen: dict[str, tuple[float, int]] = {}
+        # For each problem: when it was last sent, how many times it has happened since, when the first of those
+        # happened (wall clock), and the task and goal ids they named. A held record's ids and time are kept, so
+        # the next send says what the hour held and when, not only what its own record said.
+        self._seen: dict[str, tuple[float, int, float | None, frozenset[str]]] = {}
         self._sending = threading.local()
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -106,15 +115,17 @@ class Reporter(logging.Handler):
                 return
             name = signature(record)
             now = self._clock()
+            message = record.getMessage()
+            named = frozenset(NAMED.findall(message))
             with self._lock:
-                last, waiting = self._seen.get(name, (None, 0))
+                last, waiting, held_since, held_named = self._seen.get(name, (None, 0, None, frozenset()))
                 if last is not None and now - last < HOLD_SECONDS:
-                    self._seen[name] = (last, waiting + 1)
+                    since = held_since if held_since is not None else self._wall()
+                    self._seen[name] = (last, waiting + 1, since, held_named | named)
                     return
-                self._seen[name] = (now, 0)
+                self._seen[name] = (now, 0, None, frozenset())
             self._sending.now = True
             try:
-                message = record.getMessage()
                 marked = mark(record)
                 self._emit(
                     EVENT,
@@ -128,7 +139,9 @@ class Reporter(logging.Handler):
                         "path": where(record),
                         "line": record.lineno,
                         **({"mark": marked} if marked else {}),
-                        "named": sorted(set(NAMED.findall(message))),
+                        "named": sorted(named | held_named),
+                        # When the first held record happened: the held part of `count` is counted then.
+                        **({"held_since": _iso(held_since)} if waiting and held_since is not None else {}),
                     },
                     actor=self.service,
                     schema_version=VERSION,
@@ -137,6 +150,12 @@ class Reporter(logging.Handler):
                 self._sending.now = False
         except Exception:  # noqa: BLE001 - reporting a problem never becomes one
             return
+
+
+def _iso(at: float) -> str:
+    from datetime import UTC, datetime
+
+    return datetime.fromtimestamp(at, UTC).isoformat()
 
 
 def install(service: str, emit: Callable[..., Any]) -> Reporter:

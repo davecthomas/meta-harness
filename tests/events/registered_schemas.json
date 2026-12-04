@@ -3179,6 +3179,9 @@
         "items": {
           "type": "string"
         }
+      },
+      "held_since": {
+        "type": "string"
       }
     },
     "required": [

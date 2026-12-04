@@ -99,11 +99,63 @@ def test_a_sweep_works_out_kinds_and_priority_and_forgets_what_is_older_than_a_w
     assert outage["sig-work"]["kind"] == rules.OUTAGE
 
 
-def test_a_sweep_that_cannot_read_says_so_and_never_raises(caplog):
+def test_a_sweep_that_cannot_read_still_works_out_what_it_keeps_and_never_raises(conn, caplog, monkeypatch):
     class Down:
         def read(self, *args, **kwargs):
             raise ConnectionError("the event service is down")
 
-    with caplog.at_level("ERROR"):
+    worked: list[bool] = []
+    monkeypatch.setattr(store, "refresh", lambda conn, outage: worked.append(True) or [])
+    with caplog.at_level("WARNING"):
         store.sweep(Down())
-    assert any("system health could not be worked out this pass" in r.getMessage() for r in caplog.records)
+    assert worked == [True]
+    assert any("system health read no new problems this pass" in r.getMessage() for r in caplog.records)
+
+
+def test_an_event_too_new_to_have_settled_waits_for_the_next_sweep(conn):
+    events = Events([problem(1, 1), problem(2, 0.001), problem(3, 1)])
+    assert store.ingest(conn, events, now=NOW) == 1
+    assert conn.execute("SELECT position FROM planner.health_cursor").fetchone()[0] == 1
+    assert store.ingest(conn, events, now=NOW + timedelta(minutes=5)) == 2
+
+
+def test_an_event_older_than_a_week_or_with_no_time_counts_for_nothing_and_is_passed(conn):
+    unreadable = {**problem(2, 1, "sig-b"), "time_utc": "not a time"}
+    events = Events([problem(1, 24 * 9, "sig-a"), unreadable, problem(3, 1, "sig-c")])
+    assert store.ingest(conn, events, now=NOW) == 3
+    kept = [r[0] for r in conn.execute("SELECT signature FROM planner.health_problem ORDER BY signature")]
+    assert kept == ["sig-c"]
+    assert conn.execute("SELECT position FROM planner.health_cursor").fetchone()[0] == 3
+
+
+def test_a_version_2_event_sets_the_mark_and_clears_one_its_call_dropped(conn):
+    marked = problem(1, 2, logger="l", path="p", line=1, mark="setup", named=[])
+    store.ingest(conn, Events([marked]), now=NOW)
+    assert conn.execute("SELECT mark FROM planner.health_problem").fetchone()[0] == "setup"
+    # A version 1 event says nothing of a mark, and leaves it.
+    store.ingest(conn, Events([marked, problem(2, 1.5)]), now=NOW)
+    assert conn.execute("SELECT mark FROM planner.health_problem").fetchone()[0] == "setup"
+    store.ingest(
+        conn, Events([marked, problem(2, 1.5), problem(3, 1, logger="l", path="p", line=1, named=[])]), now=NOW
+    )
+    assert conn.execute("SELECT mark FROM planner.health_problem").fetchone()[0] is None
+
+
+def test_a_problem_unseen_for_a_week_is_over(conn):
+    store.ingest(conn, Events([problem(1, 24 * 6.5, "sig-going", named=["t-61885281a206"])]), now=NOW)
+    found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
+    assert found["sig-going"]["kind"] == rules.WORK
+    assert store.refresh(conn, now=NOW + timedelta(days=1)) == []
+
+
+def test_a_held_burst_counts_when_it_happened_not_when_it_was_sent(conn):
+    burst = problem(1, 1, count=30, logger="l", path="p", line=1, named=[])
+    burst["payload"]["held_since"] = (NOW - timedelta(days=5)).isoformat()
+    store.ingest(conn, Events([burst]), now=NOW)
+    rows = conn.execute("SELECT at, count FROM planner.health_sighting ORDER BY at").fetchall()
+    assert [(at.date(), count) for at, count in rows] == [
+        ((NOW - timedelta(days=5)).date(), 29),
+        ((NOW - timedelta(hours=1)).date(), 1),
+    ]
+    found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
+    assert found["sig-a"]["priority"] == rules.NORMAL
