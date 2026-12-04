@@ -51,7 +51,6 @@
  "features/goals/PlanReview.tsx\tname\trefLabel(task.key)",
  "features/goals/PlannerUpdates.tsx\tmessage\terr.message",
  "features/goals/PlannerUpdates.tsx\traw\tread.error",
- "features/goals/RemoveIssue.tsx\tmessage\terr.message",
  "features/goals/SetAside.tsx\tname\trefLabel(issue.ref)",
  "features/goals/SetAside.tsx\tname\trefLabel(issue.ref)",
  "features/goals/SetAside.tsx\tname\trefLabel(issue.ref)",

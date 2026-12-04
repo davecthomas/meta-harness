@@ -76,6 +76,7 @@ from meta_harness.planner import (
     assignees,
     auto_split,
     split_rule,
+    close_removed,
     base_fix,
     follow_ups,
     budget_api,
@@ -2474,6 +2475,7 @@ def create_app(
     aside_api.register(app, operator, load, move, tasks, events, sweep_one)
     specs.register(app, operator, load)
     cancel_issues.register(app, operator, load, tracker, tasks)
+    close_removed.register(app, operator, load, tracker)
     spec_files.register(app, operator, readable, apps)
     issue_finder.register(app, operator, readable, bound_tracker, goal_settings)
 

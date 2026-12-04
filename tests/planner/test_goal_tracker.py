@@ -140,7 +140,7 @@ def test_a_goal_starts_with_jiras_default_project_and_names_only_a_listed_one(wo
     assert listed["jira"]["goal_defaults"] == {"project": "VL"} and listed["github"]["goal_defaults"] == {}
     projects = listed["jira"]["settings"][1]
     assert (projects["kind"], projects["entry"]) == ("entries", "project")
-    assert [s["name"] for s in projects["settings"]] == ["issue_type", "statuses", "pickup_status"]
+    assert [s["name"] for s in projects["settings"]] == ["issue_type", "statuses", "pickup_status", "unplanned_status"]
 
     # A goal that names no project takes the default; one may name another listed project.
     assert _goal(client, tracker_settings={})["tracker_settings"] == {"project": "VL"}
