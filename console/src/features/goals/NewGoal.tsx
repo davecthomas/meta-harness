@@ -33,6 +33,7 @@ import {
   IconPlayerPlay,
   IconWriting,
 } from "@tabler/icons-react";
+import { errorText } from "../../components/ReadFailed";
 import { IssuesPicker } from "./IssuesPicker";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { api, refLabel, type IssueSource, type LabelIssue, type Tracker, type UserSettings } from "../../api";
@@ -248,7 +249,7 @@ export function NewGoal() {
         // A single registered repo is the only choice there is, so it starts chosen.
         if (names.length === 1) setChosen((now) => (now.length ? now : names));
       },
-      (err) => setError(String(err.message ?? err)),
+      (err) => setError(errorText(err)),
     );
     // The form starts from the user's planner defaults, filling only what they haven't touched yet.
     api.settings().then(
@@ -371,7 +372,7 @@ export function NewGoal() {
             setStatement(drafted.statement);
             if (!own.current.title) setTitle(drafted.title);
           },
-          (err) => !stale && setDraftError(err instanceof Error ? err.message : String(err)),
+          (err) => !stale && setDraftError(errorText(err)),
         )
         .finally(() => !stale && setDrafting(false));
     }, 400);
@@ -492,7 +493,7 @@ export function NewGoal() {
       }
       return goal.id;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       return null;
     } finally {
       setSaving(null);
