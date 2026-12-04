@@ -102,7 +102,12 @@ def test_case_03_a_missing_model_key_goes_to_the_person_with_add_a_key_at_every_
 
 
 def test_the_permission_moves_are_named_for_the_console_and_each_says_what_its_button_does():
-    assert set(moves.PERMISSION_MOVES.values()) == {"reconnect_github", "add_model_key", "install_app"}
+    assert set(moves.PERMISSION_MOVES.values()) == {
+        "reconnect_github",
+        "add_model_key",
+        "install_app",
+        "open_egress_setting",
+    }
     assert set(moves.PERMISSION_MOVES.values()) <= set(moves.MOVES)
     assert {p[0] for p in rules.PERMISSIONS.values()} == set(moves.PERMISSION_MOVES)
     assert {p[3] for p in rules.PERMISSIONS.values()} == set(moves.PERMISSION_MOVES.values())

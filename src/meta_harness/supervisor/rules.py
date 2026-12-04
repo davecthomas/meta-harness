@@ -64,6 +64,7 @@ NOT_OUTSIDE = (
     "needs_github_connection",
     "needs_model_key",
     "needs_github_app",
+    "needs_sandbox_change",
 )
 # What only a person can give (failures.PERMISSIONS): the situation, why, the ask, and the move whose button
 # takes them to the fix. Asked at every level of autonomy, never set aside, never tried on a stronger model.
@@ -85,6 +86,13 @@ PERMISSIONS = {
         "Muxxy's GitHub App cannot reach this task's repository",
         "Install Muxxy's GitHub App on the repository, or give it the access it lacks, then retry the task.",
         "install_app",
+    ),
+    # The agent's blocked tool ended the run: what it needed is in the task's facts (blocked_what, blocked_needs).
+    "sandbox": (
+        "needs_sandbox_change",
+        "the sandbox, the run profile or a missing permission stopped the task's run",
+        "Edit the issue so the work needs no more than the sandbox allows, or open the egress setting, then retry the task.",
+        "open_egress_setting",
     ),
 }
 # Situations in which nothing is left to do for a task, and nobody has it: it was canceled, or its goal was and
@@ -233,6 +241,9 @@ class Facts:
     after_outside: bool = False
     # What only a person can give that the task's failure lacked (failures.PERMISSIONS), or empty.
     permission: str = ""
+    # For a run the agent ended with its blocked tool: what stopped it and what it needed, in its words.
+    blocked_what: str = ""
+    blocked_needs: str = ""
     # Whether the wait before the supervisor's next try of a failed task has passed.
     retry_due: bool = False
     # Whether the task failed longer ago than the supervisor retries by itself: an old failure is a person's.
@@ -480,7 +491,8 @@ def _waits_on(decision: Decision, facts: Facts) -> str:
 def _permission(facts: Facts) -> Decision:
     """A task that lacks what only a person can give: asked of them at every level, with the fix as a move."""
     situation, reason, ask, _ = PERMISSIONS[facts.permission]
-    return Decision("operator", situation, reason, ask=ask, kind=situation)
+    named = {"what": facts.blocked_what, "needs": facts.blocked_needs} if facts.permission == "sandbox" else {}
+    return Decision("operator", situation, reason, ask=ask, kind=situation, facts=named)
 
 
 def _decide(facts: Facts) -> Decision:
@@ -1212,6 +1224,7 @@ RULES: dict[str, Rule] = {
     "needs_github_connection": Rule(("needs_github_connection",), _OP),
     "needs_model_key": Rule(("needs_model_key",), _OP),
     "needs_github_app": Rule(("needs_github_app",), _OP),
+    "needs_sandbox_change": Rule(("needs_sandbox_change",), _OP),
     "canceled_pull_open": Rule(("canceled", "goal_ended"), _PLAN),
     "stopped_by_switch": Rule(("stopped_by_switch",), _OP),
     "canceled_with_pull_request": Rule(("canceled_with_pull_request",), _OP),
