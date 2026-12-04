@@ -1,0 +1,177 @@
+"""The Inbox's items that inform: decided on the server, a sysadmin's alone, never a need, gone once read
+(planner/informs.py, docs/specs/system-health.md, Notifications)."""
+
+import logging
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+
+import pytest
+from fastapi.testclient import TestClient
+
+from meta_harness import db
+from meta_harness.planner import informs, needs
+from meta_harness.planner.service import create_app
+
+from .test_planner import Events, FakeTasks, FakeTracker, _no_title, migrated  # noqa: F401
+
+pytestmark = pytest.mark.db
+
+ISSUE = "https://tracker.example/VL-1"
+
+
+def _as(who: str, role: str) -> dict[str, str]:
+    return {"Authorization": "Bearer svc", "X-MH-Actor": who, "X-MH-Role": role}
+
+
+ROOT = _as("root@example.com", "admin")
+ANA = _as("ana@example.com", "user")
+World = tuple[TestClient, Events, str]
+
+
+def _event(events: Events, event_type: str, payload: dict[str, Any], at: datetime | None = None) -> None:
+    events.emit(event_type, payload, time_utc=(at or datetime.now(UTC)).isoformat())
+
+
+def _app(events: Events) -> Any:
+    return create_app(
+        events, cast(Any, FakeTracker()), cast(Any, FakeTasks()), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+
+
+@pytest.fixture
+def world(migrated: Any) -> Iterator[World]:  # noqa: F811
+    signature = f"sig-{uuid.uuid4().hex}"
+    now = datetime.now(UTC)
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.health_problem (signature, service, level, message, first_seen, last_seen, "
+            "issue_url) VALUES (%s, 'planner', 'ERROR', 'could not write the update', %s, %s, %s)",
+            (signature, now, now, ISSUE),
+        )
+    informs.forget()
+    events = Events()
+    with TestClient(_app(events)) as http:
+        yield http, events, signature
+    informs.forget()
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.health_problem WHERE signature = %s", (signature,))
+        conn.execute(
+            "DELETE FROM planner.inbox_read WHERE operator IN ('root@example.com', 'ana@example.com', 'ops@example.com')"
+        )
+
+
+def _served(http: TestClient, who: dict[str, str]) -> dict[str, Any]:
+    response = http.get("/v1/needs", headers=who)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _filed(events: Events, signature: str, **more: Any) -> None:
+    _event(events, "health_issue_filed", {"signature": signature, "ref": "VL-1", "by": "automatic", **more})
+
+
+def test_an_issue_filed_on_its_own_informs_a_sysadmin_with_its_link_and_is_no_need(world: World) -> None:
+    http, events, signature = world
+    _filed(events, signature)
+    # One a sysadmin filed by the button is theirs already: it informs nobody.
+    _event(events, "health_issue_filed", {"signature": signature, "ref": "VL-1", "by": "root@example.com"})
+    served = _served(http, ROOT)
+    assert [(i["kind"], i["title"], i["href"], i["to"]) for i in served["informs"]] == [
+        ("issue_filed", "could not write the update", ISSUE, "")
+    ]
+    # Never counted, never a need.
+    assert served["count"] == len(served["needs"])
+    assert not {i["key"] for i in served["informs"]} & {n["key"] for n in served["needs"]}
+
+
+def test_the_link_the_filing_recorded_comes_before_the_one_kept_now(world: World) -> None:
+    http, events, signature = world
+    _filed(events, signature, url="https://tracker.example/VL-2")
+    assert [i["href"] for i in _served(http, ROOT)["informs"]] == ["https://tracker.example/VL-2"]
+
+
+def test_only_a_sysadmin_is_informed_or_marks_an_item_read(world: World) -> None:
+    http, events, signature = world
+    _filed(events, signature)
+    assert _served(http, ANA)["informs"] == []
+    key = _served(http, ROOT)["informs"][0]["key"]
+    assert http.post("/v1/sysadmin/informs/read", json={"keys": [key]}, headers=ANA).status_code == 403
+    assert [i["key"] for i in _served(http, ROOT)["informs"]] == [key]
+
+
+def test_an_item_read_leaves_that_sysadmins_inbox_alone(world: World) -> None:
+    http, events, signature = world
+    _filed(events, signature)
+    key = _served(http, ROOT)["informs"][0]["key"]
+    marked = http.post("/v1/sysadmin/informs/read", json={"keys": [key]}, headers=ROOT)
+    assert marked.status_code == 200 and marked.json() == {"read": 1}
+    assert _served(http, ROOT)["informs"] == []
+    other = _as("ops@example.com", "admin")
+    assert [i["key"] for i in _served(http, other)["informs"]] == [key]
+
+
+def test_a_read_older_than_an_item_is_listed_is_forgotten(world: World) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.inbox_read (operator, key, read_at) VALUES ('root@example.com', 'old', %s)",
+            (datetime.now(UTC) - informs.KEPT - timedelta(hours=1),),
+        )
+    informs.mark_read("root@example.com", ["new"])
+    with db.connect(autocommit=True) as conn:
+        kept = conn.execute("SELECT key FROM planner.inbox_read WHERE operator = 'root@example.com'").fetchall()
+    assert kept == [("new",)]
+
+
+def test_a_goal_started_on_its_own_links_to_the_goal_and_one_a_sysadmin_started_informs_nobody(world: World) -> None:
+    http, events, signature = world
+    _event(events, "health_goal_started", {"signature": signature, "goal_id": "g-1", "by": "auto_start"})
+    _event(events, "health_goal_started", {"signature": signature, "goal_id": "g-2", "by": "root@example.com"})
+    assert [(i["kind"], i["to"]) for i in _served(http, ROOT)["informs"]] == [("goal_started", "/goals/g-1")]
+
+
+def test_an_item_older_than_a_week_or_of_no_time_is_not_listed(world: World) -> None:
+    http, events, signature = world
+    _filed(events, signature)
+    events.stored[next(iter(events.stored))]["time_utc"] = (datetime.now(UTC) - informs.KEPT * 2).isoformat()
+    events.emit("health_issue_filed", {"signature": signature, "ref": "VL-1", "by": "automatic"})
+    assert _served(http, ROOT)["informs"] == []
+
+
+def test_the_items_are_worked_out_once_for_every_poll_in_a_while(world: World) -> None:
+    http, events, signature = world
+    reads: list[dict[str, Any]] = []
+    first = events.read
+
+    def counted(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        if "health_issue_filed" in str(kwargs.get("event_type")):
+            reads.append(kwargs)
+        return first(*args, **kwargs)
+
+    events.read = counted  # type: ignore[method-assign]
+    _filed(events, signature)
+    _served(http, ROOT)
+    _served(http, _as("ops@example.com", "admin"))
+    assert len(reads) == 1 and reads[0]["since"]
+
+
+def test_an_unreadable_event_service_informs_of_nothing_and_is_logged_once(
+    migrated: Any,  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Broken(Events):
+        def read(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("down")
+
+    informs.forget()
+    needs._informs_down.clear()
+    with TestClient(_app(Broken())) as http, caplog.at_level(logging.INFO, "meta_harness.planner"):
+        served = _served(http, ROOT)
+        _served(http, ROOT)
+    assert served["informs"] == []
+    assert "check_events" in {n["action"] for n in served["needs"]}
+    said = [r for r in caplog.records if "what informs a sysadmin could not be read" in r.getMessage()]
+    assert [r.levelno for r in said] == [logging.INFO]
+    needs._informs_down.clear()

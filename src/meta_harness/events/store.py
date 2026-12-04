@@ -153,6 +153,11 @@ def _where(filters: dict[str, str]) -> tuple[str, list[Any]]:
             )
             params += [goals, goals, goals]
             continue
+        if column == "since":
+            # Events at or after a time, which the (event_type, time_utc) index serves with an event_type filter.
+            clauses.append("time_utc >= %s")
+            params.append(value)
+            continue
         if column not in FILTER_COLUMNS:
             raise ValueError(f"unknown filter {column}")
         values = [v for v in value.split(",") if v]

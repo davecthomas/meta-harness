@@ -172,11 +172,15 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         from_position: int = 0,
         before_position: int | None = None,
         limit: int = Query(500, ge=1, le=5000),
+        since: datetime | None = None,
         who: str = Depends(service),
     ) -> dict[str, Any]:
         """A comma-separated filter value matches any of its parts. before_position returns the last
-        `limit` events before it, for paging back. goal_id: a goal's own events and its tasks'."""
+        `limit` events before it, for paging back. goal_id: a goal's own events and its tasks'. since: only
+        events at or after that time."""
         filters = _filters(run_id, task_id, event_type, source, goal_id)
+        if since is not None:
+            filters["since"] = since.isoformat()
         with app.state.pool.connection() as conn:
             events = store.read(conn, filters, from_position, limit, before_position)
             latest = conn.execute("SELECT coalesce(max(position), 0) FROM events.event").fetchone()[0]

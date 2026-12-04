@@ -1155,6 +1155,12 @@ id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the
 repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base. Each pull request
 in `GET /v1/activity` has `held_by`.
 
+`GET /v1/needs` also serves `informs` to a sysadmin: what System health did on its own, such as an issue it filed
+or a goal it started. `planner/informs.py` decides each item from the event that records it. An item has a link
+and no action, is not counted, and leaves that sysadmin's Inbox once they open it or mark all read
+(`POST /v1/sysadmin/informs/read`, kept in `planner.inbox_read` for a week). The planner reads the last week's
+events by time (`GET /v1/events?since=`) at most once in 30 seconds for every sysadmin's poll.
+
 ## Routing
 
 Routing chooses a **tier** for each task. A tier has an ordered list of **candidates** and a thinking level. A

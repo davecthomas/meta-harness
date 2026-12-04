@@ -307,6 +307,7 @@ notification for each new need when the user turned notifications on.
 | What happened | Where it shows |
 |---|---|
 | A `defect` became high | Needs you (`file_health_issue` or `start_health_goal`), unless an automatic setting acts first |
+| An issue filed on its own (`file_issues` automatic) | The Inbox, as an item with no button, cleared when read, linking to the issue |
 | A sysadmin goal started on its own | The Inbox, as an item with no button, cleared when read, linking to the goal |
 | A sysadmin goal's plan or pull request waits | Needs you (`review_health_fix`) |
 | A fix was verified | The Health page row, and the issue's closing comment |
@@ -315,7 +316,10 @@ notification for each new need when the user turned notifications on.
 | A `setup` problem with an action | Needs you, as that action (`grant_github` or `fix_setting`) |
 
 The Inbox gains items that inform and ask nothing. It lists them below the needs and never counts them in
-the number in the bar.
+the number in the bar. `GET /v1/needs` serves them to a sysadmin as `informs`, each decided in
+`planner/informs.py` from the event that records it (`health_issue_filed` or `health_goal_started` with `by` set
+to `automatic` or `auto_start`). Each is cleared for the sysadmin who opens it, and a new one shows a browser
+notification as a new need does.
 
 ## Events
 

@@ -69,7 +69,7 @@ def test_the_needs_endpoint_serves_held_work_apart_and_never_counts_it(monkeypat
 
     answer = TestClient(app).get("/v1/needs").json()
 
-    assert answer == {"needs": asked, "count": 1, "waiting": held}
+    assert answer == {"needs": asked, "count": 1, "waiting": held, "informs": []}
 
 
 def test_the_task_api_lists_the_tasks_an_outside_system_holds():
