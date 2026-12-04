@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, type ButtonProps } from "@mantine/core";
 import { afterFailedChange } from "../client";
+import { errorText } from "./ReadFailed";
 
 // A button that asks first. For an action that cannot be taken back, or that stops or ships work: the dialog
 // says what will happen, in full, and the action runs only on its own button. While it runs the button shows
@@ -32,7 +33,7 @@ export function ConfirmButton(props: ButtonProps & {
       await onConfirm();
       setAsking(false);
     } catch (err) {
-      setFailed(err instanceof Error ? err.message : String(err));
+      setFailed(errorText(err));
       setAfter(afterFailedChange(err));
     } finally {
       setBusy(false);
