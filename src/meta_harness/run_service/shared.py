@@ -244,6 +244,8 @@ class HarnessResult:
     error: str | None = None
     # A review run's verdict, from submit_review: {"verdict", "summary", "findings"}. None for any other run.
     review: dict[str, Any] | None = None
+    # What the agent's blocked tool reported when the run ended `blocked`: {"what", "needs"}. None for any other run.
+    blocked: dict[str, Any] | None = None
 
 
 @dataclass

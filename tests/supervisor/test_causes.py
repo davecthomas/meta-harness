@@ -57,6 +57,7 @@ RECORDED = {
     "every_candidate_failed": ("every_candidate_failed", "every candidate failed (3 runs)"),
     "no_attempt_finished": ("no_attempt_finished", "none of the 3 attempts finished"),
     "nothing_changed": ("nothing_changed", "pi changed nothing"),
+    "sandbox_blocked": ("sandbox_blocked", "run 1 ended blocked: the sandbox refused a host; it needs egress to it"),
     "spend_limit_used": ("spend_limit_used", "the task spent its $5.00 spend limit after 3 runs"),
     "fix_rounds_used": ("fix_rounds_used", "the review loop used its 3 fix rounds"),
     "clean_conflict_no_round": (
