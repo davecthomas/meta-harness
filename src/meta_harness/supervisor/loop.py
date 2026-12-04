@@ -234,7 +234,7 @@ class Supervisor:
                     task_id=task["id"],
                     actor="supervisor",
                     # The version that carries what a person reads at the goal's autonomy (said.py `served`).
-                    schema_version=4,
+                    schema_version=5,
                 )
             if decision.action and _due(decision, earlier if not changed else None, now):
                 await self._act(task, goal, pull, decision, result)

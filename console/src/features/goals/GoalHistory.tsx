@@ -56,7 +56,8 @@ function GoalItem({ goal }: { goal: Goal }) {
 }
 
 // A goal's tasks in the order they ask for attention: those that need you, then those being worked on, then
-// those waiting. Finished ones fold into one row. The planner's own planning runs are left out: the goal's page
+// those waiting. Finished ones fold into one row at the top that says how many of all are done, so a long list of
+// open ones never hides that work is done. The planner's own planning runs are left out: the goal's page
 // has its plan. Read only while the goal is open. Which ones need you is the list of needs' to say (needsYou.ts).
 const MOVING = new Set(["running", "in_review", "taken_over", "ready"]);
 const FINISHED = new Set(["closed", "canceled"]);
@@ -88,8 +89,8 @@ function GoalTasks({ goalId }: { goalId: string }) {
   return (
     <>
       {error && <TreeNote error>{readFailed("its tasks", error)}</TreeNote>}
+      {done.length > 0 && <PastGroup label={`${done.length} of ${tasks.length} done`}>{done.map(leaf)}</PastGroup>}
       {live.map(leaf)}
-      {done.length > 0 && <PastGroup label={`Finished (${done.length})`}>{done.map(leaf)}</PastGroup>}
     </>
   );
 }

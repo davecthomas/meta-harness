@@ -1,6 +1,6 @@
 // What Muxxy says to a person about its work, beside src/meta_harness/said.py.
 //
-// A status change or decision recorded with a kind comes with the server's words for it at every voice
+// A status change or decision recorded with a kind comes with the server's words for it at every tone and detail
 // (`sayServed`): the console draws those. A reason from before kinds was written for the log: it may carry a
 // commit hash, a model's id, a code host's API path and the JSON it answered, a field name or an exception's
 // text. `say` cleans it, by the same rules as the server's cleaner, at the tone and detail of the reader's own
@@ -122,13 +122,16 @@ export function sayInline(raw: string | null | undefined, at: Voice = current): 
 }
 
 // What the server says a person reads for a status change or decision (said.py `served`): the kind's sentence,
-// or the reason cleaned, at every voice. The task read carries it as `said`, and task_status_changed v2 and
-// task_standing v3 events carry it too.
+// or the reason cleaned, worded for every tone and detail setting. The task read carries it as `said`, and
+// task_status_changed v3 and task_standing v5 events carry it too.
 export interface Served {
   text: string;
   raw: string;
   kind: string | null;
-  voices: Record<string, string>;
+  // The sentence for each tone and detail setting, by "tone.detail".
+  wordings: Record<string, string>;
+  // The same, as records saved before the rename call it. A later pull request drops it.
+  voices?: Record<string, string>;
   // When what the sentence says happens next is due, as an ISO time; the sentence names it in UTC.
   until?: string | null;
   // Each issue, task, pull request or goal the sentence names. `label` is as the sentence writes it.
@@ -145,7 +148,7 @@ export interface Ref {
 // is what an event or a task from before kinds has.
 export function sayServed(served: Partial<Served> | null | undefined, raw?: string | null, at: Voice = current): string {
   const { tone, detail } = at;
-  const words = served?.voices?.[`${tone}.${detail}`];
+  const words = (served?.wordings ?? served?.voices)?.[`${tone}.${detail}`];
   if (words) return words;
   return say(served?.raw ?? raw, at);
 }
