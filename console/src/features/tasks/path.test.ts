@@ -33,8 +33,6 @@ test("a task that merges on its first review is one row, from its wait to its me
   expect(path[0].end).not.toBeNull();
   expect(path[1]).toMatchObject({ usd: 3.5, turns: 10, tone: "ok", candidate: "harness:pi-careful/claude:claude-opus-5-5" });
   expect(path[4]).toMatchObject({ verdict: "clean", tone: "ok", detail: "Clean", runId: "t:run-2" });
-  // A closed task is nowhere now.
-  expect(path.some((s) => s.now)).toBe(false);
   expect(totals(path)).toMatchObject({ runs: 2, rounds: 1, usd: 3.69 });
 });
 
@@ -52,7 +50,6 @@ test("each review that asks for changes sends the task back to a new row, with w
     ["Fix run", "Waiting for the pull request's checks"],
   ]);
   expect(all.map((r) => r.back)).toEqual(["", "3 findings to fix", "1 finding to fix"]);
-  expect(path.at(-1)!.now).toBe(true);
 });
 
 test("a hold for budget is a wait with its reason, how long it lasted, and what the operator answered", () => {
@@ -83,13 +80,14 @@ test("a task the supervisor sends back for its merge shows where it was parked, 
     ev("task_status_changed", { from: "running", to: "review_unresolved", reason: "fix round 3 changed nothing" }, 1),
   ]);
   const parked = path.find((s) => s.title.startsWith("Ready to merge"))!;
-  expect(parked).toMatchObject({ kind: "parked", column: 4, notes: ["Needs you: Merge the pull request."] });
+  // The path draws no ask: who a step waits on is the standing's to say.
+  expect(parked).toMatchObject({ kind: "parked", column: 4, notes: [] });
   expect(Date.parse(parked.end!) - Date.parse(parked.start)).toBe(7260_000);
   const all = rows(path);
   expect(all[1].steps.map((s) => s.title)).toEqual(["Sent back for its merge by the Task Manager", "Fix run", "Review unresolved"]);
   expect(all[1].steps[0].detail).toBe("its pull request conflicts with its base");
   expect(all[1].back).toBe("Sent back for its merge by the Task Manager");
-  expect(path.at(-1)).toMatchObject({ title: "Review unresolved", now: true, end: null });
+  expect(path.at(-1)).toMatchObject({ title: "Review unresolved", end: null });
 });
 
 test("a task held by the scheduler and failed on its first run jumps from its run to its end", () => {
@@ -138,7 +136,7 @@ test("a task waiting for the code host's checks says so, after its pull request 
     ev("pull_request_opened", { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }, 4),
   ];
   const waiting = steps(opened).at(-1)!;
-  expect([waiting.title, waiting.kind, waiting.end, waiting.now]).toEqual(["Waiting for the pull request's checks", "checks", null, true]);
+  expect([waiting.title, waiting.kind, waiting.end]).toEqual(["Waiting for the pull request's checks", "checks", null]);
   expect(waiting.url).toBe("https://github.com/o/r/pull/9/checks");
   // A first run that has just finished has no pull request yet: it is being published, not checked.
   expect(steps(opened.slice(0, -1)).at(-1)!.kind).toBe("run");

@@ -535,7 +535,7 @@ async def _wait_ready(sandbox: Sandbox, run_id: str, ref: str) -> None:
                     answer = await http.post("/token", json={"token": sandbox.token}, timeout=5.0)
                     claimed = answer.status_code in (200, 409, 401)
                     if not claimed:
-                        last = f"POST /token answered {answer.status_code}: {answer.text[:200]}"
+                        last = f"POST /token answered {answer.status_code}: {answer.text}"
                         await asyncio.sleep(0.5)
                         continue
                 response = await http.get("/health", timeout=5.0)
