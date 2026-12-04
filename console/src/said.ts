@@ -131,6 +131,14 @@ export interface Served {
   voices: Record<string, string>;
   // When what the sentence says happens next is due, as an ISO time; the sentence names it in UTC.
   until?: string | null;
+  // Each issue, task, pull request or goal the sentence names. `label` is as the sentence writes it.
+  refs?: Ref[];
+}
+
+export interface Ref {
+  type: "issue" | "task" | "pull_request" | "goal";
+  label: string;
+  address: string;
 }
 
 // The words to show: the server's at the reader's voice when it sent them, else the reason cleaned here, which
