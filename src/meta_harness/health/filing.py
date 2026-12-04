@@ -40,6 +40,7 @@ from typing import Any
 
 import httpx
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from meta_harness import charter, db, outbound, retrying
@@ -563,10 +564,10 @@ def _record(signature: str, ref: str, url: str, by: str, noted: dict[str, Any], 
 
 
 def _set(signature: str, **values: Any) -> None:
-    columns = ", ".join(f"{name} = %s" for name in values)
+    columns = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(name)) for name in values)
     with db.connect(autocommit=True) as conn:
         conn.execute(
-            f"UPDATE planner.health_problem SET {columns} WHERE signature = %s",
+            sql.SQL("UPDATE planner.health_problem SET {} WHERE signature = %s").format(columns),
             (*[Jsonb(v) if isinstance(v, dict) else v for v in values.values()], signature),
         )
 

@@ -63,7 +63,7 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
         "ON CONFLICT (signature) DO UPDATE SET service = EXCLUDED.service, "
         # The three newest different messages, which a filed issue quotes.
         "samples = CASE WHEN EXCLUDED.message = ANY(health_problem.samples) THEN health_problem.samples "
-        f"ELSE (ARRAY[EXCLUDED.message] || health_problem.samples)[1:{SAMPLES}] END, "
+        "ELSE (ARRAY[EXCLUDED.message] || health_problem.samples)[1:%s] END, "
         "logger = COALESCE(NULLIF(EXCLUDED.logger, ''), health_problem.logger), level = EXCLUDED.level, "
         "path = COALESCE(NULLIF(EXCLUDED.path, ''), health_problem.path), "
         "line = COALESCE(EXCLUDED.line, health_problem.line), message = EXCLUDED.message, "
@@ -84,6 +84,7 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
             at,
             at,
             message,
+            SAMPLES,
             second,
         ),
     )
