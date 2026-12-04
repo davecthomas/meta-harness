@@ -35,6 +35,16 @@ def test_each_status_offers_its_owner_the_goals_controls_best_first_at_every_aut
 
 
 @pytest.mark.parametrize("autonomy", AUTONOMY)
+def test_a_goal_that_only_planned_offers_build_this_plan_once_its_plan_is_approved(autonomy):
+    planned = _goal("paused", autonomy, started_at=None, plan_only=True, plan_approved_at="2026-12-04T15:00:00+00:00")
+    assert goal_moves.for_goal(planned) == ["build", "cancel"]
+    # Paused while it still plans: its plan is not approved, so there is nothing to build yet.
+    assert goal_moves.for_goal(_goal("paused", autonomy, started_at=None, plan_only=True)) == ["start", "cancel"]
+    # Once it builds, it is a goal like any other.
+    assert goal_moves.for_goal(_goal("active", autonomy, plan_only=False)) == ["sweep", "pause", "cancel"]
+
+
+@pytest.mark.parametrize("autonomy", AUTONOMY)
 def test_raising_the_budget_is_always_the_owners_and_comes_first_once_the_budget_stops_the_goal(autonomy):
     over = _goal("active", autonomy, max_usd="10", budget_block_at="11", cost_usd="10.50")
     assert goal_moves.for_goal(over) == ["raise_budget", "sweep", "pause", "cancel"]
