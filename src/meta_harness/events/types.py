@@ -353,6 +353,40 @@ REGISTRY: list[EventType] = [
             ["service", "level", "signature", "message", "count", "logger", "path", "line", "named"],
         ),
     ),
+    # The same, with a signature that includes the file the log call is in, so two files logging the same words
+    # under the same logger are two problems, and template_signature, the version 2 signature (problems.py).
+    EventType(
+        "service_problem",
+        3,
+        _object(
+            {
+                "service": {"type": "string"},
+                "level": {"type": "string"},
+                "signature": {"type": "string"},
+                "template_signature": {"type": "string"},
+                "message": {"type": "string"},
+                "count": {"type": "integer"},
+                "logger": {"type": "string"},
+                "path": {"type": "string"},
+                "line": {"type": "integer"},
+                "mark": {"enum": ["setup", "work", "defect"]},
+                "named": {"type": "array", "items": {"type": "string"}},
+                "held_since": {"type": "string"},
+            },
+            [
+                "service",
+                "level",
+                "signature",
+                "template_signature",
+                "message",
+                "count",
+                "logger",
+                "path",
+                "line",
+                "named",
+            ],
+        ),
+    ),
     # A person pressed Restart checks: the task's pull request was closed and reopened so GitHub starts its
     # checks again (planner/restart_checks_api.py)
     EventType(

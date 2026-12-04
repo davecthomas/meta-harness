@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import psycopg
+from psycopg import sql
 from psycopg.rows import dict_row
 
 from meta_harness import db, problems
@@ -37,6 +38,8 @@ OWN_PATHS = ("meta_harness/health/", "meta_harness/planner/health_api.py")
 OWN_WORDS = "system health"
 # How many of a problem's different messages are kept for the issue it is filed as.
 SAMPLES = 3
+# The first entry of a sysadmin goal's source; the second is its problem's signature (health/goals.py).
+SOURCE = "system_health"
 
 
 def _at(event: dict[str, Any]) -> datetime | None:
@@ -48,12 +51,23 @@ def _at(event: dict[str, Any]) -> datetime | None:
         return None
 
 
+def signed(payload: dict[str, Any]) -> tuple[str, str]:
+    """The signature of the problem a service_problem event reports, and its template signature. Version 3 sends
+    both. A version 2 event's signature is the template alone, so the problem's is worked out from it and the
+    event's path, as version 3 would have sent it; a version 1 event says no path, and its signature is both."""
+    name = str(payload.get("signature") or "")
+    if payload.get("template_signature"):
+        return name, str(payload["template_signature"])
+    path = str(payload.get("path") or "")
+    return (problems.with_path(name, path) if name and path else name), name
+
+
 def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> None:
     """Records one service_problem event: its sighting, and its problem's row as the newest event says it.
     A version 1 event names its tasks and goals from its message, says nothing of where it was logged, and
     leaves a problem's mark as it was; a version 2 event's mark, or none, replaces it."""
     payload = event.get("payload") or {}
-    name = str(payload.get("signature") or "")
+    name, template = signed(payload)
     if not name:
         return
     message = str(payload.get("message") or "")
@@ -63,9 +77,10 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
     second = "logger" in payload
     service, level = str(payload.get("service") or "a service"), str(payload.get("level") or "ERROR")
     conn.execute(
-        "INSERT INTO planner.health_problem (signature, service, logger, level, path, line, message, mark, "
-        "first_seen, last_seen, samples) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, ARRAY[%s]) "
+        "INSERT INTO planner.health_problem (signature, template_signature, service, logger, level, path, line, "
+        "message, mark, first_seen, last_seen, samples) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, ARRAY[%s]) "
         "ON CONFLICT (signature) DO UPDATE SET service = EXCLUDED.service, "
+        "template_signature = COALESCE(health_problem.template_signature, EXCLUDED.template_signature), "
         # The three newest different messages, which a filed issue quotes.
         "samples = CASE WHEN EXCLUDED.message = ANY(health_problem.samples) THEN health_problem.samples "
         "ELSE (ARRAY[EXCLUDED.message] || health_problem.samples)[1:%s] END, "
@@ -79,6 +94,7 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
         "last_seen = GREATEST(health_problem.last_seen, EXCLUDED.last_seen), updated_at = now()",
         (
             name,
+            template,
             service,
             str(payload.get("logger") or ""),
             level,
@@ -111,11 +127,84 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
     )
 
 
+# Every table that names a problem by its signature, besides health_problem: what resign moves with a row.
+NAMED_BY_SIGNATURE = ("planner.health_sighting", "planner.health_auto_start", "planner.health_spend")
+
+
+def resign(conn: psycopg.Connection) -> int:
+    """Moves each row keyed before a problem's signature included its file (no template_signature) to the signature
+    version 3 sends for it, so the next event of the problem finds its row. The row moves whole, with every choice a
+    sysadmin made on it, its issue, its goal and its fix, and so do its sightings, its automatic starts, its spend
+    and its sysadmin goal's source. Its old signature is kept as its template signature, which its issue's body
+    names, so filing finds that issue again (health/filing.py). A row with no path keeps its signature: a version 1
+    event has none either. Returns how many rows moved.
+
+    It runs before each ingest. The planner still running the old code keys rows by the old signature until it
+    restarts, so a one-time migration could leave rows it wrote after: this finds those too."""
+    moved = 0
+    with conn.transaction():
+        rows = conn.execute(
+            "SELECT signature, path FROM planner.health_problem WHERE template_signature IS NULL ORDER BY signature "
+            "FOR UPDATE"
+        ).fetchall()
+        if not rows:
+            return 0
+        columns = [
+            str(c.name)
+            for c in conn.execute("SELECT * FROM planner.health_problem LIMIT 0").description or []
+            if c.name not in ("signature", "template_signature")
+        ]
+        for old, path in rows:
+            new = problems.with_path(old, path) if path else old
+            taken = (
+                new != old
+                and conn.execute("SELECT 1 FROM planner.health_problem WHERE signature = %s", (new,)).fetchone()
+            )
+            if new == old or taken:
+                if taken:
+                    # Only a row the new code keyed already holds it, so neither is dropped: the old one keeps its
+                    # signature, its choices with it, and is forgotten after its quiet week like any other.
+                    log.info(
+                        "system health kept problem %s under its old signature, since %s already holds its new one",
+                        old, new,
+                    )  # fmt: skip
+                conn.execute(
+                    "UPDATE planner.health_problem SET template_signature = signature WHERE signature = %s", (old,)
+                )
+                continue
+            listed = sql.SQL(", ").join(sql.Identifier(c) for c in columns)
+            conn.execute(
+                sql.SQL(
+                    "INSERT INTO planner.health_problem (signature, template_signature, {columns}) "
+                    "SELECT %s, signature, {columns} FROM planner.health_problem WHERE signature = %s"
+                ).format(columns=listed),
+                (new, old),
+            )
+            for table in NAMED_BY_SIGNATURE:
+                conn.execute(
+                    sql.SQL("UPDATE {} SET signature = %s WHERE signature = %s").format(
+                        sql.Identifier(*table.split("."))
+                    ),
+                    (new, old),
+                )
+            conn.execute(
+                "UPDATE planner.goal SET source = ARRAY[%s, %s]::text[] WHERE source = ARRAY[%s, %s]::text[]",
+                (SOURCE, new, SOURCE, old),
+            )
+            conn.execute("DELETE FROM planner.health_problem WHERE signature = %s", (old,))
+            moved += 1
+    if moved:
+        log.info("system health moved %s problems to signatures that include their file", moved)
+    return moved
+
+
 def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -> int:
     """Reads the service_problem events after the last position read, each once, and records those of the last
     week. Returns how many it read. It stops at the first event too new to have settled, which the next sweep
-    reads. A read that fails raises, and the next sweep goes on from where this one stopped."""
+    reads. A read that fails raises, and the next sweep goes on from where this one stopped. A row keyed before
+    signatures included the file is moved first (resign)."""
     now = now or datetime.now(UTC)
+    resign(conn)
     read = 0
     through: datetime | None = None
     for _ in range(PAGES):

@@ -15,11 +15,15 @@ What is sent:
 
 The same problem is sent once an hour at most, with how many times it happened since it was last sent, so a
 problem that repeats every few seconds is one item and not a flood. A problem is the same when the same line
-of code logged it: its logger and its message before the values were filled in.
+of code logged it: its logger, its message before the values were filled in, and the file the call is in. Two
+files that log the same words under the same logger are two problems. The hold lives in the service's memory, so
+a restart, a deploy included, sends each problem again at its next record.
 
 Version 2 of the event also says where the problem was logged (its logger, file and line), the kind its log
 call marked it with, if any (`extra={"problem": "setup"}`), and the task and goal ids its message named. System
 health (meta_harness/health) keeps each problem for a week from these, and works out its kind and priority.
+Version 3's signature includes the file, and `template_signature` is the version 2 signature (the logger and the
+message template alone), which an issue System health filed before version 3 names.
 
 A service calls `install` once at startup. Nothing here raises: a problem that cannot be reported is dropped,
 since reporting it is not worth a service.
@@ -47,8 +51,8 @@ SKIPPED = ("meta_harness.events", "meta_harness.problems", "httpx", "httpcore", 
 MARKS = ("setup", "work", "defect")
 # A task's or a goal's id in a message: what the problem is about.
 NAMED = re.compile(r"\b[tg]-[0-9a-f]{12}\b")
-# The event's version with where the problem was logged, its mark and what it named.
-VERSION = 2
+# The event's version whose signature includes the file that logged the problem.
+VERSION = 3
 
 
 def where(record: logging.LogRecord) -> str:
@@ -64,9 +68,22 @@ def mark(record: logging.LogRecord) -> str | None:
     return found if found in MARKS else None
 
 
-def signature(record: logging.LogRecord) -> str:
-    """A problem's name: the same for every record the same line of code logs, whatever its values."""
+def template_signature(record: logging.LogRecord) -> str:
+    """The record's logger and message template, whatever its values: a problem's signature before version 3, which
+    gave two files logging the same words under the same logger one signature."""
     return hashlib.sha256(f"{record.name}\x1f{record.msg}".encode()).hexdigest()[:16]
+
+
+def with_path(template: str, path: str) -> str:
+    """The signature of the problem a template signature names in one file. System health works it out for a row
+    or a version 2 event from its template signature and path, so it matches what version 3 sends."""
+    return hashlib.sha256(f"{template}\x1f{path}".encode()).hexdigest()[:16]
+
+
+def signature(record: logging.LogRecord) -> str:
+    """A problem's name: the same for every record the same line of code logs, whatever its values, and different
+    for each file that logs the same words under the same logger."""
+    return with_path(template_signature(record), where(record))
 
 
 def reportable(record: logging.LogRecord) -> bool:
@@ -133,6 +150,7 @@ class Reporter(logging.Handler):
                         "service": self.service,
                         "level": record.levelname,
                         "signature": name,
+                        "template_signature": template_signature(record),
                         "message": message[:MESSAGE_CHARS],
                         "count": waiting + 1,
                         "logger": record.name,

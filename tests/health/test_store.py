@@ -1,5 +1,6 @@
 """Each logged problem kept for a week, read from its events once each (VL-15200)."""
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -35,6 +36,7 @@ class Events:
 
 
 def problem(position: int, hours_ago: float, signature: str = "sig-a", **payload) -> dict:
+    """A service_problem event as version 3 sends it; a payload's own fields replace the defaults."""
     return {
         "position": position,
         "time_utc": (NOW - timedelta(hours=hours_ago)).isoformat(),
@@ -42,6 +44,7 @@ def problem(position: int, hours_ago: float, signature: str = "sig-a", **payload
             "service": "planner",
             "level": "WARNING",
             "signature": signature,
+            "template_signature": f"template-{signature}",
             "message": "goal g-073fb2a27c1c could not write its update",
             "count": 1,
             **payload,
@@ -166,3 +169,78 @@ def test_a_sweep_works_out_priority_with_the_sysadmins_lines_and_suggestions(con
     monkeypatch.setattr(store, "refresh", lambda conn, outage, lines, suggestions: given.append((lines, suggestions)))
     store.sweep(Events([]), lines=rules.Lines(per_day=5, spread=2, hours=3), suggestions=False)
     assert given == [(rules.Lines(per_day=5, spread=2, hours=3), False)]
+
+
+def test_a_version_2_event_is_kept_under_the_signature_version_3_sends_for_it(conn):
+    """VL-15223: a service still running the old code during a deploy sends the template signature alone."""
+    old = problem(1, 1, "tmpl", logger="l", path="src/a.py", line=1, named=[])
+    del old["payload"]["template_signature"]
+    first = problem(2, 1, problems.with_path("tmpl", "src/a.py"), logger="l", path="src/a.py", line=1, named=[])
+    first["payload"]["template_signature"] = "tmpl"
+    other = problem(3, 1, problems.with_path("tmpl", "src/b.py"), logger="l", path="src/b.py", line=1, named=[])
+    other["payload"]["template_signature"] = "tmpl"
+    v1 = problem(4, 1, "sig-v1")
+    del v1["payload"]["template_signature"]
+    store.ingest(conn, Events([old, first, other, v1]), now=NOW)
+    rows = dict(conn.execute("SELECT signature, template_signature FROM planner.health_problem").fetchall())
+    assert rows == {
+        problems.with_path("tmpl", "src/a.py"): "tmpl",
+        problems.with_path("tmpl", "src/b.py"): "tmpl",
+        "sig-v1": "sig-v1",
+    }
+    counts = dict(conn.execute("SELECT signature, sum(count) FROM planner.health_sighting GROUP BY 1").fetchall())
+    assert counts[problems.with_path("tmpl", "src/a.py")] == 2, "the two files' counts never add up"
+
+
+def test_a_row_keyed_before_signatures_held_the_file_moves_whole_with_what_names_it(conn):
+    """VL-15223: production's rows carry sysadmin choices, an issue and a goal. Each moves to the signature version 3
+    sends for it, so no choice is lost and its issue is found again by its template signature."""
+    conn.execute("TRUNCATE planner.health_auto_start, planner.health_spend")
+    conn.execute(
+        "INSERT INTO planner.health_problem (signature, service, logger, level, path, line, message, first_seen, "
+        "last_seen, state, kind_chosen, dismissed_for, dismissed_reason, issue_ref, goal_id, regressed_count) "
+        "VALUES ('old-a', 'planner', 'l', 'ERROR', 'src/a.py', 3, 'boom', %s, %s, 'dismissed', 'setup', 'good', "
+        "'not ours', 'jira:VL-9', 'g-000000000abc', 2), "
+        "('old-none', 'planner', 'l', 'ERROR', '', NULL, 'boom', %s, %s, 'seen', NULL, NULL, NULL, NULL, NULL, 0)",
+        (NOW, NOW, NOW, NOW),
+    )
+    conn.execute(
+        "INSERT INTO planner.health_sighting (signature, position, at, service, level, count) "
+        "VALUES ('old-a', 1, %s, 'planner', 'ERROR', 4)",
+        (NOW,),
+    )
+    conn.execute(
+        "INSERT INTO planner.health_auto_start (goal_id, signature, started_at) VALUES ('g-x', 'old-a', %s)", (NOW,)
+    )
+    conn.execute("INSERT INTO planner.health_spend (at, signature, what, usd) VALUES (%s, 'old-a', 'draft', 1)", (NOW,))
+    goal = f"g-{uuid.uuid4().hex[:12]}"
+    conn.execute(
+        "INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, status, "
+        "source, audience) VALUES (%s, 'root', 'fix', ARRAY['o/muxxy'], 'l', 'standard', 'default', 'active', "
+        "ARRAY['system_health', 'old-a'], 'sysadmin')",
+        (goal,),
+    )
+    try:
+        assert store.resign(conn) == 1
+        assert store.resign(conn) == 0, "a moved row is never moved again"
+        new = problems.with_path("old-a", "src/a.py")
+        moved = store.one(conn, new, NOW)["row"]
+        assert moved["template_signature"] == "old-a"
+        assert (moved["state"], moved["kind_chosen"], moved["dismissed_reason"], moved["issue_ref"]) == (
+            "dismissed", "setup", "not ours", "jira:VL-9",
+        )  # fmt: skip
+        assert (moved["goal_id"], moved["regressed_count"], moved["first_seen"]) == ("g-000000000abc", 2, NOW)
+        for table in ("health_sighting", "health_auto_start", "health_spend"):
+            assert conn.execute(f"SELECT signature FROM planner.{table}").fetchall() == [(new,)], table
+        assert conn.execute("SELECT source FROM planner.goal WHERE id = %s", (goal,)).fetchone() == (
+            ["system_health", new],
+        )
+        # A row with no path keeps its signature, as a version 1 event with none does.
+        kept = conn.execute(
+            "SELECT signature, template_signature FROM planner.health_problem WHERE signature = 'old-none'"
+        ).fetchone()
+        assert kept == ("old-none", "old-none")
+        assert conn.execute("SELECT 1 FROM planner.health_problem WHERE signature = 'old-a'").fetchone() is None
+    finally:
+        conn.execute("DELETE FROM planner.goal WHERE id = %s", (goal,))
+        conn.execute("TRUNCATE planner.health_auto_start, planner.health_spend")

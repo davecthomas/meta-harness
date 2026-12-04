@@ -33,12 +33,42 @@ much of that runs without them.
 
 Each signature is one **problem**, kept in a new table, `planner.health_problem`. A problem has:
 
-- Its signature, service, logger, level, the code location that logged it, and its latest message.
+- Its signature, service, logger, level, the code location that logged it, and its latest message. The signature
+  is its logger, its message template and the file the log call is in (see Signatures).
 - Counts for the last hour, day and week, with when it was first and last seen. The row is updated as each
   `service_problem` arrives and is kept for at least a week. `problems.recent` cannot fill a week: it holds one
   day and at most 300 events.
 - The tasks and goals its messages named, as a list of IDs.
 - Its **kind**, its **priority** and its **state**, defined below.
+
+### Signatures
+
+A signature is the logger, the message template and the file the log call is in, from version 3 of
+`service_problem`. Two files that log the same words under the same logger are two problems, each with its own
+counts and file. Before version 3 the signature was the logger and the template alone, and such files shared one
+row whose counts added up and whose file flipped with each event. Version 3 also sends that older signature as
+`template_signature`, and the row keeps it.
+
+The rows production kept carry what a sysadmin chose (a kind, a dismissal), filed issues, goals, fixes and
+verification. A new signature would make each a new problem, filed a second time with its choices gone. So:
+
+- **Rows move whole.** Before each ingest, a row with no template signature moves to the signature version 3
+  sends for its file (`problems.with_path` of its signature and path), with its sightings, automatic starts and
+  spend, and its sysadmin goal's source. Its old signature becomes its template signature. A row with no path keeps
+  its signature, since a version 1 event says no path either. This runs at each ingest rather than once in the
+  migration, because the planner still running the old code during a deploy writes rows under the old signature
+  until it restarts.
+- **Old events land on the new rows.** A version 2 event, from a service the deploy has not restarted yet, is
+  kept under `problems.with_path` of its signature and path, which is what version 3 sends for the same line.
+- **Old issues are found again.** An issue filed before version 3 names the template signature. Filing looks for
+  an open labeled issue naming the signature, then for one naming the template signature, so it links rather
+  than files again. An issue filed since names the signature alone, so a problem from another file never links
+  to it.
+- **The hourly hold starts again.** Each service holds a problem for an hour in its memory, so the deploy that
+  brings version 3 sends each problem once more at its next record, as any restart does.
+
+A sysadmin goal made before the move keeps its problem, since its source names the new signature. A Health page
+link holding an old signature finds no problem; the page lists it under the new one.
 
 ### Kind
 
@@ -223,7 +253,8 @@ one issue in the configured tracker and project. `suggestions` off files nothing
   when the task policy's `credential_redaction` is off, because a log message can hold a token. The redact
   stage otherwise follows that policy, so this call passes a switch that turns it on.
 - **Once for a signature.** Before filing, Muxxy looks for an open issue with the label whose body holds the
-  signature. If it finds one, it links the problem to it and comments with the new counts.
+  signature, or else its template signature, which an issue filed before version 3 names (see Signatures). If it
+  finds one, it links the problem to it and comments with the new counts.
 
 While a problem is `filed`, Muxxy comments on its issue at most once a day: when its priority changed, or its
 count for the last day or the last week rose by half or more, and once when it goes quiet. An issue a person

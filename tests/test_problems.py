@@ -143,7 +143,7 @@ def test_version_2_says_where_it_was_logged_its_mark_and_the_tasks_and_goals_it_
     reporter.emit(record)
 
     payload, fields = sent[0]
-    assert fields["schema_version"] == problems.VERSION == 2
+    assert fields["schema_version"] == problems.VERSION == 3
     assert payload["logger"] == "meta_harness.planner"
     assert (payload["path"], payload["line"]) == ("src/meta_harness/planner/updates.py", 42)
     assert payload["mark"] == "setup"
@@ -172,3 +172,21 @@ def test_a_held_hour_sends_every_id_it_named_and_when_it_began():
     held = sent[1]
     assert held["count"] == 3 and held["named"] == ["t-000000000001", "t-000000000002", "t-000000000009"]
     assert held["held_since"].startswith("1970-01-12T13:47:40")
+
+
+def test_two_files_logging_the_same_words_under_one_logger_are_two_problems():
+    """VL-15223: the signature was the logger and the template alone, so two files became one problem whose counts
+    added up and whose file flipped. Each is sent at once, and both carry the template signature they share."""
+    sent: list[dict] = []
+    reporter = problems.Reporter("planner", lambda kind, payload, **fields: sent.append(payload))
+    for path in ("/srv/mh/src/meta_harness/planner/a.py", "/srv/mh/src/meta_harness/planner/b.py"):
+        reporter.emit(
+            logging.LogRecord("meta_harness.planner", logging.ERROR, path, 7, "could not read %s", ("x",), None)
+        )
+
+    assert len(sent) == 2, "the second file's record is not held behind the first's"
+    first, second = sent
+    assert first["signature"] != second["signature"]
+    assert first["template_signature"] == second["template_signature"]
+    # System health works a version 2 event's signature out the same way, from its template signature and path.
+    assert first["signature"] == problems.with_path(first["template_signature"], first["path"])

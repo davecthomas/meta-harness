@@ -291,6 +291,24 @@ def test_nothing_is_filed_while_suggestions_or_system_health_are_off(conn) -> No
     assert filing.mode(off) == filing.OFF and filing.mode(HEALTH) == filing.ASK
 
 
+def test_an_open_issue_filed_before_signatures_held_the_file_is_found_by_the_template_signature(conn) -> None:
+    """VL-15223: an issue filed before then names the old signature, which a moved row keeps as its template
+    signature. Filing links to that issue instead of filing the problem a second time."""
+    _seed(conn)
+    tracker, events, model = Tracker(), Emitted(), Model()
+    tracker.issues["jira:VL-8"] = Issue(
+        "jira:VL-8", "o/muxxy", 8, "Cap", "- Signature: `template-sig-loud`", ["muxxy-sysadmin-system-health"], "open"
+    )
+    filed = _file(tracker, events, model)
+    assert (filed["ref"], filed["linked"]) == ("jira:VL-8", True)
+    assert tracker.created == [] and model.asked == []
+    # A new issue names the signature alone, so the other file's problem never links to it by the template.
+    conn.execute("UPDATE planner.health_problem SET priority = 'high' WHERE signature = 'sig-quiet'")
+    assert _file(tracker, events, model, signature="sig-quiet")["linked"] is False
+    [(_, body, _)] = tracker.created
+    assert "`sig-quiet`" in body and "template-sig-quiet" not in body
+
+
 def test_the_tracker_is_checked_before_a_draft_is_paid_for(conn) -> None:
     _seed(conn)
     model = Model()

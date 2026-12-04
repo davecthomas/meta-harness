@@ -79,15 +79,21 @@ def _at(event: dict[str, Any]) -> datetime | None:
 
 
 def _problems(signatures: set[str]) -> dict[str, dict[str, Any]]:
-    """Each named problem's message and issue link, as System health keeps them."""
+    """Each named problem's message and issue link, as System health keeps them, by its signature or its template
+    signature."""
     if not signatures:
         return {}
     with db.connect(autocommit=True) as conn:
         rows = conn.execute(
-            "SELECT signature, message, issue_url FROM planner.health_problem WHERE signature = ANY(%s)",
-            (sorted(signatures),),
+            "SELECT signature, template_signature, message, issue_url FROM planner.health_problem "
+            "WHERE signature = ANY(%s) OR template_signature = ANY(%s) ORDER BY signature",
+            (sorted(signatures), sorted(signatures)),
         ).fetchall()
-    return {row[0]: {"message": row[1], "issue_url": row[2]} for row in rows}
+    # An event from before signatures included the file names the template signature: its row is found by that,
+    # and a row's own signature wins over another's template.
+    found = {row[1]: {"message": row[2], "issue_url": row[3]} for row in rows if row[1]}
+    found.update({row[0]: {"message": row[2], "issue_url": row[3]} for row in rows})
+    return found
 
 
 def _read(who: str, keys: list[str]) -> set[str]:
