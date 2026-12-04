@@ -1,8 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { githubApi } from "../github/api";
 import { NeedButton, needLink, type Need } from "./needActions";
 
 function Where() {
@@ -50,4 +51,14 @@ test("a problem a service reported opens the logs at it, over the last day", () 
 test("a setting a service runs on the default for opens the logs", () => {
   show({ what: "The scheduler runs on 3 for MH_ADMISSION_SECONDS.", ref: "", action: "fix_setting" });
   expect(screen.getByRole("link", { name: "Open the logs" }).getAttribute("href")).toBe("/sysadmin/logs");
+});
+
+test("a missing GitHub permission has a button that opens GitHub's approval page", async () => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, assign });
+  vi.spyOn(githubApi, "githubConnect").mockResolvedValue({ url: "https://github.com/login/oauth/authorize?scope=repo+workflow" });
+  show({ what: "Muxxy needs one more GitHub permission: to change workflow files", ref: "", action: "grant_github", scope: "workflow", issues: ["mh:i-1"] }, "g-1");
+  fireEvent.click(screen.getByRole("button", { name: "Give the permission" }));
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?scope=repo+workflow"));
+  vi.unstubAllGlobals();
 });
