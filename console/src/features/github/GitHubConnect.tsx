@@ -12,7 +12,10 @@ const RETURN_TO = "mh:github-return-to";
 // How long "Saved" shows after a change.
 const SAVED_MS = 2500;
 
-const say = (err: unknown) => (err instanceof Error ? err.message : String(err));
+// A failure kept as an Error, so ErrorAlert says it with errorText and keeps a raw message under Details.
+const failed = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)));
+type Failure = { error: Error; how: string };
+const retry = (f: Failure | null) => (f ? <Text size="xs">{f.how}</Text> : undefined);
 
 // Sends the browser to GitHub to sign in and consent. GitHub sends it back to /github/connected.
 export async function startConnect(): Promise<void> {
@@ -29,7 +32,7 @@ export async function startConnect(): Promise<void> {
 // says, "Connect GitHub" unless the connection is broken.
 export function ConnectButton({ label = "Connect GitHub", size = "sm" }: { label?: string; size?: "xs" | "sm" }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   return (
     <Stack gap={4}>
       <Group>
@@ -42,14 +45,14 @@ export function ConnectButton({ label = "Connect GitHub", size = "sm" }: { label
             setError(null);
             startConnect().catch((err) => {
               setBusy(false);
-              setError(`${say(err)}. Press ${label} to try again.`);
+              setError({ error: failed(err), how: `Press ${label} to try again.` });
             });
           }}
         >
           {label}
         </Button>
       </Group>
-      <ErrorAlert error={error} />
+      <ErrorAlert error={error?.error ?? null} remedy={retry(error)} />
     </Stack>
   );
 }
@@ -58,10 +61,10 @@ export function ConnectButton({ label = "Connect GitHub", size = "sm" }: { label
 // reconnect or disconnect. A goal they create acts with what this account can reach on GitHub.
 export function GitHubSection() {
   const [found, setFound] = useState<GitHubConnection | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.githubConnection().then(setFound, (err) => setError(`${say(err)}. Reload the page to try again.`));
+    api.githubConnection().then(setFound, (err) => setError({ error: failed(err), how: "Reload the page to try again." }));
   }, []);
   const disconnect = async () => {
     setBusy(true);
@@ -69,7 +72,7 @@ export function GitHubSection() {
     try {
       setFound(await api.githubDisconnect());
     } catch (err) {
-      setError(`${say(err)}. Press Disconnect to try again.`);
+      setError({ error: failed(err), how: "Press Disconnect to try again." });
     } finally {
       setBusy(false);
     }
@@ -78,7 +81,7 @@ export function GitHubSection() {
     <Paper p="md" withBorder maw={720} mb="lg" id="github" data-testid="github-section">
       <Title order={4} mb="sm">GitHub</Title>
       <Text size="sm" c="dimmed" mb="md">A goal you create works in any repo you can push to.</Text>
-      <ErrorAlert error={error} />
+      <ErrorAlert error={error?.error ?? null} remedy={retry(error)} />
       {!found && !error && <Loader size="sm" />}
       {found && !found.enabled && <Alert color="gray" variant="light">{found.why_off}</Alert>}
       {found?.enabled && found.state === "none" && <ConnectButton />}
@@ -115,7 +118,7 @@ export function GitHubSection() {
 // Each change saves at once.
 function Owners({ chosen, onSaved }: { chosen: string[]; onSaved: (found: GitHubConnection) => void }) {
   const [reach, setReach] = useState<Reachable | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [saving, setSaving] = useState(false);
   // Says "Saved" for a moment after a change is taken: nothing else on the page shows it went through.
   const [saved, setSaved] = useState(false);
@@ -125,7 +128,7 @@ function Owners({ chosen, onSaved }: { chosen: string[]; onSaved: (found: GitHub
     return () => clearTimeout(timer);
   }, [saved]);
   useEffect(() => {
-    api.githubReachable().then(setReach, (err) => setError(`${say(err)}. Reload the page to try again.`));
+    api.githubReachable().then(setReach, (err) => setError({ error: failed(err), how: "Reload the page to try again." }));
   }, []);
   const save = async (owners: string[]) => {
     setSaving(true);
@@ -135,7 +138,7 @@ function Owners({ chosen, onSaved }: { chosen: string[]; onSaved: (found: GitHub
       onSaved(await api.githubChooseOwners(owners));
       setSaved(true);
     } catch (err) {
-      setError(`${say(err)}. Pick again to retry.`);
+      setError({ error: failed(err), how: "Pick again to retry." });
     } finally {
       setSaving(false);
     }
@@ -163,7 +166,7 @@ function Owners({ chosen, onSaved }: { chosen: string[]; onSaved: (found: GitHub
       <Text size="xs" c={saved ? "teal" : "dimmed"} fw={saved ? 500 : 400} data-testid="github-owners-saved" aria-live="polite">
         {saving ? "Saving…" : saved ? "Saved" : "Each change saves as you make it."}
       </Text>
-      <ErrorAlert error={error} />
+      <ErrorAlert error={error?.error ?? null} remedy={retry(error)} />
     </Stack>
   );
 }
@@ -173,7 +176,7 @@ function Owners({ chosen, onSaved }: { chosen: string[]; onSaved: (found: GitHub
 export function GitHubConnected() {
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const code = search.get("code");
   const state = search.get("state");
   const refused = search.get("error_description") ?? search.get("error");
@@ -186,15 +189,15 @@ export function GitHubConnected() {
     } catch {
       // No session storage: Settings shows the connection.
     }
-    api.githubFinish(code, state).then(() => navigate(back, { replace: true }), (err) => setError(say(err)));
+    api.githubFinish(code, state).then(() => navigate(back, { replace: true }), (err) => setError(failed(err)));
   }, [code, state, navigate]);
-  const why = refused ? `GitHub did not connect: ${refused}.` : !code || !state ? "This page finishes a GitHub connection, and this link has none to finish. Press Connect GitHub to start again." : error;
+  const why: string | Error | null = refused ? `GitHub did not connect: ${refused}.` : !code || !state ? "This page finishes a GitHub connection, and this link has none to finish. Press Connect GitHub to start again." : error;
   return (
     <>
       <PageHeader title="Connecting GitHub" />
       {why ? (
         <Stack gap="sm" maw={720}>
-          <ErrorAlert error={why} />
+          <ErrorAlert error={why} remedy={<Text size="xs">Press Connect GitHub to try again.</Text>} />
           <ConnectButton label="Connect GitHub" />
           <Anchor component={Link} to="/settings" size="sm">Back to Settings</Anchor>
         </Stack>
