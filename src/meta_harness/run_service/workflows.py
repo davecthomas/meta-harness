@@ -421,12 +421,13 @@ class RunTask:
             if isinstance(err.cause, CancelledError):
                 await self._task_status("canceled", "the RunTask workflow was canceled", kind="run_canceled")
             else:
-                workflow.logger.error("%s failed: %s", self._where(), err.cause or err)
+                # One task's own outcome: its need says what it waits for (docs/specs/system-health.md).
+                workflow.logger.error("%s failed: %s", self._where(), err.cause or err, extra={"problem": "work"})
                 kind, facts = _error_kind(err.cause or err)
                 await self._task_status("failed", capped(str(err.cause or err)), kind=kind, facts=facts)
             raise
         except ApplicationError as err:
-            workflow.logger.error("%s failed: %s", self._where(), err)
+            workflow.logger.error("%s failed: %s", self._where(), err, extra={"problem": "work"})
             kind, facts = self._why or _error_kind(err)
             await self._task_status("failed", capped(str(err)), kind=kind, facts=facts)
             raise
@@ -434,16 +435,24 @@ class RunTask:
         kind, facts = self._why or ("run_finished", {})
         facts = {**_pr_facts(pr_url), **facts}
         if result.outcome == "review_unresolved":
-            workflow.logger.warning("%s ended review_unresolved: %s", self._where(), result.outcome_reason)
+            workflow.logger.warning(
+                "%s ended review_unresolved: %s", self._where(), result.outcome_reason, extra={"problem": "work"}
+            )
             await self._task_status("review_unresolved", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome in ("merged", "planned", ALREADY_DONE):
             await self._task_status("closed", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome == "merge_checks_failed":
-            workflow.logger.error("%s failed: %s", self._where(), result.outcome_reason)
+            workflow.logger.error("%s failed: %s", self._where(), result.outcome_reason, extra={"problem": "work"})
             await self._task_status("failed", capped(result.outcome_reason), pr_url, kind=kind, facts=facts)
         elif pr_url:
             if result.outcome == "unreviewed" or "GitHub would not merge" in result.outcome_reason:
-                workflow.logger.warning("%s ended %s: %s", self._where(), result.outcome, result.outcome_reason)
+                workflow.logger.warning(
+                    "%s ended %s: %s",
+                    self._where(),
+                    result.outcome,
+                    result.outcome_reason,
+                    extra={"problem": "work"},
+                )
             reason = result.outcome_reason or "the run finished"
             await self._task_status("ready", reason, pr_url, kind=kind, facts=facts)
         else:
@@ -2125,6 +2134,7 @@ class RunTask:
                 loop.head[:12],
                 "refused" if merged.state == "blocked" else "a conflict",
                 merged.detail,
+                extra={"problem": "work"},
             )
         if merged.state == "merged":
             merged.detail = f"{said} {_first_upper(pr)} merged."

@@ -315,8 +315,15 @@ def create_app(
         if task["status"] != previous:
             if task["status"] in LOGGED_STATUSES:
                 level = logging.ERROR if task["status"] == "failed" else logging.WARNING
+                # One task's own outcome: its need says what it waits for (docs/specs/system-health.md).
                 log.log(
-                    level, "task %s is %s (was %s): %s", task["id"], task["status"], previous, task["status_reason"]
+                    level,
+                    "task %s is %s (was %s): %s",
+                    task["id"],
+                    task["status"],
+                    previous,
+                    task["status_reason"],
+                    extra={"problem": "work"},
                 )
             events.emit(
                 "task_status_changed",

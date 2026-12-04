@@ -608,7 +608,10 @@ class Supervisor:
                 **({"finding": outcome.finding} if outcome.finding else {}),
             }
         )
-        log.warning("task %s: %s, so the supervisor %s", task_id, decision.reason, outcome.did)
+        # What the supervisor did for one task: that task's own outcome (docs/specs/system-health.md).
+        log.warning(
+            "task %s: %s, so the supervisor %s", task_id, decision.reason, outcome.did, extra={"problem": "work"}
+        )
 
     async def _record(self, record: dict) -> None:
         """One try in the ledger: its row, and its remedy_applied event. A ledger that cannot be written is

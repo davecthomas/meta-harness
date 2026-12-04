@@ -130,8 +130,9 @@ async def file_all(tracker: Any, events: Any) -> list[str]:
         try:
             filed += await file_for(repo, tracker, events)
         except code_host.CodeHostError as err:
-            if err.status in (403, 404):
-                # Refused or not found: a grant only the sysadmin can give (docs/specs/system-health.md).
+            if err.status in (403, 404, 422):
+                # Refused, not found, or (422) "The permissions requested are not granted to this installation":
+                # a grant only the sysadmin can give (docs/specs/system-health.md).
                 log.warning(
                     "the security alerts of %s could not be read: %s. Grant the GitHub App read access to code "
                     "scanning alerts and Dependabot alerts on it, or turn those alerts on for the repo",

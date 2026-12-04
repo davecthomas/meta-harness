@@ -33,14 +33,26 @@ def _logger(node: ast.expr) -> bool:
 
 
 def _message(call: ast.Call) -> str:
-    if not call.args:
+    # log.log(level, message, ...) names its level first.
+    args = call.args[1:] if isinstance(call.func, ast.Attribute) and call.func.attr == "log" else call.args
+    if not args:
         return ""
-    first = call.args[0]
+    first = args[0]
     if isinstance(first, ast.Constant) and isinstance(first.value, str):
         return first.value
     if isinstance(first, ast.JoinedStr):
         return "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in first.values)
     return "<computed>"
+
+
+def _warns(call: ast.Call) -> bool:
+    """Whether a log.log(level, ...) call can log at warning or above: its level is a name or an expression that
+    is not a plain DEBUG or INFO, which a sysadmin is never told of."""
+    if not call.args:
+        return False
+    level = call.args[0]
+    name = level.attr if isinstance(level, ast.Attribute) else getattr(level, "id", "")
+    return name not in ("DEBUG", "INFO")
 
 
 def _marked(call: ast.Call) -> bool:
@@ -59,7 +71,8 @@ def unmarked() -> list[str]:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
                 continue
-            if node.func.attr in LEVELS and _logger(node.func.value) and not _marked(node):
+            leveled = node.func.attr == "log" and _warns(node)
+            if (node.func.attr in LEVELS or leveled) and _logger(node.func.value) and not _marked(node):
                 found.append(f"{path.relative_to(ROOT)}: {_message(node)[:NAMED]}")
     return sorted(found)
 
@@ -81,7 +94,10 @@ def test_no_change_adds_a_warning_or_an_error_with_no_mark():
 
 
 def test_a_marked_call_is_left_out():
-    tree = ast.parse('log.warning("x %s", y, extra={"problem": "setup"})\nlog.error("z")')
+    tree = ast.parse(
+        'log.warning("x %s", y, extra={"problem": "setup"})\nlog.error("z")\n'
+        'log.log(level, "w %s", t, extra={"problem": "work"})\nlog.log(level, "v")\nlog.log(logging.INFO, "u")'
+    )
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
-    marked = {_message(c): _marked(c) for c in calls if c.func.attr in LEVELS}
-    assert marked == {"x %s": True, "z": False}
+    marked = {_message(c): _marked(c) for c in calls if c.func.attr in LEVELS or (c.func.attr == "log" and _warns(c))}
+    assert marked == {"x %s": True, "z": False, "w %s": True, "v": False}
