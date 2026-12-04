@@ -79,32 +79,30 @@ def test_a_tracker_that_refuses_leaves_the_alert_to_be_filed_at_the_next_read(re
     assert len(asyncio.run(security_alerts.file_all(tracker, events))) == 1
 
 
-def test_a_repo_whose_alerts_cannot_be_read_is_logged_with_what_to_grant(repo, monkeypatch, caplog):
-    _serve(monkeypatch, code_host.CodeHostError("GitHub answered 403", retryable=False, status=403))
-
-    with caplog.at_level("WARNING", logger="meta_harness.planner"):
-        assert asyncio.run(security_alerts.file_all(WritingTracker(), Events())) == []
-
-    assert "Grant the GitHub App read access to code scanning alerts and Dependabot alerts" in caplog.text
-    # A grant only the sysadmin can give: System health counts it as setup, never a defect.
-    assert [r.problem for r in caplog.records if "security alerts" in r.getMessage()] == ["setup"]
-
-
-def test_a_permission_github_has_not_granted_is_setup_and_an_outage_is_not(repo, monkeypatch, caplog):
+def test_a_refusal_is_setup_with_its_remedy_and_an_outage_is_not(repo, monkeypatch, caplog):
     """GitHub answers 422 "The permissions requested are not granted to this installation" (production,
-    2026-12-04), and 5xx for its own trouble, which is no grant of the sysadmin's."""
+    2026-12-04), 403 for alerts turned off or its rate limit, and 5xx for its own trouble. Only a grant or a
+    setting the sysadmin can change is setup."""
+    grant = 'Grant the GitHub App "Code scanning alerts: Read-only"'
     cases = (
-        (422, 'answered 422: {"message":"The permissions requested are not granted to this installation."}', "setup"),
+        (422, 'answered 422: {"message":"The permissions requested are not granted to this installation."}', grant),
+        (403, 'answered 403: {"message":"Resource not accessible by integration"}', grant),
+        (403, "answered 403", f"{grant}, or turn those alerts on for the repo"),
+        (403, 'answered 403: {"message":"Code scanning is not enabled for this repository"}', "Turn those alerts on"),
+        (403, 'answered 403: {"message":"Advanced Security must be enabled for this repository"}', "Turn those"),
+        (403, 'answered 403: {"message":"API rate limit exceeded for installation"}', None),
+        (403, 'answered 403: {"message":"You have exceeded a secondary rate limit"}', None),
         (422, 'answered 422: {"message":"Validation Failed"}', None),
         (502, "answered 502", None),
     )
-    for status, said, mark in cases:
+    for status, said, remedy in cases:
         caplog.clear()
-        _serve(monkeypatch, code_host.CodeHostError(f"GitHub {said}", retryable=False, status=status))
-        with caplog.at_level("WARNING", logger="meta_harness.planner"):
+        _serve_kinds(monkeypatch, code_host.CodeHostError(f"GitHub {said}", retryable=False, status=status), [])
+        with caplog.at_level("WARNING"):
             asyncio.run(security_alerts.file_all(WritingTracker(), Events()))
-        found = [getattr(r, "problem", None) for r in caplog.records if "security alerts" in r.getMessage()]
-        assert found == [mark], said
+        [(message, mark)] = _marks(caplog)
+        assert mark == ("setup" if remedy else None), said
+        assert (remedy or "The next day's read tries again") in message, said
 
 
 async def test_the_code_hosts_alerts_are_read_as_one_list_and_a_kind_turned_off_gives_none(monkeypatch):
@@ -225,3 +223,36 @@ async def test_an_outage_on_one_kind_raises_with_the_other_kinds_alerts(monkeypa
         await code_host.security_alerts("o/r")
 
     assert raised.value.status == 502 and [a["kind"] for a in raised.value.found] == ["code_scanning"]
+
+
+def test_a_kind_turned_off_and_an_outage_on_the_other_is_reported_as_the_outage(repo, monkeypatch, caplog):
+    _serve_kinds(
+        monkeypatch,
+        code_host.CodeHostError("no analysis found", retryable=False, status=404),
+        code_host.CodeHostError("GitHub answered 502", status=502),
+    )
+
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(security_alerts.file_all(WritingTracker(), Events())) == []
+
+    [(said, mark)] = _marks(caplog)
+    assert mark is None and "dependency alerts: GitHub answered 502" in said
+
+
+def test_both_kinds_failing_differently_keep_both_errors(repo, monkeypatch, caplog):
+    _serve_kinds(
+        monkeypatch,
+        code_host.CodeHostError("GitHub answered 502", status=502),
+        code_host.CodeHostError('GitHub answered 422: {"message":"Validation Failed"}', retryable=False, status=422),
+    )
+
+    with pytest.raises(code_host.AlertsPartlyRead) as raised:
+        asyncio.run(code_host.security_alerts("o/r"))
+    assert [(kind, err.status) for kind, err in raised.value.errors] == [("code_scanning", 502), ("dependency", 422)]
+    assert "code scanning alerts: GitHub answered 502" in str(raised.value) and "Validation Failed" in str(raised.value)
+
+    with caplog.at_level("WARNING"):
+        asyncio.run(security_alerts.file_all(WritingTracker(), Events()))
+    marks = _marks(caplog)
+    assert [mark for _, mark in marks] == [None, None]
+    assert "502" in marks[0][0] and "Validation Failed" in marks[1][0]

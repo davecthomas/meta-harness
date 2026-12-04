@@ -151,6 +151,9 @@ Reading the Health tab asks the code host only for the checks' usual times, whic
 - **A security alert becomes an issue.** For a repo with code scanning or dependency alerts on its code host,
   the planner reads the open alerts once a day. It files each new one of high or critical severity as an issue
   in the repo's tracker, with no goal's label, as it files a review's follow-ups. An operator takes it into a goal.
+  Each kind is read on its own. When the GitHub App lacks one kind's grant, or GitHub refuses it as turned off,
+  System health shows that as setup, with the grant to give or the alerts to turn on, and the other kind is still
+  read and filed.
 
 ### The repo's own CI
 

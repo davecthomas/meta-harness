@@ -142,19 +142,13 @@ async def file_all(tracker: Any, events: Any) -> list[str]:
         try:
             filed += await file_for(repo, tracker, events)
         except code_host.CodeHostError as err:
-            filed += getattr(err, "filed", [])
-            if err.status == 404 or code_host.not_granted(err):
-                # Refused, not found, or a 422 that says the permissions are not granted: a grant only the sysadmin
-                # can give (docs/specs/system-health.md). Any other 422 is a bad request, a bug of Muxxy's.
+            # A kind refused for the setup was logged as setup where it was read (code_host.security_alerts). What
+            # is left is an outage or a bug, each kind logged with its own error.
+            errors = err.errors if isinstance(err, code_host.AlertsPartlyRead) else [("", err)]
+            filed += err.filed if isinstance(err, code_host.AlertsPartlyRead) else []
+            for kind, failed in errors:
+                said = f"{kind.replace('_', ' ')} alerts: {failed}" if kind else str(failed)
                 log.warning(
-                    "the security alerts of %s could not be read: %s. Grant the GitHub App read access to code "
-                    "scanning alerts and Dependabot alerts on it, or turn those alerts on for the repo",
-                    repo,
-                    err,
-                    extra={"problem": "setup"},
-                )
-            else:
-                log.warning(
-                    "the security alerts of %s could not be read: %s. The next day's read tries again", repo, err
+                    "the security alerts of %s could not be read: %s. The next day's read tries again", repo, said
                 )
     return filed

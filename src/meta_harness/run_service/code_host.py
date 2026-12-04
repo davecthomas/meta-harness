@@ -70,6 +70,10 @@ READ_CODE_ALERTS = {"security_events": "read"}
 READ_DEPENDENCY_ALERTS = {"vulnerability_alerts": "read"}
 # How GitHub says an installation lacks a permission, as a 422 to a token or an alerts read.
 NOT_GRANTED = re.compile(r"permissions requested are not granted|not accessible by integration|not accessible to", re.I)
+# How GitHub says a kind of security alert is turned off for a repo, as a 403 to an alerts read.
+ALERTS_OFF = re.compile(r"disabled|advanced security|not enabled", re.I)
+# How GitHub says a 403 is its rate limit: an outage that passes, never a grant to give.
+RATE_LIMITED = re.compile(r"rate limit|x-ratelimit-remaining\W+0\b", re.I)
 # Each kind of security alert, the permission that reads it, and the grant that fixes a refusal, in the App's words.
 ALERT_KINDS = (
     ("code_scanning", READ_CODE_ALERTS, "code-scanning/alerts", "Code scanning alerts: Read-only"),
@@ -96,18 +100,30 @@ class CodeHostError(RuntimeError):
         self.status = status
 
 
-def not_granted(err: CodeHostError) -> bool:
-    """Whether the code host refused for a permission the installation lacks: a grant only the sysadmin can give,
-    where any other refusal is an outage or a bug."""
-    return err.status == 403 or (err.status == 422 and bool(NOT_GRANTED.search(str(err))))
+def alerts_setup(err: CodeHostError, grant: str) -> str | None:
+    """What the sysadmin does when the code host refused a kind of security alert for the setup: give the App its
+    grant, or turn the alerts on. None when the refusal is an outage or a bug, which is no setup of theirs."""
+    said = str(err)
+    if err.status == 422:
+        return f'Grant the GitHub App "{grant}" on it' if NOT_GRANTED.search(said) else None
+    if err.status != 403 or RATE_LIMITED.search(said):
+        return None
+    if NOT_GRANTED.search(said):
+        return f'Grant the GitHub App "{grant}" on it'
+    if ALERTS_OFF.search(said):
+        return "Turn those alerts on for the repo"
+    return f'Grant the GitHub App "{grant}", or turn those alerts on for the repo'
 
 
 class AlertsPartlyRead(CodeHostError):
-    """One kind of security alert could not be read for a reason other than a missing grant. `found` holds the
-    alerts of the kinds that were read, so they are still filed."""
+    """A kind of security alert could not be read for a reason other than the setup, as an outage. `errors` holds
+    each such kind with its error, and `found` the alerts of the kinds that were read, so they are still filed."""
 
-    def __init__(self, err: CodeHostError, found: list[dict[str, Any]]) -> None:
-        super().__init__(str(err), retryable=err.retryable, status=err.status)
+    def __init__(self, errors: list[tuple[str, CodeHostError]], found: list[dict[str, Any]]) -> None:
+        first = errors[0][1]
+        said = "; ".join(f"{kind.replace('_', ' ')} alerts: {err}" for kind, err in errors)
+        super().__init__(said, retryable=any(err.retryable for _, err in errors), status=first.status)
+        self.errors = errors
         self.found = found
         # The refs of the issues filed for `found`, once a caller has filed them.
         self.filed: list[str] = []
@@ -1029,15 +1045,15 @@ async def security_alerts(repo: str) -> list[dict[str, Any]]:
     it is, the version that fixes it when one does, and its address. A repo with a kind of alert turned off
     has none of that kind.
 
-    Each kind is read on its own. A kind refused for a missing grant is logged, naming the grant, and the other
-    kind is still read: an installation may hold one grant and not the other.
+    Each kind is read on its own. A kind refused for the setup, a grant the App lacks or alerts turned off, is
+    logged with what to do, and the other kind is still read: an installation may hold one grant and not the other.
 
     Raises:
-        AlertsPartlyRead: A kind could not be read for another reason, as an outage. It carries the alerts of the
-            kinds that were read.
+        AlertsPartlyRead: A kind could not be read for another reason, as an outage. It carries every such error
+            and the alerts of the kinds that were read.
     """
     found: list[dict[str, Any]] = []
-    failed: CodeHostError | None = None
+    failed: list[tuple[str, CodeHostError]] = []
     for kind, permissions, where, grant in ALERT_KINDS:
         try:
             alerts = await _github(
@@ -1047,17 +1063,17 @@ async def security_alerts(repo: str) -> list[dict[str, Any]]:
             # Turned off for the repo, or never set up: the code host answers 404, and there is nothing to file.
             if err.status == 404:
                 continue
-            if not_granted(err):
+            if remedy := alerts_setup(err, grant):
                 log.warning(
-                    'the %s alerts of %s could not be read: %s. Grant the GitHub App "%s" on it',
+                    "the %s alerts of %s could not be read: %s. %s",
                     kind.replace("_", " "),
                     repo,
                     err,
-                    grant,
+                    remedy,
                     extra={"problem": "setup"},
                 )
                 continue
-            failed = failed or err
+            failed.append((kind, err))
             continue
         for alert in alerts or []:
             if kind == "code_scanning":
@@ -1083,8 +1099,8 @@ async def security_alerts(repo: str) -> list[dict[str, Any]]:
                     "url": str(alert.get("html_url") or ""),
                 }
             )
-    if failed is not None:
-        raise AlertsPartlyRead(failed, found) from failed
+    if failed:
+        raise AlertsPartlyRead(failed, found) from failed[0][1]
     return found
 
 
