@@ -388,7 +388,7 @@ def spent_today() -> Decimal:
             "SELECT coalesce(sum(usd), 0) FROM costs.daily_cost WHERE source = 'model' AND item = 'writing' "
             "AND day = (now() AT TIME ZONE 'utc')::date"
         ).fetchone()
-    return Decimal(row[0])
+    return Decimal(row[0]) if row else Decimal(0)
 
 
 def limit_spent() -> bool:
