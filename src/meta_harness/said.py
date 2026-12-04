@@ -800,6 +800,35 @@ def breaks(text: str) -> list[str]:
     return [*leaks(text), *refused(text)]
 
 
+_FENCE_LINE = re.compile(r"^\s*(`{3,}|~{3,})")
+_CODE_SPAN = re.compile(r"`[^`\n]+`")
+_URL = re.compile(r"https?://\S+")
+_REF = re.compile(r"\b[\w.-]+:[\w.-]+/[\w.-]+#\d+")
+_STOP = re.compile(r"(?<=[.?!])\s+")
+
+
+def checked(text: str) -> str:
+    """The text with each sentence that still breaks the rule (`breaks`) left out. Code blocks and code spans
+    are not read, and neither are links and issue refs; a line left with no sentence is dropped."""
+    lines: list[str] = []
+    fenced = ""
+    for line in text.split("\n"):
+        fence = _FENCE_LINE.match(line)
+        if fenced:
+            lines.append(line)
+            if fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced):
+                fenced = ""
+            continue
+        if fence:
+            fenced = fence.group(1)
+            lines.append(line)
+            continue
+        kept = [part for part in _STOP.split(line) if not breaks(_REF.sub("", _URL.sub("", _CODE_SPAN.sub("", part))))]
+        if kept or not line.strip():
+            lines.append(" ".join(kept) if kept else line)
+    return "\n".join(lines)
+
+
 def refs(kind: str | None, facts: dict[str, Any] | None, text: str) -> list[dict[str, str]]:
     """Each issue, task, pull request or goal the sentence `text` names, built from the kind's facts: its type, the
     label as the sentence writes it, and its address (a pull request's URL, an issue's ref, a console path for a

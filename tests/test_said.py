@@ -106,6 +106,12 @@ def test_detail_with_exception_class_answers_without_it_and_keeps_remedy():
     assert r.json()["detail"].endswith("Try again in a minute.")
 
 
+def test_checked_leaves_out_sentences_that_break_the_rule_and_keeps_the_rest() -> None:
+    text = "Fixed in 0123456789abcdef0123. The save works. It lands shortly.\n\n```\nsoon_x = {}\n```\nUse `a_b` here."
+
+    assert said.checked(text) == "The save works.\n\n```\nsoon_x = {}\n```\nUse `a_b` here."
+
+
 def test_capped_reason_under_cap_comes_back_whole():
     reason = "It stopped. Retry it."
     assert said.capped(reason) == reason
