@@ -6,12 +6,13 @@ reads each registered repo's open code scanning and dependency alerts, and files
 critical severity as an issue in the repo's tracker, with no goal's label: an operator takes it into a goal, as
 they do a review's follow-ups. Nothing is fixed unasked, since a dependency's fix can break a build.
 
-An alert is filed once (`planner.security_alert`). A repo whose alerts cannot be read, most often because the
-GitHub App lacks the permission, is logged with what to grant, and the others are still read.
+An alert is filed once (`planner.security_alert`). Code scanning and dependency alerts are read apart: a kind the
+GitHub App lacks the grant for is logged with what to grant, and the other kind is still read and filed. A repo
+whose alerts cannot be read for another reason has what was read filed, the failure logged, and the other repos
+are still read.
 """
 
 import asyncio
-import re
 import logging
 from typing import Any
 
@@ -20,8 +21,6 @@ from meta_harness.planner import repos
 from meta_harness.run_service import code_host, provenance
 from meta_harness.trackers.base import TrackerError
 
-# How GitHub says an installation lacks a permission, as a 422 to a token or an alerts read.
-NOT_GRANTED = re.compile(r"permissions requested are not granted|not accessible by integration|not accessible to", re.I)
 log = logging.getLogger("meta_harness.planner")
 # How often the alerts are read: once a day.
 EVERY_SECONDS = fallback.seconds("MH_SECURITY_ALERTS_SECONDS", 86400.0)
@@ -77,10 +76,17 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
     """Files an issue for each of the repo's open alerts of high or critical severity that has none yet. Returns
     the refs of the issues filed.
 
+    A kind that could not be read for a reason other than a missing grant has the other kind's alerts filed, then
+    raises.
+
     Raises:
         code_host.CodeHostError: The alerts could not be read.
     """
-    found = await code_host.security_alerts(repo)
+    failed: code_host.AlertsPartlyRead | None = None
+    try:
+        found = await code_host.security_alerts(repo)
+    except code_host.AlertsPartlyRead as err:
+        found, failed = err.found, err
     known = await asyncio.to_thread(_known, repo)
     new = [a for a in found if a["severity"] in FILED and (a["kind"], a["number"]) not in known]
     writer = tracker.for_repo(repo) if hasattr(tracker, "for_repo") else tracker
@@ -116,6 +122,9 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
         filed.append(made.ref)
     if len(new) > MOST:
         log.info("%s has %d more new security alerts: they are filed at the next reads", repo, len(new) - MOST)
+    if failed is not None:
+        failed.filed = filed
+        raise failed
     return filed
 
 
@@ -133,18 +142,13 @@ async def file_all(tracker: Any, events: Any) -> list[str]:
         try:
             filed += await file_for(repo, tracker, events)
         except code_host.CodeHostError as err:
-            if err.status in (403, 404) or (err.status == 422 and NOT_GRANTED.search(str(err))):
-                # Refused, not found, or a 422 that says the permissions are not granted: a grant only the sysadmin
-                # can give (docs/specs/system-health.md). Any other 422 is a bad request, a bug of Muxxy's.
+            # A kind refused for the setup was logged as setup where it was read (code_host.security_alerts). What
+            # is left is an outage or a bug, each kind logged with its own error.
+            errors = err.errors if isinstance(err, code_host.AlertsPartlyRead) else [("", err)]
+            filed += err.filed if isinstance(err, code_host.AlertsPartlyRead) else []
+            for kind, failed in errors:
+                said = f"{kind.replace('_', ' ')} alerts: {failed}" if kind else str(failed)
                 log.warning(
-                    "the security alerts of %s could not be read: %s. Grant the GitHub App read access to code "
-                    "scanning alerts and Dependabot alerts on it, or turn those alerts on for the repo",
-                    repo,
-                    err,
-                    extra={"problem": "setup"},
-                )
-            else:
-                log.warning(
-                    "the security alerts of %s could not be read: %s. The next day's read tries again", repo, err
+                    "the security alerts of %s could not be read: %s. The next day's read tries again", repo, said
                 )
     return filed
