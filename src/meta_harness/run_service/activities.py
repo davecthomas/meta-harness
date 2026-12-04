@@ -455,6 +455,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
         grant_spent_usd=grant_spent,
         error=data.get("error"),
         review=data.get("review"),
+        blocked=data.get("blocked"),
     )
 
 

@@ -146,6 +146,10 @@ KINDS: dict[str, Kind] = {
         "Muxxy's GitHub App cannot reach this task's repository.",
         "Install the app on the repository, or give it the access it lacks, then retry the task.",
     ),
+    "needs_sandbox_change": Kind(
+        "The task's run stopped: {what}",
+        "It needs {needs}, so edit the issue or open the egress setting, then retry the task.",
+    ),
     "canceled_pull_open": Kind(
         "The task and its goal were canceled.", "{Pr} stays open on GitHub, and Muxxy does nothing more for it."
     ),
@@ -406,6 +410,10 @@ KINDS: dict[str, Kind] = {
     ),
     "nothing_changed": Kind(
         "Run {run} finished and changed nothing.", "The Task Manager takes the next step, a stronger model first."
+    ),
+    "sandbox_blocked": Kind(
+        "The task's run stopped: {what}",
+        "It needs {needs}, so edit the issue or open the egress setting, then retry the task.",
     ),
     "no_attempt_finished": Kind(
         "None of the task's {count} attempts finished.", "The Task Manager takes the next step."
@@ -677,6 +685,8 @@ class _Facts(dict):
             "ended": "ended",
             "state": "closed",
             "does": "take the next step",
+            "what": "the sandbox stopped the agent",
+            "needs": "something the sandbox does not allow",
             "how": "have not passed",
             "on": "its checks",
             "system_name": "an outside system",
@@ -691,6 +701,9 @@ def _filled(template: str, facts: dict[str, Any]) -> str:
     for key, value in (facts or {}).items():
         if isinstance(value, list | tuple):
             value = ", ".join(str(v) for v in value if str(v))
+        if key in ("what", "needs"):
+            # The agent's own words: a sentence's stop is the template's.
+            value = str(value or "").strip().rstrip(".!?")
         if value not in (None, ""):
             named[key] = str(value)
     if "on" in named:
