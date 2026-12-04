@@ -80,6 +80,14 @@ def _fixing() -> str:
     return fixing.refusal(settings) or fixing.slots_refusal() or ""
 
 
+def _auto_start() -> str:
+    """The auto_start setting, off when the settings cannot be read."""
+    try:
+        return health_settings.current().auto_start
+    except Exception:  # noqa: BLE001 - nothing starts on its own while the settings cannot be read
+        return "off"
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -104,7 +112,8 @@ def register(
             # Nothing is filed while filing is off: the page says why, and offers no File issue.
             for problem in (*found, *quiet):
                 problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
-        if _fixing():
+        fixing_off = _fixing()
+        if fixing_off:
             # Nothing is started either, for the same reasons.
             for problem in (*found, *quiet):
                 problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
@@ -117,6 +126,9 @@ def register(
             "dismiss_for": list(rules.DISMISS_FOR),
             # How suggested defects are filed (ask, automatic or off), and why filing is off when it is.
             "filing": {"mode": how, "off_because": off_because},
+            # Whether a filed high defect starts its fix on its own (health/starting.py): high, or off while the
+            # setting is off or nothing may start. A row's auto_held says what limit holds its start.
+            "auto_start": _auto_start() if not fixing_off else "off",
         }
 
     @app.post("/v1/sysadmin/health/{signature}/file", dependencies=[Depends(auth.admin_only)])

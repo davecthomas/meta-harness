@@ -917,8 +917,8 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
 async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
     """System health's filing pass, after the problems are worked out: moves each problem a sysadmin goal ended on,
     and each merged fix toward verified or regressed (health/verifying.py), files what `file_issues` automatic
-    files, then tells each filed issue what changed, whatever the settings say now. host: the code host the deploys
-    are read from. Never raises: a failure is logged and tried at the next pass."""
+    files, starts what `auto_start` starts (health/starting.py), then tells each filed issue what changed, whatever
+    the settings say now. host: the code host the deploys are read from. Never raises: a failure is logged and tried at the next pass."""
     from meta_harness.health import fixing, verifying
 
     try:
@@ -947,6 +947,18 @@ async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
         # Every failure a filing can meet is caught where it happens: one reaching here is Muxxy's.
         log.error(
             "system health could not file its issues this pass: %s. It tries at the next",
+            err,
+            extra={"problem": "defect"},
+        )
+    try:
+        # Then a sysadmin goal on each filed high defect the automatic start's limits let start (health/starting.py).
+        from meta_harness.health import starting
+
+        health = await asyncio.to_thread(health_settings.current)
+        await asyncio.to_thread(starting.run, events, health)
+    except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
+        log.error(
+            "system health could not start its fixes on its own this pass: %s. It tries at the next",
             err,
             extra={"problem": "defect"},
         )

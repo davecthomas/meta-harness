@@ -283,9 +283,15 @@ order, while all of these hold:
   start goals to fix itself. Fix it refuses such a problem too, and its row offers no Fix it.
 - The kill switch is off.
 
+The month's spend is the sysadmin goals' costs this calendar month (UTC), what their open goals may still spend,
+and the issue drafts' costs recorded on `health_issue_filed`. A start waits when its goal's budget, with the overage
+a blocking goal may run past it, could take that spend past `monthly_budget`. The kill switch counts as on while
+the scheduler drains. The one filed longest ago starts first. The limits are read in the start's own transaction,
+under one lock every automatic start takes, so two sweeps at once never both take the last place a limit leaves.
+
 When a limit stops a start, the problem waits as `filed`, and the sysadmin's Needs you shows
-`start_health_goal`, saying which limit stopped it. Turning `auto_start` off starts nothing new and stops
-nothing running.
+`start_health_goal`, saying which limit stopped it. The Health page's row says the same, or that the problem starts
+on its own. Turning `auto_start` off starts nothing new and stops nothing running.
 
 ## Capacity
 

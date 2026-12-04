@@ -445,6 +445,9 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "refiled": _refiled(problem),
         # What the tracker or the code host refused a fix's step with, or how the step went on without them.
         "fix_error": problem.get("fix_error") or "",
+        # Why the last automatic start pass did not start a goal on it, naming the limit; empty when none held it
+        # (health/starting.py).
+        "auto_held": problem.get("auto_held") or "",
         # The last sysadmin goal that ended without fixing it, which sent it back to filed.
         "goal_ended": (
             {
@@ -576,8 +579,9 @@ def dismiss(
             )
         conn.execute(
             "UPDATE planner.health_problem SET state = 'dismissed', dismissed_for = %s, dismissed_until = %s, "
-            "dismissed_reason = %s, dismissed_by = %s, dismissed_at = %s, updated_at = now() WHERE signature = %s",
-            (held_for, now + span if span else None, reason.strip(), by, now, signature),
+            "dismissed_reason = %s, dismissed_by = %s, dismissed_at = %s, first_dismissed_at = COALESCE("
+            "first_dismissed_at, %s), updated_at = now() WHERE signature = %s",
+            (held_for, now + span if span else None, reason.strip(), by, now, now, signature),
         )
 
 

@@ -1970,12 +1970,22 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   refusal for good is kept in `fix_error`, logged once, and after 5 passes the step goes on without it; an outage is
   logged for the outage rules and tried until it ends. A new goal forgets the last fix but keeps `regressed_count`. A
   row is kept past its quiet week while fixing, fix merged or regressed, and a verified one for the week after it was
-  verified; a fix merged or regressed one may be dismissed. `health_problem_changed` records each move. A sysadmin goal's budget and
+  verified; a fix merged or regressed one may be dismissed. `health_problem_changed` records each move. With `auto_start` high, each pass
+  (`health/starting.py`, after filing) starts a goal on each filed high defect whose row offers Fix it, the one filed
+  longest ago first, while fewer sysadmin goals are open than `system_parallel` (one waiting on its plan counts),
+  fewer than `starts_per_day` started on their own in the last 24 hours (`planner.health_auto_start`), the month's
+  spend leaves room under `monthly_budget` for one more goal's budget and overage, and the kill switch is off and the
+  scheduler not draining. The month's spend is the sysadmin goals' `costs.daily_cost` this UTC month, what their open
+  goals may still spend, and the drafts' costs on `health_issue_filed`: a hard cap. A problem that regressed, was ever
+  dismissed (`first_dismissed_at`) or that the health code logged never starts on its own. The limits are read in the
+  start's own transaction under one advisory lock, so concurrent sweeps never pass a limit twice. A held start keeps
+  the problem filed with the limit on its row (`auto_held`), which the Health page shows and Needs you asks about.
+  Turning `auto_start` off starts nothing new and stops nothing running. A sysadmin goal's budget and
   repos are the settings': `store.update` refuses `max_usd`, `budget_mode`, `budget_overage_percent` and `repos`.
   A logged problem is a need only as a decision (`actions.for_health`): `file_health_issue`, "File the issue", for
   each high suggested defect while filing is by the button, and with automatic filing for one a pass failed to
   file or left unfiled, with why; `start_health_goal`, "Fix it", for each high defect, or problem filed again after a merged fix, whose row offers Fix it, while
-  filing is on, or, while the task policy keeps no slot for System health, one `fix_task_policy` whose button opens
+  filing is on (with `auto_start` high, only one whose automatic start a limit held, naming the limit), or, while the task policy keeps no slot for System health, one `fix_task_policy` whose button opens
   the task policy; while filing is off, one `check_health` for the high
   defects nobody dismissed or filed; and a `check_health` for each problem with one of Muxxy's own systems in the
   last day.

@@ -14,7 +14,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", ...more,
+  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_held: "", ...more,
 });
 
 const LIST: HealthList = {
@@ -24,6 +24,7 @@ const LIST: HealthList = {
   kinds: ["outage", "setup", "work", "defect"],
   dismiss_for: ["day", "week", "good"],
   filing: { mode: "ask", off_because: "" },
+  auto_start: "off",
   problems: [
     problem({}),
     problem({ signature: "sig-setup", kind: "setup", priority: "normal", state: "seen", message: "the GitHub App lacks a permission", buttons: ["open_logs"], goals: [] }),
@@ -347,4 +348,29 @@ test("a merged fix shows its deploy wait, then its verification, and one filed a
   expect(within(back).queryByTestId("health-fix")).toBeNull();
   expect(within(back).getByRole("button", { name: "Fix it" })).toBeTruthy();
   expect(canceled.textContent).toContain("ended canceled without a fix");
+});
+
+test("with automatic start on, a filed high defect says it starts on its own, or which limit holds it", async () => {
+  const filed = { state: "filed", buttons: ["fix_it", "dismiss", "open_logs"] as HealthProblem["buttons"], issue: { ref: "jira:VL-9", url: "", closed_as: "", missing: false, held_by: "" } };
+  serve([], () => ({
+    ...LIST,
+    auto_start: "high",
+    problems: [
+      problem({ ...filed }),
+      problem({ ...filed, signature: "sig-b", auto_held: "2 System health goals are open, the most system_parallel (2) allows. It starts on its own when one ends, or press Fix it" }),
+    ],
+  }));
+  draw();
+  const [free, held] = await screen.findAllByTestId("health-problem");
+  expect(within(free).getByTestId("health-auto-start").textContent).toBe("Starts its fix on its own");
+  expect(within(held).getByTestId("health-auto-held").textContent).toContain("the most system parallel (2) allows");
+  expect(within(held).queryByTestId("health-auto-start")).toBeNull();
+});
+
+test("with automatic start off, a row says nothing of it", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({ state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], auto_held: "stale" })] }));
+  draw();
+  const row = (await screen.findAllByTestId("health-problem"))[0];
+  expect(within(row).queryByTestId("health-auto-start")).toBeNull();
+  expect(within(row).queryByTestId("health-auto-held")).toBeNull();
 });

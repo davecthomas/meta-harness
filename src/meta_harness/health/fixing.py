@@ -11,7 +11,7 @@ a day limit only automatic start, which is the sweep's to check before it calls 
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Callable
 
 import psycopg
 from psycopg.rows import dict_row
@@ -25,6 +25,12 @@ log = logging.getLogger("meta_harness.health")
 
 # The `by` of a goal System health started by itself, under its automatic start setting.
 AUTO_START = "auto_start"
+# The lock every automatic start holds while it reads its limits and starts its goal.
+AUTO_START_LOCK = "health_auto_start"
+
+
+class Held(store.Refused):
+    """An automatic start a limit held: the message names the limit and what to do."""
 
 
 def refusal(health: health_settings.Settings) -> str | None:
@@ -180,15 +186,18 @@ def start(
     by: str,
     health: health_settings.Settings | None = None,
     now: datetime | None = None,
+    guard: Callable[[psycopg.Connection], str | None] | None = None,
 ) -> dict[str, Any]:
     """Starts a sysadmin goal on a filed problem's issue, moves the problem to fixing with the goal on its row, and
     records the goal's making and health_goal_started. Returns the goal. by: the sysadmin who pressed Fix it, or
-    AUTO_START.
+    AUTO_START. guard: the automatic start's limits (health/starting.py), read in the start's own transaction while
+    it holds the lock every automatic start takes, so two sweeps never both pass a limit only one start fits; it
+    returns why the start is held, or None.
 
     Raises:
         store.NotFound: No problem has that signature.
         store.Refused: Suggestions or System health are off, no task slot is kept for System health, or the problem
-            is not one a goal starts on; the message says what to do.
+            is not one a goal starts on; the message says what to do. Held, a Refused, when the guard held it.
     """
     now = now or datetime.now(UTC)
     health = health or health_settings.current()
@@ -197,6 +206,11 @@ def start(
     # A goal that ended since the last sweep no longer holds the problem at fixing.
     close_out(now, events)
     with db.connect(autocommit=True) as conn, conn.transaction():
+        if guard is not None:
+            # One automatic start at a time: each reads the limits after the one before it committed.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (AUTO_START_LOCK,))
+            if held := guard(conn):
+                raise Held(held)
         with conn.cursor(row_factory=dict_row) as cur:
             problem = cur.execute(
                 "SELECT * FROM planner.health_problem WHERE signature = %s FOR UPDATE", (signature,)
@@ -215,6 +229,12 @@ def start(
             f"{verifying.FORGET_FIX}, updated_at = now() WHERE signature = %s",
             (rules.FIXING, goal["id"], now, by, signature),
         )
+        if by == AUTO_START:
+            # Counted against starts_per_day whatever becomes of the problem later.
+            conn.execute(
+                "INSERT INTO planner.health_auto_start (goal_id, signature, started_at) VALUES (%s, %s, %s)",
+                (goal["id"], signature, now),
+            )
         held = [link["ref"] for link in planner_store.links(conn, goal["id"])]
     if events is None:
         return goal
