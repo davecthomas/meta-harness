@@ -227,12 +227,14 @@ class Supervisor:
                         ),
                         "kind": decision.kind,
                         "facts": decision.facts,
-                        "said": said.served(decision.reason, decision.kind, decision.facts),
+                        "autonomy": facts.autonomy,
+                        # What a person reads at the goal's autonomy: one sentence at Assertive and YOLO.
+                        "said": said.served(decision.reason, decision.kind, decision.facts, facts.autonomy),
                     },
                     task_id=task["id"],
                     actor="supervisor",
-                    # The version that carries the decision's kind and facts and what a person reads (said.py).
-                    schema_version=3,
+                    # The version that carries what a person reads at the goal's autonomy (said.py `served`).
+                    schema_version=4,
                 )
             if decision.action and _due(decision, earlier if not changed else None, now):
                 await self._act(task, goal, pull, decision, result)
