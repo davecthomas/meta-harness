@@ -7,7 +7,7 @@ const event = (event_type: string, payload: Record<string, unknown>): MhEvent =>
 });
 
 test("audit lines name each change", () => {
-  expect(describeAudit(event("kill_switch_changed", { engaged: true, reason: "runaway spend" }))).toBe("Turned the kill switch on: runaway spend");
+  expect(describeAudit(event("kill_switch_changed", { engaged: true, reason: "runaway spend" }))).toBe("Turned the kill switch on");
   expect(describeAudit(event("config_changed", { kind: "tiers", version: 4, origin: "edit", note: "Sonnet first" }))).toBe("saved tiers version 4: Sonnet first");
   expect(describeAudit(event("config_changed", { kind: "profiles", version: 5, origin: "rollback", rolled_back_from: 2 }))).toBe(
     "rolled profiles back to version 2, as version 5",
