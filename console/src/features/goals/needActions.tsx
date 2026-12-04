@@ -12,6 +12,7 @@ import { issueUrl } from "../trackers/refs";
 import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
 import { HeldActions } from "./sizing";
+import { ActionButton } from "../../components/ActionButton";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
 // it from the records): a review no fix settled is merged as is or sent back for another fix right here, a
@@ -211,17 +212,18 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
               changed();
             }}
           />
-          <Button
+          <ActionButton
             size="xs"
             variant="default"
             color="gray"
-            onClick={async () => {
+            doing="Dismissing…"
+            run={async () => {
               await api.dismissFix(goalId);
               changed();
             }}
           >
             Dismiss
-          </Button>
+          </ActionButton>
         </Group>
       );
     // A need about a task gets the buttons its task's state calls for now (needActions.tsx): merge or try
@@ -249,30 +251,32 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return (
         <Group gap="xs">
           {need.rerun && (
-            <Button
+            <ActionButton
               size="xs"
               color="teal"
               leftSection={<IconRefresh size={14} />}
-              onClick={async () => {
+              doing="Rerunning…"
+              run={async () => {
                 await api.rerunBase(goalId);
                 onDone();
               }}
             >
               Rerun checks
-            </Button>
+            </ActionButton>
           )}
-          <Button
+          <ActionButton
             size="xs"
             color="teal"
             variant={need.rerun ? "default" : "filled"}
             leftSection={<IconCheck size={14} />}
-            onClick={async () => {
+            doing="Starting the fix…"
+            run={async () => {
               await api.fixBase(goalId);
               onDone();
             }}
           >
             Fix it
-          </Button>
+          </ActionButton>
           {need.link && <Button size="xs" variant="default" component="a" href={need.link} target="_blank" rel="noreferrer">Open the check</Button>}
         </Group>
       );

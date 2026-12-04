@@ -4,6 +4,7 @@ import { call } from "../../client";
 import { ErrorAlert } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { TAGLINE } from "../../brand/Splash";
+import { ActionButton } from "../../components/ActionButton";
 
 // The invite an admin sends a new user. This deployment sends no email itself, so the invite goes out from
 // the admin's own mailbox, from a person the invited user knows: the dialog shows the email as it will look,
@@ -304,7 +305,7 @@ export function InviteEmailEditor() {
           <Group gap="xs">
             <Button loading={busy} disabled={!changed || !subject.trim() || !body.trim()} onClick={() => void act(() => inviteApi.save(subject, body), "Saved. The next invite uses this text.", "Save")}>Save</Button>
             {changed && <Button variant="default" disabled={busy} onClick={() => took(saved)}>Undo my changes</Button>}
-            {!saved.shipped && <Button variant="default" disabled={busy} onClick={() => void act(inviteApi.reset, "The email is back to the text Muxxy came with.", "Use Muxxy's own text")}>Use Muxxy&apos;s own text</Button>}
+            {!saved.shipped && <ActionButton variant="default" disabled={busy} doing="Restoring…" run={() => act(inviteApi.reset, "The email is back to the text Muxxy came with.", "Use Muxxy's own text")}>Use Muxxy&apos;s own text</ActionButton>}
           </Group>
           {done && <Text size="sm" data-testid="invite-email-saved">{done}</Text>}
           <Text size="xs" c="dimmed" className="mh-wrap-phone" data-testid="invite-email-source">
