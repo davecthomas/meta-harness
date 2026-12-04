@@ -199,7 +199,7 @@ def prompt(
         "- Its body says what to build and why, then states its checks under a '## Acceptance checks' heading,",
         "  as a list of commands that pass when it is done.",
         "- Leave out of the tasks any step only a person can do, such as checking a page in a browser or",
-        "  approving by hand: no code change can do it, so the task would fail. Name each such step in the",
+        "  approving by hand: no code change can do it. Name each such step in the",
         "  plan's gaps instead. A task whose acceptance checks are all manual steps is refused.",
         "- Its body names the paths it changes on a 'Paths:' line: the files it changes, or the narrowest",
         "  directories that hold them. Never a whole top-level directory such as tests, src or console: tasks",
