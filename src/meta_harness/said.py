@@ -30,6 +30,22 @@ from meta_harness.planner import voice as voices
 # How many words a reason may run to at each level of detail. High keeps every clause, cleaned.
 WORDS = {"low": 30, "medium": 50, "high": 120}
 
+# The longest a reason may run, in characters. The only real limit is Temporal's payload (2 MB for one, with the
+# rest of the record beside the reason), so the cap leaves a wide margin and cuts only a runaway reason.
+REASON_CAP = 20_000
+
+_SENTENCE_END = re.compile(r"[.?!\u2026](?=\s|$)")
+
+
+def capped(reason: str, cap: int = REASON_CAP) -> str:
+    """The reason whole when it fits `cap`, else cut at the last sentence end within it (at the cap when none)."""
+    if len(reason) <= cap:
+        return reason
+    head = reason[:cap]
+    ends = [m.end() for m in _SENTENCE_END.finditer(head)]
+    return head[: ends[-1]] if ends else head.rstrip()
+
+
 # Reasons whose plain words are known: the first pattern that matches the raw reason gives the words.
 KNOWN: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
     (
@@ -784,6 +800,29 @@ def breaks(text: str) -> list[str]:
     return [*leaks(text), *refused(text)]
 
 
+def refs(kind: str | None, facts: dict[str, Any] | None, text: str) -> list[dict[str, str]]:
+    """Each issue, task, pull request or goal the sentence `text` names, built from the kind's facts: its type, the
+    label as the sentence writes it, and its address (a pull request's URL, an issue's ref, a console path for a
+    task or a goal). A ref whose label the sentence does not hold is left out, so the console can find each."""
+    if kind not in KINDS:
+        return []
+    facts = facts or {}
+    known = KINDS[kind]
+    template = " ".join((known.what, known.next, known.more))
+    found: list[dict[str, str]] = []
+    if re.search(r"\{[pP]r\}", template) and facts.get("number"):
+        found.append(
+            {"type": "pull_request", "label": f"#{facts['number']}", "address": str(facts.get("pr_url") or "")}
+        )
+    if "{key}" in template and facts.get("key"):
+        found.append({"type": "issue", "label": str(facts["key"]), "address": str(facts["key"])})
+    if facts.get("task_id") and facts.get("task_name"):
+        found.append({"type": "task", "label": str(facts["task_name"]), "address": f"/tasks/{facts['task_id']}"})
+    if facts.get("goal_id") and facts.get("goal_name"):
+        found.append({"type": "goal", "label": str(facts["goal_name"]), "address": f"/goals/{facts['goal_id']}"})
+    return [ref for ref in found if ref["label"] in text]
+
+
 def served(raw: str | None, kind: str | None = None, facts: dict[str, Any] | None = None) -> dict[str, Any]:
     """What the task read and a status event carry, so the console draws the server's words at its reader's
     voice: the words at the default voice, at every voice by "tone.detail", the kind, and the raw reason."""
@@ -792,13 +831,16 @@ def served(raw: str | None, kind: str | None = None, facts: dict[str, Any] | Non
         for tone in voices.TONES
         for detail in voices.DETAILS
     }
+    text = say(raw, None, kind, facts).text
     return {
-        "text": say(raw, None, kind, facts).text,
+        "text": text,
         "raw": (raw or "").strip(),
         "kind": kind if kind in KINDS else None,
         "voices": every,
         # When what the sentence says happens next is due, for a page to show in the reader's own time.
         "until": str((facts or {}).get("until") or "") or None,
+        # Each issue, task, pull request or goal the sentence names, for the console to draw as a link.
+        "refs": refs(kind, facts, text),
     }
 
 

@@ -1,6 +1,9 @@
-import { Text } from "@mantine/core";
-import type { ReactNode } from "react";
-import { say, sayServed, type Served } from "../said";
+import { Anchor, Text } from "@mantine/core";
+import { Fragment, type ReactElement, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { say, sayServed, type Ref, type Served } from "../said";
+import { TaskName } from "./TaskName";
+import { IssueLink, PrLink } from "./ui";
 
 // What a person reads for a status change or a decision: the sentence the server wrote at the reader's voice
 // (said.py `served`), with the text as written one click away. The one place a page draws server text about the
@@ -11,14 +14,38 @@ export function Said({ served, raw, inline = false }: { served?: Partial<Served>
   const text = local(served?.voices ? sayServed(served) : say(written), served?.until);
   if (!text) return null;
   // Inside a sentence the page draws the fold once, after its paragraph (SaidDetails).
-  if (inline) return <>{text}</>;
+  const drawn = withRefs(text, served?.refs);
+  if (inline) return <>{drawn}</>;
   const body = written && written !== text ? <Details>{written}</Details> : null;
   return (
     <>
-      <Text size="sm" span>{text}</Text>
+      <Text size="sm" span>{drawn}</Text>
       {body}
     </>
   );
+}
+
+// One ref drawn as the link its type has.
+function RefLink({ r }: { r: Ref }) {
+  if (r.type === "issue") return <IssueLink issueRef={r.address} />;
+  if (r.type === "pull_request") return r.address ? <PrLink url={r.address} /> : <>{r.label}</>;
+  if (r.type === "task") return <TaskName id={r.address.split("/").pop() ?? ""} />;
+  return <Anchor component={Link} to={r.address} size="sm">{r.label}</Anchor>;
+}
+
+// The sentence with each ref it names drawn as a link, in place of the words that name it.
+function withRefs(text: string, refs?: Ref[]): ReactNode {
+  let parts: (string | ReactElement)[] = [text];
+  for (const r of refs ?? []) {
+    if (!r.label) continue;
+    parts = parts.flatMap((part, i) => {
+      if (typeof part !== "string") return [part];
+      const at = part.indexOf(r.label);
+      if (at < 0) return [part];
+      return [part.slice(0, at), <RefLink key={`${r.type}-${r.label}-${i}`} r={r} />, part.slice(at + r.label.length)];
+    });
+  }
+  return parts.map((part, i) => <Fragment key={i}>{part}</Fragment>);
 }
 
 // The sentence with the time it names in UTC (rules._at) shown in the reader's own time zone.
