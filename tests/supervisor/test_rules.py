@@ -6,7 +6,7 @@ from collections.abc import Iterator
 import pytest
 
 from meta_harness import outside
-from meta_harness.supervisor import failures, pulls
+from meta_harness.supervisor import failures, pulls, rules
 from meta_harness.supervisor.rules import (
     ACTIONS,
     ON_THE_PAGE,
@@ -327,11 +327,12 @@ def test_a_hold_no_raise_can_lift_is_ended_not_waited_out():
     held = Facts("running", workflow="running", goal="active", waiting_on="budget", over_ceiling=True)
     ended = decide(held)
     assert (ended.owner, ended.action, ended.situation) == ("supervisor", "end_hold", "budget_hold_ceiling")
-    # A goal that asks first, or one not being worked, leaves it to the operator, who is told why and what to do.
-    for other in (_with(held, autonomy="ask"), _with(held, goal="paused")):
-        asked = decide(other)
-        assert (asked.owner, asked.situation) == ("operator", "budget_hold_ceiling")
-        assert "End the task" in asked.ask and "cannot be raised" in asked.reason
+    # A goal that asks first leaves it to the operator, who is told why and what to do.
+    asked = decide(_with(held, autonomy="ask"))
+    assert (asked.owner, asked.situation) == ("operator", "budget_hold_ceiling")
+    assert "End the task" in asked.ask and "cannot be raised" in asked.reason
+    # A paused goal's task waits for the resume, when Muxxy ends the hold itself (VL-15209).
+    assert decide(_with(held, goal="paused")).kind == rules.PAUSED_WAITS
     # A raise that can be made still comes first.
     assert decide(_with(held, over_ceiling=False, raise_left=True)).action == "raise_limit"
 
@@ -377,8 +378,9 @@ def test_a_failure_on_the_systems_side_is_retried_after_a_wait_and_the_tasks_own
     assert used.owner == "operator" and used.situation == "failed_retries_used"
     old = decide(Facts("failed", goal="active", failure="transient", retry_due=True, failed_long_ago=True))
     assert old.owner == "operator" and old.situation == "failed_long_ago"
+    # Once the goal resumes Muxxy retries it itself, so a paused goal's task asks only for the resume (VL-15209).
     paused = decide(Facts("failed", goal="paused", failure="transient", retry_due=True))
-    assert paused.owner == "operator" and paused.ask == "Resume the goal, then retry the task."
+    assert paused.kind == rules.PAUSED_WAITS and paused.ask == "Resume the goal to let Muxxy go on."
     assert decide(Facts("failed", goal="canceled", failure="transient", retry_due=True)).owner == "planner"
 
 
@@ -599,3 +601,33 @@ def test_a_pull_request_github_blocks_for_missing_checks_is_not_read_as_a_rule_o
     assert pulls.mergeable(blocked, "passed") == "blocked", "every required check passed: a person's rule"
     assert pulls.mergeable({"mergeable": False, "mergeable_state": "dirty"}, "missing") == "conflict"
     assert decide(_ready("blocked", number=903)).ask.startswith("GitHub wants something only a person gives")
+
+
+def test_a_paused_goals_task_that_muxxy_moves_itself_once_it_runs_asks_nothing_but_resume():
+    """VL-15209: a paused YOLO goal asked its operator to decide three unresolved reviews, because every rule
+    that lets the Task Manager act needs an active goal. Only the pause was the person's."""
+    from meta_harness.supervisor.rules import PAUSED_WAITS
+
+    unresolved = Facts("review_unresolved", "ended", "open", "paused", autonomy="yolo", fix_again_left=True)
+    decision = decide(unresolved)
+    assert decision.kind == PAUSED_WAITS and decision.situation == "goal_not_active"
+    assert decision.owner == "operator" and decision.action == ""
+    assert decide(_with(unresolved, goal="active")).owner == "supervisor"
+
+    # A decision that is a person's while the goal runs is still asked while it is paused.
+    used_up = _with(unresolved, fix_again_left=False, start_over_left=False, autonomy="standard")
+    assert decide(_with(used_up, goal="active")).owner == "operator"
+    assert decide(used_up).kind != PAUSED_WAITS
+
+
+def test_needs_you_leaves_out_a_paused_goals_task_that_waits_for_its_resume():
+    from meta_harness.planner.actions import waits_on_operator
+    from meta_harness.supervisor.rules import PAUSED_WAITS
+
+    standing = {
+        "owner": "operator",
+        "situation": "goal_not_active",
+        "kind": PAUSED_WAITS,
+        "since": "2026-12-04T00:00:00Z",
+    }
+    assert not waits_on_operator({"id": "t-1", "status": "review_unresolved", "standing": standing})

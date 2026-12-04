@@ -125,6 +125,8 @@ SETS_ASIDE = (
     "blocked_on_unheld",
 )
 ASKS_NOBODY = ("full", "yolo")
+# The kind of a paused goal's task that Muxxy moves itself once the goal resumes (paused_waits).
+PAUSED_WAITS = "paused_goal_waits"
 
 
 def over(owner: str, situation: str) -> bool:
@@ -417,6 +419,12 @@ def decide(facts: Facts) -> Decision:
     """Who has the task, what the supervisor does when it is the supervisor, and what an operator is offered
     when it is an operator's."""
     decision = _decide(facts)
+    if decision.owner == "operator" and facts.goal == "paused" and decision.situation != "goal_not_active":
+        # A paused goal's task that Muxxy would move itself once the goal runs asks nothing but the goal's
+        # Resume (VL-15209): its own decision was never the person's, only the pause was.
+        running = _decide(replace(facts, goal="active"))
+        if running.owner != "operator":
+            return paused_waits(facts)
     waits = _waits_on(decision, facts)
     if waits:
         # A stop a down system caused waits for that system, at every level of autonomy: no person is asked, the
@@ -451,6 +459,21 @@ def decide(facts: Facts) -> Decision:
     ):
         decision = replace(decision, owner="planner", situation=SET_ASIDE, ask="", kind=SET_ASIDE)
     return replace(decision, moves=offered, saw=moves.account(facts))
+
+
+def paused_waits(facts: Facts) -> Decision:
+    """The decision for a task Muxxy moves itself once its paused goal resumes: nothing is asked of it, and
+    Needs you shows only the goal's Resume (goal_not_active stays off it)."""
+    return Decision(
+        "operator",
+        "goal_not_active",
+        "its goal is paused, and Muxxy goes on with it when the goal resumes",
+        ask="Resume the goal to let Muxxy go on.",
+        kind="paused_goal_waits",
+        facts={"goal": facts.goal},
+        moves=moves.ranked("goal_not_active", facts),
+        saw=moves.account(facts),
+    )
 
 
 def waiting_on(system: str, saw: str = "") -> Decision:
@@ -1259,6 +1282,7 @@ RULES: dict[str, Rule] = {
     "starting": Rule(("starting",), _WF),
     "goal_planning": Rule(("goal_not_active",), _OP),
     "goal_not_active": Rule(("goal_not_active",), _OP),
+    PAUSED_WAITS: Rule(("goal_not_active",), _OP),
     "queued": Rule(("queued",), ("scheduler",)),
     "blocked_on_stuck": Rule(("blocked_on_stuck",), _OP),
     "blocked_on_outside": Rule(("blocked_on_outside",), ("outside",)),
