@@ -16,7 +16,9 @@ from meta_harness import said
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = [case for case in json.loads((ROOT / "tests/said_cases.json").read_text()) if case.get("kind")]
-VOICES = [{"tone": tone, "detail": detail} for tone in said.voices.TONES for detail in said.voices.DETAILS]
+TONE_DETAILS = [
+    {"tone": tone, "detail": detail} for tone in said.voice_settings.TONES for detail in said.voice_settings.DETAILS
+]
 NAMED = ({"number": 903, "checks": ["lint", "test"], "round": 2, "key": "VL-7", "files": ["ci.yml"]}, {})
 
 
@@ -33,12 +35,12 @@ def test_each_kind_in_the_cases_is_one_sentence_at_yolo_and_todays_at_standard(c
     raw, kind, facts, voice = case["raw"], case["kind"], case["facts"], case["voice"]
     yolo = said.served(raw, kind, facts, "yolo")
     standard = said.served(raw, kind, facts, "standard")
-    assert yolo["voices"][_key(voice)] == case["served"]["yolo"]
-    assert said.sentences(yolo["voices"][_key(voice)]) == 1
-    assert standard["voices"][_key(voice)] == case["served"]["standard"]
+    assert yolo["wordings"][_key(voice)] == case["served"]["yolo"]
+    assert said.sentences(yolo["wordings"][_key(voice)]) == 1
+    assert standard["wordings"][_key(voice)] == case["served"]["standard"]
     # Today's: what served sent before it took the goal's autonomy.
     assert standard == said.served(raw, kind, facts)
-    assert standard["voices"][_key(voice)] == said.say(raw, voice, kind, facts).text
+    assert standard["wordings"][_key(voice)] == said.say(raw, voice, kind, facts).text
 
 
 @pytest.mark.parametrize("kind", sorted(said.KINDS))
@@ -47,11 +49,11 @@ def test_every_kind_is_one_sentence_at_assertive_and_yolo_at_every_voice(kind: s
         for facts in NAMED:
             served = said.served("raw words for the log", kind, facts, autonomy)
             assert said.sentences(served["text"]) == 1, (kind, served["text"])
-            for key, text in served["voices"].items():
+            for key, text in served["wordings"].items():
                 assert said.sentences(text) == 1, (kind, key, text)
                 assert said.breaks(text) == [], (kind, key, text)
             # The cause, and the reason as written, are under Details.
-            assert served["details"]["voices"] == said.served("raw words for the log", kind, facts)["voices"]
+            assert served["details"]["wordings"] == said.served("raw words for the log", kind, facts)["wordings"]
             assert served["raw"] == "raw words for the log"
             assert served["autonomy"] == autonomy
 
@@ -83,12 +85,12 @@ def test_a_record_with_no_kind_keeps_its_first_sentence_at_yolo():
 def test_the_voices_detail_sets_the_word_count_inside_the_sentence():
     raw = "the run went on " + " ".join(f"step{n}" for n in range(1, 80))
     served = said.served(raw, autonomy="yolo")
-    for tone in said.voices.TONES:
-        for detail in said.voices.DETAILS:
-            text = served["voices"][f"{tone}.{detail}"]
+    for tone in said.voice_settings.TONES:
+        for detail in said.voice_settings.DETAILS:
+            text = served["wordings"][f"{tone}.{detail}"]
             assert len(text.split()) <= said.WORDS[detail], (detail, text)
             assert said.sentences(text) == 1
-    assert len(served["voices"]["casual.low"].split()) < len(served["voices"]["casual.high"].split())
+    assert len(served["wordings"]["casual.low"].split()) < len(served["wordings"]["casual.high"].split())
 
 
 def test_every_kind_said_alone_by_what_happened_is_a_kind():

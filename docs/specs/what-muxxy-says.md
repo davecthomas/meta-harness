@@ -12,7 +12,7 @@ showed the report, and the same defect came back on another screen. The causes, 
 - **One fact has several writers.** `supervisor/rules.py` (its `reason` and `ask`), `said.py` `KINDS`,
   `supervisor/explain.py` `RULES`, `supervisor/remedies` (`next`), `outside.py` and the console's own tables
   (`components/status.ts`, `TaskManagerPanel.tsx`, `summaries.ts`, `hold.ts`, `StepList.tsx`, `path.ts`) each describe a
-  stopped task, and they disagree. The server sends one sentence for each of its 135 kinds at every voice, and no page
+  stopped task, and they disagree. The server sends one sentence for each of its 135 kinds at every tone and detail, and no page
   draws it: only tests call `sayServed` in `console/src/said.ts`. `TaskManagerPanel.tsx`, `Standing.tsx` and
   `GoalStanding.tsx` clean the log's reason again with `say`.
 - **Muxxy reads its own prose to decide.** `supervisor/failures.py` sorts failures by regular expressions over the
@@ -53,7 +53,7 @@ from the record's kind and facts. It grows from today's `said.served`:
 | Field | Holds |
 | --- | --- |
 | `kind` | The stable id in `said.KINDS`. |
-| `text`, `voices` | What happened, why, and what comes next, at the default voice and at every voice. As today, with `why` added to each `Kind`. |
+| `text`, `wordings` | What happened, why, and what comes next, at the default setting and at every tone and detail. As today, with `why` added to each `Kind`. |
 | `until` | For a wait: the clock time Muxxy next acts, which the sentence names. |
 | `why`, `suggested` | For an ask outside a task, such as a need or an issue left open. Why it is the person's, and the choice that fits, or none. |
 | `refs` | Each issue, task, pull request or goal the sentence names: its type, label and address. |
@@ -102,7 +102,7 @@ their stops outside `RunTask`. The migration for `held_kind` only adds a nullabl
 without naming one. It runs on the sentence as served, with its facts filled in.
 
 `tests/test_principles.py` gets `CHANNELS`: each channel whose texts the code can list. Each has a function that
-yields every text it can serve. Every text passes `breaks` at every voice and every autonomy level. The channels:
+yields every text it can serve. Every text passes `breaks` at every tone, detail and autonomy level. The channels:
 
 - a task's `said`, and its standing and diagnosis
 - a need's `what` and its ask

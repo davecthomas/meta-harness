@@ -80,6 +80,30 @@ REGISTRY: list[EventType] = [
             ["from", "to"],
         ),
     ),
+    # The same, with the sentence at each tone and detail setting under `wordings`.
+    EventType(
+        "task_status_changed",
+        3,
+        _object(
+            {
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "reason": {"type": ["string", "null"]},
+                "reason_kind": {"type": ["string", "null"]},
+                "reason_facts": {"type": ["object", "null"]},
+                "said": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "text": {"type": "string"},
+                        "raw": {"type": "string"},
+                        "kind": {"type": ["string", "null"]},
+                        "wordings": {"type": "object"},
+                    },
+                },
+            },
+            ["from", "to"],
+        ),
+    ),
     EventType("task_cancel_requested", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Meta-harness run service: the RunTask workflow's route and run activities
     EventType(
@@ -433,6 +457,39 @@ REGISTRY: list[EventType] = [
                         "details": {
                             "type": "object",
                             "properties": {"text": {"type": "string"}, "voices": {"type": "object"}},
+                        },
+                    },
+                },
+            },
+            ["owner", "situation", "reason", "autonomy"],
+        ),
+    ),
+    # The same, with the sentence at each tone and detail setting under `wordings`.
+    EventType(
+        "task_standing",
+        5,
+        _object(
+            {
+                "owner": {"enum": ["workflow", "scheduler", "planner", "supervisor", "operator", "outside"]},
+                "situation": {"type": "string"},
+                "reason": {"type": "string"},
+                "ask": {"type": "string"},
+                "system": {"type": "string"},
+                "kind": {"type": "string"},
+                "facts": {"type": "object"},
+                "autonomy": {"enum": ["ask", "standard", "full", "yolo"]},
+                "said": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string"},
+                        "raw": {"type": "string"},
+                        "kind": {"type": ["string", "null"]},
+                        "wordings": {"type": "object"},
+                        "until": {"type": ["string", "null"]},
+                        "autonomy": {"enum": ["full", "yolo"]},
+                        "details": {
+                            "type": "object",
+                            "properties": {"text": {"type": "string"}, "wordings": {"type": "object"}},
                         },
                     },
                 },
