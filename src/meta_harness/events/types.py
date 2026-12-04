@@ -994,7 +994,7 @@ REGISTRY: list[EventType] = [
     # A System health problem's fix moved on (health/verifying.py): to fix merged when its sysadmin goal merged a
     # pull request, back to filed when that goal ended with none, to verified 24 quiet hours after the deploy that
     # holds the merge, or to regressed and filed again when it came back. from: the state it left. goal_id: the
-    # sysadmin goal that worked it, which keeps the record a sysadmin's (owners.py); empty for none.
+    # sysadmin goal that worked it, which keeps the record a sysadmin's (owners.py); left out for none.
     EventType(
         "health_problem_changed",
         1,

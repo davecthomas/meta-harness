@@ -16,8 +16,8 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness import db, owners
-from meta_harness.health import filing, goals, rules, store
+from meta_harness import db, outside, owners
+from meta_harness.health import filing, goals, rules, store, verifying
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import store as planner_store
 
@@ -119,29 +119,29 @@ def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
     they cannot be read, a met goal's problem waits for the next pass. Any other end (met with nothing merged,
     canceled, or gone) moves it back to filed, keeping that goal, its status and when on the row, so the Health page
     says what happened and Fix it may start another. Returns the problems moved. The sweep calls it at each pass."""
-    from meta_harness.health import verifying
-
     now = now or datetime.now(UTC)
+    moved = verifying.reopened(events)
     with db.connect(autocommit=True) as conn:
         ended = conn.execute(
-            "SELECT h.signature, h.goal_id, g.status FROM planner.health_problem h "
+            "SELECT h.signature, h.goal_id, g.status, g.repos FROM planner.health_problem h "
             "LEFT JOIN planner.goal g ON g.id = h.goal_id WHERE h.state = %s "
             "AND (g.id IS NULL OR NOT g.status = ANY(%s)) ORDER BY h.signature",
             (rules.FIXING, list(planner_store.OPEN_GOAL_STATUSES)),
         ).fetchall()
-    moved: list[str] = []
-    for signature, goal_id, status in ended:
+    for signature, goal_id, status, goal_repos in ended:
         signature, goal_id = str(signature), str(goal_id or "")
         if status == "met":
             if events is None:
                 continue
             try:
-                merge = verifying.merge_of(events, goal_id)
+                # The merge in the repo the goal fixes: its first, the System health setting's.
+                merge = verifying.merge_of(events, goal_id, str((goal_repos or [""])[0]))
             except Exception as err:  # noqa: BLE001 - the next pass reads the goal's merges again
-                # The event service's reads retry; one still failing leaves a met fix unmoved, which is Muxxy's.
+                # Unmarked: the event service's reads retry, and one still failing is its outage, named for the
+                # outage rules (outside.py), which no issue on the tracker could fix.
                 log.warning(
                     "system health could not read the merges of goal %s, which met problem %s: %s. It reads them at "
-                    "the next pass", goal_id, signature, err, extra={"problem": "defect"},
+                    "the next pass", goal_id, signature, outside.mark(str(err), "event_service"),
                 )  # fmt: skip
                 continue
             if merge is not None:
@@ -209,8 +209,10 @@ def start(
         except planner_store.GoalError as err:
             raise store.Refused(str(err)) from err
         conn.execute(
+            # A new goal forgets the last fix's merge, deploy and return; how many times it came back is kept, so
+            # it never starts on its own.
             "UPDATE planner.health_problem SET state = %s, goal_id = %s, goal_started_at = %s, goal_started_by = %s, "
-            "updated_at = now() WHERE signature = %s",
+            f"{verifying.FORGET_FIX}, updated_at = now() WHERE signature = %s",
             (rules.FIXING, goal["id"], now, by, signature),
         )
         held = [link["ref"] for link in planner_store.links(conn, goal["id"])]

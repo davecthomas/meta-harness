@@ -114,6 +114,7 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
     reads. A read that fails raises, and the next sweep goes on from where this one stopped."""
     now = now or datetime.now(UTC)
     read = 0
+    through: datetime | None = None
     for _ in range(PAGES):
         row = conn.execute("SELECT position FROM planner.health_cursor WHERE id = 1").fetchone()
         after = int(row[0]) if row else 0
@@ -134,8 +135,23 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
                 conn.execute("UPDATE planner.health_cursor SET position = %s WHERE id = 1", (last,))
         read += len(settled)
         if len(settled) < PAGE:
+            # Caught up: every event that has settled is read.
+            through = now - SETTLED
             break
+        through = max((at for _, at in settled if at is not None), default=through)
+    if through is not None:
+        # How far the sightings are read: a fix is verified only once its quiet day is (health/verifying.py).
+        conn.execute(
+            "UPDATE planner.health_cursor SET read_through = GREATEST(COALESCE(read_through, %s), %s) WHERE id = 1",
+            (through, through),
+        )
     return read
+
+
+def read_through(conn: psycopg.Connection) -> datetime | None:
+    """The time up to which service_problem events have been read into sightings; None before the first read."""
+    row = conn.execute("SELECT read_through FROM planner.health_cursor WHERE id = 1").fetchone()
+    return row[0] if row else None
 
 
 def _position(event: dict[str, Any]) -> int:
@@ -419,6 +435,16 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         # Its fix once a sysadmin goal merged one: the merge, the deploy that holds it, and its verification or how
         # many times it came back after a deploy (health/verifying.py). None before any merge.
         "fix": _fix(problem),
+        # How many times it came back after a deployed fix, which keeps it from ever starting on its own, and when
+        # and how often it last did; and why it was filed again after a merged fix, if it was.
+        "regressed": {
+            "count": int(problem.get("regressed_count") or 0),
+            "at": _iso(problem.get("regressed_at")),
+            "seen": int(problem.get("regressed_seen") or 0),
+        },
+        "refiled": _refiled(problem),
+        # What the tracker or the code host refused a fix's step with, or how the step went on without them.
+        "fix_error": problem.get("fix_error") or "",
         # The last sysadmin goal that ended without fixing it, which sent it back to filed.
         "goal_ended": (
             {
@@ -433,7 +459,8 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
 
 
 def _fix(problem: dict[str, Any]) -> dict[str, Any] | None:
-    if not problem.get("fix_sha"):
+    """A fix under way past its merge, as the row shows it; None in any other state."""
+    if not problem.get("fix_sha") or problem["state"] not in (rules.FIX_MERGED, rules.VERIFIED, rules.REGRESSED):
         return None
     return {
         "sha": problem["fix_sha"],
@@ -442,11 +469,19 @@ def _fix(problem: dict[str, Any]) -> dict[str, Any] | None:
         "deploy_check": problem.get("deploy_check") or "",
         "deployed_at": _iso(problem.get("deployed_at")),
         "deploy_note": problem.get("deploy_note") or "",
+        "assumed": bool(problem.get("deploy_assumed")),
         "verified_at": _iso(problem.get("verified_at")),
-        "regressed": int(problem.get("regressed_count") or 0),
-        "regressed_at": _iso(problem.get("regressed_at")),
-        "regressed_seen": int(problem.get("regressed_seen") or 0),
     }
+
+
+def _refiled(problem: dict[str, Any]) -> str:
+    """Why a filed problem was filed again after a merged fix: it came back after the deploy (regressed), or its
+    deploy never passed (stale); "" for neither."""
+    if problem["state"] != rules.FILED:
+        return ""
+    if problem.get("regressed_at"):
+        return "regressed"
+    return "stale" if problem.get("fix_stale_at") else ""
 
 
 def held(conn: psycopg.Connection, found: list[dict[str, Any]]) -> None:
@@ -535,7 +570,8 @@ def dismiss(
         problem = _row(conn, signature)
         if problem["state"] not in rules.DISMISSABLE:
             raise Refused(
-                f"the problem is {problem['state']}, and only a suggested, filed or fixing one is dismissed. "
+                f"the problem is {problem['state']}, and only a suggested, filed or fixing one, or a fix that waits on "
+                f"its deploy or came back, is dismissed. "
                 "Read the Health page again for its state"
             )
         conn.execute(

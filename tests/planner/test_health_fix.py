@@ -385,7 +385,7 @@ def test_a_goal_met_with_a_merged_pull_request_moves_its_problem_to_fix_merged()
     )  # fmt: skip
     with db.connect(autocommit=True) as conn:
         shown = store.one(conn, signature)
-    assert shown["buttons"] == ["open_logs"] and shown["fix"]["sha"] == "m" * 40
+    assert shown["buttons"] == ["dismiss", "open_logs"] and shown["fix"]["sha"] == "m" * 40
     assert not [n for n in actions.for_health([shown], "ask") if n["action"] == "start_health_goal"]
 
 
@@ -397,3 +397,60 @@ def test_a_goal_met_with_nothing_merged_sends_its_problem_back_to_filed() -> Non
     assert fixing.close_out(events=events) == [signature]
     row = _row(signature)
     assert (row["state"], row["goal_ended_status"], row["fix_sha"]) == (rules.FILED, "met", None)
+
+
+def _merge(events: Events, goal_id: str, repo: str, sha: str, task: str = "t-1") -> str:
+    pr = f"https://github.com/{repo}/pull/{_number()}"
+    events.emit(
+        "pull_request_merged", {"pr_url": pr, "head_sha": "h" * 40, "merge_sha": sha}, task_id=task,
+        tags={"goal_id": goal_id}, goal_id=goal_id, time_utc=datetime.now(UTC).isoformat(),
+    )  # fmt: skip
+    return pr
+
+
+def test_the_merge_that_counts_is_the_newest_in_the_repo_the_goal_fixes() -> None:
+    events = Events()
+    signature, _ = _filed()
+    goal = fixing.start(signature, events, "root@example.com", HEALTH)
+    _merge(events, goal["id"], REPO, "1" * 40)
+    _merge(events, goal["id"], "davecthomas/other", "2" * 40)
+    _met(goal["id"])
+    assert fixing.close_out(events=events) == [signature]
+    assert _row(signature)["fix_sha"] == "1" * 40
+
+
+def test_a_met_goal_opened_again_sends_its_problem_back_to_fixing_and_a_new_merge_replaces_the_kept_one() -> None:
+    events = Events()
+    signature, _ = _filed()
+    goal = fixing.start(signature, events, "root@example.com", HEALTH)
+    _merge(events, goal["id"], REPO, "1" * 40)
+    _met(goal["id"])
+    fixing.close_out(events=events)
+    with db.connect(autocommit=True) as conn:
+        planner_store.update(conn, goal["id"], status="active")
+    assert fixing.close_out(events=events) == [signature]
+    row = _row(signature)
+    assert (row["state"], row["goal_id"], row["fix_sha"]) == (rules.FIXING, goal["id"], None)
+    _merge(events, goal["id"], REPO, "3" * 40)
+    _met(goal["id"])
+    fixing.close_out(events=events)
+    assert (_row(signature)["state"], _row(signature)["fix_sha"]) == (rules.FIX_MERGED, "3" * 40)
+
+
+def test_a_new_goal_forgets_the_last_fix_and_keeps_its_regressions() -> None:
+    signature, _ = _filed(
+        fix_sha="1" * 40, fix_merged_at=datetime.now(UTC), regressed_count=2, regressed_at=datetime.now(UTC),
+        regressed_seen=4, fix_error="the tracker would not open it",
+    )  # fmt: skip
+    with db.connect(autocommit=True) as conn:
+        assert store.one(conn, signature)["refiled"] == "regressed"
+    fixing.start(signature, Events(), "root@example.com", HEALTH)
+    row = _row(signature)
+    assert (row["fix_sha"], row["regressed_at"], row["regressed_seen"], row["fix_error"]) == (None, None, None, None)
+    assert row["regressed_count"] == 2
+    # A second goal canceled shows on the row as the goal that ended without a fix.
+    _cancel(row["goal_id"])
+    fixing.close_out(events=Events())
+    with db.connect(autocommit=True) as conn:
+        shown = store.one(conn, signature)
+    assert shown["goal_ended"]["status"] == "canceled" and shown["fix"] is None and shown["refiled"] == ""

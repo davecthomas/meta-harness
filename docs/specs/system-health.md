@@ -88,18 +88,26 @@ seen ──► suggested ──► filed ──► fixing ──► fix merged �
 - **filed**: an issue exists for it in the tracker.
 - **fixing**: a sysadmin goal is working that issue. A goal that ends while the problem is still `fixing` sends it
   back to `filed`, and the row names that goal.
-- **fix merged**: the sysadmin goal met with a merged pull request, and the row keeps the merge commit. A goal met
-  with nothing merged goes back to `filed`. Muxxy waits for the deploy that holds the merge: the repo's
-  `deploy_check` passing on the merge commit, as the merge's `merge_checks` event says, or on the default branch's
-  newest commit once that commit holds the merge. A repo whose settings name no deploy check uses the one check on
-  the merge whose name says it deploys. A repo with neither has no deploy to wait for: once the merge's checks end,
-  or 3 hours after the merge with no word of them, the merge time stands for the deploy, and the row says so with
-  its fix. That errs toward `regressed`, which asks the sysadmin, and never toward `verified`.
-- **verified**: 24 hours have passed since that deploy without the problem. The issue closes, with a comment that
-  says so.
-- **regressed**: it came back after the deploy, before or after it was verified. The issue reopens, with a comment
-  saying when and how often, and the problem is `filed` again on it, with its count of regressions.
+- **fix merged**: the sysadmin goal met with a merged pull request, and the row keeps the newest merge in the
+  `repo` setting's repo. A goal met with nothing merged goes back to `filed`, and a met goal opened again sends the
+  problem back to `fixing`, so its next merge replaces the one kept. Muxxy waits for the deploy that holds the
+  merge: the repo's `deploy_check` ending in success (skipped and neutral deployed nothing) on the merge commit, or
+  on the default branch's newest commit once that commit holds the merge. A repo whose settings name no deploy
+  check uses the one check on the merge whose name says it deploys. The deploy time is when that run completed, as
+  the code host says. A repo with no deploy check (the merge's checks ended and none deploys), one Muxxy cannot
+  read, or checks that said nothing within 3 hours: the merge time stands for the deploy, and the row says why. A
+  fix whose deploy did not pass within 7 days is filed again, its issue reopened, and Needs you asks the sysadmin.
+- **verified**: 24 hours have passed since that deploy without the problem, and the sightings are read that far.
+  The issue moves to done, then hears why, once. An issue a person closed as won't do is left as it is.
+- **regressed**: it came back after the deploy, before or after it was verified. A sighting counts at the time
+  its records were logged, so records held from before the deploy never regress. The issue reopens, with a comment
+  saying when and how often, and the problem is `filed` again on it, with its count of regressions. A person's
+  won't do close dismisses it for good instead, and an issue another goal holds is left alone. A return after a
+  deploy the merge time stood for is reported the same way but not counted, since the fix may not have been live.
   A regressed problem is never started again on its own: it waits for the sysadmin.
+- A merged fix that waits on its deploy, or came back, may be dismissed. A tracker or code host refusal that holds
+  is kept on the row, and after 5 passes the step goes on without it and the row says what was not done. An outage
+  is tried until it ends.
 - **dismissed**: the sysadmin chose not to fix it, for a time they pick (a day, a week, or for good) and with
   a reason. It comes back as `suggested` when that time ends, or when it reaches high priority after a
   dismissal that was not for good.
@@ -175,13 +183,13 @@ sysadmin can give the kind back to the rules or undo the dismissal, as on any ro
 | Action | When | Label (`ASKS`) |
 |---|---|---|
 | `file_health_issue` | A high `defect` is `suggested` and `file_issues` is `ask`, or `automatic` and a pass failed to file it or left it unfiled | "File the issue" |
-| `start_health_goal` | A high `defect` is `filed`, and `auto_start` is `off` or a limit stopped the start; or a problem of any priority is `filed` again after it regressed | "Fix it" |
+| `start_health_goal` | A high `defect` is `filed`, and `auto_start` is `off` or a limit stopped the start; or a problem of any priority is `filed` again after it regressed, or after its fix's deploy never passed | "Fix it" |
 | `review_health_fix` | A sysadmin goal's plan or pull request waits for the sysadmin | As for any goal's plan or review |
 
 A `setup` problem is not a new action. When its remedy already has one (`grant_github`, `fix_setting`), Needs
 you serves that action. A second action that only borrowed the label would ask twice, or label the wrong move.
 
-A normal-priority `defect` never reaches Needs you, unless it regressed. It waits on the Health page. The planner no longer serves
+A normal-priority `defect` never reaches Needs you, unless it was filed again after a merged fix. It waits on the Health page. The planner no longer serves
 `fix_problem`. The console keeps its button until no running planner serves it. When the event service cannot be
 read, Needs you says so as `check_events`, "Check the event service", whose button opens the logs.
 
@@ -341,7 +349,7 @@ notification as a new need does.
 - New: `health_problem_changed` (state, kind or priority, with the reason), `health_issue_filed` and
   `health_goal_started` (`by`: the sysadmin, or `auto_start`). `health_problem_changed` records each move from
   `fixing` on: to `fix merged` or back to `filed`, then to `verified` or `regressed` and `filed` again. Its
-  `goal_id` keeps it a sysadmin's.
+  `goal_id` keeps it a sysadmin's; with no goal it names none, and only an admin reads it.
 
 ## Out of scope
 

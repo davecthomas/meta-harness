@@ -1,9 +1,10 @@
 # ruff: noqa: F811 - the conn fixture is imported from test_store
-"""A merged fix waits for the deploy that holds it, is verified after 24 quiet hours, and a problem that comes back
-after the deploy reopens its issue and is filed again (health/verifying.py, VL-15206). The tracker, the code host
-and the event service are fakes."""
+"""A merged fix waits for the deploy that holds it, is verified after 24 quiet hours read, and a problem that comes
+back after the deploy reopens its issue and is filed again (health/verifying.py, VL-15206). The tracker, the code
+host and the event service are fakes."""
 
 import asyncio
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -13,7 +14,7 @@ from meta_harness import db
 from meta_harness.health import rules, store, verifying
 from meta_harness.planner import actions, repos
 from meta_harness.run_service.code_host import CheckRun
-from meta_harness.trackers.base import DONE, TODO, Issue, TrackerError
+from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, Issue, TrackerError
 
 from .test_store import NOW, conn, migrated  # noqa: F401
 
@@ -21,64 +22,78 @@ pytestmark = pytest.mark.db
 
 REPO = "o/muxxy"
 SHA = "a" * 40
+NEWEST = "b" * 40
 PR = f"https://github.com/{REPO}/pull/7"
 REF = "jira:VL-100"
+OUTAGE = TrackerError("Jira refused the request (503): try later")
+REFUSED = TrackerError("Jira refused the request (400): no transition to Done", retryable=False, status=400)
 
 
 class Tracker:
-    """The problem's issue: its comments and the statuses it was moved to."""
+    """The problem's issue, as a person may have left it: its state, its comments and the moves asked of it."""
 
-    def __init__(self, gone: bool = False, refuse: bool = False) -> None:
+    def __init__(self, state: str = "closed", closed_as: str = CLOSED_DONE, gone: bool = False) -> None:
+        self.state, self.closed_as, self.gone = state, closed_as, gone
         self.comments: list[tuple[str, str]] = []
         self.moves: list[tuple[str, str]] = []
-        self.gone, self.refuse = gone, refuse
+        # What the next calls of each kind raise, in turn.
+        self.fail: dict[str, list[Exception]] = {"comment": [], "set_status": []}
 
     def named(self, scheme: str, why: str) -> "Tracker":
         return self
 
-    async def comment(self, ref: str, body: str) -> str:
-        if self.refuse:
-            raise TrackerError("Jira refused the request (500): try later")
+    def _gone(self) -> None:
         if self.gone:
             raise TrackerError("Jira refused the request (404): Issue does not exist", retryable=False, status=404)
+
+    async def read(self, ref: str) -> Issue:
+        self._gone()
+        return Issue(ref, REPO, 100, "t", "b", [], self.state, closed_as=self.closed_as if self.state != "open" else "")
+
+    async def comment(self, ref: str, body: str) -> str:
+        self._gone()
+        if self.fail["comment"]:
+            raise self.fail["comment"].pop(0)
         self.comments.append((ref, str(body)))
         return ""
 
     async def set_status(self, ref: str, status: str) -> bool:
-        if self.refuse:
-            raise TrackerError("Jira refused the request (500): try later")
-        if self.gone:
-            raise TrackerError("Jira refused the request (404): Issue does not exist", retryable=False, status=404)
+        self._gone()
+        if self.fail["set_status"]:
+            raise self.fail["set_status"][0]
         self.moves.append((ref, status))
+        self.state = "open" if status == TODO else "closed"
+        self.closed_as = "" if status == TODO else CLOSED_DONE
         return True
 
-    async def read(self, ref: str) -> Issue:
-        return Issue(ref, REPO, 100, "t", "b", [], "open")
+
+def run(name: str, status: str = "completed", conclusion: str | None = "success", done: datetime | None = None):
+    return CheckRun(name, status, conclusion, "", completed_at=done.isoformat() if done else None)
 
 
 class Host:
-    """The code host: the default branch's newest commit, which holds the merge or not, and its checks."""
+    """The code host: each commit's checks, and the default branch's newest commit, which holds the merge or not."""
 
-    def __init__(self, newest: str | None = None, runs: list[CheckRun] | None = None) -> None:
-        self.newest, self.runs = newest, runs or []
-        self.asked: list[tuple[str, str]] = []
+    def __init__(self, runs: dict[str, list[CheckRun]] | None = None, newest: str | None = NEWEST) -> None:
+        self.runs, self.newest = runs or {}, newest
+        self.asked: list[str] = []
 
     async def newest_containing(self, repo: str, base: str, sha: str) -> str | None:
-        self.asked.append((repo, sha))
         return self.newest
 
     async def check_runs(self, repo: str, sha: str) -> list[CheckRun]:
-        return self.runs
+        self.asked.append(sha)
+        return self.runs.get(sha, [])
 
 
 class Events:
     """The event service: the merge's checks as the run service recorded them, and what verification records."""
 
-    def __init__(self, checks: list[dict[str, Any]] | None = None) -> None:
+    def __init__(self, checks: list[tuple[dict[str, Any], datetime]] | None = None) -> None:
         self.stored = [
             {"position": n + 1, "event_type": "merge_checks", "task_id": "t-1", "time_utc": at.isoformat(),
              "payload": payload}
-            for n, (payload, at) in enumerate((c["payload"], c["at"]) for c in checks or [])
+            for n, (payload, at) in enumerate(checks or [])
         ]  # fmt: skip
         self.emitted: list[tuple[str, dict]] = []
 
@@ -93,9 +108,14 @@ class Events:
 
 
 @pytest.fixture(autouse=True)
-def no_check_named(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A repo whose settings name no deploy check, unless a test names one."""
+def no_check_named(monkeypatch: pytest.MonkeyPatch, conn) -> None:
+    """A repo whose settings name no deploy check, unless a test names one; sightings read up to now."""
     monkeypatch.setattr(repos, "settings", lambda name: repos.Repo(name, "github", [], ""))
+    conn.execute("UPDATE planner.health_cursor SET read_through = %s", (NOW + timedelta(days=30),))
+
+
+def _named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repos, "settings", lambda name: repos.Repo(name, "github", [], "Deploy"))
 
 
 def _merged(conn, signature: str = "sig-a", merged_hours_ago: float = 30, **row: Any) -> str:
@@ -128,62 +148,83 @@ def _advance(tracker: Tracker, events: Events, host: Host, now: datetime = NOW) 
     asyncio.run(verifying.advance(tracker, events, host, now))
 
 
-def test_a_merge_waits_for_its_deploy_check_to_pass_on_a_commit_that_holds_it(conn, monkeypatch) -> None:
-    monkeypatch.setattr(repos, "settings", lambda name: repos.Repo(name, "github", [], "Deploy"))
-    _merged(conn)
+def test_a_merge_waits_for_its_deploy_check_to_succeed_on_a_commit_that_holds_it(conn, monkeypatch) -> None:
+    _named(monkeypatch)
+    _merged(conn, merged_hours_ago=1)
     tracker, events = Tracker(), Events()
-    # The default branch does not hold the merge yet: it waits, and the row says for what.
+    # The default branch does not hold the merge yet, and the merge is new: it waits, and the row says for what.
     _advance(tracker, events, Host(newest=None))
     row = _row(conn)
     assert (row["state"], row["deployed_at"], row["deploy_check"]) == (rules.FIX_MERGED, None, "Deploy")
     assert row["deploy_note"] == "waits for Deploy to pass on a commit that holds the merge"
-    # Its newest commit holds it, and the deploy there is still running: it waits.
-    _advance(tracker, events, Host("b" * 40, [CheckRun("Deploy", "in_progress", None, "")]))
-    assert _row(conn)["deployed_at"] is None
-    # The deploy passed there: deployed now, and the 24 hours start.
-    _advance(tracker, events, Host("b" * 40, [CheckRun("Deploy", "completed", "success", "")]))
+    # Running, skipped or neutral: nothing deployed.
+    for still in (
+        run("Deploy", "in_progress", None),
+        run("Deploy", conclusion="skipped"),
+        run("Deploy", conclusion="neutral"),
+    ):
+        _advance(tracker, events, Host({NEWEST: [still]}))
+        assert _row(conn)["deployed_at"] is None
+    # It succeeded on the newest commit: deployed when it completed, not when this pass saw it.
+    done = NOW - timedelta(hours=2)
+    _advance(tracker, events, Host({NEWEST: [run("Deploy", done=done)]}))
     row = _row(conn)
-    assert (row["state"], row["deployed_at"], row["deploy_note"]) == (rules.FIX_MERGED, NOW, None)
-    assert store.one(conn, "sig-a", NOW)["fix"]["deployed_at"] == NOW.isoformat()
+    assert (row["state"], row["deployed_at"], row["deploy_note"], row["deploy_assumed"]) == (
+        rules.FIX_MERGED, done, None, False,
+    )  # fmt: skip
+    assert store.one(conn, "sig-a", NOW)["fix"]["deployed_at"] == done.isoformat()
 
 
-def test_the_merges_own_checks_say_when_the_deploy_passed(conn) -> None:
+def test_a_deploy_on_the_merge_commit_itself_counts_and_a_pending_record_asks_the_host(conn) -> None:
     _merged(conn)
-    at = NOW - timedelta(hours=29)
-    events = Events(
-        [{"payload": {"merge_sha": SHA, "state": "passed", "deploy_check": "Deploy", "live": True}, "at": at}]
-    )
-    host = Host()
-    _advance(Tracker(), events, host)
-    assert (_row(conn)["deployed_at"], _row(conn)["deploy_check"]) == (at, "Deploy")
-    assert host.asked == []
+    done = NOW - timedelta(hours=29)
+    # The run service's record is still pending, so it names no check: the merge's own checks say which deploys.
+    events = Events([({"merge_sha": SHA, "state": "pending", "failed": []}, NOW)])
+    _advance(Tracker(), events, Host({SHA: [run("lint", done=done), run("Deploy to Cloud Run", done=done)]}))
+    row = _row(conn)
+    assert (row["deployed_at"], row["deploy_check"], row["deploy_assumed"]) == (done, "Deploy to Cloud Run", False)
 
 
-def test_with_no_deploy_check_the_merge_time_stands_and_the_row_says_so(conn) -> None:
+def test_with_no_deploy_check_the_merge_time_stands_only_once_the_checks_ended(conn) -> None:
     _merged(conn, merged_hours_ago=1)
-    # The merge's checks have not said which one deploys yet.
-    _advance(Tracker(), Events(), Host())
+    # The merge's checks still run, and none says it deploys: it waits.
+    _advance(Tracker(), Events(), Host({SHA: [run("lint", "in_progress", None)]}))
     assert _row(conn)["deployed_at"] is None
     assert _row(conn)["deploy_note"] == "waits for the merge's checks to say which one deploys"
-    # They ended, and none deploys: the 24 hours count from the merge.
-    events = Events([{"payload": {"merge_sha": SHA, "state": "passed"}, "at": NOW}])
-    _advance(Tracker(), events, Host())
+    # They ended, and none deploys: the repo has no deploy check, and the 24 hours count from the merge.
+    _advance(Tracker(), Events(), Host({SHA: [run("lint")]}))
     row = _row(conn)
-    assert row["deployed_at"] == NOW - timedelta(hours=1)
-    assert "names no deploy check" in row["deploy_note"] and "Configuration, Repos" in row["deploy_note"]
+    assert row["deployed_at"] == NOW - timedelta(hours=1) and row["deploy_assumed"] is True
+    assert "has no deploy check" in row["deploy_note"] and "Configuration, Repos" in row["deploy_note"]
 
 
-def test_24_quiet_hours_after_the_deploy_verify_the_fix_and_close_the_issue(conn) -> None:
-    deployed = NOW - timedelta(hours=23)
+def test_a_deploy_muxxy_cannot_see_stands_at_the_merge_after_3_hours(conn) -> None:
+    _merged(conn, merged_hours_ago=1, fix_repo=None)
+    _merged(conn, "sig-b", merged_hours_ago=4, fix_repo=None)
+    _advance(Tracker(), Events(), Host())
+    assert _row(conn)["deployed_at"] is None
+    row = _row(conn, "sig-b")
+    assert row["deploy_assumed"] is True and "cannot read the deploys" in row["deploy_note"]
+
+
+def test_24_quiet_hours_read_verify_the_fix_moving_the_issue_to_done_then_saying_so_once(conn) -> None:
+    deployed = NOW - timedelta(hours=25)
     _merged(conn, deployed_at=deployed, deploy_check="Deploy")
-    # A sighting before the deploy is the old code's.
-    _sighting(conn, deployed - timedelta(minutes=5))
-    tracker, events = Tracker(), Events()
+    # A sighting before the deploy is the old code's, held records included: they count when they began.
+    _sighting(conn, deployed - timedelta(minutes=50), count=5)
+    # The sightings are not read through the quiet day yet: it waits.
+    conn.execute("UPDATE planner.health_cursor SET read_through = %s", (deployed + timedelta(hours=23),))
+    tracker, events = Tracker(state="open"), Events()
     _advance(tracker, events, Host())
-    assert _row(conn)["state"] == rules.FIX_MERGED and tracker.comments == []
-    _advance(tracker, events, Host(), NOW + timedelta(hours=1))
+    assert _row(conn)["state"] == rules.FIX_MERGED and tracker.moves == []
+    conn.execute("UPDATE planner.health_cursor SET read_through = %s", (NOW,))
+    # The comment fails once, in an outage: the issue is done, and the next pass says why, once.
+    tracker.fail["comment"] = [OUTAGE]
+    _advance(tracker, events, Host())
+    assert (_row(conn)["state"], tracker.moves, tracker.comments) == (rules.FIX_MERGED, [(REF, DONE)], [])
+    _advance(tracker, events, Host())
     row = _row(conn)
-    assert (row["state"], row["verified_at"]) == (rules.VERIFIED, NOW + timedelta(hours=1))
+    assert (row["state"], row["verified_at"], row["verified_commented"]) == (rules.VERIFIED, NOW, True)
     assert tracker.moves == [(REF, DONE)]
     [(ref, said)] = tracker.comments
     assert ref == REF and said.startswith("System health verified this fix") and PR in said
@@ -202,13 +243,33 @@ def test_24_quiet_hours_after_the_deploy_verify_the_fix_and_close_the_issue(conn
     assert actions.for_health(list(shown.values()), "ask") == []
 
 
-def test_a_tracker_that_refuses_the_close_leaves_it_for_the_next_pass(conn) -> None:
+def test_a_person_who_closed_the_issue_as_wont_do_is_left_alone(conn) -> None:
     _merged(conn, deployed_at=NOW - timedelta(hours=25))
-    _advance(Tracker(refuse=True), Events(), Host())
-    assert _row(conn)["state"] == rules.FIX_MERGED
-    # An issue gone from the tracker has nothing to close: the fix is verified all the same.
-    _advance(Tracker(gone=True), Events(), Host())
-    assert _row(conn)["state"] == rules.VERIFIED
+    tracker = Tracker(closed_as=CLOSED_WONT_DO)
+    _advance(tracker, Events(), Host())
+    row = _row(conn)
+    assert row["state"] == rules.VERIFIED and tracker.moves == [] and tracker.comments == []
+    assert "closed VL-100 as won't do" in row["fix_error"].replace("jira:", "")
+
+
+def test_a_close_the_tracker_refuses_for_good_is_said_once_and_given_up_after_a_bound(conn, caplog) -> None:
+    _merged(conn, deployed_at=NOW - timedelta(hours=25))
+    tracker = Tracker(state="open")
+    tracker.fail["set_status"] = [REFUSED]
+    with caplog.at_level(logging.WARNING, logger="meta_harness.health"):
+        for _ in range(verifying.MAX_TRIES):
+            _advance(tracker, Events(), Host())
+            assert _row(conn)["state"] == rules.FIX_MERGED
+    assert caplog.text.count("is refused") == 1
+    assert _row(conn)["fix_tries"] == verifying.MAX_TRIES
+    _advance(tracker, Events(), Host())
+    row = _row(conn)
+    assert (
+        row["state"] == rules.VERIFIED
+        and "would not close" in row["fix_error"]
+        and "Close it there" in row["fix_error"]
+    )
+    assert row["fix_tries"] == 0
 
 
 @pytest.mark.parametrize("was", [rules.FIX_MERGED, rules.VERIFIED])
@@ -232,22 +293,78 @@ def test_a_sighting_after_the_deploy_reopens_the_issue_and_files_the_problem_aga
     # Filed again on its open issue, it waits for the sysadmin in Needs you, even at normal priority.
     conn.execute("UPDATE planner.health_problem SET priority = 'normal' WHERE signature = 'sig-a'")
     shown = store.one(conn, "sig-a", NOW)
-    assert shown["buttons"][0] == "fix_it" and shown["fix"]["regressed"] == 1
+    assert shown["buttons"][0] == "fix_it" and shown["refiled"] == "regressed" and shown["fix"] is None
+    assert shown["regressed"] == {"count": 1, "at": (deployed + timedelta(hours=2)).isoformat(), "seen": 5}
     [need] = actions.for_health([shown], "ask")
     assert need["action"] == "start_health_goal" and "5 times after its fix was deployed" in need["what"]
     assert actions.for_health([shown], "off") == []
 
 
-def test_a_regression_the_tracker_refused_to_reopen_is_tried_again(conn) -> None:
+def test_a_return_after_an_assumed_deploy_is_reported_but_not_counted(conn) -> None:
+    deployed = NOW - timedelta(hours=10)
+    _merged(conn, deployed_at=deployed, deploy_assumed=True)
+    _sighting(conn, deployed + timedelta(hours=1))
+    _advance(Tracker(), Events(), Host())
+    row = _row(conn)
+    assert (row["state"], row["regressed_count"], row["regressed_seen"]) == (rules.FILED, 0, 1)
+    assert store.one(conn, "sig-a", NOW)["refiled"] == "regressed"
+
+
+def test_a_return_on_an_issue_a_person_closed_as_wont_do_dismisses_it_for_good(conn) -> None:
     deployed = NOW - timedelta(hours=10)
     _merged(conn, deployed_at=deployed)
     _sighting(conn, deployed + timedelta(hours=1))
-    _advance(Tracker(refuse=True), Events(), Host())
-    assert (_row(conn)["state"], _row(conn)["regressed_count"]) == (rules.REGRESSED, 1)
+    tracker = Tracker(closed_as=CLOSED_WONT_DO)
+    _advance(tracker, Events(), Host())
+    row = _row(conn)
+    assert (row["state"], row["dismissed_until"], tracker.moves, tracker.comments) == (rules.DISMISSED, None, [], [])
+
+
+def test_a_return_on_an_issue_another_goal_holds_leaves_the_issue_alone(conn, monkeypatch) -> None:
+    monkeypatch.setattr(verifying, "_holder", lambda ref, signature: "g-0000000000aa")
+    deployed = NOW - timedelta(hours=10)
+    _merged(conn, deployed_at=deployed)
+    _sighting(conn, deployed + timedelta(hours=1))
     tracker = Tracker()
     _advance(tracker, Events(), Host())
-    assert (_row(conn)["state"], _row(conn)["regressed_count"]) == (rules.FILED, 1)
-    assert tracker.moves == [(REF, TODO)]
+    row = _row(conn)
+    assert (row["state"], tracker.moves, tracker.comments) == (rules.FILED, [], [])
+    assert "held by goal g-0000000000aa" in row["fix_error"]
+
+
+def test_a_reopen_the_tracker_refuses_for_good_files_the_problem_again_after_a_bound(conn) -> None:
+    deployed = NOW - timedelta(hours=10)
+    _merged(conn, deployed_at=deployed)
+    _sighting(conn, deployed + timedelta(hours=1))
+    tracker = Tracker()
+    tracker.fail["set_status"] = [REFUSED]
+    for _ in range(verifying.MAX_TRIES):
+        _advance(tracker, Events(), Host())
+        assert _row(conn)["state"] == rules.REGRESSED
+    assert _row(conn)["regressed_count"] == 1
+    _advance(tracker, Events(), Host())
+    row = _row(conn)
+    assert row["state"] == rules.FILED and "would not open" in row["fix_error"] and row["regressed_count"] == 1
+
+
+def test_a_fix_whose_deploy_never_passed_in_a_week_is_filed_again_and_asked_of_the_sysadmin(conn, monkeypatch) -> None:
+    _named(monkeypatch)
+    _merged(conn, merged_hours_ago=8 * 24)
+    tracker = Tracker()
+    _advance(tracker, Events(), Host({NEWEST: [run("Deploy", conclusion="failure")]}))
+    row = _row(conn)
+    assert (row["state"], row["fix_stale_at"], row["regressed_count"]) == (rules.FILED, NOW, 0)
+    assert tracker.moves == [(REF, TODO)] and "did not pass in the 7 days" in tracker.comments[0][1]
+    shown = store.one(conn, "sig-a", NOW)
+    [need] = actions.for_health([shown], "ask")
+    assert need["action"] == "start_health_goal" and "did not pass within 7 days" in need["what"]
+
+
+def test_a_fix_that_waits_or_came_back_may_be_dismissed(conn) -> None:
+    _merged(conn)
+    assert store.one(conn, "sig-a", NOW)["buttons"] == ["dismiss", "open_logs"]
+    store.dismiss(conn, "sig-a", "week", "the deploy is someone else's", "root@example.com", NOW)
+    assert _row(conn)["state"] == rules.DISMISSED
 
 
 def test_a_fix_under_way_outlives_its_problems_quiet_week(conn) -> None:
@@ -257,6 +374,15 @@ def test_a_fix_under_way_outlives_its_problems_quiet_week(conn) -> None:
     left = {r[0] for r in conn.execute("SELECT signature FROM planner.health_problem").fetchall()}
     assert left == {"sig-a"}
     assert [p["signature"] for p in store.listed(conn, NOW)] == ["sig-a"]
+
+
+def test_the_ingest_says_how_far_the_sightings_are_read(conn) -> None:
+    from .test_store import Events as Reported
+    from .test_store import problem
+
+    conn.execute("UPDATE planner.health_cursor SET read_through = NULL")
+    store.ingest(conn, Reported([problem(1, 3)]), NOW)
+    assert store.read_through(conn) == NOW - store.SETTLED
 
 
 def test_the_state_rules_leave_a_fixs_states_to_verification() -> None:

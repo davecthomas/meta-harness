@@ -71,8 +71,9 @@ export interface HealthProblem {
   goal_id: string;
   // The last sysadmin goal that ended without fixing it, which sent it back to filed.
   goal_ended: { id: string; status: string; at: string | null } | null;
-  // Its fix once a sysadmin goal merged one: the merge, the deploy that holds it (deploy_note says what it waits
-  // for, or what the deploy time rests on), its verification, and how many times it came back after a deploy.
+  // Its fix while one is merged and followed (fix merged, verified, regressed): the merge, the deploy that holds it
+  // (deploy_note says what it waits for, or what the deploy time rests on; assumed: no deploy could be seen, so the
+  // merge time stands for it), and its verification. Null in any other state.
   fix: {
     sha: string;
     pr_url: string;
@@ -80,11 +81,16 @@ export interface HealthProblem {
     deploy_check: string;
     deployed_at: string | null;
     deploy_note: string;
+    assumed: boolean;
     verified_at: string | null;
-    regressed: number;
-    regressed_at: string | null;
-    regressed_seen: number;
   } | null;
+  // How many times it came back after a deployed fix (which keeps it from starting on its own), and when and how
+  // often it last did.
+  regressed: { count: number; at: string | null; seen: number };
+  // Why it was filed again after a merged fix: it came back (regressed), or its deploy never passed (stale).
+  refiled: "" | "regressed" | "stale";
+  // What the tracker or the code host refused a fix's step with, or how the step went on without them.
+  fix_error: string;
 }
 
 export interface HealthList {
