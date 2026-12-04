@@ -2920,5 +2920,37 @@
       "autonomy"
     ],
     "type": "object"
+  },
+  "post_withheld v1": {
+    "type": "object",
+    "properties": {
+      "destination": {
+        "enum": [
+          "github",
+          "jira",
+          "own"
+        ]
+      },
+      "kind": {
+        "enum": [
+          "body",
+          "comment",
+          "title"
+        ]
+      },
+      "text": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "destination",
+      "kind",
+      "text",
+      "reason"
+    ],
+    "additionalProperties": true
   }
 }
