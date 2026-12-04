@@ -62,5 +62,94 @@
       "detail": "low"
     },
     "text": "Muxxy's database is not answering, so tasks and pages are waiting. Muxxy picks up when it is back. Nothing is needed from you."
+  },
+  {
+    "raw": "the task was canceled",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "The task was canceled.",
+    "kind": "canceled",
+    "facts": {},
+    "served": {
+      "standard": "The task was canceled. Nothing is left to do for it.",
+      "yolo": "The task was canceled."
+    }
+  },
+  {
+    "raw": "the task failed on a problem outside it, so the Task Manager retries it now",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "The task failed on a problem outside it, so the Task Manager retries it now.",
+    "kind": "retry_due",
+    "facts": {},
+    "served": {
+      "standard": "The task failed on a problem outside it. Muxxy retries it now.",
+      "yolo": "Muxxy retries it now."
+    }
+  },
+  {
+    "raw": "the task has no model key to run with",
+    "voice": {
+      "tone": "formal",
+      "detail": "medium"
+    },
+    "text": "The task has no model key to run.",
+    "kind": "needs_model_key",
+    "facts": {},
+    "served": {
+      "standard": "The task has no model key to run with. Add a model key, then retry the task.",
+      "yolo": "Add a model key, then retry the task."
+    }
+  },
+  {
+    "raw": "the review asks for changes and the fix run waits for an operator",
+    "voice": {
+      "tone": "balanced",
+      "detail": "high"
+    },
+    "text": "The review asks for changes and the fix run waits for an operator.",
+    "kind": "review_hold",
+    "facts": {},
+    "served": {
+      "standard": "The review asks for changes, and the fix run waits for you. Dismiss findings that are wrong, or let the fix run start now.",
+      "yolo": "Dismiss findings that are wrong, or let the fix run start now."
+    }
+  },
+  {
+    "raw": "pull request 903 merged and its checks on the default branch passed",
+    "voice": {
+      "tone": "casual",
+      "detail": "medium"
+    },
+    "text": "Pull request 903 merged and its checks on the default branch passed.",
+    "kind": "merged",
+    "facts": {
+      "number": 903,
+      "found": "passed"
+    },
+    "served": {
+      "standard": "Pull request #903 merged. Its checks on the default branch passed.",
+      "yolo": "Pull request #903 merged."
+    }
+  },
+  {
+    "raw": "the task failed on a problem outside it; it is retried at 13:41 UTC",
+    "voice": {
+      "tone": "casual",
+      "detail": "high"
+    },
+    "text": "The task failed on a problem outside it; it is retried at 13:41 UTC.",
+    "kind": "retry_waiting",
+    "facts": {
+      "at": "13:41 UTC"
+    },
+    "served": {
+      "standard": "The task failed on a problem outside it. Muxxy retries it at 13:41 UTC. Nothing is needed from you.",
+      "yolo": "Muxxy retries it at 13:41 UTC."
+    }
   }
 ]

@@ -2,6 +2,7 @@
 step Muxxy takes itself is never offered, a person is offered what is theirs, best first, and work an outside
 system holds offers nothing. These run without Postgres."""
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -27,7 +28,7 @@ def _served(facts: Facts, **task: object) -> dict:
         "system": decision.system,
     }
     live = {"status": facts.status, "waiting_on": facts.waiting_on, "task_type": "issue", **task}
-    served = moves.served(standing, live)
+    served = moves.served(standing, live, facts.autonomy)
     assert served is not None
     return served
 
@@ -127,9 +128,11 @@ def test_a_canceled_task_may_be_run_again_by_a_person(autonomy):
 
 
 @pytest.mark.parametrize("autonomy", LEVELS)
-def test_a_running_review_may_be_taken_over(autonomy):
+def test_a_running_review_may_be_taken_over_where_the_goal_asks(autonomy):
+    """At Assertive and YOLO the owner left the review to the agent, so no take-over is offered."""
     facts = Facts("running", workflow="running", goal="active", autonomy=autonomy)
-    assert _served(facts, pr_url="https://github.com/o/r/pull/1")["moves"] == ["take_over_review", "cancel"]
+    offered = ["cancel"] if autonomy in ("full", "yolo") else ["take_over_review", "cancel"]
+    assert _served(facts, pr_url="https://github.com/o/r/pull/1")["moves"] == offered
     held = _served(facts, pr_url="https://github.com/o/r/pull/1", review_claimed_by="ann")
     assert held["moves"] == ["release_review", "cancel"], "whoever holds it may give it back"
     assert _served(facts, cancel_requested=True)["moves"] == []
@@ -145,6 +148,42 @@ def test_work_an_outside_system_holds_offers_nothing(autonomy):
         served = _served(facts, pr_url="https://github.com/o/r/pull/1")
         assert served["owner"] == "outside"
         assert (served["moves"], served["recommended"]) == ([], None)
+
+
+# What a person may do whoever has the task, and no step of Muxxy's at any level (moves.served).
+PERSONS_ALWAYS = ("cancel", "retry", "release_review")
+
+
+@pytest.mark.parametrize(
+    ("facts", "task"),
+    [
+        (Facts("running", workflow="running", goal="active"), {"pr_url": "https://github.com/o/r/pull/1"}),
+        (Facts("running", workflow="running", goal="active"), {"review_claimed_by": "ann"}),
+        (Facts("running", workflow="running", goal="active", waiting_on="budget"), {}),
+        (Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="clean"), {}),
+        (Facts("ready", pull="open", goal="active", mergeable="conflict"), {}),
+        (Facts("failed", goal="active", failure="transient", retry_due=True), {"status_reason": "x"}),
+        (Facts("failed", goal="active", failure="permanent"), {"status_reason": "x"}),
+        (Facts("failed", goal="active", permission="model_key"), {"status_reason": "x"}),
+        (Facts("canceled", goal="active"), {}),
+    ],
+)
+def test_at_yolo_a_tasks_moves_hold_only_the_persons(facts, task):
+    """Each move is one the Task Manager ranked for a person, or one a person may always take: none is a step
+    Muxxy takes itself at YOLO, such as taking over a running review."""
+    yolo = dataclasses.replace(facts, autonomy="yolo")
+    decision = decide(yolo)
+    asked = decision.moves if decision.owner == "operator" or decision.situation == "set_aside" else ()
+    served = _served(yolo, **task)
+    assert not set(served["moves"]) & set(moves.MUXXYS_AT_ASKS_NOBODY), served["moves"]
+    assert set(served["moves"]) <= {*asked, *PERSONS_ALWAYS}, (served["moves"], decision.kind)
+
+
+def test_moves_and_the_rules_agree_on_which_levels_ask_nobody():
+    from meta_harness import said
+    from meta_harness.supervisor import rules
+
+    assert moves.ASKS_NOBODY == rules.ASKS_NOBODY == said.BRIEF_AT
 
 
 def test_a_task_with_no_standing_yet_is_served_none():
