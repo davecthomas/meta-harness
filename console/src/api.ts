@@ -54,6 +54,8 @@ export interface Goal {
   adversarial_review?: boolean;
   // Whether approving the plan makes an epic, with the plan's tasks under it.
   create_epic?: boolean | null;
+  // Whether the goal only plans: approving its plan creates the issues, and it waits, paused, for Build this plan.
+  plan_only?: boolean | null;
   // What the goal was created from: label names, a spec's name, an epic's key, "prompt", "picked issues" or
   // "assigned issues". Null when not known, as for a goal from before it was saved.
   source?: string[] | null;
@@ -104,7 +106,7 @@ export interface Goal {
 }
 
 // A goal's moves (planner/goal_moves.MOVES).
-export type GoalMove = "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
+export type GoalMove = "build" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
 
 // How a goal stands against its budget, as the planner says it: its state, the short words after a spend figure,
 // and the alert's heading and sentence. All empty but state for a goal within its budget.
@@ -122,8 +124,10 @@ export function goalTitle(goal: Pick<Goal, "title" | "statement">): string {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
-// The status a goal shows: a paused goal that never started is "not_started", told apart from one paused after running.
-export function goalStatus(goal: Pick<Goal, "status" | "started_at">): string {
+// The status a goal shows: a paused goal that never started is "not_started", told apart from one paused after running,
+// and one that only planned, whose plan is approved, is "planned".
+export function goalStatus(goal: Pick<Goal, "status" | "started_at" | "plan_only" | "plan_approved_at">): string {
+  if (goal.status === "paused" && goal.plan_only && goal.plan_approved_at) return "planned";
   return goal.status === "paused" && !goal.started_at ? "not_started" : goal.status;
 }
 

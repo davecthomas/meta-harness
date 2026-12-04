@@ -35,6 +35,7 @@ const REFRESH_FAILED = "The goal could not be refreshed";
 // What each served goal move's button says and does; raise_budget and cancel have dialogs of their own.
 // doing: what the button says from the click until the service answers (ActionButton).
 const MOVE_BUTTONS: Partial<Record<GoalMove, { label: string; doing: string; action: "pause" | "resume" | "reopen" | "sweep"; icon: ReactNode; variant?: string }>> = {
+  build: { label: "Build this plan", doing: "Starting…", action: "resume", icon: <IconPlayerPlay size={16} /> },
   start: { label: "Start", doing: "Starting…", action: "resume", icon: <IconPlayerPlay size={16} /> },
   resume: { label: "Resume", doing: "Resuming…", action: "resume", icon: <IconPlayerPlay size={16} /> },
   reopen: { label: "Reopen goal", doing: "Reopening…", action: "reopen", icon: <IconArrowBackUp size={16} /> },

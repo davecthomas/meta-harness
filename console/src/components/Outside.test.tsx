@@ -95,6 +95,9 @@ test("heldBy reads the served fields: a task's standing, a goal's standing, a re
 test("a goal an outside system holds shows that as its status, whatever its own", () => {
   expect(goalBadge({ status: "stalled", started_at: "x", standing: { outside: "github_actions" } as never })).toBe("waits_outside");
   expect(goalBadge({ status: "stalled", started_at: "x", standing: { outside: null } as never })).toBe("stalled");
+  // A goal that only planned waits, paused, for Build this plan: it reads as Planned, not as never started.
+  expect(goalBadge({ status: "paused", started_at: null, standing: null, plan_only: true, plan_approved_at: "x" })).toBe("planned");
+  expect(goalBadge({ status: "paused", started_at: null, standing: null, plan_only: true, plan_approved_at: null })).toBe("not_started");
   expect(goalBadge({ status: "paused", started_at: null, standing: null })).toBe("not_started");
 });
 

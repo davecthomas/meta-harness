@@ -170,6 +170,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "When the task for an existing issue starts and nobody is assigned, Muxxy assigns the person in Assignee. It starts as you: your Jira account from [Settings](/settings) or your GitHub login. You can pick someone else for this goal." },
       { kind: "text", text: "If Assignee is empty, the issues go to your own account. If you haven't chosen a Jira account or connected GitHub, they stay unassigned. If the tracker can't assign you in this project or these repositories, the field stays empty and says why." },
       { kind: "text", text: "For a Jira goal from a spec or your own description, keep Create an epic for this goal, and add child work items turned on. When you approve the plan, Muxxy creates one epic with the goal's label and puts every new Jira issue under it. When the goal is met, Muxxy moves the epic to Done. If you use an existing epic as the spec, the new issues go under that one." },
+      { kind: "text", text: "To get the issues without the work, turn on Plan and decompose the work only. Don't build yet. When you approve the plan, Muxxy creates the issues, and the epic when there is one, then the goal stops as Planned. Nothing is built, and the epic stays open. People can schedule and edit the issues in the tracker. When you want Muxxy to build them, press Build this plan on the goal's page. Muxxy then builds the issues as they are in the tracker, without planning again." },
       { kind: "heading", text: "Step 4: How should it run?" },
       {
         kind: "terms",
