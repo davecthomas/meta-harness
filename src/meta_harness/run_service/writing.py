@@ -358,7 +358,7 @@ async def rewrite(
         except httpx.HTTPError as err:
             raise WritingError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:
-        raise WritingError(f"the HTTP Gateway answered {response.status_code}: {response.text[:200]}")
+        raise WritingError(f"the HTTP Gateway answered {response.status_code}: {response.text}")
     result = response.json()
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
