@@ -23,6 +23,8 @@ export interface SettingDefaults {
   budgets: Record<string, string>;
   planning: { max_usd?: string; max_unasked_usd?: string };
   max_task_usd: string;
+  // How many tasks one issue may become when the planner splits it.
+  max_split_parts?: number;
   // Each kind of task with the models that run it by default, and every model a user may pick for one.
   // The levels of autonomy the sysadmin offers, least to most.
   autonomy_modes?: ("ask" | "standard" | "full" | "yolo")[];
