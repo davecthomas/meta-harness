@@ -32,7 +32,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, outbound
+from meta_harness import db, outbound, said
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.planner import planning, plans, specs
@@ -355,8 +355,8 @@ def current(goal_id: str) -> dict | None:
         "state": latest["state"],
         "version": latest["version"],
         "task_id": latest["task_id"],
-        "summary": latest["summary"],
-        "findings": findings,
+        "summary": said.checked(latest["summary"] or ""),
+        "findings": [_served(f) for f in findings],
         "counts": {
             "found": len(findings),
             "fixed": count(FIXED, REVISED),
@@ -479,9 +479,17 @@ async def _say(texts: list[str]) -> list[str]:
 
 
 async def _written(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The findings with what each says and the change it asks for run through the writing pass."""
+    """The findings as the reviewer wrote them, each with what it says and the change it asks for run through
+    the writing pass beside them (`shown_says`, `shown_change`). The planner's note and the next review read
+    the reviewer's own text, and the console serves the checked one."""
     texts = await _say([t for f in findings for t in (f["says"], f["change"])])
-    return [{**f, "says": texts[2 * n], "change": texts[2 * n + 1]} for n, f in enumerate(findings)]
+    return [{**f, "shown_says": texts[2 * n], "shown_change": texts[2 * n + 1]} for n, f in enumerate(findings)]
+
+
+def _served(finding: dict[str, Any]) -> dict[str, Any]:
+    """A finding as the console shows it: the checked text where the pass stored one."""
+    shown = {k: finding[f"shown_{k}"] for k in ("says", "change") if f"shown_{k}" in finding}
+    return {**{k: v for k, v in finding.items() if not k.startswith("shown_")}, **shown}
 
 
 async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict | None:
@@ -534,7 +542,7 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
         if changed != row["findings"]:
             await asyncio.to_thread(_set, goal["id"], row["version"], findings=changed)
     state = "done" if task["status"] == "closed" else "canceled" if task["status"] == "canceled" else "partial"
-    summary = (await _say([str(review.get("summary") or "").strip()]))[0]
+    summary = str(review.get("summary") or "").strip()
     await asyncio.to_thread(_set, goal["id"], running["version"], state=state, findings=findings, summary=summary)
     blocking = [f for f in findings if f["severity"] == BLOCKING]
     events.emit(
