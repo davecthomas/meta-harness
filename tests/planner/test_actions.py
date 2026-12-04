@@ -3,6 +3,12 @@
 from meta_harness import said
 from meta_harness.planner import actions
 
+from .test_planner import _number, migrated, registry  # noqa: F401
+from . import test_sizing
+from .test_sizing import CHECKS, REPO, _goal, _sweep, _task
+
+world = test_sizing.world  # the fixture, for the sweep test below
+
 PR = "https://github.com/o/r/pull/7"
 
 
@@ -270,3 +276,94 @@ def test_a_planning_goal_whose_task_has_not_started_says_it_waits_and_offers_not
     assert actions.plan_decision({**_PLANNING, "plan_task_id": "t-1"}, None)["state"] == "drafting"
     assert actions.plan_decision({**_PLANNING, "status": "active", "plan_task_id": None}, None)["state"] == "none"
     assert actions.plan_decision({**_PLANNING, "plan_task_id": None}, None, choosing=True)["state"] == "choosing"
+
+
+# A GitHub connection missing a permission Muxxy asks for (github_user.SCOPE) is one need.
+
+ACTIVE = {"status": "active", "auto_merge": False, "acts_as": "dave"}
+SAYS = "Muxxy needs one more GitHub permission: to change workflow files"
+
+
+def _held_access(ref: str) -> dict:
+    return {
+        "ref": ref,
+        "state": "open",
+        "task_id": None,
+        "held_reason": "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file",
+        "held_kind": "access",
+    }
+
+
+def test_a_connection_missing_a_scope_gets_one_need_at_every_level_and_none_once_it_has_it():
+    from meta_harness import github_user
+
+    missing = github_user.missing_scopes("repo")
+    assert missing == ["workflow"]
+    assert github_user.missing_scopes("repo,workflow") == []
+    for autonomy in ("ask", "yolo"):
+        found = actions.for_goal({"id": "g-1", **ACTIVE, "autonomy": autonomy}, [], [], missing=missing)
+        assert [(a["action"], a["what"], a["scope"]) for a in found] == [("grant_github", SAYS, "workflow")]
+    assert actions.for_goal({"id": "g-1", **ACTIVE}, [], [], missing=[]) == []
+
+
+def test_a_scope_added_to_scope_brings_the_need_back_for_a_connection_made_before(monkeypatch):
+    from meta_harness import github_user
+
+    made_before = "repo workflow"
+    assert github_user.missing_scopes(made_before) == []
+    monkeypatch.setattr(github_user, "SCOPE", "repo workflow admin:org")
+    assert github_user.missing_scopes(made_before) == ["admin:org"]
+    found = actions.for_goal({"id": "g-1", **ACTIVE}, [], [], missing=github_user.missing_scopes(made_before))
+    assert [(a["action"], a["scope"], a["what"]) for a in found] == [
+        ("grant_github", "admin:org", "Muxxy needs one more GitHub permission: admin:org")
+    ]
+
+
+def test_three_issues_held_for_the_missing_permission_point_to_one_need():
+    from meta_harness.planner import needs
+
+    links = [_held_access(f"mh:i-{n}") for n in (1, 2, 3)]
+    found = actions.for_goal({"id": "g-1", **ACTIVE}, links, [], missing=["workflow"])
+
+    assert [(a["action"], a["issues"]) for a in found] == [("grant_github", ["mh:i-1", "mh:i-2", "mh:i-3"])]
+    # Without the need, the same issues are asked about one by one.
+    assert len(actions.for_goal({"id": "g-1", **ACTIVE}, links, [], missing=[])) == 3
+    # Two goals of the same connection ask once, naming the issues of both.
+    other = [{**a, "goal_id": "g-2", "issues": ["mh:i-9"]} for a in found]
+    both = needs.one_each([*found, *other])
+    assert len(both) == 1 and both[0]["issues"] == ["mh:i-1", "mh:i-2", "mh:i-3", "mh:i-9"]
+
+
+def test_issues_held_for_the_missing_permission_are_tried_again_at_the_next_sweep_after_approval(world, monkeypatch):
+    from meta_harness import db
+    from meta_harness.planner import store
+    from meta_harness.run_service import code_host
+
+    client, events, tracker, tasks, sizer = world
+    access = {"why": "dave's GitHub connection was made without that permission. Press Reconnect GitHub in Settings"}
+
+    async def why(repo):
+        return access["why"]
+
+    monkeypatch.setattr(code_host, "why_no_workflows", why)
+    goal = _goal(client)
+    refs = []
+    for n in range(3):
+        body = f"Change workflow {n}, a different file each time.\n\nPaths: .github/workflows/ci{n}.yml\n\n{CHECKS}"
+        ref = tracker.add(REPO, _number(), body=body, labels=[goal["label"]])
+        tracker.issues[ref].author_association = "OWNER"
+        refs.append(ref)
+
+    assert sorted(_sweep(client, goal)["held"]) == sorted(refs)
+    with db.connect(autocommit=True) as conn:
+        links = store.links(conn, goal["id"])
+    assert {link["held_kind"] for link in links} == {"access"}
+    found = actions.for_goal(
+        {"id": goal["id"], "status": "active", **{"label": goal["label"]}}, links, [], missing=["workflow"]
+    )
+    assert [(a["action"], sorted(a["issues"])) for a in found] == [("grant_github", sorted(refs))]
+
+    # The person approves: the connection now has the scope, and the next sweep runs the three.
+    access["why"] = ""
+    assert _sweep(client, goal)["held"] == []
+    assert all(_task(tasks, ref) is not None for ref in refs)

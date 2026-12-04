@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, outside, owners, problems
+from meta_harness import db, github_user, outside, owners, problems
 from meta_harness.planner import actions, budget, plans, store
 
 log = logging.getLogger("meta_harness.planner")
@@ -32,6 +32,21 @@ log = logging.getLogger("meta_harness.planner")
 OPEN = ("planning", "active", "stalled", "budget_exhausted")
 # Every need of a goal, not the few a row on a page shows.
 ALL = 50
+
+
+def missing_scopes(goal: dict) -> list[str]:
+    """The scopes in `github_user.SCOPE` that the GitHub connection the goal acts as lacks. None for a goal that
+    acts as the GitHub App, for one whose operator has no working connection (that is another need), and for a
+    deployment with no connection feature."""
+    who = goal.get("acts_as") or ""
+    if not who or github_user.settings() is None:
+        return []
+    from meta_harness.planner import github_api
+
+    row = github_api.row_of(who)
+    if row is None or row["state"] != "connected":
+        return []
+    return github_user.missing_scopes(row["scopes"] or "")
 
 
 def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
@@ -50,7 +65,8 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
     from meta_harness.planner import base_fix
 
     found = without_steps_muxxy_takes(
-        goal, actions.for_goal(goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal))
+        goal,
+        actions.for_goal(goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal), missing_scopes(goal)),
     )
     # Muxxy splits a held issue itself while it has tries left (auto_split.py).
     if any(need["action"] == "split_or_run" for need in found):
@@ -218,9 +234,26 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     found = [
         n for n in found if not ((n.get("task_id") and n["task_id"] in waits) or (n.get("ref") and n["ref"] in waits))
     ]
+    found = one_each(found)
     seen: set[str] = set()
     apart = [item for item in held if not (item["key"] in seen or seen.add(item["key"]))]
     return [{**need, "key": _key(need)} for need in found], apart
+
+
+def one_each(found: list[dict]) -> list[dict]:
+    """The needs with each missing GitHub permission once, however many goals act as that connection: its first
+    need stays, naming the issues of every goal held for it."""
+    first: dict[str, dict] = {}
+    out = []
+    for need in found:
+        if need["action"] != "grant_github":
+            out.append(need)
+        elif need["signature"] not in first:
+            first[need["signature"]] = need = {**need, "issues": list(need.get("issues") or [])}
+            out.append(need)
+        else:
+            first[need["signature"]]["issues"] += need.get("issues") or []
+    return out
 
 
 def _unreadable(what: str, err: Exception) -> list[dict]:
@@ -247,6 +280,8 @@ def _unreadable(what: str, err: Exception) -> list[dict]:
 
 def _key(need: dict) -> str:
     """A need's name for a page to keep its row by: the task, else the issue, else the goal and what is asked."""
+    if need["action"] == "grant_github":
+        return f"grant_github:{need['signature']}"
     about = (
         need.get("task_id")
         or need.get("ref")
