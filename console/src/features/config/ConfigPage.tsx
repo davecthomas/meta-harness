@@ -3,6 +3,7 @@ import { Navigate, useSearchParams } from "react-router-dom";
 import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Popover, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
+import { errorText } from "../../components/ReadFailed";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
 import { useAdmin } from "../../components/Role";
 import { SideScroll } from "../../components/SideScroll";
@@ -44,7 +45,7 @@ export function ConfigPage() {
         setSource(r.source);
         setMaxSandboxes(r.max_sandboxes ?? null);
       },
-      (err) => setError(err instanceof Error ? err.message : String(err)),
+      (err) => setError(errorText(err)),
     );
   }, []);
 
@@ -110,7 +111,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       setCurrent(active);
       setVersions(history);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     }
   }, [summary.kind]);
 
@@ -161,7 +162,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       return true;
     } catch (err) {
       if (err instanceof ApiError && err.reasons.length) setReasons(err.reasons);
-      else setError(err instanceof Error ? err.message : String(err));
+      else setError(errorText(err));
       return false;
     }
   }
@@ -211,7 +212,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       notifications.show({
         color: "red",
         title: `Version ${version} could not be made active`,
-        message: why ? why.join("; ") : err instanceof Error ? err.message : String(err),
+        message: why ? why.join("; ") : errorText(err),
         autoClose: false,
       });
     }
