@@ -153,6 +153,7 @@ from meta_harness.supervisor import explain, ledger
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
+from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
 from meta_harness.health import store as health_store
@@ -693,6 +694,8 @@ def create_app(
             await each(await listed(swept_goals, "sweep"), sweep_one, "sweep")
             # System health: each problem the services logged, kept with its kind and priority (meta_harness/health).
             await asyncio.to_thread(health_sweep)
+            # Then what System health files on its own, and what each filed issue is told (health/filing.py).
+            await health_filing.sweep(tracker, events)
             # A goal no sweep covers, a met one most of all, keeps its issues' labels and its canceled tasks'
             # pull request ends true for costs by label and by outcome, less often.
             now = asyncio.get_running_loop().time()
@@ -931,6 +934,7 @@ def create_app(
     drafting.check_settings()
     sizing.check_settings()
     fix_issue.check_settings()
+    health_filing.check_settings()
     costs_api.check_settings()
     planning.check_settings()
     plan_review.check_settings()
@@ -2600,7 +2604,7 @@ def create_app(
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)
     sysadmin.register(app, operator)
-    health_api.register(app, operator)
+    health_api.register(app, operator, tracker, events)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()

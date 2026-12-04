@@ -7,7 +7,8 @@ fix it. So a new feature that writes somewhere gets every stage with nothing to 
 the pipeline fails the first time it runs.
 
     redact   credentials (tokens, keys, passwords) a run or a log may carry become [redacted]; first, so no
-             later stage or model sees one. Off unless the task policy turns it on (credentials.py)
+             later stage or model sees one. Off unless the task policy turns it on (credentials.py), or the
+             text's Context does (`redact`)
     deslop   model-written text goes through the writing pass (run_service/writing.py); a person's own words
              and the fixed strings in this code do not
     inert    on its way to GitHub, an @mention and an issue a model's text says it closes are put in code
@@ -55,6 +56,9 @@ class Context:
     source: str = GENERATED
     # The provenance to end the text with (run_service/provenance.Provenance), or None for none.
     provenance: Any = None
+    # Redact credentials whatever the task policy says: for a text made from what the services logged, which can
+    # hold a token (System health's issues, health/filing.py).
+    redact: bool = False
 
     def __post_init__(self) -> None:
         for value, known, what in (

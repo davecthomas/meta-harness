@@ -128,3 +128,14 @@ def test_a_redaction_that_fails_stops_the_post(monkeypatch):
 
     with pytest.raises(outbound.Blocked, match="the redact stage could not check the text"):
         _prepare(f"The log shows {GH_TOKEN}.")
+
+
+def test_a_text_whose_context_asks_for_it_is_redacted_whatever_the_policy_says(monkeypatch):
+    """A text made from what the services logged (System health's issues) can hold a token whatever the task
+    policy says, so its Context turns the redact stage on for itself."""
+    _policy(monkeypatch, {"credential_redaction": False})
+    where = outbound.Context(outbound.JIRA, outbound.BODY, outbound.GENERATED, redact=True)
+    made = asyncio.run(outbound.prepare(f"The log shows {GH_TOKEN}.", where))
+    assert made.startswith("The log shows [redacted].") and outbound.redactions([made]) == 1
+    # Without it, the policy decides.
+    assert GH_TOKEN in _prepare(f"The log shows {GH_TOKEN}.")

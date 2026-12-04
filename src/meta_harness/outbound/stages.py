@@ -49,7 +49,8 @@ class Stage:
 
 class Redact(Stage):
     """Credentials become [redacted], whoever wrote the text and wherever it goes: tokens, keys and passwords,
-    never personal data (credentials.py). Off unless the task policy's `credential_redaction` is true."""
+    never personal data (credentials.py). Off unless the task policy's `credential_redaction` is true, or the
+    text's Context turns it on for itself (`redact`)."""
 
     name = "redact"
     # A deployment that turned redaction on is promised no credential leaves: a redaction that fails stops the
@@ -57,7 +58,7 @@ class Redact(Stage):
     blocks = True
 
     def applies(self, context: Context) -> bool:
-        return credentials.enabled()
+        return context.redact or credentials.enabled()
 
     async def run(self, text: str, context: Context) -> Result:
         cleaned, found = credentials.redact(text)

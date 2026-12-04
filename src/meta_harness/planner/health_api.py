@@ -4,6 +4,8 @@
                                                       apart those kept quiet for a sysadmin's choice
     POST /v1/sysadmin/health/{signature}/dismiss      dismiss it for a day, a week or for good, with a reason
     POST /v1/sysadmin/health/{signature}/undismiss    undo its dismissal
+    POST /v1/sysadmin/health/{signature}/file         file it as an issue, or link it to the open issue that
+                                                      already holds its signature (health/filing.py)
     PUT  /v1/sysadmin/health/{signature}/kind         set its kind, which every sweep keeps for the signature, or
                                                       give it back to the rules with none
 
@@ -13,12 +15,13 @@ The problems are the deployment's, so only a sysadmin reads or changes them: the
 
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from meta_harness import auth, outside
-from meta_harness.health import rules, store
+from meta_harness import auth, outbound, outside
+from meta_harness.health import filing, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions
 
@@ -56,8 +59,18 @@ def _outage() -> Callable[[dict], bool]:
     return lambda problem: actions.waits_out(problem, systems)
 
 
-def register(app: FastAPI, operator: Callable[..., str]) -> None:
-    """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too."""
+def _filing() -> tuple[str, str]:
+    """How filing is done now (filing.mode), and why it is off when it is; the reason is empty otherwise."""
+    try:
+        settings = health_settings.current()
+    except Exception as err:  # noqa: BLE001 - nothing is filed while the settings cannot be read
+        return filing.OFF, f"the System health settings could not be read: {err}. {health_settings.FIX}"
+    return filing.mode(settings), filing.refusal(settings) or ""
+
+
+def register(app: FastAPI, operator: Callable[..., str], tracker: Any = None, events: Any = None) -> None:
+    """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too.
+    tracker and events: what File issue writes to and records on."""
 
     @app.get("/v1/sysadmin/health", dependencies=[Depends(auth.admin_only)])
     def health(who: str = Depends(operator)) -> dict:
@@ -65,8 +78,13 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
         offers. repo: where its code is, for a link to the line; kinds and dismiss_for: what the row's choices are
         picked from."""
         _, suggestions, repo = _settings()
+        how, off_because = _filing()
         with app.state.pool.connection() as conn:
             found, quiet = store.listed(conn), store.listed(conn, quiet=True)
+        if how == filing.OFF:
+            # Nothing is filed while filing is off: the page says why, and offers no File issue.
+            for problem in (*found, *quiet):
+                problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
         return {
             "problems": found,
             "quiet": quiet,
@@ -74,7 +92,34 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
             "suggestions": suggestions,
             "kinds": list(rules.KINDS),
             "dismiss_for": list(rules.DISMISS_FOR),
+            # How suggested defects are filed (ask, automatic or off), and why filing is off when it is.
+            "filing": {"mode": how, "off_because": off_because},
         }
+
+    @app.post("/v1/sysadmin/health/{signature}/file", dependencies=[Depends(auth.admin_only)])
+    async def file_issue(signature: str, who: str = Depends(operator)) -> dict:
+        """Files the problem as an issue in the System health settings' tracker, or links it to the open issue
+        that already holds its signature, with a comment carrying the new counts."""
+        try:
+            filed = await filing.file(signature, tracker, events, who)
+        except store.NotFound:
+            raise HTTPException(status_code=404, detail=_gone(signature)) from None
+        except store.Refused as err:
+            raise HTTPException(status_code=409, detail=str(err)) from None
+        except outbound.Blocked as err:
+            raise HTTPException(status_code=422, detail=f"{err}. Nothing was filed") from None
+        except filing.FilingError as err:
+            raise HTTPException(status_code=502, detail=str(err)) from None
+        except Exception as err:  # noqa: BLE001 - every failure answers with what to do
+            log.error(
+                "File issue failed for problem %s: %s: %s", signature, type(err).__name__, err,
+                extra={"problem": "defect"},
+            )  # fmt: skip
+            raise HTTPException(
+                status_code=500,
+                detail="Muxxy could not file the problem. The planner's log says why. Try File issue again later",
+            ) from None
+        return {"signature": signature, "state": rules.FILED, **filed}
 
     @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])
     def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:

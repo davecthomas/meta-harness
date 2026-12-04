@@ -17,6 +17,8 @@ from typing import Any, Protocol
 # one whose task is running, one whose pull request is open for review, and one that is done.
 TODO, IN_PROGRESS, IN_REVIEW, DONE = "todo", "in_progress", "in_review", "done"
 STATUSES = (TODO, IN_PROGRESS, IN_REVIEW, DONE)
+# How a closed issue was closed, as its tracker says: its work done, or work that will not be done.
+CLOSED_DONE, CLOSED_WONT_DO = "done", "wont_do"
 
 
 # The label every issue the meta-harness creates or changes carries, so a person in the tracker can tell its
@@ -78,6 +80,9 @@ class Issue:
     # The status the issue needs before a goal takes it in, when it is in another. Empty when it is in that
     # status, or its project asks for none.
     awaits_status: str = ""
+    # How a closed issue was closed (CLOSED_DONE or CLOSED_WONT_DO). Empty while it is open, and where the tracker
+    # does not say.
+    closed_as: str = ""
 
 
 @dataclass(frozen=True)

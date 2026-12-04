@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { NeedButton } from "../goals/needActions";
 import { HealthPage } from "./HealthPage";
 import type { HealthList, HealthProblem } from "./api";
 
@@ -13,7 +14,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], ...more,
+  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, ...more,
 });
 
 const LIST: HealthList = {
@@ -22,6 +23,7 @@ const LIST: HealthList = {
   suggestions: true,
   kinds: ["outage", "setup", "work", "defect"],
   dismiss_for: ["day", "week", "good"],
+  filing: { mode: "ask", off_because: "" },
   problems: [
     problem({}),
     problem({ signature: "sig-setup", kind: "setup", priority: "normal", state: "seen", message: "the GitHub App lacks a permission", buttons: ["open_logs"], goals: [] }),
@@ -39,6 +41,7 @@ function serve(sent: { url: string; method: string; body: unknown }[], list: () 
     if (url === "/v1/version") return json({ version: "1.0.0", commit: "abc1234" });
     if (url === "/v1/needs") return json({ needs: [], count: 0, waiting: [] });
     if (url.startsWith("/v1/tasks/")) return json({ id: "t-61885281a206", title: "Retry the export", name: "Export retry" });
+    if (method === "POST" && url.endsWith("/file")) return json({ signature: "sig-a", state: "filed", ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", linked: false });
     if (method === "POST") return json({ signature: "sig-a", state: "dismissed" });
     if (method === "PUT") return json({ signature: "sig-setup", kind: "defect" });
     return json({ detail: "not stubbed" }, 404);
@@ -173,4 +176,80 @@ test("with suggestions off the page says so and links to where they are turned o
   const off = await screen.findByTestId("health-suggestions-off");
   expect(within(off).getByRole("link", { name: "Turn them on" }).getAttribute("href")).toBe("/config?kind=system_health");
   expect(screen.getByText("No service logged a warning or an error in the last week.")).toBeTruthy();
+});
+
+test("File issue files a suggested problem, the page reads the list again, and the row links to its issue", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  let reads = 0;
+  serve(sent, () => {
+    reads += 1;
+    const filed = problem({ state: "filed", buttons: ["dismiss", "open_logs"], issue: { ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", closed_as: "", missing: false } });
+    return { ...LIST, problems: [reads > 1 ? filed : problem({ buttons: ["file_issue", "dismiss", "open_logs"] })] };
+  });
+  draw();
+  const row = await screen.findByTestId("health-problem");
+  fireEvent.click(within(row).getByRole("button", { name: "File issue" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/file", method: "POST", body: null }]));
+  const link = await within(screen.getByTestId("health-problem")).findByRole("link", { name: "VL-9" });
+  expect(link.getAttribute("href")).toBe("https://example.atlassian.net/browse/VL-9");
+  expect(screen.getByTestId("health-problem").textContent).toContain("Issue filed");
+  expect(within(screen.getByTestId("health-problem")).queryByRole("button", { name: "File issue" })).toBeNull();
+});
+
+test("a refused filing says why on the page", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "dismiss", "open_logs"] })] }), true);
+  draw();
+  const row = await screen.findByTestId("health-problem");
+  fireEvent.click(within(row).getByRole("button", { name: "File issue" }));
+  expect(await screen.findByText(/a dismissal needs a reason/)).toBeTruthy();
+});
+
+test("with filing off the page says why and links to the settings that fix it", async () => {
+  serve([], () => ({ ...LIST, filing: { mode: "off", off_because: "System health is off: project is not set yet." } }));
+  draw();
+  const off = await screen.findByTestId("health-filing-off");
+  expect(off.textContent).toContain("project isn't set yet");
+  expect(within(off).getByRole("link", { name: "Fix the settings" }).getAttribute("href")).toBe("/config?kind=system_health");
+});
+
+test("Needs you's File the issue files the problem it names", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  serve(sent, () => LIST);
+  const done = vi.fn();
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <NeedButton need={{ what: "", ref: "", action: "file_health_issue", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={done} away />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "File the issue" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/file", method: "POST", body: null }]));
+  await waitFor(() => expect(done).toHaveBeenCalled());
+});
+
+test("a row says when its issue is gone or closed, and why its last filing failed", async () => {
+  const gone = problem({ state: "filed", buttons: ["file_issue", "dismiss", "open_logs"], issue: { ref: "jira:VL-9", url: "", closed_as: "", missing: true } });
+  const failed = problem({ signature: "sig-b", filing_error: "the tracker refused the issue: no such project", buttons: ["file_issue", "dismiss", "open_logs"] });
+  serve([], () => ({ ...LIST, problems: [gone, failed] }));
+  draw();
+  const [first, second] = await screen.findAllByTestId("health-problem");
+  expect(first.textContent).toContain("not found in the tracker");
+  expect(within(first).getByRole("button", { name: "File issue" })).toBeTruthy();
+  expect(second.textContent).toContain("Not filed:");
+  expect(second.textContent).toContain("no such project");
+});
+
+test("Needs you's File the issue says why when the planner refuses, beside the button", async () => {
+  serve([], () => LIST, true);
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <NeedButton need={{ what: "", ref: "", action: "file_health_issue", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={() => {}} away />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "File the issue" }));
+  expect(await screen.findByText(/a dismissal needs a reason/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open System health" }).getAttribute("href")).toBe("/sysadmin/health");
 });

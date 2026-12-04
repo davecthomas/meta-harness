@@ -690,12 +690,18 @@ def waits_out(problem: dict, health: "outside.Health | None") -> bool:
     return last <= state.recovered_at
 
 
-def for_health(found: list[dict]) -> list[dict]:
-    """What System health asks of the sysadmin while it files nothing itself: one action for the high defects
-    the Health page lists that nobody dismissed, and one for each problem with one of Muxxy's own systems (its
-    database, its task runner, its event record) in the last day, which no outside status page will report.
-    found: the Health page's rows (health/store.listed). The button opens the Health page."""
-    own, high = [], 0
+def for_health(found: list[dict], filing: str = "off") -> list[dict]:
+    """What System health asks of the sysadmin. found: the Health page's rows (health/store.listed). filing: how
+    suggested defects are filed now (health/filing.mode): ask, automatic or off.
+
+    With filing by the File issue button, each high suggested defect is a `file_health_issue` action, whose button
+    files it. With automatic filing the sweep files them, and only one it failed to file, or left unfiled after a
+    pass, is asked, with why. With filing off (suggestions or
+    System health off), one `check_health` action names the high defects nobody dismissed or filed, and its button
+    opens the Health page, which says why filing is off. Each problem with one of Muxxy's own systems (its
+    database, its task runner, its event record) in the last day is a `check_health` action whatever the setting,
+    since no outside status page will report it."""
+    own, high, to_file = [], 0, []
     for problem in found:
         if problem.get("state") == "dismissed":
             continue
@@ -703,7 +709,11 @@ def for_health(found: list[dict]) -> list[dict]:
         if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):
             own.append((problem, system))
         elif problem.get("kind") == "defect" and problem.get("priority") == "high":
-            high += 1
+            waits = problem.get("state") == "suggested"
+            if waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
+                to_file.append(problem)
+            elif filing == "off" and problem.get("state") in ("seen", "suggested"):
+                high += 1
     out = []
     if high:
         many = "problem" if high == 1 else "problems"
@@ -726,7 +736,34 @@ def for_health(found: list[dict]) -> list[dict]:
                 "signature": f"health:{problem.get('signature')}",
             }
         )
-    return [health_need(**need) for need in out]
+    return [health_need(**need) for need in out] + [file_need(problem) for problem in to_file]
+
+
+def _left_unfiled(problem: dict) -> bool:
+    """Whether automatic filing failed for the problem, or a pass left it unfiled."""
+    return bool(problem.get("filing_error") or problem.get("filing_waits"))
+
+
+def file_need(problem: dict) -> dict:
+    """A high suggested defect as an action whose button files it as an issue. Its signature is the problem's,
+    which the button files. One automatic filing failed for says why."""
+    day = int((problem.get("counts") or {}).get("day") or 0)
+    times = "once" if day == 1 else f"{day} times"
+    message = str(problem.get("message") or "").strip().rstrip(".")
+    error = str(problem.get("filing_error") or "").strip().rstrip(".")
+    failed = f" Muxxy could not file it: {error}." if error else ""
+    return {
+        "what": f"The {problem.get('service') or 'a service'} logged this {times} in the last day: {message}.{failed} "
+        "File it as an issue so it can be fixed.",
+        "ref": "",
+        "action": "file_health_issue",
+        "task_id": "",
+        "pr_url": "",
+        "asks": ASKS["file_health_issue"],
+        "title": message[:80],
+        "goal_id": "",
+        "signature": str(problem.get("signature") or ""),
+    }
 
 
 def health_need(what: str, title: str, signature: str) -> dict:
@@ -773,6 +810,8 @@ ASKS = {
     "fix_setting": "Fix a setting",
     # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
     "check_health": "Decide on system problems",
+    # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
+    "file_health_issue": "File the issue",
     # The event service could not be read, so what the services reported is not known (needs.py).
     "check_events": "Check the event service",
     # A repo's base branch fails its standing checks, and a goal that asks before it acts found it.
@@ -866,6 +905,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         )
     if action == "check_health":
         return need.get("what") or "System health has problems that wait on a sysadmin."
+    if action == "file_health_issue":
+        return need.get("what") or "System health has a high problem to file as an issue."
     if action == "fix_base":
         return need.get("what") or "The repo's default branch fails its checks in the sandbox."
     if action == "accept_fix":

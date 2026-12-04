@@ -140,6 +140,20 @@ function Row({ problem, list, commit, onDone, onError }: { problem: HealthProble
             <StateLabel state={problem.priority === "high" ? "attention" : "info"}>{problem.priority === "high" ? "High priority" : "Normal priority"}</StateLabel>
           )}
           <Text size="xs">{STATES[problem.state] ?? problem.state}</Text>
+          {problem.issue && (
+            <Group gap={4} wrap="nowrap">
+              {problem.issue.url ? (
+                <Anchor href={problem.issue.url} target="_blank" rel="noreferrer" size="xs">{problem.issue.ref.split(":").slice(1).join(":")}</Anchor>
+              ) : (
+                <Text size="xs">{problem.issue.ref}</Text>
+              )}
+              {problem.issue.missing && <Text size="xs" c="dimmed">not found in the tracker</Text>}
+              {!problem.issue.missing && problem.issue.closed_as && <Text size="xs" c="dimmed">closed</Text>}
+            </Group>
+          )}
+          {problem.filing_error && (
+            <Text size="xs" c="red" component="div">Not filed: <Said raw={problem.filing_error} inline /></Text>
+          )}
           {problem.dismissed && (
             <Text size="xs" c="dimmed" component="div">
               {problem.dismissed.until ? `Until ${when(problem.dismissed.until)}` : "For good"}: <Said raw={problem.dismissed.reason} inline />
@@ -149,6 +163,22 @@ function Row({ problem, list, commit, onDone, onError }: { problem: HealthProble
       </Table.Td>
       <Table.Td>
         <Group gap="xs" wrap="nowrap">
+          {problem.buttons.includes("file_issue") && (
+            <ActionButton
+              size="xs"
+              doing="Filing…"
+              run={async () => {
+                try {
+                  await api.fileProblem(problem.signature);
+                  await onDone();
+                } catch (err) {
+                  onError(errorText(err));
+                }
+              }}
+            >
+              File issue
+            </ActionButton>
+          )}
           {problem.buttons.includes("dismiss") && <Dismiss problem={problem} choices={list.dismiss_for} onDone={onDone} />}
           {problem.buttons.includes("undismiss") && (
             <ActionButton
@@ -216,6 +246,12 @@ export function HealthPage() {
         <Group gap="sm" mb="sm" data-testid="health-suggestions-off">
           <Text size="sm">Suggestions are off, so Muxxy suggests no fixes.</Text>
           <Button size="xs" variant="default" component={Link} to="/config?kind=system_health">Turn them on</Button>
+        </Group>
+      )}
+      {list && list.suggestions && list.filing?.mode === "off" && (
+        <Group gap="sm" mb="sm" data-testid="health-filing-off">
+          <Text size="sm" component="div">Muxxy files no issues: <Said raw={list.filing.off_because} inline /></Text>
+          <Button size="xs" variant="default" component={Link} to="/config?kind=system_health">Fix the settings</Button>
         </Group>
       )}
       {list && list.problems.length === 0 && <Empty>No service logged a warning or an error in the last week.</Empty>}
