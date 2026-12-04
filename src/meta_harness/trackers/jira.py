@@ -8,7 +8,8 @@ projects the meta-harness works in:
 
 A workflow belongs to a project, so what depends on one is set for each project: `issue_type` (the type of an
 issue the planner creates; Task when unset) and `statuses` (the project's own name for todo, in_progress,
-in_review or done, where its workflow's names are not the usual). `default_project` is required and is one of
+in_review or done, where its workflow's names are not the usual), with `unplanned_status` for an issue closed
+without its work done (Won't Do when unset). `default_project` is required and is one of
 `projects`: the project a new goal starts with. A goal that uses Jira names one of the listed projects (its
 tracker setting `project`), and its repos as every goal does. It may also name a `parent`, one of the project's
 open epics by ref: the issues its plan creates go under it.
@@ -116,6 +117,8 @@ CATEGORY = {TODO: "new", IN_PROGRESS: "indeterminate", IN_REVIEW: "indeterminate
 EPIC_TYPE = "Epic"
 # A project's setting: the status an issue needs before a goal takes it in.
 PICKUP = "pickup_status"
+# A project's setting: the status an issue moves to when it closes without its work done.
+UNPLANNED = "unplanned_status"
 
 
 @dataclass(frozen=True)
@@ -144,6 +147,11 @@ class Site:
     def pickup_status_of(self, project: str) -> str:
         """The status an issue of the project needs before a goal takes it in: empty when any open one will do."""
         return str((self.projects.get(project) or {}).get(PICKUP) or "").strip()
+
+    def unplanned_status_of(self, project: str) -> str:
+        """The status an issue of the project moves to when it closes without its work done: empty when the
+        project names none, and the workflow's usual name for one is looked for (WONT_DO)."""
+        return str((self.projects.get(project) or {}).get(UNPLANNED) or "").strip()
 
 
 class Connections:
@@ -771,27 +779,37 @@ class JiraTracker:
         return True
 
     async def close_unplanned(self, ref: str) -> bool:
-        """Moves the issue to its workflow's status for work that will not be done, by the usual names for one
-        (WONT_DO). An issue already in a done status stays.
+        """Moves the issue to its project's status for work that will not be done: the one the project names
+        (`unplanned_status`, "When closing without doing it"), else the workflow's usual name for one (WONT_DO).
+        An issue already in a done status stays.
 
         Raises:
             TrackerError: The issue's workflow has no move to such a status from where it is.
         """
         key = parse_ref(ref)
+        project = key.rsplit("-", 1)[0]
+        named = self._site().unplanned_status_of(project)
+        await self._check_name(project, UNPLANNED, named)
         now = (await self._call("GET", f"/issue/{key}", params={"fields": "status"}))["fields"]["status"]
         if (now.get("statusCategory") or {}).get("key") == "done":
             return False
         moves = (await self._call("GET", f"/issue/{key}/transitions")).get("transitions") or []
-        order = {name: i for i, name in enumerate(WONT_DO)}
+        order = {name: i for i, name in enumerate((named.lower(),) if named else WONT_DO)}
         chosen = sorted(
-            (m for m in moves if (m.get("to") or {}).get("name", "").lower() in order),
-            key=lambda m: order[m["to"]["name"].lower()],
+            (m for m in moves if str((m.get("to") or {}).get("name") or "").strip().lower() in order),
+            key=lambda m: order[str(m["to"]["name"]).strip().lower()],
         )
         if not chosen:
             can = ", ".join(sorted(m.get("to", {}).get("name", "?") for m in moves)) or "nowhere"
+            wanted = (
+                f"{named!r}, the project's status for closing without doing it,"
+                if named
+                else "a status for work that will not be done"
+            )
             raise TrackerError(
-                f"{key} is {now.get('name')!r} and its workflow has no status for work that will not be done "
-                f"(it can go to: {can}). Close it in Jira.",
+                f"{key} is {now.get('name')!r} and its workflow has no move to {wanted} from there (it can go to: "
+                f"{can}). Choose the project's status under Configuration, Issue trackers, Jira, When closing "
+                "without doing it, or close the issue in Jira.",
                 retryable=False,
             )
         await self.mark(ref)
@@ -935,7 +953,7 @@ class JiraTracker:
         - `projects`: every project of the site the Jira account sees, by name, for the list of those the
           meta-harness works in.
         - `project`: the listed projects, for a goal to name one; every project while none is listed.
-        - `issue_type`, `statuses` and `pickup_status`, with scope's `project`: that project's own issue types (but the sub-task
+        - `issue_type`, `statuses`, `pickup_status` and `unplanned_status`, with scope's `project`: that project's own issue types (but the sub-task
           ones, which need a parent) and the status names of its workflows. A workflow belongs to a project, so
           another project's statuses move none of its issues, and they are not offered. Empty with no project.
         - `assignee`, with scope's `project`: the people that project's issues can be assigned to, by account
@@ -948,7 +966,7 @@ class JiraTracker:
             return await self._people(project) if PROJECT.match(project) else []
         if setting == PARENT:
             return await self._parents(project) if PROJECT.match(project) else []
-        if setting in ("statuses", PICKUP, "issue_type"):
+        if setting in ("statuses", PICKUP, UNPLANNED, "issue_type"):
             if not PROJECT.match(project):
                 return []
             # Each of the project's issue types, with the statuses of that type's workflow.
@@ -1017,6 +1035,8 @@ def _check_names(where: str, spec: dict[str, Any]) -> list[str]:
         reasons.append(f"{where}statuses names the project's status for any of {', '.join(STATUSES)}")
     if PICKUP in spec and (not isinstance(spec[PICKUP], str) or not spec[PICKUP].strip()):
         reasons.append(f"{where}{PICKUP} is the name of one of the project's statuses, or is left out")
+    if UNPLANNED in spec and (not isinstance(spec[UNPLANNED], str) or not spec[UNPLANNED].strip()):
+        reasons.append(f"{where}{UNPLANNED} is the name of one of the project's statuses, or is left out")
     return reasons
 
 
@@ -1127,6 +1147,14 @@ SPEC = Supported(
                     kind="choice",
                     empty="Any open issue",
                     help="The status an issue needs before Muxxy picks it up.",
+                ),
+                Setting(
+                    UNPLANNED,
+                    "When closing without doing it",
+                    kind="choice",
+                    empty="Won't Do, or the workflow's like status",
+                    help="The status an issue moves to when Muxxy closes it without doing its work, such as when "
+                    "you remove it from a goal and close it.",
                 ),
             ],
         ),
