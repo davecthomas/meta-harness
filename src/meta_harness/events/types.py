@@ -1289,6 +1289,7 @@ REGISTRY: list[EventType] = [
             ("plan_summarized", "long"),
             ("operator_message_delivered", "long"),
             ("compacted", "short"),
+            ("model_text", "short"),
             ("turn_finished", "short"),
             ("run_finished", "long"),
         )
@@ -1312,6 +1313,7 @@ HARNESS_EVENT_TYPES = frozenset(
         "plan_summarized",
         "operator_message_delivered",
         "compacted",
+        "model_text",
         "turn_finished",
         "run_finished",
     }
@@ -1374,6 +1376,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "kill_switch_changed": (),
     "merge_checks": (),
     "model_call": (),
+    "model_text": (),
     "narrative_written": (),
     "next_steps_written": (),
     "operator_message": (),

@@ -35,23 +35,18 @@ test("a failed task says why at the top, names each run that did not finish, and
   show("failed");
   const alert = screen.getByRole("alert");
   expect(alert.textContent).toContain("This task failed");
-  expect(alert.textContent).toContain("Muxxy recorded: deploy failed on the merge commit");
-  expect(alert.textContent).toContain("What to do: Open the task for its runs and their logs. Retry it once the cause is fixed.");
+  // The reason is the Task Manager panel's: this box draws none of it.
+  expect(alert.textContent).not.toContain("deploy failed on the merge commit");
+  expect(alert.textContent).not.toContain("What to do");
   // Its buttons are the Task Manager's moves, in the panel this sits in: none here.
   expect(screen.queryByRole("button")).toBeNull();
-  expect(alert.textContent).toContain("(fix) on harness:a/b:c: ended ERROR (spend_limit)");
+  expect(alert.textContent).toContain("Run 7 (fix)");
+  // A run's raw candidate and detail stay out of the page.
+  expect(alert.textContent).not.toContain("harness:a/b:c");
+  expect(alert.textContent).not.toContain("ended ERROR");
   expect(alert.textContent).not.toContain("ended FINISHED");
   expect(screen.getByRole("link", { name: "Run 7" }).getAttribute("href")).toBe("/tasks/t-1?run=t-1%3Arun-7");
   expect(screen.getByRole("link", { name: /Warnings and errors/ }).getAttribute("href")).toBe("/sysadmin/logs?q=t-1&minutes=1440");
-});
-
-test("the remedy line is not both extra small and dimmed", () => {
-  show("failed");
-  const line = screen.getByText("What to do:").parentElement as HTMLElement;
-  const style = line.getAttribute("style") ?? "";
-  const xs = line.getAttribute("data-size") === "xs" || style.includes("font-size-xs");
-  const dimmed = line.getAttribute("data-c") === "dimmed" || style.includes("dimmed");
-  expect(xs && dimmed).toBe(false);
 });
 
 test("an unresolved task is marked too, and a task in any other status shows nothing", () => {
