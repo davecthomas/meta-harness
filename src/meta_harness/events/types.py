@@ -468,6 +468,20 @@ REGISTRY: list[EventType] = [
             ["action", "why", "drives"],
         ),
     ),
+    # A post to a tracker or a code host that the writing pass left with no sentence: withheld, with its text as written
+    EventType(
+        "post_withheld",
+        1,
+        _object(
+            {
+                "destination": {"enum": ["github", "jira", "own"]},
+                "kind": {"enum": ["body", "comment", "title"]},
+                "text": {"type": "string"},
+                "reason": {"type": "string"},
+            },
+            ["destination", "kind", "text", "reason"],
+        ),
+    ),
     # The writing pass on the texts of one post: a pull request description, a review, a comment, an issue
     EventType(
         "writing_checked",
@@ -1422,6 +1436,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "task_status_changed": ("task", "issue", "needs"),
     "task_unblocked": ("task",),
     "tests_run": (),
+    "post_withheld": (),
     "tool_call": (),
     "tool_result": (),
     "turn_finished": (),
