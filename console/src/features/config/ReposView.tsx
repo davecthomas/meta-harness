@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Anchor, Badge, Button, Group, Modal, Paper, Select, Stack, Table, Text, Textarea } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
+import { errorText } from "../../components/ReadFailed";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { RowCards } from "../../components/RowCards";
@@ -27,7 +28,7 @@ function DeployCheck({ name, value, staging: s }: { name: string; value: string;
   const [unread, setUnread] = useState<string | null>(null);
   useEffect(() => {
     if (s.readOnly) return;
-    api.repoChecks(name).then((found) => setChecks(found.checks ?? []), (err) => setUnread(err instanceof Error ? err.message : String(err)));
+    api.repoChecks(name).then((found) => setChecks(found.checks ?? []), (err) => setUnread(errorText(err)));
   }, [name, s.readOnly]);
   const shared = {
     label: `Deploy job of ${name}`,
@@ -60,7 +61,7 @@ export function ReposView({ staging: s }: { staging: Staging }) {
   const [adding, setAdding] = useState(params.get("add") === "1");
   useEffect(() => {
     if (s.readOnly) return;
-    api.reposAvailable().then(setAvailable, (err) => setUnlisted(err instanceof Error ? err.message : String(err)));
+    api.reposAvailable().then(setAvailable, (err) => setUnlisted(errorText(err)));
   }, [s.readOnly]);
 
   // The App's repos the registry does not hold yet, staged ones included.
