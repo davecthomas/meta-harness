@@ -1,6 +1,6 @@
 import type { MhEvent } from "../../api";
 import { moneyText, usd } from "../../money";
-import { say, sayInline } from "../../said";
+import { say, sayInline, sayServed, type Served } from "../../said";
 import { heldLine } from "./hold";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
@@ -67,7 +67,7 @@ export function mergeChecksTitle(p: Record<string, any>): string {
 // Every event type the path is drawn from. The task page reads all of them for the task, however old.
 export const STEP_EVENTS = [
   "task_created", "task_status_changed", "task_cancel_requested", "attempt_finished", "run_prompt", "run_finished",
-  "pull_request_opened", "pull_request_checks", "pull_request_reviewed", "pull_request_merged", "pull_request_closed",
+  "pull_request_opened", "pull_request_checks", "pull_request_reviewed", "pull_request_merged", "pull_request_closed", "base_brought_in",
   "merge_checks", "task_retried", "task_driven", "task_recovered", "task_standing", "task_held", "task_admitted",
   "task_unblocked", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "finding_dismissed",
   "workflow_change_held", "workflow_change_approved", "security_reviewed",
@@ -365,6 +365,14 @@ export function steps(events: MhEvent[]): Step[] {
         add({
           key: `p${e.position}`, kind: "checks", column: 2, title: CHECKS[String(p.state)] ?? "Checks", detail: (p.failed ?? []).join(", "),
           tone: p.state === "passed" ? "ok" : p.state === "failed" ? "bad" : "plain", start: lastEnd(time), end: time, url: pull ? `${pull}/checks` : undefined,
+        });
+        break;
+      // The base came into a reviewed pull request before it merged: whether its review stands, or why the next
+      // round runs, in the server's words.
+      case "base_brought_in":
+        add({
+          key: `p${e.position}`, kind: "pull_request", column: 2, title: `Brought in ${String(p.base ?? "the base")}`,
+          detail: sayServed(p.said as Partial<Served> | undefined) || String((p.said as Partial<Served> | undefined)?.text ?? ""), tone: "plain", start: time, end: time, url: pull || undefined,
         });
         break;
       case "pull_request_reviewed": {

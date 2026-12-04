@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Anchor, Checkbox, FileInput, Group, Loader, NativeSelect, Paper, SegmentedControl, Select, Stack, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { api } from "../../api";
+import { errorText } from "../../components/ReadFailed";
 import { ChoiceField } from "../trackers/GoalTrackerFields";
 
 // The most a specification holds, as the planner accepts it (planner/specs.py).
@@ -23,7 +24,6 @@ export type GoalSpec = { name: string; text: string } | { ref: string };
 
 type From = "repo" | "issue" | "upload";
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 // A document picked from one of the goal's repos: the repo's Markdown and text files are listed, the likeliest
 // specifications first, and the one picked is read as the specification. When the list cannot be read, or the
@@ -55,7 +55,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
         setFiles(found.files.map((f) => f.path));
         setComplete(found.complete);
       },
-      (err) => !stale && setListError(message(err)),
+      (err) => !stale && setListError(errorText(err)),
     );
     return () => {
       stale = true;
@@ -70,7 +70,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
       const found = await api.specFileText(repo, path.trim());
       onLoaded({ name: found.path, text: found.text });
     } catch (err) {
-      setError(message(err));
+      setError(errorText(err));
     } finally {
       setReading(null);
     }
