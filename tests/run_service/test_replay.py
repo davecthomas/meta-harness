@@ -243,6 +243,13 @@ SCENARIOS = {
         "verdicts": [{"verdict": "clean", "summary": "app.py already has the fix.", "findings": []}],
         "goal_id": "g-1",
     },
+    # After the sandbox-blocked patch: the run ends `blocked` and changed nothing, so the task records its cause
+    # and fails with no already-done check, no stronger model and no split.
+    "patched-sandbox-blocked": {
+        "run_blocked": {"what": "the sandbox refused api.example.com with a 403", "needs": "egress to api.example.com"},
+        "run_changes_nothing": True,
+        "goal_id": "g-1",
+    },
     # After the base-checks patch: the run is told a check that fails on the base, the checks with no result
     # run beside it, and the review reads what they found.
     "patched-base-checks": {
@@ -339,6 +346,7 @@ def _public(history: str) -> str:
     checkout's path, which name the machine and account it was recorded on, are replaced."""
     text = json.dumps(json.loads(history), indent=1) + "\n"
     text = re.sub(r'("identity": ")[^"]*"', r'\g<1>1@worker"', text)
+    text = re.sub(r"/[^\\\"\s]*/site-packages", "/venv/site-packages", text)
     return text.replace(str(Path(__file__).resolve().parents[2]) + "/", "/repo/")
 
 

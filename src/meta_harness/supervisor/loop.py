@@ -377,6 +377,10 @@ class Supervisor:
                 needs_down=needs,
                 after_outside=after_outside,
                 permission=permission or "",
+                blocked_what=str((task.get("reason_facts") or {}).get("what") or "") if permission == "sandbox" else "",
+                blocked_needs=str((task.get("reason_facts") or {}).get("needs") or "")
+                if permission == "sandbox"
+                else "",
                 retry_due=_since_status(task, now)
                 >= RETRY_WAITS[min(restart_retries if restarted else drives, len(RETRY_WAITS) - 1)],
                 retry_at=_retry_at(
