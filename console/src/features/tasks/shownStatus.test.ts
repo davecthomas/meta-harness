@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { listedStatus, shownStatus } from "./shownStatus";
+import { listedStatus, shownStatus, withGoalPaused } from "./shownStatus";
 
 import type { TaskStanding } from "../../api";
 import type { Served } from "../../said";
@@ -23,4 +23,15 @@ test("the left pane's list turns until the merge, shows the merge until the task
   expect(listedStatus(task("closed"), none)).toBe("closed");
   // Other pages keep their status.
   expect(shownStatus(task("running"))).toBe("in_review");
+});
+
+
+test("a task of a paused goal shows Paused, Pausing while its run finishes its turn, and goes on in review", () => {
+  expect(withGoalPaused("running", "paused_with_goal", true)).toBe("paused_with_goal");
+  expect(withGoalPaused("running", "run_started", true)).toBe("pausing");
+  expect(withGoalPaused("queued", null, true)).toBe("paused_with_goal");
+  expect(withGoalPaused("blocked", null, true)).toBe("paused_with_goal");
+  expect(withGoalPaused("in_review", "reviewing", true)).toBe("in_review");
+  expect(withGoalPaused("closed", "paused_with_goal", true)).toBe("closed");
+  expect(withGoalPaused("running", "run_started", false)).toBe("running");
 });
