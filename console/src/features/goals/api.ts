@@ -399,6 +399,9 @@ export const goalsApi = {
     call<{ issues: LabelIssue[] }>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) })).then((r) => r.issues),
   // The title a goal with this description would get, saved nowhere: the New goal page shows it as its title.
   goalTitle: (statement: string) => call<{ title: string }>("/v1/goals/title", { method: "POST", body: JSON.stringify({ statement }) }),
+  // The GitHub permission the goal's issues need before it starts, from their Paths: Need objects, none when it is there.
+  newGoalNeeds: (body: { labels: string[]; repos: string[]; refs: string[]; tracker?: string; tracker_settings?: Record<string, string> }) =>
+    call<{ needs: Need[] }>("/v1/goals/scope-need", { method: "POST", body: JSON.stringify(body) }).then((r) => r.needs),
   draftGoal: (body: { labels: string[]; repos: string[]; refs: string[]; tracker?: string; tracker_settings?: Record<string, string> }) =>
     call<GoalDraft>("/v1/goals/draft", { method: "POST", body: JSON.stringify(body) }),
   // A title and description for the goal a specification asks for, saved nowhere: the form fills them in.
