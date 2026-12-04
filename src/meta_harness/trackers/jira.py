@@ -386,9 +386,10 @@ class JiraTracker:
                 method, f"{site.site}/rest/api/2{path}", auth=(self.email, self.token), **kwargs
             )
         except httpx.HTTPError as err:
+            log.warning("Jira did not answer %s %s (%s: %s)", method, path, type(err).__name__, err or "no reply")
             raise TrackerError(
-                f"Jira did not answer {method} {path} after several tries ({type(err).__name__}: {err or 'no reply'}). "
-                "Try again shortly; Admin, Logs shows each attempt.",
+                "Jira did not answer after several tries, so the change was not made. "
+                "Try again; Admin, Logs shows each attempt.",
             ) from err
         if response.status_code >= 400:
             hint = {
@@ -398,7 +399,7 @@ class JiraTracker:
             }.get(response.status_code, "")
             retryable = response.status_code >= 500 or response.status_code == 429
             raise TrackerError(
-                f"Jira refused {method} {path} ({response.status_code}): {_why(response)}.{hint}",
+                f"Jira refused the request ({response.status_code}): {_why(response)}.{hint}",
                 retryable=retryable,
                 status=response.status_code,
             )

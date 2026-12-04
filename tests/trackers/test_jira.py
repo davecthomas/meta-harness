@@ -458,6 +458,26 @@ async def test_a_refusal_says_why_and_what_to_check_and_a_missing_sign_in_says_w
         await signed_out.read("jira:VL-7")
 
 
+async def test_a_failed_call_says_no_method_path_or_class_name():
+    path = "/rest/api/2/issue/VL-7"
+    refused = httpx.Response(400, json={"errorMessages": ["bad field"]})
+    with pytest.raises(TrackerError) as one:
+        await tracker(Jira({("GET", path): refused})).read("jira:VL-7")
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("no reply")
+
+    adapter = JiraTracker(
+        site=lambda: Site(site=SITE, statuses={}), transport=httpx.MockTransport(down), email="b@e.com", token="t"
+    )
+    with pytest.raises(TrackerError) as two:
+        await adapter.read("jira:VL-7")
+    for failed in (one.value, two.value):
+        text = str(failed)
+        assert "GET" not in text and "/rest/api" not in text and "ReadTimeout" not in text
+        assert "shortly" not in text
+
+
 def test_a_jira_description_reads_as_the_markdown_the_planner_parses():
     assert markdown("h2. Acceptance checks\n* {{make test}}\n{code:bash}\nls\n{code}") == (
         "## Acceptance checks\n* `make test`\n```\nls\n```"
