@@ -2,6 +2,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { api, type KillSwitch } from "../api";
+import { errorText } from "./ReadFailed";
+import { Said } from "./Said";
 import { when } from "./ui";
 
 // The kill switch on every page: a Stop everything button in the header for an admin, and while it is on, or a
@@ -22,7 +24,7 @@ function publish(next: typeof current) {
 export function read() {
   api.killSwitch().then(
     (state) => publish({ state, error: null, readAt: Date.now() }),
-    (err: unknown) => publish({ ...current, error: err instanceof Error ? err.message : String(err) }),
+    (err: unknown) => publish({ ...current, error: errorText(err) }),
   );
 }
 // Forgets the reading: between tests, which each start with their own switch.
@@ -91,7 +93,7 @@ function Confirm(props: { change: Change | null; onClose: () => void }) {
       publish({ state, error: null, readAt: Date.now() });
       props.onClose();
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Try again; if it keeps failing, Sysadmin, Logs has the warning that says why.`);
+      setError(`${errorText(err)}. Try again; if it keeps failing, Sysadmin, Logs has the warning that says why.`);
     } finally {
       setBusy(false);
     }
@@ -163,7 +165,7 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
     );
   }
   if (!state || (!state.engaged && !state.draining)) return null;
-  const by = `${state.changed_by}, ${when(state.changed_at)}${state.reason ? `: ${state.reason}` : ""}`;
+  const by = `${state.changed_by}, ${when(state.changed_at)}`;
   return (
     <>
       <Alert
@@ -175,7 +177,7 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
       >
         <Group justify="space-between" wrap="wrap" gap="sm">
           <Stack gap={2}>
-            <Text size="sm">{by}</Text>
+            <Text size="sm">{by}{state.reason ? <>: <Said raw={state.reason} inline /></> : null}</Text>
             {error && (
               <Text size="xs" data-testid="kill-switch-stale">
                 This could not be reread{readAt ? ` since ${when(new Date(readAt).toISOString())}` : ""}, so it may have changed: {error}. It tries again every 15 seconds.

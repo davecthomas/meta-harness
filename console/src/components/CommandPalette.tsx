@@ -4,6 +4,7 @@ import { Badge, Group, Kbd, Modal, Stack, Table, Text, TextInput, UnstyledButton
 import { IconSearch } from "@tabler/icons-react";
 import { api } from "../api";
 import { errorText, ReadFailed } from "./ReadFailed";
+import { Said } from "./Said";
 import { statusLabel } from "./status";
 
 // One thing the palette can do: open a page, a goal or a task, or run an action.
@@ -162,7 +163,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
               <Group justify="space-between" wrap="nowrap">
                 <Text size="sm" truncate>{c.label}</Text>
                 <Group gap={6} wrap="nowrap">
-                  {c.detail && <Text size="xs" c="dimmed">{c.detail}</Text>}
+                  {c.detail && <Text size="xs" c="dimmed"><Said raw={c.detail} inline /></Text>}
                   <Badge size="xs" variant="light">{c.group}</Badge>
                 </Group>
               </Group>
