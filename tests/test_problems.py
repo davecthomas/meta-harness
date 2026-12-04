@@ -143,3 +143,33 @@ def test_each_reported_problem_is_something_the_sysadmin_is_told_of_with_the_log
     assert first["search"] == "could not read goal g-1: timeout. Reload the page" and first["signature"] == "abc"
     assert second["what"] == "The tasks reported a warning once in the last day: no billing export table yet."
     assert actions.for_problems([]) == []
+
+
+def test_version_2_says_where_it_was_logged_its_mark_and_the_tasks_and_goals_it_named():
+    """System health keeps each problem for a week from these (meta_harness/health, VL-15200)."""
+    sent: list[tuple[dict, dict]] = []
+    reporter = problems.Reporter("planner", lambda kind, payload, **fields: sent.append((payload, fields)))
+    record = logging.LogRecord(
+        "meta_harness.planner",
+        logging.WARNING,
+        "/srv/mh/src/meta_harness/planner/updates.py",
+        42,
+        "goal %s and task %s could not be written",
+        ("g-073fb2a27c1c", "t-61885281a206"),
+        None,
+    )
+    record.problem = "setup"
+
+    reporter.emit(record)
+
+    payload, fields = sent[0]
+    assert fields["schema_version"] == problems.VERSION == 2
+    assert payload["logger"] == "meta_harness.planner"
+    assert (payload["path"], payload["line"]) == ("src/meta_harness/planner/updates.py", 42)
+    assert payload["mark"] == "setup"
+    assert payload["named"] == ["g-073fb2a27c1c", "t-61885281a206"]
+    # A mark that is not a kind is left out.
+    other = logging.LogRecord("meta_harness.x", logging.ERROR, "/x.py", 1, "boom", (), None)
+    other.problem = "urgent"
+    reporter.emit(other)
+    assert "mark" not in sent[1][0] and sent[1][0]["named"] == []

@@ -135,5 +135,7 @@ async def file_all(tracker: Any, events: Any) -> list[str]:
                 "scanning alerts and Dependabot alerts on it, or turn those alerts on for the repo",
                 repo,
                 err,
+                # A grant only the sysadmin can give (docs/specs/system-health.md).
+                extra={"problem": "setup"},
             )
     return filed

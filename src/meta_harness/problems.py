@@ -17,6 +17,10 @@ The same problem is sent once an hour at most, with how many times it happened s
 problem that repeats every few seconds is one item and not a flood. A problem is the same when the same line
 of code logged it: its logger and its message before the values were filled in.
 
+Version 2 of the event also says where the problem was logged (its logger, file and line), the kind its log
+call marked it with, if any (`extra={"problem": "setup"}`), and the task and goal ids its message named. System
+health (meta_harness/health) keeps each problem for a week from these, and works out its kind and priority.
+
 A service calls `install` once at startup. Nothing here raises: a problem that cannot be reported is dropped,
 since reporting it is not worth a service.
 """
@@ -39,6 +43,25 @@ RETRY = re.compile(r"trying again in|try \d+ of \d+|; retrying|will retry|is tri
 # Loggers whose records are never sent: the event client's own (it would report its own failure to report), and
 # libraries that log at warning for what is not this deployment's to fix.
 SKIPPED = ("meta_harness.events", "meta_harness.problems", "httpx", "httpcore", "asyncio", "uvicorn.access")
+# The kinds a log call may mark its problem with, as `extra={"problem": kind}` (docs/specs/system-health.md).
+MARKS = ("setup", "work", "defect")
+# A task's or a goal's id in a message: what the problem is about.
+NAMED = re.compile(r"\b[tg]-[0-9a-f]{12}\b")
+# The event's version with where the problem was logged, its mark and what it named.
+VERSION = 2
+
+
+def where(record: logging.LogRecord) -> str:
+    """The file that logged the record, from the package down, as GitHub shows it under src/."""
+    path = str(record.pathname or "").replace("\\", "/")
+    found = path.rfind("/meta_harness/")
+    return f"src{path[found:]}" if found >= 0 else path.rsplit("/", 1)[-1]
+
+
+def mark(record: logging.LogRecord) -> str | None:
+    """The kind the log call marked its problem with, or None when it marked none."""
+    found = getattr(record, "problem", None)
+    return found if found in MARKS else None
 
 
 def signature(record: logging.LogRecord) -> str:
@@ -91,16 +114,24 @@ class Reporter(logging.Handler):
                 self._seen[name] = (now, 0)
             self._sending.now = True
             try:
+                message = record.getMessage()
+                marked = mark(record)
                 self._emit(
                     EVENT,
                     {
                         "service": self.service,
                         "level": record.levelname,
                         "signature": name,
-                        "message": record.getMessage()[:MESSAGE_CHARS],
+                        "message": message[:MESSAGE_CHARS],
                         "count": waiting + 1,
+                        "logger": record.name,
+                        "path": where(record),
+                        "line": record.lineno,
+                        **({"mark": marked} if marked else {}),
+                        "named": sorted(set(NAMED.findall(message))),
                     },
                     actor=self.service,
+                    schema_version=VERSION,
                 )
             finally:
                 self._sending.now = False

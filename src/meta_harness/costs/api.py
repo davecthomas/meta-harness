@@ -120,7 +120,8 @@ def harvest_all(
                     warned.pop(source, None)
             except Exception as err:  # noqa: BLE001 - one source's failure is its own
                 if _warn_now(source, str(err), warned, clock()):
-                    log.warning("could not harvest %s costs: %s", source, err)
+                    # A source not set up yet, such as a billing export with no table (docs/specs/system-health.md).
+                    log.warning("could not harvest %s costs: %s", source, err, extra={"problem": "setup"})
                 else:
                     log.debug("could not harvest %s costs, again: %s", source, err)
                 store.failed(conn, source, str(err))
