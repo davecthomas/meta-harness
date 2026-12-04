@@ -51,8 +51,7 @@ from typing import Any, Awaitable, Callable
 
 import httpx
 
-from meta_harness import retrying
-from meta_harness import charter
+from meta_harness import charter, outbound, retrying
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import split_rule
 from meta_harness.planner.tracker import Issue
@@ -311,7 +310,26 @@ async def size_issue(
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise SizingError(f"the model did not finish ({result.get('finish_reason')})")
-    return parse(data, issue, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0"))
+    sized = parse(data, issue, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0"))
+    return await _written(sized)
+
+
+async def _written(sized: Sized) -> Sized:
+    """The sizing's reasons, through the writing pass, which ends with `said.checked`: a sentence with a commit
+    hash or a prediction is left out, and a reason with nothing left is dropped. A reason the outbound pipeline
+    stops is dropped too. Doubts' reasons are model-written and go through it as well."""
+    where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+
+    async def one(text: str) -> str:
+        try:
+            return str(await outbound.prepare(text, where)).strip()
+        except outbound.Blocked:
+            return ""
+
+    sized.reasons = [r for r in await asyncio.gather(*(one(t) for t in sized.reasons)) if r]
+    for doubt in sized.doubts:
+        doubt["reason"] = await one(doubt["reason"])
+    return sized
 
 
 def hold_reason(size: str | None, sizing: dict[str, Any] | None, strict: bool) -> str | None:
