@@ -70,6 +70,7 @@ from meta_harness.planner import (
     outside_api,
     restart_checks_api,
     acts_as_api,
+    actions,
     activity,
     aside_api,
     assignees,
@@ -1630,6 +1631,34 @@ def create_app(
                 for i in issues
             ],
         }
+
+    @app.post("/v1/goals/scope-need")
+    async def new_goal_needs(body: DraftIn, who: str = Depends(operator)) -> dict:
+        """What the New goal page asks before the goal starts: the GitHub permission need, when an issue's Paths
+        name a workflow file and the connection the goal will act as lacks the scope. Nothing is saved."""
+        labels = list(dict.fromkeys([name.strip() for name in [*body.labels, body.label or ""] if name.strip()]))
+        if not labels and not body.refs:
+            return {"needs": []}
+        missing = await asyncio.to_thread(needs.missing_scopes, {"acts_as": who})
+        if github_user.WORKFLOW_SCOPE not in missing:
+            return {"needs": []}
+        names = await readable(body.repos, who)
+        scheme = getattr(tracker_named(body.tracker), "scheme", "") or None
+        by_ref: dict[str, Any] = {}
+        for name in labels:
+            for found in (await open_issues(names, name, body.tracker, body.tracker_settings)).values():
+                by_ref.update({i.ref: i for i in found})
+        if body.refs:
+            picked = [r for r, _ in checked_refs(body.refs, names, scheme, body.tracker_settings)]
+            if not labels:
+                source = bound_tracker(body.tracker, names, body.tracker_settings)
+                try:
+                    for ref in picked:
+                        by_ref[ref] = await source.read(ref)
+                except TrackerError as err:
+                    raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
+            by_ref = {ref: i for ref, i in by_ref.items() if ref in set(body.refs)}
+        return {"needs": actions.for_new_goal({ref: list(i.paths) for ref, i in by_ref.items()}, missing, who)}
 
     @app.post("/v1/goals/title")
     async def title_from(body: TitleIn, who: str = Depends(operator)) -> dict:
