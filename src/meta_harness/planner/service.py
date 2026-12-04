@@ -2604,7 +2604,15 @@ def create_app(
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)
     sysadmin.register(app, operator)
-    health_api.register(app, operator, tracker, events)
+
+    async def health_goal_started(goal: dict, who: str) -> None:
+        """Sets a sysadmin goal Fix it started going, as POST /v1/goals does a goal a person creates."""
+        if goal["status"] == "active":
+            asyncio.create_task(sweep_one(goal))
+        elif goal["status"] == "planning":
+            await plan_one(goal, who)
+
+    health_api.register(app, operator, tracker, events, health_goal_started)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()

@@ -1946,9 +1946,17 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   problem for good, and reopened brings it back; any other close keeps the problem filed, and its return reopens
   the issue. An issue that is gone is offered to be filed again. `health_issue_filed` records each filing.
   Suggestions or System health off files nothing.
+  Fix it (`health/fixing.py`, `POST /v1/sysadmin/health/{signature}/fix`) on a filed problem whose issue is open
+  starts a sysadmin goal on that issue, with `goal_budget` in mode `block`, and the planner sweeps it at once, as a
+  goal a person creates. In one transaction that holds the problem's row, it makes the goal and moves the problem to
+  fixing with `goal_id`, `goal_started_at` and `goal_started_by` on the row; then `health_goal_started` records it
+  (`by`: the sysadmin, or `auto_start`). It is refused, with why, while suggestions or System health are off, while
+  the task policy keeps no slot for System health, for a problem the health code itself logged, one not filed, one
+  whose issue is gone or closed, and one a goal is already fixing.
   A logged problem is a need only as a decision (`actions.for_health`): `file_health_issue`, "File the issue", for
   each high suggested defect while filing is by the button, and with automatic filing for one a pass failed to
-  file or left unfiled, with why; while filing is off, one `check_health` for the high
+  file or left unfiled, with why; `start_health_goal`, "Fix it", for each high defect whose row offers Fix it, while
+  filing is on; while filing is off, one `check_health` for the high
   defects nobody dismissed or filed; and a `check_health` for each problem with one of Muxxy's own systems in the
   last day.
   `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.

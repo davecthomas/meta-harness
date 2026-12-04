@@ -976,6 +976,21 @@ REGISTRY: list[EventType] = [
             ["signature", "ref", "by"],
         ),
     ),
+    # System health started a sysadmin goal on a filed problem's issue (health/fixing.py). by: the sysadmin who
+    # pressed Fix it, or "auto_start" for a goal it started by itself. ref is the issue the goal holds.
+    EventType(
+        "health_goal_started",
+        1,
+        _object(
+            {
+                "signature": {"type": "string"},
+                "goal_id": {"type": "string"},
+                "ref": {"type": "string"},
+                "by": {"type": "string"},
+            },
+            ["signature", "goal_id", "ref", "by"],
+        ),
+    ),
     # The planner filed an issue for an open security alert on a repo's code host (planner/security_alerts.py):
     # a code scanning or dependency alert of high or critical severity. ref is the issue.
     EventType(
@@ -1469,6 +1484,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "goal_titled": (),
     "goal_update_written": ("goal",),
     "guardrail_blocked": (),
+    "health_goal_started": (),
     "health_issue_filed": (),
     "invite_domains_changed": (),
     "invite_email_changed": (),

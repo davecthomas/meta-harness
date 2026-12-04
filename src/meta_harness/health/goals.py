@@ -96,28 +96,35 @@ def create(
         goal, _ = store.update(conn, goal["id"], autonomy=settings.autonomy)
         held = store.add_refs(conn, goal["id"], [(ref, settings.repo)])
     if events is not None:
-        events.emit(
-            "goal_created",
-            {
-                "goal_id": goal["id"],
-                "title": goal["title"],
-                "statement": goal["statement"],
-                "repos": goal["repos"],
-                "label": goal["label"],
-                "modality": goal["modality"],
-                "auto_merge": goal["auto_merge"],
-                "strict_issues": goal["strict_issues"],
-                "tracker": goal["tracker"],
-                "tracker_settings": goal["tracker_settings"],
-                "start": start,
-            },
-            actor=owners.SYSTEM,
-        )
-        for added in held:
-            events.emit(
-                "issue_added", {"ref": added, "goal_id": goal["id"]}, actor=owners.SYSTEM, tags={"goal_id": goal["id"]}
-            )
+        announce(events, goal, held)
     return goal
+
+
+def announce(events: Any, goal: dict[str, Any], held: list[str]) -> None:
+    """Records a sysadmin goal's making, as for a goal a person makes: goal_created, and issue_added for each issue
+    it took. A caller that makes the goal inside a transaction of its own records it once that commits."""
+    events.emit(
+        "goal_created",
+        {
+            "goal_id": goal["id"],
+            "title": goal["title"],
+            "statement": goal["statement"],
+            "repos": goal["repos"],
+            "label": goal["label"],
+            "modality": goal["modality"],
+            "auto_merge": goal["auto_merge"],
+            "strict_issues": goal["strict_issues"],
+            "tracker": goal["tracker"],
+            "tracker_settings": goal["tracker_settings"],
+            # A goal made not started is paused (store.create).
+            "start": goal["status"] != "paused",
+        },
+        actor=owners.SYSTEM,
+    )
+    for added in held:
+        events.emit(
+            "issue_added", {"ref": added, "goal_id": goal["id"]}, actor=owners.SYSTEM, tags={"goal_id": goal["id"]}
+        )
 
 
 def problem_for(conn: psycopg.Connection, goal: dict[str, Any], now: datetime | None = None) -> dict[str, Any] | None:

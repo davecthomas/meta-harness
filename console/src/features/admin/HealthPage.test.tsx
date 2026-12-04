@@ -14,7 +14,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, ...more,
+  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", ...more,
 });
 
 const LIST: HealthList = {
@@ -41,6 +41,7 @@ function serve(sent: { url: string; method: string; body: unknown }[], list: () 
     if (url === "/v1/version") return json({ version: "1.0.0", commit: "abc1234" });
     if (url === "/v1/needs") return json({ needs: [], count: 0, waiting: [] });
     if (url.startsWith("/v1/tasks/")) return json({ id: "t-61885281a206", title: "Retry the export", name: "Export retry" });
+    if (method === "POST" && url.endsWith("/fix")) return json({ signature: "sig-a", state: "fixing", goal_id: "g-1" });
     if (method === "POST" && url.endsWith("/file")) return json({ signature: "sig-a", state: "filed", ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", linked: false });
     if (method === "POST") return json({ signature: "sig-a", state: "dismissed" });
     if (method === "PUT") return json({ signature: "sig-setup", kind: "defect" });
@@ -250,6 +251,49 @@ test("Needs you's File the issue says why when the planner refuses, beside the b
     </MantineProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "File the issue" }));
+  expect(await screen.findByText(/a dismissal needs a reason/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open System health" }).getAttribute("href")).toBe("/sysadmin/health");
+});
+
+test("Fix it on a filed row starts a goal on its issue, and a fixing row links to its goal", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  const issue = { ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", closed_as: "", missing: false };
+  const filed = problem({ state: "filed", issue, buttons: ["fix_it", "dismiss", "open_logs"] });
+  const fixing = problem({ signature: "sig-b", state: "fixing", issue, goal_id: "g-1", buttons: ["dismiss", "open_logs"] });
+  serve(sent, () => ({ ...LIST, problems: [filed, fixing] }));
+  draw();
+  const [first, second] = await screen.findAllByTestId("health-problem");
+  expect(within(second).queryByRole("button", { name: "Fix it" })).toBeNull();
+  expect(within(second).getByRole("link", { name: "Goal g-1" }).getAttribute("href")).toBe("/goals/g-1");
+  expect(second.textContent).toContain("Being fixed");
+  fireEvent.click(within(first).getByRole("button", { name: "Fix it" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/fix", method: "POST", body: null }]));
+});
+
+test("Needs you's Fix it starts a goal for the problem it names, and says why when the planner refuses", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  serve(sent, () => LIST);
+  const done = vi.fn();
+  const { unmount } = render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <NeedButton need={{ what: "", ref: "", action: "start_health_goal", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={done} away />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Fix it" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/fix", method: "POST", body: null }]));
+  await waitFor(() => expect(done).toHaveBeenCalled());
+  unmount();
+  serve([], () => LIST, true);
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <NeedButton need={{ what: "", ref: "", action: "start_health_goal", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={() => {}} away />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Fix it" }));
   expect(await screen.findByText(/a dismissal needs a reason/)).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open System health" }).getAttribute("href")).toBe("/sysadmin/health");
 });

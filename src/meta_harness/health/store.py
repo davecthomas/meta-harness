@@ -30,6 +30,8 @@ WEEK = timedelta(days=7)
 # How old an event must be before it is read: positions come from a sequence, so an event can commit a moment
 # after a later position was read. Reading only what has settled keeps such an event from being skipped.
 SETTLED = timedelta(minutes=1)
+# The health code's own logger.
+OWN_LOGGER = "meta_harness.health"
 # How many of a problem's different messages are kept for the issue it is filed as.
 SAMPLES = 3
 
@@ -302,13 +304,28 @@ def _counts(conn: psycopg.Connection, now: datetime, only: str | None = None) ->
     }
 
 
+def own(problem: dict[str, Any]) -> bool:
+    """Whether the health code itself logged the problem: one that did never starts a goal, so a fault there cannot
+    start goals to fix itself."""
+    logger = str(problem.get("logger") or "")
+    return logger == OWN_LOGGER or logger.startswith(OWN_LOGGER + ".")
+
+
 def buttons(problem: dict[str, Any]) -> list[str]:
     """What the Health page offers on a problem's row, by its state: File issue for a suggested one, or a filed one
-    whose issue is gone, Dismiss for
+    whose issue is gone, Fix it for a filed one whose issue is open, Dismiss for
     the states the diagram sends to dismissed, its undoing for a dismissed one, and the logs on every row."""
     if problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at")):
         # A filed problem whose issue is gone from the tracker is offered to be filed again.
         return ["file_issue", "dismiss", "open_logs"]
+    if (
+        problem["state"] == rules.FILED
+        and problem.get("issue_ref")
+        and not problem.get("issue_closed_at")
+        and not own(problem)
+    ):
+        # Its issue is open: a sysadmin goal may start on it (health/fixing.py), unless the health code logged it.
+        return ["fix_it", "dismiss", "open_logs"]
     if problem["state"] in rules.DISMISSABLE:
         return ["dismiss", "open_logs"]
     if problem["state"] == rules.DISMISSED:
@@ -387,6 +404,8 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         # Why its last filing failed, and whether an automatic pass left it unfiled.
         "filing_error": problem.get("filing_error") or "",
         "filing_waits": bool(problem.get("auto_seen_at")),
+        # The sysadmin goal started on its issue, once one is; kept while a later dismissal holds.
+        "goal_id": problem.get("goal_id") or "",
     }
 
 

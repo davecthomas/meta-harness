@@ -58,7 +58,7 @@ export interface HealthProblem {
   // What the Logs page searches for to show it.
   search: string;
   // The buttons its row offers, decided by the planner from its state and whether filing is on.
-  buttons: ("file_issue" | "dismiss" | "undismiss" | "open_logs")[];
+  buttons: ("file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
   // The issue it is filed as, once it is.
   // closed_as: how the tracker closed it ("done" or "wont_do"), empty while open. missing: the tracker no longer
   // has it, so the row offers File issue again.
@@ -66,6 +66,8 @@ export interface HealthProblem {
   // Why its last filing failed, and whether an automatic pass left it unfiled.
   filing_error: string;
   filing_waits: boolean;
+  // The sysadmin goal Fix it started on its issue, once one is; empty before.
+  goal_id: string;
 }
 
 export interface HealthList {
@@ -109,6 +111,9 @@ export const adminApi = {
   // Files the problem as an issue, or links it to the open issue that already holds its signature.
   fileProblem: (signature: string) =>
     call<{ signature: string; state: string; ref: string; url: string; linked: boolean }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/file`, { method: "POST" }),
+  // Starts a sysadmin goal on the filed problem's issue.
+  fixProblem: (signature: string) =>
+    call<{ signature: string; state: string; goal_id: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/fix`, { method: "POST" }),
   // kind null gives the problem's kind back to the rules.
   setProblemKind: (signature: string, kind: string | null) =>
     call<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind }) }),
