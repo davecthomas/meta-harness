@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, Group, Modal, Paper, SimpleGrid, Stack, Text, TextInput, Textarea } from "@mantine/core";
 import { call } from "../../client";
 import { ErrorAlert } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { TAGLINE } from "../../brand/Splash";
 
 // The invite an admin sends a new user. This deployment sends no email itself, so the invite goes out from
@@ -196,7 +197,6 @@ export async function copyInvite(html: string, text: string): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }) })]);
 }
 
-const say = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 // The email as it will arrive, in a frame of its own: its styles stay its own, in light and dark alike.
 function Preview({ html, height = 470 }: { html: string; height?: number }) {
@@ -209,7 +209,7 @@ export function InviteDialog({ email, by, byName, onClose }: { email: string; by
   const [state, setState] = useState<"ready" | "gmail" | "mail">("ready");
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    inviteApi.read().then(setWords, (err) => setError(`The invite email could not be read: ${say(err)}. Close this and press Email invite again.`));
+    inviteApi.read().then(setWords, (err) => setError(`The invite email could not be read: ${errorText(err)}. Close this and press Email invite again.`));
   }, []);
   const html = words ? inviteHtml(words, invite) : "";
   const send = async (where: "gmail" | "mail") => {
@@ -222,7 +222,7 @@ export function InviteDialog({ email, by, byName, onClose }: { email: string; by
       if (where === "gmail") window.open(gmailDraft(email, subject), "_blank", "noopener");
       else window.location.href = inviteDraft(email, subject);
     } catch (err) {
-      setError(`The email could not be copied (${say(err)}). Select the email below, copy it, and paste it into a new message to ${email}.`);
+      setError(`The email could not be copied (${errorText(err)}). Select the email below, copy it, and paste it into a new message to ${email}.`);
     }
   };
   return (
@@ -264,7 +264,7 @@ export function InviteEmailEditor() {
     setBody(words.body);
   };
   useEffect(() => {
-    inviteApi.read().then(took, (err) => setError(`The invite email could not be read: ${say(err)}. Reload the page to try again.`));
+    inviteApi.read().then(took, (err) => setError(`The invite email could not be read: ${errorText(err)}. Reload the page to try again.`));
   }, []);
   if (!saved) return <ErrorAlert error={error} />;
   const invite: Invite = { ...EXAMPLE, link: window.location.origin };
@@ -277,7 +277,7 @@ export function InviteEmailEditor() {
       took(await action());
       setDone(said);
     } catch (err) {
-      setError(`${say(err)}. Fix it and press ${again} again.`);
+      setError(`${errorText(err)}. Fix it and press ${again} again.`);
     } finally {
       setBusy(false);
     }
