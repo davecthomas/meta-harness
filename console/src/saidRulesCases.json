@@ -225,16 +225,5 @@
  "features/trackers/GoalTrackerFields.tsx\tmessage\terr.message",
  "features/trackers/TrackersView.tsx\tmessage\terr.message",
  "features/trackers/TrackersView.tsx\tmessage\terr.message",
- "features/trackers/refs.ts\tname\trefLabel(ref)",
- "hooks.ts\tmessage\terr.message",
- "said.ts\traw\tat.detail",
- "terminal.ts\traw\tp.end_reason",
- "terminal.ts\traw\tp.error",
- "terminal.ts\traw\tp.reason",
- "terminal.ts\traw\tp.reason",
- "terminal.ts\traw\tp.reason",
- "terminal.ts\traw\tp.reason",
- "terminal.ts\traw\tp.reason",
- "terminal.ts\traw\tp.reason",
- "terminal.ts\traw\tp.summary"
+ "features/trackers/refs.ts\tname\trefLabel(ref)"
 ]
