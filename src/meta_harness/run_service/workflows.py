@@ -82,6 +82,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError, TimeoutError
 
 with workflow.unsafe.imports_passed_through():
+    from meta_harness.said import capped
     from meta_harness.run_service.activities import (
         HELD_FOR_OPERATOR,
         cleanup_run,
@@ -395,12 +396,12 @@ class RunTask:
             else:
                 workflow.logger.error("%s failed: %s", self._where(), err.cause or err)
                 kind, facts = _error_kind(err.cause or err)
-                await self._task_status("failed", str(err.cause or err)[:500], kind=kind, facts=facts)
+                await self._task_status("failed", capped(str(err.cause or err)), kind=kind, facts=facts)
             raise
         except ApplicationError as err:
             workflow.logger.error("%s failed: %s", self._where(), err)
             kind, facts = self._why or _error_kind(err)
-            await self._task_status("failed", str(err)[:500], kind=kind, facts=facts)
+            await self._task_status("failed", capped(str(err)), kind=kind, facts=facts)
             raise
         pr_url = result.published.pr_url if result.published else ""
         kind, facts = self._why or ("run_finished", {})
@@ -412,7 +413,7 @@ class RunTask:
             await self._task_status("closed", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome == "merge_checks_failed":
             workflow.logger.error("%s failed: %s", self._where(), result.outcome_reason)
-            await self._task_status("failed", result.outcome_reason[:500], pr_url, kind=kind, facts=facts)
+            await self._task_status("failed", capped(result.outcome_reason), pr_url, kind=kind, facts=facts)
         elif pr_url:
             if result.outcome == "unreviewed" or "GitHub would not merge" in result.outcome_reason:
                 workflow.logger.warning("%s ended %s: %s", self._where(), result.outcome, result.outcome_reason)
@@ -1138,7 +1139,7 @@ class RunTask:
             if isinstance(err.cause, CancelledError):
                 raise
             workflow.logger.warning("%s: the security review failed: %s", self._where(), err.cause or err)
-            return SecurityResult(asked=True, why=str(err.cause or err)[:300])
+            return SecurityResult(asked=True, why=capped(str(err.cause or err)))
 
     async def _fix_rounds(self, loop: "_Loop") -> int:
         """How many fix runs the task policy allows."""
@@ -1581,7 +1582,7 @@ class RunTask:
                 # The loop brings the base in first, which finds a conflict that is still there.
                 return await self._review_loop(loop, False, standing, asked_for, restarts + 1)
             self._because("review_loop_stopped", cause=stopped_by)
-            return "review_unresolved", f"the review loop stopped: {err.cause or err}"[:500]
+            return "review_unresolved", capped(f"the review loop stopped: {err.cause or err}")
 
     async def _after_merge(self, loop: "_Loop", reason: str) -> tuple[str, str]:
         """After a merge: wait for the merge commit's checks, deploys included. A failure becomes a fix run on a new

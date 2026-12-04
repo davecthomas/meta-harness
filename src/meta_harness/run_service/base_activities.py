@@ -11,6 +11,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness.run_service import code_host, provenance
+from meta_harness.said import capped
 from meta_harness.run_service.shared import BaseRequest, MergeResult
 
 
@@ -33,4 +34,4 @@ async def bring_base(request: BaseRequest) -> MergeResult:
     except code_host.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     activity.logger.info("bring_base: %s at %s: %s %s", request.pr_url, request.head_sha[:12], state, detail)
-    return MergeResult(state=state, head_sha=head, detail=detail[:500], same_diff=same)
+    return MergeResult(state=state, head_sha=head, detail=capped(detail), same_diff=same)
