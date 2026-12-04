@@ -252,3 +252,41 @@ def test_a_task_a_revision_splits_again_is_renamed_in_the_issue_that_named_it():
         items[1],
     ]
     assert plans.renamed(items, {"a": ["b"], "b": ["a"]})[0]["replaced_by"] == []
+
+
+MANUAL = "Open the page.\n\n## Acceptance checks\n\n- Checked in Chrome before the merge"
+
+
+def test_the_plan_check_refuses_a_task_whose_acceptance_checks_are_all_manual():
+    said = "This task asks for a step only a person can do. Leave it out of the tasks."
+    reasons = plans.problems([draft("phone", body=MANUAL), draft("ok")], REPOS)
+    assert reasons == [(f"phone: {said}", said)]
+    mixed = "Build.\n\n## Acceptance checks\n\n- `make test`\n- Checked in Chrome"
+    assert plans.validate([draft("mixed", body=mixed)], REPOS) == []
+
+
+def test_a_plan_drafted_from_an_issue_asking_for_a_chrome_check_has_no_task_for_it_and_names_it_in_gaps():
+    import asyncio
+
+    class FakeEvents:
+        """The events a fake model's tool calls leave: one real task, a summary naming the manual step."""
+
+        def read(self, *_args, **_kwargs):
+            gap = "Checking the phone layout in Chrome before the merge is a step only a person can do."
+            return {
+                "events": [
+                    {"position": 1, "event_type": "issue_drafted", "payload": draft("layout")},
+                    {
+                        "position": 2,
+                        "event_type": "plan_summarized",
+                        "payload": {"summary": "Fix the layout.", "gaps": [gap]},
+                    },
+                ]
+            }
+
+    goal = {"repos": REPOS}
+    found = asyncio.run(planning.gather(goal, {"id": "t", "status": "closed"}, FakeEvents(), []))
+    assert [d["draft_id"] for d in found["drafts"]] == ["layout"]
+    assert not any("Chrome" in d["title"] or "Chrome" in d["body"] for d in found["drafts"])
+    assert any("Chrome" in g for g in found["gaps"])
+    assert found["invalid"] == []
