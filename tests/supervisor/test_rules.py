@@ -1,6 +1,5 @@
 """The supervisor's rules: every open task has someone who has it. These run without Postgres."""
 
-import dataclasses
 import itertools
 from collections.abc import Iterator
 
@@ -27,6 +26,14 @@ from meta_harness.supervisor.rules import (
 from meta_harness.tasks import store as task_store
 
 
+def _with(facts: Facts, **changes: object) -> Facts:
+    """The facts with some changed: `dataclasses.replace` without its checks. The tests walk millions of
+    combinations, and replace's checks took most of their time, past CI's two-minute limit on a busy runner."""
+    changed = object.__new__(Facts)
+    changed.__dict__.update(facts.__dict__, **changes)
+    return changed
+
+
 def _base() -> Iterator[Facts]:
     """Every combination of the facts every task has. How a pull request stands for a merge, and the
     supervisor's tries and waits, are read only for a parked task with an open pull request, so they are varied
@@ -38,7 +45,7 @@ def _base() -> Iterator[Facts]:
         base = Facts(status, workflow, pull, goal, waiting_on, cancel, admitted, auto_merge)
         if status in ("ready", "review_unresolved") and pull == "open":
             for how, left, stale in itertools.product(MERGEABLE, flags, flags):
-                yield dataclasses.replace(base, mergeable=how, drives_left=left, stale=stale)
+                yield _with(base, mergeable=how, drives_left=left, stale=stale)
         else:
             yield base
 
@@ -52,7 +59,7 @@ def _every() -> Iterator[Facts]:
     for facts in _base():
         if facts.status in ("failed", "review_unresolved"):
             for kind, due, old, strong, again, clean in itertools.product(FAILURES, flags, flags, flags, flags, flags):
-                yield dataclasses.replace(
+                yield _with(
                     facts,
                     failure=kind,
                     retry_due=due,
@@ -65,19 +72,17 @@ def _every() -> Iterator[Facts]:
     for facts in _base():
         if facts.status == "blocked":
             for how in DEPENDENCIES:
-                yield dataclasses.replace(facts, dependency=how, blocker="o/r#7")
+                yield _with(facts, dependency=how, blocker="o/r#7")
     # Whether its spend limit may be raised is read only for a task held for budget.
     for facts in _base():
         if facts.waiting_on == "budget":
-            yield dataclasses.replace(facts, raise_left=True)
+            yield _with(facts, raise_left=True)
     # Whether GitHub Actions is down, and the wait for and restart of required checks that never started, are
     # read only for a pull request whose required checks are missing.
     for facts in _base():
         if facts.mergeable == "checks_missing":
             for down, long, restarted in itertools.product(flags, flags, flags):
-                yield dataclasses.replace(
-                    facts, actions_down=down, missing_long=long, checks_restarted=restarted, number=903
-                )
+                yield _with(facts, actions_down=down, missing_long=long, checks_restarted=restarted, number=903)
 
 
 def test_the_rules_cover_every_status_a_task_can_be_left_in():
@@ -202,16 +207,16 @@ def test_a_ready_task_of_a_goal_that_merges_by_itself_is_seen_through_its_merge(
 def test_a_held_merge_is_asked_for_again_where_the_goal_merges_by_itself_once_per_commit():
     """Asking for it has another model review it for security. Held at that commit all the same, it is a
     person's."""
-    held = dataclasses.replace(_ready("clean", held_for_operator=True), auto_merge=True)
+    held = _with(_ready("clean", held_for_operator=True), auto_merge=True)
     assert (decide(held).owner, decide(held).action) == ("supervisor", "merge")
-    again = decide(dataclasses.replace(held, merge_refused_at_head=True))
+    again = decide(_with(held, merge_refused_at_head=True))
     assert (again.owner, again.situation) == ("operator", "merge_held")
 
 
 def test_a_ready_task_held_for_an_operator_is_a_persons_where_a_person_merges():
     """Its pull request changes files that run with the control plane's authority."""
     for how in ("clean", "conflict", "checks_failed", "checks_pending"):
-        held = decide(dataclasses.replace(_ready(how, held_for_operator=True), auto_merge=False))
+        held = decide(_with(_ready(how, held_for_operator=True), auto_merge=False))
         assert (held.owner, held.situation, held.action) == ("operator", "merge_held", "")
         assert "Merge on the task's page" in held.ask
     from meta_harness.supervisor import moves
@@ -226,7 +231,7 @@ def test_a_ready_task_no_model_reviewed_is_a_persons_to_merge_at_every_level(aut
     from meta_harness.supervisor import moves
 
     auto = autonomy in ("full", "yolo")
-    facts = dataclasses.replace(_ready(how, unreviewed=True, autonomy=autonomy), auto_merge=auto)
+    facts = _with(_ready(how, unreviewed=True, autonomy=autonomy), auto_merge=auto)
     waits = decide(facts)
     assert (waits.owner, waits.situation, waits.action) == ("operator", "merge_unreviewed", "")
     assert "no model could review" in waits.reason and "press Merge" in waits.ask
@@ -266,15 +271,15 @@ def test_a_pull_request_going_nowhere_is_started_over_on_the_current_base_once_b
     assert decide(_ready("conflict", drives_left=False, start_over_left=True)).action == "start_over"
 
     # Once is all: after it, the task is an operator's, as before.
-    assert decide(dataclasses.replace(conflicted, start_over_left=False)).owner == "operator"
+    assert decide(_with(conflicted, start_over_left=False)).owner == "operator"
     assert decide(_ready("conflict", drives_left=False)).situation == "merge_tries_used"
     # Tries it still has come first: a start-over is the last step, not the first.
-    assert decide(dataclasses.replace(conflicted, drives_left=True)).action == "review"
+    assert decide(_with(conflicted, drives_left=True)).action == "review"
     # A goal that asks first is offered it as the first button.
-    asked = decide(dataclasses.replace(conflicted, autonomy="ask"))
+    asked = decide(_with(conflicted, autonomy="ask"))
     assert asked.owner == "operator" and asked.moves[0] == "start_over" and "start it over" in asked.ask
     # Not for a goal that is not being worked.
-    assert decide(dataclasses.replace(conflicted, goal="paused")).action != "start_over"
+    assert decide(_with(conflicted, goal="paused")).action != "start_over"
 
 
 def test_a_canceled_goal_asks_nothing_of_the_operator_and_stops_what_still_runs():
@@ -284,7 +289,7 @@ def test_a_canceled_goal_asks_nothing_of_the_operator_and_stops_what_still_runs(
     stopped = decide(held)
     assert (stopped.owner, stopped.action, stopped.situation) == ("supervisor", "cancel_for_goal", "goal_ended")
     assert decide(Facts("running", workflow="running", goal="canceled")).action == "cancel_for_goal"
-    assert decide(dataclasses.replace(held, cancel_requested=True)).owner == "workflow", "asked once, not each pass"
+    assert decide(_with(held, cancel_requested=True)).owner == "workflow", "asked once, not each pass"
     for status in ("ready", "review_unresolved"):
         for how in ("clean", "conflict", "unknown"):
             parked = decide(Facts(status, pull="open", goal="canceled", auto_merge=True, mergeable=how))
@@ -323,12 +328,12 @@ def test_a_hold_no_raise_can_lift_is_ended_not_waited_out():
     ended = decide(held)
     assert (ended.owner, ended.action, ended.situation) == ("supervisor", "end_hold", "budget_hold_ceiling")
     # A goal that asks first, or one not being worked, leaves it to the operator, who is told why and what to do.
-    for other in (dataclasses.replace(held, autonomy="ask"), dataclasses.replace(held, goal="paused")):
+    for other in (_with(held, autonomy="ask"), _with(held, goal="paused")):
         asked = decide(other)
         assert (asked.owner, asked.situation) == ("operator", "budget_hold_ceiling")
         assert "End the task" in asked.ask and "cannot be raised" in asked.reason
     # A raise that can be made still comes first.
-    assert decide(dataclasses.replace(held, over_ceiling=False, raise_left=True)).action == "raise_limit"
+    assert decide(_with(held, over_ceiling=False, raise_left=True)).action == "raise_limit"
 
 
 def test_the_supervisors_own_tries_are_bounded_and_then_an_operator_is_asked():
@@ -380,9 +385,9 @@ def test_a_failure_on_the_systems_side_is_retried_after_a_wait_and_the_tasks_own
 def test_a_review_loop_the_system_stopped_goes_back_through_it():
     stopped = Facts("review_unresolved", pull="open", goal="active", failure="transient", retry_due=True)
     assert (decide(stopped).owner, decide(stopped).action) == ("supervisor", "review")
-    assert decide(dataclasses.replace(stopped, retry_due=False)).action == "wait"
-    assert decide(dataclasses.replace(stopped, drives_left=False)).owner == "operator"
-    assert decide(dataclasses.replace(stopped, failure="permanent")).owner == "operator", "its findings stand"
+    assert decide(_with(stopped, retry_due=False)).action == "wait"
+    assert decide(_with(stopped, drives_left=False)).owner == "operator"
+    assert decide(_with(stopped, failure="permanent")).owner == "operator", "its findings stand"
 
 
 def test_only_the_named_failures_of_the_system_are_transient():
@@ -429,17 +434,17 @@ def test_a_blocked_task_behind_a_stuck_or_unheld_issue_is_an_operators_and_names
 
 def test_a_task_that_failed_on_its_own_tries_a_stronger_model_once_before_anyone_is_asked():
     own = Facts("failed", goal="active", failure="permanent")
-    assert decide(dataclasses.replace(own, stronger_left=True)).action == "retry_stronger"
+    assert decide(_with(own, stronger_left=True)).action == "retry_stronger"
     assert decide(own).owner == "operator", "once its stronger try is used, an operator decides"
-    assert decide(dataclasses.replace(own, stronger_left=True, failed_long_ago=True)).owner == "operator"
-    assert decide(dataclasses.replace(own, stronger_left=True, goal="paused")).owner == "operator"
+    assert decide(_with(own, stronger_left=True, failed_long_ago=True)).owner == "operator"
+    assert decide(_with(own, stronger_left=True, goal="paused")).owner == "operator"
 
 
 def test_a_review_its_fixes_did_not_settle_gets_one_more_set_of_fix_rounds_before_anyone_is_asked():
     stuck = Facts("review_unresolved", pull="open", goal="active", failure="permanent")
-    assert decide(dataclasses.replace(stuck, fix_again_left=True)).action == "fix_again"
+    assert decide(_with(stuck, fix_again_left=True)).action == "fix_again"
     assert decide(stuck).situation == "review_unresolved"
-    assert decide(dataclasses.replace(stuck, fix_again_left=True, drives_left=False)).owner == "operator"
+    assert decide(_with(stuck, fix_again_left=True, drives_left=False)).owner == "operator"
 
 
 def test_a_clean_review_a_conflict_kept_from_merging_goes_back_for_the_conflict_not_to_a_stronger_model():
@@ -448,8 +453,8 @@ def test_a_clean_review_a_conflict_kept_from_merging_goes_back_for_the_conflict_
     )
     assert decide(clean).situation == "review_clean_conflict"
     assert decide(clean).action == "review", "a goal that does not merge by itself gets it back ready"
-    assert decide(dataclasses.replace(clean, auto_merge=True)).action == "merge"
-    spent = decide(dataclasses.replace(clean, drives_left=False))
+    assert decide(_with(clean, auto_merge=True)).action == "merge"
+    spent = decide(_with(clean, drives_left=False))
     assert spent.owner == "operator" and spent.ask.startswith("Resolve the conflict and merge")
 
 
@@ -466,7 +471,7 @@ def test_the_reason_a_clean_review_blocked_by_a_conflict_leaves_is_read_as_one()
 
 def test_a_task_held_at_its_own_spend_limit_is_raised_once_within_bounds_then_its_operators():
     held = Facts("running", workflow="running", goal="active", waiting_on="budget")
-    assert decide(dataclasses.replace(held, raise_left=True)).action == "raise_limit"
+    assert decide(_with(held, raise_left=True)).action == "raise_limit"
     assert decide(held).owner == "operator", "past the bounds, or once raised, an operator decides"
 
 
@@ -482,10 +487,10 @@ def test_a_task_the_kill_switch_stopped_is_the_operators_to_retry():
 @pytest.mark.parametrize("autonomy", ["ask", "standard"])
 def test_a_merge_that_was_asked_for_and_once_waited_for_the_base_is_seen_through(autonomy):
     """Its goal does not merge by itself, and nobody is asked a second time."""
-    asked = dataclasses.replace(_ready("clean"), auto_merge=False, merge_asked=True, autonomy=autonomy)
+    asked = _with(_ready("clean"), auto_merge=False, merge_asked=True, autonomy=autonomy)
     merges = decide(asked)
     assert (merges.owner, merges.action) == ("supervisor", "merge")
-    never_asked = decide(dataclasses.replace(asked, merge_asked=False))
+    never_asked = decide(_with(asked, merge_asked=False))
     assert (never_asked.owner, never_asked.action) == ("operator", "")
 
 
@@ -513,12 +518,12 @@ STUCK = (
 @pytest.mark.parametrize("facts", STUCK)
 def test_a_stuck_task_is_set_aside_where_nobody_is_asked_and_a_persons_where_one_is(facts):
     for autonomy in ("full", "yolo"):
-        aside = decide(dataclasses.replace(facts, autonomy=autonomy))
+        aside = decide(_with(facts, autonomy=autonomy))
         assert (aside.owner, aside.situation, aside.ask, aside.action) == ("planner", "set_aside", "", "")
-    asked = decide(dataclasses.replace(facts, autonomy="standard"))
+    asked = decide(_with(facts, autonomy="standard"))
     assert asked.owner == "operator" and asked.ask
     assert (aside.reason, aside.moves) == (asked.reason, asked.moves), "it says why, and its owner may still act"
-    paused = decide(dataclasses.replace(facts, autonomy="yolo", goal="paused"))
+    paused = decide(_with(facts, autonomy="yolo", goal="paused"))
     assert paused.situation != "set_aside", "only a goal that is running goes on without it"
 
 
@@ -536,25 +541,25 @@ def test_a_stuck_task_is_set_aside_where_nobody_is_asked_and_a_persons_where_one
 )
 def test_what_only_a_person_can_give_still_waits_for_one_at_every_level(facts):
     for autonomy in ("standard", "full", "yolo"):
-        assert decide(dataclasses.replace(facts, autonomy=autonomy)).owner == "operator"
+        assert decide(_with(facts, autonomy=autonomy)).owner == "operator"
 
 
 def test_every_step_is_tried_before_a_task_is_set_aside():
     failed = Facts("failed", goal="active", autonomy="yolo")
-    assert decide(dataclasses.replace(failed, stronger_left=True)).action == "retry_stronger"
+    assert decide(_with(failed, stronger_left=True)).action == "retry_stronger"
     unresolved = Facts("review_unresolved", pull="open", goal="active", autonomy="yolo", start_over_left=True)
-    assert decide(dataclasses.replace(unresolved, fix_again_left=True)).action == "fix_again"
+    assert decide(_with(unresolved, fix_again_left=True)).action == "fix_again"
     assert decide(unresolved).action == "start_over"
 
 
 def test_a_hold_for_a_tasks_own_limit_ends_where_nobody_is_asked_and_one_for_its_goals_budget_never_does():
     held = Facts("running", "running", goal="active", waiting_on="budget", own_limit=True)
     for autonomy in ("full", "yolo"):
-        yolo = dataclasses.replace(held, autonomy=autonomy)
-        assert decide(dataclasses.replace(yolo, raise_left=True)).action == "raise_limit", "a raise comes first"
+        yolo = _with(held, autonomy=autonomy)
+        assert decide(_with(yolo, raise_left=True)).action == "raise_limit", "a raise comes first"
         assert decide(yolo).action == "end_hold"
-        assert decide(dataclasses.replace(yolo, own_limit=False)).owner == "operator", "the budget is the owner's"
-    assert decide(dataclasses.replace(held, autonomy="standard")).owner == "operator"
+        assert decide(_with(yolo, own_limit=False)).owner == "operator", "the budget is the owner's"
+    assert decide(_with(held, autonomy="standard")).owner == "operator"
 
 
 def _missing(**facts) -> Facts:
