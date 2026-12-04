@@ -331,7 +331,7 @@ def create_app(
                 task_id=task["id"],
                 actor=actor,
                 # The version that carries the change's kind, its facts and what a person reads (said.py).
-                schema_version=2,
+                schema_version=3,
             )
 
     @app.get("/health")

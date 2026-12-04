@@ -30,7 +30,9 @@ WORKFLOWS = ROOT / "src/meta_harness/run_service/workflows.py"
 RULES = ROOT / "src/meta_harness/supervisor/rules.py"
 # An activity records a few kinds on an event of their own, such as the base brought into a reviewed pull request.
 ACTIVITIES = ROOT / "src/meta_harness/run_service/activities.py"
-VOICES = [{"tone": tone, "detail": detail} for tone in said.voices.TONES for detail in said.voices.DETAILS]
+TONE_DETAILS = [
+    {"tone": tone, "detail": detail} for tone in said.voice_settings.TONES for detail in said.voice_settings.DETAILS
+]
 FLAGS = (False, True)
 # Every fact the rules read, with every value it takes: what one change at a time walks over.
 FLIPS: dict[str, tuple] = {
@@ -213,7 +215,7 @@ def test_every_kind_says_what_happened_and_what_comes_next_at_every_voice(kind: 
     facts = {"number": 903, "checks": ["lint", "test"], "round": 2, "key": "VL-7", "files": ["ci.yml"]}
     assert said.KINDS[kind].what, kind
     assert said.KINDS[kind].next or kind == rules.WAITS_ON_OUTSIDE, f"{kind}: nothing says what comes next"
-    for voice in VOICES:
+    for voice in TONE_DETAILS:
         for given in (facts, {}):
             text = said.say("raw words for the log", voice, kind, given).text
             assert text and "{" not in text, (kind, voice, text)
@@ -228,7 +230,7 @@ def test_every_kind_says_what_happened_and_what_comes_next_at_every_voice(kind: 
 def test_a_record_with_no_kind_is_still_cleaned():
     old = "run 2 on harness:pi/claude:claude-sonnet-5-5 ended for good at 0123456789ab"
     assert said.served(old)["kind"] is None
-    assert all(said.leaks(text) == [] for text in said.served(old)["voices"].values())
+    assert all(said.leaks(text) == [] for text in said.served(old)["wordings"].values())
 
 
 # --- P1: every situation has an owner and a next step ---
@@ -409,7 +411,7 @@ DIAGNOSED = {
 def _said_texts():
     """A task's served sentence: every kind, at every voice, with its facts named and without."""
     for kind in said.KINDS:
-        for voice in VOICES:
+        for voice in TONE_DETAILS:
             for facts in NAMED:
                 yield kind, said.say("", voice, kind, facts).text
 

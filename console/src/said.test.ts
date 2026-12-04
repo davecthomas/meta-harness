@@ -36,7 +36,7 @@ describe("what Muxxy says to a person", () => {
 });
 
 describe("the server's words", () => {
-  const served = { text: "Pull request #9 merged.", raw: "merged as 0123456789abcdef", kind: "merged", voices: { "formal.high": "Pull request #9 merged. Its checks passed." } };
+  const served = { text: "Pull request #9 merged.", raw: "merged as 0123456789abcdef", kind: "merged", wordings: { "formal.high": "Pull request #9 merged. Its checks passed." } };
 
   it("are drawn at the reader's voice when the server sent them", () => {
     expect(sayServed(served, null, { tone: "formal", detail: "high" })).toBe("Pull request #9 merged. Its checks passed.");
@@ -44,7 +44,7 @@ describe("the server's words", () => {
 
   it("give way to the cleaner for a record from before kinds", () => {
     expect(sayServed(null, "its checks passed at eaa81f1b623e", { tone: "casual", detail: "low" })).toBe("Its checks passed.");
-    expect(leaks(sayServed({ ...served, voices: {} }, null, { tone: "casual", detail: "low" }))).toEqual([]);
+    expect(leaks(sayServed({ ...served, wordings: {} }, null, { tone: "casual", detail: "low" }))).toEqual([]);
   });
 });
 
@@ -53,4 +53,9 @@ describe("an outside system's sentence", () => {
     const sentence = "The machine that runs tasks is having an outage, so task runs are waiting. Muxxy picks up when it recovers. Nothing is needed from you.";
     expect(say(sentence, { tone: "casual", detail: "low" })).toBe(sentence);
   });
+});
+
+it("a record saved before the rename, with voices, still reads at the reader's tone and detail", () => {
+  const older = { text: "Pull request #9 merged.", raw: "", kind: "merged", voices: { "formal.high": "Pull request #9 merged. Its checks passed." } };
+  expect(sayServed(older as never, null, { tone: "formal", detail: "high" })).toBe("Pull request #9 merged. Its checks passed.");
 });
