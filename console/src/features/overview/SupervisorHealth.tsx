@@ -6,6 +6,7 @@ import { api } from "../../api";
 import type { SupervisorState } from "../tasks/api";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { useOutside } from "../../components/Outside";
+import { Said } from "../../components/Said";
 
 // The Needs you list is the supervisor's: what it found an operator to have. So the Overview says when the
 // supervisor itself is not keeping up (off, late, or failing), and when a goal's sweep cannot finish, since
@@ -16,7 +17,6 @@ export function supervisorTrouble(state: SupervisorState, now = Date.now()): str
   const trouble: string[] = [];
   const pass = state.last_pass;
   if (state.every_seconds === 0) return ["The Task Manager is turned off (MH_SUPERVISOR_SECONDS is 0): nothing checks that tasks are still moving."];
-  if (pass?.error) trouble.push(`The Task Manager's last check of the tasks failed: ${pass.error}`);
   // Whether it is late is the planner's to say (late); the minutes are only said.
   const at = pass?.at ? Date.parse(pass.at) : NaN;
   if (state.late && (!pass || Number.isNaN(at))) trouble.push("The Task Manager has not finished checking the tasks yet.");
@@ -43,14 +43,17 @@ export function SupervisorHealth() {
     return () => clearInterval(timer);
   }, []);
   // The supervisor is what finds the tasks that need someone: when it cannot be read, the list may be missing some.
-  if (failed) return <ReadFailed what="how the Task Manager is doing, so the list below may be missing something" error={failed} retries="It tries again within a minute." />;
+  if (failed) return <ReadFailed what="how the Task Manager is doing, so the list below may be missing something" error={failed} />;
   if (!state) return null;
   const trouble = supervisorTrouble(state);
   const sweeps = Object.entries(state.sweeps_failing ?? {});
-  if (!trouble.length && !sweeps.length) return null;
+  // The server says a failed pass, and when the next one comes (said.py).
+  const failedPass = state.every_seconds !== 0 && !!state.last_pass?.error;
+  if (!trouble.length && !sweeps.length && !failedPass) return null;
   return (
     <Alert color="yellow" icon={<IconAlertTriangle size={18} />} mb="md" title="This list may be missing something" data-testid="supervisor-health">
       <List size="sm" spacing={2}>
+        {failedPass && <List.Item key="pass-failed"><Said served={state.said} raw={state.last_pass?.error} /></List.Item>}
         {trouble.map((line) => <List.Item key={line}>{line}</List.Item>)}
         {sweeps.map(([goalId, sweep]) => (
           <List.Item key={goalId}>

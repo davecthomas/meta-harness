@@ -19,6 +19,7 @@ import { WorkReport } from "./WorkReport";
 import { GettingStarted } from "./GettingStarted";
 import { SupervisorHealth } from "./SupervisorHealth";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
+import { Said } from "../../components/Said";
 
 // A goal that is open: taking in issues, planning them, or waiting on someone. The same list the Goals page's
 // Open filter uses.
@@ -132,7 +133,7 @@ function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => voi
             <Badge color="red" variant="light" tt="none" miw="max-content">{item.action}</Badge>
             <TitleLink to={item.to} title={item.title} id={(task ?? goal)?.id ?? ""} />
           </Group>
-          <Text size="sm">{item.detail}</Text>
+          <div><Said raw={item.detail} /></div>
           <Group gap="md">
             {task && <IssueLink issueRef={task.external_ref} />}
             {task?.pr_url && <PrLink url={task.pr_url} />}

@@ -163,6 +163,18 @@ def test_a_sentence_with_no_kind_or_no_facts_has_no_refs() -> None:
     assert said.served(None, "merged", {})["refs"] == []
 
 
+def test_a_failed_supervisor_pass_serves_the_time_of_the_next_one() -> None:
+    out = said.supervisor_failed("TaskApiError: 503", "2026-11-12T09:59:30+00:00", 60)
+    assert out is not None
+    assert out["kind"] == "supervisor_check_failed"
+    assert out["until"] == "2026-11-12T10:00:30+00:00"
+    assert out["text"] == "The Task Manager's last check of the tasks failed. It checks again at 10:00 UTC."
+    assert out["raw"] == "TaskApiError: 503"
+    assert said.breaks(out["text"]) == []
+    assert said.supervisor_failed("boom", None, 60) is None
+    assert said.supervisor_failed("boom", "2026-11-12T09:59:30+00:00", 0) is None
+
+
 def test_a_goal_is_served_the_sentences_for_its_wait_with_the_next_sweep_as_until() -> None:
     from datetime import UTC, datetime, timedelta
 

@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api, type Goal, type Task } from "../../api";
 import { call } from "../../client";
+import { errorText } from "../../components/ReadFailed";
 import { needLink, type Need } from "../goals/needActions";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
@@ -118,7 +119,7 @@ async function read(): Promise<void> {
     held = { items: needsYouItems(found.needs, tasks ?? [], goals), waiting: needsYouItems(found.waiting ?? [], tasks ?? [], goals), error: null };
   } catch (err) {
     // The list it had stays, with why it could not be read: an empty list must mean nothing needs the operator.
-    held = { ...held, error: err instanceof Error ? err.message : String(err) };
+    held = { ...held, error: errorText(err) };
   }
   for (const tell of watching) tell();
 }
