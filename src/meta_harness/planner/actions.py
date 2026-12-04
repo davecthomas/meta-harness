@@ -704,7 +704,9 @@ def for_health(found: list[dict], filing: str = "off", slots: str = "") -> list[
     since no outside status page will report it.
 
     A high defect filed as an issue, whose row offers Fix it, is a `start_health_goal` action while filing is on (the
-    same settings start goals), and its button starts a sysadmin goal on the issue. While the task policy keeps no
+    same settings start goals), and its button starts a sysadmin goal on the issue. So is a problem filed again after
+    a merged fix, at any priority: it came back after the deploy, and never starts a goal on its own, or the deploy
+    never passed. While the task policy keeps no
     slot for those goals, one `fix_task_policy` action says so instead, and its button opens the task policy."""
     own, high, to_file, to_fix = [], 0, [], []
     for problem in found:
@@ -713,6 +715,10 @@ def for_health(found: list[dict], filing: str = "off", slots: str = "") -> list[
         system = outside.classify(str(problem.get("message") or ""))
         if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):
             own.append((problem, system))
+        elif _regressed(problem) and filing != "off" and "fix_it" in (problem.get("buttons") or []):
+            # Filed again after a merged fix (it came back, or its deploy never passed): the sysadmin decides,
+            # whatever its priority.
+            to_fix.append(problem)
         elif problem.get("kind") == "defect" and problem.get("priority") == "high":
             waits = problem.get("state") == "suggested"
             if waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
@@ -795,15 +801,37 @@ def file_need(problem: dict) -> dict:
     }
 
 
+def _regressed(problem: dict) -> bool:
+    """Whether a problem was filed again after a merged fix (health/verifying.py): it came back after the deploy, or
+    the deploy never passed."""
+    return problem.get("state") == "filed" and bool(problem.get("refiled"))
+
+
 def fix_need(problem: dict) -> dict:
-    """A high defect filed as an issue, as an action whose button starts a sysadmin goal on that issue. Its signature
-    is the problem's, which the button starts the goal for."""
+    """A high defect filed as an issue, or one that came back after its fix was deployed, as an action whose button
+    starts a sysadmin goal on that issue. Its signature is the problem's, which the button starts the goal for."""
     day = int((problem.get("counts") or {}).get("day") or 0)
     times = "once" if day == 1 else f"{day} times"
     message = str(problem.get("message") or "").strip().rstrip(".")
+    if problem.get("refiled") == "regressed":
+        seen = int((problem.get("regressed") or {}).get("seen") or 0)
+        again = "once" if seen == 1 else f"{seen} times"
+        what = (
+            f"The {problem.get('service') or 'a service'} logged this {again} after its fix was deployed: {message}. "
+            "Its issue is open again. Start a goal to fix it."
+        )
+    elif problem.get("refiled") == "stale":
+        what = (
+            f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}. Its issue is "
+            "open again. Start a goal to fix it, or dismiss it."
+        )
+    else:
+        what = (
+            f"The {problem.get('service') or 'a service'} logged this {times} in the last day: {message}. "
+            "Its issue is filed. Start a goal to fix it."
+        )
     return {
-        "what": f"The {problem.get('service') or 'a service'} logged this {times} in the last day: {message}. "
-        "Its issue is filed. Start a goal to fix it.",
+        "what": what,
         "ref": "",
         "action": "start_health_goal",
         "task_id": "",

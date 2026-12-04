@@ -50,6 +50,37 @@ function Named({ id }: { id: string }) {
   return <Anchor component={Link} to={`/goals/${id}`} size="xs">Goal {id}</Anchor>;
 }
 
+// A merged fix: its pull request and goal, its deploy or what that waits for, and its verification or return.
+function Fix({ fix, goal }: { fix: NonNullable<HealthProblem["fix"]>; goal: string }) {
+  const at = (iso: string | null) => (iso ? ` ${when(iso)}` : "");
+  return (
+    <Stack gap={2} data-testid="health-fix">
+      <Text size="xs" component="div">
+        {fix.pr_url ? <Anchor href={fix.pr_url} target="_blank" rel="noreferrer" size="xs">Fix</Anchor> : "Fix"} merged{at(fix.merged_at)}
+        {goal && <> by <Anchor component={Link} to={`/goals/${goal}`} size="xs">goal {goal}</Anchor></>}
+      </Text>
+      {fix.deployed_at ? (
+        <Text size="xs">Deployed{at(fix.deployed_at)}{fix.deploy_check ? `, when ${fix.deploy_check} passed` : ""}</Text>
+      ) : (
+        <StateLabel state="info">Waits for its deploy</StateLabel>
+      )}
+      {fix.deploy_note && <Text size="xs" c="dimmed" component="div"><Said raw={fix.deploy_note} inline /></Text>}
+      {fix.verified_at && <StateLabel state="good">{`Verified${at(fix.verified_at)}`}</StateLabel>}
+    </Stack>
+  );
+}
+
+// Why a problem was filed again after a merged fix: it came back after the deploy, or the deploy never passed.
+function Refiled({ problem }: { problem: HealthProblem }) {
+  if (problem.refiled === "regressed") {
+    const times = problem.regressed.seen === 1 ? "once" : `${problem.regressed.seen} times`;
+    const first = problem.regressed.at ? `, first ${when(problem.regressed.at)}` : "";
+    return <StateLabel state="attention">{`Came back ${times} after its fix was deployed${first}`}</StateLabel>;
+  }
+  if (problem.refiled === "stale") return <StateLabel state="attention">Its fix merged and never deployed</StateLabel>;
+  return null;
+}
+
 function Dismiss({ problem, choices, onDone }: { problem: HealthProblem; choices: string[]; onDone: () => Promise<void> }) {
   const [holdFor, setHoldFor] = useState<string | null>(choices.includes("week") ? "week" : choices[0] ?? null);
   const [reason, setReason] = useState("");
@@ -156,12 +187,16 @@ function Row({ problem, list, commit, onDone, onError }: { problem: HealthProble
               Held by <Anchor component={Link} to={`/goals/${problem.issue.held_by}`} size="xs">goal {problem.issue.held_by}</Anchor>. Remove it there to fix it here.
             </Text>
           )}
-          {problem.goal_ended && !problem.goal_id && (
+          {problem.goal_ended && !problem.goal_id && !problem.fix && (
             <Text size="xs" c="dimmed" component="div">
-              <Anchor component={Link} to={`/goals/${problem.goal_ended.id}`} size="xs">Goal {problem.goal_ended.id}</Anchor> ended {problem.goal_ended.status} without a fix.
+              <Anchor component={Link} to={`/goals/${problem.goal_ended.id}`} size="xs">Goal {problem.goal_ended.id}</Anchor>{" "}
+              {problem.refiled ? "merged a fix that did not hold." : `ended ${problem.goal_ended.status} without a fix.`}
             </Text>
           )}
-          {problem.goal_id && (
+          {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} />}
+          <Refiled problem={problem} />
+          {problem.fix_error && <Text size="xs" c="dimmed" component="div"><Said raw={problem.fix_error} inline /></Text>}
+          {problem.goal_id && !problem.fix && (
             <Anchor component={Link} to={`/goals/${problem.goal_id}`} size="xs">Goal {problem.goal_id}</Anchor>
           )}
           {problem.filing_error && (

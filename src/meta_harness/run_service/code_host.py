@@ -612,6 +612,8 @@ class CheckRun:
     summary: str
     # The GitHub Actions workflow run behind the check, when it is one: what a re-run of its failed jobs names.
     actions_run: int | None = None
+    # When it completed, as the code host says (ISO 8601); None while it runs or when the host does not say.
+    completed_at: str | None = None
 
 
 # The app whose check suites say work is coming: a workflow run that is queued has a suite before it has a check
@@ -701,6 +703,7 @@ async def check_runs(repo: str, sha: str) -> list[CheckRun]:
             conclusion=run.get("conclusion"),
             summary=_check_summary(run.get("output") or {}),
             actions_run=_actions_run(run.get("details_url") or run.get("html_url") or ""),
+            completed_at=run.get("completed_at"),
         )
         for run in await _commit_check_runs(repo, sha)
     ]
@@ -713,6 +716,7 @@ async def check_runs(repo: str, sha: str) -> list[CheckRun]:
                 status="in_progress" if state == "pending" else "completed",
                 conclusion=None if state == "pending" else ("success" if state == "success" else "failure"),
                 summary=status.get("description") or "",
+                completed_at=None if state == "pending" else status.get("updated_at"),
             )
         )
     return found

@@ -914,18 +914,28 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
     return posted
 
 
-async def sweep(tracker: Any, events: Any) -> None:
-    """System health's filing pass, after the problems are worked out: files what `file_issues` automatic files,
-    then tells each filed issue what changed, whatever the settings say now. Never raises: a failure is logged and
-    tried at the next pass."""
-    from meta_harness.health import fixing
+async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
+    """System health's filing pass, after the problems are worked out: moves each problem a sysadmin goal ended on,
+    and each merged fix toward verified or regressed (health/verifying.py), files what `file_issues` automatic
+    files, then tells each filed issue what changed, whatever the settings say now. host: the code host the deploys
+    are read from. Never raises: a failure is logged and tried at the next pass."""
+    from meta_harness.health import fixing, verifying
 
     try:
-        # A sysadmin goal that ended sends its problem back to filed, so Fix it may start another.
-        await asyncio.to_thread(fixing.close_out)
+        # A sysadmin goal that ended moves its problem to fix merged when it merged a fix, else back to filed, so
+        # Fix it may start another.
+        await asyncio.to_thread(fixing.close_out, None, events)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         log.error(
             "system health could not close out its ended goals this pass: %s. It tries at the next",
+            err,
+            extra={"problem": "defect"},
+        )
+    try:
+        await verifying.advance(tracker, events, host)
+    except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
+        log.error(
+            "system health could not move its merged fixes on this pass: %s. It tries at the next",
             err,
             extra={"problem": "defect"},
         )

@@ -14,7 +14,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, ...more,
+  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", ...more,
 });
 
 const LIST: HealthList = {
@@ -320,4 +320,31 @@ test("Needs you's task policy need opens the task policy", () => {
     </MantineProvider>,
   );
   expect(screen.getByRole("link", { name: "Open the task policy" }).getAttribute("href")).toBe("/config?kind=task_policy");
+});
+
+test("a merged fix shows its deploy wait, then its verification, and one filed again says why", async () => {
+  const fix = { sha: "m".repeat(40), pr_url: "https://github.com/o/muxxy/pull/7", merged_at: NOW, deploy_check: "Deploy", deployed_at: null, deploy_note: "waits for Deploy to pass on a commit that holds the merge", assumed: false, verified_at: null };
+  const rows = [
+    problem({ state: "fix_merged", goal_id: "g-1", fix }),
+    problem({ signature: "sig-v", state: "verified", goal_ended: { id: "g-2", status: "met", at: NOW }, fix: { ...fix, deployed_at: NOW, deploy_note: "", verified_at: NOW }, fix_error: "a person closed VL-9 as won't do, so it was left as it is" }),
+    problem({ signature: "sig-r", state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-3", status: "met", at: NOW }, regressed: { count: 1, at: NOW, seen: 5 }, refiled: "regressed" }),
+    problem({ signature: "sig-c", state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-4", status: "canceled", at: NOW }, regressed: { count: 1, at: null, seen: 0 } }),
+  ];
+  serve([], () => ({ ...LIST, problems: rows }));
+  draw();
+  await screen.findAllByTestId("health-fix");
+  const [merged, verified, back, canceled] = screen.getAllByTestId("health-problem");
+  expect(merged.textContent).toContain("Fix merged");
+  expect(merged.textContent).toContain("Waits for its deploy");
+  expect(merged.textContent).toContain("Waits for Deploy to pass on a commit that holds the merge");
+  expect(within(merged).getByRole("link", { name: "goal g-1" }).getAttribute("href")).toBe("/goals/g-1");
+  expect(within(merged).getByRole("link", { name: "Fix" }).getAttribute("href")).toBe(fix.pr_url);
+  expect(verified.textContent).toContain("Fix verified");
+  expect(verified.textContent).toContain("when Deploy passed");
+  expect(verified.textContent).toContain("closed VL-9 as won't do");
+  expect(back.textContent).toContain("Came back 5 times after its fix was deployed");
+  expect(back.textContent).toContain("merged a fix that did not hold");
+  expect(within(back).queryByTestId("health-fix")).toBeNull();
+  expect(within(back).getByRole("button", { name: "Fix it" })).toBeTruthy();
+  expect(canceled.textContent).toContain("ended canceled without a fix");
 });

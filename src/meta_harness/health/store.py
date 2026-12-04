@@ -114,6 +114,7 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
     reads. A read that fails raises, and the next sweep goes on from where this one stopped."""
     now = now or datetime.now(UTC)
     read = 0
+    through: datetime | None = None
     for _ in range(PAGES):
         row = conn.execute("SELECT position FROM planner.health_cursor WHERE id = 1").fetchone()
         after = int(row[0]) if row else 0
@@ -134,8 +135,23 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
                 conn.execute("UPDATE planner.health_cursor SET position = %s WHERE id = 1", (last,))
         read += len(settled)
         if len(settled) < PAGE:
+            # Caught up: every event that has settled is read.
+            through = now - SETTLED
             break
+        through = max((at for _, at in settled if at is not None), default=through)
+    if through is not None:
+        # How far the sightings are read: a fix is verified only once its quiet day is (health/verifying.py).
+        conn.execute(
+            "UPDATE planner.health_cursor SET read_through = GREATEST(COALESCE(read_through, %s), %s) WHERE id = 1",
+            (through, through),
+        )
     return read
+
+
+def read_through(conn: psycopg.Connection) -> datetime | None:
+    """The time up to which service_problem events have been read into sightings; None before the first read."""
+    row = conn.execute("SELECT read_through FROM planner.health_cursor WHERE id = 1").fetchone()
+    return row[0] if row else None
 
 
 def _position(event: dict[str, Any]) -> int:
@@ -214,10 +230,11 @@ def refresh(
     with conn.transaction():
         # A problem unseen for a week is over: one kept, then, always has a sighting in the week it is read over.
         # A sysadmin's choice outlives it: a chosen kind, or a dismissal for good, is kept for the signature.
+        # So is a problem a fix is under way for, or waits on, and a verified one for the week after its verification.
         conn.execute(
-            "DELETE FROM planner.health_problem WHERE last_seen < %s AND kind_chosen IS NULL "
+            f"DELETE FROM planner.health_problem WHERE NOT {CURRENT} AND kind_chosen IS NULL "
             "AND NOT (state = 'dismissed' AND dismissed_until IS NULL)",
-            (now - WEEK,),
+            (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK),
         )
         conn.execute("DELETE FROM planner.health_sighting WHERE at < %s", (now - WEEK,))
         with conn.cursor(row_factory=dict_row) as cur:
@@ -228,6 +245,11 @@ def refresh(
             behind = outage({**problem, "last_at": problem["last_seen"].isoformat()})
             _worked(conn, problem, week.get(problem["signature"], []), behind, lines, suggestions, now)
     return [p for p in found if now - p["last_seen"] <= WEEK]
+
+
+# Whether a problem belongs on the Health page's list of the week: seen in it, a fix under way or waiting on its
+# deploy, or verified in it. Its values: the week's start, rules.KEPT, rules.VERIFIED and the week's start again.
+CURRENT = "(last_seen >= %s OR state = ANY(%s) OR (state = %s AND verified_at >= %s))"
 
 
 def sweep(
@@ -410,6 +432,19 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "filing_waits": bool(problem.get("auto_seen_at")),
         # The sysadmin goal started on its issue, once one is; kept while a later dismissal holds.
         "goal_id": problem.get("goal_id") or "",
+        # Its fix once a sysadmin goal merged one: the merge, the deploy that holds it, and its verification or how
+        # many times it came back after a deploy (health/verifying.py). None before any merge.
+        "fix": _fix(problem),
+        # How many times it came back after a deployed fix, which keeps it from ever starting on its own, and when
+        # and how often it last did; and why it was filed again after a merged fix, if it was.
+        "regressed": {
+            "count": int(problem.get("regressed_count") or 0),
+            "at": _iso(problem.get("regressed_at")),
+            "seen": int(problem.get("regressed_seen") or 0),
+        },
+        "refiled": _refiled(problem),
+        # What the tracker or the code host refused a fix's step with, or how the step went on without them.
+        "fix_error": problem.get("fix_error") or "",
         # The last sysadmin goal that ended without fixing it, which sent it back to filed.
         "goal_ended": (
             {
@@ -421,6 +456,32 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
     }
+
+
+def _fix(problem: dict[str, Any]) -> dict[str, Any] | None:
+    """A fix under way past its merge, as the row shows it; None in any other state."""
+    if not problem.get("fix_sha") or problem["state"] not in (rules.FIX_MERGED, rules.VERIFIED, rules.REGRESSED):
+        return None
+    return {
+        "sha": problem["fix_sha"],
+        "pr_url": problem.get("fix_pr_url") or "",
+        "merged_at": _iso(problem.get("fix_merged_at")),
+        "deploy_check": problem.get("deploy_check") or "",
+        "deployed_at": _iso(problem.get("deployed_at")),
+        "deploy_note": problem.get("deploy_note") or "",
+        "assumed": bool(problem.get("deploy_assumed")),
+        "verified_at": _iso(problem.get("verified_at")),
+    }
+
+
+def _refiled(problem: dict[str, Any]) -> str:
+    """Why a filed problem was filed again after a merged fix: it came back after the deploy (regressed), or its
+    deploy never passed (stale); "" for neither."""
+    if problem["state"] != rules.FILED:
+        return ""
+    if problem.get("regressed_at"):
+        return "regressed"
+    return "stale" if problem.get("fix_stale_at") else ""
 
 
 def held(conn: psycopg.Connection, found: list[dict[str, Any]]) -> None:
@@ -451,8 +512,8 @@ def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = 
     now = now or datetime.now(UTC)
     with conn.cursor(row_factory=dict_row) as cur:
         found = cur.execute(
-            f"SELECT * FROM planner.health_problem WHERE last_seen {'<' if quiet else '>='} %s ORDER BY last_seen DESC",
-            (now - WEEK,),
+            f"SELECT * FROM planner.health_problem WHERE {'NOT ' if quiet else ''}{CURRENT} ORDER BY last_seen DESC",
+            (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK),
         ).fetchall()
     counts = _counts(conn, now)
     held(conn, found)
@@ -509,7 +570,8 @@ def dismiss(
         problem = _row(conn, signature)
         if problem["state"] not in rules.DISMISSABLE:
             raise Refused(
-                f"the problem is {problem['state']}, and only a suggested, filed or fixing one is dismissed. "
+                f"the problem is {problem['state']}, and only a suggested, filed or fixing one, or a fix that waits on "
+                f"its deploy or came back, is dismissed. "
                 "Read the Health page again for its state"
             )
         conn.execute(

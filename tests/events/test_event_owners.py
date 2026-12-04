@@ -115,3 +115,18 @@ def test_a_health_goal_started_event_is_a_sysadmins_alone():
         seen = http.get(f"/v1/events?run_id={run}", headers=sysadmin).json()["events"]
         assert [e["payload"]["goal_id"] for e in seen] == [goal]
         assert http.get(f"/v1/events?run_id={run}", headers=_for(_user("ana"))).json()["events"] == []
+
+
+def test_a_health_problem_change_with_no_goal_is_a_sysadmins_alone():
+    """A System health move that names no goal (health/verifying.py) is about no goal: only an admin, the sysadmin,
+    reads it, and no other console user does (owners.event_clause)."""
+    run = f"run-{uuid.uuid4().hex[:8]}"
+    changed = {"signature": "meta_harness.planner:abc", "state": "filed", "from": "fixing", "reason": "x"}
+    with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
+        event = new_event("health_problem_changed", "test", changed, run_id=run)
+        assert http.post("/v1/events", json={"events": [event]}).status_code == 200
+        sysadmin = {**AUTH, "X-MH-Actor": _user("root"), "X-MH-Role": "admin"}
+        assert [e["event_type"] for e in http.get(f"/v1/events?run_id={run}", headers=sysadmin).json()["events"]] == [
+            "health_problem_changed"
+        ]
+        assert http.get(f"/v1/events?run_id={run}", headers=_for(_user("ana"))).json()["events"] == []
