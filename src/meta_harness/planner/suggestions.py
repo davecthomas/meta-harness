@@ -29,6 +29,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, retrying
+from meta_harness.said import capped
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import planning, plans, updates, voice
@@ -131,7 +132,7 @@ async def assess(
         except httpx.HTTPError as err:
             raise SuggestionError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:
-        raise SuggestionError(f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}")
+        raise SuggestionError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}")
     result = response.json()
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
