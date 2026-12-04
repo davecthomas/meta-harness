@@ -80,6 +80,12 @@ DRAFT_PROMPT = (
 )
 
 
+def draft_prompt() -> str:
+    """What the split model is told: the task, and the planner's rule for how finely work divides
+    (split_rule.py), so a Split draft divides work as the planner and the sizer do."""
+    return " ".join([DRAFT_PROMPT, *split_rule.prompt_lines(split_rule.max_parts())])
+
+
 class SplitError(RuntimeError):
     """A split's parts could not be drafted. The message says why and what to do."""
 
@@ -262,9 +268,7 @@ async def draft(
     body = {
         "engine": engine,
         "model": name,
-        "system_prompt": writing_rules.after(
-            charter.after(" ".join([DRAFT_PROMPT, *split_rule.prompt_lines(split_rule.max_parts())]))
-        ),
+        "system_prompt": writing_rules.after(charter.after(draft_prompt())),
         "prompt": f"--- issue ---\n{json.dumps(shown, indent=1)}\n--- end of issue ---",
         "response_schema": DRAFT_SCHEMA,
         "max_response_tokens": 4000,
