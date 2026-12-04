@@ -69,6 +69,11 @@ ON_THE_PAGE_WAIT = {
 }
 # The task statuses a person may cancel from: work that has not ended. A failed task has ended already.
 CANCELABLE = ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
+# The levels of autonomy whose owner asked not to be asked: Assertive and YOLO (rules.ASKS_NOBODY).
+ASKS_NOBODY = ("full", "yolo")
+# The moves a person is offered whoever has the task that are a step Muxxy takes itself at those levels: a running
+# review is the agent's to finish, so none is taken over there.
+MUXXYS_AT_ASKS_NOBODY = ("take_over_review",)
 # The move that takes a person to what only they can give, by the situation that asks for it.
 PERMISSION_MOVES = {
     "needs_github_connection": "reconnect_github",
@@ -177,14 +182,16 @@ def step_of(owner: str, situation: str) -> dict:
     return {"name": named or STEP_OF_OWNER.get(owner, "Waiting"), "owner": owner}
 
 
-def served(standing: dict | None, task: dict) -> dict | None:
+def served(standing: dict | None, task: dict, autonomy: str | None = None) -> dict | None:
     """The task's standing as a page reads it: the moves a person is offered now, best first, the one marked as
     recommended, and what went wrong (explain.diagnose). The console draws these and decides nothing.
 
     The supervisor's record is a pass behind the task: a move whose form answers a wait is kept only while the
     task still waits on it. Work an outside system holds offers nothing. A person may always stop work that has
-    not ended (cancel), take over a running review, and run again a canceled task nothing else runs again: none
-    of those is a step Muxxy takes itself, at any autonomy, so each is offered whoever has the task."""
+    not ended (cancel), give back a review they took over, and run again a canceled task nothing else runs again:
+    none of those is a step Muxxy takes itself, at any autonomy, so each is offered whoever has the task. A person
+    may take over a running review too, except at Assertive and YOLO (autonomy: the goal's), whose owner left the
+    review to the agent: there the moves hold only the person's."""
     from meta_harness.supervisor import explain
 
     status = str(task.get("status") or "")
@@ -235,5 +242,7 @@ def served(standing: dict | None, task: dict) -> dict | None:
         offered.append("release_review")
     if status in CANCELABLE and not task.get("cancel_requested") and not standing.get("over"):
         offered.append("cancel")
+    if autonomy in ASKS_NOBODY:
+        offered = [move for move in offered if move not in MUXXYS_AT_ASKS_NOBODY]
     offered = list(dict.fromkeys(offered))
     return {**standing, "moves": offered, "recommended": recommended, "diagnosis": diagnosis}
