@@ -86,3 +86,37 @@ def test_capped_reason_over_cap_is_cut_at_a_sentence_end():
 
 def test_capped_reason_with_no_sentence_end_is_cut_at_the_cap():
     assert said.capped("a" * (said.REASON_CAP + 5)) == "a" * said.REASON_CAP
+
+
+def test_every_kind_that_names_a_pull_request_an_issue_or_a_task_serves_it_in_refs() -> None:
+    """The sentence's pull request, issue and task are each in `refs`, with type, label and address."""
+    facts = {
+        "number": 12,
+        "pr_url": "https://github.com/o/r/pull/12",
+        "key": "github:o/r#7",
+        "task_id": "t-abc",
+        "task_name": "Hint text contrast",
+        "goal_id": "g-1",
+        "goal_name": "Dim help text",
+    }
+    named = 0
+    for kind, known in said.KINDS.items():
+        template = " ".join((known.what, known.next, known.more))
+        refs = said.served(None, kind, facts)["refs"]
+        by_type = {r["type"]: r for r in refs}
+        if "{pr}" in template or "{Pr}" in template:
+            named += 1
+            assert by_type["pull_request"] == {"type": "pull_request", "label": "#12", "address": facts["pr_url"]}, kind
+        if "{key}" in template:
+            named += 1
+            assert by_type["issue"] == {"type": "issue", "label": "github:o/r#7", "address": "github:o/r#7"}, kind
+        for ref in refs:
+            assert ref["label"] in said.served(None, kind, facts)["text"], kind
+    assert named
+    task = said.refs("working", {"task_id": "t-abc", "task_name": "Hint"}, "Hint is running.")
+    assert task == [{"type": "task", "label": "Hint", "address": "/tasks/t-abc"}]
+
+
+def test_a_sentence_with_no_kind_or_no_facts_has_no_refs() -> None:
+    assert said.served("a raw reason")["refs"] == []
+    assert said.served(None, "merged", {})["refs"] == []
