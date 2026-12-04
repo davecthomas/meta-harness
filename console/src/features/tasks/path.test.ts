@@ -316,3 +316,15 @@ test("an outside wait from a system the page no longer knows still says it waite
   const path = steps([ev("task_standing", { owner: "outside", situation: "waits_on_outside", reason: "x", system: "github_actions" }, 10)]);
   expect(path.at(-1)!.title).toBe("Waiting on an outside service");
 });
+
+test("bringing the base into a reviewed pull request is a step that says whether its review stands", () => {
+  const again = "Muxxy brought main into #1018, and main changed lines next to its changes in said.py. Its checks and a review run again.";
+  const path = steps([
+    REVIEWED(1, "clean", 0),
+    ev("base_brought_in", { base: "main", pr_url: "https://github.com/o/r/pull/1018", head_sha: "abc", review_stands: false, moved: ["said.py"], said: { text: again, raw: "", kind: "base_in_review_again" } }, 3),
+    REVIEWED(2, "clean", 0),
+  ]);
+  const brought = path.find((s) => s.title === "Brought in main");
+  expect(brought?.detail).toBe(again);
+  expect(STEP_EVENTS).toContain("base_brought_in");
+});

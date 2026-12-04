@@ -1320,7 +1320,7 @@ async def _bring_base_in(
     if not new_head:
         # 204: GitHub found nothing to merge, so the branch already holds the base.
         return None
-    return "head_changed", "", new_head, f"brought in {behind} new commits from {base}"
+    return "head_changed", "", new_head, f"{BROUGHT} {behind} new commits from {base}"
 
 
 # GitHub's compare lists at most this many files; a diff that may be cut is never called the same.
@@ -1342,13 +1342,35 @@ async def pull_request_diff(repo: str, base: str, head_sha: str) -> dict[str, st
     return diff
 
 
-async def same_diff(repo: str, base: str, before: str, after: str) -> bool:
-    """Whether the pull request changes the same lines at after as at before, as it does when the base was
-    brought in and touched none of its files. So a review of before still holds for after."""
+# How a head_changed detail starts when the base was merged into the branch, and not a commit pushed to it.
+BROUGHT = "brought in"
+# A hunk's header: where its lines sit in the old and the new file.
+_HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.MULTILINE)
+
+
+def _unplaced(patch: str) -> str:
+    """A file's patch without where its hunks sit: the lines it changes and their context, wherever they are."""
+    return _HUNK_HEADER.sub("@@", patch)
+
+
+async def moved_files(repo: str, base: str, before: str, after: str) -> list[str] | None:
+    """The files whose change differs at after from what it was at before, ignoring where in each file the
+    change sits: when the base was brought in and only shifted the lines above a change, it is the same change.
+    Empty when the pull request changes the same lines; None when either diff cannot be read whole."""
     old = await pull_request_diff(repo, base, before)
     if old is None:
-        return False
-    return old == await pull_request_diff(repo, base, after)
+        return None
+    new = await pull_request_diff(repo, base, after)
+    if new is None:
+        return None
+    return sorted(f for f in old.keys() | new.keys() if _unplaced(old.get(f, "")) != _unplaced(new.get(f, "")))
+
+
+async def same_diff(repo: str, base: str, before: str, after: str) -> bool:
+    """Whether the pull request changes the same lines at after as at before, as it does when the base was
+    brought in and touched none of its changes, wherever their line numbers moved. So a review of before still
+    holds for after."""
+    return await moved_files(repo, base, before, after) == []
 
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
