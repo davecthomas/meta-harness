@@ -821,6 +821,9 @@ tracker](#issue-trackers).
 - A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`).
 - Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
   leaves the pull request open.
+- The Remove dialog can also close the issue as won't do (`planner/close_removed.py`), after a comment that says who
+  removed it. GitHub closes it as not planned. A Jira project moves it to its `unplanned_status`, "When closing
+  without doing it", or to Won't Do when the project sets none.
 - Jira's sign-in goes only to an https `*.atlassian.net` host, or one in `MH_JIRA_ALLOWED_HOSTS`. Muxxy checks this on
   save and before each request.
 
