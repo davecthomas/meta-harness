@@ -154,26 +154,27 @@ reach Done unassigned.
 ## The Health page
 
 A new sysadmin page, **Health**, at `/sysadmin/health`, replaces the "Check an error" cards. It lists
-problems grouped by kind, `defect` first, high before normal. Each row shows:
+problems grouped by kind, `defect` first, high before normal, dismissed ones last. Each problem is a card
+that shows:
 
 - The service, the message and the code location, linking to the line on GitHub at the deployed commit.
-- Counts for the last hour, day and week, and first and last seen.
-- The tasks and goals it named, each linking to its page.
-- The kind, the priority and the state. A filed problem links to its issue. A fixing one links to its goal
-  and its pull request.
+- Counts for the last hour, day and week, and first and last seen, on one line.
+- The tasks and goals it named, each linking to its page: the first three, and the rest one press away.
+- On its top line, the priority when high, the kind and the state, with its buttons beside them. A filed
+  problem links to its issue. A fixing one links to its goal and its pull request.
 - Its buttons, by state: **File issue** for `suggested`. **Dismiss** for `suggested`, `filed` and `fixing`,
   the same three the state diagram sends to `dismissed`. **Fix it** for `filed` with its issue open, which starts
   a sysadmin goal on the issue. It is refused, with why, when the task policy keeps no slot for sysadmin goals
   (`system_parallel` 0), or as many sysadmin goals are open as `system_parallel` allows. The month's budget and the starts a day limit automatic start alone. **Open logs** on
-  every row.
+  every card.
 
 With `suggestions` off, the page lists problems and offers no File issue or Fix it, and nothing is filed or
 started. With System health off, it offers no File issue either, and says which setting to fix.
 
-A sysadmin can change a problem's kind on its row, for example from `setup` to `defect`. Muxxy keeps that
+A sysadmin can change a problem's kind from its card's menu, for example from `setup` to `defect`. Muxxy keeps that
 choice for the signature from then on. A problem with a chosen kind, or dismissed for good, is kept past its quiet
 week, so the choice holds when it comes back. The page lists those quiet problems apart, folded, where a
-sysadmin can give the kind back to the rules or undo the dismissal, as on any row.
+sysadmin can give the kind back to the rules or undo the dismissal, as on any card.
 
 ## Needs you
 
@@ -280,7 +281,7 @@ order, while all of these hold:
 - The month's System health spend is under `monthly_budget`.
 - The problem has never regressed and was never dismissed.
 - The problem was not logged by the health code itself (`meta_harness.health`), so a fault there cannot
-  start goals to fix itself. Fix it refuses such a problem too, and its row offers no Fix it.
+  start goals to fix itself. Fix it refuses such a problem too, and its card offers no Fix it.
 - The kill switch is off.
 
 The month's spend is, for each sysadmin goal open or changed this calendar month (UTC), the larger of its
@@ -298,7 +299,7 @@ on a line in it or in the Health page's calls, or naming System health in its me
 starts first.
 
 When a limit stops a start, the problem waits as `filed`, and the sysadmin's Needs you shows
-`start_health_goal`, saying which limit stopped it. The Health page's row says the same, or that the problem starts
+`start_health_goal`, saying which limit stopped it. The Health page's card says the same, or that the problem starts
 on its own. Turning `auto_start` off starts nothing new and stops nothing running.
 
 ## Capacity
@@ -343,7 +344,7 @@ notification for each new need when the user turned notifications on.
 | An issue filed on its own (`file_issues` automatic) | The Inbox, as an item with no button, cleared when read, linking to the issue |
 | A sysadmin goal started on its own | The Inbox, as an item with no button, cleared when read, linking to the goal |
 | A sysadmin goal's plan or pull request waits | Needs you (`review_health_fix`) |
-| A fix was verified | The Health page row, and the issue's closing comment |
+| A fix was verified | The Health page card, and the issue's closing comment |
 | A fix regressed | Needs you (`start_health_goal`), and a comment on the reopened issue |
 | A limit stopped an automatic start | Needs you (`start_health_goal`), naming the limit |
 | A `setup` problem with an action | Needs you, as that action (`grant_github` or `fix_setting`) |
@@ -395,7 +396,7 @@ notification as a new need does.
   running, a third waits with `system_lane` while a user task starts; a user task waiting on `max_parallel`
   is still `system_parallel`; a shared area still runs one at a time; smoke starts when both lanes are full.
 - A settings test: each bad value falls back or turns System health off as the table says.
-- A console test: the Health page's rows, buttons by state, and the kind change; the Inbox's informing items
+- A console test: the Health page's cards, buttons by state, and the kind change; the Inbox's informing items
   apart from the count.
 - The kind test over `src/`, which fails when an unmarked warning or error is added.
 - `uv run pytest -q -n auto` and `npm test` in `console/` pass.

@@ -1932,7 +1932,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, with Dismiss and a kind of their choosing, both
   undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
-  Filing (`health/filing.py`): File issue on a suggested defect's row (`POST /v1/sysadmin/health/{signature}/file`),
+  Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
   type (GitHub has none), with their label, moved to the pick-up status and assigned to their assignee. An open
   issue that already holds the signature is linked and commented on instead. The tracker is checked (label, issue

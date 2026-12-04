@@ -60,7 +60,7 @@ function draw() {
   );
 }
 
-test("problems are listed by kind, defects first, with counts, the line on GitHub, what they name and their logs", async () => {
+test("problems are cards by kind, defects first, with counts, the line on GitHub, what they name and their logs", async () => {
   serve([], () => LIST);
   draw();
   const defects = await screen.findByTestId("health-defect");
@@ -118,7 +118,18 @@ test("a refused dismissal says why in the dialog, and nothing on the page change
   expect((await within(dialog).findByTestId("confirm-failed")).textContent).toContain("a dismissal needs a reason");
 });
 
-test("a problem's kind is picked from the planner's kinds, and the page reads the list again", async () => {
+// Opens a card's "..." menu and returns its kind items.
+async function kindItems(card: HTMLElement): Promise<HTMLElement[]> {
+  fireEvent.click(within(card).getByRole("button", { name: "More" }));
+  return screen.findAllByRole("menuitem");
+}
+
+// Opens a card's menu and picks the kind item with these words.
+async function pick(card: HTMLElement, name: string) {
+  fireEvent.click((await kindItems(card)).find((one) => one.textContent === name)!);
+}
+
+test("a problem's kind is picked from the planner's kinds in its menu, and the page reads the list again", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
   let reads = 0;
   serve(sent, () => {
@@ -127,33 +138,25 @@ test("a problem's kind is picked from the planner's kinds, and the page reads th
   });
   draw();
   const setup = within(await screen.findByTestId("health-setup")).getByTestId("health-problem");
-  const kind = within(setup).getByLabelText("Kind");
-  fireEvent.click(kind);
-  const listbox = await waitFor(() => document.getElementById(kind.getAttribute("aria-controls") ?? "")!);
-  expect(within(listbox).getAllByRole("option", { hidden: true }).map((o) => o.textContent)).toEqual(["Outage", "Setup", "Work", "Defect"]);
-  fireEvent.click(within(listbox).getByRole("option", { name: "Defect", hidden: true }));
+  const items = await kindItems(setup);
+  expect(items.map((o) => o.textContent)).toEqual(["Outage", "Setup", "Work", "Defect"]);
+  fireEvent.click(items[3]);
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-setup/kind", method: "PUT", body: { kind: "defect" } }]));
   await waitFor(() => expect(screen.queryByTestId("health-setup")).toBeNull());
 });
-
-// Opens a row's kind picker and returns its options.
-async function kindOptions(row: HTMLElement): Promise<HTMLElement> {
-  const kind = within(row).getByLabelText("Kind");
-  fireEvent.click(kind);
-  return waitFor(() => document.getElementById(kind.getAttribute("aria-controls") ?? "")!);
-}
 
 test("picking the rules' own kind pins it, and a chosen kind is given back to the rules", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
   serve(sent, () => ({ ...LIST, problems: [LIST.problems[1], { ...LIST.problems[2], kind_chosen: true }] }));
   draw();
   const setup = within(await screen.findByTestId("health-setup")).getByTestId("health-problem");
-  // Not chosen: the rules' kind shows unpicked, so picking it sends it.
-  expect((within(setup).getByLabelText("Kind") as HTMLInputElement).placeholder).toBe("Setup, by the rules");
-  fireEvent.click(within(await kindOptions(setup)).getByRole("option", { name: "Setup", hidden: true }));
+  // Not chosen: the rules' kind is offered like the others, so picking it sends it.
+  const items = await kindItems(setup);
+  expect(items.map((o) => o.textContent)).not.toContain("As the rules decide");
+  fireEvent.click(items[1]);
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-setup/kind", method: "PUT", body: { kind: "setup" } }]));
   const work = within(screen.getByTestId("health-work")).getByTestId("health-problem");
-  fireEvent.click(within(await kindOptions(work)).getByRole("option", { name: "As the rules decide", hidden: true }));
+  await pick(work, "As the rules decide");
   await waitFor(() => expect(sent.at(-1)).toEqual({ url: "/v1/sysadmin/health/sig-work/kind", method: "PUT", body: { kind: null } }));
 });
 
@@ -163,7 +166,7 @@ test("a dismissal is undone with a button that says what it is doing, and quiet 
   serve(sent, () => ({ ...LIST, problems: [dismissed], quiet: [problem({ signature: "sig-quiet", kind_chosen: true, state: "seen", buttons: ["open_logs"] })] }));
   draw();
   const row = await screen.findByTestId("health-problem");
-  expect(row.textContent).toContain("For good");
+  expect(row.textContent).toContain("Dismissed for good");
   fireEvent.click(within(row).getByRole("button", { name: "Undo dismissal" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/undismiss", method: "POST", body: null }]));
   const quiet = screen.getByTestId("health-quiet");
@@ -177,7 +180,7 @@ test("with suggestions off the page says so and links to where they are turned o
   draw();
   const off = await screen.findByTestId("health-suggestions-off");
   expect(within(off).getByRole("link", { name: "Turn them on" }).getAttribute("href")).toBe("/config?kind=system_health");
-  expect(screen.getByText("No service logged a warning or an error in the last week.")).toBeTruthy();
+  expect(screen.getByText("No problems in the last week.")).toBeTruthy();
 });
 
 test("File issue files a suggested problem, the page reads the list again, and the row links to its issue", async () => {
@@ -194,7 +197,7 @@ test("File issue files a suggested problem, the page reads the list again, and t
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/file", method: "POST", body: null }]));
   const link = await within(screen.getByTestId("health-problem")).findByRole("link", { name: "VL-9" });
   expect(link.getAttribute("href")).toBe("https://example.atlassian.net/browse/VL-9");
-  expect(screen.getByTestId("health-problem").textContent).toContain("Issue filed");
+  expect(screen.getByTestId("health-problem").textContent).toContain("Filed as");
   expect(within(screen.getByTestId("health-problem")).queryByRole("button", { name: "File issue" })).toBeNull();
 });
 
@@ -373,4 +376,38 @@ test("a row the planner says nothing starts for shows nothing of automatic start
   const row = (await screen.findAllByTestId("health-problem"))[0];
   expect(within(row).queryByTestId("health-auto-start")).toBeNull();
   expect(within(row).queryByTestId("health-auto-held")).toBeNull();
+});
+
+test("a card's top line says its priority, kind and state, its counts and dates fit one line, and a long message folds", async () => {
+  const long = "x".repeat(200);
+  serve([], () => ({ ...LIST, problems: [problem({ message: long, first_seen: "2026-11-29T16:04:00Z" })] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  expect(card.textContent).toContain("High priority");
+  expect(card.textContent).toContain("Defect");
+  expect(card.textContent).toContain("planner · error");
+  const seen = within(card).getByTestId("health-seen");
+  expect(seen.textContent).toMatch(/^43 this week · 43 in the last day · 2 in the last hour · first seen Nov 29 · last seen /);
+  expect(within(seen).getByText("Nov 29").getAttribute("title")).toContain("2026");
+  fireEvent.click(within(card).getByRole("button", { name: "Show all" }));
+  expect(within(card).getByRole("button", { name: "Show less" })).toBeTruthy();
+});
+
+test("a card names its first three tasks and goals, and the rest one press away", async () => {
+  const goals = ["g-1", "g-2", "g-3", "g-4", "g-5"];
+  serve([], () => ({ ...LIST, problems: [problem({ goals })] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  expect(within(card).getAllByRole("link", { name: /^Goal g-/ }).length).toBe(3);
+  fireEvent.click(within(card).getByRole("button", { name: "+2 more" }));
+  expect(within(card).getAllByRole("link", { name: /^Goal g-/ }).length).toBe(5);
+});
+
+test("dismissed cards come after the rest of their kind", async () => {
+  const dismissed = problem({ signature: "sig-d", state: "dismissed", buttons: ["undismiss"], dismissed: { for: "day", until: NOW, reason: "later", by: "root@example.com" } });
+  serve([], () => ({ ...LIST, problems: [dismissed, problem({ signature: "sig-b" })] }));
+  draw();
+  await screen.findByTestId("health-defect");
+  expect(screen.getAllByTestId("health-problem").map((c) => c.getAttribute("data-signature"))).toEqual(["sig-b", "sig-d"]);
+  expect(screen.getByRole("heading", { name: "Defects 2" })).toBeTruthy();
 });
