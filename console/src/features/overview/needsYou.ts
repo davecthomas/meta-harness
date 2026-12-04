@@ -13,7 +13,9 @@ import { needLink, type Need } from "../goals/needActions";
 // What is not in it, on purpose: an agent's review in progress, which the operator may join but need not; and
 // the kill switch, which has its own banner on every page. A need about something an outside system holds (a
 // task whose standing says so, a base whose repo says so) is kept apart, as waiting: it asks nothing until the
-// system is back, so no page counts it, lists it as an ask or offers its button.
+// system is back, so no page counts it, lists it as an ask or offers its button. And for a sysadmin, what Muxxy
+// did on its own (informs): the planner decides each item (planner/informs.py), it asks nothing, and no page
+// counts it; it leaves the Inbox once it is read.
 
 // One thing that needs the operator, as the planner serves it.
 export interface ServerNeed extends Need {
@@ -27,6 +29,18 @@ export interface ServerNeed extends Need {
   label: string;
   // On a need in the served `waiting` list: the outside system that holds what it is about.
   held_by?: string;
+}
+
+// One thing Muxxy did on its own, as the planner serves it: what it is about, what happened, where to read
+// more (a console path, or a page outside it), and when.
+export interface InformItem {
+  key: string;
+  kind: string;
+  title: string;
+  what: string;
+  to: string;
+  href: string;
+  at: string;
 }
 
 export interface NeedsYouItem {
@@ -100,8 +114,9 @@ export function needsYouNote(items: NeedsYouItem[] | null): string {
 
 // The one copy of the list every page shares: read once, kept here, and told to whoever is showing it.
 // items: what needs the operator. waiting: what would, were an outside system not holding it.
-type Held = { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; error: string | null };
-let held: Held = { items: null, waiting: [], error: null };
+// informs: what Muxxy did on its own, for a sysadmin, which asks nothing.
+type Held = { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null };
+let held: Held = { items: null, waiting: [], informs: [], error: null };
 const watching = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;
 let reading: Promise<void> | null = null;
@@ -111,12 +126,12 @@ async function read(): Promise<void> {
     // The planner serves what needs the operator and, apart, what an outside system holds (needs.py): the
     // console sorts nothing itself.
     const [found, tasks, goals] = await Promise.all([
-      call<{ needs: ServerNeed[]; waiting?: ServerNeed[] }>("/v1/needs"),
+      call<{ needs: ServerNeed[]; waiting?: ServerNeed[]; informs?: InformItem[] }>("/v1/needs"),
       // Only for what a row draws: a failed read of either leaves the rows plainer, not missing.
       api.tasks({ hasIt: "operator" }, 0, MOST).then((page) => page.items, () => [] as Task[]),
       api.goals(NEEDS_YOU_GOALS, 0, MOST).then((page) => page.items, () => [] as Goal[]),
     ]);
-    held = { items: needsYouItems(found.needs, tasks ?? [], goals), waiting: needsYouItems(found.waiting ?? [], tasks ?? [], goals), error: null };
+    held = { items: needsYouItems(found.needs, tasks ?? [], goals), waiting: needsYouItems(found.waiting ?? [], tasks ?? [], goals), informs: found.informs ?? [], error: null };
   } catch (err) {
     // The list it had stays, with why it could not be read: an empty list must mean nothing needs the operator.
     held = { ...held, error: errorText(err) };
@@ -148,19 +163,35 @@ function watch(tell: () => void): () => void {
   };
 }
 
+// Marks informing items read, so they leave the Inbox: at once here, and for good once the planner keeps it.
+// A failed write leaves them listed, to be read again.
+export async function readInforms(keys: string[]): Promise<void> {
+  if (!keys.length) return;
+  held = { ...held, informs: held.informs.filter((i) => !keys.includes(i.key)) };
+  for (const tell of watching) tell();
+  try {
+    await call("/v1/sysadmin/informs/read", { method: "POST", body: JSON.stringify({ keys }) });
+  } catch {
+    // Not kept: the read below lists them again, and opening one again marks it again.
+  }
+  // A read begun before the write would list them again: the one that counts starts after it.
+  if (reading) await reading;
+  await reloadNeeds();
+}
+
 // Forgets the list: for tests, so one test's list is not the next one's.
 export function forgetNeeds(): void {
-  held = { items: null, waiting: [], error: null };
+  held = { items: null, waiting: [], informs: [], error: null };
 }
 
 // The list as it is now: the one shared copy, read again every NEEDS_YOU_POLL_MS and whenever `refresh`
 // changes. A read that fails keeps the list it had and says why.
-export function useNeedsYou(refresh = 0): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; error: string | null; reload: () => void } {
+export function useNeedsYou(refresh = 0): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null; reload: () => void } {
   const now = useSyncExternalStore(watch, () => held);
   useEffect(() => {
     if (refresh) void reloadNeeds();
   }, [refresh]);
-  return { items: now.items, waiting: now.waiting, error: now.error, reload: () => void reloadNeeds() };
+  return { items: now.items, waiting: now.waiting, informs: now.informs, error: now.error, reload: () => void reloadNeeds() };
 }
 
 // The outside system that holds what a need is about, for a page that got the need another way (a goal's own

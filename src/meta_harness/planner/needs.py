@@ -1,7 +1,9 @@
 """What needs the operator, across every goal and task: the one list every page reads.
 
     GET /v1/needs    everything that waits on the operator now, most urgent first, and apart from it
-                     (`waiting`) the work a system outside Muxxy holds, which waits on nobody
+                     (`waiting`) the work a system outside Muxxy holds, which waits on nobody, and
+                     (`informs`) for a sysadmin what Muxxy did on its own, which asks nothing (informs.py)
+    POST /v1/sysadmin/informs/read    marks informing items read, so they leave the sysadmin's Inbox
 
 The console once worked this out in seven places, each by its own rules: the browser for the Overview's list
 and the header's inbox, the Task Manager for a goal's badge, two prompts' facts for the planner's words, and
@@ -22,9 +24,10 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, FastAPI
+from pydantic import BaseModel, Field
 
-from meta_harness import db, github_user, outside, owners
-from meta_harness.planner import actions, budget, plans, store
+from meta_harness import auth, db, github_user, outside, owners
+from meta_harness.planner import actions, budget, informs, plans, store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -307,14 +310,39 @@ def _key(need: dict) -> str:
     return f"{need['action']}:{about}"
 
 
+def informing(events: Any, who: str) -> list[dict]:
+    """What informs this user and asks nothing (informs.py): a sysadmin's alone, and never a need. A failed read
+    is logged and serves none: the needs are still the answer, and an item read later is still unread then."""
+    if events is None or not owners.asking_admin():
+        return []
+    try:
+        return informs.gather(events, who.strip().lower())
+    except Exception as err:  # noqa: BLE001 - the needs are still the answer
+        log.warning("could not read what informs %s: %s: %s", who, type(err).__name__, err, extra={"problem": "defect"})
+        return []
+
+
+class Read(BaseModel):
+    # The items an Inbox showed: no more than it is served.
+    keys: list[str] = Field(max_length=informs.NEWEST)
+
+
 def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any = None) -> None:
-    """Adds the route. tasks: the Task API client; events: the event client, for the services' settings reports."""
+    """Adds the routes. tasks: the Task API client; events: the event client, for the services' settings reports
+    and what informs a sysadmin."""
 
     @app.get("/v1/needs")
     async def needs(who: str = Depends(operator)) -> dict:
         """Everything that needs the operator now, and how many: the one list the console's Needs you, its
         inbox and its counts are drawn from. `waiting` is apart from it: the work a system outside Muxxy holds,
         each item in a need's shape with `held_by`, the system's id. Nothing in it is asked of anyone, and it
-        is not counted."""
+        is not counted. `informs` is apart too: for a sysadmin, what Muxxy did on its own, each with a link and
+        no action, until they read it. It is not counted either."""
         found, held = await asyncio.to_thread(gather_both, tasks, events)
-        return {"needs": found, "count": len(found), "waiting": held}
+        told = await asyncio.to_thread(informing, events, who)
+        return {"needs": found, "count": len(found), "waiting": held, "informs": told}
+
+    @app.post("/v1/sysadmin/informs/read", dependencies=[Depends(auth.admin_only)])
+    def read_informs(body: Read, who: str = Depends(operator)) -> dict:
+        """Marks these informing items read for the sysadmin asking, so they leave their Inbox."""
+        return {"read": informs.mark_read(who.strip().lower(), body.keys)}
