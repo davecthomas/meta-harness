@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Card, Group, SimpleGrid, Text, Tooltip } from "@mantine/core";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { usd } from "../../money";
 import type { Both, Performance } from "./api";
 import { BoardChart, RankCard } from "./Leaderboard";
@@ -73,7 +74,7 @@ export function KeyNumbers({ from, to }: { from: string; to: string }) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setError(null);
-    api.performance({ from, to }).then(setFound, (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.performance({ from, to }).then(setFound, (err) => setError(errorText(err)));
   }, [from, to]);
   const money = (value: number | null) => (value === null ? "none" : usd(value));
   const tries = (value: number | null) => (value === null ? "none" : value.toFixed(value % 1 ? 1 : 0));
