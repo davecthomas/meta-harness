@@ -106,7 +106,6 @@
  "features/goals/tabs/WorkTab.tsx\tpromise\tMuxxy picks them up within a minute, or right away when you press Check for new issues now. ",
  "features/goals/tabs/WorkTab.tsx\tpromise\tNo tasks yet. Once you approve the plan, its tasks appear here within a minute.",
  "features/goals/tabs/WorkTab.tsx\traw\ti.refused_reason",
- "features/keys/ModelKeys.tsx\tmessage\terr.message",
  "features/narratives/Narrative.tsx\tmessage\terr.message",
  "features/narratives/Narrative.tsx\tmessage\terr.message",
  "features/narratives/Narrative.tsx\traw\terr.message",
