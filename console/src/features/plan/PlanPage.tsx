@@ -3,6 +3,7 @@ import { Alert, Anchor, Badge, Button, Collapse, Group, List, Loader, Paper, Sta
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type Goal, type GoalPlan as Plan, type PlanAsk, type PlanFinding, type PlanGlance, type PlanVersion } from "../../api";
 import { ErrorAlert, PageHeader, SectionTitle, when } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { ApprovedPlan, GoalPlan } from "../goals/GoalPlan";
 import { APPROVE_PLAN, FixFacts, PLAN_CHANGED, REPLAN } from "../goals/PlannerUpdates";
 import { EVENT_BY_DO } from "../goals/needActions";
@@ -197,7 +198,7 @@ function UndoFix({ goalId }: { goalId: string }) {
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to see where the plan stands.`);
+      setError(`${errorText(err)}. Reload the page to see where the plan stands.`);
     } finally {
       setBusy(false);
     }
@@ -250,7 +251,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
       await action();
       onChanged();
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to see where the plan stands.`);
+      setError(`${errorText(err)}. Reload the page to see where the plan stands.`);
     } finally {
       setBusy(false);
     }
@@ -465,7 +466,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   useEffect(() => {
     api.goalPlan(goalId).then(shown, (err) => {
       shown(null);
-      setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to try again.`);
+      setError(`${errorText(err)}. Reload the page to try again.`);
     }).finally(() => setRead(true));
   }, [goal, goalId, shown]);
 
@@ -494,7 +495,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Press Not a problem again to retry.`);
+      setError(`${errorText(err)}. Press Not a problem again to retry.`);
     } finally {
       setBusy(false);
     }
@@ -508,7 +509,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Press Send to the planner again to retry.`);
+      setError(`${errorText(err)}. Press Send to the planner again to retry.`);
     } finally {
       setBusy(false);
     }
@@ -523,7 +524,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
       shown(await api.dismissPlanGap(goalId, version, gap));
       void reloadNeeds();
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Press Fine as planned again to retry.`);
+      setError(`${errorText(err)}. Press Fine as planned again to retry.`);
     } finally {
       setBusy(false);
     }
@@ -540,7 +541,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
         done += 1;
       }
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. ${done} of ${each.length} went through. Press ${again} again for the rest.`);
+      setError(`${errorText(err)}. ${done} of ${each.length} went through. Press ${again} again for the rest.`);
     } finally {
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
@@ -555,7 +556,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
       await api.reviewPlan(goalId);
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Press Review again to try once more.`);
+      setError(`${errorText(err)}. Press Review again to try once more.`);
     } finally {
       setBusy(false);
     }
@@ -575,7 +576,7 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
       window.dispatchEvent(new CustomEvent(PLAN_CHANGED));
       void reloadNeeds();
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to see where the plan stands.`);
+      setError(`${errorText(err)}. Reload the page to see where the plan stands.`);
     } finally {
       setBusy(false);
     }
@@ -691,7 +692,7 @@ export function PlanPage() {
       setGoal(await api.goal(goalId));
       setError(null);
     } catch (err) {
-      setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to try again.`);
+      setError(`${errorText(err)}. Reload the page to try again.`);
     }
   }, [goalId]);
   useEffect(() => void load(), [load]);
