@@ -113,13 +113,6 @@
  "features/performance/MetricChart.tsx\traw\terr.message",
  "features/performance/PerformancePage.tsx\tmessage\terr.message",
  "features/performance/PerformancePage.tsx\traw\ts.error",
- "features/repos/ReposPage.tsx\tmessage\terr.message",
- "features/repos/health.ts\tmessage\terr.message",
- "features/settings/RepoSettings.tsx\tmessage\terr.message",
- "features/settings/SettingsPage.tsx\tmessage\terr.message",
- "features/settings/SettingsPage.tsx\tmessage\terr.message",
- "features/settings/TrackerDefaults.tsx\tmessage\terr.message",
- "features/settings/TrackerDefaults.tsx\tmessage\terr.message",
  "features/tasks/Attempts.tsx\tmessage\terr.message",
  "features/tasks/Attempts.tsx\tmessage\terr.message",
  "features/tasks/Attempts.tsx\tmessage\terr.message",
@@ -192,8 +185,5 @@
  "features/tasks/path.ts\traw\tp.reason",
  "features/tasks/path.ts\traw\tp.reason",
  "features/tasks/path.ts\traw\tsayInline(step.detail)",
- "features/trackers/GoalTrackerFields.tsx\tmessage\terr.message",
- "features/trackers/TrackersView.tsx\tmessage\terr.message",
- "features/trackers/TrackersView.tsx\tmessage\terr.message",
  "features/trackers/refs.ts\tname\trefLabel(ref)"
 ]
