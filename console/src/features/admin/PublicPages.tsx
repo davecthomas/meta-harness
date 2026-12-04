@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { call } from "../../client";
 import { ErrorAlert, PageHeader } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
+import { ActionButton } from "../../components/ActionButton";
 
 // The privacy policy and the terms of service: the two pages anyone can read without signing in, at /privacy
 // and /terms. Google's sign-in screen links to them. The sysadmin writes each one here, in Markdown, with the
@@ -124,7 +125,7 @@ function PageEditor({ page, limit, onSaved }: { page: PublicPage; limit: number;
           <Group gap="xs">
             <Button loading={busy} disabled={!changed || !body.trim()} onClick={() => void act(() => pagesApi.save(page.name, body), "Saved. Visitors see this text now.", "Save")}>Save</Button>
             {changed && <Button variant="default" disabled={busy} onClick={() => setBody(page.body)}>Undo my changes</Button>}
-            {!page.shipped && <Button variant="default" disabled={busy} onClick={() => void act(() => pagesApi.reset(page.name), "The page is back to the text Muxxy came with.", "Use Muxxy's own text")}>Use Muxxy&apos;s own text</Button>}
+            {!page.shipped && <ActionButton variant="default" disabled={busy} doing="Restoring…" run={() => act(() => pagesApi.reset(page.name), "The page is back to the text Muxxy came with.", "Use Muxxy's own text")}>Use Muxxy&apos;s own text</ActionButton>}
           </Group>
           {done && <Text size="sm" data-testid="public-page-saved">{done}</Text>}
           <Text size="xs" c="dimmed" className="mh-wrap-phone" data-testid="public-page-source">

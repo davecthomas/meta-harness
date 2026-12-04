@@ -17,6 +17,7 @@ import { AiTyping } from "../../components/AiWriting";
 import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
+import { ActionButton } from "../../components/ActionButton";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
 const REFRESH_MS = 5000;
@@ -549,9 +550,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
                 <div style={{ flex: "1 1 280px" }}><FixFacts need={shown.applied_fix} /></div>
-                <Button size="xs" variant="default" disabled={busy} onClick={() => void run(() => api.undoFix(goal.id), () => void reloadNeeds())}>
+                <ActionButton size="xs" variant="default" disabled={busy} doing="Undoing…" run={() => run(() => api.undoFix(goal.id), () => void reloadNeeds())}>
                   Undo the fix
-                </Button>
+                </ActionButton>
               </Group>
             </Alert>
           )}
