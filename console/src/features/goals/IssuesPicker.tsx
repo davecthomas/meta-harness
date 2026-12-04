@@ -9,6 +9,7 @@ import { FixIssue, fixable, withSizing } from "./FixIssue";
 import { SizingDoubts, gapText } from "./sizing";
 import { close, index, keyOf, keysIn, match } from "./findIssues";
 import { PAUSE_MS, finder, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
+import { holderLabel, holderName, isSystemHolder } from "./holder";
 
 const PAGE = 50;
 // How many issues the field suggests at once. The table has the rest.
@@ -190,7 +191,7 @@ export function IssuesPicker(props: {
       const why: string[] = [];
       for (const { key, issue, why: reason } of found) {
         if (!issue || reason) why.push(reason || `${key} was not found`);
-        else if (!free(issue)) why.push(`${key} is already in goal ${issue.held_by}`);
+        else if (!free(issue)) why.push(`${key} is already in ${holderName(issue.held_by ?? "")}`);
         else if (!labeled.has(issue.ref)) toggle(issue.ref, true);
       }
       setRefused(why);
@@ -267,7 +268,7 @@ export function IssuesPicker(props: {
             return (
               <Stack gap={0}>
                 <Text size="sm" style={{ overflowWrap: "anywhere" }}>{row.title}</Text>
-                <Text size="xs" c="dimmed">{[keyOf(row.ref), row.status, free(row) ? "" : `in goal ${row.held_by}`].filter(Boolean).join(" · ")}</Text>
+                <Text size="xs" c="dimmed">{[keyOf(row.ref), row.status, free(row) ? "" : `in ${holderName(row.held_by ?? "")}`].filter(Boolean).join(" · ")}</Text>
               </Stack>
             );
           }}
@@ -335,7 +336,7 @@ export function IssuesPicker(props: {
                 <Table.Td>
                   <Group gap={4}>{row.labels.map((l) => <Badge key={l} size="xs" variant="outline" tt="none">{l}</Badge>)}</Group>
                 </Table.Td>
-                <Table.Td><Text size="xs" ff="monospace" c="dimmed">{row.held_by && row.held_by !== props.goalId ? row.held_by : ""}</Text></Table.Td>
+                <Table.Td><Text size="xs" ff={isSystemHolder(row.held_by) ? undefined : "monospace"} c="dimmed">{row.held_by && row.held_by !== props.goalId ? holderLabel(row.held_by) : ""}</Text></Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>

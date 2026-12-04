@@ -865,6 +865,7 @@ def create_app(
             owners.ask_as(None)
             return label
         if label := auth.label_for(key, services):
+            auth.not_system(actor)
             owners.ask_as(actor, role)
             return actor or label
         raise HTTPException(status_code=401, detail="unknown API key")

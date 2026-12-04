@@ -58,6 +58,15 @@ test("the sysadmin goals show on a line of their own, System, apart from every u
   expect(screen.getByTestId("stats-dave@example.com").textContent).toContain("$12.40");
 });
 
+test("with no user, the System line shows and the empty message does not", async () => {
+  const answer = { ...ANSWER, users: [], system: { goals: 1, open_goals: 1, tasks: 1, running_tasks: 0, spent_usd: "0.50" } };
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(<MantineProvider theme={theme}><MemoryRouter><UserStatsPage /></MemoryRouter></MantineProvider>);
+
+  expect(await screen.findByTestId("stats-system")).toBeTruthy();
+  expect(screen.queryByText(/No user yet/)).toBeNull();
+});
+
 test("an address under /admin leads to the same page under /sysadmin, with what it asked for", () => {
   const Where = () => {
     const at = useLocation();

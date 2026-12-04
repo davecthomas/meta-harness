@@ -70,7 +70,7 @@ export function UserStatsPage() {
           {found.capacity && <Figure label="Waiting for a sandbox" value={found.capacity.waiting_for_sandbox} />}
         </SimpleGrid>
       )}
-      {found && users.length === 0 && <Empty>No user yet. Invite one on the Users page.</Empty>}
+      {found && users.length === 0 && !found.system && <Empty>No user yet. Invite one on the Users page.</Empty>}
       {(users.length > 0 || found?.system) && (
         <DataTable head={["User", "Last sign-in", "Goals", "Tasks", "Spent", "Model keys", "GitHub"]} minWidth={860}>
           {users.map((u) => (

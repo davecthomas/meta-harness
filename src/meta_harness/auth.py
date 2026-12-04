@@ -10,6 +10,8 @@ import os
 
 from fastapi import Header, HTTPException
 
+from meta_harness import owners
+
 
 def parse_keys(value: str) -> dict[str, str]:
     """`label:key,label:key` to {key: label}. A malformed entry stops the service."""
@@ -18,6 +20,11 @@ def parse_keys(value: str) -> dict[str, str]:
         label, sep, key = entry.partition(":")
         if not sep or not label or not key:
             raise ValueError(f"an API key entry is label:key, not {entry!r}")
+        if owners.is_system(label):
+            raise ValueError(
+                f"an API key is labeled {label!r}, the name of the owner of Muxxy's own goals, which no caller may "
+                "have. Give the key another label, then restart the service"
+            )
         keys[key] = label
     return keys
 
@@ -37,6 +44,15 @@ def label_for(key: str, keys: dict[str, str]) -> str | None:
         if hmac.compare_digest(known, key):
             return label
     return None
+
+
+def not_system(actor: str | None) -> None:
+    """Refuses a request that names `system` as who is acting: it owns Muxxy's own goals, and whatever a caller
+    makes is recorded as theirs (created_by, a cost's operator)."""
+    if owners.is_system(actor):
+        raise HTTPException(
+            status_code=403, detail=f"{actor!r} is the owner of Muxxy's own goals and acts for no caller. Name yourself"
+        )
 
 
 def admin_only(role: str | None = Header(default=None, alias="X-MH-Role")) -> None:

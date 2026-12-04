@@ -8,6 +8,7 @@ import { Said } from "../../../components/Said";
 import { UnstickGoal } from "../Unstick";
 import { GoalBoard, GoalGraph, GoalProgress, needOf } from "../GoalBoard";
 import { heldBy, useOutside } from "../../../components/Outside";
+import { holderLabel, isSystemHolder } from "../holder";
 import { GoalFailures } from "../GoalFailures";
 import { NotReadyIssues } from "../NotReady";
 import { SetAsideIssues } from "../SetAside";
@@ -79,7 +80,9 @@ export function WorkTab(props: GoalTabProps) {
                   <Table.Td><Text size="sm">{i.title}</Text></Table.Td>
                   <Table.Td><Text size="sm" c="dimmed">{when(i.updated_at)}</Text></Table.Td>
                   <Table.Td>
-                    {i.held_by && <Anchor component={Link} to={`/goals/${i.held_by}`} ff="monospace" size="xs">{i.held_by}</Anchor>}
+                    {i.held_by && (isSystemHolder(i.held_by)
+                      ? <Text size="xs">{holderLabel(i.held_by)}</Text>
+                      : <Anchor component={Link} to={`/goals/${i.held_by}`} ff="monospace" size="xs">{i.held_by}</Anchor>)}
                   </Table.Td>
                 </Table.Tr>
               ))}

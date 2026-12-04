@@ -119,6 +119,8 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         held to the events of their own goals from here on (owners.py). It is a coroutine so that naming them
         holds for the handler."""
         if label := auth.label_for(key, keys):
+            auth.not_system(actor)
+            auth.not_system(for_user)
             owners.ask_for(actor, role, for_user, for_admin)
             return label
         raise HTTPException(status_code=401, detail="unknown API key: send a control-plane service key")

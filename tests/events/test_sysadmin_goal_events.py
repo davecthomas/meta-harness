@@ -52,6 +52,8 @@ def test_a_sysadmin_goals_events_reach_a_sysadmin_and_no_other_user():
             return sorted(e["payload"]["n"] for e in found)
 
         assert seen(_for(f"bo-{uuid.uuid4().hex[:6]}@example.com")) == []
-        assert seen(_for(owners.SYSTEM)) == [], "naming itself system does not make a caller its owner"
+        for name in (owners.SYSTEM, "System"):
+            refused = http.get(f"/v1/events?run_id={run}", headers=_for(name))
+            assert refused.status_code == 403, "no caller may name itself system"
         assert seen(_for(f"admin-{uuid.uuid4().hex[:6]}@example.com", "admin")) == [1, 2, 3]
         assert seen(AUTH) == [1, 2, 3]

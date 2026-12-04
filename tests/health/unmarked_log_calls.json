@@ -57,6 +57,7 @@
  "src/meta_harness/planner/overview.py: planner: the event service could not be read: %s: %s",
  "src/meta_harness/planner/overview.py: the Overview could not read goal %s for an answer's step: %s",
  "src/meta_harness/planner/overview.py: the Overview could not read what goal %s needs now: %s",
+ "src/meta_harness/planner/overview.py: the Overview could not read whether %s is an admin: %s. It i",
  "src/meta_harness/planner/plan_api.py: could not renew the approval claim on goal %s: %s",
  "src/meta_harness/planner/plan_api.py: goal %s: the running plan review could not be canceled: %s: ",
  "src/meta_harness/planner/plan_api.py: the plan a read asked for could not be collected: %s: %s. Th",

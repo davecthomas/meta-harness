@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, owners
 from meta_harness.health import goals as health_goals
+from meta_harness.health import rules
+from meta_harness.health.settings import Settings
 from meta_harness.planner import store
 from meta_harness.planner.service import create_app
 
@@ -48,6 +50,17 @@ def console(tracker):
         yield client
 
 
+def _settings(**changed) -> Settings:
+    """System health's settings as a sysadmin saved them, on, with GitHub as the tracker."""
+    chosen = {
+        "suggestions": True, "file_issues": "ask", "auto_start": "off", "tracker": "", "project": "",
+        "issue_type": "Bug", "label": "muxxy-sysadmin-system-health", "assignee": "", "repo": REPO,
+        "lines": rules.Lines(), "goal_budget": Decimal("25"), "goal_budget_mode": "block",
+        "monthly_budget": Decimal("200"), "starts_per_day": 3, "autonomy": "standard", "auto_merge": False,
+    }  # fmt: skip
+    return Settings(**{**chosen, **changed})
+
+
 def _problem(word: str) -> str:
     """A kept problem whose message holds the word, with two sightings in the week. Returns its signature."""
     signature = f"meta_harness.test:{uuid.uuid4().hex}"
@@ -71,7 +84,7 @@ def _sysadmin_goal(word: str, tracker: FakeTracker) -> dict:
     """A sysadmin goal for a new problem, not started, holding an issue the tracker knows."""
     signature = _problem(word)
     ref = tracker.add(REPO, _number(), labels=[])
-    chosen = health_goals.Settings(repo=REPO, max_usd=Decimal("25"))
+    chosen = _settings()
     with db.connect(autocommit=True) as conn:
         return health_goals.create(conn, signature, ref, chosen, start=False)
 
@@ -81,14 +94,16 @@ def test_a_sysadmin_goal_is_systems_holds_the_problems_issue_and_names_its_signa
     events = Events()
     signature = _problem(word)
     ref = f"github:{REPO}#{_number()}"
-    chosen = health_goals.Settings(repo=REPO, max_usd=Decimal("25"), autonomy="standard", auto_merge=True)
+    chosen = _settings(auto_merge=True, project="VL", assignee="dave")
     with db.connect(autocommit=True) as conn:
         goal = health_goals.create(conn, signature, ref, chosen, events=events, start=False)
         links = store.links(conn, goal["id"])
 
     assert goal["owner"] == owners.SYSTEM and goal["created_by"] == owners.SYSTEM
     assert goal["audience"] == owners.SYSADMIN and goal["source"] == [health_goals.SOURCE, signature]
-    assert goal["autonomy"] == "standard" and goal["auto_merge"] is True, "merging is its own setting"
+    # Coherent: merging by itself is System health's auto_merge setting, read when a pull request is ready.
+    assert goal["autonomy"] == "standard" and goal["auto_merge"] is False
+    assert goal["tracker_settings"] == {"project": "VL", "assignee": "dave"}
     assert goal["max_usd"] == "25.00" or Decimal(goal["max_usd"]) == Decimal("25")
     assert word in goal["statement"] and goal["label"] is None
     assert [(link["ref"], link["picked"]) for link in links] == [(ref, True)]
@@ -99,11 +114,31 @@ def test_a_sysadmin_goal_refuses_full_and_yolo_and_a_problem_that_is_not_kept():
     signature = _problem("thing")
     for level in ("full", "yolo"):
         with pytest.raises(store.GoalError, match="standard"), db.connect(autocommit=True) as conn:
-            chosen = health_goals.Settings(repo=REPO, max_usd=Decimal("25"), autonomy=level)
+            chosen = _settings(autonomy=level)
             health_goals.create(conn, signature, f"github:{REPO}#{_number()}", chosen)
     with pytest.raises(store.GoalError, match="Health page"), db.connect(autocommit=True) as conn:
-        chosen = health_goals.Settings(repo=REPO, max_usd=Decimal("25"))
+        chosen = _settings()
         health_goals.create(conn, "no-such-signature", f"github:{REPO}#{_number()}", chosen)
+    off = _settings(enabled=False, off_because=("system_health.repo is empty: pick a repo",))
+    with pytest.raises(store.GoalError, match="pick a repo"), db.connect(autocommit=True) as conn:
+        health_goals.create(conn, signature, f"github:{REPO}#{_number()}", off)
+    with pytest.raises(store.GoalError, match="names no repo"), db.connect(autocommit=True) as conn:
+        health_goals.create(conn, signature, f"github:{REPO}#{_number()}", _settings(repo=""))
+
+
+def test_a_sysadmin_goal_keeps_ask_or_standard_and_never_merges_by_itself_through_a_change(console, tracker):
+    goal = _sysadmin_goal(f"heron{uuid.uuid4().hex[:8]}", tracker)
+    with db.connect(autocommit=True) as conn:
+        for change in ({"autonomy": "full"}, {"autonomy": "yolo"}, {"auto_merge": True}):
+            with pytest.raises(store.GoalError, match="Configuration, System health"):
+                store.update(conn, goal["id"], **change)
+        assert store.update(conn, goal["id"], autonomy="ask")[0]["autonomy"] == "ask"
+    sysadmin = _as(_user("admin"), "admin")
+    for change in ({"autonomy": "full"}, {"auto_merge": True}):
+        refused = console.patch(f"/v1/goals/{goal['id']}", json=change, headers=sysadmin)
+        assert refused.status_code == 409 and "System health" in refused.json()["detail"], refused.text
+    saved = console.get(f"/v1/goals/{goal['id']}", headers=sysadmin).json()
+    assert (saved["autonomy"], saved["auto_merge"]) == ("ask", False)
 
 
 def test_only_a_sysadmin_may_see_a_sysadmin_goal_whoever_its_owner_is():
@@ -137,8 +172,9 @@ def test_no_route_of_the_planner_shows_a_sysadmin_goal_to_anyone_but_a_sysadmin(
             elif names_goal and answer.status_code < 400:
                 leaked.append(f"{method} {path} answered {answer.status_code} for a sysadmin goal")
     assert leaked == [], "\n".join(leaked)
-    # Naming itself system does not make a caller its owner.
-    assert console.get(f"/v1/goals/{goal['id']}", headers=_as(owners.SYSTEM)).status_code == 404
+    # No caller may name itself system, in any case.
+    for name in (owners.SYSTEM, "System"):
+        assert console.get(f"/v1/goals/{goal['id']}", headers=_as(name)).status_code == 403
 
     sysadmin = _as(admin, "admin")
     assert goal["id"] in [g["id"] for g in console.get("/v1/goals?limit=1000", headers=sysadmin).json()["goals"]]
@@ -203,6 +239,30 @@ def test_no_one_can_be_invited_or_sign_in_as_system():
         users.invite(conn, "System", "admin", "test")
     first = Directory(None, "key", {owners.SYSTEM, "ana@example.com"}, set())
     assert first.allowed("ana@example.com") and not first.allowed(owners.SYSTEM)
+
+
+def test_no_api_key_may_be_labeled_system():
+    from meta_harness import auth
+
+    for label in ("system", "SYSTEM", " System "):
+        with pytest.raises(ValueError, match="no caller may have"):
+            auth.parse_keys(f"{label}:secret-key")
+    assert auth.parse_keys("dave:secret-key") == {"secret-key": "dave"}
+
+
+def test_the_overview_reads_a_sysadmin_goal_only_for_an_owner_who_is_an_admin_now():
+    from meta_harness.planner import overview
+
+    admin = _user("admin")
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, 'admin', 'active', 't')",
+            (admin,),
+        )
+        assert overview._is_admin(admin)
+        conn.execute("UPDATE planner.console_user SET role = 'user' WHERE email = %s", (admin,))
+    assert not overview._is_admin(admin), "a demoted admin's report leaves the sysadmin goals out"
+    assert not overview._is_admin(None)
 
 
 def test_the_deployments_keys_pay_for_a_sysadmin_goal(monkeypatch, tmp_path):

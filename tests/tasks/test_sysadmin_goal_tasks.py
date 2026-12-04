@@ -55,7 +55,8 @@ def test_no_route_of_the_task_service_shows_a_sysadmin_goals_task_to_anyone_but_
             elif "{task_id}" in path and answer.status_code < 400:
                 leaked.append(f"{method} {path} answered {answer.status_code} for a sysadmin goal's task")
     assert leaked == [], "\n".join(leaked)
-    assert api.get(f"/v1/tasks/{task['id']}", headers=_for(owners.SYSTEM)).status_code == 404
+    for name in (owners.SYSTEM, "System"):
+        assert api.get(f"/v1/tasks/{task['id']}", headers=_for(name)).status_code == 403
 
     sysadmin = _for(f"admin-{uuid.uuid4().hex[:6]}@example.com", "admin")
     assert api.get(f"/v1/tasks/{task['id']}", headers=sysadmin).status_code == 200

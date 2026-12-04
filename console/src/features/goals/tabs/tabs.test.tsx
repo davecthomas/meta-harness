@@ -91,12 +91,15 @@ function goal(status: string, more: Record<string, unknown> = {}) {
   };
 }
 
+// The goal that holds the label's waiting issue, as the planner names it.
+let waitingHolder: string | null = null;
+
 function renderPage(body: Record<string, unknown>) {
   vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
   vi.stubGlobal("fetch", (url: string) => {
     if (url.startsWith("/v1/tasks")) return respond({ tasks: tasksNow, total: tasksNow.length });
     if (url === "/v1/goals/g-1/issues") return respond({ issues: [progress] });
-    if (url.startsWith("/v1/repos/")) return respond({ issues: [{ ref: "github:o/r#9", number: 9, title: "Waiting issue", labels: [], updated_at: "2026-11-08T20:00:00Z", held_by: null }] });
+    if (url.startsWith("/v1/repos/")) return respond({ issues: [{ ref: "github:o/r#9", number: 9, title: "Waiting issue", labels: [], updated_at: "2026-11-08T20:00:00Z", held_by: waitingHolder }] });
     if (url === "/v1/limits") return respond({ max_parallel: 4, max_sandboxes: 8 });
     // The plan as the planner serves it: its decision says whether it is still being decided.
     if (url === "/v1/goals/g-1/plan") {
@@ -170,6 +173,20 @@ test("a goal not started lists its label's waiting issues once, in the Work tab"
   expect(within(screen.getByRole("tabpanel")).queryByText("Waiting issue")).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "Work" }));
   expect(await screen.findAllByText("Waiting issue")).toHaveLength(1);
+});
+
+test("a waiting issue a System health goal holds names it in words, with no link to a goal page", async () => {
+  waitingHolder = "system";
+  try {
+    renderPage(goal("paused", { started_at: null }));
+    await screen.findByRole("tab", { name: "Overview" });
+    fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+    const cell = await screen.findByText("a System health goal");
+    expect(cell.closest("a")).toBeNull();
+    expect(document.querySelector('a[href="/goals/system"]')).toBeNull();
+  } finally {
+    waitingHolder = null;
+  }
 });
 
 test("the registry lists the five tabs in order, and the page opens on the one the status names", () => {

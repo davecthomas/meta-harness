@@ -6,41 +6,28 @@ deployment's own keys pay for it, as they do for an admin's work (planner/user_k
 `system_health` and the problem's signature, which is how its page finds the problem's row.
 
 Only this code makes one: no console field or API route takes an audience from a person. What starts one, by a
-sysadmin's button or by itself, is the caller's to decide.
+sysadmin's button or by itself, is the caller's to decide, and so are the month's budget (`monthly_budget`) and
+the starts a day (`starts_per_day`), which limit starting one, not making it (story 7).
+
+Its row is coherent: autonomy ask or standard, and auto_merge false. Whether its pull request merges by itself is
+System health's `auto_merge` setting, read when the pull request is ready to merge (story 7), so a sysadmin's
+change to it holds for every sysadmin goal at once.
 """
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
 
 from meta_harness import owners
+from meta_harness.health.settings import AUTONOMY, Settings
 from meta_harness.health.store import WEEK
 from meta_harness.planner import store
+from meta_harness.trackers.base import ASSIGNEE
 
 # The first entry of a sysadmin goal's source; the second is the problem's signature.
 SOURCE = "system_health"
-# The levels of autonomy a sysadmin goal may take. full and yolo hand a workflow change to another model's
-# review instead of a person (tasks/workflow_changes.py), so they are refused.
-AUTONOMY = ("ask", "standard")
-
-
-@dataclass
-class Settings:
-    """What a sysadmin goal is made with: the System health settings' repo, goal budget, autonomy and merging."""
-
-    repo: str
-    max_usd: Decimal
-    autonomy: str = "standard"
-    auto_merge: bool = False
-    budget_mode: str = "block"
-    # The tracker the problem's issue is in. None: GitHub.
-    tracker: str | None = None
-    # What the goal tells that tracker, such as its Jira project and the issue's assignee. None: nothing.
-    tracker_settings: dict[str, Any] | None = None
 
 
 def signature_of(goal: dict[str, Any]) -> str | None:
@@ -59,13 +46,20 @@ def create(
     events: Any = None,
     start: bool = True,
 ) -> dict[str, Any]:
-    """Makes the sysadmin goal for one problem and its issue, and returns it. events: where goal_created and
-    issue_added go, as for a goal a person makes; None records nothing.
+    """Makes the sysadmin goal for one problem and its issue, with the System health settings' repo, goal
+    budget, autonomy and tracker, and returns it. events: where goal_created and issue_added go, as for a goal a
+    person makes; None records nothing.
 
     Raises:
-        store.GoalError: The problem is not kept, the autonomy is one a sysadmin goal may not take, or the
-            issue is another goal's. The message says what to do.
+        store.GoalError: System health is off, it names no repo, its autonomy is one a sysadmin goal may not take,
+            the problem is not kept, or the issue is another goal's. The message says what to do.
     """
+    if not settings.enabled:
+        raise store.GoalError(
+            f"System health is off, so no sysadmin goal starts: {'; '.join(settings.off_because) or 'it is off'}"
+        )
+    if not settings.repo.strip():
+        raise store.GoalError("System health names no repo for its fixes. Pick one under Configuration, System health")
     if settings.autonomy not in AUTONOMY:
         raise store.GoalError(
             f"a sysadmin goal's autonomy is one of {', '.join(AUTONOMY)}, not {settings.autonomy!r}: full and yolo "
@@ -80,27 +74,27 @@ def create(
             "Start a fix from a problem the Health page lists"
         )
     message = " ".join(str(problem["message"]).split())
+    # What a goal tells its tracker: the project its issues are in, and who they are assigned to, since the
+    # owner, system, has no tracker account. The issue type is the tracker's own setting for the project.
+    told = {key: value for key, value in (("project", settings.project), (ASSIGNEE, settings.assignee)) if value}
     new = store.NewGoal(
         statement=f"Fix the problem the {problem['service']} logged: {message[:3500]}",
         repos=[settings.repo],
         label=None,
-        auto_merge=settings.auto_merge,
-        max_usd=settings.max_usd,
+        auto_merge=False,
+        max_usd=settings.goal_budget,
         start=start,
         title=f"Fix: {message[:74]}" if len(message) <= 74 else f"Fix: {message[:73]}…",
-        budget_mode=settings.budget_mode,
-        tracker=settings.tracker,
-        tracker_settings=settings.tracker_settings,
+        budget_mode=settings.goal_budget_mode,
+        tracker=settings.tracker or None,
+        tracker_settings=told or None,
         source=[SOURCE, signature],
         audience=owners.SYSADMIN,
     )
     with conn.transaction():
         goal = store.create(conn, owners.SYSTEM, new)
-        # The level is set apart from merging: a sysadmin goal at standard may still merge by itself when the
-        # auto_merge setting says so, which store.update would tie to full.
-        conn.execute("UPDATE planner.goal SET autonomy = %s WHERE id = %s", (settings.autonomy, goal["id"]))
+        goal, _ = store.update(conn, goal["id"], autonomy=settings.autonomy)
         held = store.add_refs(conn, goal["id"], [(ref, settings.repo)])
-        goal = {**goal, "autonomy": settings.autonomy}
     if events is not None:
         events.emit(
             "goal_created",

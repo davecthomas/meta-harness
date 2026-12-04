@@ -46,6 +46,9 @@ GOAL_COLUMNS = (
 AUTONOMY = ("ask", "standard", "full", "yolo")
 # The levels at which a pull request that passed its checks and review is merged with nobody asked.
 MERGES_ITSELF = ("full", "yolo")
+# The levels a sysadmin goal may take: full and yolo let a model approve a workflow change. Its merging is System
+# health's auto_merge setting, read when its pull request is ready (docs/specs/system-health.md).
+SYSADMIN_AUTONOMY = ("ask", "standard")
 # picked: an operator picked the issue for the goal by ref; false for one its label's sweep took in.
 LINK_COLUMNS = (
     "ref, goal_id, repo, task_id, state, depends_on, refused_reason, picked, first_seen_at, last_seen_at, title, "
@@ -278,6 +281,13 @@ def update(
             raise NotFound(goal_id)
         if only_if is not None and row["status"] != only_if:
             return _goal(row), {}
+        if owners.for_sysadmin(row) and (
+            fields.get("autonomy", "standard") not in SYSADMIN_AUTONOMY or fields.get("auto_merge") is True
+        ):
+            raise GoalError(
+                f"a sysadmin goal's level is {' or '.join(SYSADMIN_AUTONOMY)}, and whether its pull requests merge "
+                "by themselves is set under Configuration, System health"
+            )
         # autonomy and auto_merge say one thing between them: full is auto_merge on. Whichever is sent sets
         # the other, so an older caller that only knows auto_merge still moves the goal between the levels.
         row["autonomy"] = autonomy_of(row)
@@ -804,14 +814,15 @@ def _plan_row(cur: psycopg.Cursor, goal_id: str, ref: str, repo: str) -> dict | 
         GoalError: Another open goal holds the issue.
     """
     cur.execute(
-        "SELECT l.goal_id, l.task_id, l.dropped, g.status FROM planner.issue_link l "
+        "SELECT l.goal_id, l.task_id, l.dropped, g.status, g.audience FROM planner.issue_link l "
         "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = %s FOR UPDATE OF l",
         (ref,),
     )
     row = cur.fetchone()
     if row and row["goal_id"] != goal_id:
         if not row["dropped"] and row["status"] in OPEN_GOAL_STATUSES:
-            raise GoalError(f"{ref} is held by goal {row['goal_id']}, which is {row['status']}")
+            held_by = owners.named_goal(row["goal_id"], row["audience"])
+            raise GoalError(f"{ref} is held by goal {held_by}, which is {row['status']}")
         cur.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
         row = None
     if row is None:
