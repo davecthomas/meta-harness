@@ -313,3 +313,24 @@ async def test_a_pull_request_description_keeps_the_meta_harness_lines_around_th
     assert PLAIN.strip() in body and "rich tapestry" not in body
     [(_, payload, fields)] = passed
     assert payload["kind"] == "pull_request" and payload["run_id"] == request.run_id and fields["task_id"] == "t-1"
+
+
+async def test_the_pass_ends_with_said_checked_on_a_rewrite():
+    answer = "## Summary\n\nThe fix writes `save()` once. It is in 0123456789abcdef0123. It ships shortly. It changed 3 files. See https://example.com/docs.\n"
+
+    outcome = await writing.check(SLOPPY, transport=_gateway(answer))
+
+    assert "0123456789abcdef0123" not in outcome.text and "shortly" not in outcome.text
+    assert "It changed 3 files." in outcome.text
+
+
+async def test_a_failed_rewrite_still_goes_through_said_checked(monkeypatch):
+    text = SLOPPY + "It ships shortly.\n"
+    seen = []
+    real = writing.said.checked
+    monkeypatch.setattr(writing.said, "checked", lambda t: seen.append(t) or real(t))
+
+    outcome = await writing.check(text, transport=_gateway(None, status=500))
+
+    assert seen and "shortly" not in outcome.text
+    assert "robust" in outcome.text
