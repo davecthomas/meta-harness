@@ -176,6 +176,9 @@ def test_a_deploy_updates_the_running_vm_in_place_unless_terraform_replaced_it()
     assert ".change.before.machine_type != .change.after.machine_type" in deploy
     assert "allow_stopping_for_update = true" in release
     assert "terraform apply -input=false release.tfplan" in deploy
+    # A failed resize never leaves the VM stopped: it is started, and put back on its old type if it must be.
+    assert "if: failure() && steps.apply.outcome == 'failure'" in deploy
+    assert "gcloud compute instances start mh-vm" in deploy and "set-machine-type mh-vm" in deploy
     assert "--tunnel-through-iap" in deploy and "systemd-run --wait --collect" in deploy
     assert "--setenv=MH_DEPLOY_MODE=update" in deploy
     assert re.search(r'enable-oslogin\s+= "TRUE"', release)
@@ -263,7 +266,9 @@ def test_the_vm_holds_every_sandbox_the_running_limit_allows():
     database = int(sandbox.DATABASE_MEMORY.removesuffix("g"))
     with_smoke = running + 1
     assert with_smoke * (largest + database) + CONTROL_PLANE_GB <= MACHINE_MEMORY_GB[machine], (machine, running)
-    assert running == 14, "twelve tasks, and two slots kept for system health (2026-12-04)"
+    assert running == 12, "the deployment runs up to twelve tasks at once (2026-11-29)"
+    # The VM has room for the two slots system health keeps, which raise MH_MAX_SANDBOXES to 14 with their check.
+    assert (14 + 1) * (largest + database) + CONTROL_PLANE_GB <= MACHINE_MEMORY_GB[machine], machine
     policy = json.loads((ROOT / "config" / "task_policy.json").read_text())
     assert policy["max_parallel"] <= running, "the shipped task policy runs no more tasks than the VM holds"
 
