@@ -32,7 +32,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db
+from meta_harness import db, outbound
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.planner import planning, plans, specs
@@ -464,6 +464,26 @@ async def maybe_start(
     return task
 
 
+async def _say(texts: list[str]) -> list[str]:
+    """Each text through the writing pass, which ends with `said.checked`. A text the outbound pipeline stops
+    comes back empty."""
+    where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+
+    async def one(text: str) -> str:
+        try:
+            return str(await outbound.prepare(text, where)).strip()
+        except outbound.Blocked:
+            return ""
+
+    return list(await asyncio.gather(*(one(t) for t in texts)))
+
+
+async def _written(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The findings with what each says and the change it asks for run through the writing pass."""
+    texts = await _say([t for f in findings for t in (f["says"], f["change"])])
+    return [{**f, "says": texts[2 * n], "change": texts[2 * n + 1]} for n, f in enumerate(findings)]
+
+
 async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict | None:
     """Reads an ended review's findings into the plan's record, and sends the planner back for those that
     block when this run of reviews has a round left. Returns the review collected, or None when none ended."""
@@ -499,7 +519,7 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
             tags={"goal_id": goal["id"]},
         )
         return {**running, "state": state}
-    findings = parse(review, running["round"])
+    findings = await _written(parse(review, running["round"]))
     # What the reviewer says of its earlier findings, on the rows that hold them.
     fixed = {str(p.get("id") or "").strip(): bool(p.get("fixed")) for p in review.get("previous") or []}
     for row in this_run:
@@ -514,7 +534,7 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
         if changed != row["findings"]:
             await asyncio.to_thread(_set, goal["id"], row["version"], findings=changed)
     state = "done" if task["status"] == "closed" else "canceled" if task["status"] == "canceled" else "partial"
-    summary = str(review.get("summary") or "").strip()
+    summary = (await _say([str(review.get("summary") or "").strip()]))[0]
     await asyncio.to_thread(_set, goal["id"], running["version"], state=state, findings=findings, summary=summary)
     blocking = [f for f in findings if f["severity"] == BLOCKING]
     events.emit(
