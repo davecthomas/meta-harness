@@ -18,6 +18,7 @@ import { NeedButton } from "./needActions";
 import type { ServerNeed } from "../overview/needsYou";
 import { originals } from "./splits";
 import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../../components/Outside";
+import { withGoalPaused } from "../tasks/shownStatus";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -80,6 +81,8 @@ function shortRef(ref: string): string {
 // fix: Fix with AI on a card the sizing marks, for the goal named; onFixed gets the sizing an accept recorded.
 function IssueCard(props: {
   issue: IssueProgress;
+  // Its goal is paused, so its badge says whether its task holds, is pausing, or goes on.
+  goalPaused?: boolean;
   task?: Task;
   usd?: number;
   actions?: ReactNode;
@@ -98,6 +101,11 @@ function IssueCard(props: {
   const { issue, task } = props;
   const url = issueUrl(issue.ref);
   const to = issue.task_id ? `/tasks/${issue.task_id}` : null;
+  // A card with no task of its own, such as a split issue whose parts run in its place, opens its issue in its
+  // tracker, which lists the parts. Every card opens something.
+  const away = !to && url ? url : null;
+  const opens = Boolean(to || away);
+  const title = task?.name || task?.title || issue.title || shortRef(issue.ref);
   const checks = issue.checks?.state;
   const split = Boolean(issue.was_split);
   const held = issue.held_reason && !issue.task_id && !split && issue.state !== "closed" ? issue.held_reason : null;
@@ -110,11 +118,11 @@ function IssueCard(props: {
       withBorder
       p="xs"
       radius="sm"
-      onMouseEnter={to ? () => setHovered(true) : undefined}
-      onMouseLeave={to ? () => setHovered(false) : undefined}
+      onMouseEnter={opens ? () => setHovered(true) : undefined}
+      onMouseLeave={opens ? () => setHovered(false) : undefined}
       // Its title is a link to the task whose click area covers the card, below its controls (styles.css): a
       // click anywhere but a control opens the task, and so do Cmd-click and middle-click, in a new tab.
-      className={to ? "mh-card-link" : undefined}
+      className={opens ? "mh-card-link" : undefined}
       data-testid="issue-card"
       // The border the timeline and the graph use. A card that opens its task has the strong one under the pointer.
       style={{
@@ -127,17 +135,21 @@ function IssueCard(props: {
         <Text size="sm" fw={500} lineClamp={2} title={task?.title ?? issue.title ?? undefined}>
           {to ? (
             <Anchor component={Link} to={to} className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open task ${task?.title ?? issue.title ?? issue.ref}`}>
-              {task?.name || task?.title || issue.title || shortRef(issue.ref)}
+              {title}
+            </Anchor>
+          ) : away ? (
+            <Anchor href={away} target="_blank" rel="noreferrer" className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open issue ${title} in its tracker`}>
+              {title}
             </Anchor>
           ) : (
-            task?.name || task?.title || issue.title || shortRef(issue.ref)
+            title
           )}
         </Text>
         <Group gap={6}>
           {url ? <Anchor href={url} target="_blank" size="xs" ff="monospace">{shortRef(issue.ref)}</Anchor> : <Text size="xs" ff="monospace">{issue.ref}</Text>}
         </Group>
         <Group gap={6}>
-          {issue.task_status && <StatusBadge status={props.system ? "waits_outside" : issue.task_status} />}
+          {issue.task_status && <StatusBadge status={props.system ? "waits_outside" : withGoalPaused(issue.task_status, issue.task_reason_kind, Boolean(props.goalPaused))} />}
           <SizeBadge issue={issue} />
           {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">${props.usd.toFixed(2)}</Text>}
         </Group>
@@ -259,6 +271,8 @@ export function GoalBoard(props: {
   needs?: readonly ServerNeed[];
   // Called once a need's button did its work.
   onNeedDone?: () => void;
+  // The goal is paused: each card shows whether its task holds, is pausing, or goes on (withGoalPaused).
+  goalPaused?: boolean;
 }) {
   const need = needOf(props.needs ?? []);
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
@@ -294,6 +308,7 @@ export function GoalBoard(props: {
                   need={need(i)}
                   onNeedDone={props.onNeedDone}
                   system={held(i)}
+                  goalPaused={props.goalPaused}
                   fix={
                     goalId
                       ? {

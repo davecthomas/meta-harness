@@ -103,6 +103,11 @@ class TaskClient:
     def set_name(self, task_id: str, name: str) -> dict:
         return self._call("POST", f"/v1/tasks/{task_id}/name", json={"name": name})
 
+    def message(self, task_id: str, when: str, text: str = "", actor: str | None = None) -> dict:
+        """Queues an operator message for a running task: words for its run, stop, or its goal's pause or resume.
+        The scheduler hands it to the task's workflow."""
+        return self._call("POST", f"/v1/tasks/{task_id}/messages", actor=actor, json={"text": text, "when": when})
+
     def pending_messages(self) -> list[dict]:
         """Operator messages waiting to be handed to their task's workflow."""
         return self._call("GET", "/v1/messages/pending")["messages"]
