@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness.planner import plans
+from meta_harness.planner import plans, split_rule
 
 
 @dataclass
@@ -64,7 +64,7 @@ def part(plan: dict[str, Any], repos: list[str], problems: list[tuple[list[str],
         else i
         for i in items
     ]
-    if plans.validate(kept, repos, decided, issues):
+    if plans.validate(kept, repos, decided, issues, split_rule.max_parts()):
         return None
     return Sound(kept, decided, [{"name": n, "title": titles.get(n, n), "why": said} for n, said in why.items()])
 
