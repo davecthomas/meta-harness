@@ -144,11 +144,7 @@ def merge(
     """
     was = {d["draft_id"] for d in previous}
     by_id = {d["draft_id"]: d for d in changed}
-    removed = {
-        i["ref"]: (i.get("replaced_by") or []) if i["decision"] == SPLIT else []
-        for i in decisions
-        if i["ref"] in was and i["ref"] not in by_id and i["decision"] in (SPLIT, LEAVE_OUT)
-    }
+    removed = replaced(previous, changed, decisions)
     kept = [by_id.get(d["draft_id"], d) for d in previous if d["draft_id"] not in removed]
     merged = kept + [d for d in changed if d["draft_id"] not in was]
     out = []
@@ -158,6 +154,39 @@ def merge(
             draft = {**draft, "depends_on": [x for x in dict.fromkeys(waits) if x != draft["draft_id"]]}
         out.append(draft)
     return out, [i for i in decisions if i["ref"] not in was]
+
+
+def replaced(
+    previous: list[dict[str, Any]], changed: list[dict[str, Any]], decisions: list[dict[str, Any]]
+) -> dict[str, list[str]]:
+    """The previous plan's tasks a revising run removed, each with the tasks that replace it: its parts for a
+    task it split, none for one it left out."""
+    was = {d["draft_id"] for d in previous}
+    by_id = {d["draft_id"] for d in changed}
+    return {
+        i["ref"]: list(i.get("replaced_by") or []) if i["decision"] == SPLIT else []
+        for i in decisions
+        if i["ref"] in was and i["ref"] not in by_id and i["decision"] in (SPLIT, LEAVE_OUT)
+    }
+
+
+def renamed(items: list[dict[str, Any]], removed: dict[str, list[str]]) -> list[dict[str, Any]]:
+    """The goal's issues' decisions with each task a revision removed named by the tasks that replace it, through
+    any number of rounds. A split issue named its tasks by id: a revision that splits one of those tasks again,
+    or leaves it out, must not leave the issue naming a task the plan no longer has."""
+
+    def follow(name: str, seen: frozenset[str]) -> list[str]:
+        if name not in removed or name in seen:
+            return [name] if name not in removed else []
+        return [part for new in removed[name] for part in follow(new, seen | {name})]
+
+    out = []
+    for item in items:
+        names = list(item.get("replaced_by") or [])
+        if item.get("decision") == SPLIT and any(name in removed for name in names):
+            item = {**item, "replaced_by": list(dict.fromkeys(p for name in names for p in follow(name, frozenset())))}
+        out.append(item)
+    return out
 
 
 # The kinds of change to a plan's tasks, in the order they matter to someone deciding on it.
@@ -436,7 +465,7 @@ def problems(
             found += [
                 (
                     f"{ref}: is replaced by {d}, which is no draft of the plan",
-                    f"The planner split {said} into smaller tasks but didn't write them.",
+                    f"The plan splits {said} into tasks it doesn't have. Plan again to fix it.",
                 )
                 for d in missing
             ]
