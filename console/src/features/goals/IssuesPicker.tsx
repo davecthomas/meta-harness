@@ -4,6 +4,7 @@ import { LabelOption, useLabelSuggestions } from "./LabelField";
 import { IconPlus } from "@tabler/icons-react";
 import { api, issueUrl, type IssueProgress, type IssueSource, type SizingRecord } from "../../api";
 import { ErrorAlert } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { FixIssue, fixable, withSizing } from "./FixIssue";
 import { SizingDoubts, gapText } from "./sizing";
 import { close, index, keyOf, keysIn, match } from "./findIssues";
@@ -86,7 +87,7 @@ export function IssuesPicker(props: {
     setText("");
     setRefused([]);
     if (props.repos.length) setAvailable(props.repos);
-    else api.repos().then((r) => setAvailable(r.map((x) => x.name)), (err) => setError(String(err.message ?? err)));
+    else api.repos().then((r) => setAvailable(r.map((x) => x.name)), (err) => setError(errorText(err)));
   }, [props.opened, props.repos, props.chosen]);
 
   // Set while the field is being left: Mantine then clears its text, which would change the table's rows
@@ -114,7 +115,7 @@ export function IssuesPicker(props: {
     const pause = setTimeout(() => {
       finder.find([typed], available, props.source).then(
         ({ found }) => !stale && keep(found, typed),
-        (err) => !stale && setLooked({ text: typed, found: [{ key: typed, issue: null, why: err instanceof Error ? err.message : String(err) }] }),
+        (err) => !stale && setLooked({ text: typed, found: [{ key: typed, issue: null, why: errorText(err) }] }),
       );
     }, PAUSE_MS);
     return () => {
@@ -194,7 +195,7 @@ export function IssuesPicker(props: {
       }
       setRefused(why);
     } catch (err) {
-      setRefused([`${pasted.join(", ")} could not be read: ${err instanceof Error ? err.message : String(err)}. Paste them again.`]);
+      setRefused([`${pasted.join(", ")} could not be read: ${errorText(err)}. Paste them again.`]);
     } finally {
       setAdding(false);
     }
@@ -210,7 +211,7 @@ export function IssuesPicker(props: {
       await props.onPick([...picked]);
       props.onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }

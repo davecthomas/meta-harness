@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { call, query } from "../../client";
+import { errorText } from "../../components/ReadFailed";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 
 export interface FoundIssue {
@@ -65,7 +66,7 @@ export function useOpenIssues(opened: boolean, repos: string[], source?: IssueSo
         kept.set(key, list);
         if (!stale) setRead({ key, list, failed: list.error });
       },
-      (err) => !stale && setRead({ key, list: kept.get(key) ?? null, failed: err instanceof Error ? err.message : String(err) }),
+      (err) => !stale && setRead({ key, list: kept.get(key) ?? null, failed: errorText(err) }),
     );
     return () => {
       stale = true;
@@ -92,7 +93,7 @@ export function useDescriptions(opened: boolean, text: string, repos: string[], 
     const pause = setTimeout(() => {
       finder.search(text, repos, source).then(
         (r) => !stale && setFound({ key, issues: r.issues, more: r.more, failed: r.superseded ? "another search took its place. Change the text to search again" : r.error }),
-        (err) => !stale && setFound({ ...none, key, failed: err instanceof Error ? err.message : String(err) }),
+        (err) => !stale && setFound({ ...none, key, failed: errorText(err) }),
       );
     }, PAUSE_MS);
     return () => {
