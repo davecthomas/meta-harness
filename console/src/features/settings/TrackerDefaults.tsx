@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, Group, Text } from "@mantine/core";
 import { api, type TrackerChoices } from "../../api";
 import { InlineField } from "../../components/InlineField";
+import { errorText } from "../../components/ReadFailed";
 
 // What the signed-in user's new goals start with for a tracker, where it asks a choice of each goal: the Jira
 // project. Every user shares the Jira site the sysadmin set up, and each works in a project of their own. The
@@ -27,7 +28,7 @@ export function TrackerChoice({ scheme, setting, label, value, fallback, onCommi
   const [choices, setChoices] = useState<{ value: string; label: string }[] | null>(null);
   const [unread, setUnread] = useState<string | null>(null);
   useEffect(() => {
-    api.trackerChoices(scheme, setting).then(setChoices, (err) => setUnread(err instanceof Error ? err.message : String(err)));
+    api.trackerChoices(scheme, setting).then(setChoices, (err) => setUnread(errorText(err)));
   }, [scheme, setting]);
   const empty = fallback ? `${fallback}, the default` : "None yet";
   if (choices === null) {
@@ -57,7 +58,7 @@ export function AccountChoice({ scheme, title, project, value, onCommit }: { sch
     if (!project) return;
     api.trackerChoiceList(scheme, "assignee", { project }).then(
       (now) => !stale && setFound(now),
-      (err) => !stale && setUnread(err instanceof Error ? err.message : String(err)),
+      (err) => !stale && setUnread(errorText(err)),
     );
     return () => {
       stale = true;
