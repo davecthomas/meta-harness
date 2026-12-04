@@ -32,6 +32,7 @@ export const STATUSES: Record<string, StatusWords> = {
   active: { label: "Active", color: "teal", meaning: "It is running: it picks up its issues and runs a task for each." },
   paused: { label: "Paused", color: "yellow", meaning: "It picks up no issues and starts no tasks until someone resumes it." },
   not_started: { label: "Not started", color: "cyan", meaning: "It was saved and never started. Press Start to begin it." },
+  planned: { label: "Planned", color: "cyan", meaning: "Its plan is approved and its issues are created. Nothing is built until someone presses Build this plan." },
   stalled: { label: "Stalled", color: "orange", meaning: "It has tasks left and none of them is making progress." },
   budget_exhausted: { label: "Out of budget", color: "orange", meaning: "It spent its budget and its overage, and starts no task until someone raises the budget." },
   met: { label: "Met", color: "green", meaning: "All of its issues are done." },

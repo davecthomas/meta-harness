@@ -27,6 +27,7 @@ Before any of this, the prompt that asks a model for such a text carries the wri
 deslop stage's rewrite rarely has to run.
 """
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -41,6 +42,8 @@ SOURCES = (GENERATED, FIXED, PERSON)
 # title, which carries no provenance line.
 BODY, COMMENT, TITLE = "body", "comment", "title"
 KINDS = (BODY, COMMENT, TITLE)
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -128,11 +131,12 @@ async def prepare(text: str, context: Context) -> Checked:
         try:
             result = await stage.run(str(text), context)
         except Exception as err:  # noqa: BLE001 - a stage that fails passes the text on, unless it must block
-            outcome.error = f"{type(err).__name__}: {err}"
+            log.warning("outbound stage %s failed: %s: %s", stage.name, type(err).__name__, err)
+            outcome.error = str(err)
             report.append(outcome)
             if stage.blocks:
                 raise Blocked(
-                    f"the {stage.name} stage could not check the text ({outcome.error}), so it was not posted. "
+                    f"the {stage.name} stage could not check the text, so it was not posted. "
                     "Try again; if it keeps failing, read the service's log for the stage's error"
                 ) from err
             continue

@@ -18,6 +18,7 @@ from meta_harness.planner.sweep import LEFT_WITH_PULL_REQUEST, UNSTARTED_OR_RUNN
 
 # Every move a goal can offer, with what its button does. The console holds each one's label.
 MOVES = {
+    "build": "Build what the plan created: the goal takes in the plan's issues and its tasks begin.",
     "start": "Start the goal: it takes in its issues, or plans them, and its tasks begin.",
     "resume": "Make the goal active again, so its tasks start.",
     "raise_budget": "Raise the goal's budget so its tasks start and carry on.",
@@ -84,13 +85,21 @@ def budget_alert(goal: dict) -> dict[str, Any]:
     return {"state": state, "words": words, "title": title, "says": says}
 
 
+def planned_only(goal: dict) -> bool:
+    """Whether the goal only planned: its plan is approved and its issues created, and it waits, paused, for
+    Build this plan."""
+    return bool(goal.get("plan_only")) and goal.get("status") == "paused" and bool(goal.get("plan_approved_at"))
+
+
 def for_goal(goal: dict) -> list[str]:
     """The moves a person is offered for the goal now, best first: what moves it on, then the rest."""
     status = goal.get("status") or ""
     if status in ENDED:
         return ["reopen"]
     first: list[str] = []
-    if status == "paused" and not goal.get("started_at"):
+    if planned_only(goal):
+        first.append("build")
+    elif status == "paused" and not goal.get("started_at"):
         first.append("start")
     elif status in ("paused", "stalled"):
         first.append("resume")

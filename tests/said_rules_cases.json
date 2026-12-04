@@ -20,11 +20,6 @@
    "response.text[:200]"
   ]
  },
- "outbound/__init__.py": {
-  "class": [
-   "type(err).__name__"
-  ]
- },
  "outside.py": {
   "slice": [
    "why[:300]"

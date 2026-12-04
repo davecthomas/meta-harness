@@ -214,6 +214,9 @@ class GoalIn(BaseModel):
     # Whether approving its plan makes an epic, with the plan's tasks under it (epics.py). Left out: only for a
     # goal with a specification. A goal that names a parent makes none.
     create_epic: bool | None = None
+    # True: plan and decompose the work only. Approving the plan creates its issues, and the goal then stops,
+    # paused, with nothing built, until Build this plan resumes it. Only for a goal that is planned.
+    plan_only: bool | None = None
 
 
 class CancelIn(BaseModel):
@@ -1867,6 +1870,8 @@ def create_app(
             "planned": planned or planning.plans_every_goal(),
             "source": goal_source(body, assigned),
         }
+        # Only a goal that is planned can stop at its plan: one that takes its issues as they are has none.
+        fields["plan_only"] = bool(body.plan_only and fields["planned"])
         try:
             with app.state.pool.connection() as conn:
                 goal = store.create(conn, who, store.NewGoal(**{**fields, "repos": names}))
@@ -2400,6 +2405,10 @@ def create_app(
         )
         if current["status"] == "paused":
             await asyncio.to_thread(tell_running, goal_id, "resume", who)
+        if goal.get("plan_only"):
+            # Build this plan: the goal that only planned now builds what it planned, and a later plan of it
+            # builds too.
+            goal = await asyncio.to_thread(change, goal_id, who, plan_only=False)
         if "started_at" in changed:
             asyncio.create_task(sweep_one(goal))
         return goal
@@ -2454,7 +2463,12 @@ def create_app(
         return asdict(await sweep_one(goal))
 
     async def activate(goal_id: str, who: str) -> None:
-        """An approved plan's goal becomes active, and its first sweep takes the created issues in."""
+        """An approved plan's goal becomes active, and its first sweep takes the created issues in. A goal that
+        only plans stops instead, paused: its issues exist, and nothing is built until Build this plan
+        resumes it. No sweep takes a paused goal's issues in, and its epic stays open."""
+        if load(goal_id).get("plan_only"):
+            await asyncio.to_thread(move_with, goal_id, who, "paused", {"planning"})
+            return
         goal, _ = await asyncio.to_thread(move_with, goal_id, who, "active", {"planning"})
 
         async def start() -> None:
