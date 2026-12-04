@@ -1,5 +1,6 @@
 """The outbound pipeline's stages, in the order they run (outbound/__init__.py)."""
 
+import hashlib
 import logging
 import re
 
@@ -16,7 +17,7 @@ from meta_harness.outbound import (
     Result,
     credentials,
 )
-from meta_harness.run_service import provenance, writing
+from meta_harness.run_service import events, provenance, writing
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +92,26 @@ class Deslop(Stage):
         [outcome] = await writing.check_all([text])
         if outcome is None:
             return Result(text)
+        if outcome.emptied:
+            # A post with every sentence left out is not sent. Admins see the text as written.
+            as_written = outcome.before or text
+            events.emit(
+                "post_withheld",
+                {
+                    "destination": context.destination,
+                    "kind": context.kind,
+                    "text": as_written,
+                    "reason": "every sentence broke the writing rule",
+                },
+                actor="outbound",
+                event_id=events.stable_id("post_withheld", hashlib.sha256(as_written.encode()).hexdigest()[:16]),
+            )
+            return Result(
+                text,
+                detail=outcome,
+                blocked="every sentence of it broke the writing rule, so it was withheld. Rewrite the text in plain, "
+                "short sentences that state facts",
+            )
         note = "rewritten by the writing pass" if outcome.kept else outcome.reason
         return Result(outcome.text, note=note, detail=outcome)
 
