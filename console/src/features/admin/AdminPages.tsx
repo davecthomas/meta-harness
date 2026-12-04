@@ -4,6 +4,8 @@ import { Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text, Title } from
 import { Decisions } from "./Decisions";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, Facts, PageHeader, when } from "../../components/ui";
+import { Details } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
 
 const REPO_URL = "https://github.com/davecthomas/meta-harness";
 
@@ -11,7 +13,7 @@ export function DeploysPage() {
   const [deployed, setDeployed] = useState<{ version: string; commit: string | null; revision: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.deploys().then(setDeployed, (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.deploys().then(setDeployed, (err) => setError(errorText(err)));
   }, []);
   return (
     <>
@@ -38,7 +40,7 @@ export function AuditPage() {
   const [events, setEvents] = useState<MhEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.recentEvents(AUDITED, 200).then((found) => setEvents([...found].reverse()), (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.recentEvents(AUDITED, 200).then((found) => setEvents([...found].reverse()), (err) => setError(errorText(err)));
   }, []);
   return (
     <>
@@ -58,7 +60,10 @@ export function AuditPage() {
             <Table.Tr key={e.event_id}>
               <Table.Td><Text size="sm" c="dimmed">{when(e.time_utc)}</Text></Table.Td>
               <Table.Td><Text size="sm">{e.actor ?? "Muxxy"}</Text></Table.Td>
-              <Table.Td><Text size="sm">{describeAudit(e)}</Text></Table.Td>
+              <Table.Td>
+                <Text size="sm">{describeAudit(e)}</Text>
+                {e.event_type === "kill_switch_changed" && typeof e.payload.reason === "string" && e.payload.reason && <Details label="Reason">{e.payload.reason}</Details>}
+              </Table.Td>
             </Table.Tr>
           ))}
         </DataTable>
@@ -74,7 +79,7 @@ export function describeAudit(e: MhEvent): string {
   if (e.event_type === "user_invited") return `Invited ${p.email} as ${p.role === "admin" ? "an admin" : "a regular user"}`;
   if (e.event_type === "user_role_changed") return `Made ${p.email} ${p.to === "admin" ? "an admin" : "a regular user"}`;
   if (e.event_type === "user_deprovisioned") return `Ended ${p.email}'s access`;
-  if (e.event_type === "kill_switch_changed") return `${p.engaged ? "Turned the kill switch on" : "Lifted the kill switch"}${p.reason ? `: ${p.reason}` : ""}`;
+  if (e.event_type === "kill_switch_changed") return `${p.engaged ? "Turned the kill switch on" : "Lifted the kill switch"}`;
   const verb = p.origin === "rollback" ? `rolled ${p.kind} back to version ${p.rolled_back_from}, as` : `saved ${p.kind}`;
   return `${verb} version ${p.version}${p.note ? `: ${p.note}` : ""}`;
 }
