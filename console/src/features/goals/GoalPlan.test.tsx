@@ -123,11 +123,11 @@ test("an invalid plan lists its reasons in plain words and can't be approved", a
 });
 
 test("while the planner writes a new version, the last version's problems are not shown", async () => {
-  const invalid = { invalid: ["jira:VL-1: is replaced by gone-draft, which is no draft of the plan"], invalid_said: ["The planner split VL-1 into smaller tasks but didn't write them."] };
+  const invalid = { invalid: ["jira:VL-1: is replaced by gone-draft, which is no draft of the plan"], invalid_said: ["The plan splits VL-1 into tasks it doesn't have. Plan again to fix it."] };
   show(planned(invalid, { planning_task_id: "t-plan-2", planning_asked_at: "2026-11-10T10:05:00Z" } as Partial<Plan>));
   await screen.findByTestId("plan-drafting");
   expect(screen.queryByTestId("plan-invalid")).toBeNull();
-  expect(screen.queryByText(/split VL-1/)).toBeNull();
+  expect(screen.queryByText(/splits VL-1/)).toBeNull();
   cleanup();
 
   // At YOLO the drafting line says, once, that the last version had problems and Muxxy is planning again.
@@ -138,11 +138,11 @@ test("while the planner writes a new version, the last version's problems are no
 });
 
 test("at YOLO, a version Muxxy is about to plan again says so in place of asking", async () => {
-  const invalid = { invalid: ["x"], invalid_said: ["The planner split VL-1 into smaller tasks but didn't write them."] };
+  const invalid = { invalid: ["x"], invalid_said: ["The plan splits VL-1 into tasks it doesn't have. Plan again to fix it."] };
   show(planned(invalid, { decision: { state: "cannot_approve", says: "Muxxy is planning again.", buttons: [], acts: "replan" } } as Partial<Plan>), { ...GOAL, autonomy: "yolo" } as Goal);
   const box = await screen.findByTestId("plan-invalid");
   expect(within(box).getByText("This version had problems. Muxxy is planning again.")).toBeTruthy();
-  expect(within(box).getByText(/split VL-1/)).toBeTruthy();
+  expect(within(box).getByText(/splits VL-1/)).toBeTruthy();
 });
 
 test("an edit is held until saved as the next version, and the plan can't be approved before that", async () => {

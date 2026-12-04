@@ -553,9 +553,12 @@ async def gather(
     summary, gaps = plans.latest_summary(of("plan_summarized"))
     choices = plans.latest_choices(of("plan_summarized"), gaps)
     if base:
+        removed = plans.replaced(list(base.get("drafts") or []), drafts, decided)
         drafts, decided = plans.merge(list(base.get("drafts") or []), drafts, decided)
         again = {item["ref"] for item in decided}
-        decided = [*(i for i in base.get("items") or [] if i["ref"] not in again), *decided]
+        # An issue the base split names its tasks by id: a task this run split again or left out is renamed to
+        # what replaced it, so the issue never names a task the plan no longer has.
+        decided = [*plans.renamed([i for i in base.get("items") or [] if i["ref"] not in again], removed), *decided]
         if not of("plan_summarized"):
             summary, gaps = str(base.get("summary") or ""), list(base.get("gaps") or [])
             choices = dict(base.get("gap_choices") or {})

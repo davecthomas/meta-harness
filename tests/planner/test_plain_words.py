@@ -132,7 +132,7 @@ def test_a_split_into_tasks_never_written_is_said_once_by_the_issues_key():
     plan = {"invalid": plans.validate(drafts, REPOS, items, issues), "drafts": drafts, "items": items, "issues": issues}
 
     assert len(plan["invalid"]) == 2, "the model is told of each draft it did not write"
-    assert plans.said(plan, REPOS) == ["The planner split VL-14696 into smaller tasks but didn't write them."]
+    assert plans.said(plan, REPOS) == ["The plan splits VL-14696 into tasks it doesn't have. Plan again to fix it."]
 
 
 def test_a_cycle_names_its_tasks_by_title_and_a_muxxy_task_by_its_title():
@@ -182,7 +182,7 @@ def test_the_decision_bar_and_needs_you_read_the_plain_reasons():
     decision = actions.plan_decision(goal, plan)
     [need] = actions.for_goal(goal, [], [], plan)
 
-    plain = "The planner split VL-14696 into smaller tasks but didn't write them."
+    plain = "The plan splits VL-14696 into tasks it doesn't have. Plan again to fix it."
     assert decision["says"] == f"This plan can't be approved yet. {plain}"
     assert need["action"] == "fix_plan"
     assert need["what"] == f"The plan can't be approved yet. {plain} Plan again to fix it."
@@ -326,7 +326,7 @@ def test_an_updates_facts_say_the_plan_plainly_with_no_model_id():
     found = updates.facts(goal, [], [], plan, review=review, acting="replan")
 
     assert found["plan"]["cannot_be_approved_because"] == [
-        "The planner split VL-14696 into smaller tasks but didn't write them."
+        "The plan splits VL-14696 into tasks it doesn't have. Plan again to fix it."
     ]
     assert "model" not in found["plan"]["review"]
     assert found["plan"]["muxxy_is_taking"] == "Muxxy is planning again."

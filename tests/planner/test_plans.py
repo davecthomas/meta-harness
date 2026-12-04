@@ -220,3 +220,35 @@ def test_a_draft_that_names_a_whole_top_level_directory_gets_a_gap_saying_what_i
     assert gap.startswith("Capture summaries names the whole tests directory as its paths")
     assert gap.endswith("Name the files it changes instead")
     assert plans.broad_paths("Paths: tests, src, docs/x.md") == ["tests", "src"]
+
+
+def test_a_task_a_revision_splits_again_is_renamed_in_the_issue_that_named_it():
+    """On 2026-12-04 a YOLO goal's issues kept naming tasks a resize had split again, and every later version
+    was invalid. A revision's removed tasks are followed to what replaced them, through any number of rounds."""
+    from meta_harness.planner import plans
+
+    def draft(draft_id: str) -> dict:
+        return {"draft_id": draft_id, "title": draft_id, "body": "", "depends_on": [], "repo": "o/r"}
+
+    previous = [draft("a"), draft("b")]
+    changed = [draft("a1"), draft("a2"), draft("b1")]
+    decisions = [
+        {"ref": "a", "decision": "split", "replaced_by": ["a1", "a2"]},
+        {"ref": "b", "decision": "split", "replaced_by": ["b1"]},
+    ]
+    removed = plans.replaced(previous, changed, decisions)
+    assert removed == {"a": ["a1", "a2"], "b": ["b1"]}
+    items = [
+        {"ref": "jira:VL-1", "decision": "split", "replaced_by": ["a", "b"]},
+        {"ref": "jira:VL-2", "decision": "keep", "replaced_by": []},
+    ]
+    assert plans.renamed(items, removed) == [
+        {"ref": "jira:VL-1", "decision": "split", "replaced_by": ["a1", "a2", "b1"]},
+        {"ref": "jira:VL-2", "decision": "keep", "replaced_by": []},
+    ]
+    # A second round renames through the first, a task left out drops away, and a cycle ends.
+    assert plans.renamed(items, {"a": ["a1"], "a1": ["a1x"], "b": []}) == [
+        {"ref": "jira:VL-1", "decision": "split", "replaced_by": ["a1x"]},
+        items[1],
+    ]
+    assert plans.renamed(items, {"a": ["b"], "b": ["a"]})[0]["replaced_by"] == []
