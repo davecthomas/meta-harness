@@ -243,6 +243,7 @@ KINDS: dict[str, Kind] = {
     "goal_not_active": Kind(
         "The task's goal is {goal}, so the task does not start.", "Resume the goal to let it start."
     ),
+    "paused_goal_waits": Kind("The task's goal is paused.", "Resume the goal, and Muxxy goes on with it."),
     "queued": Kind("The task is queued.", "Muxxy starts it as soon as there is room."),
     "blocked_on_stuck": Kind(
         "The task waits on {key}, whose task has stopped.",
