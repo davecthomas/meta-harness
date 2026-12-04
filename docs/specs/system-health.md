@@ -1,6 +1,6 @@
 # System health: Muxxy finds, files and fixes its own problems
 
-Status: asked for by the owner on 2026-12-04. Not built. An epic: the stories are at the end.
+Status: asked for by the owner on 2026-12-04. Not built. Epic VL-15199, with stories VL-15200 to VL-15207 in the order at the end.
 
 ## Why
 
@@ -342,11 +342,12 @@ The epic's stories, in build order. Each is one pull request. The `Paths:` keep 
    its model in a `health_issue` section of `config/planner.json`. `derive()` reads that file section by
    section, so a new section alone is never read. Paths: `src/meta_harness/config`,
    `config/planner.json`, `console/src/features/admin`.
-3. **The Health page, and Needs you without log lines.** The page, the buttons by state, the new actions in
-   `planner/actions.py` and `fix_problem` no longer served. Paths: `src/meta_harness/planner/actions.py`,
+3. **The Health page, and Needs you without log lines.** The page with Dismiss, Open logs and the kind change,
+   and `fix_problem` no longer served. File issue comes with story 4, and Fix it with story 7. Paths: `src/meta_harness/planner/actions.py`,
    `src/meta_harness/planner/needs.py`, `console/src/features/admin`, `console/src/features/overview`.
 4. **Filing the issue.** Drafting, `outbound.prepare`, the forced redaction, the signature check, comments
-   while filed. Paths: `src/meta_harness/health`, `src/meta_harness/outbound`.
+   while filed, the File issue button and `file_health_issue`. Paths: `src/meta_harness/health`,
+   `src/meta_harness/outbound`, `src/meta_harness/planner/actions.py`, `console/src/features/admin`.
 5. **Sysadmin goals.** `audience`, `may_see`, `goal_clause`, `event_clause`, the `system` owner, costs and
    the System line. Paths: `src/meta_harness/owners.py`, `src/meta_harness/planner/store.py`,
    `src/meta_harness/planner/migrations`, `src/meta_harness/costs`.
@@ -354,15 +355,18 @@ The epic's stories, in build order. Each is one pull request. The `Paths:` keep 
    `MH_MAX_SANDBOXES` 14, the n2-standard-48 and the deploy memory test. Paths: `src/meta_harness/scheduler`,
    `src/meta_harness/config/kinds.py`, `config/task_policy.json`, `deploy/`, `tests/test_deploy.py`,
    `tests/scheduler`, `console/src/features/tasks/hold.ts`, `console/src/api.ts`.
-7. **Automatic start and verification.** `auto_start`, its limits, `fix merged`, `verified` and
-   `regressed`. Paths: `src/meta_harness/health`, `src/meta_harness/planner/sweep.py`.
+7. **Starting fixes, automatic start and verification.** Fix it and `start_health_goal`, `auto_start` and its
+   limits, `fix merged`, `verified` and `regressed`. `fix merged` waits for the repo's `deploy_check` to pass on a
+   commit that holds the merge. Paths: `src/meta_harness/health`, `src/meta_harness/planner/sweep.py`,
+   `src/meta_harness/planner/actions.py`, `console/src/features/admin`.
 8. **Inbox items that inform.** Informing items apart from needs, and the notifications table. Paths:
    `console/src/components/Inbox.tsx`, `src/meta_harness/planner/needs.py`.
 
 Stories 1 and 2 can run at once. Story 3 needs 1 and 2: it registers the page in the same admin feature
-story 2 edits. Story 4 needs 1 and 2, for the table and the settings. Story 5 needs 1. Story 6 needs 2,
-because both edit `src/meta_harness/config/kinds.py`. After those waits, stories 3, 4, 5 and 6 can run at
-once: their paths do not overlap. Story 7 needs 4, 5 and 6. Story 8 needs 3. Stories 7 and 8 can run at once.
+story 2 edits. Story 5 needs 1. Story 6 needs 2, because both edit `src/meta_harness/config/kinds.py`. Stories
+3, 5 and 6 can then run at once. Story 4 needs 3, for the page its button goes on. Story 8 needs 3. Story 7
+needs 4, 5 and 6. Story 6 stops the VM to change its machine type, so its pull request says to pause running
+goals before it merges.
 
 ## Bugs found on the way
 
