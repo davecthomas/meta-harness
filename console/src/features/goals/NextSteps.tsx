@@ -4,6 +4,8 @@ import { IconArrowRight, IconBulb } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
 import { call } from "../../client";
 import { VoiceMark } from "../../components/Voice";
+import { Said } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 
 // A goal's next steps as the planner serves them (planner/next_steps.py): what it would do next if it carried
@@ -47,7 +49,7 @@ function Step({ step, goalId, onStarted }: { step: NextStep; goalId: string; onS
       void reloadNeeds();
       onStarted(made.goal_id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       setStarting(false);
     }
   }
@@ -57,7 +59,7 @@ function Step({ step, goalId, onStarted }: { step: NextStep; goalId: string; onS
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
         <Stack gap={2} style={{ flex: "1 1 320px" }}>
           <Text fw={650}>{step.title}</Text>
-          <Text size="sm">{step.why}</Text>
+          <div><Said raw={step.why} /></div>
           <Anchor component="button" type="button" size="sm" style={{ alignSelf: "flex-start" }} aria-expanded={shown} onClick={() => setShown((now) => !now)}>
             {shown ? "Hide the goal this would start" : "Show the goal this would start"}
           </Anchor>
@@ -113,7 +115,7 @@ export function NextSteps({ goalId, ended, planning = false, watch = "" }: { goa
         (err) => {
           if (!current) return;
           // A running goal's page asked for nothing: a read that fails there is not worth a red box.
-          if (writes) setError(err instanceof Error ? err.message : String(err));
+          if (writes) setError(errorText(err));
         },
       );
     void load();
@@ -182,7 +184,7 @@ export function NextSteps({ goalId, ended, planning = false, watch = "" }: { goa
           </Group>
         )}
         {error && <Alert color="red" variant="light" p="xs" role="alert">{error}</Alert>}
-        {read?.stale && read.why && <Text size="sm" c="dimmed">These are older than the goal: {read.why}.</Text>}
+        {read?.stale && read.why && <div data-testid="next-steps-stale"><Text size="sm" c="dimmed" span>These are older than the goal: </Text><Said raw={read.why} /></div>}
         {steps.map((step) => <Step key={step.id} step={step} goalId={goalId} onStarted={(id) => navigate(`/goals/${id}`)} />)}
         {steps.length > 0 && (
           <Text size="sm" c="dimmed" data-testid="next-steps-says">

@@ -18,6 +18,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -507,11 +508,22 @@ KINDS: dict[str, Kind] = {
     "merge_fix_unresolved": Kind(
         "The fix for {checks} after {pr} did not merge.", "The Task Manager takes the next step."
     ),
+    # --- What a goal's page says of work it waits for (served with the goal: `awaited`) ---
+    "goal_tasks_awaited": Kind(
+        "The goal has no tasks yet.", "Once you approve the plan, Muxxy makes its tasks at {sweep}."
+    ),
+    "goal_issues_awaited": Kind(
+        "Muxxy picks up an issue for this goal at {sweep}.",
+        "Press Check for new issues now to read the goal's issues right away.",
+    ),
 }
 
+# The kinds a goal is served with, which no workflow or rule records.
+GOAL_KINDS = frozenset({"goal_tasks_awaited", "goal_issues_awaited"})
+
 # The kinds the Task Manager records (supervisor/rules.py), and those a task's run records (run_service/workflows.py).
-RUN_KINDS = frozenset(list(KINDS)[list(KINDS).index("run_started") :])
-DECISION_KINDS = frozenset(KINDS) - RUN_KINDS
+RUN_KINDS = frozenset(list(KINDS)[list(KINDS).index("run_started") :]) - GOAL_KINDS
+DECISION_KINDS = frozenset(KINDS) - RUN_KINDS - GOAL_KINDS
 
 
 def _scrub(text: str) -> str:
@@ -689,6 +701,7 @@ class _Facts(dict):
             "on": "its checks",
             "system_name": "an outside system",
             "at": "the end of its wait",
+            "sweep": "its next sweep",
         }
         return defaults.get(key, "")
 
@@ -977,3 +990,20 @@ def served(
 def sentences(text: str) -> int:
     """How many sentences a text runs to: a stop followed by a space or the end ends one."""
     return len([part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part])
+
+
+def awaited(swept_at: str | None, interval: float) -> dict[str, Any]:
+    """What a goal's page says of the work it waits for: the sentences for a goal with no tasks and for one with
+    no issues, each served with `until`, the time of the goal's next sweep. That is the last sweep's time plus the
+    planner's interval; with no sweep yet, or no timed sweep, no time is promised."""
+    facts: dict[str, Any] = {}
+    try:
+        when = datetime.fromisoformat(swept_at).astimezone(UTC) + timedelta(seconds=interval) if swept_at else None
+    except ValueError:
+        when = None
+    if when and interval > 0 and when > datetime.now(UTC):
+        facts = {"sweep": f"{when:%H:%M} UTC", "until": when.isoformat()}
+    return {
+        "tasks": served("", "goal_tasks_awaited", facts),
+        "issues": served("", "goal_issues_awaited", facts),
+    }
