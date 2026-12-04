@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { reloadNeeds, useNeedsYou } from "../../overview/needsYou";
+import { Said } from "../../../components/Said";
 import { UnstickGoal } from "../Unstick";
 import { GoalBoard, GoalGraph, GoalProgress, needOf } from "../GoalBoard";
 import { heldBy, useOutside } from "../../../components/Outside";
@@ -35,8 +36,9 @@ function Refreshed({ at, error }: { at: number | null; error: string | null }) {
 }
 
 // The goal's issues in a box that scrolls and folds once there are some; an empty goal's one line needs no box.
-function ListBox({ count, children }: { count: number; children: ReactNode }) {
-  return <ScrollFold count={count} what={`the ${count} issues`}>{children}</ScrollFold>;
+// split: how many of them were split into tasks, which the progress above counts in their place.
+function ListBox({ count, split, children }: { count: number; split: number; children: ReactNode }) {
+  return <ScrollFold count={count} what={`the ${count} issues${split ? ` (${split} split into tasks)` : ""}`}>{children}</ScrollFold>;
 }
 
 // The goal's work: what is stuck, failed or set aside, how far it has come, and its issues as a board, graph or table.
@@ -127,7 +129,7 @@ export function WorkTab(props: GoalTabProps) {
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
       {progress && <SetAsideIssues goalId={goal.id} issues={progress} ended={!open} onChanged={() => reload()} />}
       {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
-      <ListBox count={issues.length}>
+      <ListBox count={issues.length} split={(progress ?? []).filter((i) => i.split_in_place).length}>
       {issues.length > 0 && progress && shownView === "board" ? (
         <GoalBoard
           issues={working}
@@ -197,7 +199,7 @@ export function WorkTab(props: GoalTabProps) {
                 <Table.Td>
                   {/* A task an outside system holds says that, whatever its own status (components/Outside.tsx). */}
                   {task ? <StatusBadge status={heldBy(task) ? "waits_outside" : task.status} /> : i.refused_reason && <StatusBadge status="refused" />}
-                  {i.refused_reason && <Text size="sm" c="dimmed" mt={4}>{i.refused_reason}</Text>}
+                  {i.refused_reason && <Text size="sm" c="dimmed" mt={4} component="div"><Said raw={i.refused_reason} /></Text>}
                 </Table.Td>
                 <Table.Td onClick={(e) => e.stopPropagation()}>
                   {task?.pr_url && <PrLink url={task.pr_url} />}
@@ -218,10 +220,10 @@ export function WorkTab(props: GoalTabProps) {
       ) : goal.status === "planning" ? (
         <Empty>No tasks yet. They're created when you approve the plan.</Empty>
       ) : goal.tracker === "mh" ? (
-        <Empty>No tasks yet. Once you approve the plan, its tasks appear here within a minute.</Empty>
+        <Empty>{goal.awaited ? <Said served={goal.awaited.tasks} /> : "No tasks yet."}</Empty>
       ) : (
         <Empty>
-          No issues yet. {goal.label ? <>Label an open issue <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in one of the goal's repos, or pick issues with Add issues.</> : "Pick issues with Add issues."} Muxxy picks them up within a minute, or right away when you press Check for new issues now.
+          No issues yet. {goal.label ? <>Label an open issue <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in one of the goal's repos, or pick issues with Add issues.</> : "Pick issues with Add issues."} {goal.awaited && <Said served={goal.awaited.issues} />}
         </Empty>
       )}
       </ListBox>

@@ -7,6 +7,7 @@ import { PlanBody } from "../../plan/PlanPage";
 import { ApprovedPlan } from "../GoalPlan";
 import { goalChanged } from "../goalSync";
 import { Empty, ErrorAlert } from "../../../components/ui";
+import { errorText } from "../../../components/ReadFailed";
 import type { GoalTabProps } from "./types";
 
 // The plan: laid out for its decision while the goal is planned, and as approved after that. A need about the
@@ -27,7 +28,7 @@ function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
   useEffect(() => {
     api.goalPlan(goal.id).then(
       (found) => { setShown(found); setError(null); },
-      (err) => { setShown(null); setError(`Could not read the plan: ${err instanceof Error ? err.message : String(err)}. Reload the page to try again.`); },
+      (err) => { setShown(null); setError(`Could not read the plan: ${errorText(err)}. Reload the page to try again.`); },
     );
   }, [goal]);
   if (error) return <ErrorAlert error={error} />;

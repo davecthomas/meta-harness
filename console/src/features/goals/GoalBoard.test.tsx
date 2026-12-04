@@ -203,7 +203,7 @@ test("an issue's standing is the planner's words, or the outside system it waits
 
 test("progress counts done issues and spend against the budget", () => {
   renderIn(<GoalProgress issues={ISSUES} spend={{ "t-3": 1.25, "t-5": 2.5 }} budget="10" />);
-  expect(screen.getByText("1 of 8 issues done")).toBeTruthy();
+  expect(screen.getByText("1 of 8 tasks done")).toBeTruthy();
   expect(screen.getByText(/\$3.75 spent of \$10.00 · about \$30.00 to finish/)).toBeTruthy();
 });
 
@@ -236,5 +236,5 @@ test("a split issue offers its part's need, and the progress figure counts its p
   const part = (n: number, column: string) => ({ ref: `github:o/r#${n}`, column }) as unknown as IssueProgress;
   const issues = [{ ...split, column: "attention" } as IssueProgress, part(11, "done"), part(12, "attention")];
   render(<MantineProvider theme={theme}><GoalProgress issues={issues} spend={{}} budget={null} /></MantineProvider>);
-  expect(screen.getByText("1 of 2 issues done")).toBeTruthy();
+  expect(screen.getByText("1 of 2 tasks done")).toBeTruthy();
 });
