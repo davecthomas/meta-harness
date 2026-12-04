@@ -144,7 +144,8 @@ export interface Ref {
 // The words to show: the server's at the reader's voice when it sent them, else the reason cleaned here, which
 // is what an event or a task from before kinds has.
 export function sayServed(served: Partial<Served> | null | undefined, raw?: string | null, at: Voice = current): string {
-  const words = served?.voices?.[`${at.tone}.${at.detail}`];
+  const { tone, detail } = at;
+  const words = served?.voices?.[`${tone}.${detail}`];
   if (words) return words;
   return say(served?.raw ?? raw, at);
 }

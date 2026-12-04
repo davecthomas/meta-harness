@@ -23,6 +23,7 @@ const PERMANENT: Record<string, string> = {
   "features/config/ProfilesView.tsx": "an admin's own profile text, shown as they wrote it",
   "features/config/PlanningView.tsx": "an admin's own planning text, shown as they wrote it",
   "components/Terminal.tsx": "a run's terminal output, shown as it ran",
+  "terminal.ts": "a run's output, shown as it ran",
   "features/tasks/Changes.tsx": "a pull request's changes, shown as they are",
 };
 
