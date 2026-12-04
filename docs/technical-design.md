@@ -168,6 +168,12 @@ first versions.
 - At startup, the planner adds new shipped entries as versions with origin `shipped`. An admin's change or removal
   stays. Locked skills always match their shipped files. Tiers are never added, since that would change routing.
   `config/store.py` has the rules.
+- `system_health` holds the sysadmin's System health settings (`health/settings.py`). Its first version is
+  `config/system_health.json`, fitted to the deployment so it passes the save's check. The planner falls back on a bad
+  `suggestions`, `file_issues` or `high.*`. Any other bad value turns System health off, and Needs you names it. The
+  planner never stops for one, since it serves the page that fixes it. After startup it checks the issue type and
+  the assignee against the tracker's lists, and a name they lack turns System health off too. An empty project,
+  issue type, repo or assignee keeps it off until set.
 
 ## ai-api-unified
 
@@ -1904,6 +1910,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   problem was logged, the kind its log call marked (`extra={"problem": "setup"}`) and the tasks and goals it named.
   Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
+  The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.
 - **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the
   [grant counter](#spend), not the gateway's cost log.

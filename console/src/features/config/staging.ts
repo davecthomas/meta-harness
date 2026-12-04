@@ -106,7 +106,15 @@ const JOBS: [string, string][] = [
   ["write", "Write goals and issues"],
   ["report", "Report on work"],
   ["clean_up", "Clean up text"],
+  ["health_issue", "Write a System health issue"],
   ["similar_goals", "Find similar goals"],
+];
+
+// The System health settings a refused save's reason can name.
+const SYSTEM_HEALTH_FIELDS = [
+  "suggestions", "file_issues", "auto_start", "tracker", "project", "issue_type", "label", "assignee", "repo",
+  "high.per_day", "high.spread", "high.hours", "goal_budget_mode", "goal_budget", "monthly_budget", "starts_per_day",
+  "autonomy", "auto_merge",
 ];
 
 // The field a reason names after its "<name>: " prefix: "<name>: resources.memory_gb must be ..." is about
@@ -175,6 +183,10 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
     if (reason.startsWith("updates")) return "updates";
     if (reason.startsWith("voice")) return "voice";
     return ["candidate", "max_usd", "goals", "max_issues", "issue_chars", "track_new_tasks", "suggest_fixes"].find((key) => reason.startsWith(`${key} `)) ?? null;
+  }
+  // System health: each reason starts with the setting it is about, a line as "high.per_day".
+  if (kind === "system_health") {
+    return SYSTEM_HEALTH_FIELDS.find((key) => reason.startsWith(`${key} `)) ?? null;
   }
   if (reason.startsWith("max_parallel")) return "max_parallel";
   if (reason.startsWith("review.reviewers") || reason.startsWith("reviewer ")) return "reviewers";

@@ -1,0 +1,261 @@
+"""The sysadmin's System health settings: the shipped file passes, a bad safe value falls back, and any other
+turns System health off with its reason, never stopping the planner (docs/specs/system-health.md, The settings)."""
+
+import asyncio
+import json
+from decimal import Decimal
+
+import pytest
+
+from meta_harness import fallback
+from meta_harness.config import kinds, store
+from meta_harness.health import rules, settings
+from meta_harness.run_service.paths import REPO_ROOT
+
+TRACKERS = {
+    "default": "jira",
+    "trackers": {
+        "github": {},
+        "jira": {"site": "https://example.atlassian.net", "default_project": "VL", "projects": {"VL": {}, "OPS": {}}},
+    },
+}
+REPOS = {"repos": {"davecthomas/meta-harness": {}, "o/r": {}}}
+POLICY = {"max_goal_usd": "100.00"}
+OTHERS = {"trackers": TRACKERS, "repos": REPOS, "task_policy": POLICY}
+
+
+@pytest.fixture
+def document() -> dict:
+    return {**settings.shipped(), "project": "VL"}
+
+
+@pytest.fixture(autouse=True)
+def no_fallbacks(monkeypatch):
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(settings, "_LISTED", {})
+    monkeypatch.setattr(settings, "_report", None)
+
+
+def served(monkeypatch, document: dict, others: dict = OTHERS) -> None:
+    """The planner reads this document and these other kinds."""
+    monkeypatch.setattr(store, "current_document", lambda kind: document if kind == "system_health" else others[kind])
+
+
+def test_the_shipped_file_holds_the_specs_defaults_and_passes(document):
+    shipped = settings.shipped()
+    assert shipped["suggestions"] is True and shipped["file_issues"] == "ask" and shipped["auto_start"] == "off"
+    assert shipped["tracker"] == "jira" and shipped["issue_type"] == "Bug" and shipped["assignee"] == ""
+    assert shipped["label"] == settings.SHIPPED_LABEL == "muxxy-sysadmin-system-health"
+    assert shipped["repo"] == "davecthomas/meta-harness"
+    assert shipped["high"] == {"per_day": 20, "spread": 3, "hours": 6}
+    assert rules.Lines() == rules.Lines(**shipped["high"])
+    assert (shipped["goal_budget"], shipped["goal_budget_mode"], shipped["monthly_budget"]) == (
+        "25.00",
+        "block",
+        "200.00",
+    )
+    assert (shipped["starts_per_day"], shipped["autonomy"], shipped["auto_merge"]) == (3, "standard", False)
+    assert settings.check(document, OTHERS) == []
+    read = settings.read(document, OTHERS)
+    assert read.lines == rules.Lines() and read.goal_budget == Decimal("25.00") and read.project == "VL"
+
+
+def test_the_first_version_takes_the_trackers_default_project_and_a_registered_repo(monkeypatch):
+    seen = {"trackers": TRACKERS, "repos": REPOS, "task_policy": POLICY}
+    monkeypatch.setattr(store, "settled_document", lambda kind: seen[kind])
+    seeded = settings.seed()
+    assert (seeded["tracker"], seeded["project"], seeded["repo"]) == ("jira", "VL", "davecthomas/meta-harness")
+    assert settings.check(seeded, OTHERS) == []
+
+
+def test_without_jira_or_the_repo_the_first_version_uses_the_default_tracker_and_no_repo_yet(monkeypatch):
+    seen = {"trackers": {"default": "github", "trackers": {"github": {}}}, "repos": {"repos": {}}, "task_policy": {}}
+    monkeypatch.setattr(store, "settled_document", lambda kind: seen[kind])
+    seeded = settings.seed()
+    assert (seeded["tracker"], seeded["project"], seeded["repo"]) == ("github", "", "")
+    assert settings.check(seeded, seen) == []
+
+
+def test_the_first_version_passes_with_a_low_goal_ceiling_and_no_default_project(monkeypatch):
+    jira = {"site": "https://example.atlassian.net", "projects": {"VL": {}}}
+    seen = {
+        "trackers": {"default": "jira", "trackers": {"jira": jira}},
+        "repos": REPOS,
+        "task_policy": {"max_goal_usd": "10.00"},
+    }
+    monkeypatch.setattr(store, "settled_document", lambda kind: seen[kind])
+    seeded = settings.seed()
+    assert (seeded["project"], seeded["goal_budget"], seeded["issue_type"]) == ("", "10.00", "Bug")
+    assert settings.check(seeded, seen) == []
+    # Health stays off until a project is picked, and says so.
+    read = settings.read(seeded, seen)
+    assert not read.enabled and any(r.startswith("project is not set") for r in read.off_because)
+
+
+def test_the_deployments_files_make_settings_the_planner_starts_with(monkeypatch):
+    monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
+    settings.check_settings()
+    assert settings.current().suggestions is True
+    # Nothing in the shipped file is bad; what it leaves unset keeps System health off and says so on Needs you.
+    assert all("is not set yet" in fell["fix"] for fell in fallback.DEFAULTED.values()), fallback.DEFAULTED
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "default"),
+    [
+        ("suggestions", {"suggestions": "yes"}, True),
+        ("file_issues", {"file_issues": "always"}, "ask"),
+        ("high.per_day", {"high": {"per_day": 0, "spread": 3, "hours": 6}}, 20),
+        ("high.spread", {"high": {"per_day": 20, "spread": "3", "hours": 6}}, 3),
+        ("high.hours", {"high": {"per_day": 20, "spread": 3, "hours": -1}}, 6),
+    ],
+)
+def test_a_bad_safe_setting_falls_back_and_is_recorded_once(document, name, change, default):
+    bad = {**document, **change}
+    assert [r for r in settings.check(bad, OTHERS) if r.startswith(f"{name} ")], "the save refuses it"
+    read = settings.read(bad, OTHERS)
+    value = getattr(read.lines, name.split(".")[1]) if name.startswith("high.") else getattr(read, name)
+    assert value == default
+    assert f"system_health.{name}" in fallback.DEFAULTED
+    calls = []
+    settings.read(bad, OTHERS, defaulted=lambda *args: calls.append(args) or args[2])
+    assert calls and calls[0][0] == name
+
+
+def test_a_bad_value_is_logged_once_per_process(document, caplog):
+    bad = {**document, "suggestions": "yes"}
+    settings.read(bad, OTHERS)
+    settings.read(bad, OTHERS)
+    logged = [r for r in caplog.records if "system_health.suggestions" in r.getMessage()]
+    assert len(logged) == 1 and logged[0].problem == "setup"
+
+
+@pytest.mark.parametrize(
+    ("name", "change"),
+    [
+        ("auto_start", {"auto_start": "all"}),
+        ("tracker", {"tracker": "linear"}),
+        ("project", {"project": "NOPE"}),
+        ("issue_type", {"issue_type": " Bug"}),
+        ("label", {"label": "has space"}),
+        ("assignee", {"assignee": "two\nlines"}),
+        ("repo", {"repo": "o/unregistered"}),
+        ("goal_budget", {"goal_budget": "150.00"}),
+        ("goal_budget", {"goal_budget": "0"}),
+        ("goal_budget_mode", {"goal_budget_mode": "warn"}),
+        ("monthly_budget", {"monthly_budget": "lots"}),
+        ("starts_per_day", {"starts_per_day": -1}),
+        ("autonomy", {"autonomy": "full"}),
+        ("autonomy", {"autonomy": "yolo"}),
+        ("auto_merge", {"auto_merge": "on"}),
+    ],
+)
+def test_any_other_bad_setting_turns_system_health_off_and_the_planner_starts(
+    monkeypatch, document, name, change, caplog
+):
+    bad = {**document, "assignee": "acc-ana", **change}
+    reasons = settings.check(bad, OTHERS)
+    assert len(reasons) == 1 and reasons[0].startswith(f"{name} "), reasons
+    served(monkeypatch, bad)
+    settings.check_settings()  # never raises
+    read = settings.current()
+    assert not read.enabled and read.off_because == tuple(reasons)
+    # Needs you lists it as a setting to fix, logged once at ERROR.
+    recorded = fallback.DEFAULTED[f"system_health.{name}"]
+    assert recorded["default"] == "System health off" and "Configuration, System health" in recorded["fix"]
+    logged = [r for r in caplog.records if r.levelname == "ERROR" and "System health is off" in r.getMessage()]
+    assert len(logged) == 1 and logged[0].problem == "setup"
+
+
+def test_a_fixed_setting_leaves_needs_you_and_the_report_is_sent_again(monkeypatch, document):
+    sent = []
+    settings.install_report(lambda: sent.append(dict(fallback.DEFAULTED)))
+    served(monkeypatch, {**document, "assignee": "acc-ana", "autonomy": "yolo"})
+    assert not settings.current().enabled and "system_health.autonomy" in sent[-1]
+    served(monkeypatch, {**document, "assignee": "acc-ana"})
+    assert settings.current().enabled and "system_health.autonomy" not in sent[-1]
+
+
+def test_the_goal_budget_is_held_to_the_task_policys_ceiling(document):
+    assert settings.check({**document, "goal_budget": "50.00"}, {**OTHERS, "task_policy": {"max_goal_usd": "40.00"}})
+    assert settings.check({**document, "goal_budget": "50.00"}, OTHERS) == []
+
+
+def test_an_empty_project_issue_type_repo_or_assignee_is_saved_and_keeps_health_off_until_set(document):
+    empty = {**document, "project": "", "issue_type": "", "assignee": "", "repo": ""}
+    assert settings.check(empty, OTHERS) == []
+    read = settings.read(empty, OTHERS)
+    assert not read.enabled and [r.split(" ")[0] for r in read.off_because] == [
+        "project",
+        "issue_type",
+        "repo",
+        "assignee",
+    ]
+    # A fresh deployment is never silently off: Needs you names each value to set.
+    assert sorted(fallback.DEFAULTED) == [f"system_health.{n}" for n in ("assignee", "issue_type", "project", "repo")]
+    assert all(
+        fell["fix"].endswith("Fix it under Configuration, System health") for fell in fallback.DEFAULTED.values()
+    )
+    assert settings.read({**document, "assignee": "acc-ana"}, OTHERS).enabled
+
+
+def test_a_setting_that_is_not_one_is_refused_at_save_and_ignored_at_startup(document):
+    assert settings.check({**document, "colour": "red"}, OTHERS) == ["colour is not a System health setting. Remove it"]
+    assert settings.read({**document, "colour": "red"}, OTHERS).autonomy == "standard"
+
+
+def test_the_kind_is_registered_with_its_seed_and_check():
+    kind = kinds.KINDS["system_health"]
+    assert kind.title == "System health"
+    assert kind.check({"suggestions": "x"}, {}) and json.loads(
+        (REPO_ROOT / "config" / "system_health.json").read_text()
+    )
+
+
+class Tracker:
+    def __init__(self, lists: dict, fails: Exception | None = None) -> None:
+        self.lists, self.fails, self.asked = lists, fails, []
+
+    async def choices(self, setting: str, scope: dict | None = None) -> list[dict]:
+        self.asked.append((setting, scope))
+        if self.fails:
+            raise self.fails
+        return [{"value": v, "label": v} for v in self.lists.get(setting, [])]
+
+
+class Trackers:
+    def __init__(self, tracker: Tracker) -> None:
+        self.tracker = tracker
+
+    def adapter(self, scheme: str) -> Tracker:
+        return self.tracker
+
+
+def test_a_name_the_tracker_does_not_list_turns_system_health_off_in_the_background(monkeypatch, document):
+    chosen = {**document, "assignee": "acc-gone"}
+    served(monkeypatch, chosen)
+    tracker = Tracker({"issue_type": ["Bug", "Task"], "assignee": ["acc-ana"]})
+    asyncio.run(settings.check_lists(Trackers(tracker)))  # never raises
+    assert {("issue_type", ("project", "VL")), ("assignee", ("project", "VL"))} == {
+        (name, tuple(scope.items())[0]) for name, scope in tracker.asked
+    }
+    read = settings.current()
+    assert not read.enabled and "assignee acc-gone is not one VL lists. Pick one from the list" in read.off_because
+    assert "system_health.assignee" in fallback.DEFAULTED
+    # Another name saved since is not held to the list's answer about the old one.
+    served(monkeypatch, {**document, "assignee": "acc-ana"})
+    assert settings.current().enabled
+
+
+def test_a_list_the_tracker_cannot_give_leaves_system_health_as_it_was(monkeypatch, document, caplog):
+    from meta_harness.trackers.base import TrackerError
+
+    served(monkeypatch, {**document, "assignee": "acc-ana"})
+    asyncio.run(settings.check_lists(Trackers(Tracker({}, fails=TimeoutError("Jira did not answer")))))
+    outage = [r for r in caplog.records if "could not read" in r.getMessage()]
+    assert outage and not hasattr(outage[0], "problem"), "an outage is not marked setup"
+    asyncio.run(settings.check_lists(Trackers(Tracker({}, fails=TrackerError("no project VL", retryable=False)))))
+    assert any(r.problem == "setup" for r in caplog.records if "could not be checked" in r.getMessage())
+    # A tracker that keeps no such list (GitHub has no issue types) checks nothing either.
+    asyncio.run(settings.check_lists(Trackers(Tracker({"assignee": ["acc-ana"]}))))
+    assert settings.current().enabled

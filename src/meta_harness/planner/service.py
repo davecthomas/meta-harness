@@ -151,7 +151,9 @@ from meta_harness.supervisor import explain, ledger
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
+from meta_harness.health import rules as health_rules
 from meta_harness.health import store as health_store
+from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
 
 log = logging.getLogger("meta_harness.planner")
@@ -669,7 +671,16 @@ def create_app(
         except Exception as err:  # noqa: BLE001 - a problem is then judged with no outage behind it
             log.warning("system health: outside systems' health could not be read: %s", err)
             systems = None
-        health_store.sweep(events, lambda problem: actions.waits_out(problem, systems))
+        try:
+            lines = health_settings.current().lines
+        except Exception as err:  # noqa: BLE001 - checked at startup; a later bad save keeps the shipped lines
+            log.warning(
+                "system health: its settings could not be read, so the shipped lines hold: %s",
+                err,
+                extra={"problem": "setup"},
+            )
+            lines = health_rules.Lines()
+        health_store.sweep(events, lambda problem: actions.waits_out(problem, systems), lines)
 
     async def sweep_forever() -> None:
         followed_up_at: float | None = None
@@ -776,6 +787,10 @@ def create_app(
         harvesting = asyncio.create_task(app.state.harvest_costs()) if interval > 0 else None
         # The supervisor runs beside the sweeps, and is off wherever they are (tests).
         supervising = asyncio.create_task(supervise_forever()) if interval > 0 and supervise_seconds > 0 else None
+        # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
+        # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
+        health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))
+        health_lists = asyncio.create_task(health_settings.check_lists(tracker)) if interval > 0 else None
         try:
             yield
         finally:
@@ -787,6 +802,8 @@ def create_app(
                 harvesting.cancel()
             if supervising:
                 supervising.cancel()
+            if health_lists:
+                health_lists.cancel()
             app.state.pool.close()
 
     def end_orphaned_approvals() -> None:
@@ -918,6 +935,7 @@ def create_app(
     similar_goals.check_settings()
     writing_rules.check_settings()
     charter.check_settings()
+    health_settings.check_settings()
     draft = drafter or drafting.draft_goal
 
     # What a console user is told when they start a goal before connecting GitHub. The console draws the

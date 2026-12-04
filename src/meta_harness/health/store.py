@@ -174,8 +174,13 @@ def refresh(
     return found
 
 
-def sweep(events: Any, outage: Callable[[dict[str, Any]], bool] = lambda problem: False) -> None:
-    """Reads what was reported since the last sweep and works out every problem again. Never raises: system
+def sweep(
+    events: Any,
+    outage: Callable[[dict[str, Any]], bool] = lambda problem: False,
+    lines: rules.Lines = rules.Lines(),
+) -> None:
+    """Reads what was reported since the last sweep and works out every problem again, with the sysadmin's lines
+    for a high defect (the System health settings' `high.*`). Never raises: system
     health is worth no sweep of the planner's, and a failure here is logged and tried again at the next."""
     try:
         with db.connect(autocommit=True) as conn:
@@ -184,6 +189,6 @@ def sweep(events: Any, outage: Callable[[dict[str, Any]], bool] = lambda problem
             except Exception as err:  # noqa: BLE001 - what is already kept is still worked out below
                 # The event service's own reads retry and log their failure; this says what it held up.
                 log.warning("system health read no new problems this pass: %s. The next pass reads them", err)
-            refresh(conn, outage)
+            refresh(conn, outage, lines)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         log.error("system health could not be worked out this pass: %s. It is tried again at the next", err)

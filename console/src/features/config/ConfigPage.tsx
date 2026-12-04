@@ -11,6 +11,7 @@ import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { DataTable, ErrorAlert, PageHeader, SectionTitle, when } from "../../components/ui";
 import { TaskPolicyView, type Staging } from "./ConfigViews";
 import { PlanningView } from "./PlanningView";
+import { SystemHealthView } from "./SystemHealthView";
 import { ReposView } from "./ReposView";
 import { ProfilesView } from "./ProfilesView";
 import { SkillsView } from "./SkillsView";
@@ -272,6 +273,7 @@ export function KindPanel({ summary, onSaved, maxSandboxes }: { summary: ConfigS
       {summary.kind === "trackers" && <TrackersView staging={staging} />}
       {summary.kind === "planning" && <PlanningView staging={staging} />}
       {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} />}
+      {summary.kind === "system_health" && <SystemHealthView staging={staging} />}
 
       <SectionTitle>Version history</SectionTitle>
       <DataTable head={["Version", "Change", "By", "When", "Note", ""]} minWidth={760}>
@@ -356,5 +358,6 @@ const KIND_NAMES: Record<ConfigKind, string> = {
   skills: "skills",
   planning: "planning",
   task_policy: "task policy",
+  system_health: "System health settings",
 };
 
