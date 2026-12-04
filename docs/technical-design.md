@@ -736,7 +736,7 @@ Every sentence and control a person sees follows one rule (`docs/specs/what-muxx
 6. It holds no internals outside Details: no hash, model id, API path, JSON, field name or exception name.
 7. It links to what it names. An ask also says why it is the person's and which choice fits.
 
-`said.served` takes the goal's autonomy. At `full` and `yolo` each voice's sentence is one sentence (`said.brief`):
+`said.served` takes the goal's autonomy. At `full` and `yolo` each wording is one sentence (`said.brief`):
 what Muxxy does, or what is the person's, which is a kind's `next`. `SAYS_WHAT` lists the kinds whose `what` says it
 better. A record with no kind keeps its first sentence. The voice's detail still caps its words (`WORDS`). The
 sentences served at the other levels, the cause, go in `details`, and the reason as written stays in `raw`, both for
@@ -747,7 +747,7 @@ this `said`. `said.py` decides no button. `moves.served` offers no take-over of 
 `said.py` `breaks` finds what a sentence leaks, and each prediction or promise of a time on `said.REFUSED`. "As soon
 as" passes: it states a condition. `tests/test_principles.py` `CHANNELS` lists every channel whose texts the code can
 list: a task's served sentence, its standing and its diagnosis, a need, a hold, a Board line, a goal's budget alert,
-an outside system's sentence and a remedy's words. Every text of each passes `breaks`, at every voice and autonomy.
+an outside system's sentence and a remedy's words. Every text of each passes `breaks`, at every tone, detail and autonomy.
 `BREAKS_TODAY` names the texts that broke the rule when the test landed. A fix deletes its line, and the list takes
 no new one.
 
@@ -1098,8 +1098,8 @@ Each status change a workflow writes and each Task Manager decision has a kind a
 `reason_kind` and `reason_facts` on the task, and `kind` and `facts` on the decision. The facts are small: a pull
 request's number, an issue's key, a round, check names. `said.py` `KINDS` holds one sentence for each kind: what
 happened and what comes next, two sentences at most at low detail, at each tone and detail. The task read, the
-`task_status_changed` v2 event and the `task_standing` v3 event carry `said`: the words at the default voice and at
-every voice, the kind and the raw reason. `said.ts` `sayServed` picks the reader's voice from them. A reason with no kind,
+`task_status_changed` v3 event and the `task_standing` v5 event carry `said`: the words at the default setting, its
+`wordings` at every tone and detail, the kind and the raw reason. `said.ts` `sayServed` picks the reader's tone and detail from them. A reason with no kind,
 from an older record, is cleaned instead, by the same rules in `said.py` and `said.ts` (`tests/said_cases.json`).
 The raw reason stays under Details.
 Updates, Overview reports and answers, narratives and next steps are written in the planner's voice
