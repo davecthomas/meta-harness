@@ -4,6 +4,7 @@ import { ActionIcon, Anchor, Divider, Indicator, Popover, Stack, Text, Tooltip }
 import { IconInbox } from "@tabler/icons-react";
 import { api, type Task } from "../api";
 import { NEEDS_YOU_POLL_MS, useNeedsYou, type NeedsYouItem } from "../features/overview/needsYou";
+import { Said } from "./Said";
 import { reviewLink, reviewsInProgress, type ReviewRun } from "../features/tasks/reviewing";
 
 // The header's inbox: the count of what needs the operator and the first few, from the same list the
@@ -111,7 +112,7 @@ function Item({ item }: { item: NeedsYouItem }) {
       <Anchor component={Link} to={item.to} size="sm" fw={500}>
         {item.action}: {item.title}
       </Anchor>
-      <Text size="sm" c="dimmed">{item.detail}</Text>
+      <Text size="sm" c="dimmed"><Said raw={item.detail} /></Text>
       {item.href && <Anchor href={item.href} target="_blank" size="xs">{item.hrefLabel ?? "Open"}</Anchor>}
     </Stack>
   );

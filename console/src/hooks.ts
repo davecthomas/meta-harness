@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MhEvent, Page } from "./api";
 import { api, tailUrl } from "./api";
+import { errorText } from "./components/ReadFailed";
 
 // A list that reads ahead: it loads the first page, then the next whenever the sentinel element
 // (put it after the last item) comes within a screen of view.
@@ -25,7 +26,7 @@ export function useInfinite<T>(load: (offset: number, limit: number) => Promise<
       setTotal(page.total);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       loading.current = false;
     }
