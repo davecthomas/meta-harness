@@ -127,3 +127,16 @@ test("picking accounts saves them, and the count follows", async () => {
   await waitFor(() => expect(screen.getByTestId("github-owners-saved").textContent).toBe("Saved"));
   await waitFor(() => expect(screen.getByTestId("github-owners").textContent).toContain("You can use 3 repos in Muxxy"));
 });
+
+test("a failed connect shows no raw message outside Details", async () => {
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => (init?.method === "POST" ? Promise.reject(new TypeError("socket hang up 10.0.0.7")) : json(CONNECTION)));
+  show(<GitHubSection />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+
+  const alert = await screen.findByTestId("error-alert");
+  expect(alert.textContent).toContain("Muxxy could not be reached. Try again.");
+  expect(alert.textContent).toContain("Press Connect GitHub to try again.");
+  const details = screen.getByText("socket hang up 10.0.0.7");
+  expect(details.closest("details")).not.toBeNull();
+});
