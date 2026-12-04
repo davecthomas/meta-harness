@@ -36,6 +36,8 @@ const ICONS: Record<string, Icon> = {
   taken_over: IconUser,
   ready: IconGitMerge,
   merged: IconGitMerge,
+  paused_with_goal: IconPlayerPause,
+  pausing: IconPlayerPause,
   needs_you: IconHandStop,
   waits_outside: IconCloudOff,
   review_unresolved: IconHandStop,

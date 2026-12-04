@@ -18,6 +18,7 @@ import { NeedButton } from "./needActions";
 import type { ServerNeed } from "../overview/needsYou";
 import { originals } from "./splits";
 import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../../components/Outside";
+import { withGoalPaused } from "../tasks/shownStatus";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -80,6 +81,8 @@ function shortRef(ref: string): string {
 // fix: Fix with AI on a card the sizing marks, for the goal named; onFixed gets the sizing an accept recorded.
 function IssueCard(props: {
   issue: IssueProgress;
+  // Its goal is paused, so its badge says whether its task holds, is pausing, or goes on.
+  goalPaused?: boolean;
   task?: Task;
   usd?: number;
   actions?: ReactNode;
@@ -137,7 +140,7 @@ function IssueCard(props: {
           {url ? <Anchor href={url} target="_blank" size="xs" ff="monospace">{shortRef(issue.ref)}</Anchor> : <Text size="xs" ff="monospace">{issue.ref}</Text>}
         </Group>
         <Group gap={6}>
-          {issue.task_status && <StatusBadge status={props.system ? "waits_outside" : issue.task_status} />}
+          {issue.task_status && <StatusBadge status={props.system ? "waits_outside" : withGoalPaused(issue.task_status, issue.task_reason_kind, Boolean(props.goalPaused))} />}
           <SizeBadge issue={issue} />
           {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">${props.usd.toFixed(2)}</Text>}
         </Group>
@@ -259,6 +262,8 @@ export function GoalBoard(props: {
   needs?: readonly ServerNeed[];
   // Called once a need's button did its work.
   onNeedDone?: () => void;
+  // The goal is paused: each card shows whether its task holds, is pausing, or goes on (withGoalPaused).
+  goalPaused?: boolean;
 }) {
   const need = needOf(props.needs ?? []);
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
@@ -294,6 +299,7 @@ export function GoalBoard(props: {
                   need={need(i)}
                   onNeedDone={props.onNeedDone}
                   system={held(i)}
+                  goalPaused={props.goalPaused}
                   fix={
                     goalId
                       ? {
