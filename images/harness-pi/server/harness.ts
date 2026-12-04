@@ -33,6 +33,8 @@ import {
 } from "../extension/model-client.ts";
 import { bashAllowlist } from "../extension/bash-allowlist.ts";
 import {
+	blockedTool,
+	type Blocked,
 	createIssueTool,
 	type IssueDecision,
 	type IssueDraft,
@@ -120,12 +122,14 @@ export interface RunState {
 	profile: string;
 	acceptance_checks: string[];
 	status: RunStatus;
-	/** Why the run ended: completed, model_error, harness_error, canceled, max_turns, max_minutes, spend_limit, server_shutdown. */
+	/** Why the run ended: completed, blocked, model_error, harness_error, canceled, max_turns, max_minutes, spend_limit, server_shutdown. */
 	end_reason: string | null;
 	error: string | null;
 	turns: number;
 	/** A review run's verdict and findings, from submit_review. Null until it is called. */
 	review: Review | null;
+	/** What the agent said stopped it, from the blocked tool. Null unless the run ended blocked. */
+	blocked: Blocked | null;
 	started_at: string;
 	ended_at: string | null;
 	last_heartbeat_at: string | null;
@@ -382,6 +386,7 @@ export class Harness {
 			error: null,
 			turns: 0,
 			review: null,
+			blocked: null,
 			started_at: new Date().toISOString(),
 			ended_at: null,
 			last_heartbeat_at: null,
@@ -462,10 +467,12 @@ export class Harness {
 			tools: [
 				...profile.tools,
 				...(profile.tools.includes("write") && !profile.tools.includes("update_plan") ? ["update_plan"] : []),
+				...(profile.tools.includes("write") && !profile.tools.includes("blocked") ? ["blocked"] : []),
 				...(profile.tools.includes("create_issue") ? PLANNING_TOOLS.filter((name) => !profile.tools.includes(name)) : []),
 			],
 			customTools: [
 				...(profile.tools.includes("submit_review") ? [submitReviewTool((review) => this.onReview(review))] : []),
+				...(profile.tools.includes("write") || profile.tools.includes("blocked") ? [blockedTool((blocked) => this.onBlocked(blocked))] : []),
 				...(profile.tools.includes("write") || profile.tools.includes("update_plan") ? [updatePlanTool((steps) => this.onPlan(steps))] : []),
 				...(profile.tools.includes("create_issue")
 					? [
@@ -523,6 +530,8 @@ export class Harness {
 				// Stopped after a turn on an operator's word: the work so far is the run's work, and it publishes.
 				return this.end(run, "FINISHED", "stopped_by_operator", null);
 		}
+		// The agent called blocked: the run ends with that outcome, whatever pi did after the call.
+		if (run.blocked) return this.end(run, "FINISHED", "blocked", null);
 		if (thrown) return this.end(run, "ERROR", "harness_error", thrown);
 		if (this.lastAssistantError) return this.end(run, "ERROR", "model_error", this.lastAssistantError);
 		return this.end(run, "FINISHED", "completed", null);
@@ -542,6 +551,7 @@ export class Harness {
 			elapsed_ms: elapsedMs,
 			usage: run.usage,
 			review: run.review,
+			blocked: run.blocked,
 		});
 		this.config.log(`run ${run.run_id} ${status} (${endReason})${error ? `: ${error}` : ""}`);
 	}
@@ -560,6 +570,15 @@ export class Harness {
 		if (!run) return;
 		this.records.get(run.run_id)?.planUpdated(steps);
 		this.emit("plan_updated", run, { steps });
+	}
+
+	/** The blocked tool's report, for the run in progress. */
+	private onBlocked(blocked: Blocked): void {
+		const run = this.current;
+		if (!run) return;
+		run.blocked = blocked;
+		this.emit("run_blocked", run, { ...blocked });
+		this.config.log(`run ${run.run_id}: blocked, ${blocked.what}; needs ${blocked.needs}`);
 	}
 
 	/** One draft from create_issue, for the run in progress. */
