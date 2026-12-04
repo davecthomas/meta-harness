@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { NeedButton } from "../goals/needActions";
 import { HealthPage } from "./HealthPage";
+import { shortWhen } from "./healthTime";
 import type { HealthList, HealthProblem } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -120,7 +121,7 @@ test("a refused dismissal says why in the dialog, and nothing on the page change
 
 // Opens a card's "..." menu and returns its kind items.
 async function kindItems(card: HTMLElement): Promise<HTMLElement[]> {
-  fireEvent.click(within(card).getByRole("button", { name: "More" }));
+  fireEvent.click(within(card).getByRole("button", { name: /^More for the / }));
   return screen.findAllByRole("menuitem");
 }
 
@@ -380,17 +381,61 @@ test("a row the planner says nothing starts for shows nothing of automatic start
 
 test("a card's top line says its priority, kind and state, its counts and dates fit one line, and a long message folds", async () => {
   const long = "x".repeat(200);
-  serve([], () => ({ ...LIST, problems: [problem({ message: long, first_seen: "2026-11-29T16:04:00Z" })] }));
+  const first = "2026-11-29T16:04:00Z";
+  serve([], () => ({ ...LIST, problems: [problem({ message: long, first_seen: first, kind_chosen: true })] }));
   draw();
   const card = await screen.findByTestId("health-problem");
   expect(card.textContent).toContain("High priority");
-  expect(card.textContent).toContain("Defect");
+  expect(card.textContent).toContain("Defect, chosen");
   expect(card.textContent).toContain("planner · error");
+  expect(within(card).getByRole("button", { name: "More for the planner problem" })).toBeTruthy();
   const seen = within(card).getByTestId("health-seen");
-  expect(seen.textContent).toMatch(/^43 this week · 43 in the last day · 2 in the last hour · first seen Nov 29 · last seen /);
-  expect(within(seen).getByText("Nov 29").getAttribute("title")).toContain("2026");
+  // Dates are drawn as the reader's clock shows them, so the expected words come from the same call.
+  expect(seen.textContent).toBe(`43 in the last week · 43 in the last day · 2 in the last hour · first seen ${shortWhen(first)} · last seen ${shortWhen(NOW)}`);
+  expect(within(seen).getByText(shortWhen(first)).getAttribute("title")).toContain("2026");
   fireEvent.click(within(card).getByRole("button", { name: "Show all" }));
   expect(within(card).getByRole("button", { name: "Show less" })).toBeTruthy();
+});
+
+test("a short message has no Show all", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({})] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  expect(within(card).queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
+test("a dismissed card keeps its issue and goal links, and its Undo dismissal is plain to press", async () => {
+  const until = "2026-12-05T10:00:00Z";
+  const issue = { ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", closed_as: "done", missing: false, held_by: "" };
+  const dismissed = problem({ state: "dismissed", issue, goal_id: "g-1", buttons: ["undismiss", "open_logs"], dismissed: { for: "day", until, reason: "waits on another team", by: "root@example.com" } });
+  serve([], () => ({ ...LIST, problems: [dismissed] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  expect(card.textContent).toContain(`Dismissed until ${shortWhen(until)}`);
+  expect(within(card).getByText(`Dismissed until ${shortWhen(until)}`).closest("[title]")?.getAttribute("title")).toContain("2026");
+  expect(within(card).getByRole("link", { name: "VL-9" })).toBeTruthy();
+  expect(card.textContent).toContain("closed");
+  expect(within(card).getByRole("link", { name: "Goal g-1" })).toBeTruthy();
+  expect(card.getAttribute("style") ?? "").not.toContain("opacity");
+  expect((within(card).getByRole("button", { name: "Undo dismissal" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("a refused press says why on its own card, beside its buttons", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "dismiss", "open_logs"] }), problem({ signature: "sig-b" })] }), true);
+  draw();
+  const [first, second] = await screen.findAllByTestId("health-problem");
+  fireEvent.click(within(first).getByRole("button", { name: "File issue" }));
+  const failed = await within(first).findByTestId("health-card-failed");
+  expect(failed.textContent).toContain("a dismissal needs a reason");
+  expect(failed.textContent).toContain("Nothing changed.");
+  expect(within(second).queryByTestId("health-card-failed")).toBeNull();
+});
+
+test("with no problem this week the page says so, and not while quiet ones are listed", async () => {
+  serve([], () => ({ ...LIST, problems: [], quiet: [problem({ signature: "sig-quiet", kind_chosen: true, state: "seen", buttons: ["open_logs"] })] }));
+  draw();
+  await screen.findByTestId("health-quiet");
+  expect(screen.queryByText("No problems in the last week.")).toBeNull();
 });
 
 test("a card names its first three tasks and goals, and the rest one press away", async () => {
@@ -403,9 +448,9 @@ test("a card names its first three tasks and goals, and the rest one press away"
   expect(within(card).getAllByRole("link", { name: /^Goal g-/ }).length).toBe(5);
 });
 
-test("dismissed cards come after the rest of their kind", async () => {
+test("cards stand in the planner's order, and each heading counts its cards", async () => {
   const dismissed = problem({ signature: "sig-d", state: "dismissed", buttons: ["undismiss"], dismissed: { for: "day", until: NOW, reason: "later", by: "root@example.com" } });
-  serve([], () => ({ ...LIST, problems: [dismissed, problem({ signature: "sig-b" })] }));
+  serve([], () => ({ ...LIST, problems: [problem({ signature: "sig-b" }), dismissed] }));
   draw();
   await screen.findByTestId("health-defect");
   expect(screen.getAllByTestId("health-problem").map((c) => c.getAttribute("data-signature"))).toEqual(["sig-b", "sig-d"]);

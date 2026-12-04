@@ -8,10 +8,9 @@ import { Empty, ErrorAlert, PageHeader } from "../../components/ui";
 import { reloadNeeds } from "../overview/needsYou";
 import type { HealthList, HealthProblem } from "./api";
 import { HealthCard, KINDS, Named } from "./HealthCard";
-import { dismissedLast } from "./healthTime";
 
 // The sysadmin's Health page (docs/specs/system-health.md): each problem the services logged in the last week,
-// by kind, defects first and high before normal, as a card each. A log line is a fact about the deployment, so it
+// by kind, in the planner's order (defects first, dismissed last, high before normal), as a card each. A log line is a fact about the deployment, so it
 // is listed here and never asked of anyone in Needs you. The planner decides each card's order and buttons.
 
 export function HealthPage() {
@@ -40,9 +39,9 @@ export function HealthPage() {
   }, [load]);
 
   const groups = list
-    ? Object.keys(KINDS).map((kind) => ({ kind, rows: dismissedLast(list.problems.filter((p) => p.kind === kind)) })).filter((g) => g.rows.length)
+    ? Object.keys(KINDS).map((kind) => ({ kind, rows: list.problems.filter((p) => p.kind === kind) })).filter((g) => g.rows.length)
     : [];
-  const card = (problem: HealthProblem) => <HealthCard key={problem.signature} problem={problem} list={list!} commit={commit} onDone={changed} onError={setError} />;
+  const card = (problem: HealthProblem) => <HealthCard key={problem.signature} problem={problem} list={list!} commit={commit} onDone={changed} />;
 
   return (
     <>
@@ -60,7 +59,7 @@ export function HealthPage() {
           <Button size="xs" variant="default" component={Link} to="/config?kind=system_health">Fix the settings</Button>
         </Group>
       )}
-      {list && list.problems.length === 0 && <Empty>No problems in the last week.</Empty>}
+      {list && list.problems.length === 0 && list.quiet.length === 0 && <Empty>No problems in the last week.</Empty>}
       {groups.map(({ kind, rows }) => (
         <Stack key={kind} gap="xs" mb="lg" data-testid={`health-${kind}`}>
           <Title order={3} size="h4">{`${KINDS[kind].title} ${rows.length}`}</Title>
@@ -83,7 +82,7 @@ export function HealthPage() {
               {showQuiet ? "Hide" : "Show"} {list.quiet.length} quiet {list.quiet.length === 1 ? "problem" : "problems"} with a choice kept
             </Button>
           </Group>
-          {showQuiet && dismissedLast(list.quiet).map(card)}
+          {showQuiet && list.quiet.map(card)}
         </Stack>
       )}
     </>

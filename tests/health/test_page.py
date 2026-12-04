@@ -71,6 +71,22 @@ def test_the_page_lists_defects_first_high_before_normal_and_work_under_the_task
     assert rows[1]["path"] == "src/a.py" and rows[1]["line"] == 2 and rows[1]["counts"]["hour"] == 1
 
 
+def test_only_a_dismissed_problem_carries_a_dismissal_and_it_is_listed_after_the_rest(
+    conn: psycopg.Connection,
+) -> None:
+    _seed(
+        conn,
+        problem(1, 0.5, "sig-normal", level="ERROR", named=[], logger="l", path="p", line=1),
+        problem(2, 2, "sig-loud", level="ERROR", count=30, named=[], logger="l", path="p", line=2),
+    )
+    assert [r["signature"] for r in store.listed(conn, now=NOW)] == ["sig-loud", "sig-normal"]
+    store.dismiss(conn, "sig-loud", "day", "waits on another team", "root@example.com", now=NOW)
+    rows = store.listed(conn, now=NOW)
+    assert [r["signature"] for r in rows] == ["sig-normal", "sig-loud"]
+    # The page draws a dismissal from this field alone, so only a dismissed problem carries one.
+    assert rows[0]["dismissed"] is None and rows[1]["dismissed"]["reason"] == "waits on another team"
+
+
 def test_a_dismissal_is_kept_through_sweeps_and_ends_when_its_time_does(conn: psycopg.Connection) -> None:
     _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1))
     store.dismiss(conn, "sig-a", "day", "the billing export waits on another team", "root@example.com", now=NOW)

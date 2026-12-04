@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ActionIcon, Anchor, Box, Button, Code, Group, Loader, Menu, Paper, Select, Stack, Text, Textarea } from "@mantine/core";
 import { IconCheck, IconDots, IconFileText } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
+import { afterFailedChange } from "../../client";
 import { ActionButton } from "../../components/ActionButton";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
@@ -11,7 +12,7 @@ import { StateLabel, type State } from "../../components/StateLabel";
 import { TaskName } from "../../components/TaskName";
 import { when } from "../../components/ui";
 import type { HealthList, HealthProblem } from "./api";
-import { isDismissed, shortWhen } from "./healthTime";
+import { shortWhen } from "./healthTime";
 
 // One problem on the Health page, as a card: where it stands and its buttons on top, what was logged, how often
 // and when, and what it names.
@@ -37,8 +38,8 @@ const HOW_LONG: Record<string, string> = { day: "For a day", week: "For a week",
 const RULES = "rules";
 // Names shown before "+N more".
 const NAMES_SHOWN = 3;
-// A message longer than this is folded to two lines with a Show all.
-const LONG = 160;
+// Long text breaks anywhere, so a path or an id never pushes the card wider than the page.
+const BREAKS = { overflowWrap: "anywhere" } as const;
 
 const kindLabel = (kind: string) => KINDS[kind]?.label ?? kind;
 
@@ -46,9 +47,9 @@ const kindLabel = (kind: string) => KINDS[kind]?.label ?? kind;
 function Location({ problem, repo, commit }: { problem: HealthProblem; repo: string; commit: string | null }) {
   if (!problem.path) return null;
   const at = problem.line ? `${problem.path}:${problem.line}` : problem.path;
-  if (!repo || !commit) return <Code fz="xs">{at}</Code>;
+  if (!repo || !commit) return <Code fz="xs" style={BREAKS}>{at}</Code>;
   const href = `https://github.com/${repo}/blob/${commit}/${problem.path}${problem.line ? `#L${problem.line}` : ""}`;
-  return <Anchor href={href} target="_blank" rel="noreferrer" size="xs" ff="monospace">{at}</Anchor>;
+  return <Anchor href={href} target="_blank" rel="noreferrer" size="xs" ff="monospace" style={BREAKS}>{at}</Anchor>;
 }
 
 // A task or a goal a problem names, by a link to its page.
@@ -57,39 +58,36 @@ export function Named({ id }: { id: string }) {
   return <Anchor component={Link} to={`/goals/${id}`} size="xs">Goal {id}</Anchor>;
 }
 
-// Where the problem stands: the issue it is filed as links to it, a dismissal says until when.
+// Where the problem stands, then the issue it is filed as and the goal fixing it, each a link. A dismissal says
+// until when, with the full time in its tooltip.
 function Standing({ problem }: { problem: HealthProblem }) {
   const issue = problem.issue;
-  if (isDismissed(problem)) {
-    const until = problem.dismissed?.until;
-    return <StateLabel state="info">{until ? `Dismissed until ${shortWhen(until)}` : "Dismissed for good"}</StateLabel>;
-  }
+  const until = problem.dismissed?.until;
   const [state, words] = STATES[problem.state] ?? ["info", problem.state];
-  // The goal fixing it, until a merged fix names it on its own line.
-  const goal = problem.goal_id && !problem.fix ? <Anchor component={Link} to={`/goals/${problem.goal_id}`} size="sm">Goal {problem.goal_id}</Anchor> : null;
-  if (!issue) {
-    return (
-      <Group gap={6} wrap="nowrap" component="span" display="inline-flex">
-        <StateLabel state={state}>{words}</StateLabel>
-        {goal}
-      </Group>
-    );
-  }
-  const name = issue.ref.split(":").slice(1).join(":") || issue.ref;
+  const label = problem.dismissed
+    ? <span title={until ? when(until) : undefined}><StateLabel state="info">{until ? `Dismissed until ${shortWhen(until)}` : "Dismissed for good"}</StateLabel></span>
+    : <StateLabel state={state}>{issue && problem.state === "filed" ? "Filed as" : words}</StateLabel>;
+  const name = issue ? issue.ref.split(":").slice(1).join(":") || issue.ref : "";
   return (
     <Group gap={6} wrap="wrap" component="span" display="inline-flex">
-      <StateLabel state={state}>{problem.state === "filed" ? "Filed as" : `${words},`}</StateLabel>
-      {issue.url ? <Anchor href={issue.url} target="_blank" rel="noreferrer" size="sm">{name}</Anchor> : <Text span size="sm">{name}</Text>}
-      {issue.missing && <Text span size="xs" c="dimmed">not found in the tracker</Text>}
-      {!issue.missing && issue.closed_as && <Text span size="xs" c="dimmed">closed</Text>}
-      {goal}
+      {label}
+      {issue && (issue.url ? <Anchor href={issue.url} target="_blank" rel="noreferrer" size="sm">{name}</Anchor> : <Text span size="sm">{name}</Text>)}
+      {issue?.missing && <Text span size="xs" c="dimmed">not found in the tracker</Text>}
+      {issue && !issue.missing && issue.closed_as && <Text span size="xs" c="dimmed">closed</Text>}
+      {/* The goal fixing it, until a merged fix names it on its own line. */}
+      {problem.goal_id && !problem.fix && <Anchor component={Link} to={`/goals/${problem.goal_id}`} size="sm">Goal {problem.goal_id}</Anchor>}
     </Group>
   );
 }
 
+// A week when the planner offers it, else its first choice.
+const firstHold = (choices: string[]) => (choices.includes("week") ? "week" : choices[0] ?? null);
+
 function Dismiss({ problem, choices, onDone }: { problem: HealthProblem; choices: string[]; onDone: () => Promise<void> }) {
-  const [holdFor, setHoldFor] = useState<string | null>(choices.includes("week") ? "week" : choices[0] ?? null);
+  const [holdFor, setHoldFor] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  // The default follows the planner's choices as they are now, and a pick they no longer offer falls back to it.
+  const picked = holdFor && choices.includes(holdFor) ? holdFor : firstHold(choices);
   return (
     <ConfirmButton
       size="xs"
@@ -99,13 +97,13 @@ function Dismiss({ problem, choices, onDone }: { problem: HealthProblem; choices
       says={
         <Stack gap="sm">
           <Text size="sm">Muxxy stops suggesting a fix for it. It comes back when the time you pick ends, or when it turns high priority before then. One dismissed for good stays dismissed.</Text>
-          <Select label="How long" data={choices.map((value) => ({ value, label: HOW_LONG[value] ?? value }))} value={holdFor} onChange={setHoldFor} allowDeselect={false} />
+          <Select label="How long" data={choices.map((value) => ({ value, label: HOW_LONG[value] ?? value }))} value={picked} onChange={setHoldFor} allowDeselect={false} />
           <Textarea label="Why" value={reason} onChange={(e) => setReason(e.currentTarget.value)} autosize minRows={2} />
         </Stack>
       }
       confirm="Dismiss"
       onConfirm={async () => {
-        await api.dismissProblem(problem.signature, holdFor ?? "", reason);
+        await api.dismissProblem(problem.signature, picked ?? "", reason);
         await onDone();
       }}
     />
@@ -114,7 +112,7 @@ function Dismiss({ problem, choices, onDone }: { problem: HealthProblem; choices
 
 // The card's "..." menu: the kind, picked from the planner's kinds. A kind a sysadmin has not chosen is the rules'
 // own, so picking that same kind pins it; a chosen one can be given back to the rules.
-function More({ problem, kinds, onDone, onError }: { problem: HealthProblem; kinds: string[]; onDone: () => Promise<void>; onError: (text: string) => void }) {
+function More({ problem, kinds, onDone, onError }: { problem: HealthProblem; kinds: string[]; onDone: () => Promise<void>; onError: (err: unknown) => void }) {
   const [busy, setBusy] = useState(false);
   async function pick(kind: string) {
     if (problem.kind_chosen && kind === problem.kind) return;
@@ -123,7 +121,7 @@ function More({ problem, kinds, onDone, onError }: { problem: HealthProblem; kin
       await api.setProblemKind(problem.signature, kind === RULES ? null : kind);
       await onDone();
     } catch (err) {
-      onError(errorText(err));
+      onError(err);
     } finally {
       setBusy(false);
     }
@@ -132,7 +130,7 @@ function More({ problem, kinds, onDone, onError }: { problem: HealthProblem; kin
   return (
     <Menu position="bottom-end" withinPortal>
       <Menu.Target>
-        <ActionIcon variant="default" size={30} aria-label="More" title="More" disabled={busy} aria-busy={busy || undefined}>
+        <ActionIcon variant="default" size={30} aria-label={`More for the ${problem.service} problem`} title="More" disabled={busy} aria-busy={busy || undefined}>
           {busy ? <Loader size={14} /> : <IconDots size={16} />}
         </ActionIcon>
       </Menu.Target>
@@ -151,13 +149,13 @@ function More({ problem, kinds, onDone, onError }: { problem: HealthProblem; kin
   );
 }
 
-function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; list: HealthList; onDone: () => Promise<void>; onError: (text: string) => void }) {
+function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; list: HealthList; onDone: () => Promise<void>; onError: (err: unknown) => void }) {
   const run = (send: () => Promise<unknown>) => async () => {
     try {
       await send();
       await onDone();
     } catch (err) {
-      onError(errorText(err));
+      onError(err);
     }
   };
   return (
@@ -182,18 +180,24 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
   );
 }
 
-// What was logged, folded to two lines when long.
+// What was logged, folded to two lines with a Show all when it runs past them.
 function Message({ problem }: { problem: HealthProblem }) {
   const [open, setOpen] = useState(false);
-  const long = problem.message.length > LONG || problem.message.includes("\n");
+  const [folds, setFolds] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    // Before layout (a test's page) nothing has a height: a message that cannot fit two lines folds all the same.
+    if (el && !open) setFolds(el.clientHeight ? el.scrollHeight > el.clientHeight + 1 : problem.message.length > 160 || problem.message.includes("\n"));
+  }, [problem.message, open]);
   return (
     <Box>
       {open ? (
-        <Text size="sm" component="div" style={{ overflowWrap: "anywhere" }}><Said raw={problem.message} /></Text>
+        <Text size="sm" component="div" style={BREAKS}><Said raw={problem.message} /></Text>
       ) : (
-        <Text size="sm" component="div" lineClamp={long ? 2 : undefined} style={{ overflowWrap: "anywhere" }}><Said raw={problem.message} inline /></Text>
+        <Text ref={box} size="sm" component="div" lineClamp={2} style={BREAKS}><Said raw={problem.message} inline /></Text>
       )}
-      {long && (
+      {(folds || open) && (
         <Anchor component="button" type="button" size="xs" onClick={() => setOpen((o) => !o)}>{open ? "Show less" : "Show all"}</Anchor>
       )}
     </Box>
@@ -205,7 +209,7 @@ function Seen({ problem }: { problem: HealthProblem }) {
   const { counts } = problem;
   return (
     <Text size="xs" c="dimmed" data-testid="health-seen">
-      {`${counts.week} this week · ${counts.day} in the last day · ${counts.hour} in the last hour · first seen `}
+      {`${counts.week} in the last week · ${counts.day} in the last day · ${counts.hour} in the last hour · first seen `}
       <span title={when(problem.first_seen)}>{shortWhen(problem.first_seen)}</span>
       {" · last seen "}
       <span title={when(problem.last_seen)}>{shortWhen(problem.last_seen)}</span>
@@ -221,7 +225,7 @@ function At({ iso }: { iso: string | null }) {
 // A merged fix on one line: its pull request and goal, its deploy or what that waits for, and its verification.
 function Fix({ fix, goal }: { fix: NonNullable<HealthProblem["fix"]>; goal: string }) {
   return (
-    <Text size="xs" c="dimmed" component="div" data-testid="health-fix">
+    <Text size="xs" c="dimmed" component="div" data-testid="health-fix" style={BREAKS}>
       {fix.pr_url ? <Anchor href={fix.pr_url} target="_blank" rel="noreferrer" size="xs">Fix</Anchor> : "Fix"} merged<At iso={fix.merged_at} />
       {goal && <> by <Anchor component={Link} to={`/goals/${goal}`} size="xs">goal {goal}</Anchor></>}
       {" · "}
@@ -236,8 +240,9 @@ function Fix({ fix, goal }: { fix: NonNullable<HealthProblem["fix"]>; goal: stri
 function Refiled({ problem }: { problem: HealthProblem }) {
   if (problem.refiled === "regressed") {
     const times = problem.regressed.seen === 1 ? "once" : `${problem.regressed.seen} times`;
-    const first = problem.regressed.at ? `, first ${shortWhen(problem.regressed.at)}` : "";
-    return <StateLabel state="attention">{`Came back ${times} after its fix was deployed${first}`}</StateLabel>;
+    const at = problem.regressed.at;
+    const first = at ? `, first ${shortWhen(at)}` : "";
+    return <span title={at ? when(at) : undefined}><StateLabel state="attention">{`Came back ${times} after its fix was deployed${first}`}</StateLabel></span>;
   }
   if (problem.refiled === "stale") return <StateLabel state="attention">Its fix merged and never deployed</StateLabel>;
   return null;
@@ -260,12 +265,12 @@ function Notes({ problem }: { problem: HealthProblem }) {
           {problem.refiled ? "merged a fix that did not hold." : `ended ${ended.status} without a fix.`}
         </Text>
       )}
-      {problem.fix_error && <Text size="xs" c="dimmed" component="div"><Said raw={problem.fix_error} inline /></Text>}
+      {problem.fix_error && <Text size="xs" c="dimmed" component="div" style={BREAKS}><Said raw={problem.fix_error} inline /></Text>}
       {problem.auto_start?.state === "starts" && (
         <Text size="xs" c="dimmed" data-testid="health-auto-start">Starts its fix on its own</Text>
       )}
       {problem.auto_start?.state === "held" && (
-        <Text size="xs" c="dimmed" component="div" data-testid="health-auto-held">Not starting on its own: <Said raw={problem.auto_start.why} inline /></Text>
+        <Text size="xs" c="dimmed" component="div" data-testid="health-auto-held" style={BREAKS}>Not starting on its own: <Said raw={problem.auto_start.why} inline /></Text>
       )}
     </>
   );
@@ -278,7 +283,7 @@ function Names({ ids }: { ids: string[] }) {
   const shown = all ? ids : ids.slice(0, NAMES_SHOWN);
   return (
     <Text size="xs" component="div">
-      <Text span size="xs" c="dimmed">Named: </Text>
+      <Text span size="xs" c="dimmed">Mentions </Text>
       {shown.map((id, i) => (
         <span key={id}>{i > 0 && ", "}<Named id={id} /></span>
       ))}
@@ -294,19 +299,40 @@ function Names({ ids }: { ids: string[] }) {
   );
 }
 
-export function HealthCard(props: { problem: HealthProblem; list: HealthList; commit: string | null; onDone: () => Promise<void>; onError: (text: string) => void }) {
+export function HealthCard(props: { problem: HealthProblem; list: HealthList; commit: string | null; onDone: () => Promise<void> }) {
   const { problem, list, commit } = props;
-  const dismissed = isDismissed(problem);
+  // What the last press of one of this card's buttons was refused with, shown beside them.
+  const [failed, setFailed] = useState<{ text: string; after: string } | null>(null);
+  const onError = (err: unknown) => setFailed({ text: errorText(err), after: afterFailedChange(err) });
+  const onDone = async () => {
+    setFailed(null);
+    await props.onDone();
+  };
   return (
-    <Paper withBorder p="sm" radius="md" data-testid="health-problem" data-signature={problem.signature} style={dismissed ? { opacity: 0.65 } : undefined}>
+    <Paper
+      withBorder
+      p="sm"
+      radius="md"
+      data-testid="health-problem"
+      data-signature={problem.signature}
+      data-dismissed={problem.dismissed ? true : undefined}
+      style={problem.dismissed ? { borderStyle: "dashed" } : undefined}
+    >
       <Stack gap={6}>
         <Group justify="space-between" align="flex-start" gap="xs" wrap="wrap">
           <Group gap="md" wrap="wrap" style={{ minWidth: 0 }}>
             {problem.priority === "high" && <StateLabel state="attention">High priority</StateLabel>}
-            <StateLabel state="info">{kindLabel(problem.kind)}</StateLabel>
+            <Text size="sm" fw={500}>{problem.kind_chosen ? `${kindLabel(problem.kind)}, chosen` : kindLabel(problem.kind)}</Text>
             <Standing problem={problem} />
           </Group>
-          <Actions problem={problem} list={list} onDone={props.onDone} onError={props.onError} />
+          <Stack gap={4} align="flex-end">
+            <Actions problem={problem} list={list} onDone={onDone} onError={onError} />
+            {failed && (
+              <Text size="xs" c="red" role="alert" ta="right" component="div" data-testid="health-card-failed" style={BREAKS}>
+                {failed.text} {failed.after === "Nothing changed." ? "Nothing changed. Fix what it names, then try again." : failed.after}
+              </Text>
+            )}
+          </Stack>
         </Group>
         <Group gap={6} wrap="wrap">
           <Text size="xs" c="dimmed">{`${problem.service} · ${problem.level.toLowerCase()}`}</Text>
@@ -318,10 +344,10 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         <Names ids={[...problem.tasks, ...problem.goals]} />
         <Notes problem={problem} />
         {problem.filing_error && (
-          <Text size="xs" c="red" component="div">Not filed: <Said raw={problem.filing_error} inline /></Text>
+          <Text size="xs" c="red" component="div" style={BREAKS}>Not filed: <Said raw={problem.filing_error} inline /></Text>
         )}
         {problem.dismissed && (
-          <Text size="xs" c="dimmed" component="div">Why dismissed: <Said raw={problem.dismissed.reason} inline /></Text>
+          <Text size="xs" c="dimmed" component="div" style={BREAKS}>Why dismissed: <Said raw={problem.dismissed.reason} inline /></Text>
         )}
       </Stack>
     </Paper>
