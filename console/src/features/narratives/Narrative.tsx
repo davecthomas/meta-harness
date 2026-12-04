@@ -3,7 +3,9 @@ import { useEffect, useState } from "react";
 import { Button, Group, Loader, Paper, SegmentedControl, Stack, Text, Title, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy } from "@tabler/icons-react";
 import { call } from "../../client";
-import { when } from "../../components/ui";
+import { ErrorAlert, when } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
+import { Said, SaidDetails } from "../../components/Said";
 
 // A narrative as the planner serves it (planner/narratives.py): stored, and written again only when what it
 // is about has changed.
@@ -46,7 +48,7 @@ export function Narrative({ title, path, watch }: {
   const [personas, setPersonas] = useState<Persona[] | null>(null);
   const [persona, setPersona] = useState("");
   const [read, setRead] = useState<NarrativeRead | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | Error | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
 
@@ -58,7 +60,7 @@ export function Narrative({ title, path, watch }: {
         const kept = remembered();
         setPersona(found.personas.some((p) => p.id === kept) ? kept : found.personas[0]?.id ?? "");
       },
-      (err) => setError(`The readers could not be listed: ${err instanceof Error ? err.message : String(err)}. Close this and open it again.`),
+      (err) => setError(`The readers could not be listed: ${errorText(err)}. Close this and open it again.`),
     );
   }, [opened, personas]);
 
@@ -83,7 +85,7 @@ export function Narrative({ title, path, watch }: {
         (err) => {
           if (!current) return;
           setRead(null);
-          setError(err instanceof Error ? err.message : String(err));
+          setError(err instanceof Error ? err : errorText(err));
           setLoading(false);
         },
       );
@@ -148,7 +150,7 @@ export function Narrative({ title, path, watch }: {
               </Text>
             </Group>
           )}
-          {error && <Text size="sm" c="red" role="alert">{error}</Text>}
+          {error && <ErrorAlert error={error} />}
           {!loading && read && read.text && (
             <>
               <Text size="sm" style={{ whiteSpace: "pre-wrap" }} data-testid="narrative-text">{read.text}</Text>
@@ -158,9 +160,10 @@ export function Narrative({ title, path, watch }: {
                 </Button>
                 <Text size="xs" c="dimmed">
                   {read.written_at ? `Written ${when(read.written_at)}.` : ""}
-                  {read.writing ? "" : read.stale ? ` It is older than what it describes: ${read.why}.` : " It is written again only when something changes."}
+                  {read.writing ? "" : read.stale ? <> It is older than what it describes. <Said raw={read.why} inline /></> : " It is written again only when something changes."}
                 </Text>
               </Group>
+              {read.stale && !read.writing && <SaidDetails raw={read.why} />}
               {copied === "no" && <Text size="xs" c="orange">This browser would not copy it. Select the text above and copy it by hand.</Text>}
             </>
           )}

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { theme } from "../../theme";
 import { Narrative } from "./Narrative";
 
@@ -21,7 +22,9 @@ function show(answers: Record<string, unknown>) {
   });
   render(
     <MantineProvider theme={theme}>
-      <Narrative title="Narrative" path="/v1/goals/g-1/narrative" />
+      <MemoryRouter>
+        <Narrative title="Narrative" path="/v1/goals/g-1/narrative" />
+      </MemoryRouter>
     </MantineProvider>,
   );
   return asked;
@@ -62,7 +65,8 @@ test("Copy puts the narrative on the clipboard, and says so", async () => {
 test("a narrative older than its goal says so, and one that cannot be read says what to do", async () => {
   const old = show({ "/v1/goals/g-1/narrative?persona=product": read("product", "An earlier state.", { stale: true, why: "it could not be written just now" }) });
   fireEvent.click(screen.getByRole("button", { name: "Narrative" }));
-  expect((await screen.findByText(/It is older than what it describes: it could not be written just now/))).toBeTruthy();
+  await screen.findByText(/It is older than what it describes\./);
+  expect(screen.getByTestId("narrative").textContent).toContain("It is older than what it describes. It could not be written just now");
   expect(old.length).toBe(2);
 });
 
@@ -80,7 +84,9 @@ test("a narrative being written says so, and appears by itself when it is done",
   });
   render(
     <MantineProvider theme={theme}>
-      <Narrative title="Narrative" path="/v1/goals/g-1/narrative" />
+      <MemoryRouter>
+        <Narrative title="Narrative" path="/v1/goals/g-1/narrative" />
+      </MemoryRouter>
     </MantineProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Narrative" }));
