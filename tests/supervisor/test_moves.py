@@ -147,3 +147,25 @@ def test_a_goal_that_asks_first_still_gets_its_housekeeping_done():
     assert decide(gone).action == "recover", "recovering a task with no workflow is no decision"
     waiting = Facts("failed", goal="active", failure="transient", autonomy="ask")
     assert decide(waiting).action == "wait"
+
+
+def test_a_closed_task_gets_a_standing_with_its_step_in_the_past_tense():
+    served = moves.served(None, {"status": "closed"})
+
+    assert served is not None
+    assert served["step"] == {"name": "Closed", "owner": ""}
+    assert served["moves"] == [] and served["recommended"] is None
+    assert moves.served(None, {"status": "running"}) is None
+
+
+def test_the_standings_step_owner_is_the_owner_of_every_situation_the_rules_return():
+    seen = set()
+    for facts in _every():
+        decision = decide(facts)
+        if (decision.owner, decision.situation) in seen:
+            continue
+        seen.add((decision.owner, decision.situation))
+        standing = {"owner": decision.owner, "situation": decision.situation, "moves": list(decision.moves)}
+        served = moves.served(standing, {"status": facts.status, "waiting_on": facts.waiting_on})
+        assert served["step"]["owner"] == decision.owner, decision.situation
+        assert served["step"]["name"], decision.situation
