@@ -733,6 +733,38 @@ def breaks(text: str) -> list[str]:
     return [*leaks(text), *refused(text)]
 
 
+_FENCE_LINE = re.compile(r"^\s*(`{3,}|~{3,})")
+_CODE_SPAN = re.compile(r"`[^`\n]+`")
+_URL = re.compile(r"https?://\S+")
+_STOP = re.compile(r"(?<=[.?!])\s+")
+
+
+def checked(text: str) -> str:
+    """The text with each sentence that still breaks the rule (`breaks`) left out. Code blocks and code spans
+    are not read, and neither are links; a line left with no sentence is dropped."""
+    lines: list[str] = []
+    fenced = ""
+    for line in text.split("\n"):
+        fence = _FENCE_LINE.match(line)
+        if fenced:
+            lines.append(line)
+            if fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced):
+                fenced = ""
+            continue
+        if fence:
+            fenced = fence.group(1)
+            lines.append(line)
+            continue
+        kept = [
+            part
+            for part in _STOP.split(line)
+            if not breaks(_URL.sub("", _CODE_SPAN.sub("", part)))
+        ]
+        if kept or not line.strip():
+            lines.append(" ".join(kept) if kept else line)
+    return "\n".join(lines)
+
+
 def served(raw: str | None, kind: str | None = None, facts: dict[str, Any] | None = None) -> dict[str, Any]:
     """What the task read and a status event carry, so the console draws the server's words at its reader's
     voice: the words at the default voice, at every voice by "tone.detail", the kind, and the raw reason."""

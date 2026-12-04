@@ -69,3 +69,9 @@ def test_breaks_passes_a_condition_and_a_named_time():
 
 def test_breaks_returns_what_leaks_too():
     assert said.breaks("GitHub answered at /repos/o/r, and it reads it again shortly.") == ["/repos/", "shortly"]
+
+
+def test_checked_leaves_out_sentences_that_break_the_rule_and_keeps_the_rest() -> None:
+    text = "Fixed in 0123456789abcdef0123. The save works. It lands shortly.\n\n```\nsoon_x = {}\n```\nUse `a_b` here."
+
+    assert said.checked(text) == "The save works.\n\n```\nsoon_x = {}\n```\nUse `a_b` here."
