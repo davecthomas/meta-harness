@@ -27,27 +27,14 @@ function show(task: Task, merged = false) {
   return { asked, changed };
 }
 
-test("an unresolved task offers Retry and Merge, and leaves Cancel to the Task Manager's moves", () => {
+test("an unresolved task offers Merge, and leaves Retry and Cancel to the Task Manager's moves", () => {
   show(TASK);
-  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Merge" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Cancel task|Clear|Mark done/ })).toBeNull();
-});
-
-test("Retry says what it will do, takes a spend limit and sends the task back", async () => {
-  const { asked, changed } = show(TASK);
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  const dialog = await screen.findByRole("dialog", { name: "Retry the task" });
-  expect(dialog.textContent).toContain("Its pull request goes through checks, review and fixes again");
-  fireEvent.change(within(dialog).getByLabelText(/Spend limit/), { target: { value: "15" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(changed).toHaveLength(1));
-  expect(asked[0]).toEqual({ url: "/v1/tasks/t-1/retry", body: { max_usd: 15 } });
+  expect(screen.queryByRole("button", { name: /Retry|Cancel task|Clear|Mark done/ })).toBeNull();
 });
 
 test("Merge asks for the merge", async () => {
   const { asked } = show(READY);
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   // Merge asks first, saying what it does, and merges only from its dialog.
   fireEvent.click(screen.getByRole("button", { name: "Merge" }));
   const dialog = within(await screen.findByRole("dialog"));
@@ -64,7 +51,6 @@ test("a task whose pull request merged offers nothing: Muxxy records its end its
 });
 
 test("each action's description says what happens to the task and to the pull request", () => {
-  expect(describe("retry", { ...TASK, pr_url: null })).toContain("run from the start");
   expect(describe("cancel", TASK)).toContain("stays open on GitHub");
   expect(describe("merge", TASK)).toContain("merge queue");
   expect(describe("done", TASK)).toContain("closed");
@@ -78,45 +64,37 @@ function failed(retry: object | undefined) {
   return show({ ...FAILED, retry } as Task);
 }
 
-test("before the retry is due, Retry shows and no line", () => {
+test("a failed task draws no Retry of its own, whatever its retry rule says", () => {
   failed({ coming: false, says: "", until: null, reason: "" });
-  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.queryByText(SAYS)).toBeNull();
 });
 
-test("while the Task Manager retries, Retry is hidden and its line shows", () => {
+test("while the Task Manager retries, its line shows", () => {
   failed({ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" });
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.getByText(SAYS)).toBeTruthy();
 });
 
-test("after a retry that never happens, Retry comes back with the reason", () => {
+test("after a retry that never happens, the reason shows", () => {
   failed({ coming: false, says: "", until: null, reason: NOT });
-  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   expect(screen.getByText(NOT)).toBeTruthy();
   expect(screen.queryByText(SAYS)).toBeNull();
 });
 
-test("Retry comes back when the claim runs out in the browser", async () => {
+test("the claim's line gives way to the reason when it runs out in the browser", async () => {
   // On a fake clock: a real one made this pass or fail by how busy the machine was (main, 2026-12-02).
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   try {
     failed({ coming: true, says: SAYS, until: new Date(Date.now() + 60_000).toISOString(), reason: "" });
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.getByText(SAYS)).toBeTruthy();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(61_000);
     });
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByText(SAYS)).toBeNull();
     expect(screen.getByText(NOT)).toBeTruthy();
   } finally {
     vi.useRealTimers();
   }
-});
-
-test("with the remedy off, Retry shows with no line", () => {
-  failed({ coming: false, says: "", until: null, reason: "" });
-  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-  expect(screen.queryByText(SAYS)).toBeNull();
 });
 
 test("Merge shows only when the server offers it: a task Muxxy merges itself is served no merge", () => {
@@ -135,11 +113,6 @@ test("the status alone offers no Merge and no Retry: a task with no standing has
   show({ ...TASK, standing: null } as unknown as Task);
   expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-});
-
-test("a canceled task can be run again when the server offers it", () => {
-  show({ ...TASK, status: "canceled", standing: { owner: "planner", situation: "canceled", over: true, moves: ["retry"], recommended: null } } as unknown as Task);
-  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
 
 test("Merge shows when the Task Manager hands the merge to a person", () => {

@@ -319,6 +319,9 @@ Muxxy gets typed events from pi and has no terminal output to parse.
   removes provider keys from its environment, and stops at startup if pi can reach another model provider.
 - **Numbered events** let a worker reconnect after the last one it read. Sending the same run again returns the run
   in progress.
+- **The model's words** come as `model_text` when each model call returns, before its tools run. The server asks the
+  agent, in pi's system prompt, to say in one line what it does next and why. A task's Terminal shows those words, each
+  command as typed, and each output as text with the rest folded under its first lines.
 
 **Connections.** The worker sends the prompt, profile, skills, grant key and messages. The server returns events, usage
 and a record of the run. All of it passes through the egress proxy. pi's turns go through the same proxy to the
@@ -821,6 +824,9 @@ tracker](#issue-trackers).
 - A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`).
 - Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
   leaves the pull request open.
+- The Remove dialog can also close the issue as won't do (`planner/close_removed.py`), after a comment that says who
+  removed it. GitHub closes it as not planned. A Jira project moves it to its `unplanned_status`, "When closing
+  without doing it", or to Won't Do when the project sets none.
 - Jira's sign-in goes only to an https `*.atlassian.net` host, or one in `MH_JIRA_ALLOWED_HOSTS`. Muxxy checks this on
   save and before each request.
 

@@ -393,6 +393,9 @@ export const goalsApi = {
       `/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}${force ? "?force=true" : ""}`,
       { method: "DELETE" },
     ),
+  // Close an issue the goal removed, as won't do, the way its tracker closes one (planner/close_removed.py).
+  closeRemovedIssue: (goalId: string, ref: string) =>
+    call<{ ref: string; closed: boolean }>(`/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}/close`, { method: "POST" }),
   addIssues: (goalId: string, refs: string[]) =>
     call<{ added: string[] }>(`/v1/goals/${goalId}/issues`, { method: "POST", body: JSON.stringify({ refs }) }),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
