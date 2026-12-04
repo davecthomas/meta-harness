@@ -3,6 +3,8 @@ import { useSearchParams } from "react-router-dom";
 import { Badge, Code, Group, Modal, ScrollArea, Select, Switch, Table, Text, TextInput } from "@mantine/core";
 import { api, type LogEntry } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader } from "../../components/ui";
+import { Said } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
 
 const RANGES = [
   { value: "15", label: "Last 15 minutes" },
@@ -37,7 +39,7 @@ export function LogsPage() {
       setUnits(found.units);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     }
   }, [unit, severity, minutes, q]);
 
@@ -66,12 +68,12 @@ export function LogsPage() {
       {entries && entries.length === 0 && <Empty>No log entries match. The page starts with the last hour's warnings and errors: widen the time, lower the severity, or clear the search.</Empty>}
       {entries && entries.length > 0 && (
         <DataTable head={["Time", "Service", "Severity", "Message"]}>
-          {entries.map((e, i) => (
-            <Table.Tr key={`${e.time}-${i}`} onClick={() => setOpen(e)} style={{ cursor: "pointer" }}>
-              <Table.Td><Text size="xs" ff="monospace" style={{ whiteSpace: "nowrap" }}>{e.time?.replace("T", " ").slice(0, 19)}</Text></Table.Td>
-              <Table.Td><Text size="xs" ff="monospace">{e.service}</Text></Table.Td>
-              <Table.Td><Badge size="xs" variant="light" color={COLORS[e.severity] ?? "gray"}>{e.severity}</Badge></Table.Td>
-              <Table.Td><Text size="xs" ff="monospace" lineClamp={2}>{e.message}</Text></Table.Td>
+          {entries.map((line, i) => (
+            <Table.Tr key={`${line.time}-${i}`} onClick={() => setOpen(line)} style={{ cursor: "pointer" }}>
+              <Table.Td><Text size="xs" ff="monospace" style={{ whiteSpace: "nowrap" }}>{line.time?.replace("T", " ").slice(0, 19)}</Text></Table.Td>
+              <Table.Td><Text size="xs" ff="monospace">{line.service}</Text></Table.Td>
+              <Table.Td><Badge size="xs" variant="light" color={COLORS[line.severity] ?? "gray"}>{line.severity}</Badge></Table.Td>
+              <Table.Td><Text size="xs" ff="monospace" component="div"><Said raw={line.message} /></Text></Table.Td>
             </Table.Tr>
           ))}
         </DataTable>
