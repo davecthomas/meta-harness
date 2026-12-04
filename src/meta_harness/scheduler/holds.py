@@ -6,9 +6,11 @@ reading the reason's words:
 - `goal_budget`: its goal has spent to its blocking line, or is stopped by its budget
 - `goal_status`: its goal is paused, planning or closed
 - `goal_parallel`: its goal already runs its own parallel limit
-- `system_parallel`: the system already runs its parallel limit
+- `system_parallel`: users' tasks already fill the task policy's max_parallel, or every task slot is in use.
+  The name is older than the system lane and means the deployment's limit, not system health's slots
 - `system_lane`: a sysadmin goal's task, and the slots kept for system health (the task policy's
   `system_parallel`) are full, or there are none
+- `goal_unread`: its goal could not be read, so which slots it runs in is not known
 - `repo_area`: another task holds its repo area
 - `kill_switch`, `draining`: no task may start
 - `start_failed`: its RunTask workflow did not start
@@ -34,8 +36,12 @@ KINDS = (
     "goal_budget",
     "goal_status",
     "goal_parallel",
+    # The user lane's hold: users' tasks fill max_parallel. Named before system health had its own slots, and
+    # kept, since saved holds, task_held events and the console read it. It is not the task policy's
+    # system_parallel setting, whose waits are system_lane.
     "system_parallel",
     "system_lane",
+    "goal_unread",
     "repo_area",
     "kill_switch",
     "draining",
@@ -112,12 +118,16 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
 # autonomy (a spend limit is a hard cap), and a goal that is not running is its owner's to resume or approve. The
 # kill switch is a person's too, from the banner that says why. Every other hold lifts by itself.
 LIFTED_BY = {"goal_budget": "raise_goal_budget", "goal_status": "open_goal", "kill_switch": None}
+# A system lane with no slots (system_parallel 0) waits for a sysadmin to keep some, in the task policy.
+OPEN_TASK_POLICY = "open_task_policy"
 
 
 def whose(kind: str, detail: dict[str, Any]) -> dict[str, Any]:
     """Whose a hold is to lift: `yours` when a person lifts it, `move` the move that does it (None when the
     page's banner holds it), and `restarting` for a goal starting again, which lifts by itself in a moment."""
     restarting = kind == "goal_status" and detail.get("status") == "active"
+    if kind == "system_lane" and detail.get("slots") == 0:
+        return {"yours": True, "move": OPEN_TASK_POLICY, "restarting": False}
     yours = kind in LIFTED_BY and not restarting
     return {"yours": yours, "move": LIFTED_BY.get(kind) if yours else None, "restarting": restarting}
 

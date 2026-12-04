@@ -57,6 +57,10 @@ MARK_SECONDS = 5.0
 # The lock row of a task that takes no area: it only counts the task as running.
 NO_AREA = ""
 LOCK_TTL = timedelta(hours=6)
+# The task slots a task runs in: a sysadmin goal's in the task policy's system_parallel, any other in its
+# max_parallel.
+USER_LANE = "user"
+SYSTEM_LANE = "system"
 
 
 @dataclass
@@ -188,23 +192,49 @@ class Admission:
             if goal_id := self._running_goal.get(task_id):
                 per_goal[goal_id] = per_goal.get(goal_id, 0) + 1
         ordered = await self._in_turn(queued, in_flight, goals)
-        # The running tasks in the system lane: a sysadmin goal's. Every other running task is in the user lane.
-        system_flight = {t for t in in_flight if await self._for_sysadmin(self._running_goal.get(t), goals)}
+        # Each lane's running tasks. A running task whose goal cannot be read this pass counts against both,
+        # so a lane never runs more than its slots on a guess.
+        user_flight: set[str] = set()
+        system_flight: set[str] = set()
+        for task_id in in_flight:
+            running_lane = await self._lane(self._running_goal.get(task_id), goals)
+            if running_lane != SYSTEM_LANE:
+                user_flight.add(task_id)
+            if running_lane != USER_LANE:
+                system_flight.add(task_id)
         for task in ordered:
             if task["id"] in in_flight:
                 continue
-            system = await self._for_sysadmin(task.get("goal_id"), goals)
-            lane = system_flight if system else in_flight - system_flight
-            if system and len(lane) >= system_limit:
-                found[task["id"]] = _system_lane_hold(lane, system_limit)
-                continue
             # A deploy's smoke task runs whatever is running: it is tiny, and the deploy waits on it.
-            if not system and len(lane) >= limit and task.get("task_type") != "smoke":
+            smoke = task.get("task_type") == "smoke"
+            task_lane = USER_LANE if smoke else await self._lane(task.get("goal_id"), goals)
+            if task_lane is None:
+                found[task["id"]] = Hold(
+                    "goal_unread",
+                    f"goal {task['goal_id']} could not be read, so which task slots this one runs in is not known. "
+                    "The scheduler tries again by itself",
+                    {"goal_id": task["goal_id"]},
+                )
+                continue
+            if task_lane == SYSTEM_LANE and len(system_flight) >= system_limit:
+                found[task["id"]] = _system_lane_hold(system_flight, system_limit)
+                continue
+            if task_lane == USER_LANE and len(user_flight) >= limit and not smoke:
+                found[task["id"]] = Hold(
+                    # The user lane's hold keeps its name from before the system lane: see holds.KINDS.
+                    "system_parallel",
+                    f"{_tasks(len(user_flight))} {'is' if len(user_flight) == 1 else 'are'} running, the most "
+                    "users' tasks Muxxy runs at once. This one starts when one ends",
+                    {"holders": sorted(user_flight)},
+                )
+                continue
+            # However the lanes count, no more run than both lanes' slots together: the sandboxes the VM holds.
+            if len(in_flight) >= limit + system_limit and not smoke:
                 found[task["id"]] = Hold(
                     "system_parallel",
-                    f"{_tasks(len(lane))} {'is' if len(lane) == 1 else 'are'} running, the most Muxxy runs "
-                    "at once. This one starts when one ends",
-                    {"holders": sorted(lane)},
+                    f"{_tasks(len(in_flight))} {'is' if len(in_flight) == 1 else 'are'} running, every task slot "
+                    "Muxxy has. This one starts when one ends",
+                    {"holders": sorted(in_flight)},
                 )
                 continue
             hold = await self._goal_hold(task, goals, spend)
@@ -233,8 +263,7 @@ class Admission:
                 continue
             outside.worked("temporal")
             in_flight.add(task["id"])
-            if system:
-                system_flight.add(task["id"])
+            (system_flight if task_lane == SYSTEM_LANE else user_flight).add(task["id"])
             self._running_goal[task["id"]] = task.get("goal_id")
             if task.get("goal_id"):
                 per_goal[task["goal_id"]] = per_goal.get(task["goal_id"], 0) + 1
@@ -379,17 +408,17 @@ class Admission:
                 running[who] = running.get(who, 0) + 1
         return fair_order(queued, owner_of, running)
 
-    async def _for_sysadmin(self, goal_id: str | None, goals: dict) -> bool:
-        """Whether this goal is a sysadmin goal, whose tasks run in the system lane. A task with no goal, or one
-        whose goal cannot be read, is in the user lane: its own goal hold says why it cannot start."""
+    async def _lane(self, goal_id: str | None, goals: dict) -> str | None:
+        """Which slots a task of this goal runs in: SYSTEM_LANE for a sysadmin goal's, USER_LANE for any other,
+        a task with no goal included. None when the goal cannot be read, so its lane is not known."""
         if not goal_id or self.goals is None:
-            return False
+            return USER_LANE
         if goal_id not in goals:
             try:
                 goals[goal_id] = await asyncio.to_thread(self.goals.get, goal_id)
-            except Exception:  # noqa: BLE001 - the task's own goal hold reports it
-                return False
-        return owners.for_sysadmin(goals[goal_id] or {})
+            except Exception:  # noqa: BLE001 - a queued task waits with goal_unread, a running one counts in both
+                return None
+        return SYSTEM_LANE if owners.for_sysadmin(goals[goal_id] or {}) else USER_LANE
 
     def _goal_parallel_hold(self, task: dict, goals: dict, per_goal: dict[str, int]) -> Hold | None:
         """Why the task waits for its goal's own parallel limit, when the goal sets one and runs that many."""

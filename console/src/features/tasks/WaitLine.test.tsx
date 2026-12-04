@@ -26,7 +26,7 @@ test("a task waiting on the same files names the tasks changing them", async () 
 
 test("other waits say why in a sentence, a blocked task says what it waits on, and a running task shows nothing", () => {
   const { unmount } = show({ status: "queued", held: hold("system_parallel") as Task["held"] });
-  expect(screen.getByTestId("wait-line").textContent).toContain("Muxxy is running as many tasks as it allows");
+  expect(screen.getByTestId("wait-line").textContent).toContain("Muxxy is running as many users' tasks as it allows");
   unmount();
   const blocked = show({ status: "blocked", depends_on: ["jira:VL-1", "jira:VL-2"] });
   expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for 2 other issues to close");

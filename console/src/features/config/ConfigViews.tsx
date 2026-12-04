@@ -43,17 +43,28 @@ export function Reasons({ reasons }: { reasons: string[] }) {
   );
 }
 
-// The line under the parallel limit: the VM's ceiling, which a save above it is refused by.
-function ceilingLine(maxSandboxes: number | null): string {
+// The line under the parallel limit: the VM's ceiling, less the system health slots, which a save above it is
+// refused by.
+function ceilingLine(maxSandboxes: number | null, system: number): string {
+  if (maxSandboxes && !system) return `At most ${maxSandboxes}, the number of sandboxes this deployment's VM can run. A goal can set a lower number for itself.`;
   return maxSandboxes
-    ? `At most ${maxSandboxes}, the number of sandboxes this deployment's VM can run. A goal can set a lower number for itself.`
+    ? `At most ${Math.max(maxSandboxes - system, 0)}: the ${maxSandboxes} sandboxes this deployment's VM can run, less the ${system} kept for system health. A goal can set a lower number for itself.`
     : "This deployment sets no maximum (MH_MAX_SANDBOXES). A goal can set a lower number for itself.";
+}
+
+// The slots kept for system health's tasks. A policy that names none gets 2, or what the VM has room for beside
+// its parallel tasks (config/kinds.py, system_parallel).
+export function systemSlots(doc: Record<string, any>, maxSandboxes: number | null): number {
+  if (Number.isInteger(doc.system_parallel) && doc.system_parallel >= 0) return doc.system_parallel;
+  if (!maxSandboxes || !Number.isInteger(doc.max_parallel)) return 2;
+  return Math.max(0, Math.min(2, maxSandboxes - doc.max_parallel));
 }
 
 // The reviewers are under AI models.
 export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging }) {
   const s = staging ?? viewOnly(policy);
   const doc = s.document;
+  const system = systemSlots(doc, maxSandboxes);
   return (
     <Facts
       items={[
@@ -65,7 +76,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
               label="Parallel tasks"
               value={doc.max_parallel ?? null}
               min={1}
-              max={maxSandboxes ?? undefined}
+              max={maxSandboxes ? Math.max(maxSandboxes - system, 1) : undefined}
               decimalScale={0}
               display={<Text size="sm" fw={600}>{doc.max_parallel} at a time, across all goals</Text>}
               changed={changed(s, ["max_parallel"])}
@@ -73,9 +84,26 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
               readOnly={s.readOnly}
               onCommit={(v) => s.stage(["max_parallel"], v)}
             />
-            <Text size="sm" c="dimmed">{ceilingLine(maxSandboxes)}</Text>
+            <Text size="sm" c="dimmed">{ceilingLine(maxSandboxes, system)}</Text>
           </Stack>,
           "How many tasks run at the same time across all goals.",
+        ],
+        [
+          "System health tasks",
+          <InlineField
+            kind="number"
+            label="System health tasks"
+            value={system}
+            min={0}
+            max={maxSandboxes ? Math.max(maxSandboxes - (doc.max_parallel ?? 0), 0) : undefined}
+            decimalScale={0}
+            display={<Text size="sm" fw={600}>{system ? `${system} at a time` : "None: system health starts no tasks"}</Text>}
+            changed={changed(s, ["system_parallel"])}
+            reasons={s.reasons("system_parallel")}
+            readOnly={s.readOnly}
+            onCommit={(v) => s.stage(["system_parallel"], v)}
+          />,
+          "How many tasks system health's goals run at once, in slots of their own beside the parallel tasks.",
         ],
         [
           "Modes users may pick",

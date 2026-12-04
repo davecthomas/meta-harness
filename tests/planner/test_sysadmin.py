@@ -66,7 +66,7 @@ def test_the_sysadmin_sees_sandboxes_in_use_and_tasks_waiting_only_for_one(monke
     from meta_harness.planner import sysadmin
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "8")
-    running, waiting, other = (f"t-{uuid.uuid4().hex[:12]}" for _ in range(3))
+    running, waiting, other, system = (f"t-{uuid.uuid4().hex[:12]}" for _ in range(4))
     with db.connect(autocommit=True) as conn:
         before = sysadmin.capacity(conn)
         conn.execute(
@@ -76,16 +76,18 @@ def test_the_sysadmin_sees_sandboxes_in_use_and_tasks_waiting_only_for_one(monke
         )
         conn.execute(
             "INSERT INTO scheduler.task_hold (task_id, kind, reason) VALUES (%s, 'system_parallel', 'full'), "
-            "(%s, 'goal_status', 'paused')",
-            (waiting, other),
+            "(%s, 'goal_status', 'paused'), (%s, 'system_lane', 'system slots full')",
+            (waiting, other, system),
         )
         after = sysadmin.capacity(conn)
         conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id = %s", (running,))
-        conn.execute("DELETE FROM scheduler.task_hold WHERE task_id IN (%s, %s)", (waiting, other))
+        conn.execute("DELETE FROM scheduler.task_hold WHERE task_id IN (%s, %s, %s)", (waiting, other, system))
 
     assert after["sandboxes"] == 8
     assert after["sandboxes_in_use"] - before["sandboxes_in_use"] == 1, "one task, though it holds two areas"
-    assert after["waiting_for_sandbox"] - before["waiting_for_sandbox"] == 1, "a paused goal's task is not waiting"
+    assert after["waiting_for_sandbox"] - before["waiting_for_sandbox"] == 2, (
+        "a user's task and a system health task wait for a sandbox; a paused goal's task does not"
+    )
     monkeypatch.setenv("MH_MAX_SANDBOXES", "many")
     with db.connect(autocommit=True) as conn:
         assert sysadmin.capacity(conn)["sandboxes"] is None

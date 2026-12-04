@@ -239,14 +239,13 @@ umask 077
     echo "MH_GITHUB_OAUTH_CLIENT_SECRET=$github_oauth_secret"
     echo "MH_GITHUB_TOKEN_KEY=$github_token_key"
   fi
-  # The most per-run sandboxes the VM holds: the ceiling on the task policy's max_parallel.
   # The commit's version, worked out from main's history (versioning.py), for every service.
   # versioning.py is a file a task's pull request can change, so it runs as mh, not as root, and what it
   # prints is used only when it is a version: anything else would be written into the services' environment.
   version=$(sudo -u mh python3 "$MH/src/meta_harness/versioning.py" 2>/dev/null || true)
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || version=$(head -n 1 "$MH/VERSION" | tr -cd '0-9.')
   echo "MH_VERSION=$version"
-  # 14: the task policy's max_parallel 12 and the 2 slots kept for system health (system_parallel). The VM also
+  # The most per-run sandboxes the VM holds, 14: the task policy's max_parallel 12 and the 2 slots kept for system health (system_parallel). The VM also
   # holds a deploy's smoke task beside them (deploy/terraform/release/variables.tf, tests/test_deploy.py).
   echo "MH_MAX_SANDBOXES=14"
   # Every run gets a Postgres beside its sandbox, for its task's tests, unless its harness profile says otherwise.

@@ -298,11 +298,22 @@ DEFAULT_SYSTEM_PARALLEL = 2
 
 
 def system_parallel(document: dict[str, Any]) -> int:
-    """The task slots the task policy keeps for sysadmin goals' tasks: its `system_parallel`, else the default.
-    A value check_task_policy refuses answers the default."""
-    found = document.get("system_parallel", DEFAULT_SYSTEM_PARALLEL)
-    usable = isinstance(found, int) and not isinstance(found, bool) and found >= 0
-    return found if usable else DEFAULT_SYSTEM_PARALLEL
+    """The task slots the task policy keeps for sysadmin goals' tasks: its `system_parallel` when it names one.
+
+    A policy saved before the setting existed names none. It gets the default, or fewer when the VM has no room
+    beside its max_parallel (never below 0), so such a policy never stops the scheduler on an upgrade. A value
+    check_task_policy refuses answers the same way."""
+    found = document.get("system_parallel")
+    if isinstance(found, int) and not isinstance(found, bool) and found >= 0:
+        return found
+    try:
+        ceiling = sandbox_ceiling()
+    except ConfigError:
+        ceiling = None
+    parallel = document.get("max_parallel")
+    if ceiling is None or isinstance(parallel, bool) or not isinstance(parallel, int):
+        return DEFAULT_SYSTEM_PARALLEL
+    return max(0, min(DEFAULT_SYSTEM_PARALLEL, ceiling - parallel))
 
 
 def remedy_tries(document: dict[str, Any], name: str) -> int:
@@ -315,8 +326,9 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
     """Problems with a task policy. Reviewer pairs are checked against the profiles when others holds them."""
     reasons = []
     parallel = document.get("max_parallel")
-    system = document.get("system_parallel", DEFAULT_SYSTEM_PARALLEL)
-    if isinstance(system, bool) or not isinstance(system, int) or system < 0:
+    # Checked only when saved: a policy from before the setting has room for what it can hold (system_parallel).
+    system = document.get("system_parallel")
+    if system is not None and (isinstance(system, bool) or not isinstance(system, int) or system < 0):
         reasons.append(
             "system_parallel must be a whole number, 0 or more: the task slots kept for system health's goals "
             "(0 turns them off)"

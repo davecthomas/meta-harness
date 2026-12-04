@@ -225,14 +225,14 @@ export interface Task {
 // detail names what the reason is about: goal_id, the tasks holding the places (holders), shared paths.
 export interface TaskHold {
   reason: string;
-  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "system_lane" | "repo_area" | "kill_switch" | "draining" | "start_failed";
+  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "system_lane" | "goal_unread" | "repo_area" | "kill_switch" | "draining" | "start_failed";
   since: string;
   last_checked: string;
   detail: Record<string, unknown>;
   // Whose it is to lift (scheduler/holds.py whose): a person's, with the move that lifts it (null where the
   // page's banner holds it), and whether its goal is starting again, which lifts it in a moment.
   yours?: boolean;
-  move?: "raise_goal_budget" | "open_goal" | null;
+  move?: "raise_goal_budget" | "open_goal" | "open_task_policy" | null;
   restarting?: boolean;
 }
 

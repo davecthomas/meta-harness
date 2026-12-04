@@ -62,7 +62,9 @@ async def test_a_task_past_the_systems_limit_names_the_tasks_holding_the_places(
 
     hold = _hold(second)
     assert hold["kind"] == "system_parallel" and hold["detail"] == {"holders": [first]}
-    assert hold["reason"] == "1 task is running, the most Muxxy runs at once. This one starts when one ends"
+    assert (
+        hold["reason"] == "1 task is running, the most users' tasks Muxxy runs at once. This one starts when one ends"
+    )
 
 
 async def test_a_hold_is_recorded_once_and_survives_a_restart(repo):  # noqa: F811
@@ -131,3 +133,13 @@ def test_the_task_api_serves_a_queued_tasks_hold(repo):  # noqa: F811
             assert [t["held"]["kind"] for t in listed] == ["goal_status"]
         finally:
             holds.save({})
+
+
+def test_a_system_lane_with_no_slots_is_lifted_in_the_task_policy_and_a_full_one_by_itself():
+    assert holds.whose("system_lane", {"holders": [], "slots": 0}) == {
+        "yours": True,
+        "move": "open_task_policy",
+        "restarting": False,
+    }
+    assert holds.whose("system_lane", {"holders": ["t-a", "t-b"], "slots": 2})["yours"] is False
+    assert holds.whose("goal_unread", {"goal_id": "g-1"})["yours"] is False

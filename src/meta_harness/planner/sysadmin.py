@@ -116,7 +116,11 @@ def capacity(conn: Any) -> dict[str, Any]:
     scheduler reports that setting itself.
     """
     in_use = conn.execute("SELECT count(DISTINCT task_id) FROM scheduler.repo_area_lock").fetchone()[0]
-    waiting = conn.execute("SELECT count(*) FROM scheduler.task_hold WHERE kind = 'system_parallel'").fetchone()[0]
+    # Users' tasks waiting for max_parallel (system_parallel, the hold's older name) and system health's tasks
+    # waiting for their own slots (system_lane): both wait only for a free sandbox.
+    waiting = conn.execute(
+        "SELECT count(*) FROM scheduler.task_hold WHERE kind IN ('system_parallel', 'system_lane')"
+    ).fetchone()[0]
     try:
         ceiling = kinds.sandbox_ceiling()
     except Exception:  # noqa: BLE001 - the scheduler stops on a bad value and names it

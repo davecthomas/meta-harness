@@ -69,6 +69,8 @@ function Action({ task, onChanged }: { task: Task; onChanged?: () => void }) {
   const holders = (detail.holders as string[] | undefined) ?? [];
   if (held.move === "raise_goal_budget") return goalId ? <RaiseGoalBudget goalId={goalId} onResumed={onChanged} /> : null;
   if (held.move === "open_goal") return goalId ? <Anchor component={Link} to={`/goals/${goalId}`} size="sm">Open the goal</Anchor> : null;
+  // A sysadmin goal's task with no system health slots: the task policy keeps them.
+  if (held.move === "open_task_policy") return <Anchor component={Link} to="/config?kind=task_policy" size="sm">Open the task policy</Anchor>;
   // Who holds the place it waits for, named: words, not a decision.
   return holders.length ? (
     <Group gap="xs" align="flex-start">

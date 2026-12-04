@@ -487,6 +487,30 @@ def test_the_scheduler_reads_system_parallel_and_stops_on_a_bad_one(client, monk
         store.system_parallel()
 
 
+def test_a_policy_saved_before_system_parallel_runs_on_the_room_left_and_says_so(client, monkeypatch):
+    from meta_harness import fallback
+
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    before = {k: v for k, v in policy.items() if k != "system_parallel"}
+    assert client.put("/v1/config/task_policy", json={"document": {**before, "max_parallel": 12}}).status_code == 200
+    # Saving another field is not refused for the key it leaves out.
+    saved = client.put(
+        "/v1/config/task_policy", json={"document": {**before, "max_parallel": 12, "writing_pass": False}}
+    )
+    assert saved.status_code == 200
+
+    assert store.max_parallel() == 12
+    assert store.system_parallel() == 0
+    assert fallback.DEFAULTED["task_policy.system_parallel"]["default"] == "0"
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "13")
+    assert store.system_parallel() == 1
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "14")
+    assert store.system_parallel() == 2
+
+
 def test_the_scheduler_reads_max_parallel_from_the_active_version(client, monkeypatch):
     monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
     monkeypatch.delenv("MH_MAX_SANDBOXES", raising=False)
