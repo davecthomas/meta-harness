@@ -248,7 +248,7 @@ async def test_one_goals_failing_sweep_does_not_stop_the_next_goals_and_is_kept_
 
     assert swept == ["g-partly", "g-good"], "the goals after the one that raised are still swept"
     sweeps = api.app.state.sweeps
-    assert sweeps["g-bad"]["errors"] == ["the sweep failed: RuntimeError: the task service is not answering"]
+    assert sweeps["g-bad"]["errors"] == ["the sweep failed: the task service is not answering"]
     assert sweeps["g-partly"]["errors"] == ["o/r: GitHub answered 502"] and sweeps["g-good"]["errors"] == []
     failing = api.get("/v1/supervisor", headers=OPERATOR).json()["sweeps_failing"]
     assert set(failing) == {"g-bad", "g-partly"}

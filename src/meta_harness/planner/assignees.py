@@ -196,7 +196,8 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
         report(events, goal, ref, who, str(err), not err.retryable, actor)
         return None if err.retryable else False
     except Exception as err:  # noqa: BLE001 - who is assigned never stops the work
-        report(events, goal, ref, who, f"{type(err).__name__}: {err}", False, actor)
+        log.warning("assigning %s on %s failed: %s: %s", who, ref, type(err).__name__, err)
+        report(events, goal, ref, who, f"the tracker could not assign {who}: {err}", False, actor)
         return None
 
 

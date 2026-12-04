@@ -556,7 +556,7 @@ def register(
             # Whatever stopped it, the claim is let go and the reason kept: the operator whose request timed
             # out reads it on the goal's page, and approving again carries on from the tasks already created.
             await asyncio.shield(
-                asyncio.to_thread(end, f"the approval stopped before it finished: {err or type(err).__name__}")
+                asyncio.to_thread(end, f"the approval stopped before it finished: {err or 'no reason was given'}")
             )
             raise
         finally:

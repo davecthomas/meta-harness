@@ -205,10 +205,7 @@ def test_an_update_that_cannot_be_written_says_so_with_what_to_do_and_keeps_the_
     refused = client.post(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR)
 
     assert refused.status_code == 502
-    assert (
-        refused.json()["detail"]
-        == "the update could not be written: the HTTP Gateway answered 503: busy. Ask again in a moment"
-    )
+    assert refused.json()["detail"] == "the update could not be written: the HTTP Gateway answered 503: busy. Ask again"
     assert [u["number"] for u in client.get(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR).json()["updates"]] == [
         1
     ]

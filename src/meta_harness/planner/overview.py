@@ -748,7 +748,8 @@ class Overview:
             found = self._pages(EVENT)
             answers = self._pages(ASKED)
         except Exception as err:  # noqa: BLE001 - said to the caller; the next request reads again
-            raise OverviewError(f"the event service could not be read: {type(err).__name__}: {err}") from err
+            log.error("planner: the event service could not be read: %s: %s", type(err).__name__, err)
+            raise OverviewError(f"the event service could not be read: {err}. Check the event service") from err
         mine = lambda event: ((event.get("payload") or {}).get("owner") or None) == self.owner  # noqa: E731
         for event in sorted(filter(mine, found), key=lambda e: int(e["position"])):
             report = dict(event.get("payload") or {})
@@ -889,15 +890,16 @@ class Overview:
         try:
             found, position = await asyncio.to_thread(gather, self.tasks, self.events, before, since)
         except Exception as err:  # noqa: BLE001 - said in the answer; the last report stands
-            self._failed(f"the Overview's facts could not be read: {type(err).__name__}: {err}")
-            return self.view(error=f"the goals' facts could not be read: {type(err).__name__}: {err}")
+            log.error("planner: the Overview's facts could not be read: %s: %s", type(err).__name__, err)
+            self._failed(f"the Overview's facts could not be read: {err}")
+            return self.view(error=f"the goals' facts could not be read: {err}. The next request reads them again")
         state = digest(found)
         if before and before.get("digest") == state:
             return self.view()
         written_at = _when(before.get("written_at")) if before else None
         if written_at and (datetime.now(UTC) - written_at).total_seconds() < float(config["min_seconds"]):
             return self.view(
-                note="The next report comes soon.",
+                note="The next report comes when the minimum time between reports has passed.",
                 stale=True,
                 coming=True,
             )
@@ -969,7 +971,7 @@ class Overview:
                 records = await asyncio.to_thread(named_records, self.tasks, self.events, question, found)
             except Exception as err:  # noqa: BLE001 - said to the caller
                 log.error("planner: the Overview's facts could not be read: %s: %s", type(err).__name__, err)
-                raise OverviewError(f"the goals' facts could not be read: {type(err).__name__}: {err}") from err
+                raise OverviewError(f"the goals' facts could not be read: {err}. Ask again") from err
             if found["goals"] or found["finished_since_operator_looked"] or records["goals"] or records["issues"]:
                 answered = await self.asker({"overview": _shown(found), "named": records}, question)
             else:
