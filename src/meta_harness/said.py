@@ -356,6 +356,10 @@ KINDS: dict[str, Kind] = {
     ),
     # --- What a task's run says as it moves (run_service/workflows.py) ---
     "run_started": Kind("The task's run started.", "Muxxy says when it needs anything.", "This is try {retries}."),
+    "paused_with_goal": Kind(
+        "Its goal is paused.", "This task waits, its work kept, and goes on when the goal resumes."
+    ),
+    "resumed_with_goal": Kind("Its goal resumed.", "This task goes on from where it stopped."),
     "attempts_to_pick": Kind("{count} attempts finished.", "Compare them and pick one to go on with."),
     "security_checking": Kind(
         "The task changed {files}.", "Another model checks the change for security before it is pushed."

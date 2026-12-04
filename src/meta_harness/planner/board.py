@@ -192,6 +192,10 @@ def _fixing_checks(task: dict | None) -> str:
     return ""
 
 
+# The kind a task's status records while it holds because its goal is paused (said.py paused_with_goal).
+PAUSED_KIND = "paused_with_goal"
+
+
 def says(
     row: dict,
     where: str,
@@ -201,9 +205,11 @@ def says(
     ended: bool,
     task: dict | None,
     needed: set[str],
+    paused: bool = False,
 ) -> str:
     """A card's and a graph node's line: where the issue stands, and what it waits for. needed: the refs the list
-    of needs asks about. An issue an outside system holds says that system's one sentence."""
+    of needs asks about. An issue an outside system holds says that system's one sentence. paused: the goal is,
+    so a task that has not started, or holds for it, says so, and one whose coding run is finishing says that."""
     if need and not held:
         return f"Needs you: {need.get('asks') or need.get('what') or ''}"
     if held:
@@ -235,6 +241,12 @@ def says(
     waits_on = next((d for d in row.get("depends_on") or [] if d in by_ref and d in needed), None)
     if waits_on:
         return f"Waits on {_short(waits_on)}, which needs you"
+    if row.get("task_reason_kind") == PAUSED_KIND:
+        return "Paused with its goal: its work is kept"
+    if paused and where == "running":
+        return "Pausing: its run stops after this step and keeps its work"
+    if paused and where == "queued":
+        return "Paused with its goal"
     if (row.get("checks") or {}).get("state") == "failed" and where in ("running", "review"):
         doing = _fixing_checks(task)
         return f"Checks failed. Muxxy is {doing}" if doing else "Checks failed"
@@ -326,6 +338,7 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
     by_id = {task["id"]: task for task in tasks}
     by_ref = {row["ref"]: row for row in rows}
     ended = goal.get("status") in ("met", "canceled")
+    paused = goal.get("status") == "paused"
     held = {row["ref"]: held_by_system(row, by_id.get(row.get("task_id") or "")) for row in rows}
 
     def need_of(row: dict) -> dict | None:
@@ -346,7 +359,7 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 "column": where,
                 "says": split_says(states)
                 if states
-                else says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed),
+                else says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed, paused),
                 # The ref whose need this card offers: a split issue offers its part's.
                 "need_ref": (states["needs"][0] if states and states["needs"] else None),
                 "at_work": (row.get("task_status") or "") in AT_WORK,

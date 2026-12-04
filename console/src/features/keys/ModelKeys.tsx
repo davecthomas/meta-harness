@@ -3,6 +3,7 @@ import { StateLabel } from "../../components/StateLabel";
 import { Button, Group, Paper, PasswordInput, Stack, Text, TextInput, Title } from "@mantine/core";
 import { call } from "../../client";
 import { ErrorAlert } from "../../components/ui";
+import { ActionButton } from "../../components/ActionButton";
 
 // One provider's key, as the planner reports it: whether it is set, and its last four characters. Never the key.
 export interface ModelKey {
@@ -100,7 +101,7 @@ export function ModelKeysSection({ embedded = false, onChanged }: { embedded?: b
                   {key.set ? "Replace" : "Use my own key"}
                 </Button>
                 {key.set && (
-                  <Button variant="default" disabled={busy !== null} onClick={() => void act(key.provider, () => keysApi.remove(key.provider), "Remove")}>Remove</Button>
+                  <ActionButton variant="default" disabled={busy !== null} doing="Removing…" run={() => act(key.provider, () => keysApi.remove(key.provider), "Remove")}>Remove</ActionButton>
                 )}
               </Group>
             );

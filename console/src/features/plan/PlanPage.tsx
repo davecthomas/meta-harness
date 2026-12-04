@@ -11,6 +11,7 @@ import { ChooseIssues } from "../goals/NotReady";
 import { reloadNeeds } from "../overview/needsYou";
 import { OWN, trackerTitle } from "../trackers/refs";
 import { useGoalChanged, useGoalStream } from "../goals/goalSync";
+import { ActionButton } from "../../components/ActionButton";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
 // laid out for that decision: what is being asked, with its buttons; a few figures; what changed and why, as
@@ -293,7 +294,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
                 onChange={(event) => void run(() => api.setPlanReview(goal.id, event.currentTarget.checked))}
               />
               {reviewButton && (
-                <Button size="xs" variant="default" disabled={busy} onClick={() => void run(() => api.reviewPlan(goal.id))}>{reviewButton.label}</Button>
+                <ActionButton size="xs" variant="default" disabled={busy} doing="Asking for the review…" run={() => run(() => api.reviewPlan(goal.id))}>{reviewButton.label}</ActionButton>
               )}
             </Group>
           )
@@ -630,9 +631,9 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
     <Stack gap="xs" data-testid="decision-findings">
       {openFindings.length > 1 && (
         <Group justify="flex-end">
-          <Button size="xs" variant="default" disabled={busy} onClick={() => void dismissEvery(openFindings.map((f) => () => api.dismissPlanFinding(goalId, f.id)), "None of these is a problem")}>
+          <ActionButton size="xs" variant="default" disabled={busy} doing="Dismissing…" run={() => dismissEvery(openFindings.map((f) => () => api.dismissPlanFinding(goalId, f.id)), "None of these is a problem")}>
             None of these is a problem
-          </Button>
+          </ActionButton>
         </Group>
       )}
       {openFindings.map((f) => (

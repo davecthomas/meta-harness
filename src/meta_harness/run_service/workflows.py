@@ -114,6 +114,7 @@ with workflow.unsafe.imports_passed_through():
         run_base_checks,
         said_to_run,
     )
+    from meta_harness.run_service.pause_activities import keep_paused_work
     from meta_harness.run_service.budget_activities import (
         BudgetHold,
         ParallelRequest,
@@ -208,6 +209,15 @@ ALREADY_DONE_CHARS = 1200
 WORKER_RESTART_WAIT = timedelta(seconds=20)
 # run_finished end reasons the next candidate may get past: the infrastructure failed, not the task.
 NEXT_CANDIDATE_END_REASONS = frozenset({"model_error", "harness_error", "server_shutdown"})
+# The kinds of run a paused goal stops: one that writes code. A review, a check run or a merge goes on (VL-15196).
+PAUSES = ("task", "fix")
+# How the harness ends a run stopped after its turn on an operator's word, which a pause sends.
+STOPPED_BY_OPERATOR = "stopped_by_operator"
+# What a run that goes on after its goal resumed is told first, when the paused run left work.
+RESUMED = (
+    "Your goal was paused partway through this task, and is running again. The work done before the pause is "
+    "in the workspace, not yet committed. Read it first, then finish the task.\n\n"
+)
 # run_harness failures the next candidate may get past. A failed clone (CodeHostError) is the repo's, not the candidate's.
 # ServiceLost: a service the run was given stopped under it (its database, the egress proxy), and the run was
 # stopped at once (activities._watch_services). The next candidate gets a sandbox and services of its own.
@@ -282,6 +292,13 @@ class RunTask:
         self._why: tuple[str, dict] | None = None
         # The type of the error run_harness last raised: why a run that never ended stopped.
         self._cause = ""
+        # The goal is paused (operator_message "pause", until "resume"): no coding or fix run starts, and one
+        # running stops after its current turn and holds (VL-15196). Data only until a pause signal arrives.
+        self._goal_paused = False
+        # The kind of the run in progress, while one runs: only a coding (task) or fix run pauses.
+        self._run_kind = ""
+        # The run asked to stop because its goal was paused, so its stop holds instead of publishing.
+        self._pause_stopping = ""
 
     @workflow.signal
     def operator_message(self, message: OperatorMessage) -> None:
@@ -295,6 +312,16 @@ class RunTask:
             return
         if message.when == "workflow":
             self._workflow_approved = True
+            return
+        if message.when == "pause":
+            # The goal was paused: a coding or fix run in progress stops after its current turn and holds.
+            self._goal_paused = True
+            if self._run_kind in PAUSES and self._current_run_id and not self._pause_stopping:
+                self._pause_stopping = self._current_run_id
+                self._messages.append(OperatorMessage(message.message_id, "", "stop"))
+            return
+        if message.when == "resume":
+            self._goal_paused = False
             return
         if message.when == "review":
             # An operator review: "claim:<who>", "release", "verdict:<json>". Any other word is for a held review.
@@ -560,6 +587,21 @@ class RunTask:
             retry_policy=TASK_API_RETRY,
         )
 
+    async def _hold_paused(self, pr_url: str = "") -> None:
+        """Waits while the task's goal is paused, saying so on the task, and that it goes on once it resumes."""
+        await self._task_status("running", "its goal is paused, so it waits to go on", pr_url, kind="paused_with_goal")
+        await workflow.wait_condition(lambda: not self._goal_paused)
+        await self._task_status("running", "its goal resumed, so it goes on", pr_url, kind="resumed_with_goal")
+
+    async def _keep_paused(self, run_id: str, pr_url: str = "") -> str:
+        """Keeps a paused run's work as a commit that is never pushed, waits for the goal to resume, and returns
+        the run the next one goes on from: run_id, or "" when it changed nothing."""
+        kept = await workflow.execute_activity(
+            keep_paused_work, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
+        )
+        await self._hold_paused(pr_url)
+        return run_id if kept else ""
+
     def _where(self, run_id: str = "") -> str:
         """How a warning or error names its task and run, so a search for either id finds every line about it."""
         task = self._task_id or workflow.info().workflow_id
@@ -650,6 +692,8 @@ class RunTask:
                         record_route, RouteRecord(self._task_id, self._route_no, floor, request.ceiling, route_result)
                     )
             pending = list(candidates)
+            # The paused run the next one goes on from, and whether its prompt says it was paused.
+            resume_from, resumed = "", False
             while pending:
                 candidate = pending.pop(0)
                 if not self._base_asked and prepared.repo and request.task_type not in ("plan", "smoke"):
@@ -666,7 +710,7 @@ class RunTask:
                 run_id = run_id_for(info.workflow_id, attempt)
                 self._current_run_id = run_id
                 harness, decision, detail, run_spent = await self._try(
-                    prepared.prompt + said_to_run(self._base.failing),
+                    (RESUMED if resumed else "") + prepared.prompt + said_to_run(self._base.failing),
                     run_id,
                     candidate,
                     left,
@@ -677,7 +721,9 @@ class RunTask:
                     tier=tier,
                     follows=attempts[-1].run_id if attempts else "",
                     attempt=attempt,
+                    **({"from_run": resume_from} if resume_from else {}),
                 )
+                resume_from = ""
                 spent += run_spent
                 attempts.append(
                     Attempt(
@@ -711,6 +757,12 @@ class RunTask:
                         candidate.label,
                         detail,
                     )
+                if decision == "paused":
+                    # Its goal was paused: the work is kept, and the same candidate goes on from it on resume.
+                    resume_from = await self._keep_paused(run_id)
+                    resumed = resumed or bool(resume_from)
+                    pending.insert(0, candidate)
+                    continue
                 if decision == "finished" and harness is not None:
                     return await self._finish(
                         request, prepared, route_result, candidate, harness, attempt, attempts, limit, spent
@@ -2139,6 +2191,15 @@ class RunTask:
             harness, detail = await self._one_loop_run(
                 loop, prompt, candidate, kind, thinking, merge_base, branch, template, from_run, of_pr
             )
+            last = loop.attempts[-1] if loop.attempts else None
+            if last is not None and last.decision == "paused":
+                # Its goal was paused: the work is kept, and the run goes on from it on resume. A merge base was
+                # brought in by the paused run already, and its work holds that merge.
+                kept = await self._keep_paused(last.run_id, loop.published.pr_url if loop.published else "")
+                if kept:
+                    from_run, merge_base = kept, ""
+                    prompt = prompt if prompt.startswith(RESUMED) else RESUMED + prompt
+                continue
             # A run that stopped at its spend limit left its work unfinished: ask for more and run it again.
             if not (_out_of_budget(harness) and self._holds()):
                 return harness, detail
@@ -2288,6 +2349,11 @@ class RunTask:
         """
         # The attempt's tier as its caller records it: the route's tier for a task run, else the run's kind.
         attempt_tier = tier if kind == "task" else kind
+        run_kind = kind
+        # A coding or fix run does not start while its goal is paused. Asked for only when one is, so a workflow
+        # that never meets a pause replays as it ran.
+        if run_kind in PAUSES and self._goal_paused and workflow.patched("goal-pause"):
+            await self._hold_paused()
         made = None
         if self._origin is not None:
             made = run_provenance.build(self._origin, run_id, kind, candidate.label, template, tier, follows)
@@ -2300,6 +2366,9 @@ class RunTask:
         restarts = 0
         failed: ActivityError | None = None
         kind = ""
+        self._run_kind = run_kind
+        # The run's result when it stopped after its turn on an operator's word, kept where the result is in hand.
+        stopped: HarnessResult | None = None
         while True:
             try:
                 harness = await workflow.execute_activity(
@@ -2322,6 +2391,7 @@ class RunTask:
                     # On cancel, wait until the activity has stopped pi before the workflow ends.
                     cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
+                stopped = harness if harness.end_reason == STOPPED_BY_OPERATOR else None
                 break
             except ActivityError as err:
                 if isinstance(err.cause, CancelledError):
@@ -2357,6 +2427,7 @@ class RunTask:
                 failed = err
                 break
         if failed is not None:
+            self._run_kind = ""
             err = failed
             cleanup = await workflow.execute_activity(
                 cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
@@ -2367,8 +2438,14 @@ class RunTask:
             if kind in NEXT_CANDIDATE_ERROR_TYPES or isinstance(err.cause, TimeoutError):
                 return None, "next_candidate", detail, run_spent
             return None, "final", detail, run_spent
+        self._run_kind = ""
         run_spent = self._run_cost(run_id, harness.grant_spent_usd, left)
         detail = f"ended {harness.status} ({harness.end_reason})"
+        paused = self._pause_stopping == run_id
+        self._pause_stopping = "" if paused else self._pause_stopping
+        # Stopped after its turn because its goal was paused: its work holds for the resume, unpublished.
+        if paused and stopped is not None and workflow.patched("goal-pause"):
+            return stopped, "paused", f"{detail}: its goal was paused", run_spent
         if harness.status == "FINISHED":
             return harness, "finished", detail, run_spent
         if harness.end_reason in NEXT_CANDIDATE_END_REASONS:

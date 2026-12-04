@@ -64,6 +64,7 @@ from meta_harness.run_service.task_activities import (
     set_task_status,
 )
 from meta_harness.run_service.workflows import RunTask
+from meta_harness.run_service.pause_activities import keep_paused_work
 
 LOG_TAGS = {"temporalio.workflow": "[workflow]", "temporalio.activity": "[activity]"}
 
@@ -158,6 +159,7 @@ async def main() -> None:
             goal_budget,
             goal_parallel_budget,
             budget_hold,
+            keep_paused_work,
             base_health,
             repair_base,
             asks_nobody,
