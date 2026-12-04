@@ -35,7 +35,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import retrying, said
 from meta_harness.config import store as config_store
 from meta_harness.run_service.paths import REPO_ROOT
 
@@ -367,11 +367,25 @@ async def rewrite(
     return written, str(result.get("usd_cost") or "0")
 
 
+def _checked(outcome: Outcome) -> Outcome:
+    """The outcome with `said.checked` run on its text: the last step of the pass, whatever came before."""
+    text = said.checked(outcome.text)
+    if text != outcome.text:
+        outcome.before = outcome.before or outcome.text
+        outcome.text, outcome.kept = text, True
+    return outcome
+
+
 async def check(text: str, transport: httpx.AsyncBaseTransport | None = None) -> Outcome | None:
-    """Run the pass on one text. Returns None when the pass is off or the text is empty: nothing to record.
+    """Run the pass on one text, ending with `said.checked`. Returns None when the pass is off or the text is empty: nothing to record.
     Never raises: whatever goes wrong, the outcome carries the original text and the reason."""
     if not text.strip() or not enabled():
         return None
+    return _checked(await _rewritten(text, transport))
+
+
+async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None) -> Outcome:
+    """The scan and the rewrite, before the last step."""
     outcome = Outcome(text=text)
     try:
         source = await asyncio.to_thread(scanner_source)
@@ -415,7 +429,7 @@ async def check_all(texts: list[str], transport: httpx.AsyncBaseTransport | None
     for text, job in zip(texts, jobs, strict=True):
         if job in late:
             job.cancel()
-            outcomes.append(Outcome(text=text, reason=f"the writing pass took over {PASS_SECONDS} seconds"))
+            outcomes.append(_checked(Outcome(text=text, reason=f"the writing pass took over {PASS_SECONDS} seconds")))
         else:
             outcomes.append(job.result())
     return outcomes
