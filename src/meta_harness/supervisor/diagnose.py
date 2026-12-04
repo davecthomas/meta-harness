@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import retrying, said
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.supervisor.failures import PERMANENT, TRANSIENT
@@ -63,7 +63,7 @@ async def diagnose(reason: str, transport: httpx.AsyncBaseTransport | None = Non
         "engine": engine,
         "model": name,
         "system_prompt": writing_rules.after(charter.after(PROMPT)),
-        "prompt": f"--- failure ---\n{json.dumps(reason[:4000])}\n--- end of failure ---",
+        "prompt": f"--- failure ---\n{json.dumps(said.capped(reason))}\n--- end of failure ---",
         "response_schema": SCHEMA,
         "max_response_tokens": 200,
     }
@@ -75,7 +75,7 @@ async def diagnose(reason: str, transport: httpx.AsyncBaseTransport | None = Non
         except httpx.HTTPError as err:
             raise DiagnoseError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:
-        raise DiagnoseError(f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}")
+        raise DiagnoseError(f"the HTTP Gateway answered {response.status_code}: {said.capped(response.text)}")
     result: dict[str, Any] = response.json()
     data = result.get("data")
     if (
