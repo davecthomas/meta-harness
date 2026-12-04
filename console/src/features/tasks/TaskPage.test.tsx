@@ -40,7 +40,7 @@ const retries = () => screen.queryAllByRole("button", { name: /^Retry/ });
 const times = (text: string) => (document.body.textContent ?? "").split(text).length - 1;
 
 test("a failed task's page draws its reason once, and Details holds the text as written", async () => {
-  open({ ...BASE, standing: standing({ said: { raw: REASON, voices: { manager: "Its deploy failed on the merge commit." }, refs: [] } }) });
+  open({ ...BASE, standing: standing({ recommended: null, said: { raw: REASON, voices: { manager: "Its deploy failed on the merge commit." }, refs: [] } }) });
   await screen.findByTestId("task-manager-panel");
   // The folded Details hold the text as written; nothing else on the page repeats it.
   const details = screen.getAllByTestId("said-details");
@@ -52,9 +52,15 @@ test("a failed task's page draws its reason once, and Details holds the text as 
 });
 
 test("a set-aside task's page draws at most one Retry", async () => {
-  open({ ...BASE, standing: standing({ owner: "planner", situation: "set_aside", moves: ["retry", "cancel"], recommended: "retry" }) });
+  open({ ...BASE, standing: standing({ owner: "planner", situation: "set_aside", moves: ["retry", "cancel"], recommended: null }) });
   await screen.findByTestId("task-manager-panel");
-  expect(retries().length).toBeLessThanOrEqual(1);
+  expect(retries()).toHaveLength(1);
+});
+
+test("a canceled task offered retry shows one Retry", async () => {
+  open({ ...BASE, status: "canceled", standing: standing({ situation: "canceled", moves: ["retry"], recommended: null }) });
+  await screen.findByTestId("task-manager-panel");
+  expect(retries()).toHaveLength(1);
 });
 
 test("a task the Task Manager owns shows its card and no failure box", async () => {

@@ -227,7 +227,7 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
         {mine && standing.attempts > 0 && ` I have acted on it ${standing.attempts} ${standing.attempts === 1 ? "time" : "times"}.`}
       </Text>
       {standing.owner === "workflow" && task.status_reason ? <SaidDetails served={task.said} raw={task.status_reason} /> : <SaidDetails served={standing.said} raw={standing.reason} />}
-      {standing.recommended && <TaskMoves task={task} moves={moves} onChanged={onChanged} />}
+      {moves.length > 0 && <TaskMoves task={task} moves={moves} onChanged={onChanged} />}
       {(yours || mine) && <Text size="xs" c="dimmed" mt={6}>It has been this way since {when(standing.since)}. <Anchor component={Link} to="/help#stuck-tasks" size="xs">How I decide</Anchor></Text>}
       {children && <div style={{ marginTop: 12 }}>{children}</div>}
     </VoicePanel>
