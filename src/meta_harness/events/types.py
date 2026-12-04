@@ -406,6 +406,40 @@ REGISTRY: list[EventType] = [
             ["owner", "situation", "reason"],
         ),
     ),
+    # The same, with what a person reads at the goal's autonomy (said.served): at Assertive and YOLO one sentence,
+    # with the sentences of the other levels under `details`.
+    EventType(
+        "task_standing",
+        4,
+        _object(
+            {
+                "owner": {"enum": ["workflow", "scheduler", "planner", "supervisor", "operator", "outside"]},
+                "situation": {"type": "string"},
+                "reason": {"type": "string"},
+                "ask": {"type": "string"},
+                "system": {"type": "string"},
+                "kind": {"type": "string"},
+                "facts": {"type": "object"},
+                "autonomy": {"enum": ["ask", "standard", "full", "yolo"]},
+                "said": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string"},
+                        "raw": {"type": "string"},
+                        "kind": {"type": ["string", "null"]},
+                        "voices": {"type": "object"},
+                        "until": {"type": ["string", "null"]},
+                        "autonomy": {"enum": ["full", "yolo"]},
+                        "details": {
+                            "type": "object",
+                            "properties": {"text": {"type": "string"}, "voices": {"type": "object"}},
+                        },
+                    },
+                },
+            },
+            ["owner", "situation", "reason", "autonomy"],
+        ),
+    ),
     EventType(
         "task_recovered",
         1,
