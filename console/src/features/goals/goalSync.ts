@@ -49,7 +49,7 @@ export function useWorkChanged(reload: () => void): void {
 // Every event type the server declares changes something a page shows (src/meta_harness/events/types.py
 // CHANGES); tests/events/test_changes.py fails this list when the two differ.
 export const WORK_EVENTS = [
-  "budget_decision", "budget_hold", "goal_acts_as_changed", "goal_budget_reached", "goal_changed", "goal_created",
+  "base_brought_in", "budget_decision", "budget_hold", "goal_acts_as_changed", "goal_budget_reached", "goal_changed", "goal_created",
   "goal_met", "goal_update_written", "issue_added", "issue_closed", "issue_dropped", "issue_joined", "issue_not_ready",
   "issue_refused", "issue_released", "issue_set_aside", "issue_sized", "issue_split", "issue_statuses_chosen",
   "operator_review_claimed", "operator_review_released", "operator_review_submitted", "plan_approval_started",
