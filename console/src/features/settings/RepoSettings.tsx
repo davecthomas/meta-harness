@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
 import { api, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
+import { errorText } from "../../components/ReadFailed";
 import { Facts } from "../../components/ui";
 
 type Mine = NonNullable<UserSettings["overrides"]["repos"]>[string];
@@ -15,7 +16,7 @@ function DeployCheck({ repo, value, fallback, onCommit }: { repo: string; value:
   useEffect(() => {
     setChecks(null);
     setUnread(null);
-    api.repoChecks(repo).then((found) => setChecks(found.checks ?? []), (err) => setUnread(err instanceof Error ? err.message : String(err)));
+    api.repoChecks(repo).then((found) => setChecks(found.checks ?? []), (err) => setUnread(errorText(err)));
   }, [repo]);
   const shared = { label: `Deploy job of ${repo}`, empty: fallback ? `${fallback}, the default` : "None, the default", showSaved: true };
   if (checks === null) {
