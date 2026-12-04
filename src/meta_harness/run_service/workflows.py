@@ -2359,6 +2359,8 @@ class RunTask:
         failed: ActivityError | None = None
         kind = ""
         self._run_kind = run_kind
+        # The run's result when it stopped after its turn on an operator's word, kept where the result is in hand.
+        stopped: HarnessResult | None = None
         while True:
             try:
                 harness = await workflow.execute_activity(
@@ -2381,6 +2383,7 @@ class RunTask:
                     # On cancel, wait until the activity has stopped pi before the workflow ends.
                     cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
+                stopped = harness if harness.end_reason == STOPPED_BY_OPERATOR else None
                 break
             except ActivityError as err:
                 if isinstance(err.cause, CancelledError):
@@ -2433,8 +2436,8 @@ class RunTask:
         paused = self._pause_stopping == run_id
         self._pause_stopping = "" if paused else self._pause_stopping
         # Stopped after its turn because its goal was paused: its work holds for the resume, unpublished.
-        if paused and harness.end_reason == STOPPED_BY_OPERATOR and workflow.patched("goal-pause"):
-            return harness, "paused", f"{detail}: its goal was paused", run_spent
+        if paused and stopped is not None and workflow.patched("goal-pause"):
+            return stopped, "paused", f"{detail}: its goal was paused", run_spent
         if harness.status == "FINISHED":
             return harness, "finished", detail, run_spent
         if harness.end_reason in NEXT_CANDIDATE_END_REASONS:

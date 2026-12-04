@@ -20,7 +20,7 @@ KEPT_MESSAGE = "Work of a run paused with its goal"
 async def keep_paused_work(run_id: str) -> bool:
     """Commits whatever the paused run changed in its workspace, without pushing it. Returns whether there was
     anything to keep: a run that changed nothing gives the next run nothing to go on from."""
-    ref = ref_for(activity.info().workflow_id)
+    ref = ref_for(activity.info().workflow_id or "")
     workspace, git_dir = sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id)
     if not git_dir.is_dir():
         return False

@@ -76,3 +76,26 @@ def test_the_worker_runs_the_activity_that_keeps_a_paused_runs_work():
     source = Path(worker.__file__).read_text(encoding="utf-8")
     assert worker.keep_paused_work is pause_activities.keep_paused_work
     assert "            keep_paused_work,\n" in source[source.index("activities=[") :]
+
+
+async def test_a_commit_that_fails_says_why(tmp_path, monkeypatch):
+    from temporalio.exceptions import ApplicationError
+
+    from meta_harness.run_service import code_host
+
+    workspace, _ = _repo(tmp_path, monkeypatch)
+    (workspace / "a.txt").write_text("changed\n")
+    real = code_host._git
+
+    async def refuse(git_dir, workspace, *args, **kwargs):
+        if "commit" in args:
+            raise code_host.CodeHostError("disk full", retryable=False)
+        return await real(git_dir, workspace, *args, **kwargs)
+
+    monkeypatch.setattr(code_host, "_git", refuse)
+    try:
+        await _keep()
+    except ApplicationError as err:
+        assert "disk full" in str(err) and err.non_retryable
+    else:
+        raise AssertionError("a failed commit must not pass for kept work")
