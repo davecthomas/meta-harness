@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NativeSelect, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { api, type Tracker, type TrackerChoices } from "../../api";
+import { errorText } from "../../components/ReadFailed";
 import { NewGoalAssignee } from "./NewGoalAssignee";
 
 // The New goal form's part about where the goal's issues are: which tracker, when more than one is set up, and
@@ -150,7 +151,7 @@ export function ChoiceField(props: {
         setChoices(found.choices);
         told.current?.(found);
       },
-      (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
+      (err) => !stale && setError(errorText(err)),
     );
     return () => {
       stale = true;
