@@ -15,7 +15,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from meta_harness import db
-from meta_harness.config.kinds import KINDS, ConfigError, check_size_limits
+from meta_harness.config.kinds import KINDS, ConfigError, check_size_limits, check_task_policy
 from meta_harness.config.kinds import DEFAULT_SYSTEM_PARALLEL, SANDBOXES_ENV
 from meta_harness.config.kinds import system_parallel as kinds_system_parallel
 
@@ -445,7 +445,7 @@ def system_parallel() -> int:
         ConfigError: The task policy is one the save check would refuse, such as more than the VM holds.
     """
     policy = current_document("task_policy")
-    reasons = KINDS["task_policy"].check(policy, None)
+    reasons = check_task_policy(policy)
     if reasons:
         raise ConfigError([f"task_policy: {r}" for r in reasons])
     slots = kinds_system_parallel(policy)
