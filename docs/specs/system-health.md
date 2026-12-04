@@ -106,7 +106,7 @@ is checked at service startup (AGENTS.md). The table's last column says what a b
 | `tracker`, `project` | Picked from the registered trackers and their projects | Jira, that tracker's `default_project` | Stops the service |
 | `issue_type` | Picked from the project's issue types | Bug | Stops the service |
 | `label` | The tracker's labels, or the shipped name | `muxxy-sysadmin-system-health` | Stops the service |
-| `assignee` | Picked from the tracker's users | The tracker account of the sysadmin who first saves this section | Stops the service |
+| `assignee` | Picked from the tracker's users, or empty | Empty in the shipped configuration | A name the tracker does not list stops the service. Empty does not |
 | `repo` | Picked from the repo registry | Muxxy's own repo | Stops the service |
 | `high.per_day`, `high.spread`, `high.hours` | Whole numbers | 20, 3, 6 | Fall back to the defaults |
 | `goal_budget` | Dollars, at most the task policy's `max_goal_usd` ($100 as shipped), and the goal's budget mode `block` or `warn` | $25, `block` | Stops the service |
@@ -120,7 +120,8 @@ The task policy gains `system_parallel` (see Capacity).
 Each value that must match a list is picked from that list, as the console's rule says. The label ships as
 `muxxy-sysadmin-system-health`. The field offers the tracker's labels and that name, because a new deployment's
 tracker does not have it yet. Filing creates the label when the tracker is missing it. `MH_SYSADMINS` is a set, so
-the assignee is the one who first saves the section, and any sysadmin can change it. Filing and automatic
+the shipped configuration leaves the assignee empty. The first sysadmin to save the section fills it with
+their own tracker account, and any sysadmin can change it. Filing and automatic
 start wait until it is set, and the Health page says so. A name the tracker does not list stops the service,
 since filing onto the wrong person, or quietly dropping the name, would hide the mistake. Each sysadmin goal
 saves it as its `assignee` tracker setting, so `person_for` (`planner/assignees.py`) assigns the issue to
@@ -220,7 +221,8 @@ A sysadmin goal is a goal whose `audience` is `sysadmin`. It is new, and nullabl
 With `auto_start` set to `high`, a sweep starts a sysadmin goal for each `filed` high `defect`, in priority
 order, while all of these hold:
 
-- Fewer sysadmin goals are open than `system_parallel` (2 with the default). A goal still counts while it waits
+- A start leaves no more sysadmin goals open than `system_parallel`: with the default of 2, a goal starts
+  while 0 or 1 are open. A goal still counts while it waits
   on a plan and has no task running. Capacity's scheduler caps how many of their tasks run.
 - Fewer than `starts_per_day` goals have started on their own in the last 24 hours.
 - The month's System health spend is under `monthly_budget`.
@@ -254,8 +256,12 @@ them off.
   smoke never waits for a task to end. The VM must then hold 15 sandboxes: 14 tasks and smoke.
 - The VM moves from e2-standard-32 to n2-standard-48 (`deploy/terraform/release/variables.tf`). Each sandbox
   is 6 GB plus a 2 GB database, and the control plane is 16 GB: 15 × 8 + 16 = 136 GB, more than the
-  e2-standard-32's 128 GB. The n2-standard-48 has 192 GB and 48 vCPU. CPU is already thin at 12 tasks: each
-  takes 2 vCPU for the sandbox and 2 for its database.
+  e2-standard-32's 128 GB. The n2-standard-48 has 192 GB and 48 vCPU. Each sandbox may take 2 vCPU and its database 2
+  more, so 12 tasks use all 48 vCPU, and 15 sandboxes want 60. Those are caps, not reservations, so the
+  sandboxes share the CPU and run slower when all are busy. Memory fits: 136 GB of 192.
+- Changing the machine type stops the VM, and every run on it (`allow_stopping_for_update` in
+  `deploy/terraform/release/main.tf`). The data disk keeps Postgres and Temporal's history, so runs resume
+  once the VM is back. Merge story 6 when few tasks are running, and say so in its pull request.
 - `tests/test_deploy.py` learns the n2-standard-48's memory and asserts a cap of 14. It also checks that
   `MH_MAX_SANDBOXES` plus one for smoke fits. The story's pull request confirms the zone has n2 quota for
   48 vCPU and says what the larger machine costs each month.
@@ -332,7 +338,9 @@ The epic's stories, in build order. Each is one pull request. The `Paths:` keep 
    names them. Paths: `src/meta_harness/problems.py`, `src/meta_harness/health`,
    `src/meta_harness/planner/migrations`, `src/meta_harness/events/types.py`, `tests/events/registered_schemas.json`, `tests/health`.
 2. **System health settings.** The configuration kind, its startup checks, its Configuration section, and the
-   `health_issue` job on `ai_models`, with its model in `config/planner.json`. Paths: `src/meta_harness/config`,
+   `health_issue` job: a new `Job` in `JOBS` and a line in `derive()` (`src/meta_harness/config/ai_models.py`), with
+   its model in a `health_issue` section of `config/planner.json`. `derive()` reads that file section by
+   section, so a new section alone is never read. Paths: `src/meta_harness/config`,
    `config/planner.json`, `console/src/features/admin`.
 3. **The Health page, and Needs you without log lines.** The page, the buttons by state, the new actions in
    `planner/actions.py` and `fix_problem` no longer served. Paths: `src/meta_harness/planner/actions.py`,
@@ -363,5 +371,7 @@ Filed apart from the epic, each labeled `muxxy-bug`:
 - A goal at `updates.max_per_goal` logs an error on every sweep (43 times on 2026-12-03 for g-073fb2a27c1c).
   Reaching a cap Muxxy set itself is not an error: it should stop writing updates and say so once on the
   goal's page.
-- One task's problem appears once for each service that logged it (t-61885281a206, three times). Story 1's
-  `work` kind fixes the cards. The bug is that the task's own need did not show why it waited.
+- One task's problem appears once for each service that logged it (t-61885281a206, three times). A
+  signature includes its logger, so these are three problems, and the `work` kind does not merge them. Story 3
+  takes them off Needs you, and the Health page lists `work` rows under the task they name. The bug is that
+  the task's own need did not show why it waited.
