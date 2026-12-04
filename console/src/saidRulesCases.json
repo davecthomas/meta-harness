@@ -1,12 +1,5 @@
 [
- "components/CommandPalette.tsx\traw\tc.detail",
- "components/ConfirmButton.tsx\tmessage\terr.message",
  "components/Inbox.tsx\traw\titem.detail",
- "components/InlineField.tsx\tmessage\terr.message",
- "components/KillSwitch.tsx\tmessage\terr.message",
- "components/KillSwitch.tsx\tmessage\terr.message",
- "components/KillSwitch.tsx\traw\terr.message",
- "components/KillSwitch.tsx\traw\tstate.reason",
  "components/NavTree.tsx\tmessage\terr.message",
  "components/ViewAs.tsx\tmessage\terr.message",
  "components/ViewAs.tsx\traw\terr.message",
