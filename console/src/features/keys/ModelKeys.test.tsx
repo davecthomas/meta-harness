@@ -67,7 +67,8 @@ test("a refusal is shown with what to press, and the typed key stays", async () 
   const field = within(row).getByLabelText("OpenAI API key") as HTMLInputElement;
   fireEvent.change(field, { target: { value: "nope" } });
   fireEvent.click(within(row).getByRole("button", { name: "Save" }));
-  expect(await screen.findByText(/that does not read as an API key\. Press Save to try again\./)).toBeTruthy();
+  expect(await screen.findByText('that does not read as an API key')).toBeTruthy();
+  expect(screen.getByText('Press Save to try again.')).toBeTruthy();
   expect(field.value).toBe("nope");
 });
 
@@ -87,4 +88,18 @@ test("an admin on the deployment's keys is told so, with no empty box that reads
   expect((within(screen.getByTestId("model-key-anthropic")).getByLabelText("Anthropic API key") as HTMLInputElement).type).toBe("password");
   fireEvent.click(within(screen.getByTestId("model-key-anthropic")).getByRole("button", { name: "Cancel" }));
   expect((within(screen.getByTestId("model-key-anthropic")).getByLabelText("Anthropic API key") as HTMLInputElement).value).toBe("The deployment's key");
+});
+
+test("a key save that cannot reach Muxxy shows no raw message outside Details", async () => {
+  show(KEYS(), (method) => {
+    if (method === "PUT") throw new TypeError("Failed to fetch");
+    return new Response(JSON.stringify(KEYS()), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  const row = await screen.findByTestId("model-key-anthropic");
+  fireEvent.change(within(row).getByLabelText("Anthropic API key"), { target: { value: "sk-ant-secret" } });
+  fireEvent.click(within(row).getByRole("button", { name: "Save" }));
+  await screen.findByText("Muxxy could not be reached. Try again.");
+  const details = screen.getByTestId("said-details");
+  expect(details.textContent).toContain("Failed to fetch");
+  expect(screen.getAllByText(/Failed to fetch/).filter((n) => !details.contains(n))).toHaveLength(0);
 });

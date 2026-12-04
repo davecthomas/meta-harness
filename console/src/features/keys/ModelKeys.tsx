@@ -29,27 +29,28 @@ export const keysApi = {
   remove: (provider: string) => call<ModelKeys>(`/v1/me/keys/${provider}`, { method: "DELETE" }),
 };
 
-const say = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-
 // The signed-in user's own model provider keys, on their Settings page: one for each provider, set or removed
 // here. Their keys pay for every model call made for their work. A saved key is never shown again: the field
 // empties and the row says which key is set by its last four characters.
 // embedded: in new user setup, which has its own title and words. onChanged: a key was saved or removed.
 export function ModelKeysSection({ embedded = false, onChanged }: { embedded?: boolean; onChanged?: () => void }) {
   const [found, setFound] = useState<ModelKeys | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  // What to press to try again, when a save or remove failed.
+  const [again, setAgain] = useState<string | null>(null);
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   // The providers whose key is being typed: a stored key, or the deployment's, shows as it stands until asked.
   const [editing, setEditing] = useState<Record<string, boolean>>({});
   useEffect(() => {
-    keysApi.mine().then(setFound, (err) => setError(`${say(err)}. Reload the page to try again.`));
+    keysApi.mine().then(setFound, (err) => setError(err instanceof Error ? err : new Error(String(err))));
   }, []);
   if (found && !found.enabled) return null;
 
-  const act = async (provider: string, action: () => Promise<ModelKeys>, again: string) => {
+  const act = async (provider: string, action: () => Promise<ModelKeys>, press: string) => {
     setBusy(provider);
     setError(null);
+    setAgain(press);
     try {
       setFound(await action());
       onChanged?.();
@@ -57,7 +58,7 @@ export function ModelKeysSection({ embedded = false, onChanged }: { embedded?: b
       // Saved or removed: the row goes back to showing how the key stands.
       setEditing((now) => ({ ...now, [provider]: false }));
     } catch (err) {
-      setError(`${say(err)}. Press ${again} to try again.`);
+      setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
       setBusy(null);
     }
@@ -76,7 +77,7 @@ export function ModelKeysSection({ embedded = false, onChanged }: { embedded?: b
           </Text>
         </>
       )}
-      <ErrorAlert error={error} />
+      <ErrorAlert error={error} remedy={again ? <Text size="xs">Press {again} to try again.</Text> : undefined} />
       <Stack gap="sm">
         {(found?.keys ?? []).map((key) => {
           const value = typed[key.provider] ?? "";
