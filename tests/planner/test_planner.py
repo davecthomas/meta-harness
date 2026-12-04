@@ -112,6 +112,12 @@ class FakeTracker:
 class FakeTasks:
     def __init__(self):
         self.tasks: dict[str, dict] = {}
+        # The operator messages sent to tasks: (task id, when), such as a goal's pause.
+        self.messages: list[tuple[str, str]] = []
+
+    def message(self, task_id, when, text="", actor=None):
+        self.messages.append((task_id, when))
+        return {"id": len(self.messages)}
 
     def create(self, **task):
         for existing in self.tasks.values():
@@ -379,6 +385,62 @@ async def test_a_paused_goal_is_not_swept_now(api):
     assert api.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).json()["status"] == "paused"
     assert api.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 409
     assert api.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).json()["status"] == "active"
+
+
+async def test_pausing_a_goal_tells_its_running_tasks_and_resuming_tells_them_again(api, parts):
+    """A coding run stops after its turn and holds while the goal is paused (VL-15196): each running task of the
+    goal is told, and no other task is."""
+    _, _, tasks = parts
+    goal = api.post(
+        "/v1/goals",
+        json={"statement": "Fix bugs", "repos": ["davecthomas/meta-harness"], "label": _label()},
+        headers=OPERATOR,
+    ).json()
+    running = tasks.create(title="Running", goal_id=goal["id"], external_ref="x-1")
+    tasks.set_status(running["id"], "running")
+    tasks.create(title="Queued", goal_id=goal["id"], external_ref="x-2")
+    other = tasks.create(title="Another goal's", goal_id="g-other", external_ref="x-3")
+    tasks.set_status(other["id"], "running")
+
+    assert api.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).json()["status"] == "paused"
+    assert tasks.messages == [(running["id"], "pause")]
+    assert api.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).json()["status"] == "active"
+    assert tasks.messages == [(running["id"], "pause"), (running["id"], "resume")]
+
+
+async def test_a_pause_the_task_service_cannot_pass_on_still_pauses_the_goal_and_says_why(api, parts, caplog):
+    from meta_harness.tasks.client import TaskApiError
+
+    _, _, tasks = parts
+    goal = api.post(
+        "/v1/goals",
+        json={"statement": "Fix bugs", "repos": ["davecthomas/meta-harness"], "label": _label()},
+        headers=OPERATOR,
+    ).json()
+    first = tasks.create(title="One", goal_id=goal["id"], external_ref="y-1")
+    second = tasks.create(title="Two", goal_id=goal["id"], external_ref="y-2")
+    for task in (first, second):
+        tasks.set_status(task["id"], "running")
+    sent = tasks.message
+
+    def refuse_first(task_id, when, text="", actor=None):
+        if task_id == first["id"]:
+            raise TaskApiError(409, "it is no longer running")
+        return sent(task_id, when, text, actor)
+
+    tasks.message = refuse_first
+    with caplog.at_level("ERROR"):
+        assert api.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).json()["status"] == "paused"
+    assert tasks.messages == [(second["id"], "pause")]
+    assert any(f"task {first['id']} was not told the goal's pause" in r.getMessage() for r in caplog.records)
+
+    def unreadable(*args, **kwargs):
+        raise TaskApiError(502, "the task service is down")
+
+    tasks.list = unreadable
+    with caplog.at_level("ERROR"):
+        assert api.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).json()["status"] == "active"
+    assert any("could not read its running tasks to say it was resumed" in r.getMessage() for r in caplog.records)
 
 
 async def test_a_created_goal_starts_at_once_by_default(api, parts):

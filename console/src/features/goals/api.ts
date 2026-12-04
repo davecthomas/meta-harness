@@ -212,6 +212,8 @@ export interface IssueProgress {
   task_id: string | null;
   task_status: string | null;
   task_status_reason: string | null;
+  // The kind of the task's last status change: paused_with_goal while it holds for its goal's pause.
+  task_reason_kind?: string | null;
   task_waiting_on?: string | null;
   // What went wrong with it, as the server says it (supervisor/explain.py): its refusal, or its task's failure.
   diagnosis?: Diagnosis | null;

@@ -289,3 +289,17 @@ def test_no_split_issue_is_ever_queued(states):
     first, second = states
     for needs in ((), ({"ref": _ref(11), "action": "retry"},)):
         assert _column(_split(1, 11, 12), _part(11, first), _part(12, second), needs=needs) != "queued"
+
+
+def test_a_paused_goals_cards_say_whether_each_task_holds_or_is_pausing():
+    """VL-15196: a task holding for its goal's pause says so; one whose run is finishing its turn says that."""
+
+    def said(row: dict, where: str, paused: bool) -> str:
+        return board.says(row, where, {}, None, None, False, None, set(), paused)
+
+    holding = {"ref": "o/r#1", "task_status": "running", "task_reason_kind": board.PAUSED_KIND}
+    assert said(holding, "running", True) == "Paused with its goal: its work is kept"
+    working = {"ref": "o/r#2", "task_status": "running"}
+    assert said(working, "running", True) == "Pausing: its run stops after this step and keeps its work"
+    assert said(working, "running", False) == "Running now"
+    assert said({"ref": "o/r#3"}, "queued", True) == "Paused with its goal"

@@ -6,7 +6,7 @@ import { api, goalTitle, type Goal, type Task } from "../../api";
 import { goalBadge } from "../../components/Outside";
 import { useNeedsYou } from "../overview/needsYou";
 import { LeafItem, MoreLink, PastGroup, readFailed, StatusDot, TreeItem, TreeNote, useRows } from "../../components/NavTree";
-import { shownStatus } from "../tasks/shownStatus";
+import { shownStatus, withGoalPaused } from "../tasks/shownStatus";
 
 // Every goal, current and past, under Goals in the left pane. Each one opens to show its tasks.
 
@@ -50,7 +50,7 @@ function GoalItem({ goal }: { goal: Goal }) {
       opened={opened}
       onToggle={() => setOpened(!opened)}
     >
-      <GoalTasks goalId={goal.id} />
+      <GoalTasks goalId={goal.id} paused={goal.status === "paused"} />
     </TreeItem>
   );
 }
@@ -75,12 +75,14 @@ const waiting = (t: Task) => {
   return why ? `${t.title}. It ${why}` : t.title;
 };
 
-function GoalTasks({ goalId }: { goalId: string }) {
+function GoalTasks({ goalId, paused }: { goalId: string; paused: boolean }) {
   const { rows, error } = useRows(() => api.tasks({ goalId }, 0, MOST).then((page) => page.items), `goal-tasks:${goalId}`);
   const { items } = useNeedsYou();
   const needed = new Set((items ?? []).flatMap((i) => (i.need.task_id ? [i.need.task_id] : [])));
   if (!rows) return <TreeNote error={!!error}>{error ? readFailed("its tasks", error) : "Loading…"}</TreeNote>;
-  const tasks = rows.filter((t) => t.task_type !== "plan").map((t) => ({ task: t, status: shownStatus(t) === "waits_outside" || !needed.has(t.id) ? shownStatus(t) : NEEDED }));
+  const tasks = rows
+    .filter((t) => t.task_type !== "plan")
+    .map((t) => ({ task: t, status: shownStatus(t) === "waits_outside" || !needed.has(t.id) ? withGoalPaused(shownStatus(t), t.said?.kind, paused) : NEEDED }));
   const live = tasks.filter((t) => !FINISHED.has(t.status)).sort((a, b) => rank(a.status) - rank(b.status));
   const done = tasks.filter((t) => FINISHED.has(t.status));
   const leaf = ({ task: t, status }: { task: Task; status: string }) => (

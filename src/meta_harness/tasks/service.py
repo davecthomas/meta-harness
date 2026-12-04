@@ -506,7 +506,7 @@ def create_app(
             raise HTTPException(status_code=422, detail="answer a budget hold with POST /v1/tasks/{id}/budget")
         if body.when == "review":
             raise HTTPException(status_code=422, detail="answer a held review with POST /v1/tasks/{id}/reviews/...")
-        if body.when != "stop" and not body.text.strip():
+        if body.when not in ("stop", "pause", "resume") and not body.text.strip():
             raise HTTPException(status_code=422, detail="a message needs text")
         if body.when == "choose" and not body.text.strip().isdigit():
             raise HTTPException(status_code=422, detail="choose names the attempt's number")

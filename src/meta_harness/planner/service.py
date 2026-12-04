@@ -2354,9 +2354,28 @@ def create_app(
             "track_new_tasks": planning.tracks_new_tasks(),
         }
 
+    def tell_running(goal_id: str, when: str, who: str) -> None:
+        """Tells each running task of the goal that its goal was paused or resumed: a coding or fix run stops
+        after its turn and holds, and goes on at resume. Reviews, checks and merges go on (VL-15196). A task the
+        word does not reach is logged; the goal's status is changed all the same, and no new run starts."""
+        try:
+            running = tasks.list(["running"], goal_id, None)
+        except TaskApiError as err:
+            log.error("goal %s: could not read its running tasks to say it was %s: %s", goal_id, when + "d", err)
+            return
+        for task in running:
+            try:
+                tasks.message(task["id"], when, actor=who)
+            except TaskApiError as err:
+                log.error("goal %s: task %s was not told the goal's %s: %s", goal_id, task["id"], when, err)
+
     @app.post("/v1/goals/{goal_id}/pause")
-    def pause(goal_id: str, who: str = Depends(operator)) -> dict:
-        return change(goal_id, who, status="paused")
+    async def pause(goal_id: str, who: str = Depends(operator)) -> dict:
+        """Pause the goal: no task of it starts, and each coding or fix run in progress stops after its current
+        turn, keeping its work, until it resumes. Reviews, checks and merges in progress go on."""
+        goal = await asyncio.to_thread(change, goal_id, who, status="paused")
+        await asyncio.to_thread(tell_running, goal_id, "pause", who)
+        return goal
 
     @app.post("/v1/goals/{goal_id}/resume")
     async def resume(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -2384,6 +2403,8 @@ def create_app(
         goal, changed = await asyncio.to_thread(
             move_with, goal_id, who, "active", {"active", "paused", "stalled", "budget_exhausted"}
         )
+        if current["status"] == "paused":
+            await asyncio.to_thread(tell_running, goal_id, "resume", who)
         if "started_at" in changed:
             asyncio.create_task(sweep_one(goal))
         return goal
