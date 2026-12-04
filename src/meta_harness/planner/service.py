@@ -595,10 +595,13 @@ def create_app(
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - logged; the next pass tries again
-                said = f"{type(err).__name__}: {err}"
+                said = str(err)
                 if app.state.update_errors.get(goal["id"]) != said:
                     log.error(
-                        "goal %s: the planner's update could not be written, and is tried again: %s", goal["id"], said
+                        "goal %s: the planner's update could not be written, and is tried again: %s: %s",
+                        goal["id"],
+                        type(err).__name__,
+                        said,
                     )
                 app.state.update_errors[goal["id"]] = said
             else:
@@ -645,7 +648,8 @@ def create_app(
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - recorded on the goal; the next goal still gets its turn
-                swept(goal["id"], [f"the {what} failed: {type(err).__name__}: {err}"])
+                log.error("planner: the %s failed on goal %s: %s: %s", what, goal["id"], type(err).__name__, err)
+                swept(goal["id"], [f"the {what} failed: {err}"])
                 continue
             swept(goal["id"], list(getattr(result, "errors", None) or []))
 
@@ -743,7 +747,7 @@ def create_app(
                 app.state.supervised = {
                     **last,
                     "failed_at": started.isoformat(),
-                    "error": f"{type(err).__name__}: {err}",
+                    "error": f"the pass failed: {err}",
                 }
             await asyncio.sleep(supervise_seconds)
 
@@ -2076,9 +2080,7 @@ def create_app(
             written = await updates.write(goal, tasks, events, update_writer, asked=True)
         except updates.UpdateError as err:
             log.error("goal %s: the update an operator asked for could not be written: %s", goal_id, err)
-            raise HTTPException(
-                status_code=502, detail=f"the update could not be written: {err}. Ask again in a moment"
-            ) from err
+            raise HTTPException(status_code=502, detail=f"the update could not be written: {err}. Ask again") from err
         app.state.update_errors.pop(goal_id, None)
         return {"update": written}
 

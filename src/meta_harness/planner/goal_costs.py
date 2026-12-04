@@ -8,11 +8,14 @@ each run's cost to its task's goal. The planner's own model calls (drafting, tit
 either total: the Performance page has them.
 """
 
+import logging
 import time
 from decimal import Decimal
 from typing import Any
 
 from meta_harness.planner import cost_facts
+
+log = logging.getLogger(__name__)
 
 EVENTS_PER_READ = 5000
 # How long one reading of every goal's cost is kept: the list is read on each page load and each scroll.
@@ -54,7 +57,8 @@ class Cache:
         try:
             costs = by_goal(self.tasks, self.events)
         except Exception as err:  # noqa: BLE001 - the goal list still shows, with each cost unknown and why
-            return None, f"{type(err).__name__}: {err}"[:300]
+            log.warning("goal costs could not be read: %s: %s", type(err).__name__, err)
+            return None, f"the goal costs could not be read: {err}"[:300]
         self._read = (time.monotonic(), costs)
         return costs, ""
 

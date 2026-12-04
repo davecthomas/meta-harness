@@ -216,7 +216,8 @@ async def register(email: str, transport: httpx.AsyncBaseTransport | None = None
                 headers={"Authorization": f"Bearer {key}"},
             )
     except httpx.HTTPError as err:
-        raise ProfileError(f"the HTTP Gateway could not be reached ({type(err).__name__}). Try again") from err
+        log.error("planner: the HTTP Gateway could not be reached: %s: %s", type(err).__name__, err)
+        raise ProfileError("the HTTP Gateway could not be reached. Try again") from err
     if answer.status_code != 200:
         try:
             said = answer.json()
@@ -254,9 +255,7 @@ def register_routes(
         try:
             task = await asyncio.to_thread(tasks.get, task_id)
         except Exception as err:  # noqa: BLE001 - the task service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"the task could not be read: {type(err).__name__}: {err}. Try again"
-            ) from err
+            raise HTTPException(status_code=502, detail=f"the task could not be read: {err}. Try again") from err
         if not task.get("goal_id"):
             return {"owner": None, "profile_id": None}
         owner = owners.owner_of(await asyncio.to_thread(load, task["goal_id"]))
