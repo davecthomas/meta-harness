@@ -8,7 +8,7 @@
  * code host after the run (technical design, principle 9). Its result asks pi
  * to stop, so the review run ends once the verdict is in.
  *
- * `create_issue` lets a planning run propose an issue. It records the draft,
+ * `blocked` ends a run that the sandbox, the run profile or a missing permission stops. It records what stopped\n * the work and what would let it go on, and the harness server ends the run with the outcome `blocked`.\n *\n * `create_issue` lets a planning run propose an issue. It records the draft,
  * which the harness server reports in an `issue_drafted` event, and writes
  * nothing to the code host: the planner creates the issues once an operator
  * approves the plan. A second call with the same draft_id replaces the draft.
@@ -22,7 +22,7 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-export const OWNED_TOOLS = ["submit_review", "update_plan", "create_issue", "plan_issue", "plan_summary"] as const;
+export const OWNED_TOOLS = ["submit_review", "update_plan", "create_issue", "plan_issue", "plan_summary", "blocked"] as const;
 /** The planning tools a profile gets with create_issue, without naming them. */
 export const PLANNING_TOOLS = ["plan_issue", "plan_summary"] as const;
 
@@ -60,6 +60,46 @@ export function updatePlanTool(onPlan: (steps: PlanStep[]) => void): ToolDefinit
 			onPlan(steps);
 			const done = steps.filter((s) => s.status === "done").length;
 			return { content: [{ type: "text", text: `Plan recorded: ${done} of ${steps.length} steps done.` }], details: undefined };
+		},
+	});
+}
+
+export interface Blocked {
+	what: string;
+	needs: string;
+}
+
+const BlockedSchema = Type.Object({
+	what: Type.String({ minLength: 1, description: "What stopped the work: the command or step that failed, and the error you saw." }),
+	needs: Type.String({ minLength: 1, description: "What would let the work go on, such as a permission, an allowed host or a different run profile." }),
+});
+
+/**
+ * The blocked tool: the agent says the sandbox, the run profile or a missing permission stops the work. `onBlocked`
+ * receives it once, and the result asks pi to stop, so the run ends. It changes nothing in the workspace.
+ */
+export function blockedTool(onBlocked: (blocked: Blocked) => void): ToolDefinition {
+	let called = false;
+	return defineTool({
+		name: "blocked",
+		label: "Blocked",
+		description:
+			"End the run because the sandbox, the run profile or a missing permission stops the work, such as a host the " +
+			"egress proxy refuses or a tool the profile lacks. Say what stopped you and what you need. Do not use it for " +
+			"a problem you can fix yourself.",
+		promptSnippet: "blocked: end the run when the sandbox, the run profile or a missing permission stops the work",
+		promptGuidelines: [
+			"Use blocked(what, needs) when the sandbox, the run profile or a missing permission stops the work. It ends the run.",
+			"Never invent what you could not read: if a file, page or output was out of reach, say so with blocked or in your answer, and do not guess its content.",
+		],
+		parameters: BlockedSchema,
+		async execute(_toolCallId, params) {
+			if (called) {
+				return { content: [{ type: "text", text: "The run is already blocked. Stop now." }], details: undefined, isError: true, terminate: true };
+			}
+			called = true;
+			onBlocked({ what: params.what.trim(), needs: params.needs.trim() });
+			return { content: [{ type: "text", text: "Blocked recorded. Stop now." }], details: undefined, terminate: true };
 		},
 	});
 }
