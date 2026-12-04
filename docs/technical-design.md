@@ -169,9 +169,11 @@ first versions.
   stays. Locked skills always match their shipped files. Tiers are never added, since that would change routing.
   `config/store.py` has the rules.
 - `system_health` holds the sysadmin's System health settings (`health/settings.py`). Its first version is
-  `config/system_health.json`, with the tracker's default project and the repo fitted to the deployment. At startup
-  the planner falls back on a bad `suggestions`, `file_issues` or `high.*`, and stops on any other bad value. It also
-  stops when the tracker's list lacks the issue type or the assignee. A list it can't read waits for the first use.
+  `config/system_health.json`, fitted to the deployment so it passes the save's check. The planner falls back on a bad
+  `suggestions`, `file_issues` or `high.*`. Any other bad value turns System health off, and Needs you names it. The
+  planner never stops for one, since it serves the page that fixes it. After startup it checks the issue type and
+  the assignee against the tracker's lists, and a name they lack turns System health off too. An empty project,
+  issue type, repo or assignee keeps it off until set.
 
 ## ai-api-unified
 

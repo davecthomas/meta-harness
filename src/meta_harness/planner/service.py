@@ -787,6 +787,10 @@ def create_app(
         harvesting = asyncio.create_task(app.state.harvest_costs()) if interval > 0 else None
         # The supervisor runs beside the sweeps, and is off wherever they are (tests).
         supervising = asyncio.create_task(supervise_forever()) if interval > 0 and supervise_seconds > 0 else None
+        # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
+        # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
+        health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))
+        health_lists = asyncio.create_task(health_settings.check_lists(tracker)) if interval > 0 else None
         try:
             yield
         finally:
@@ -798,6 +802,8 @@ def create_app(
                 harvesting.cancel()
             if supervising:
                 supervising.cancel()
+            if health_lists:
+                health_lists.cancel()
             app.state.pool.close()
 
     def end_orphaned_approvals() -> None:

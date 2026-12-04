@@ -114,6 +114,9 @@ JOBS: tuple[Job, ...] = (
     ),
 )
 BY_KEY = {job.key: job for job in JOBS}
+# The jobs added after documents were saved: a saved document may lack them, and their services keep the file's
+# model until it names one. Every other job must be in a document.
+ADDED_LATER = ("health_issue",)
 JOB_KEYS = tuple(BY_KEY)
 
 
@@ -331,8 +334,8 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
             reasons.append(f"jobs.{key} is not a job. The jobs are {', '.join(JOB_KEYS)}")
     for job in JOBS:
         mine = jobs.get(job.key)
-        # A document saved before an optional job was added has none, and its service keeps the file's model.
-        if mine is None and job.optional:
+        # A document saved before the job was added has none, and its service keeps the file's model.
+        if mine is None and job.key in ADDED_LATER:
             continue
         if not isinstance(mine, dict) or not isinstance(mine.get("models"), list):
             reasons.append(f"{job.name} has no models list. Add at least one model")

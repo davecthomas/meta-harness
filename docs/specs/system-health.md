@@ -98,24 +98,28 @@ seen ──► suggested ──► filed ──► fixing ──► fix merged �
 ## The settings
 
 A new configuration kind, **System health**, on the sysadmin's Configuration page. Like every setting, each
-is checked at service startup (AGENTS.md). The table's last column says what a bad value does.
+is checked at service startup (AGENTS.md). The table's last column says what a bad value does. Saving a bad value
+fails, with its reasons. A bad value that reaches the planner some other way never stops it, because
+the planner serves the page that fixes it. A value whose default is safe falls back. Any other turns System
+health off: Muxxy files and starts nothing, and Needs you names the setting and its fix. An empty project, issue
+type, repo or assignee also keeps System health off until a sysadmin picks one.
 
 | Setting | Values | Default | A bad value |
 |---|---|---|---|
 | `suggestions` | on, off | on | Falls back to on |
 | `file_issues` | `ask`, `automatic` | `ask` | Falls back to `ask` |
-| `auto_start` | `off`, `high` | `off` | Stops the service: it spends money |
-| `tracker`, `project` | Picked from the registered trackers and their projects | Jira, that tracker's `default_project` | Stops the service |
-| `issue_type` | Picked from the project's issue types | Bug | Stops the service |
-| `label` | The tracker's labels, or the shipped name | `muxxy-sysadmin-system-health` | Stops the service |
-| `assignee` | Picked from the tracker's users, or empty | Empty in the shipped configuration | A name the tracker does not list stops the service. Empty does not |
-| `repo` | Picked from the repo registry | Muxxy's own repo | Stops the service |
+| `auto_start` | `off`, `high` | `off` | Turns System health off: it spends money |
+| `tracker`, `project` | Picked from the registered trackers and their projects | Jira, that tracker's `default_project` | Turns System health off. An empty project keeps it off |
+| `issue_type` | Picked from the project's issue types | Bug | Turns System health off, as does a name the tracker does not list |
+| `label` | The tracker's labels, or the shipped name | `muxxy-sysadmin-system-health` | Turns System health off |
+| `assignee` | Picked from the tracker's users, or empty | Empty in the shipped configuration | A name the tracker does not list turns System health off. Empty keeps it off |
+| `repo` | Picked from the repo registry | Muxxy's own repo | Turns System health off. Empty keeps it off |
 | `high.per_day`, `high.spread`, `high.hours` | Whole numbers | 20, 3, 6 | Fall back to the defaults |
-| `goal_budget` | Dollars, at most the task policy's `max_goal_usd` ($100 as shipped), and the goal's budget mode `block` or `warn` | $25, `block` | Stops the service |
-| `monthly_budget` | Dollars | $200 | Stops the service |
-| `starts_per_day` | Whole number | 3 | Stops the service |
-| `autonomy` | `ask` or `standard`. `full` and `yolo` are refused | `standard` | Stops the service |
-| `auto_merge` | on, off | off | Stops the service |
+| `goal_budget` | Dollars, at most the task policy's `max_goal_usd` ($100 as shipped), and the goal's budget mode `block`. The planner refuses `warn` | $25, `block` | Turns System health off |
+| `monthly_budget` | Dollars, at most $1,000 | $200 | Turns System health off |
+| `starts_per_day` | Whole number | 3 | Turns System health off |
+| `autonomy` | `ask` or `standard`. `full` and `yolo` are refused | `standard` | Turns System health off |
+| `auto_merge` | on, off | off | Turns System health off |
 
 The task policy gains `system_parallel` (see Capacity).
 
@@ -124,8 +128,8 @@ Each value that must match a list is picked from that list, as the console's rul
 tracker does not have it yet. Filing creates the label when the tracker is missing it. `MH_SYSADMINS` is a set, so
 the shipped configuration leaves the assignee empty. The first sysadmin to save the section fills it with
 their own tracker account, and any sysadmin can change it. Filing and automatic
-start wait until it is set, and the Health page says so. A name the tracker does not list stops the service,
-since filing onto the wrong person, or quietly dropping the name, would hide the mistake. Each sysadmin goal
+start wait until it is set, and the Health page says so. A name the tracker does not list turns System health off
+and says so in Needs you, since filing onto the wrong person, or quietly dropping the name, would hide the mistake. Each sysadmin goal
 saves it as its `assignee` tracker setting, so `person_for` (`planner/assignees.py`) assigns the issue to
 that person. The goal's owner, `system`, has no tracker account, so without the setting the issue would
 reach Done unassigned.
@@ -324,7 +328,7 @@ the number in the bar.
 - An admission test: with 12 user tasks running, a system task starts in its slot; with 2 system tasks
   running, a third waits with `system_lane` while a user task starts; a user task waiting on `max_parallel`
   is still `system_parallel`; a shared area still runs one at a time; smoke starts when both lanes are full.
-- A settings test: each bad value falls back or stops the service as the table says.
+- A settings test: each bad value falls back or turns System health off as the table says.
 - A console test: the Health page's rows, buttons by state, and the kind change; the Inbox's informing items
   apart from the count.
 - The kind test over `src/`, which fails when an unmarked warning or error is added.

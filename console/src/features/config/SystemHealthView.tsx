@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Group, Stack, Text } from "@mantine/core";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
@@ -12,15 +12,16 @@ import { changed, type Staging } from "./ConfigViews";
 export const SHIPPED_LABEL = "muxxy-sysadmin-system-health";
 
 type Choice = { value: string; label: string };
-// A list a service gives: null while it loads; error says why it could not be read.
-type List = { choices: Choice[] | null; error: string | null };
+// A list a service gives: null while it loads; error says why it could not be read. none: there is no list to
+// read, as for a tracker with no projects, so the value is typed.
+type List = { choices: Choice[] | null; error: string | null; none?: boolean };
 
-// Reads a list when what it depends on changes; key "" reads nothing and answers an empty list.
+// Reads a list when what it depends on changes; key "" reads nothing: there is no list.
 function useList(key: string, read: () => Promise<Choice[]>): List {
   const [list, setList] = useState<List>({ choices: null, error: null });
   useEffect(() => {
     if (!key) {
-      setList({ choices: [], error: null });
+      setList({ choices: null, error: null, none: true });
       return;
     }
     let stale = false;
@@ -39,7 +40,7 @@ function useList(key: string, read: () => Promise<Choice[]>): List {
 }
 
 // A value picked from a service's list. A saved value the list lacks is marked. When the list cannot be read,
-// the field says why and takes a typed value.
+// the field says why and takes a typed value. With no list, or an empty one, the value is typed.
 function ListField(props: {
   label: string;
   what: string;
@@ -56,7 +57,7 @@ function ListField(props: {
   const value: string = s.document[path[0]] ?? "";
   const commit = props.onCommit ?? ((v: string) => s.stage(path, v));
   const reasons = s.reasons(path[0]);
-  if (list.error) {
+  if (list.error || list.none || list.choices?.length === 0) {
     return (
       <Stack gap={4}>
         <PickedName
@@ -65,7 +66,7 @@ function ListField(props: {
           where={props.where}
           value={value}
           empty={props.empty}
-          known={null}
+          known={list.error ? null : (list.choices?.map((c) => c.value) ?? null)}
           unreadable={list.error}
           testId={`unlisted-${path[0]}`}
           changed={changed(s, path)}
@@ -145,6 +146,8 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
   );
   const repos = useList("repos", () => api.repos().then((r) => r.map(({ name }) => ({ value: name, label: name }))));
   const where = project || tracker;
+  // Another tracker or project has its own issue types and people: the old ones are cleared with the change.
+  const elsewhere = { project: "", issue_type: "", assignee: "" };
   const suggesting = doc.suggestions !== false;
 
   return (
@@ -204,23 +207,33 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
               staging={s}
               list={trackers}
               empty="Not set"
-              onCommit={(v) => {
-                if (v === tracker) return;
-                s.stage(["tracker"], v);
-                s.stage(["project"], "");
-              }}
+              onCommit={(v) => v !== tracker && s.stage([], { ...doc, ...elsewhere, tracker: v })}
             />
             {takesProject && (
-              <ListField label="Project" what="project" where={tracker} path={["project"]} staging={s} list={projects} empty="Not set" />
+              <ListField
+                label="Project"
+                what="project"
+                where={tracker}
+                path={["project"]}
+                staging={s}
+                list={projects}
+                empty="Not set"
+                onCommit={(v) => v !== project && s.stage([], { ...doc, ...elsewhere, project: v })}
+              />
             )}
           </Group>,
           "Where Muxxy files System health issues.",
         ],
-        [
-          "Issue type",
-          <ListField label="Issue type" what="issue type" where={where} path={["issue_type"]} staging={s} list={issueTypes} empty="Not set" />,
-          "The type each System health issue gets.",
-        ],
+        // A tracker with no projects has no issue types either.
+        ...(takesProject
+          ? [
+              [
+                "Issue type",
+                <ListField label="Issue type" what="issue type" where={where} path={["issue_type"]} staging={s} list={issueTypes} empty="Not set" />,
+                "The type each System health issue gets.",
+              ] as [string, ReactNode, string],
+            ]
+          : []),
         [
           "Label",
           <ListField label="Label" what="label" where={where} path={["label"]} staging={s} list={labels} empty="Not set" />,

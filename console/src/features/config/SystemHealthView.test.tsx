@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
@@ -39,12 +39,15 @@ function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 }
 
-function show(document: Record<string, any> = DOC, reasons: string[] = [], labels: "ok" | "down" = "ok") {
+const GITHUB = { scheme: "github", title: "GitHub Issues", configured: true, goal_settings: [] };
+
+function show(document: Record<string, any> = DOC, reasons: string[] = [], labels: "ok" | "down" = "ok", staged: [unknown[], unknown][] = []) {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
-    if (url === "/v1/trackers") return respond({ default: "jira", trackers: [JIRA] });
-    if (url === "/v1/trackers/jira/choices/project") return respond({ choices: [{ value: "VL", label: "Voltron (VL)" }] });
+    if (url === "/v1/trackers") return respond({ default: "jira", trackers: [JIRA, GITHUB] });
+    if (url.startsWith("/v1/trackers/github/choices/assignee")) return respond({ choices: [] });
+    if (url === "/v1/trackers/jira/choices/project") return respond({ choices: [{ value: "VL", label: "Voltron (VL)" }, { value: "OPS", label: "Operations (OPS)" }] });
     if (url === "/v1/trackers/jira/choices/issue_type?project=VL") return respond({ choices: ["Bug", "Task"].map((name) => ({ value: name, label: name })) });
     if (url === "/v1/trackers/jira/choices/assignee?project=VL") return respond({ choices: [{ value: "acc-ana", label: "Ana" }] });
     if (url.startsWith("/v1/labels")) {
@@ -60,7 +63,7 @@ function show(document: Record<string, any> = DOC, reasons: string[] = [], label
         staging={{
           document,
           original: document,
-          stage: () => undefined,
+          stage: (path, value) => staged.push([path, value]),
           reasons: (target) => reasons.filter((r) => reasonTarget("system_health", document, r) === target),
         }}
       />
@@ -104,4 +107,30 @@ test("a refused save's reasons show beside the setting each names", async () => 
   expect(reasonTarget("system_health", DOC, reasons[2])).toBe("goal_budget");
   show(DOC, reasons);
   for (const reason of reasons) expect(await screen.findByText(reason)).toBeTruthy();
+});
+
+test("picking another tracker or project clears the project's issue type and assignee", async () => {
+  const staged: [unknown[], unknown][] = [];
+  show({ ...DOC, assignee: "acc-ana" }, [], "ok", staged);
+  await screen.findByText("Voltron (VL)");
+  fireEvent.click(screen.getByRole("button", { name: "Edit Issue tracker" }));
+  fireEvent.click(await screen.findByRole("option", { name: "GitHub Issues", hidden: true }));
+  await waitFor(() => expect(staged.length).toBeGreaterThan(0));
+  const [path, value] = staged[staged.length - 1];
+  const before = staged.length;
+  expect(path).toEqual([]);
+  expect(value).toMatchObject({ tracker: "github", project: "", issue_type: "", assignee: "" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Project" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Operations (OPS)", hidden: true }));
+  await waitFor(() => expect(staged.length).toBeGreaterThan(before));
+  expect(staged[staged.length - 1][1]).toMatchObject({ tracker: "jira", project: "OPS", issue_type: "", assignee: "" });
+});
+
+test("a tracker with no projects shows no issue type, and its person is typed with no warning", async () => {
+  show({ ...DOC, tracker: "github", project: "", issue_type: "", assignee: "octocat" });
+  expect(await screen.findByText("GitHub Issues")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("Issue type")).toBeNull());
+  expect(screen.getByText("octocat")).toBeTruthy();
+  expect(screen.queryByTestId("unlisted-assignee")).toBeNull();
 });
