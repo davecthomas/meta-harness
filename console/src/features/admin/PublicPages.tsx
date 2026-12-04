@@ -3,6 +3,7 @@ import { Anchor, Button, Group, Paper, SimpleGrid, Stack, Tabs, Text, Textarea }
 import { useSearchParams } from "react-router-dom";
 import { call } from "../../client";
 import { ErrorAlert, PageHeader } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 
 // The privacy policy and the terms of service: the two pages anyone can read without signing in, at /privacy
 // and /terms. Google's sign-in screen links to them. The sysadmin writes each one here, in Markdown, with the
@@ -26,7 +27,6 @@ export const pagesApi = {
   preview: (name: string, body: string) => call<{ html: string }>(`/v1/admin/pages/${name}/preview`, { method: "POST", body: JSON.stringify({ body }) }),
 };
 
-const say = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 // How long the sysadmin stops typing before the preview is drawn again.
 export const PREVIEW_WAIT_MS = 400;
 
@@ -41,7 +41,7 @@ export function PublicPagesPage() {
         setPages(found.pages);
         setLimit(found.max_chars);
       },
-      (err) => setError(`The pages could not be read: ${say(err)}. Reload the page to try again.`),
+      (err) => setError(`The pages could not be read: ${errorText(err)}. Reload the page to try again.`),
     );
   }, []);
   const shown = pages?.find((p) => p.name === params.get("page")) ?? pages?.[0];
@@ -80,7 +80,7 @@ function PageEditor({ page, limit, onSaved }: { page: PublicPage; limit: number;
     const waiting = setTimeout(() => {
       pagesApi.preview(page.name, body).then(
         (drawn) => current && setHtml(drawn.html),
-        (err) => current && setError(`The preview could not be drawn: ${say(err)}. Keep typing, or reload the page.`),
+        (err) => current && setError(`The preview could not be drawn: ${errorText(err)}. Keep typing, or reload the page.`),
       );
     }, PREVIEW_WAIT_MS);
     return () => {
@@ -99,7 +99,7 @@ function PageEditor({ page, limit, onSaved }: { page: PublicPage; limit: number;
       setBody(saved.body);
       setDone(said);
     } catch (err) {
-      setError(`${say(err)}. Fix it and press ${again} again.`);
+      setError(`${errorText(err)}. Fix it and press ${again} again.`);
     } finally {
       setBusy(false);
     }
