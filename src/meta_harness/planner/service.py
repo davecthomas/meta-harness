@@ -151,6 +151,7 @@ from meta_harness.supervisor import explain, ledger
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
+from meta_harness.health import rules as health_rules
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -670,7 +671,16 @@ def create_app(
         except Exception as err:  # noqa: BLE001 - a problem is then judged with no outage behind it
             log.warning("system health: outside systems' health could not be read: %s", err)
             systems = None
-        health_store.sweep(events, lambda problem: actions.waits_out(problem, systems))
+        try:
+            lines = health_settings.current().lines
+        except Exception as err:  # noqa: BLE001 - checked at startup; a later bad save keeps the shipped lines
+            log.warning(
+                "system health: its settings could not be read, so the shipped lines hold: %s",
+                err,
+                extra={"problem": "setup"},
+            )
+            lines = health_rules.Lines()
+        health_store.sweep(events, lambda problem: actions.waits_out(problem, systems), lines)
 
     async def sweep_forever() -> None:
         followed_up_at: float | None = None
