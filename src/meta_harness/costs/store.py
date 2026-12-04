@@ -133,7 +133,7 @@ def failed(conn: psycopg.Connection, source: str, error: str) -> None:
         conn.execute(
             "INSERT INTO costs.harvest (source, error) VALUES (%s, %s) "
             "ON CONFLICT (source) DO UPDATE SET error = EXCLUDED.error",
-            (source, error[:500]),
+            (source, error),
         )
 
 
