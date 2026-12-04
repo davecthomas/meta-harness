@@ -140,6 +140,7 @@ export function WorkTab(props: GoalTabProps) {
           goalId={open ? goal.id : undefined}
           onFixed={() => reload()}
           needs={goalNeeds}
+          goalPaused={goal.status === "paused"}
           onNeedDone={() => {
             void reloadNeeds();
             reload();

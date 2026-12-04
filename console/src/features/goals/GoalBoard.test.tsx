@@ -215,9 +215,13 @@ test("a card's title is a real link to its task, the card is no link itself, and
   expect(title.className).toContain("mh-card-link-target");
   expect(card.getAttribute("role")).toBeNull();
   for (const link of document.querySelectorAll("a, button")) expect(link.parentElement?.closest("a, button")).toBeNull();
-  // A card with no task has no link to open, and nothing that looks clickable.
-  const untasked = within(screen.getByTestId("column-stopped")).getAllByTestId("issue-card").find((c) => !c.querySelector(".mh-card-link-target"))!;
-  expect(untasked.className).not.toContain("mh-card-link");
+  // A card with no task of its own, such as a split issue, opens its issue in its tracker, which lists its parts.
+  const untasked = within(screen.getByTestId("column-stopped")).getAllByTestId("issue-card").find((c) => !c.querySelector('a[href^="/tasks/"]'))!;
+  expect(untasked.className).toContain("mh-card-link");
+  const away = untasked.querySelector(".mh-card-link-target")!;
+  expect(away.getAttribute("href")).toMatch(/^https:\/\/github\.com\/o\/r\/issues\/\d+$/);
+  expect(away.getAttribute("target")).toBe("_blank");
+  expect(away.getAttribute("aria-label")).toMatch(/^Open issue .+ in its tracker$/);
 });
 
 // The covering link and the controls above it are styles.css's; jsdom draws no styles, so the Board is checked in
