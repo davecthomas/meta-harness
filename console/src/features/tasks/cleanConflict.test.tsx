@@ -51,9 +51,9 @@ test("the browser works nothing out: with no served diagnosis, only the heading 
   expect(screen.queryByText(/fix rounds/)).toBeNull();
 });
 
-test("a served diagnosis with no move for a person says what to do", () => {
+test("a served diagnosis is not drawn here: the reason is the Task Manager panel's", () => {
   show({ owner: "supervisor", situation: "review_unresolved_fix_again", moves: ["cancel"], recommended: null, diagnosis: ROUNDS });
-  expect(screen.getByText(ROUNDS.summary)).toBeTruthy();
-  expect(screen.getByText(ROUNDS.fix)).toBeTruthy();
+  expect(screen.queryByText(ROUNDS.summary)).toBeNull();
+  expect(screen.queryByText(ROUNDS.fix)).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
 });

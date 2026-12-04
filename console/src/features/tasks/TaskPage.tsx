@@ -1,4 +1,3 @@
-import { sayInline } from "../../said";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CopyId, taskName } from "../../components/TaskName";
 import { Link } from "react-router-dom";
@@ -38,12 +37,14 @@ import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusB
 import { statusLabel } from "../../components/status";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { shownStatus } from "./shownStatus";
-import { moneyText } from "../../money";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 
 const FIRST = 400;
+
+// The Task Manager or the planner has the task: its card says what there is to say, with no failure box.
+const ownedByManager = (task: Task) => task.standing?.owner === "supervisor" || task.standing?.owner === "planner";
 
 const TABS = ["timeline", "terminal", "changes", "checks", "reviews", "attempts", "spend"] as const;
 export type Tab = (typeof TABS)[number];
@@ -187,7 +188,7 @@ export function TaskPage() {
         }, () => undefined);
       } catch (err) {
         if (isNotFound(err)) setMissing(true);
-        setError(err instanceof Error ? err.message : String(err));
+        setError(errorText(err));
       }
     })();
     return () => {
@@ -356,7 +357,7 @@ export function TaskPage() {
       <WorkflowApproval task={{ ...task, status }} onChanged={setTask} />
       <WaitingToStart task={{ ...task, status }} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />
       <TaskManagerPanel task={task} status={status} onChanged={() => void api.task(taskId).then(setTask, () => undefined)}>
-        {TITLES[status] && !system && <TaskFailure task={task} status={status} events={events} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />}
+        {TITLES[status] && !system && !ownedByManager(task) && <TaskFailure task={task} status={status} events={events} onChanged={() => void api.task(taskId).then(setTask, () => undefined)} />}
       </TaskManagerPanel>
       {/* The task's facts, folded away: the timeline below is what the page is for. The fold's own line keeps
           the way back to the goal. Whoever opens it finds it open on the next task too. */}
@@ -382,7 +383,7 @@ export function TaskPage() {
           items={[
             ["Status", (
               <Text size="sm">
-                {statusLabel(shown)}{task.status_reason && `: ${sayInline(moneyText(task.status_reason))}`}
+                {statusLabel(shown)}
                 {task.cancel_requested && status === "running" && " (cancel requested)"}
               </Text>
             )],
@@ -390,7 +391,7 @@ export function TaskPage() {
             ["Repo", <Code>{task.repo}</Code>],
             ["Issue", <IssueLink issueRef={task.external_ref} />],
             ...(task.goal_id ? [["Goal", <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm" ff={goalName ? undefined : "monospace"}>{goalName ?? task.goal_id}</Anchor>] as [string, React.ReactNode]] : []),
-            ["Pull request", task.pr_url ? <Group gap="xs"><PrLink url={task.pr_url} /><Text size="xs" c="dimmed">{task.pr_url}</Text><OpeningSummaryBadge events={events} /></Group> : <Text size="sm" c="dimmed">None yet</Text>],
+            ["Pull request", task.pr_url ? <Group gap="xs"><PrLink url={task.pr_url} /><OpeningSummaryBadge events={events} /></Group> : <Text size="sm" c="dimmed">None yet</Text>],
             ...provenanceFacts(events),
             ["Acceptance checks", <Stack gap={2}>{task.acceptance_checks.map((c) => <Code key={c}>{c}</Code>)}</Stack>],
             ["Runs", <RunProvenance events={events} />],
@@ -448,7 +449,7 @@ export function TaskPage() {
         </>
       ) : tab === "timeline" ? (
         <TaskPath
-          doing={task.status === "running" ? task.status_reason : null}
+          standing={task.standing}
           events={events}
           checks={checks}
           usd={spent}

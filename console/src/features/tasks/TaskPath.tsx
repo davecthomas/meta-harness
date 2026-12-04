@@ -4,12 +4,14 @@ import { Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Text
 import { StepList, summary } from "./StepList";
 import { IconArrowBackUp, IconNote } from "@tabler/icons-react";
 import { boxKind, KIND_COLORS, KIND_ICONS } from "./kinds";
-import type { MhEvent, PullChecks } from "../../api";
+import type { MhEvent, PullChecks, TaskStanding } from "../../api";
+import { Said } from "../../components/Said";
 import { usd } from "../../money";
 import { when } from "../../components/ui";
 import { BOX_BORDER_WIDTH, BOX_EDGE_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { checksLine } from "./Checks";
 import { WaitsOnOutside } from "../../components/Outside";
+import { stepOwner } from "./owners";
 import { Timeline } from "./Timeline";
 import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, totals, type Step, type Tone } from "./path";
 
@@ -70,9 +72,9 @@ function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: bo
   const colors = useBoxBorder();
   const [hovered, setHovered] = useState(false);
   const waiting = step.kind === "wait" || step.kind === "parked";
-  // Now keeps its blue. A picked box, or one under the pointer, has the strong border; the rest the neutral one.
+  // A picked box, or one under the pointer, has the strong border; the rest the neutral one.
   // Only the color changes, never the width, so no box moves when its state does.
-  const edge = step.now ? colors.blue : picked || hovered ? colors.strong : colors.neutral;
+  const edge = picked || hovered ? colors.strong : colors.neutral;
   return (
     <Tooltip label={<About step={step} />} multiline withArrow openDelay={250} position="bottom">
       <UnstyledButton onClick={onPick} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} aria-pressed={picked} data-testid={`step-${step.key}`} w="100%">
@@ -93,7 +95,6 @@ function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: bo
             borderLeftWidth: BOX_EDGE_WIDTH,
             borderLeftStyle: "solid",
             borderLeftColor: colors[EDGES[step.tone]],
-            boxShadow: step.now ? `0 0 0 2px ${colors.ring}` : undefined,
           }}
         >
           <Stack gap={2}>
@@ -101,10 +102,9 @@ function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: bo
               <Icon size={15} color={KIND_COLORS[kind]} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind={kind} />
               {/* A title can hold a word longer than the box, such as an email address: it breaks inside the box. */}
               <Text size="sm" fw={600} lh={1.25} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} data-testid="step-title">{step.title}</Text>
-              {step.now && <Badge size="xs" color="blue" variant="filled" style={{ flexShrink: 0 }}>Now</Badge>}
               {step.chosen && <Badge size="xs" color="teal" variant="light" style={{ flexShrink: 0 }}>Chosen</Badge>}
             </Group>
-            {step.detail && <Text size="xs" c={step.tone === "bad" ? "red" : "dimmed"} lineClamp={2} style={{ overflowWrap: "anywhere" }}>{step.detail}</Text>}
+            {step.detail && <Text size="xs" c={step.tone === "bad" ? "red" : "dimmed"} lineClamp={2} style={{ overflowWrap: "anywhere" }}><Said raw={step.detail} inline /></Text>}
             {step.candidate && <Text size="xs" c="dimmed" truncate>{candidateName(step.candidate)}</Text>}
             {numbers(step, now) && <Text size="xs" ff="monospace">{numbers(step, now)}</Text>}
             {waitsForChecks(step) && checks && <Text size="xs" data-testid="step-checks">{checksLine(checks, now)}</Text>}
@@ -132,7 +132,7 @@ function Picked({ step, events, onOpenRun, onOpenReviews }: { step: Step; events
         {step.kind === "review" && <Button size="compact-xs" variant="light" onClick={() => onOpenReviews(step.round)}>Open its review round</Button>}
         {step.url && <Anchor href={step.url} target="_blank" rel="noreferrer" size="sm">{step.kind === "checks" ? "Open its checks" : "Open the pull request"}</Anchor>}
       </Group>
-      {step.detail && <Text size="sm" c={step.tone === "bad" ? "red" : undefined}>{step.detail}</Text>}
+      {step.detail && <Text size="sm" c={step.tone === "bad" ? "red" : undefined}><Said raw={step.detail} inline /></Text>}
       {step.notes.map((n, i) => <Text key={i} size="sm">{n}</Text>)}
       {step.runId && <Timeline events={events.filter((e) => e.run_id === step.runId || e.payload?.run_id === step.runId)} />}
     </Stack>
@@ -141,7 +141,7 @@ function Picked({ step, events, onOpenRun, onOpenReviews }: { step: Step; events
 
 // Whether a step is the wait for the code host's checks, still going.
 export function waitsForChecks(step: Step | undefined): boolean {
-  return !!step && step.now && !step.end && (step.kind === "checks" || step.kind === "merge_checks");
+  return !!step && !step.end && (step.kind === "checks" || step.kind === "merge_checks");
 }
 
 // What the task is doing now and for how long, counted by the second: the newest step of its path while that
@@ -150,7 +150,7 @@ export function waitsForChecks(step: Step | undefined): boolean {
 // checks: how those checks stand, said while the task waits for them.
 export function NowLine({ events, checks, compact }: { events: MhEvent[]; checks?: PullChecks | null; compact?: boolean }) {
   const step = useMemo(() => steps(events).at(-1), [events]);
-  const going = !!step && step.now && !step.end;
+  const going = !!step && !step.end;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!going) return;
@@ -164,7 +164,7 @@ export function NowLine({ events, checks, compact }: { events: MhEvent[]; checks
   }
   return (
     <Text size="sm" mb="xs" data-testid="now-line">
-      <Text span fw={600}>Now: {step.title}</Text>, {span(took(step, now))} so far. {progress || step.detail}
+      <Text span fw={600}>{step.title}</Text>, {span(took(step, now))} so far. {progress || <Said raw={step.detail} inline />}
     </Text>
   );
 }
@@ -193,10 +193,10 @@ function readView(): "list" | "diagram" {
   }
 }
 
-// doing: what the task's status says it is doing now, for the summary.
+// standing: the task's standing, which names the step it is at and who owns it; the path draws no step from itself.
 // system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
 // failed there is drawn as any other) and the summary says what it waits on.
-export function TaskPath(props: { system?: string | null; doing?: string | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
+export function TaskPath(props: { system?: string | null; standing?: TaskStanding | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
   const drawn = steps(props.events);
   const path = props.system ? drawn.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : drawn;
   // A link that names a run opens on that run's step.
@@ -230,7 +230,9 @@ export function TaskPath(props: { system?: string | null; doing?: string | null;
   const totalMs = Math.floor(totalSec / unit) * unit * 1000;
   const waitMs = Math.min(totalMs, Math.floor(Math.max(0, Math.round(sum.waited / 1000)) / unit) * unit * 1000);
   const workMs = totalMs - waitMs;
-  const said = summary(path, path.at(-1)!.now ? props.doing : null);
+  const said = summary(path, props.standing);
+  // The task is still going only when its standing says so.
+  const live = !!props.standing && !props.standing.over;
   const chosen = path.find((s) => s.key === picked) ?? null;
   const all = rows(path);
   const pick = (s: Step) => {
@@ -248,21 +250,18 @@ export function TaskPath(props: { system?: string | null; doing?: string | null;
     <div data-testid="task-path">
       {/* The time from start is the page's pulse: large, and counted by the second while the task goes on. */}
       <Text size="sm" c="dimmed" mb="sm" data-testid="path-totals">
-        <Text span fz={28} fw={700} lh={1.1} ff="monospace" c={path.at(-1)!.now ? "blue" : "var(--mantine-color-text)"} mr={4} data-testid="path-elapsed">{span(sum.elapsed)}</Text>{" "}
-        from start to {path.at(-1)!.now ? "now" : "end"}: {span(workMs)} working{waitMs ? `, ${span(waitMs)} waiting` : ""}{waitMs && sum.checks ? ` (${span(sum.checks)} for checks)` : ""}
+        <Text span fz={28} fw={700} lh={1.1} ff="monospace" c={live ? "blue" : "var(--mantine-color-text)"} mr={4} data-testid="path-elapsed">{span(sum.elapsed)}</Text>{" "}
+        from start to {live ? "now" : "end"}: {span(workMs)} working{waitMs ? `, ${span(waitMs)} waiting` : ""}{waitMs && sum.checks ? ` (${span(sum.checks)} for checks)` : ""}
         {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {usd(props.usd ?? sum.usd)}
       </Text>
       <Stack gap={2} mb="sm" data-testid="path-summary">
         {props.system ? <WaitsOnOutside system={props.system} /> : (
-          <>
-            <Text size="md" fw={600}>{said.now}</Text>
-            {said.next && <Text size="sm" c="dimmed">{said.next}</Text>}
-          </>
+          <Text size="md" fw={600} data-owner={stepOwner({ standing: props.standing })}>{said}</Text>
         )}
       </Stack>
       <SegmentedControl size="xs" mb="sm" value={view} onChange={choose} data={[{ value: "list", label: "Steps" }, { value: "diagram", label: "Diagram" }]} aria-label="How the steps are shown" />
       {view === "list" ? (
-        <StepList path={path} events={props.events} now={now} pick={props.pick} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
+        <StepList standing={props.standing} path={path} events={props.events} now={now} pick={props.pick} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
       ) : (
       <>
       {narrow ? (

@@ -251,6 +251,9 @@ export interface TaskStanding {
   saw?: string;
   // What a person reads for the standing, at every voice (said.py `served`).
   said?: Served | null;
+  // The step the task is at and who owns it, as the supervisor serves them (moves.step_of). A closed task's
+  // step is in the past tense, with no owner.
+  step?: { name: string; owner: string } | null;
 }
 
 // What the reader can open or do from a failure's message, where it covers more than one task. One task's own

@@ -194,54 +194,19 @@
    "type(err).__name__"
   ]
  },
- "run_service/activities.py": {
-  "slice": [
-   "detail[:500]",
-   "response.text[:200]"
-  ]
- },
- "run_service/base_activities.py": {
-  "slice": [
-   "detail[:500]"
-  ]
- },
- "run_service/harness_client.py": {
-  "slice": [
-   "str(d['output'])[:160]",
-   "text[:200]"
-  ]
- },
- "run_service/owner_route.py": {
-  "slice": [
-   "answer.text[:300]"
-  ]
- },
  "run_service/sandbox.py": {
   "class": [
    "type(err).__name__"
-  ],
-  "slice": [
-   "answer.text[:200]"
   ]
  },
  "run_service/workflows.py": {
   "class": [
    "type(err.cause).__name__"
-  ],
-  "slice": [
-   "f'the review loop stopped: {err.cause or err}'[:500]",
-   "result.outcome_reason[:500]",
-   "str(err)[:500]",
-   "str(err.cause or err)[:300]",
-   "str(err.cause or err)[:500]"
   ]
  },
  "run_service/writing.py": {
   "class": [
    "type(err).__name__"
-  ],
-  "slice": [
-   "response.text[:200]"
   ]
  },
  "supervisor/diagnose.py": {

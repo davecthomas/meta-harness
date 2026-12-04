@@ -43,8 +43,6 @@ export interface Step {
   notes: string[];
   // What the step's box has no room for, shown on its hover: a review's summary and findings, a run's plan.
   more?: string[];
-  // The task is here now.
-  now: boolean;
   // A step that came again the same way, folded into this one: how many times, when the first began, and how
   // long the earlier ones took. start and end are the newest one's.
   times?: number;
@@ -165,7 +163,6 @@ function fold(path: Step[]): Step[] {
         t.times = (t.times ?? 1) + (s.times ?? 1);
         t.start = s.start;
         t.end = s.end;
-        t.now = s.now;
         t.notes = [...t.notes, ...s.notes.filter((n) => !t.notes.includes(n))];
       });
       out.length -= len;
@@ -192,13 +189,13 @@ export function steps(events: MhEvent[]): Step[] {
     wait = null;
   };
   const lastEnd = (time: string) => out.at(-1)?.end ?? out.at(-1)?.start ?? time;
-  const add = (step: Omit<Step, "notes" | "now">): Step => {
+  const add = (step: Omit<Step, "notes">): Step => {
     endWait(step.start);
-    const made: Step = { ...step, notes: [], now: false };
+    const made: Step = { ...step, notes: [] };
     out.push(made);
     return made;
   };
-  const waitFor = (step: Omit<Step, "notes" | "now" | "end" | "kind">, kind: StepKind = "wait"): Step => {
+  const waitFor = (step: Omit<Step, "notes" | "end" | "kind">, kind: StepKind = "wait"): Step => {
     const made = add({ ...step, kind, end: null });
     wait = made;
     return made;
@@ -224,6 +221,7 @@ export function steps(events: MhEvent[]): Step[] {
 
   for (const e of [...events].sort((a, b) => a.position - b.position)) {
     const p = e.payload ?? {};
+    const { reason: said = "", detail: written = "" } = p;
     const time = e.time_utc;
     const who = actorName(e.actor);
     const runId = e.run_id ?? (p.run_id as string | undefined) ?? "";
@@ -315,11 +313,10 @@ export function steps(events: MhEvent[]): Step[] {
           break;
         }
         if (open?.kind === "outside" && !open.end) open.end = time;
-        if (p.owner === "operator" && p.ask && out.at(-1)?.column === 4) note(`Needs you: ${p.ask}`);
         break;
       }
       case "task_cancel_requested":
-        note(`Cancel requested${e.actor ? ` by ${actorName(e.actor)}` : ""}${p.reason ? `: ${p.reason}` : ""}`);
+        note(`Cancel requested${e.actor ? ` by ${actorName(e.actor)}` : ""}${said ? `: ${said}` : ""}`);
         break;
       case "run_prompt":
         if (runId) {
@@ -349,7 +346,7 @@ export function steps(events: MhEvent[]): Step[] {
         step.end = time;
         const finished = p.decision === "finished";
         if (step.tone === "plain") step.tone = finished ? "ok" : "bad";
-        if (!finished) step.detail = moneyText(String(p.detail ?? "")) + (p.decision === "next_candidate" ? ". The next model takes over" : "");
+        if (!finished) step.detail = moneyText(String(written)) + (p.decision === "next_candidate" ? ". The next model takes over" : "");
         break;
       }
       case "attempt_chosen": {
@@ -410,7 +407,7 @@ export function steps(events: MhEvent[]): Step[] {
         endWait(time);
         break;
       case "finding_dismissed":
-        note(`${who} dismissed finding ${p.finding} of round ${p.round}: ${p.reason}`);
+        note(`${who} dismissed finding ${p.finding} of round ${p.round}: ${said}`);
         break;
       case "budget_hold":
         waitFor({ key: `p${e.position}`, column: 0, title: "Waiting for more budget", detail: moneyText(String(p.reason ?? "")), tone: "warn", start: time });
@@ -462,17 +459,16 @@ export function steps(events: MhEvent[]): Step[] {
       : newest.kind === "merged"
         ? { title: "Waiting for the merge commit's checks", detail: "GitHub is running the repo's checks on the merge commit. The task closes when they pass.", column: 4, kind: "merge_checks" as StepKind }
         : null;
-    if (waiting) out.push({ ...waiting, key: `after-${newest.key}`, tone: "plain", start: newest.end, end: null, url: pull ? `${pull}/checks` : undefined, notes: [], now: false });
+    if (waiting) out.push({ ...waiting, key: `after-${newest.key}`, tone: "plain", start: newest.end, end: null, url: pull ? `${pull}/checks` : undefined, notes: [] });
   }
-  const last = out.at(-1);
-  if (last && !(last.kind === "end" && last.title !== "Pull request closed")) last.now = true;
   // Every step's words go through the one writer (said.ts): plain, in the owner's voice, with what the log
   // wrote kept for Details.
   const same = (a: string, b: string) => a.replace(/[.…]$/, "").toLowerCase() === b.replace(/[.…]$/, "").toLowerCase();
   for (const step of out) {
-    const plain = sayInline(step.detail);
-    if (same(plain, step.detail)) continue;
-    step.raw ??= step.detail;
+    const { detail } = step;
+    const plain = sayInline(detail);
+    if (same(plain, detail)) continue;
+    step.raw ??= detail;
     step.detail = plain;
   }
   // A step's notes are whole sentences from the same sources, so they are said the same way.
@@ -509,7 +505,7 @@ const WAITS: StepKind[] = ["wait", "parked", "checks", "merge_checks"];
 export function totals(path: Step[], now = Date.now()): { elapsed: number; waited: number; worked: number; checks: number; usd: number; runs: number; rounds: number } {
   const first = path[0];
   const last = path.at(-1);
-  const until = last ? (last.now && !last.end ? now : Date.parse(last.end ?? last.start)) : now;
+  const until = last ? (!last.end ? now : Date.parse(last.end ?? last.start)) : now;
   const elapsed = first ? until - Date.parse(first.start) : 0;
   const waited = path.filter((s) => WAITS.includes(s.kind)).reduce((sum, s) => sum + took(s, now), 0);
   return {

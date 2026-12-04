@@ -89,7 +89,7 @@ async def classify(
             raise RouteError(f"the HTTP Gateway could not be reached to route the task: {err}", True) from err
     if answer.status_code != 200:
         retryable = answer.status_code >= 500 or answer.status_code == 429
-        said = answer.text[:300]
+        said = answer.text
         if answer.status_code == 404:
             said = "it has no /v1/route: deploy ai-api-unified-http 1.37.0 or later (deploy/vm/gateway.ref)"
         raise RouteError(f"the HTTP Gateway answered {answer.status_code} to the route: {said}", retryable)

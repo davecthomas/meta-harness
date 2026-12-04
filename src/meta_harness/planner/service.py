@@ -76,6 +76,8 @@ from meta_harness.planner import (
     aside_api,
     assignees,
     auto_split,
+    split_rule,
+    close_removed,
     base_fix,
     follow_ups,
     budget_api,
@@ -1429,6 +1431,8 @@ def create_app(
                 # The limit in force: a configuration that names none still has one (planning_spend.limit).
                 "max_unasked_usd": f"{planning_spend.limit(planning_document):.2f}",
             },
+            # How many tasks one issue may become (split_rule.py), shown with the rule beside it.
+            "max_split_parts": split_rule.max_parts(planning_document),
             "max_task_usd": f"{ceiling:.2f}",
             # The levels of autonomy the sysadmin offers, least to most: the only ones a goal may take.
             "autonomy_modes": kinds.autonomy_modes(policy),
@@ -2476,6 +2480,7 @@ def create_app(
     aside_api.register(app, operator, load, move, tasks, events, sweep_one)
     specs.register(app, operator, load)
     cancel_issues.register(app, operator, load, tracker, tasks)
+    close_removed.register(app, operator, load, tracker)
     spec_files.register(app, operator, readable, apps)
     issue_finder.register(app, operator, readable, bound_tracker, goal_settings)
 

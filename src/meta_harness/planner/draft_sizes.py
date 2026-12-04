@@ -160,7 +160,10 @@ def note(found: list[dict]) -> str:
         if finding["large"] and finding["split"]:
             line += f" It could split into: {'; '.join(finding['split'])}."
         if finding["large"]:
-            line += " Replace it with smaller tasks, each one pull request, and fix what waits on it."
+            line += (
+                " Replace it with the fewest smaller tasks that one run each can finish, each one pull request, "
+                "and fix what waits on it."
+            )
         lines.append(line)
     lines.append("Give every task its acceptance checks, its Paths: line and an outcome a test can prove.")
     return "\n".join(lines)

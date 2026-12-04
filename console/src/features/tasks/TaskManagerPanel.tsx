@@ -1,4 +1,3 @@
-import { say, sayInline } from "../../said";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
@@ -11,7 +10,9 @@ import { when } from "../../components/ui";
 import { usd } from "../../money";
 import { retryLimit } from "./Remedies";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
+import { stepOwner } from "./owners";
 import { Said, SaidDetails } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
 
 // The Task Manager, at the head of a task's page: who has the task, what the Task Manager saw, and for a task
 // that waits on a person, the moves it offers as buttons. The moves and their order are the supervisor's
@@ -138,7 +139,7 @@ export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: strin
     } catch (err) {
       const after = afterFailedChange(err);
       setError(
-        `${known[id].label} did not go through: ${err instanceof Error ? err.message : String(err)}. ` +
+        `${known[id].label} did not go through: ${errorText(err)}. ` +
           (after === "Nothing changed." ? "Nothing changed. Try it again." : after),
       );
       throw err;
@@ -209,7 +210,7 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
     return (
       <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
         <WaitsOnOutside system={system} size="lg" />
-        <Text size="sm" mt={2}><Said served={standing.said} raw={standing.reason} inline /></Text>
+        <Text size="sm" mt={2} data-owner={stepOwner(task)}><Said served={standing.said} raw={standing.reason} inline /></Text>
         <SaidDetails served={standing.said} raw={standing.reason} />
       </VoicePanel>
     );
@@ -220,17 +221,13 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
   const moves = offeredMoves(task);
   return (
     <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
-      <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3}>{standing.over ? OVER : aside ? SET_ASIDE : OPENING[standing.owner] ?? ""}</Text>
+      <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3} data-owner={stepOwner(task)}>{standing.over ? OVER : aside ? SET_ASIDE : OPENING[standing.owner] ?? ""}</Text>
       <Text size="sm" mt={2}>
         {standing.owner === "workflow" && task.status_reason ? <Said served={task.said} raw={task.status_reason} inline /> : <Said served={standing.said} raw={standing.reason} inline />}
-        {standing.saw ? ` ${say(standing.saw)}` : ""}
         {mine && standing.attempts > 0 && ` I have acted on it ${standing.attempts} ${standing.attempts === 1 ? "time" : "times"}.`}
-        {mine && " I will check again within a minute."}
-        {mine && standing.last_error && ` My last try failed${sayInline(standing.last_error) ? `: ${sayInline(standing.last_error)}` : ""}. I'll try again.`}
       </Text>
       {standing.owner === "workflow" && task.status_reason ? <SaidDetails served={task.said} raw={task.status_reason} /> : <SaidDetails served={standing.said} raw={standing.reason} />}
-      {yours && !standing.recommended && standing.ask && <Text size="sm" mt={2}><Text span fw={600}>What to do:</Text> {say(standing.ask)}</Text>}
-      {standing.recommended && <TaskMoves task={task} moves={moves} onChanged={onChanged} />}
+      {moves.length > 0 && <TaskMoves task={task} moves={moves} onChanged={onChanged} />}
       {(yours || mine) && <Text size="xs" c="dimmed" mt={6}>It has been this way since {when(standing.since)}. <Anchor component={Link} to="/help#stuck-tasks" size="xs">How I decide</Anchor></Text>}
       {children && <div style={{ marginTop: 12 }}>{children}</div>}
     </VoicePanel>

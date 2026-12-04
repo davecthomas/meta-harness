@@ -821,6 +821,9 @@ tracker](#issue-trackers).
 - A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`).
 - Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
   leaves the pull request open.
+- The Remove dialog can also close the issue as won't do (`planner/close_removed.py`), after a comment that says who
+  removed it. GitHub closes it as not planned. A Jira project moves it to its `unplanned_status`, "When closing
+  without doing it", or to Won't Do when the project sets none.
 - Jira's sign-in goes only to an https `*.atlassian.net` host, or one in `MH_JIRA_ALLOWED_HOSTS`. Muxxy checks this on
   save and before each request.
 
@@ -836,6 +839,12 @@ can't be approved. Those reasons go back to the planning model, so they name its
 `plans.said` instead, served as `invalid_said`: tasks by title, issues by key. The Plan page, the decision bar and
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
+
+**Splitting.** `planner/split_rule.py` holds one rule for the planner, the sizer and a Split draft. Work is too
+large for one task only when one run can't finish it or one review can't check it. The same edit across many files
+is one change. An issue becomes at most `max_split_parts` tasks, 8 by default, and a plan that splits one into more
+can't be approved. When an issue says how to divide its work, the planner follows it. Settings shows the number
+and the rule.
 
 **Spending.** Each planning run has a limit. Runs Muxxy starts itself share `max_unasked_usd`, $12 by default.
 They include continuations, resize runs, suggested fixes, automatic reviews and their fixes, and YOLO's replans and
