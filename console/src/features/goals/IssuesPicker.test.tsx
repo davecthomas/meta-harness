@@ -235,6 +235,6 @@ test("a tracker that cannot be read is said, never shown as no matches, and can 
 test("with nothing kept, a failed read says why and shows no empty result", async () => {
   serve({ list: new Error("no network") });
   open();
-  expect(await screen.findByText("no network")).toBeTruthy();
+  expect(await screen.findByText("Muxxy could not be reached. Try again.")).toBeTruthy();
   expect(screen.queryByText("No open issue matches. Change the repo, label or search text.")).toBeNull();
 });
