@@ -46,7 +46,7 @@ test("the path is drawn in rows, with the return a review's findings caused and 
   expect(within(screen.getByTestId("path-row-0")).getByText("Review round 1")).toBeTruthy();
   const second = screen.getByTestId("path-row-1");
   expect(within(second).getByText("Fix run")).toBeTruthy();
-  expect(within(second).getByText("Now")).toBeTruthy();
+  expect(screen.queryByText("Now")).toBeNull();
   expect(screen.getByTestId("path-back").textContent).toContain("2 findings to fix");
   expect(screen.getByTestId("path-totals").textContent).toMatch(/2 runs|3 runs/);
   const line = screen.getByTestId("path-totals").textContent ?? "";
@@ -183,10 +183,9 @@ for (const scheme of ["light", "dark"] as const) {
     const papers = Array.from(document.querySelectorAll("[data-tone]")) as HTMLElement[];
     expect(new Set(papers.map((p) => p.dataset.tone))).toEqual(new Set(["ok", "bad", "warn", "plain"]));
     for (const paper of papers) {
-      const now = paper.textContent?.includes("Now");
       for (const side of ["Top", "Right", "Bottom"] as const) {
         expect(paper.style[`border${side}Width`]).toBe(`${BOX_BORDER_WIDTH}px`);
-        expect(paper.style[`border${side}Color`]).toBe(rgb(now ? colors.blue : colors.neutral));
+        expect(paper.style[`border${side}Color`]).toBe(rgb(colors.neutral));
       }
       expect(paper.style.borderLeftColor).toBe(rgb(colors[EDGES[paper.dataset.tone as keyof typeof EDGES]]));
       expect(parseFloat(paper.style.borderLeftWidth)).toBeGreaterThanOrEqual(BOX_BORDER_WIDTH);

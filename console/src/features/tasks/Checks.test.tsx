@@ -109,7 +109,7 @@ test("the line above the terminal, and a board's card, say the task waits for ch
     ev("pull_request_opened", "2026-11-18T23:35:00Z", { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }),
   ];
   const { rerender } = render(<MantineProvider theme={theme}><NowLine events={events} checks={CHECKS} /></MantineProvider>);
-  expect(screen.getByTestId("now-line").textContent).toBe("Now: Waiting for the pull request's checks, 2m 10s so far. 2 of 4 passed, sandbox running 2m 10s and 1 more, usually about 4m in all");
+  expect(screen.getByTestId("now-line").textContent).toBe("Waiting for the pull request's checks, 2m 10s so far. 2 of 4 passed, sandbox running 2m 10s and 1 more, usually about 4m in all");
 
   rerender(<MantineProvider theme={theme}><NowLine events={events} compact /></MantineProvider>);
   expect(screen.getByTestId("now-line").textContent).toBe("Waiting for the pull request's checks, 2m 10s");
