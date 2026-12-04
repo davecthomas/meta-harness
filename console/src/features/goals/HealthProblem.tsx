@@ -10,7 +10,7 @@ const STATE: Record<string, string> = {
   suggested: "suggested for a fix",
   filed: "filed as an issue",
   fixing: "being fixed",
-  "fix merged": "fixed, and waiting for its deploy",
+  fix_merged: "fixed, and waiting for its deploy",
   verified: "verified as fixed",
   regressed: "back after its fix",
   dismissed: "dismissed",
