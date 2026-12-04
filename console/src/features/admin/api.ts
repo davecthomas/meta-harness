@@ -69,8 +69,8 @@ export interface HealthProblem {
   filing_waits: boolean;
   // The sysadmin goal Fix it started on its issue, once one is; empty before.
   goal_id: string;
-  // Why the last automatic start pass did not start its fix, naming the limit; empty when none held it.
-  auto_held: string;
+  // What automatic start does with it, as the planner decides: starts at the next pass, held with why, or none.
+  auto_start: { state: "starts" | "held" | "none"; why: string };
   // The last sysadmin goal that ended without fixing it, which sent it back to filed.
   goal_ended: { id: string; status: string; at: string | null } | null;
   // Its fix while one is merged and followed (fix merged, verified, regressed): the merge, the deploy that holds it
@@ -108,7 +108,7 @@ export interface HealthList {
   // How a suggested defect is filed: by its File issue button (ask), by the planner (automatic), or not at all
   // (off), with why it is off.
   filing: { mode: "ask" | "automatic" | "off"; off_because: string };
-  // high: a filed high defect starts its fix on its own, unless a limit holds it (its auto_held). off otherwise.
+  // high: a filed high defect starts its fix on its own, unless its row's auto_start holds it. off otherwise.
   auto_start: "off" | "high";
 }
 

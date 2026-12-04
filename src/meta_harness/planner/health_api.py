@@ -113,6 +113,11 @@ def register(
             for problem in (*found, *quiet):
                 problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
         fixing_off = _fixing()
+        auto = _auto_start() if not fixing_off else "off"
+        if auto != "high":
+            # Nothing starts on its own: no row says it does, or why it waits.
+            for problem in (*found, *quiet):
+                problem["auto_start"] = {"state": "none", "why": ""}
         if fixing_off:
             # Nothing is started either, for the same reasons.
             for problem in (*found, *quiet):
@@ -127,8 +132,8 @@ def register(
             # How suggested defects are filed (ask, automatic or off), and why filing is off when it is.
             "filing": {"mode": how, "off_because": off_because},
             # Whether a filed high defect starts its fix on its own (health/starting.py): high, or off while the
-            # setting is off or nothing may start. A row's auto_held says what limit holds its start.
-            "auto_start": _auto_start() if not fixing_off else "off",
+            # setting is off or nothing may start. A row's auto_start says whether it starts, or why it waits.
+            "auto_start": auto,
         }
 
     @app.post("/v1/sysadmin/health/{signature}/file", dependencies=[Depends(auth.admin_only)])

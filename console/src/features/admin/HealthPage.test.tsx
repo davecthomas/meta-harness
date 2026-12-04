@@ -14,7 +14,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_held: "", ...more,
+  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
 });
 
 const LIST: HealthList = {
@@ -356,8 +356,8 @@ test("with automatic start on, a filed high defect says it starts on its own, or
     ...LIST,
     auto_start: "high",
     problems: [
-      problem({ ...filed }),
-      problem({ ...filed, signature: "sig-b", auto_held: "2 System health goals are open, the most system_parallel (2) allows. It starts on its own when one ends, or press Fix it" }),
+      problem({ ...filed, auto_start: { state: "starts", why: "" } }),
+      problem({ ...filed, signature: "sig-b", auto_start: { state: "held", why: "2 System health goals are open, the most system_parallel (2) allows. It starts on its own when one ends" } }),
     ],
   }));
   draw();
@@ -367,8 +367,8 @@ test("with automatic start on, a filed high defect says it starts on its own, or
   expect(within(held).queryByTestId("health-auto-start")).toBeNull();
 });
 
-test("with automatic start off, a row says nothing of it", async () => {
-  serve([], () => ({ ...LIST, problems: [problem({ state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], auto_held: "stale" })] }));
+test("a row the planner says nothing starts for shows nothing of automatic start", async () => {
+  serve([], () => ({ ...LIST, auto_start: "high", problems: [problem({ state: "filed", buttons: ["fix_it", "dismiss", "open_logs"] })] }));
   draw();
   const row = (await screen.findAllByTestId("health-problem"))[0];
   expect(within(row).queryByTestId("health-auto-start")).toBeNull();

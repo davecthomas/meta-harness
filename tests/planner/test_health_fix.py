@@ -41,14 +41,22 @@ def slots(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config_store, "system_parallel", lambda: 2)
 
 
+def _clear() -> None:
+    """No other test's problems, which would be this one's needs, or open sysadmin goals, which system_parallel
+    counts."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
+        conn.execute(
+            "UPDATE planner.goal SET status = 'canceled' WHERE audience = %s AND status = ANY(%s)",
+            (owners.SYSADMIN, list(planner_store.OPEN_GOAL_STATUSES)),
+        )
+
+
 @pytest.fixture(autouse=True)
 def clean() -> Iterator[None]:
-    """No other test's problems: they would be this one's needs."""
-    with db.connect(autocommit=True) as conn:
-        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
+    _clear()
     yield
-    with db.connect(autocommit=True) as conn:
-        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
+    _clear()
 
 
 def _filed(logger: str = "meta_harness.planner", count: int = 30, **row: Any) -> tuple[str, str]:
@@ -454,3 +462,26 @@ def test_a_new_goal_forgets_the_last_fix_and_keeps_its_regressions() -> None:
     with db.connect(autocommit=True) as conn:
         shown = store.one(conn, signature)
     assert shown["goal_ended"]["status"] == "canceled" and shown["fix"] is None and shown["refiled"] == ""
+
+
+def test_fix_it_is_refused_while_system_parallel_goals_are_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    from meta_harness.config import store as config_store
+
+    monkeypatch.setattr(config_store, "system_parallel", lambda: 1)
+    first, _ = _filed()
+    fixing.start(first, Events(), "root@example.com", HEALTH)
+    second, _ = _filed()
+    with pytest.raises(store.Refused, match=r"1 System health goal is open, the most system_parallel \(1\) allows"):
+        fixing.start(second, Events(), "root@example.com", HEALTH)
+    assert _row(second)["state"] == rules.FILED
+
+
+def test_a_problem_about_the_health_code_offers_no_fix_it() -> None:
+    by_path, _ = _filed(path="src/meta_harness/health/filing.py")
+    by_api, _ = _filed(path="src/meta_harness/planner/health_api.py")
+    by_words, _ = _filed(message="System health could not read the tracker")
+    for signature in (by_path, by_api, by_words):
+        with db.connect(autocommit=True) as conn:
+            assert "fix_it" not in store.one(conn, signature)["buttons"]
+        with pytest.raises(store.Refused, match="never starts a goal to fix itself"):
+            fixing.start(signature, Events(), "root@example.com", HEALTH)

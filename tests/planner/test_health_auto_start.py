@@ -27,11 +27,14 @@ AUTO = replace(HEALTH, auto_start="high")
 def _quiet() -> None:
     """No other test's problems, open sysadmin goals, automatic starts or System health costs: each is a limit."""
     with db.connect(autocommit=True) as conn:
-        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting, planner.health_auto_start")
+        conn.execute(
+            "TRUNCATE planner.health_problem, planner.health_sighting, planner.health_auto_start, planner.health_spend"
+        )
         conn.execute(
             "UPDATE planner.goal SET status = 'canceled' WHERE audience = %s AND status = ANY(%s)",
             (owners.SYSADMIN, list(OPEN_GOAL_STATUSES)),
         )
+        conn.execute("UPDATE planner.goal SET spent_usd = 0 WHERE audience = %s", (owners.SYSADMIN,))
         conn.execute("DELETE FROM costs.daily_cost WHERE operator = %s", (owners.SYSTEM,))
 
 
@@ -40,6 +43,21 @@ def clean() -> Iterator[None]:
     _quiet()
     yield
     _quiet()
+
+
+def _harvested(at: datetime | None = None, error: str | None = None) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO costs.harvest (source, position, harvested_at, error) VALUES ('model', 0, %s, %s) "
+            "ON CONFLICT (source) DO UPDATE SET harvested_at = EXCLUDED.harvested_at, error = EXCLUDED.error",
+            (at or datetime.now(UTC), error),
+        )
+
+
+@pytest.fixture(autouse=True)
+def harvested() -> None:
+    """The model costs harvested just now."""
+    _harvested()
 
 
 @pytest.fixture(autouse=True)
@@ -135,11 +153,9 @@ def test_the_months_spend_holds_a_start_that_could_pass_monthly_budget() -> None
     events = Events()
     # A draft this month cost $3, and a sysadmin goal's run $1: with $27.50 for a new goal ($25 and its 10% overage),
     # $30 would be passed.
-    events.emit(
-        "health_issue_filed",
-        {"signature": "s", "ref": "r", "by": "x", "usd_cost": "3.00"},
-        time_utc=datetime.now(UTC).isoformat(),
-    )
+    from meta_harness.health import spend
+
+    spend.record("s", spend.DRAFT, "3.00")
     with db.connect(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO costs.daily_cost (day, source, item, operator, usd) VALUES (%s, 'model', 'task', %s, 1)",
@@ -247,6 +263,132 @@ def test_with_auto_start_on_the_health_page_says_it_and_needs_you_asks_nothing(m
     with TestClient(app) as http:
         page = http.get("/v1/sysadmin/health", headers=ROOT).json()
         assert page["auto_start"] == "high"
-        assert next(p for p in page["problems"] if p["signature"] == signature)["auto_held"] == ""
+        assert next(p for p in page["problems"] if p["signature"] == signature)["auto_start"] == {
+            "state": "starts",
+            "why": "",
+        }
         needs = http.get("/v1/needs", headers=ROOT).json()["needs"]
         assert not [n for n in needs if n["action"] == "start_health_goal"]
+
+
+def test_a_late_or_failed_cost_harvest_holds_every_start() -> None:
+    signature, _ = _filed()
+    _harvested(datetime.now(UTC) - timedelta(hours=1))
+    assert starting.run(Events(), AUTO) == []
+    assert "over 2 harvests ago" in _row(signature)["auto_held"]
+    _harvested(error="the event service is down")
+    assert starting.run(Events(), AUTO) == []
+    assert "the last harvest of model costs failed: the event service is down" in _row(signature)["auto_held"]
+    _harvested()
+    assert len(starting.run(Events(), AUTO)) == 1
+
+
+def test_a_goal_counts_what_the_planner_recorded_when_the_harvest_lags_behind() -> None:
+    first, _ = _filed(filed_at=datetime.now(UTC) - timedelta(hours=2))
+    second, _ = _filed(filed_at=datetime.now(UTC) - timedelta(hours=1))
+    [goal_id] = starting.run(Events(), replace(AUTO, starts_per_day=1))
+    with db.connect(autocommit=True) as conn:
+        # It spent its whole budget, and no harvest has counted it yet.
+        conn.execute("UPDATE planner.goal SET spent_usd = 27.5, status = 'canceled' WHERE id = %s", (goal_id,))
+    # $27.50 spent and $27.50 for the next goal: $50 is passed.
+    assert starting.run(Events(), replace(AUTO, monthly_budget=Decimal("50"))) == []
+    assert "System health spent $27.50" in _row(second)["auto_held"]
+
+
+def test_system_healths_own_model_calls_count_against_the_month() -> None:
+    from meta_harness.health import spend
+
+    signature, _ = _filed()
+    spend.record("other", spend.DRAFT, "2.00")
+    spend.record("other", spend.FAILED, spend.FAILED_DRAFT_USD)
+    spend.record("other", spend.WRITING, "0.10")
+    assert starting.run(Events(), replace(AUTO, monthly_budget=Decimal("30"))) == []
+    assert "System health spent $2.60" in _row(signature)["auto_held"]
+
+
+def test_a_problem_whose_automatic_fix_ended_unmerged_never_starts_on_its_own_again() -> None:
+    signature, _ = _filed()
+    [goal_id] = starting.run(Events(), AUTO)
+    with db.connect(autocommit=True) as conn:
+        planner_store.update(conn, goal_id, status="canceled")
+    assert fixing.close_out() == [signature]
+    assert _row(signature)["auto_failed_at"] is not None
+    assert starting.run(Events(), AUTO) == []
+    assert "a fix that started on its own ended without a merged change" in _row(signature)["auto_held"]
+    [need] = _needs()
+    assert need["signature"] == signature and "ended without a merged change" in need["what"]
+    # A sysadmin's Fix it still starts one.
+    assert fixing.start(signature, Events(), "root@example.com", AUTO)["status"] == "active"
+
+
+def test_a_problem_about_the_health_code_never_starts_on_its_own() -> None:
+    by_path, _ = _filed(path="src/meta_harness/health/starting.py")
+    by_words, _ = _filed(message="System health could not file its issues this pass")
+    assert starting.run(Events(), AUTO) == []
+    assert _row(by_path)["state"] == _row(by_words)["state"] == rules.FILED
+    assert _needs() == []
+
+
+def test_one_problem_that_fails_to_start_is_held_with_why_and_the_pass_goes_on(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    first, _ = _filed(filed_at=datetime.now(UTC) - timedelta(hours=2))
+    second, _ = _filed(filed_at=datetime.now(UTC) - timedelta(hours=1))
+    real = fixing.start
+
+    def flaky(signature: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if signature == first:
+            raise RuntimeError("the database went away")
+        return real(signature, *args, **kwargs)
+
+    monkeypatch.setattr(fixing, "start", flaky)
+    assert len(starting.run(Events(), AUTO)) == 1
+    assert "starting its fix failed: RuntimeError: the database went away" in _row(first)["auto_held"]
+    assert _row(second)["state"] == rules.FIXING
+    assert "could not start a fix on problem" in caplog.text
+
+
+def test_an_unreadable_kill_switch_holds_and_is_logged_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken() -> str | None:
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(starting, "switch_holds", broken)
+    signature, _ = _filed()
+    starting.run(Events(), AUTO)
+    starting.run(Events(), AUTO)
+    assert "the kill switch could not be read: no database" in _row(signature)["auto_held"]
+    assert caplog.text.count("could not read the kill switch") == 1
+    monkeypatch.setattr(starting, "switch_holds", lambda: None)
+    assert len(starting.run(Events(), AUTO)) == 1
+
+
+def test_with_no_slot_for_system_health_needs_you_names_the_task_policy_whatever_auto_start() -> None:
+    _filed()
+    with db.connect(autocommit=True) as conn:
+        rows = store.listed(conn)
+    needs = actions.for_health(rows, "ask", "the task policy keeps no task slots for System health", "high")
+    assert [n["action"] for n in needs] == ["fix_task_policy"]
+
+
+def test_a_problem_that_moved_on_is_not_held() -> None:
+    signature, _ = _filed()
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.health_problem SET auto_held = 'old' WHERE signature = %s", (signature,))
+    fixing.start(signature, Events(), "root@example.com", AUTO)
+    starting.run(Events(), AUTO)
+    assert _row(signature)["auto_held"] is None
+
+
+def test_drafts_filed_before_the_spend_record_began_are_counted_from_their_events() -> None:
+    events = Events()
+    month = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    began = month + timedelta(hours=5)
+    for at, cost in ((month + timedelta(hours=1), "1.25"), (began + timedelta(hours=1), "9.00")):
+        events.emit(
+            "health_issue_filed", {"signature": "s", "ref": "r", "by": "x", "usd_cost": cost}, time_utc=at.isoformat()
+        )
+    assert starting.drafting_spend(events, month, began) == Decimal("1.25")
+    # A record that began before the month needs no read at all.
+    assert starting.drafting_spend(None, month, month - timedelta(days=1)) == 0

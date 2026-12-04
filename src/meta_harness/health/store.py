@@ -32,6 +32,9 @@ WEEK = timedelta(days=7)
 SETTLED = timedelta(minutes=1)
 # The health code's own logger.
 OWN_LOGGER = "meta_harness.health"
+# Where the health code's lines are, and the words a message about it holds.
+OWN_PATHS = ("meta_harness/health/", "meta_harness/planner/health_api.py")
+OWN_WORDS = "system health"
 # How many of a problem's different messages are kept for the issue it is filed as.
 SAMPLES = 3
 
@@ -327,10 +330,51 @@ def _counts(conn: psycopg.Connection, now: datetime, only: str | None = None) ->
 
 
 def own(problem: dict[str, Any]) -> bool:
-    """Whether the health code itself logged the problem: one that did never starts a goal, so a fault there cannot
-    start goals to fix itself."""
+    """Whether the health code itself logged the problem, or it is about the health code: such a problem never starts
+    a goal, so a fault there cannot start goals to fix itself. Its logger is meta_harness.health's, the line is in
+    the health code or the Health page's calls, or the message names System health."""
     logger = str(problem.get("logger") or "")
-    return logger == OWN_LOGGER or logger.startswith(OWN_LOGGER + ".")
+    path = str(problem.get("path") or "")
+    return (
+        logger == OWN_LOGGER
+        or logger.startswith(OWN_LOGGER + ".")
+        or any(part in path for part in OWN_PATHS)
+        or OWN_WORDS in str(problem.get("message") or "").lower()
+    )
+
+
+def auto_hold(problem: dict[str, Any]) -> str | None:
+    """Why this problem never starts a goal on its own, whatever the limits, saying what to do; None when it may.
+    problem: its row as kept."""
+    if own(problem):
+        return "the health code logged it, so its fix never starts on its own. Fix its issue by hand"
+    if int(problem.get("regressed_count") or 0) > 0 or _refiled(problem) == "regressed":
+        return "it came back after a fix was deployed, so a sysadmin decides on the next fix. Press Fix it"
+    if _refiled(problem) == "stale":
+        return "its merged fix was never deployed, so a sysadmin decides on the next fix. Press Fix it"
+    if problem.get("first_dismissed_at") is not None:
+        return "a sysadmin dismissed it before, so a sysadmin decides on its fix. Press Fix it"
+    if problem.get("auto_failed_at") is not None:
+        return (
+            "a fix that started on its own ended without a merged change, so a sysadmin decides on the next one. "
+            "Press Fix it"
+        )
+    return None
+
+
+def auto_start(problem: dict[str, Any]) -> dict[str, str]:
+    """What automatic start does with the problem, as the Health page and Needs you show it while auto_start is
+    high: starts (at the next pass), held (with why), or none (it is not a filed high defect whose row offers Fix
+    it). problem: its row as kept, with issue_held_by."""
+    if not (
+        problem["state"] == rules.FILED
+        and problem["kind"] == rules.DEFECT
+        and problem["priority"] == rules.HIGH
+        and "fix_it" in buttons(problem)
+    ):
+        return {"state": "none", "why": ""}
+    why = auto_hold(problem) or problem.get("auto_held") or ""
+    return {"state": "held", "why": why} if why else {"state": "starts", "why": ""}
 
 
 def buttons(problem: dict[str, Any]) -> list[str]:
@@ -445,9 +489,9 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "refiled": _refiled(problem),
         # What the tracker or the code host refused a fix's step with, or how the step went on without them.
         "fix_error": problem.get("fix_error") or "",
-        # Why the last automatic start pass did not start a goal on it, naming the limit; empty when none held it
-        # (health/starting.py).
-        "auto_held": problem.get("auto_held") or "",
+        # What automatic start does with it while auto_start is high (health/starting.py): starts, held with why,
+        # or none. The Health page's call and Needs you show none while auto_start is off.
+        "auto_start": auto_start(problem),
         # The last sysadmin goal that ended without fixing it, which sent it back to filed.
         "goal_ended": (
             {

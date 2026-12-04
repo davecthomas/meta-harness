@@ -1951,7 +1951,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   goal a person creates. In one transaction that holds the problem's row, it makes the goal and moves the problem to
   fixing with `goal_id`, `goal_started_at` and `goal_started_by` on the row; then `health_goal_started` records it
   (`by`: the sysadmin, or `auto_start`); a record that fails is logged and the start stands. It is refused, with
-  why, while suggestions or System health are off, while the task policy keeps no slot for System health, for a
+  why, while suggestions or System health are off, while the task policy keeps no slot for System health, while as many sysadmin goals are open as
+  `system_parallel` allows, for a
   problem the health code itself logged, one not filed, one whose issue is gone or closed, one a goal is already
   fixing, and one whose issue an open goal or a user's goal holds; a sysadmin goal that ended lets the issue go. A
   row offers Fix it only when none of these hold. Each pass moves a fixing problem whose goal met with a merged pull
@@ -1972,15 +1973,22 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   row is kept past its quiet week while fixing, fix merged or regressed, and a verified one for the week after it was
   verified; a fix merged or regressed one may be dismissed. `health_problem_changed` records each move. With `auto_start` high, each pass
   (`health/starting.py`, after filing) starts a goal on each filed high defect whose row offers Fix it, the one filed
-  longest ago first, while fewer sysadmin goals are open than `system_parallel` (one waiting on its plan counts),
-  fewer than `starts_per_day` started on their own in the last 24 hours (`planner.health_auto_start`), the month's
-  spend leaves room under `monthly_budget` for one more goal's budget and overage, and the kill switch is off and the
-  scheduler not draining. The month's spend is the sysadmin goals' `costs.daily_cost` this UTC month, what their open
-  goals may still spend, and the drafts' costs on `health_issue_filed`: a hard cap. A problem that regressed, was ever
-  dismissed (`first_dismissed_at`) or that the health code logged never starts on its own. The limits are read in the
-  start's own transaction under one advisory lock, so concurrent sweeps never pass a limit twice. A held start keeps
-  the problem filed with the limit on its row (`auto_held`), which the Health page shows and Needs you asks about.
-  Turning `auto_start` off starts nothing new and stops nothing running. A sysadmin goal's budget and
+  longest ago first, while fewer than `starts_per_day` started on their own in the last 24 hours
+  (`planner.health_auto_start`), the month's spend leaves room under `monthly_budget` for one more goal's budget and
+  overage, the model costs' last harvest neither failed nor is over two harvests old, and the kill switch is off and
+  the scheduler not draining. The month's spend is, for each sysadmin goal open or changed this UTC month, the larger
+  of its harvested costs and what the planner recorded it spent; the System line's other costs; what open goals may
+  still spend; and System health's own model calls in `planner.health_spend` (each draft when paid, filed or not, a
+  $0.50 margin for a failed draft, whose cost the gateway does not give, and the writing pass over a drafted title
+  and body). These limits bind automatic starts alone; every start, a sysadmin's Fix it too, holds one advisory lock
+  while it counts the open sysadmin goals (one waiting on its plan counts) against `system_parallel`, and an
+  automatic start reads its other limits under that lock. A problem that regressed or was filed again after a merged fix that never deployed, was ever dismissed
+  (`first_dismissed_at`), whose automatic goal ended with no merged fix (`auto_failed_at`), or that the health code
+  logged or is about (its logger, a line under `health/` or `planner/health_api.py`, or a message naming System
+  health) never starts on its own. A held start keeps the problem filed with why on its row (`auto_held`); each row
+  carries `auto_start` (starts, held with why, or none), which the Health page shows and Needs you asks about. An
+  unreadable kill switch or spend holds every start and is logged once per outage. Turning `auto_start` off starts
+  nothing new and stops nothing running. A sysadmin goal's budget and
   repos are the settings': `store.update` refuses `max_usd`, `budget_mode`, `budget_overage_percent` and `repos`.
   A logged problem is a need only as a decision (`actions.for_health`): `file_health_issue`, "File the issue", for
   each high suggested defect while filing is by the button, and with automatic filing for one a pass failed to

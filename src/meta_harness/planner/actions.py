@@ -707,8 +707,9 @@ def for_health(found: list[dict], filing: str = "off", slots: str = "", auto_sta
     A high defect filed as an issue, whose row offers Fix it, is a `start_health_goal` action while filing is on (the
     same settings start goals), and its button starts a sysadmin goal on the issue. So is a problem filed again after
     a merged fix, at any priority: it came back after the deploy, and never starts a goal on its own, or the deploy
-    never passed. With auto_start high, a high defect is asked only when a limit held its automatic start
-    (health/starting.py), and the action names that limit; the rest start on their own at the next pass. While the
+    never passed. With auto_start high, a high defect is asked only when its row's
+    auto_start says it is held (health/store.auto_start: a limit of the last pass, or the problem itself, such as a
+    dismissal before), and the action says why; the rest start on their own at the next pass. While the
     task policy keeps no
     slot for those goals, one `fix_task_policy` action says so instead, and its button opens the task policy."""
     own, high, to_file, to_fix = [], 0, [], []
@@ -727,10 +728,12 @@ def for_health(found: list[dict], filing: str = "off", slots: str = "", auto_sta
             if waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
                 to_file.append(problem)
             elif filing != "off" and "fix_it" in (problem.get("buttons") or []):
-                if auto_start == "high" and not problem.get("auto_held"):
+                state = problem.get("auto_start") or {}
+                if auto_start == "high" and not slots and state.get("state") == "starts":
                     # It starts on its own at the next pass: nothing to ask.
                     continue
-                to_fix.append(problem if auto_start == "high" else {**problem, "auto_held": ""})
+                held = str(state.get("why") or "") if auto_start == "high" and not slots else ""
+                to_fix.append({**problem, "held": held})
             elif filing == "off" and problem.get("state") in ("seen", "suggested"):
                 high += 1
     out = []
@@ -831,7 +834,7 @@ def fix_need(problem: dict) -> dict:
             f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}. Its issue is "
             "open again. Start a goal to fix it, or dismiss it."
         )
-    elif held := str(problem.get("auto_held") or "").strip().rstrip("."):
+    elif held := str(problem.get("held") or "").strip().rstrip("."):
         what = (
             f"The {problem.get('service') or 'a service'} logged this {times} in the last day: {message}. "
             f"Its issue is filed, and its fix did not start on its own: {held}."
