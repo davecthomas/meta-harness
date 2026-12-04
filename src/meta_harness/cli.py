@@ -524,6 +524,7 @@ def _admission():
     # A task policy the scheduler would refuse stops it here, with the setting's name.
     try:
         store.max_parallel()
+        store.system_parallel()
     except ConfigError as err:
         raise click.ClickException(str(err)) from err
     service_key = os.environ.get("MH_SERVICE_KEY")
@@ -533,6 +534,7 @@ def _admission():
         EventClient(source="scheduler"),
         start_run_task,
         max_running=store.max_parallel,
+        system_running=store.system_parallel,
         cancel=cancel_run_task,
         signal=signal_run_task,
     )

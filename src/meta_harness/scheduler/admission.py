@@ -6,9 +6,11 @@ Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
    running (a task whose pull request is open, `ready`, releases its lock;
    until the meta-harness sees merges, holding the lock to merge would stop
    every other task on the repo), and renews the rest.
-2. It takes queued tasks by priority, then age, while fewer tasks hold
-   locks than the task policy's max_parallel, read each pass, so a saved
-   change applies at the next one.
+2. It takes queued tasks by priority, then age, in two lanes. A sysadmin
+   goal's task starts while fewer such tasks hold locks than the task
+   policy's system_parallel, and every other task while fewer others hold
+   locks than its max_parallel. Neither lane takes the other's slots. Both
+   limits are read each pass, so a saved change applies at the next one.
 3. It holds a task whose goal is not active, whose `block` goal has spent
    to its blocking line (its `max_usd` plus its allowed overage; a `warn`
    goal is never held for budget), whose goal already runs its
@@ -39,7 +41,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
-from meta_harness import db, local_repos, outside
+from meta_harness import db, local_repos, outside, owners
 from meta_harness.events import pages
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
@@ -124,6 +126,7 @@ class Admission:
         events: Any,
         start: Callable[[str], Awaitable[None]],
         max_running: int | Callable[[], int] = 2,
+        system_running: int | Callable[[], int] = 0,
         cancel: Callable[[str], Awaitable[None]] | None = None,
         signal: Callable[[str, dict], Awaitable[None]] | None = None,
         health: Callable[[], Awaitable[outside.Health]] | None = None,
@@ -135,6 +138,8 @@ class Admission:
         self.cancel = cancel
         self.signal = signal
         self.max_running = max_running
+        # The slots kept for sysadmin goals' tasks, beyond max_running: the task policy's system_parallel.
+        self.system_running = system_running
         # Which outside systems are down (outside.health): no run is started into one it needs.
         self.health = health or outside.health
         # Each task holding a lock, with its goal (None for a task with no goal), from the last release pass.
@@ -172,7 +177,8 @@ class Admission:
             found = {task["id"]: waits for task in queued if not task.get("cancel_requested")}
             await self._save_holds(found, result)
             return result
-        limit = self.max_running if isinstance(self.max_running, int) else await asyncio.to_thread(self.max_running)
+        limit = await _read(self.max_running)
+        system_limit = await _read(self.system_running)
         locked = await asyncio.to_thread(_locks)
         in_flight = {row["task_id"] for row in locked}
         goals: dict[str, dict] = {}
@@ -181,16 +187,24 @@ class Admission:
         for task_id in in_flight:
             if goal_id := self._running_goal.get(task_id):
                 per_goal[goal_id] = per_goal.get(goal_id, 0) + 1
-        for task in await self._in_turn(queued, in_flight, goals):
+        ordered = await self._in_turn(queued, in_flight, goals)
+        # The running tasks in the system lane: a sysadmin goal's. Every other running task is in the user lane.
+        system_flight = {t for t in in_flight if await self._for_sysadmin(self._running_goal.get(t), goals)}
+        for task in ordered:
             if task["id"] in in_flight:
                 continue
+            system = await self._for_sysadmin(task.get("goal_id"), goals)
+            lane = system_flight if system else in_flight - system_flight
+            if system and len(lane) >= system_limit:
+                found[task["id"]] = _system_lane_hold(lane, system_limit)
+                continue
             # A deploy's smoke task runs whatever is running: it is tiny, and the deploy waits on it.
-            if len(in_flight) >= limit and task.get("task_type") != "smoke":
+            if not system and len(lane) >= limit and task.get("task_type") != "smoke":
                 found[task["id"]] = Hold(
                     "system_parallel",
-                    f"{_tasks(len(in_flight))} {'is' if len(in_flight) == 1 else 'are'} running, the most Muxxy runs "
+                    f"{_tasks(len(lane))} {'is' if len(lane) == 1 else 'are'} running, the most Muxxy runs "
                     "at once. This one starts when one ends",
-                    {"holders": sorted(in_flight)},
+                    {"holders": sorted(lane)},
                 )
                 continue
             hold = await self._goal_hold(task, goals, spend)
@@ -219,6 +233,8 @@ class Admission:
                 continue
             outside.worked("temporal")
             in_flight.add(task["id"])
+            if system:
+                system_flight.add(task["id"])
             self._running_goal[task["id"]] = task.get("goal_id")
             if task.get("goal_id"):
                 per_goal[task["goal_id"]] = per_goal.get(task["goal_id"], 0) + 1
@@ -363,6 +379,18 @@ class Admission:
                 running[who] = running.get(who, 0) + 1
         return fair_order(queued, owner_of, running)
 
+    async def _for_sysadmin(self, goal_id: str | None, goals: dict) -> bool:
+        """Whether this goal is a sysadmin goal, whose tasks run in the system lane. A task with no goal, or one
+        whose goal cannot be read, is in the user lane: its own goal hold says why it cannot start."""
+        if not goal_id or self.goals is None:
+            return False
+        if goal_id not in goals:
+            try:
+                goals[goal_id] = await asyncio.to_thread(self.goals.get, goal_id)
+            except Exception:  # noqa: BLE001 - the task's own goal hold reports it
+                return False
+        return owners.for_sysadmin(goals[goal_id] or {})
+
     def _goal_parallel_hold(self, task: dict, goals: dict, per_goal: dict[str, int]) -> Hold | None:
         """Why the task waits for its goal's own parallel limit, when the goal sets one and runs that many."""
         goal_id = task.get("goal_id")
@@ -440,6 +468,29 @@ class Admission:
         with db.connect(autocommit=True) as conn:
             granted = goal_grants.outstanding(conn, goal_id, running)
         return total, granted
+
+
+async def _read(limit: int | Callable[[], int]) -> int:
+    """A limit given as a number, or read each pass from the function that reads the task policy."""
+    return limit if isinstance(limit, int) else await asyncio.to_thread(limit)
+
+
+def _system_lane_hold(lane: set[str], limit: int) -> Hold:
+    """Why a sysadmin goal's task waits: the slots kept for system health are full, or the task policy keeps
+    none (system_parallel 0)."""
+    if limit <= 0:
+        return Hold(
+            "system_lane",
+            "no task slots are kept for system health: the task policy's system_parallel is 0. This one starts "
+            "when a sysadmin raises it",
+            {"holders": sorted(lane), "slots": limit},
+        )
+    running = f"{len(lane)} system task{'' if len(lane) == 1 else 's'} {'is' if len(lane) == 1 else 'are'}"
+    return Hold(
+        "system_lane",
+        f"{running} running, the most kept for system health. This one starts when one ends",
+        {"holders": sorted(lane), "slots": limit},
+    )
 
 
 def _tasks(count: int) -> str:

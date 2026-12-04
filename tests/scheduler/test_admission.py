@@ -1,9 +1,11 @@
+import asyncio
 import uuid
 from decimal import Decimal
 
 import pytest
 
 from meta_harness import db, migrations
+from meta_harness.scheduler import holds
 from meta_harness.scheduler.admission import Admission, areas_for, conflicts
 
 pytestmark = pytest.mark.db
@@ -76,14 +78,14 @@ def repo():
     return f"test/repo-{uuid.uuid4().hex[:8]}"
 
 
-def _admission(tasks, goals=None, events=None, max_running=5):
+def _admission(tasks, goals=None, events=None, max_running=5, system_running=0):
     started = []
 
     async def start(task_id):
         started.append(task_id)
         tasks.tasks[task_id]["status"] = "running"
 
-    return Admission(tasks, goals, events or Events(), start, max_running), started
+    return Admission(tasks, goals, events or Events(), start, max_running, system_running), started
 
 
 def test_areas_and_conflicts():
@@ -666,3 +668,103 @@ async def test_a_run_that_cannot_start_because_temporal_is_down_waits_on_it_and_
     outside.forget()
     admission.start = refused
     assert "did not start" in (await admission.pass_once()).held[task], "a start that fails on its own is said as that"
+
+
+# --- the slots kept for sysadmin goals' tasks (docs/specs/system-health.md, Capacity) ---
+
+
+def _lanes():
+    """A user's goal and a sysadmin goal, both active with no budget line."""
+    goals = Goals()
+    goals.goals["g-user"] = {"status": "active", "max_usd": None, "max_parallel": None, "owner": "ana@example.com"}
+    goals.goals["g-sys"] = {
+        "status": "active",
+        "max_usd": None,
+        "max_parallel": None,
+        "owner": "system",
+        "audience": "sysadmin",
+    }
+    return goals
+
+
+async def test_a_system_task_starts_in_its_own_slot_when_every_user_slot_is_full(repo):
+    tasks, goals = Tasks(), _lanes()
+    users = [tasks.add(f"{repo}-u{n}", goal_id="g-user") for n in range(3)]
+    admission, started = _admission(tasks, goals, max_running=2, system_running=2)
+    await admission.pass_once()
+    assert started == users[:2]
+
+    system = tasks.add(f"{repo}-s", goal_id="g-sys")
+    result = await admission.pass_once()
+
+    assert result.started == [system]
+    held = await asyncio.to_thread(_hold, users[2])
+    assert held["kind"] == "system_parallel", "a user task waiting on max_parallel keeps today's hold"
+    assert result.held[users[2]] == "2 tasks are running, the most Muxxy runs at once. This one starts when one ends"
+
+
+async def test_a_third_system_task_waits_for_the_system_slots_while_a_user_task_starts(repo):
+    tasks, goals = Tasks(), _lanes()
+    systems = [tasks.add(f"{repo}-s{n}", goal_id="g-sys") for n in range(3)]
+    admission, started = _admission(tasks, goals, max_running=2, system_running=2)
+    await admission.pass_once()
+    assert started == systems[:2]
+
+    user = tasks.add(f"{repo}-u", goal_id="g-user")
+    result = await admission.pass_once()
+
+    assert result.started == [user], "a free user slot is never the system's"
+    assert result.held[systems[2]] == (
+        "2 system tasks are running, the most kept for system health. This one starts when one ends"
+    )
+    held = await asyncio.to_thread(_hold, systems[2])
+    assert held["kind"] == "system_lane"
+    assert held["detail"] == {"holders": sorted(systems[:2]), "slots": 2}
+
+    tasks.tasks[systems[0]]["status"] = "ready"
+    assert (await admission.pass_once()).started == [systems[2]]
+
+
+async def test_a_free_system_slot_stays_free_for_system_work(repo):
+    tasks, goals = Tasks(), _lanes()
+    users = [tasks.add(f"{repo}-u{n}", goal_id="g-user") for n in range(3)]
+    admission, started = _admission(tasks, goals, max_running=2, system_running=2)
+    result = await admission.pass_once()
+    assert started == users[:2] and users[2] in result.held
+
+
+async def test_with_no_system_slots_a_system_task_waits_and_says_how_to_start_it(repo):
+    tasks, goals = Tasks(), _lanes()
+    system = tasks.add(f"{repo}-s", goal_id="g-sys")
+    user = tasks.add(f"{repo}-u", goal_id="g-user")
+    admission, started = _admission(tasks, goals, max_running=2, system_running=0)
+    result = await admission.pass_once()
+    assert started == [user]
+    assert "system_parallel is 0" in result.held[system]
+
+
+async def test_a_system_task_and_a_user_task_on_the_same_paths_run_one_at_a_time(repo):
+    tasks, goals = Tasks(), _lanes()
+    user = tasks.add(repo, priority=1, paths=["src"], goal_id="g-user")
+    system = tasks.add(repo, paths=["src/a.py"], goal_id="g-sys")
+    admission, started = _admission(tasks, goals, max_running=2, system_running=2)
+    result = await admission.pass_once()
+    assert started == [user]
+    assert "is changing the same files" in result.held[system]
+
+
+async def test_smoke_starts_when_both_lanes_are_full(repo):
+    tasks, goals = Tasks(), _lanes()
+    running = [tasks.add(f"{repo}-u", goal_id="g-user"), tasks.add(f"{repo}-s", goal_id="g-sys")]
+    admission, started = _admission(tasks, goals, max_running=1, system_running=1)
+    await admission.pass_once()
+    assert sorted(started) == sorted(running)
+
+    smoke = tasks.add(f"{repo}-smoke")
+    tasks.tasks[smoke]["task_type"] = "smoke"
+    assert (await admission.pass_once()).started == [smoke]
+
+
+def _hold(task_id):
+    with db.connect(autocommit=True) as conn:
+        return holds.get(conn, task_id)

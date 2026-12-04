@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db
 from meta_harness.config.kinds import KINDS, ConfigError, check_size_limits
+from meta_harness.config.kinds import system_parallel as kinds_system_parallel
 
 SOURCE_ENV = "MH_CONFIG_SOURCE"
 
@@ -431,3 +432,16 @@ def max_parallel() -> int:
     if reasons:
         raise ConfigError([f"task_policy: {r}" for r in reasons])
     return int(policy["max_parallel"])
+
+
+def system_parallel() -> int:
+    """The task slots kept for sysadmin goals' tasks, beyond max_parallel: the task policy's system_parallel.
+
+    Raises:
+        ConfigError: The task policy is one the save check would refuse, such as more than the VM holds.
+    """
+    policy = current_document("task_policy")
+    reasons = KINDS["task_policy"].check(policy, None)
+    if reasons:
+        raise ConfigError([f"task_policy: {r}" for r in reasons])
+    return kinds_system_parallel(policy)

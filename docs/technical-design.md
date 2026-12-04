@@ -1610,8 +1610,13 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 `scheduler/admission.py` checks every `MH_ADMISSION_SECONDS` (3) and saves why each task waits.
 
 - **Kill switch:** `stop` and `drain` block new tasks.
-- **Global limit:** `max_parallel` (12 as shipped) limits running tasks, but smoke tasks are exempt. A value above
-  `MH_MAX_SANDBOXES` stops the scheduler from starting, or fails its pass.
+- **Global limit:** `max_parallel` (12 as shipped) limits running tasks, but smoke tasks are exempt. A task waiting
+  for it has the hold `system_parallel`.
+- **System slots:** a sysadmin goal's task (`audience` sysadmin) runs only in the task policy's `system_parallel`
+  slots (2 as shipped, 0 turns them off), and every other task only in the `max_parallel` slots. Neither lane takes
+  the other's free slot. A sysadmin goal's task waiting for one has the hold `system_lane`. Both lanes share the path
+  locks. `max_parallel` plus `system_parallel` above `MH_MAX_SANDBOXES` (14 in production) is refused at save, and
+  stops the scheduler from starting or fails its pass.
 - **Goal:** it must be active, except for a planning goal's planning task. It can have its own `max_parallel`.
 - **Budget:** goal spending plus reserved budget must be below any blocking line.
 - **Dependencies:** a task stays `blocked` until they close.

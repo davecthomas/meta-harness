@@ -1,6 +1,7 @@
 {
   "version": "2026-11-10.1",
   "max_parallel": 12,
+  "system_parallel": 2,
   "max_task_usd": "100.00",
   "max_goal_usd": "100.00",
   "review": {

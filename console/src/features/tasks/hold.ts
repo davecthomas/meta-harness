@@ -17,6 +17,12 @@ export function holdWords(held: Pick<TaskHold, "kind" | "reason" | "detail" | "r
       return { line: "Its goal already has as many tasks running as it allows. This one starts when one finishes.", short: "waiting for a running task to finish" };
     case "system_parallel":
       return { line: "Muxxy is running as many tasks as it allows. This one starts when one finishes.", short: "waiting for a running task to finish" };
+    case "system_lane":
+      // A sysadmin goal's task runs only in the slots kept for system health (detail.slots, the task policy's
+      // system_parallel), never in a user's.
+      return detail.slots === 0
+        ? { line: "No task slots are kept for system health. Raise system_parallel in the task policy to start it.", short: "no system health slots" }
+        : { line: "The task slots kept for system health are all in use. This one starts when one finishes.", short: "waiting for a system health slot" };
     case "goal_budget":
       return { line: "Its goal is out of budget. Raise the budget to carry on.", short: "goal is out of budget" };
     case "goal_status":

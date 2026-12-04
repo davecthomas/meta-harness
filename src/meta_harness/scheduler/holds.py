@@ -7,6 +7,8 @@ reading the reason's words:
 - `goal_status`: its goal is paused, planning or closed
 - `goal_parallel`: its goal already runs its own parallel limit
 - `system_parallel`: the system already runs its parallel limit
+- `system_lane`: a sysadmin goal's task, and the slots kept for system health (the task policy's
+  `system_parallel`) are full, or there are none
 - `repo_area`: another task holds its repo area
 - `kill_switch`, `draining`: no task may start
 - `start_failed`: its RunTask workflow did not start
@@ -33,6 +35,7 @@ KINDS = (
     "goal_status",
     "goal_parallel",
     "system_parallel",
+    "system_lane",
     "repo_area",
     "kill_switch",
     "draining",

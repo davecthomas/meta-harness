@@ -5,7 +5,8 @@
 - `profiles`: the harness profiles, as in config/harness_profiles.json.
 - `repos`: the repo registry, as in config/repos.example.json.
 - `task_policy`: the task policy, as in config/task_policy.json: how many tasks
-  run at once (`max_parallel`), the review loop's reviewers and rounds, and the
+  run at once (`max_parallel`), the slots kept for sysadmin goals' tasks
+  (`system_parallel`), the review loop's reviewers and rounds, and the
   spend limit a task gets for its issue's size (`max_usd_by_size`).
 - `skills`: the skills a harness profile may name, each with its files
   (skills.py), seeded from config/skills/.
@@ -292,6 +293,18 @@ REMEDY_TRIES = {
 }
 
 
+# The task slots kept for sysadmin goals' tasks when the task policy names none (docs/specs/system-health.md).
+DEFAULT_SYSTEM_PARALLEL = 2
+
+
+def system_parallel(document: dict[str, Any]) -> int:
+    """The task slots the task policy keeps for sysadmin goals' tasks: its `system_parallel`, else the default.
+    A value check_task_policy refuses answers the default."""
+    found = document.get("system_parallel", DEFAULT_SYSTEM_PARALLEL)
+    usable = isinstance(found, int) and not isinstance(found, bool) and found >= 0
+    return found if usable else DEFAULT_SYSTEM_PARALLEL
+
+
 def remedy_tries(document: dict[str, Any], name: str) -> int:
     """How many tries the task policy gives a remedy: its own setting, else the default."""
     found = (document.get("remedies") or {}).get(name)
@@ -302,6 +315,13 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
     """Problems with a task policy. Reviewer pairs are checked against the profiles when others holds them."""
     reasons = []
     parallel = document.get("max_parallel")
+    system = document.get("system_parallel", DEFAULT_SYSTEM_PARALLEL)
+    if isinstance(system, bool) or not isinstance(system, int) or system < 0:
+        reasons.append(
+            "system_parallel must be a whole number, 0 or more: the task slots kept for system health's goals "
+            "(0 turns them off)"
+        )
+        system = None
     if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
         reasons.append("max_parallel must be a positive whole number: the most tasks that run at once")
     else:
@@ -314,6 +334,11 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
             reasons.append(
                 f"max_parallel {parallel} is more than the {ceiling} sandboxes this deployment's VM holds. Set it to "
                 f"{ceiling} or fewer"
+            )
+        elif ceiling is not None and system is not None and parallel + system > ceiling:
+            reasons.append(
+                f"max_parallel {parallel} plus system_parallel {system} is more than the {ceiling} sandboxes this "
+                f"deployment's VM holds. Lower one so the two add up to {ceiling} or fewer"
             )
     review = document.get("review")
     if not isinstance(review, dict):

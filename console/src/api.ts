@@ -225,7 +225,7 @@ export interface Task {
 // detail names what the reason is about: goal_id, the tasks holding the places (holders), shared paths.
 export interface TaskHold {
   reason: string;
-  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "repo_area" | "kill_switch" | "draining" | "start_failed";
+  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "system_lane" | "repo_area" | "kill_switch" | "draining" | "start_failed";
   since: string;
   last_checked: string;
   detail: Record<string, unknown>;
