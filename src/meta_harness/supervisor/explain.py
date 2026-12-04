@@ -209,7 +209,7 @@ def of_reason(reason: str | None, unresolved: bool = False, diagnosis: str = "")
     return {
         "kind": f"other:{detail}",
         "summary": "The review loop ended without a clean review" if unresolved else "The task failed",
-        "cause": f"Muxxy recorded: {detail[:240]}" if detail else "No reason was recorded.",
+        "cause": f"Muxxy recorded: {detail}" if detail else "No reason was recorded.",
         "fix": "Read the last review on the task's page, then merge, retry or fix it yourself."
         if unresolved
         else "Open the task for its runs and their logs. Retry it once the cause is fixed.",

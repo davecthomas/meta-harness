@@ -435,7 +435,7 @@ class Supervisor:
         found = failures.of(task)
         if not reason or found.known:
             return found.kind
-        because = reason[:500]
+        because = said.capped(reason)
         found = await asyncio.to_thread(ledger.finding, task["id"], "diagnose", because)
         if found:
             return found
@@ -574,14 +574,14 @@ class Supervisor:
             outcome = await remedy.apply(remedies.Context(task, goal, pull, decision, self))
         except (TaskApiError, CodeHostError, ValueError) as err:
             result.errors.append(f"{task_id}: {decision.action}: {err}")
-            await asyncio.to_thread(_acted, task_id, str(err)[:500])
+            await asyncio.to_thread(_acted, task_id, said.capped(str(err)))
             await self._record(
                 {
                     **record,
                     "outcome": "failed",
                     "did": "could not apply it",
                     "next": "it is tried again later",
-                    "error": str(err)[:500],
+                    "error": said.capped(str(err)),
                 }
             )
             return

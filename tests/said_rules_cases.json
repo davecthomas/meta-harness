@@ -244,25 +244,9 @@
    "response.text[:200]"
   ]
  },
- "supervisor/diagnose.py": {
-  "slice": [
-   "reason[:4000]",
-   "response.text[:300]"
-  ]
- },
- "supervisor/explain.py": {
-  "slice": [
-   "detail[:240]"
-  ]
- },
  "supervisor/loop.py": {
   "class": [
    "type(err).__name__"
-  ],
-  "slice": [
-   "reason[:500]",
-   "str(err)[:500]",
-   "str(err)[:500]"
   ],
   "words": [
    "WAITS_FOR_BASE in reason",
