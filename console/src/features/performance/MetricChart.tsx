@@ -3,6 +3,7 @@ import { Group, Loader, Center, Modal, Stack, Text } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { axisTicks, bucketLabel } from "./CostChart";
 import type { MetricSeries, PerformanceSeries } from "./api";
 
@@ -134,7 +135,7 @@ export function MetricDialog({ figure, from, to, onClose }: { figure: ChartedFig
   const [found, setFound] = useState<PerformanceSeries | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.performanceSeries({ from, to, bucket }).then(setFound, (err) => setError(`${err instanceof Error ? err.message : String(err)}. Close this and press the figure again.`));
+    api.performanceSeries({ from, to, bucket }).then(setFound, (err) => setError(`${errorText(err).replace(/\.$/, "")}. Close this and press the figure again.`));
   }, [from, to, bucket]);
   const series = found?.metrics[figure.metric];
   return (

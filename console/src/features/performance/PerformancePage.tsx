@@ -9,6 +9,8 @@ import { DataTable, Empty, ErrorAlert, PageHeader, SectionTitle, when } from "..
 import { GoalCosts } from "./GoalCosts";
 import { useOutside } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
+import { errorText } from "../../components/ReadFailed";
+import { Said } from "../../components/Said";
 import { KeyNumbers } from "./KeyNumbers";
 import { CostChart, seriesColor, usd } from "./CostChart";
 
@@ -188,7 +190,7 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
     let live = true;
     api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}) }).then(
       (found) => live && (setCosts(found), setError(null), setOwn(found.scope === "own")),
-      (err) => live && setError(err instanceof Error ? err.message : String(err)),
+      (err) => live && setError(errorText(err)),
     );
     return () => {
       live = false;
@@ -386,7 +388,7 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
                   <Text key={name} size="sm">
                     <Text span fw={600}>{NAMES[name] ?? name[0].toUpperCase() + name.slice(1)}</Text>: {s.note}
                     {s.harvested_at && <Text span c="dimmed"> Last read {when(s.harvested_at)}.</Text>}
-                    {s.error && <Text span c="red"> The last read failed: {s.error}</Text>}
+                    {s.error && <Text span c="red"> The last read failed: <Said raw={s.error} inline /></Text>}
                   </Text>
                 ))}
               </Stack>
