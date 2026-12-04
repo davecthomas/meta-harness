@@ -36,8 +36,9 @@ function Refreshed({ at, error }: { at: number | null; error: string | null }) {
 }
 
 // The goal's issues in a box that scrolls and folds once there are some; an empty goal's one line needs no box.
-function ListBox({ count, children }: { count: number; children: ReactNode }) {
-  return <ScrollFold count={count} what={`the ${count} issues`}>{children}</ScrollFold>;
+// split: how many of them were split into tasks, which the progress above counts in their place.
+function ListBox({ count, split, children }: { count: number; split: number; children: ReactNode }) {
+  return <ScrollFold count={count} what={`the ${count} issues${split ? ` (${split} split into tasks)` : ""}`}>{children}</ScrollFold>;
 }
 
 // The goal's work: what is stuck, failed or set aside, how far it has come, and its issues as a board, graph or table.
@@ -128,7 +129,7 @@ export function WorkTab(props: GoalTabProps) {
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
       {progress && <SetAsideIssues goalId={goal.id} issues={progress} ended={!open} onChanged={() => reload()} />}
       {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
-      <ListBox count={issues.length}>
+      <ListBox count={issues.length} split={(progress ?? []).filter((i) => i.split_in_place).length}>
       {issues.length > 0 && progress && shownView === "board" ? (
         <GoalBoard
           issues={working}

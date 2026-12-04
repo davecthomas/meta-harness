@@ -204,7 +204,8 @@ function IssueCard(props: {
   );
 }
 
-// The goal's progress: its issues done of all, and what its tasks spent against its budget.
+// The goal's progress: its tasks done of all, and what they spent against its budget. A task is an issue's work:
+// a split issue's parts are its tasks, and the split issue itself is not counted.
 // goal: the goal, for how it stands against its budget: past it, the spend line says so and the bar changes color.
 export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgress[]; spend: Record<string, number>; budget: string | null; onSpend?: () => void; goal?: Goal }) {
   // The parts of a split issue are counted, never the split issue itself: its parts did its work.
@@ -218,7 +219,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
   return (
     <Group gap="xl" mb="md" data-testid="goal-progress">
       <Stack gap={2} w={220}>
-        <Text size="xs" c="dimmed">{done} of {counted.length} issues done</Text>
+        <Text size="xs" c="dimmed">{done} of {counted.length} tasks done</Text>
         <Progress value={counted.length ? (100 * done) / counted.length : 0} color="teal" />
       </Stack>
       <Stack gap={2} w={220}>
