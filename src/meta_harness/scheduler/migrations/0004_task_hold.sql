@@ -4,7 +4,8 @@
 
 CREATE TABLE task_hold (
     task_id text PRIMARY KEY,
-    -- goal_budget, goal_status, goal_parallel, system_parallel, repo_area, kill_switch, draining or start_failed.
+    -- A kind in scheduler/holds.py KINDS, such as goal_budget, repo_area or system_lane. system_parallel is the
+    -- user lane's hold: users' tasks fill max_parallel, not the task policy's system_parallel setting.
     kind text NOT NULL,
     reason text NOT NULL,
     -- What the reason names, for a page to link to: the goal, the tasks holding the places, the shared paths.

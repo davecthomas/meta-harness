@@ -2,11 +2,11 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
-import { TaskPolicyView, type Staging } from "./ConfigViews";
+import { systemSlots, TaskPolicyView, type Staging } from "./ConfigViews";
 import { isChanged, setIn } from "./staging";
 import { theme } from "../../theme";
 
-const POLICY = { max_parallel: 6, review: { reviewers: ["harness:pi-review/claude:claude-opus-5-5"], max_rounds: 3 } };
+const POLICY = { max_parallel: 6, system_parallel: 1, review: { reviewers: ["harness:pi-review/claude:claude-opus-5-5"], max_rounds: 3 } };
 
 test("the task policy shows its parallel limit beside the VM's ceiling", () => {
   render(
@@ -15,7 +15,8 @@ test("the task policy shows its parallel limit beside the VM's ceiling", () => {
     </MantineProvider>,
   );
   expect(screen.getByText("6 at a time, across all goals")).toBeTruthy();
-  expect(screen.getByText(/At most 8, the number of sandboxes this deployment's VM can run/)).toBeTruthy();
+  expect(screen.getByText(/At most 7: the 8 sandboxes this deployment's VM can run, less the 1 kept for system health/)).toBeTruthy();
+  expect(screen.getByText("1 at a time")).toBeTruthy();
   // The reviewers are under AI models.
   expect(screen.queryByText("claude:claude-opus-5-5")).toBeNull();
 });
@@ -31,16 +32,16 @@ function Staged() {
   );
 }
 
-test("the parallel limit edits in place, refused above the VM's ceiling and staged within it", async () => {
+test("the parallel limit edits in place, refused above the VM's ceiling less the system slots and staged within it", async () => {
   render(
     <MantineProvider theme={theme}>
       <Staged />
     </MantineProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit Parallel tasks" }));
-  fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "12" } });
+  fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "8" } });
   fireEvent.keyDown(screen.getByLabelText("Parallel tasks"), { key: "Enter" });
-  expect(await screen.findByText("At most 8")).toBeTruthy();
+  expect(await screen.findByText("At most 7")).toBeTruthy();
 
   fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "7" } });
   fireEvent.keyDown(screen.getByLabelText("Parallel tasks"), { key: "Enter" });
@@ -84,4 +85,22 @@ test("every name on the task policy tab has an info tip", () => {
   for (const th of names) {
     expect(th.querySelector("button[aria-label^='What ']"), th.textContent ?? "").toBeTruthy();
   }
+});
+
+test("the system health slots edit in place within what the parallel tasks leave, and a policy naming none shows what it gets", async () => {
+  render(
+    <MantineProvider theme={theme}>
+      <Staged />
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Edit System health tasks" }));
+  fireEvent.change(screen.getByLabelText("System health tasks"), { target: { value: "3" } });
+  fireEvent.keyDown(screen.getByLabelText("System health tasks"), { key: "Enter" });
+  expect(await screen.findByText("At most 2")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("System health tasks"), { target: { value: "0" } });
+  fireEvent.keyDown(screen.getByLabelText("System health tasks"), { key: "Enter" });
+  expect(await screen.findByText("None: system health starts no tasks")).toBeTruthy();
+  expect(systemSlots({ max_parallel: 12 }, 12)).toBe(0);
+  expect(systemSlots({ max_parallel: 12 }, 14)).toBe(2);
+  expect(systemSlots({ max_parallel: 12 }, null)).toBe(2);
 });

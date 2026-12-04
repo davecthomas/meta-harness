@@ -266,11 +266,12 @@ def test_the_vm_holds_every_sandbox_the_running_limit_allows():
     database = int(sandbox.DATABASE_MEMORY.removesuffix("g"))
     with_smoke = running + 1
     assert with_smoke * (largest + database) + CONTROL_PLANE_GB <= MACHINE_MEMORY_GB[machine], (machine, running)
-    assert running == 12, "the deployment runs up to twelve tasks at once (2026-11-29)"
-    # The VM has room for the two slots system health keeps, which raise MH_MAX_SANDBOXES to 14 with their check.
-    assert (14 + 1) * (largest + database) + CONTROL_PLANE_GB <= MACHINE_MEMORY_GB[machine], machine
+    assert machine == "n2-standard-48", "the VM holds 14 tasks and smoke (docs/specs/system-health.md, Capacity)"
+    assert running == 14, "the deployment runs 12 users' tasks and 2 system health tasks at once (2026-12-04)"
     policy = json.loads((ROOT / "config" / "task_policy.json").read_text())
-    assert policy["max_parallel"] <= running, "the shipped task policy runs no more tasks than the VM holds"
+    assert policy["max_parallel"] + policy["system_parallel"] <= running, (
+        "the shipped task policy runs no more tasks, users' and system health's together, than the VM holds"
+    )
 
 
 def test_terraform_init_is_tried_again_after_a_passing_storage_error():
