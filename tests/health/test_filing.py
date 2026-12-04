@@ -13,7 +13,7 @@ import httpx
 import psycopg
 import pytest
 
-from meta_harness import outbound
+from meta_harness import outbound, problems
 from meta_harness.health import filing, rules, store
 from meta_harness.health.settings import Settings
 from meta_harness.outbound import credentials
@@ -289,6 +289,59 @@ def test_nothing_is_filed_while_suggestions_or_system_health_are_off(conn) -> No
     assert tracker.created == [] and model.asked == [] and events.emitted == []
     assert store.one(conn, "sig-loud", NOW)["state"] == rules.SUGGESTED
     assert filing.mode(off) == filing.OFF and filing.mode(HEALTH) == filing.ASK
+
+
+def test_an_open_issue_filed_before_signatures_held_the_file_is_found_by_its_template_and_file(conn) -> None:
+    """VL-15223: an issue filed before then names the old signature, which a moved row keeps as its template
+    signature, and the file it was logged in. Filing links that file's problem to it instead of filing again."""
+    _seed(conn)
+    tracker, events, model = Tracker(), Emitted(), Model()
+    tracker.issues["jira:VL-8"] = Issue(
+        "jira:VL-8", "o/muxxy", 8, "Cap",
+        "- Signature: `template-sig-loud`\n- Where: `src/meta_harness/planner/updates.py:42`",
+        ["muxxy-sysadmin-system-health"], "open",
+    )  # fmt: skip
+    filed = _file(tracker, events, model)
+    assert (filed["ref"], filed["linked"]) == ("jira:VL-8", True)
+    assert tracker.created == [] and model.asked == []
+
+
+def test_another_files_problem_from_the_same_template_files_its_own_issue(conn) -> None:
+    """Review of VL-15223: the old issue names the template and the first file. The second file's problem shares
+    the template but not the file, so it files its own issue, naming its own signature alone."""
+    _seed(conn)
+    conn.execute(
+        "UPDATE planner.health_problem SET template_signature = 'template-sig-loud', priority = 'high' "
+        "WHERE signature = 'sig-quiet'"
+    )
+    tracker, events, model = Tracker(), Emitted(), Model()
+    tracker.issues["jira:VL-8"] = Issue(
+        "jira:VL-8", "o/muxxy", 8, "Cap",
+        "- Signature: `template-sig-loud`\n- Where: `src/meta_harness/planner/updates.py:42`",
+        ["muxxy-sysadmin-system-health"], "open",
+    )  # fmt: skip
+    assert _file(tracker, events, model, signature="sig-quiet")["linked"] is False
+    [(_, body, _)] = tracker.created
+    assert "`sig-quiet`" in body and "template-sig-loud" not in body
+
+
+def test_a_problem_whose_template_was_dismissed_for_good_files_nothing_from_another_file(conn) -> None:
+    """Review of VL-15223: the second file's row takes the moved row's dismissal for good, so it is never filed."""
+    old = "c" * 16
+    conn.execute(
+        "INSERT INTO planner.health_problem (signature, template_signature, split_from, service, logger, level, "
+        "path, line, message, first_seen, last_seen, state, dismissed_for, dismissed_reason, dismissed_at, "
+        "first_dismissed_at) VALUES (%s, %s, %s, 'planner', 'l', 'ERROR', 'src/a.py', 1, 'boom', %s, %s, "
+        "'dismissed', 'good', 'not ours', %s, %s)",
+        (problems.with_path(old, "src/a.py"), old, old, NOW, NOW, NOW, NOW),
+    )
+    other = problems.with_path(old, "src/b.py")
+    event = problem(9, 1, other, level="ERROR", count=30, logger="l", path="src/b.py", line=2, named=[])
+    event["payload"]["template_signature"] = old
+    store.ingest(conn, Events([event]), now=NOW)
+    store.refresh(conn, now=NOW)
+    with pytest.raises(store.Refused, match="dismissed"):
+        _file(Tracker(), Emitted(), Model(), signature=other)
 
 
 def test_the_tracker_is_checked_before_a_draft_is_paid_for(conn) -> None:

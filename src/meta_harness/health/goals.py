@@ -22,12 +22,11 @@ from psycopg.rows import dict_row
 
 from meta_harness import owners
 from meta_harness.health.settings import AUTONOMY, Settings
-from meta_harness.health.store import WEEK
+
+# SOURCE: the first entry of a sysadmin goal's source; the second is the problem's signature.
+from meta_harness.health.store import SOURCE, WEEK
 from meta_harness.planner import store
 from meta_harness.trackers.base import ASSIGNEE
-
-# The first entry of a sysadmin goal's source; the second is the problem's signature.
-SOURCE = "system_health"
 
 
 def signature_of(goal: dict[str, Any]) -> str | None:

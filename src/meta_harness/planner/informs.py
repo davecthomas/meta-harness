@@ -78,16 +78,43 @@ def _at(event: dict[str, Any]) -> datetime | None:
     return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
 
 
-def _problems(signatures: set[str]) -> dict[str, dict[str, Any]]:
-    """Each named problem's message and issue link, as System health keeps them."""
-    if not signatures:
-        return {}
-    with db.connect(autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT signature, message, issue_url FROM planner.health_problem WHERE signature = ANY(%s)",
-            (sorted(signatures),),
-        ).fetchall()
-    return {row[0]: {"message": row[1], "issue_url": row[2]} for row in rows}
+def _problems(signatures: set[str]) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Finds each named problem's message and issue link, as System health keeps them, for an event's payload.
+
+    An event from before signatures included the file names an older signature: the row moved from it holds the
+    problem. Failing that, among the rows that share it as their template signature, the one whose issue the
+    event names; when none does, the event says which problem only ambiguously, and no row is shown for it."""
+    own: dict[str, dict[str, Any]] = {}
+    moved: dict[str, dict[str, Any]] = {}
+    shared: dict[str, list[dict[str, Any]]] = {}
+    if signatures:
+        named = sorted(signatures)
+        with db.connect(autocommit=True) as conn:
+            rows = conn.execute(
+                "SELECT signature, template_signature, split_from, message, issue_url, issue_ref "
+                "FROM planner.health_problem WHERE signature = ANY(%s) OR split_from = ANY(%s) "
+                "OR template_signature = ANY(%s) ORDER BY last_seen",
+                (named, named, named),
+            ).fetchall()
+        for signature, template, split_from, message, issue_url, issue_ref in rows:
+            row = {"message": message, "issue_url": issue_url, "issue_ref": issue_ref}
+            own[signature] = row
+            if split_from:
+                moved[split_from] = row
+            if template:
+                shared.setdefault(template, []).append(row)
+
+    def found(payload: dict[str, Any]) -> dict[str, Any]:
+        signature = str(payload.get("signature") or "")
+        if signature in own:
+            return own[signature]
+        if signature in moved:
+            return moved[signature]
+        ref = str(payload.get("ref") or "")
+        same = [row for row in shared.get(signature, []) if ref and row["issue_ref"] == ref]
+        return same[0] if len(same) == 1 else {}
+
+    return found
 
 
 def _read(who: str, keys: list[str]) -> set[str]:
@@ -124,7 +151,7 @@ def _items(events: Any, now: datetime) -> list[dict[str, Any]]:
     for event, at in sorted(timed, key=lambda pair: pair[0]["position"], reverse=True):
         payload = event.get("payload") or {}
         signature = str(payload.get("signature") or "")
-        problem = problems.get(signature, {})
+        problem = problems(payload)
         builder = BUILDERS.get(str(event.get("event_type") or ""))
         built = builder(payload, problem) if builder else None
         if built is None:
