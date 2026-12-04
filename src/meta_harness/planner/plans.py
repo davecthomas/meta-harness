@@ -21,6 +21,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from meta_harness.planner import split_rule
 from meta_harness.run_service.code_host import acceptance_checks, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -311,19 +312,20 @@ def validate(
     repos: list[str],
     items: list[dict[str, Any]] | None = None,
     issues: list[dict[str, Any]] | None = None,
+    max_parts: int = split_rule.DEFAULT_MAX_PARTS,
 ) -> list[str]:
     """Why the plan cannot be approved; empty when it can. repos: the goal's. items and issues: its decisions
     on the issues the goal already had, and those issues.
 
     A plan runs something: at least one draft, or one issue it keeps. Each draft has its own draft_id, a title,
     a body that states its acceptance checks, and a repo of the goal. Each decision is on an issue the plan was
-    made over; a split names the drafts that replace the issue. Whatever a task waits on is a draft or an issue
+    made over; a split names the drafts that replace the issue, at most max_parts of them. Whatever a task waits on is a draft or an issue
     of the plan that it does not leave out, and nothing waits on itself, directly or around a cycle.
 
     The reasons are written for the planning model, which is sent back with them: they name its draft ids
     and the exact form it got wrong. A person reads `said` instead.
     """
-    return [model for model, _ in problems(drafts, repos, items, issues)]
+    return [model for model, _ in problems(drafts, repos, items, issues, max_parts)]
 
 
 def issue_name(ref: str, issues: list[dict[str, Any]] | None = None) -> str:
@@ -353,6 +355,7 @@ def problems(
     repos: list[str],
     items: list[dict[str, Any]] | None = None,
     issues: list[dict[str, Any]] | None = None,
+    max_parts: int = split_rule.DEFAULT_MAX_PARTS,
 ) -> list[tuple[str, str]]:
     """Why the plan cannot be approved, each as (what the planning model is told, what a person reads). The
     person's reason names a new task by its title and an issue by its key, never an internal id, and says
@@ -469,6 +472,16 @@ def problems(
                     (
                         f"{ref}: is split, so name the new tasks that replace it",
                         f"The planner split {said} but didn't say which tasks replace it.",
+                    )
+                )
+            if len(item["replaced_by"]) > max_parts:
+                found.append(
+                    (
+                        f"{ref}: is split into {len(item['replaced_by'])} tasks, and an issue becomes at most "
+                        f"{max_parts}. Merge its tasks into {max_parts} or fewer, each the largest change one run "
+                        "can finish",
+                        f"The plan splits {said} into {len(item['replaced_by'])} tasks, more than the {max_parts} "
+                        "one issue may become.",
                     )
                 )
             missing = [d for d in item["replaced_by"] if d not in known]
