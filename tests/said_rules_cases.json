@@ -65,21 +65,6 @@
    "HELD_FOR_GOAL not in (task.get('status_reason') or '')"
   ]
  },
- "planner/drafting.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
- "planner/embeddings.py": {
-  "slice": [
-   "response.text[:200]"
-  ]
- },
- "planner/enrich.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
  "planner/fix_issue.py": {
   "slice": [
    "response.text[:300]"
@@ -96,11 +81,6 @@
  "planner/key_check.py": {
   "class": [
    "type(err).__name__"
-  ]
- },
- "planner/naming.py": {
-  "slice": [
-   "response.text[:300]"
   ]
  },
  "planner/needs.py": {
@@ -161,11 +141,6 @@
   ]
  },
  "planner/splits.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
- "planner/suggestions.py": {
   "slice": [
    "response.text[:300]"
   ]

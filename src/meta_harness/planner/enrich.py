@@ -38,7 +38,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from meta_harness import charter, db, outbound, retrying
+from meta_harness import charter, db, outbound, retrying, said
 from meta_harness.costs import model_source
 from meta_harness.costs import store as costs_store
 from meta_harness.outbound import rules as writing_rules
@@ -227,7 +227,7 @@ async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tupl
         except httpx.HTTPError as err:
             raise EnrichError(f"the HTTP Gateway is unreachable: {err}. Try again") from err
     if response.status_code != 200:
-        raise EnrichError(f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}. Try again")
+        raise EnrichError(f"the HTTP Gateway answered {response.status_code}: {said.capped(response.text)}. Try again")
     try:
         result = response.json()
     except ValueError as err:
