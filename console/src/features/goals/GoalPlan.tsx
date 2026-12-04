@@ -14,6 +14,8 @@ import { reloadNeeds } from "../overview/needsYou";
 import { goalChanged } from "./goalSync";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AiTyping } from "../../components/AiWriting";
+import { errorText } from "../../components/ReadFailed";
+import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
@@ -182,7 +184,7 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
         const all = [...found.issues].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
         setListed(all.map((i) => ({ ref: i.ref, title: i.title })));
       },
-      (err) => !stale && setUnreadable(err instanceof Error ? err.message : String(err)),
+      (err) => !stale && setUnreadable(errorText(err)),
     );
     return () => {
       stale = true;
@@ -312,7 +314,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
     try {
       setShown(await api.goalPlan(goal.id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     }
   }, [goal.id]);
 
@@ -373,7 +375,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       const running = !(err instanceof ApiError) || err.status >= 500 || /being approved already/.test(err.detail);
       if (running) return void load();
       setWatching(false);
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       // The refusal is said in the approval's dialog, which offers it again.
       setAsking("approve");
     }
@@ -392,7 +394,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       after?.();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       return false;
     } finally {
       setBusy(false);
@@ -508,7 +510,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       {waiting && (
         <Stack gap={2} mb="md" data-testid="plan-waiting">
           <AiTyping>AI is planning this goal</AiTyping>
-          <Text size="sm" c="dimmed">{goal.standing?.reason || "Waiting for the planning task to start."}</Text>
+          <Text size="sm" c="dimmed">{goal.standing?.reason ? <Said raw={goal.standing.reason} /> : "Waiting for the planning task to start."}</Text>
         </Stack>
       )}
       {drafting && (
@@ -721,7 +723,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
       onPlanAgain?.();
       goalChanged(goal.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }

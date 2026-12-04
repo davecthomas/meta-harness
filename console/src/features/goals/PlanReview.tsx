@@ -1,6 +1,7 @@
 import { Anchor, Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { IconArrowRight } from "@tabler/icons-react";
 import type { PlanDecision, PlanDraft, PlanItem } from "../../api";
+import { Said } from "../../components/Said";
 import { issueUrl, refLabel } from "../trackers/refs";
 
 // The parts of a goal's plan that are about the whole of it: what the planner says of it, the order its tasks
@@ -127,7 +128,7 @@ export function IssueDecisions(props: {
               {onChange ? (
                 <TextInput size="xs" aria-label={`Why, for ${refLabel(issue.ref)}`} placeholder="Why" value={item.reason} onChange={(e) => set(issue.ref, { reason: e.currentTarget.value })} />
               ) : (
-                item.reason && <Text size="sm" c="dimmed">{item.reason}</Text>
+                item.reason && <Text size="sm" c="dimmed"><Said raw={item.reason} /></Text>
               )}
               {item.decision === "split" && (
                 <MultiSelect
