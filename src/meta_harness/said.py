@@ -736,12 +736,13 @@ def breaks(text: str) -> list[str]:
 _FENCE_LINE = re.compile(r"^\s*(`{3,}|~{3,})")
 _CODE_SPAN = re.compile(r"`[^`\n]+`")
 _URL = re.compile(r"https?://\S+")
+_REF = re.compile(r"\b[\w.-]+:[\w.-]+/[\w.-]+#\d+")
 _STOP = re.compile(r"(?<=[.?!])\s+")
 
 
 def checked(text: str) -> str:
     """The text with each sentence that still breaks the rule (`breaks`) left out. Code blocks and code spans
-    are not read, and neither are links; a line left with no sentence is dropped."""
+    are not read, and neither are links and issue refs; a line left with no sentence is dropped."""
     lines: list[str] = []
     fenced = ""
     for line in text.split("\n"):
@@ -755,11 +756,7 @@ def checked(text: str) -> str:
             fenced = fence.group(1)
             lines.append(line)
             continue
-        kept = [
-            part
-            for part in _STOP.split(line)
-            if not breaks(_URL.sub("", _CODE_SPAN.sub("", part)))
-        ]
+        kept = [part for part in _STOP.split(line) if not breaks(_REF.sub("", _URL.sub("", _CODE_SPAN.sub("", part))))]
         if kept or not line.strip():
             lines.append(" ".join(kept) if kept else line)
     return "\n".join(lines)

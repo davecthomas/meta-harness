@@ -429,9 +429,7 @@ async def check_all(texts: list[str], transport: httpx.AsyncBaseTransport | None
     for text, job in zip(texts, jobs, strict=True):
         if job in late:
             job.cancel()
-            outcomes.append(
-                _checked(Outcome(text=text, reason=f"the writing pass took over {PASS_SECONDS} seconds"))
-            )
+            outcomes.append(_checked(Outcome(text=text, reason=f"the writing pass took over {PASS_SECONDS} seconds")))
         else:
             outcomes.append(job.result())
     return outcomes
