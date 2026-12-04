@@ -577,6 +577,23 @@ REGISTRY: list[EventType] = [
             ["pr_url", "head_sha"],
         ),
     ),
+    # The base was brought into a reviewed pull request before it merged: which of its files' changes moved,
+    # and whether its clean review stands (run_service/activities.py _base_brought_in).
+    EventType(
+        "base_brought_in",
+        1,
+        _object(
+            {
+                "pr_url": {"type": "string"},
+                "base": {"type": "string"},
+                "head_sha": {"type": "string"},
+                "review_stands": {"type": "boolean"},
+                "moved": {"type": "array", "items": {"type": "string"}},
+                "said": {"type": "object"},
+            },
+            ["pr_url", "base", "head_sha", "review_stands"],
+        ),
+    ),
     # A task's pull request closed without merging, as the planner's sweep found it.
     EventType(
         "pull_request_closed",
@@ -1330,6 +1347,7 @@ def by_key() -> dict[tuple[str, int], EventType]:
 CHANGES: dict[str, tuple[str, ...]] = {
     "attempt_chosen": (),
     "attempt_finished": (),
+    "base_brought_in": ("task",),
     "base_check_ran": (),
     "base_fix_started": (),
     "budget_decision": ("task", "needs"),
