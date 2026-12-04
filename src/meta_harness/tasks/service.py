@@ -461,9 +461,7 @@ def create_app(
                 # Why the scheduler holds a queued task, from the scheduler's own record of it.
                 task["held"] = holds.get(conn, task_id) if task["status"] == "queued" else None
                 # Who has the task, from the supervisor's own record of it.
-                task["standing"] = (
-                    moves.served(standing.get(conn, task_id), task) if task["status"] != "closed" else None
-                )
+                task["standing"] = moves.served(standing.get(conn, task_id), task)
                 task["budget_request"] = requested(task)
             task["retry"] = retry_coming(task)
             return task
