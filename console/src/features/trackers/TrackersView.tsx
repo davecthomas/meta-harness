@@ -6,6 +6,7 @@ import { api, type Tracker, type TrackerSetting } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { ErrorAlert, LabelTip } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { changed, Reasons, stageOptional, type Staging } from "../config/ConfigViews";
 import { OWN } from "./refs";
 
@@ -25,7 +26,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
   const [supported, setSupported] = useState<Tracker[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.trackers().then((found) => setSupported(found.trackers), (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.trackers().then((found) => setSupported(found.trackers), (err) => setError(errorText(err)));
   }, []);
 
   if (error) return <ErrorAlert error={`The issue trackers could not be loaded: ${error}. Reload the page to try again.`} />;
@@ -185,7 +186,7 @@ function useChoices(scheme: string, setting: string, scope?: Record<string, stri
         setKnown((found ?? []).map((c) => c.value));
         setLabels(Object.fromEntries((found ?? []).map((c) => [c.value, c.label])));
       },
-      (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
+      (err) => !stale && setError(errorText(err)),
     );
     return () => {
       stale = true;
