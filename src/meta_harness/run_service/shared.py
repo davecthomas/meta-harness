@@ -627,6 +627,9 @@ class MergeResult:
     # With head_changed: the pull request's own diff against its base is what it was at the reviewed head,
     # as when the base was brought in and touched none of its files. The clean review still stands.
     same_diff: bool = False
+    # With head_changed after the base was brought in: the pull request's files whose change the base moved, so
+    # it is reviewed again. Empty when same_diff, or when the head changed some other way.
+    moved: list[str] = field(default_factory=list)
     # With insecure: what a security review found in the pull request, for a fix run.
     findings: list[dict] = field(default_factory=list)
     # With blocked: how the head's checks stood against what the base requires when GitHub refused the merge
