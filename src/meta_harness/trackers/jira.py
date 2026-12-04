@@ -388,8 +388,8 @@ class JiraTracker:
         except httpx.HTTPError as err:
             log.warning("Jira did not answer %s %s (%s: %s)", method, path, type(err).__name__, err or "no reply")
             raise TrackerError(
-                "Jira did not answer after several tries, so the change was not made. "
-                "Try again; Admin, Logs shows each attempt.",
+                "Jira did not answer after several tries, so the request may or may not have gone through. "
+                "Check in Jira before you try again; Admin, Logs shows each attempt.",
             ) from err
         if response.status_code >= 400:
             hint = {
