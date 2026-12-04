@@ -155,9 +155,10 @@ def check_planning(document: dict[str, Any], others: dict[str, dict[str, Any]] |
         value = document.get(key, 1)
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             reasons.append(f"{key} must be a whole number above 0: how many {what}")
-    from meta_harness.planner import narratives, overview, similar_goals, voice
+    from meta_harness.planner import narratives, overview, similar_goals, split_rule, voice
 
     reasons += similar_goals.check(document)
+    reasons += split_rule.check(document)
     reasons += voice.check(document)
     reasons += overview.check(document)
     reasons += narratives.check(document)
