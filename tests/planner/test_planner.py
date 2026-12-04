@@ -55,8 +55,12 @@ class Events:
         return event_id
 
     def read(self, from_position=0, limit=500, before_position=None, **filters):
+        since = filters.pop("since", None)
+
         def wanted(event):
             tags = event.get("tags") or {}
+            if since is not None and str(event.get("time_utc") or "") < since:
+                return False
             return all(str(event.get(k, tags.get(k))) in v.split(",") for k, v in filters.items())
 
         found = [

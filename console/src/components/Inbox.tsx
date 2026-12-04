@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ActionIcon, Anchor, Divider, Indicator, Popover, Stack, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Divider, Group, Indicator, Popover, Stack, Text, Tooltip } from "@mantine/core";
 import { IconInbox } from "@tabler/icons-react";
 import { api, type Task } from "../api";
 import { NEEDS_YOU_POLL_MS, readInforms, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
+import { ActionButton } from "./ActionButton";
 import { Said } from "./Said";
 import { reviewLink, reviewsInProgress, type ReviewRun } from "../features/tasks/reviewing";
 
@@ -30,7 +31,10 @@ export function Inbox() {
   const { items, waiting, informs, error } = useNeedsYou();
   const [reviews, setReviews] = useState<ReviewNote[]>([]);
   const seen = useRef<Set<string> | null>(null);
+  // Every informing item already told of, kept for the session: an item listed again after a failed read mark,
+  // or after a read that crossed it, is never told twice.
   const told = useRef<Set<string> | null>(null);
+  const [allInforms, setAllInforms] = useState(false);
   const notify = useRef(false);
 
   useEffect(() => {
@@ -65,7 +69,7 @@ export function Inbox() {
     if (told.current && notify.current && typeof Notification !== "undefined" && Notification.permission === "granted") {
       for (const item of informs) if (!told.current.has(item.key)) new Notification("Muxxy", { body: item.title, tag: item.key });
     }
-    told.current = new Set(informs.map((i) => i.key));
+    told.current = new Set([...(told.current ?? []), ...informs.map((i) => i.key)]);
   }, [items, informs]);
 
   const count = items?.length ?? 0;
@@ -98,7 +102,17 @@ export function Inbox() {
           {informs.length > 0 && (
             <>
               <Divider label="What Muxxy did, nothing needed from you" labelPosition="left" />
-              {informs.slice(0, SHOWN).map((item) => <Inform key={item.key} item={item} />)}
+              {(allInforms ? informs : informs.slice(0, SHOWN)).map((item) => <Inform key={item.key} item={item} />)}
+              <Group gap="sm">
+                {informs.length > SHOWN && !allInforms && (
+                  <Button size="compact-sm" variant="default" onClick={() => setAllInforms(true)}>
+                    Show all {informs.length}
+                  </Button>
+                )}
+                <ActionButton size="compact-sm" variant="default" doing="Marking…" run={() => readInforms(informs.map((i) => i.key))}>
+                  Mark all read
+                </ActionButton>
+              </Group>
             </>
           )}
           {waiting.length > 0 && (
@@ -135,15 +149,16 @@ function Item({ item }: { item: NeedsYouItem }) {
   );
 }
 
-// An item that informs: a link to what it is about, and no button. Opening it marks it read.
+// An item that informs: a link to what it is about, and no button. Opening it, in this tab or another (a middle
+// click), marks it read.
 function Inform({ item }: { item: InformItem }) {
   const opened = () => void readInforms([item.key]);
   return (
     <Stack gap={2} data-testid={`inbox-informs-${item.key}`}>
       {item.href ? (
-        <Anchor href={item.href} target="_blank" rel="noopener noreferrer" size="sm" onClick={opened}>{item.title}</Anchor>
+        <Anchor href={item.href} target="_blank" rel="noopener noreferrer" size="sm" onClick={opened} onAuxClick={opened}>{item.title}</Anchor>
       ) : (
-        <Anchor component={Link} to={item.to} size="sm" onClick={opened}>{item.title}</Anchor>
+        <Anchor component={Link} to={item.to} size="sm" onClick={opened} onAuxClick={opened}>{item.title}</Anchor>
       )}
       <Text size="sm" c="dimmed"><Said raw={item.what} /></Text>
     </Stack>

@@ -20,10 +20,11 @@ one sentence on why (`what`), the action a page offers for it, and the goal and 
 
 import asyncio
 import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, outside, owners
@@ -310,16 +311,29 @@ def _key(need: dict) -> str:
     return f"{need['action']}:{about}"
 
 
+# Whether the last read of what informs a sysadmin failed, so an outage is logged once and not at every poll.
+_informs_down = threading.Event()
+
+
 def informing(events: Any, who: str) -> list[dict]:
     """What informs this user and asks nothing (informs.py): a sysadmin's alone, and never a need. A failed read
-    is logged and serves none: the needs are still the answer, and an item read later is still unread then."""
+    serves none: the needs are still the answer, and an item read later is still unread then.
+
+    A failed read is logged at info, once until a read works again. The event service, whose outage it is, is
+    where a warning would be reported, and the sysadmin's needs already say it cannot be read (check_events)."""
     if events is None or not owners.asking_admin():
         return []
     try:
-        return informs.gather(events, who.strip().lower())
+        found = informs.gather(events, who.strip().lower())
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
-        log.warning("could not read what informs %s: %s: %s", who, type(err).__name__, err, extra={"problem": "defect"})
+        if not _informs_down.is_set():
+            _informs_down.set()
+            log.info("what informs a sysadmin could not be read, and is read again: %s: %s", type(err).__name__, err)
         return []
+    if _informs_down.is_set():
+        _informs_down.clear()
+        log.info("what informs a sysadmin is read again")
+    return found
 
 
 class Read(BaseModel):
@@ -338,11 +352,17 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
         each item in a need's shape with `held_by`, the system's id. Nothing in it is asked of anyone, and it
         is not counted. `informs` is apart too: for a sysadmin, what Muxxy did on its own, each with a link and
         no action, until they read it. It is not counted either."""
-        found, held = await asyncio.to_thread(gather_both, tasks, events)
-        told = await asyncio.to_thread(informing, events, who)
+        (found, held), told = await asyncio.gather(
+            asyncio.to_thread(gather_both, tasks, events), asyncio.to_thread(informing, events, who)
+        )
         return {"needs": found, "count": len(found), "waiting": held, "informs": told}
 
     @app.post("/v1/sysadmin/informs/read", dependencies=[Depends(auth.admin_only)])
     def read_informs(body: Read, who: str = Depends(operator)) -> dict:
-        """Marks these informing items read for the sysadmin asking, so they leave their Inbox."""
+        """Marks these informing items read for the sysadmin asking, so they leave their Inbox. Only a sysadmin,
+        whom they are served to, may: the same rule as serving them."""
+        if not owners.asking_admin():
+            raise HTTPException(
+                status_code=403, detail="only a sysadmin may mark these read; sign in as a sysadmin to do it"
+            )
         return {"read": informs.mark_read(who.strip().lower(), body.keys)}

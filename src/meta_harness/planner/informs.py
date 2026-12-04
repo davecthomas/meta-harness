@@ -11,6 +11,8 @@ the story that starts sysadmin goals: until it emits one, its entry finds nothin
 """
 
 import logging
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -29,6 +31,8 @@ STARTED_ON_ITS_OWN = "auto_start"
 # The Health page, where an item goes when its own link is not known.
 HEALTH_PAGE = "/sysadmin/health"
 TITLE_CHARS = 120
+# How long the items worked out from the events serve every sysadmin's poll before they are worked out again.
+CACHED_SECONDS = 30.0
 
 
 def _issue_filed(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
@@ -41,7 +45,8 @@ def _issue_filed(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, 
         if payload.get("linked")
         else "System health filed an issue for this problem."
     )
-    url = problem.get("issue_url") or ""
+    # The issue as the filing recorded it, else as System health keeps it now.
+    url = str(payload.get("url") or problem.get("issue_url") or "")
     return {"kind": "issue_filed", "what": what, "href": url, "to": "" if url else HEALTH_PAGE}
 
 
@@ -67,9 +72,10 @@ BUILDERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], dict[str, Any] | 
 def _at(event: dict[str, Any]) -> datetime | None:
     """When the event happened, or None when it does not say."""
     try:
-        return datetime.fromisoformat(str(event["time_utc"]).replace("Z", "+00:00"))
+        at = datetime.fromisoformat(str(event["time_utc"]).replace("Z", "+00:00"))
     except (KeyError, ValueError):
         return None
+    return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
 
 
 def _problems(signatures: set[str]) -> dict[str, dict[str, Any]]:
@@ -95,45 +101,67 @@ def _read(who: str, keys: list[str]) -> set[str]:
     return {row[0] for row in rows}
 
 
+# The items as last worked out, and when: (monotonic time, items). Read and written under _lock.
+_cached: tuple[float, list[dict[str, Any]]] | None = None
+_lock = threading.Lock()
+
+
+def forget() -> None:
+    """Forgets the items worked out, so the next read works them out again: for tests."""
+    global _cached
+    with _lock:
+        _cached = None
+
+
+def _items(events: Any, now: datetime) -> list[dict[str, Any]]:
+    """Every item of the last week, newest first, for any sysadmin: from the events that record what happened."""
+    since = (now - KEPT).isoformat()
+    page = events.read(0, NEWEST, before_position=2**62, event_type=",".join(BUILDERS), since=since)["events"]
+    # An event with no readable time cannot be placed in the week, so it is left out.
+    timed = [(event, at) for event in page if (at := _at(event)) is not None and now - at <= KEPT]
+    problems = _problems({str((e.get("payload") or {}).get("signature") or "") for e, _ in timed} - {""})
+    found: list[dict[str, Any]] = []
+    for event, at in sorted(timed, key=lambda pair: pair[0]["position"], reverse=True):
+        payload = event.get("payload") or {}
+        signature = str(payload.get("signature") or "")
+        problem = problems.get(signature, {})
+        builder = BUILDERS.get(str(event.get("event_type") or ""))
+        built = builder(payload, problem) if builder else None
+        if built is None:
+            continue
+        title = (problem.get("message") or f"Problem {signature[:12]}")[:TITLE_CHARS]
+        key = f"{event['event_type']}:{event['position']}"
+        found.append({"key": key, "title": title, "href": "", "to": "", **built, "at": at.isoformat()})
+    return found
+
+
 def gather(events: Any, who: str, now: datetime | None = None) -> list[dict[str, Any]]:
     """The items that inform this user, newest first, less those they read. events: the event client.
 
     Each item: key, kind, title (the problem), what (one sentence on what happened), to (a console path) or href
-    (a page outside the console), and at (when it happened)."""
-    now = now or datetime.now(UTC)
-    page = events.read(0, NEWEST, before_position=2**62, event_type=",".join(BUILDERS))["events"]
-    recent = [e for e in page if (at := _at(e)) is None or now - at <= KEPT]
-    problems = _problems({str((e.get("payload") or {}).get("signature") or "") for e in recent} - {""})
-    found = []
-    for event in sorted(recent, key=lambda e: e["position"], reverse=True):
-        payload = event.get("payload") or {}
-        signature = str(payload.get("signature") or "")
-        problem = problems.get(signature, {})
-        built = BUILDERS[event["event_type"]](payload, problem) if event["event_type"] in BUILDERS else None
-        if built is None:
-            continue
-        at = _at(event)
-        title = (problem.get("message") or f"Problem {signature[:12]}")[:TITLE_CHARS]
-        found.append(
-            {
-                "key": f"{event['event_type']}:{event['position']}",
-                "title": title,
-                "href": "",
-                "to": "",
-                **built,
-                "at": at.isoformat() if at else "",
-            }
-        )
+    (a page outside the console), and at (when it happened). The items are worked out at most once in
+    CACHED_SECONDS for every sysadmin, so each open console's poll does not read the events again."""
+    global _cached
+    with _lock:
+        cached = _cached
+    if cached is not None and time.monotonic() - cached[0] < CACHED_SECONDS:
+        found = cached[1]
+    else:
+        found = _items(events, now or datetime.now(UTC))
+        with _lock:
+            _cached = (time.monotonic(), found)
     seen = _read(who, [item["key"] for item in found])
     return [item for item in found if item["key"] not in seen]
 
 
-def mark_read(who: str, keys: list[str]) -> int:
-    """Marks the items read for this user, so they leave their Inbox. Returns how many were new."""
+def mark_read(who: str, keys: list[str], now: datetime | None = None) -> int:
+    """Marks the items read for this user, so they leave their Inbox, and forgets every read older than an item
+    is listed, whose item no read serves any more. Returns how many were new."""
     keys = sorted({k for k in keys if k})
-    if not keys:
-        return 0
     with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.inbox_read WHERE read_at < %s", ((now or datetime.now(UTC)) - KEPT,))
+        if not keys:
+            return 0
         done = conn.execute(
             "INSERT INTO planner.inbox_read (operator, key) SELECT %s, unnest(%s::text[]) ON CONFLICT DO NOTHING",
             (who, keys),

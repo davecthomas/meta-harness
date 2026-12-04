@@ -86,6 +86,18 @@ def test_read_filters_and_pages_in_position_order(run_id):
         assert [e["payload"]["n"] for e in rest["events"]] == [4, 5]
 
 
+def test_read_since_a_time_leaves_out_what_came_before(run_id: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    old = _ping(run_id, 1)
+    old["time_utc"] = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
+        http.post("/v1/events", json={"events": [old, _ping(run_id, 2)]})
+        since = (datetime.now(UTC) - timedelta(days=7)).isoformat()
+        page = http.get("/v1/events", params={"run_id": run_id, "since": since}).json()
+        assert [e["payload"]["n"] for e in page["events"]] == [2]
+
+
 def test_the_outbox_drops_only_the_rejected_event(run_id):
     with _Server() as server:
         client = EventClient(server.url, source="test")

@@ -131,7 +131,7 @@ async function read(): Promise<void> {
       api.tasks({ hasIt: "operator" }, 0, MOST).then((page) => page.items, () => [] as Task[]),
       api.goals(NEEDS_YOU_GOALS, 0, MOST).then((page) => page.items, () => [] as Goal[]),
     ]);
-    held = { items: needsYouItems(found.needs, tasks ?? [], goals), waiting: needsYouItems(found.waiting ?? [], tasks ?? [], goals), informs: found.informs ?? [], error: null };
+    held = { items: needsYouItems(found.needs, tasks ?? [], goals), waiting: needsYouItems(found.waiting ?? [], tasks ?? [], goals), informs: unread(found.informs ?? []), error: null };
   } catch (err) {
     // The list it had stays, with why it could not be read: an empty list must mean nothing needs the operator.
     held = { ...held, error: errorText(err) };
@@ -165,14 +165,26 @@ function watch(tell: () => void): () => void {
 
 // Marks informing items read, so they leave the Inbox: at once here, and for good once the planner keeps it.
 // A failed write leaves them listed, to be read again.
+// The informing items read in this tab: left out of every read until the planner stops serving them, so a read
+// that crossed the write never lists them again.
+const readHere = new Set<string>();
+
+function unread(served: InformItem[]): InformItem[] {
+  const keys = new Set(served.map((i) => i.key));
+  for (const key of [...readHere]) if (!keys.has(key)) readHere.delete(key);
+  return served.filter((i) => !readHere.has(i.key));
+}
+
 export async function readInforms(keys: string[]): Promise<void> {
   if (!keys.length) return;
-  held = { ...held, informs: held.informs.filter((i) => !keys.includes(i.key)) };
+  for (const key of keys) readHere.add(key);
+  held = { ...held, informs: held.informs.filter((i) => !readHere.has(i.key)) };
   for (const tell of watching) tell();
   try {
     await call("/v1/sysadmin/informs/read", { method: "POST", body: JSON.stringify({ keys }) });
   } catch {
-    // Not kept: the read below lists them again, and opening one again marks it again.
+    // Not kept: they are listed again by the read below, and opening one again marks it again.
+    for (const key of keys) readHere.delete(key);
   }
   // A read begun before the write would list them again: the one that counts starts after it.
   if (reading) await reading;
@@ -182,6 +194,7 @@ export async function readInforms(keys: string[]): Promise<void> {
 // Forgets the list: for tests, so one test's list is not the next one's.
 export function forgetNeeds(): void {
   held = { items: null, waiting: [], informs: [], error: null };
+  readHere.clear();
 }
 
 // The list as it is now: the one shared copy, read again every NEEDS_YOU_POLL_MS and whenever `refresh`
