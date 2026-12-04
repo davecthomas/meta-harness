@@ -68,6 +68,8 @@ export interface Goal {
   budget_overage_percent?: number;
   // Whether the goal is getting anywhere, from where its tasks stand in the supervisor's record.
   standing?: GoalStanding | null;
+  // What the page says of the tasks and issues the goal waits for, with the time of its next sweep (said.awaited).
+  awaited?: { tasks: Served; issues: Served };
   // What the goal's runs had spent at the planner's last look, the spend a block goal stops at, where the goal
   // stands, and the budget a resume would set for a goal past its budget.
   spent_usd?: string;
