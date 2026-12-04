@@ -3,7 +3,7 @@
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 from psycopg.rows import dict_row
@@ -818,7 +818,8 @@ def _plan_row(cur: psycopg.Cursor, goal_id: str, ref: str, repo: str) -> dict | 
         "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = %s FOR UPDATE OF l",
         (ref,),
     )
-    row = cur.fetchone()
+    # The cursor makes dicts (dict_row), which its type does not say.
+    row = cast("dict[str, Any] | None", cur.fetchone())
     if row and row["goal_id"] != goal_id:
         if not row["dropped"] and row["status"] in OPEN_GOAL_STATUSES:
             held_by = owners.named_goal(row["goal_id"], row["audience"])
