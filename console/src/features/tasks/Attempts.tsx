@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Button, Group, Paper, ScrollArea, Select, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Group, Paper, ScrollArea, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
 import { api, type AttemptsCompare } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { CandidateName, DecisionBadge } from "./words";
+import { ActionButton } from "../../components/ActionButton";
 
 // On a task that has not started: run it as several attempts at once, for an operator to compare and pick one.
 export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attempts: number; onSet: () => void }) {
@@ -14,10 +15,11 @@ export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attem
     <Paper withBorder p="sm" mb="md">
       <Group gap="sm" align="flex-end">
         <Select label="Attempts at once" data={["2", "3", "4"]} value={count} onChange={(v) => setCount(v ?? "2")} w={160} />
-        <Button
+        <ActionButton
           leftSection={<IconCopy size={16} />}
           variant="light"
-          onClick={async () => {
+          doing="Setting…"
+          run={async () => {
             try {
               await api.setAttempts(taskId, Number(count));
               notifications.show({ color: "teal", title: `${count} attempts`, message: "The task runs them at the same time on its tier's models, then waits for you to pick one." });
@@ -28,7 +30,7 @@ export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attem
           }}
         >
           Run attempts
-        </Button>
+        </ActionButton>
         {attempts > 1 && <Text size="sm" c="dimmed">Set to {attempts} attempts.</Text>}
       </Group>
       <ErrorAlert error={error} />
@@ -101,11 +103,12 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                 {a.decision !== "finished" && a.detail && <WhyNot detail={a.detail} why={a.why} />}
                 {a.patch && <PatchView patch={a.patch} />}
                 {compare.waiting && a.decision === "finished" && (
-                  <Button
+                  <ActionButton
                     size="xs"
                     leftSection={<IconCheck size={14} />}
                     disabled={picked !== null}
-                    onClick={async () => {
+                    doing="Picking…"
+                    run={async () => {
                       try {
                         await api.messageTask(taskId, String(a.attempt), "choose");
                         setPicked(a.attempt);
@@ -116,7 +119,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                     }}
                   >
                     {picked === a.attempt ? "Picked" : "Pick this one"}
-                  </Button>
+                  </ActionButton>
                 )}
               </Stack>
             </Paper>
