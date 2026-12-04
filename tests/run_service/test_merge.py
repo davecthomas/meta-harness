@@ -334,12 +334,27 @@ async def test_a_head_that_only_gained_the_base_has_the_same_diff(monkeypatch):
     assert await code_host.same_diff("o/r", "main", "old", "new")
 
 
+async def test_a_change_the_base_only_moved_down_its_file_is_the_same_diff(monkeypatch):
+    """PR #1018 was reviewed three times: main changed other lines in its files, which only moved its hunks."""
+    moved = {**APP, "patch": "@@ -30,2 +31,2 @@ def run():\n-a\n+b\n c"}
+    _compares(monkeypatch, {"old": [{**APP, "patch": "@@ -3,2 +3,2 @@ def run():\n-a\n+b\n c"}], "new": [moved]})
+    assert await code_host.same_diff("o/r", "main", "old", "new")
+    assert await code_host.moved_files("o/r", "main", "old", "new") == []
+
+
+async def test_a_base_that_changed_lines_beside_the_change_names_its_file(monkeypatch):
+    other = {"filename": "said.py", "status": "modified", "patch": "@@ -1 +1 @@\n-x\n+y"}
+    near = {**other, "patch": "@@ -1,2 +1,2 @@\n-x\n+y\n changed by main"}
+    _compares(monkeypatch, {"old": [APP, other], "new": [APP, near]})
+    assert await code_host.moved_files("o/r", "main", "old", "new") == ["said.py"]
+    assert not await code_host.same_diff("o/r", "main", "old", "new")
+
+
 @pytest.mark.parametrize(
     "new",
     [
         [{**APP, "patch": "@@ -1 +1 @@\n-a\n+c"}],  # a commit changed the pull request's own lines
         [APP, {"filename": "new.py", "status": "added", "patch": "@@ -0,0 +1 @@\n+x"}],  # or added a file
-        [{**APP, "patch": "@@ -3 +3 @@\n-a\n+b"}],  # or the base moved the lines around its change
     ],
 )
 async def test_a_head_whose_own_change_differs_is_not_the_same_diff(monkeypatch, new):
@@ -450,15 +465,20 @@ async def test_merge_pr_says_when_the_base_came_in_without_changing_the_diff(mon
     async def merge_pull_request(repo, number, head_sha, base, kind="", provenance=None):
         return "head_changed", "", "new", "brought in 2 new commits from main"
 
-    async def same_diff(repo, base, before, after):
-        return (base, before, after) == ("main", "abc", "new")
+    moved: list[str] = []
+
+    async def moved_files(repo, base, before, after):
+        assert (base, before, after) == ("main", "abc", "new")
+        return moved
 
     async def pull_request_files(repo, number):
         return [{"path": "src/app.py", "previous_path": None}]
 
+    emitted: list[tuple[str, dict]] = []
+    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: emitted.append((kind, payload)))
     monkeypatch.setattr(code_host, "merge_pull_request", merge_pull_request)
     monkeypatch.setattr(code_host, "pull_request_files", pull_request_files)
-    monkeypatch.setattr(code_host, "same_diff", same_diff)
+    monkeypatch.setattr(code_host, "moved_files", moved_files)
     request = MergeRequest(
         task_id="t-1", repo="o/r", pr_url="https://github.com/o/r/pull/7", branch="mh/t-1", base="main", head_sha="abc"
     )
@@ -466,6 +486,18 @@ async def test_merge_pr_says_when_the_base_came_in_without_changing_the_diff(mon
     result = await ActivityEnvironment().run(activities.merge_pr, request)
 
     assert result.state == "head_changed" and result.head_sha == "new" and result.same_diff
+    ((kind, payload),) = [e for e in emitted if e[0] == "base_brought_in"]
+    assert payload["review_stands"] is True and payload["moved"] == []
+    assert payload["said"]["text"].startswith("Muxxy brought main into pull request #7, and none of its changes moved.")
+
+    # The base changed lines beside the change in a file: the review runs again, and the step names the file.
+    moved.append("src/app.py")
+    emitted.clear()
+    result = await ActivityEnvironment().run(activities.merge_pr, request)
+    assert not result.same_diff and result.moved == ["src/app.py"]
+    ((kind, payload),) = [e for e in emitted if e[0] == "base_brought_in"]
+    assert payload["review_stands"] is False
+    assert "changed lines next to its changes in src/app.py" in payload["said"]["text"]
 
 
 async def _judged(monkeypatch, merge: list, newer: list | None):
