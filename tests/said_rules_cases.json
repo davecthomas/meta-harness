@@ -34,11 +34,6 @@
    "str((task or {}).get('status_reason') or '').startswith(NO_REVIEWER)"
   ]
  },
- "planner/assignees.py": {
-  "class": [
-   "type(err).__name__"
-  ]
- },
  "planner/auto_split.py": {
   "slice": [
    "str(err)[:500]"
@@ -66,41 +61,16 @@
   ]
  },
  "planner/goal_costs.py": {
-  "class": [
-   "type(err).__name__"
-  ],
   "slice": [
-   "f'{type(err).__name__}: {err}'[:300]"
-  ]
- },
- "planner/key_check.py": {
-  "class": [
-   "type(err).__name__"
-  ]
- },
- "planner/needs.py": {
-  "class": [
-   "type(err).__name__"
+   "f'the goal costs could not be read: {err}'[:300]"
   ]
  },
  "planner/overview.py": {
-  "class": [
-   "type(err).__name__",
-   "type(err).__name__",
-   "type(err).__name__",
-   "type(err).__name__"
-  ],
-  "phrase": [
-   "soon: The next report comes soon."
-  ],
   "slice": [
    "response.text[:300]"
   ]
  },
  "planner/plan_api.py": {
-  "class": [
-   "type(err).__name__"
-  ],
   "slice": [
    "str(err)[:500]"
   ]
@@ -118,14 +88,6 @@
   ]
  },
  "planner/service.py": {
-  "class": [
-   "type(err).__name__",
-   "type(err).__name__",
-   "type(err).__name__"
-  ],
-  "phrase": [
-   "in a moment: the update could not be written: {}. Ask again in a moment"
-  ],
   "words": [
    "'pick one' in (task.get('status_reason') or '')"
   ]
@@ -150,10 +112,6 @@
   ]
  },
  "planner/user_keys_api.py": {
-  "class": [
-   "type(err).__name__",
-   "type(err).__name__"
-  ],
   "slice": [
    "str(said.get('detail') or said.get('error') or answer.text)[:300]"
   ]
