@@ -11,7 +11,7 @@ import { IssueLink, PrLink } from "./ui";
 export function Said({ served, raw, inline = false }: { served?: Partial<Served> | null; raw?: string | null; inline?: boolean }) {
   const written = (served?.raw ?? raw ?? "").trim();
   // A record from before the server sent a sentence is cleaned here, inside Said only.
-  const text = local(served?.voices ? sayServed(served) : say(written), served?.until);
+  const text = local(served?.wordings || served?.voices ? sayServed(served) : say(written), served?.until);
   if (!text) return null;
   // Inside a sentence the page draws the fold once, after its paragraph (SaidDetails).
   const drawn = withRefs(text, served?.refs);
@@ -60,7 +60,7 @@ function local(text: string, until?: string | null): string {
 // The fold for a sentence drawn inline: the text as written, when it says more than the sentence.
 export function SaidDetails({ served, raw }: { served?: Partial<Served> | null; raw?: string | null }) {
   const written = (served?.raw ?? raw ?? "").trim();
-  const text = local(served?.voices ? sayServed(served) : say(written), served?.until);
+  const text = local(served?.wordings || served?.voices ? sayServed(served) : say(written), served?.until);
   return written && written !== text ? <Details>{written}</Details> : null;
 }
 

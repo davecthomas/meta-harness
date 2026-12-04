@@ -161,3 +161,28 @@ def test_every_kind_that_names_a_pull_request_an_issue_or_a_task_serves_it_in_re
 def test_a_sentence_with_no_kind_or_no_facts_has_no_refs() -> None:
     assert said.served("a raw reason")["refs"] == []
     assert said.served(None, "merged", {})["refs"] == []
+
+
+def test_a_goal_is_served_the_sentences_for_its_wait_with_the_next_sweep_as_until() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from meta_harness import said as s
+
+    swept = datetime.now(UTC).isoformat()
+    waits = s.awaited(swept, 3600)
+    assert waits["tasks"]["kind"] == "goal_tasks_awaited"
+    assert waits["issues"]["kind"] == "goal_issues_awaited"
+    due = datetime.fromisoformat(waits["tasks"]["until"])
+    assert abs(due - (datetime.fromisoformat(swept) + timedelta(hours=1))) < timedelta(seconds=1)
+    assert f"{due:%H:%M} UTC" in waits["tasks"]["text"]
+    for found in waits.values():
+        assert s.refused(found["text"]) == []
+        assert s.leaks(found["text"]) == []
+
+
+def test_a_goal_with_no_sweep_time_promises_no_time() -> None:
+    from meta_harness import said as s
+
+    for waits in (s.awaited(None, 60), s.awaited("not a time", 60), s.awaited("2020-01-01T00:00:00+00:00", 60)):
+        assert waits["tasks"]["until"] is None
+        assert "its next sweep" in waits["tasks"]["text"]
