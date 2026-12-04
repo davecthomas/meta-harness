@@ -421,29 +421,37 @@ class RunTask:
             if isinstance(err.cause, CancelledError):
                 await self._task_status("canceled", "the RunTask workflow was canceled", kind="run_canceled")
             else:
-                workflow.logger.error("%s failed: %s", self._where(), err.cause or err)
                 kind, facts = _error_kind(err.cause or err)
+                workflow.logger.error("%s failed: %s", self._where(), err.cause or err, extra=_outcome_mark(kind))
                 await self._task_status("failed", capped(str(err.cause or err)), kind=kind, facts=facts)
             raise
         except ApplicationError as err:
-            workflow.logger.error("%s failed: %s", self._where(), err)
             kind, facts = self._why or _error_kind(err)
+            workflow.logger.error("%s failed: %s", self._where(), err, extra=_outcome_mark(kind))
             await self._task_status("failed", capped(str(err)), kind=kind, facts=facts)
             raise
         pr_url = result.published.pr_url if result.published else ""
         kind, facts = self._why or ("run_finished", {})
         facts = {**_pr_facts(pr_url), **facts}
         if result.outcome == "review_unresolved":
-            workflow.logger.warning("%s ended review_unresolved: %s", self._where(), result.outcome_reason)
+            workflow.logger.warning(
+                "%s ended review_unresolved: %s", self._where(), result.outcome_reason, extra={"problem": "work"}
+            )
             await self._task_status("review_unresolved", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome in ("merged", "planned", ALREADY_DONE):
             await self._task_status("closed", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome == "merge_checks_failed":
-            workflow.logger.error("%s failed: %s", self._where(), result.outcome_reason)
+            workflow.logger.error("%s failed: %s", self._where(), result.outcome_reason, extra={"problem": "work"})
             await self._task_status("failed", capped(result.outcome_reason), pr_url, kind=kind, facts=facts)
         elif pr_url:
             if result.outcome == "unreviewed" or "GitHub would not merge" in result.outcome_reason:
-                workflow.logger.warning("%s ended %s: %s", self._where(), result.outcome, result.outcome_reason)
+                workflow.logger.warning(
+                    "%s ended %s: %s",
+                    self._where(),
+                    result.outcome,
+                    result.outcome_reason,
+                    extra={"problem": "work"},
+                )
             reason = result.outcome_reason or "the run finished"
             await self._task_status("ready", reason, pr_url, kind=kind, facts=facts)
         else:
@@ -2125,6 +2133,7 @@ class RunTask:
                 loop.head[:12],
                 "refused" if merged.state == "blocked" else "a conflict",
                 merged.detail,
+                extra={"problem": "work"},
             )
         if merged.state == "merged":
             merged.detail = f"{said} {_first_upper(pr)} merged."
@@ -2528,6 +2537,15 @@ ERROR_KINDS = {
 
 # The kind of an activity's error of a type ERROR_KINDS does not name.
 UNKNOWN_ERROR = "run_error"
+
+
+def _outcome_mark(kind: str) -> dict[str, str]:
+    """How System health counts a task's failure (docs/specs/system-health.md): one whose kind the workflow decided
+    is that task's own outcome (work). An error of no known kind may be Muxxy's bug, and a system that is down is
+    an outage: both stay unmarked, so the rules decide."""
+    if kind in (UNKNOWN_ERROR, "run_system_down"):
+        return {}
+    return {"problem": "work"}
 
 
 def _error_kind(err: BaseException) -> tuple[str, dict]:

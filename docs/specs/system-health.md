@@ -54,9 +54,11 @@ Otherwise the first matching rule wins:
 
 An unmarked error is a defect even when it names one task or goal. The update-cap error in Why names only
 g-073fb2a27c1c, and it is a Muxxy bug. A log site that reports one task's own outcome, such as a run that
-ended `review_unresolved`, marks it `extra={"problem": "work"}`. A test lists every `log.warning` and
-`log.error` in `src/` that has no mark and fails when the list grows, so new code marks a kind when it knows
-one.
+ended `review_unresolved`, marks it `extra={"problem": "work"}`. It marks only an outcome the code decided: a
+failure of no known kind stays unmarked, since it may be Muxxy's. A work mark on a problem that named 10 or more
+different tasks or goals in a week is a defect, since one template every task shares can hide a bug failing them
+all. A test lists every warning and error log call in `src/` that has no mark, `log.log` with a level that can be a
+warning included, and fails when the list grows, so new code marks a kind when it knows one.
 
 ### Priority
 

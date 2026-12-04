@@ -1,6 +1,7 @@
 """A logged problem's kind and priority, from its log call's mark and its sightings (docs/specs/system-health.md).
 
-The kind decides what happens to a problem. A log call that knows its kind marks it, and that mark wins. Otherwise
+The kind decides what happens to a problem. A log call that knows its kind marks it, and that mark wins, but for a
+work mark on a problem that named WORK_SPREAD or more tasks or goals in a week, which is Muxxy's. Otherwise
 the first rule that matches decides: an outside system's outage behind it; a warning that names the same few tasks
 or goals, which belongs to that work; and every other problem, which is a defect Muxxy may file and fix.
 
@@ -24,6 +25,9 @@ ERRORS = ("ERROR", "CRITICAL")
 STOPPING = ("scheduler", "run service")
 # How many different tasks or goals a warning may name in a week and still belong to that work.
 SPREAD_WEEK = 3
+# How many different tasks or goals a problem its log call marked work may name in a week and still be theirs.
+# Past it, one template that every task shares (a run that failed, a review left unresolved) is Muxxy's.
+WORK_SPREAD = 10
 # The longest gap between two sightings of a problem that goes on: the reporter holds a problem an hour, then
 # sends at its next record, so a problem every fifty minutes is sent about every hundred.
 GAP = timedelta(hours=2)
@@ -54,6 +58,8 @@ class Sighting:
 def kind(mark: str | None, sightings: list[Sighting], outage: bool) -> str:
     """The problem's kind from its mark and its last week of sightings. outage: an outside system's outage is
     behind it (actions.waits_out)."""
+    if mark == WORK and len({n for s in sightings for n in s.named}) >= WORK_SPREAD:
+        return DEFECT
     if mark in (SETUP, WORK, DEFECT):
         return mark
     if outage:

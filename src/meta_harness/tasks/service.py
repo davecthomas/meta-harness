@@ -315,8 +315,16 @@ def create_app(
         if task["status"] != previous:
             if task["status"] in LOGGED_STATUSES:
                 level = logging.ERROR if task["status"] == "failed" else logging.WARNING
+                # A task's own outcome is work (docs/specs/system-health.md). A failure is left unmarked: the task
+                # service cannot tell a task's own failure from a bug in Muxxy, and the workflow's log can.
                 log.log(
-                    level, "task %s is %s (was %s): %s", task["id"], task["status"], previous, task["status_reason"]
+                    level,
+                    "task %s is %s (was %s): %s",
+                    task["id"],
+                    task["status"],
+                    previous,
+                    task["status_reason"],
+                    extra={} if task["status"] == "failed" else {"problem": "work"},
                 )
             events.emit(
                 "task_status_changed",

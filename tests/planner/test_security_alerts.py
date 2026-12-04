@@ -86,6 +86,25 @@ def test_a_repo_whose_alerts_cannot_be_read_is_logged_with_what_to_grant(repo, m
         assert asyncio.run(security_alerts.file_all(WritingTracker(), Events())) == []
 
     assert "Grant the GitHub App read access to code scanning alerts and Dependabot alerts" in caplog.text
+    # A grant only the sysadmin can give: System health counts it as setup, never a defect.
+    assert [r.problem for r in caplog.records if "security alerts" in r.getMessage()] == ["setup"]
+
+
+def test_a_permission_github_has_not_granted_is_setup_and_an_outage_is_not(repo, monkeypatch, caplog):
+    """GitHub answers 422 "The permissions requested are not granted to this installation" (production,
+    2026-12-04), and 5xx for its own trouble, which is no grant of the sysadmin's."""
+    cases = (
+        (422, 'answered 422: {"message":"The permissions requested are not granted to this installation."}', "setup"),
+        (422, 'answered 422: {"message":"Validation Failed"}', None),
+        (502, "answered 502", None),
+    )
+    for status, said, mark in cases:
+        caplog.clear()
+        _serve(monkeypatch, code_host.CodeHostError(f"GitHub {said}", retryable=False, status=status))
+        with caplog.at_level("WARNING", logger="meta_harness.planner"):
+            asyncio.run(security_alerts.file_all(WritingTracker(), Events()))
+        found = [getattr(r, "problem", None) for r in caplog.records if "security alerts" in r.getMessage()]
+        assert found == [mark], said
 
 
 async def test_the_code_hosts_alerts_are_read_as_one_list_and_a_kind_turned_off_gives_none(monkeypatch):

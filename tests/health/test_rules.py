@@ -67,3 +67,19 @@ def test_a_problem_the_lines_made_high_falls_only_after_a_day_under_all_of_them(
     # A line that holds again in the quiet day starts the day over.
     again = rules.priority(rules.DEFECT, [seen(0.1, count=25)], lines, later, quiet)
     assert again == Priority(rules.HIGH, rules.BY_LINES)
+
+
+def test_a_work_mark_that_names_ten_tasks_in_a_week_is_muxxys():
+    """Review of the marks fix: one template every task shares hid a bug failing many tasks as work."""
+    nine = [seen(n, named=(f"t-0000000000{n:02d}",)) for n in range(9)]
+    assert rules.kind("work", nine, outage=False) == rules.WORK
+    ten = [*nine, seen(10, named=("t-000000000010",))]
+    assert rules.kind("work", ten, outage=False) == rules.DEFECT
+
+
+def test_a_failure_the_workflow_decided_is_work_and_one_of_no_known_kind_is_left_to_the_rules():
+    from meta_harness.run_service.workflows import UNKNOWN_ERROR, _outcome_mark
+
+    assert _outcome_mark("spend_limit_used") == {"problem": "work"}
+    assert _outcome_mark(UNKNOWN_ERROR) == {}
+    assert _outcome_mark("run_system_down") == {}
