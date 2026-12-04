@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../theme";
-import { call, SIGNED_OUT } from "../client";
+import { ApiError, call, SIGNED_OUT } from "../client";
 import { SignIn } from "../features/auth/SignIn";
 import { AdminProvider } from "./Role";
 import { ErrorAlert } from "./ui";
@@ -69,4 +69,16 @@ test("the sign-in screen says the session ended, when it did", () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ google_client_id: null }), { status: 200 })));
   show(<SignIn onSignedIn={() => undefined} expired />);
   expect(screen.getByTestId("session-ended").textContent).toContain("Sessions last 36 hours");
+});
+
+test("an ApiError shows the remedy sentence of its detail, whole", () => {
+  show(<ErrorAlert error={new ApiError(409, "The goal is canceled. Start a new goal to try again.")} />);
+  expect(screen.getByText("The goal is canceled. Start a new goal to try again.")).toBeTruthy();
+  expect(screen.queryByTestId("said-details")).toBeNull();
+});
+
+test("another error reads as unreachable, with its message under Details", () => {
+  show(<ErrorAlert error={new TypeError("Failed to fetch")} />);
+  expect(screen.getByText("Muxxy could not be reached. Try again.")).toBeTruthy();
+  expect(screen.getByTestId("said-details").textContent).toContain("Failed to fetch");
 });

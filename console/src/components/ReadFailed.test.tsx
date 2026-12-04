@@ -6,6 +6,8 @@ import { SupervisorHealth } from "../features/overview/SupervisorHealth";
 import { TodaySpend } from "../features/overview/Overview";
 import { Activity } from "../features/repos/Activity";
 import { theme } from "../theme";
+import { ApiError } from "../client";
+import { errorText } from "./ReadFailed";
 
 // A section that could not read what it lists says so. It never shows nothing, or its empty state, in place of
 // a failure: "none" must mean there are none.
@@ -26,4 +28,9 @@ test.each([
     </MantineProvider>,
   );
   expect((await screen.findByTestId("read-failed")).textContent).toMatch(said);
+});
+
+test("errorText keeps an ApiError's detail and hides any other message", () => {
+  expect(errorText(new ApiError(502, "The planner did not answer. Try again."))).toBe("The planner did not answer. Try again.");
+  expect(errorText(new TypeError("Failed to fetch"))).toBe("Muxxy could not be reached. Try again.");
 });
