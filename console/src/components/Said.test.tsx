@@ -13,7 +13,7 @@ const served = (refs: object[]) => ({
   text: "Pull request #12 merged.",
   raw: "",
   kind: "merged",
-  voices: { "casual.low": "Pull request #12 merged. Its checks passed." },
+  wordings: { "casual.low": "Pull request #12 merged. Its checks passed." },
   refs,
 }) as never;
 
@@ -24,7 +24,7 @@ test("Said draws a pull request ref as a link", () => {
 });
 
 test("Said draws a goal ref as a link, and a ref the sentence lacks as nothing", () => {
-  show(<Said served={{ voices: { "casual.low": "The goal Dim text ended." }, refs: [
+  show(<Said served={{ wordings: { "casual.low": "The goal Dim text ended." }, refs: [
     { type: "goal", label: "Dim text", address: "/goals/g-1" },
     { type: "issue", label: "github:o/r#9", address: "github:o/r#9" },
   ] } as never} />);

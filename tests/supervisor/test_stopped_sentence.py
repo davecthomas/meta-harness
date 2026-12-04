@@ -10,14 +10,16 @@ from meta_harness import said
 from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
-VOICES = [{"tone": tone, "detail": detail} for tone in said.voices.TONES for detail in said.voices.DETAILS]
+TONE_DETAILS = [
+    {"tone": tone, "detail": detail} for tone in said.voice_settings.TONES for detail in said.voice_settings.DETAILS
+]
 
 
 @pytest.mark.parametrize("stop", sorted(said.STOPS))
 @pytest.mark.parametrize("kind", ["failed", "set_aside"])
 def test_a_stopped_tasks_sentence_names_what_stopped_it_and_what_lets_it_go_on(kind: str, stop: str):
     found, goes_on = said.STOPS[stop]
-    for voice in VOICES:
+    for voice in TONE_DETAILS:
         text = said.say("", voice, kind, {"stop": stop}).text
         assert said.breaks(text) == [], (kind, stop, text)
         assert "set aside" not in text and "would fail" not in text
