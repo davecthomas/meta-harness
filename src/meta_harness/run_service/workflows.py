@@ -828,6 +828,14 @@ class RunTask:
             limit, spent = first.limit, first.spent
         if published is not None and not published.pr_url:
             nothing = f"run {attempt} finished, but pi changed nothing in {prepared.repo}"
+            # The agent said the sandbox, its profile or a missing permission stopped it. Another model, a
+            # stronger one or a split meets the same wall, so the task records the cause and asks a person.
+            # Behind a patch: it skips the already-done check's activities.
+            if harness.end_reason == "blocked" and workflow.patched("sandbox-blocked"):
+                wall = harness.blocked or {}
+                what, needs = str(wall.get("what") or ""), str(wall.get("needs") or "")
+                self._because("sandbox_blocked", run=attempt, what=what, needs=needs)
+                raise _failed(f"run {attempt} ended blocked: {what}; it needs {needs}"[:500], attempts)
             # A run changes nothing when it could not do the work, and also when the base branch has the work
             # already: another task, or a person, merged it first. Failing the second sends the task round its
             # retries for work that is done. So another model reads the base branch and says which it is.

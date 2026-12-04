@@ -150,6 +150,8 @@ class Script:
     # What cleanup_run reads off a run's grant: None for a cost no one learned.
     cleanup_cost: str | None = "0"
 
+    # What the agent's blocked tool reported: the first run ends `blocked` with it, and changes nothing.
+    run_blocked: dict | None = None
     runs: list[HarnessRequest] = field(default_factory=list)
     prompts: list[LoopPromptRequest] = field(default_factory=list)
     waited_on: list[str] = field(default_factory=list)
@@ -200,6 +202,24 @@ class Script:
                     activity.heartbeat()
                     await asyncio.sleep(0.05)
             review = None
+            if self.run_blocked is not None and request.prompt == "task":
+                return HarnessResult(
+                    attempt=1,
+                    run_id=request.run_id,
+                    status="FINISHED",
+                    end_reason="blocked",
+                    reattached=False,
+                    turns=2,
+                    failed_calls=1,
+                    tokens_in=10,
+                    tokens_out=5,
+                    usd=1.0,
+                    files_changed=[],
+                    answer=None,
+                    spend_limit_usd=request.spend_limit_usd,
+                    grant_spent_usd=self.run_cost,
+                    blocked=self.run_blocked,
+                )
             if request.prompt in ("review", "already_done"):
                 review = self.verdicts.pop(0)
             if request.prompt == "security":
@@ -1051,6 +1071,20 @@ async def test_a_run_that_changes_nothing_is_closed_as_already_done_when_another
     assert (asked.kind, asked.answer) == ("already_done", "done")
     assert script.runs[1].branch == "" and script.policy_asked_for == ["claude:sonnet"], "another model checks"
     assert [a.pr_review for a in result.attempts] == [True, False], "the check is no review of a pull request"
+
+
+async def test_a_run_that_ends_blocked_and_changed_nothing_fails_at_once_with_what_it_needed(env):
+    wall = {"what": "the sandbox refused api.example.com with a 403", "needs": "egress to api.example.com"}
+    script = Script(run_changes_nothing=True, run_blocked=wall, verdicts=[ALREADY])
+
+    with pytest.raises(WorkflowFailureError) as failed:
+        await _run(env, script)
+
+    said = str(failed.value.cause)
+    assert "ended blocked" in said and wall["what"] in said and wall["needs"] in said
+    assert "changed nothing" not in said
+    # One run: no check of the base branch, no stronger model, no second try.
+    assert len(script.runs) == 1 and script.prompts == [] and script.policy_asked_for == []
 
 
 async def test_a_run_that_changes_nothing_still_fails_when_the_base_does_not_have_the_work(env):

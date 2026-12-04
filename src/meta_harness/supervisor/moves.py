@@ -40,6 +40,8 @@ MOVES = {
     # What only a person can give. Each button goes to where it is given.
     "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub again.",
     "add_model_key": "Open Settings at Model keys, to add a model key.",
+    "edit_issue": "Open the task's issue on the code host, to edit what it asks for.",
+    "open_egress_setting": "Open Settings at the egress setting, to allow what the agent needed.",
     "install_app": "Open GitHub at Muxxy's GitHub App, to install it on the repository or give it access.",
     # What a task's own page holds a form for: each is a move like any other, drawn by its own panel.
     "raise_task_budget": "Raise the task's spend limit, or its goal's budget, so the held run starts.",
@@ -79,6 +81,7 @@ PERMISSION_MOVES = {
     "needs_github_connection": "reconnect_github",
     "needs_model_key": "add_model_key",
     "needs_github_app": "install_app",
+    "needs_sandbox_change": "open_egress_setting",
 }
 
 
@@ -88,6 +91,8 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
     conflict = facts.mergeable == "conflict"
     if situation in ON_THE_PAGE:
         return ON_THE_PAGE[situation]
+    if situation == "needs_sandbox_change":
+        return ("edit_issue", "open_egress_setting", "retry", "cancel")
     if situation in PERMISSION_MOVES:
         return (PERMISSION_MOVES[situation], "retry", "cancel")
     if situation == "review_clean_conflict":
