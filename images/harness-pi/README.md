@@ -142,7 +142,8 @@ Each event has `id`, `type`, `run_id`, `time` and `data`.
 | `tool_result` | `tool_call_id`, `tool`, `is_error`, `output`, `duration_ms` |
 | `file_changed` | `path`, `tool`, after a `write` or `edit` that succeeded |
 | `compacted` | `reason` |
-| `turn_finished` | `turn`, `stop_reason`, the assistant `text`, the number of `tool_calls` |
+| `model_text` | `turn`, the assistant `text` as its model call returns, before the turn's tools run |
+| `turn_finished` | `turn`, `stop_reason`, the assistant `text`, the number of `tool_calls`, and `text_shown` when `model_text` already sent that text |
 | `review_submitted` | A review run's `verdict` (`clean` or `changes`), `summary`, `findings`, each a `path`, `line`, `body` and `blocking`, and `previous`, each earlier finding's `id` with `fixed` true or false, from `submit_review` |
 | `heartbeat` | `turns`, `elapsed_ms` |
 | `run_finished` | `status`, `end_reason`, `error`, `turns`, `elapsed_ms`, `usage`, `review`: the verdict from `submit_review`, or null, and `blocked`: `what` and `needs` from `blocked`, or null |

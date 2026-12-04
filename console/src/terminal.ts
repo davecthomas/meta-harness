@@ -10,13 +10,73 @@ export interface Line {
   text: string;
   // The run the event belongs to, if any.
   run?: string | null;
-  // Text the line opens to, shown collapsed under it: a run's full prompt.
+  // Text the line opens to, shown under it: a run's full prompt, or the rest of a command's output.
   detail?: string;
+  // Starts closed, as a long output does; a prompt starts open.
+  folded?: boolean;
 }
 
 function short(value: unknown, n: number): string {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   return text.length > n ? text.slice(0, n) + "…" : text;
+}
+
+// How many lines of a command's output show before the rest folds away.
+const OUTPUT_LINES = 6;
+
+// The text the harness sent: a string, or for one over its limit, `{truncated, chars, preview}`
+// (images/harness-pi/server/harness.ts preview), whose cut-off part is said.
+function sent(value: unknown): { text: string; cut: number } {
+  if (value && typeof value === "object" && "preview" in (value as Record<string, unknown>)) {
+    const v = value as { preview?: unknown; chars?: unknown };
+    const text = String(v.preview ?? "");
+    return { text, cut: Math.max(0, Number(v.chars) - text.length || 0) };
+  }
+  return { text: typeof value === "string" ? value : value == null ? "" : JSON.stringify(value), cut: 0 };
+}
+
+// A tool call's arguments as an object, also when the harness cut them to a preview of their JSON: the fields
+// it can still read whole, such as a command, come back from that preview.
+function argsOf(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !("preview" in (value as Record<string, unknown>))) return value as Record<string, unknown>;
+  const { text } = sent(value);
+  const found: Record<string, unknown> = {};
+  for (const key of ["command", "path", "pattern"]) {
+    const match = new RegExp(`"${key}":"((?:\\\\.|[^"\\\\])*)`).exec(text);
+    if (match) {
+      try { found[key] = JSON.parse(`"${match[1]}"`); } catch { found[key] = match[1]; }
+    }
+  }
+  return found;
+}
+
+// A tool call as a person reads it: a command as it would be typed, a file tool with its file.
+export function callText(tool: string, value: unknown): string {
+  const args = argsOf(value);
+  const at = (key: string) => (typeof args[key] === "string" ? String(args[key]) : "");
+  if (tool === "bash" && at("command")) return `$ ${at("command")}`;
+  if (at("path") && at("pattern")) return `${tool} ${at("pattern")} in ${at("path")}`;
+  if (at("path")) return `${tool} ${at("path")}`;
+  if (at("pattern")) return `${tool} ${at("pattern")}`;
+  return `${tool} ${short(value ?? {}, 160)}`;
+}
+
+// A command's output with its own line breaks: its first lines, and the rest folded under them.
+function output(e: MhEvent, kind: LineKind, value: unknown): Line {
+  const { text, cut } = sent(value);
+  const all = text.replace(/\s+$/, "").split("\n");
+  const time = e.time_utc.slice(11, 19);
+  const first = all.slice(0, OUTPUT_LINES).map((l) => `  ${l}`).join("\n");
+  const more = all.length - OUTPUT_LINES;
+  const left = cut > 0 ? `${cut.toLocaleString()} more characters were not kept` : "";
+  if (more <= 0) return { position: e.position, kind, text: `${time}${first ? `\n${first}` : " (no output)"}${left ? `\n  … ${left}` : ""}` };
+  return {
+    position: e.position,
+    kind,
+    text: `${time}\n${first}\n  … ${more} more line${more === 1 ? "" : "s"}`,
+    detail: all.slice(OUTPUT_LINES).join("\n") + (left ? `\n… ${left}` : ""),
+    folded: true,
+  };
 }
 
 // How one event reads in a terminal, or null for events a terminal leaves out.
@@ -35,14 +95,17 @@ export function describe(e: MhEvent): Line | null {
       // A call that failed carries its error, and no model, tokens or cost.
       if (!p.model) return line("error", `model call failed after ${p.latency_ms ?? "?"}ms: ${short(p.error ?? p.error_code ?? "no answer", 240)}`);
       return line("model", `model ${modelName(p)}  in ${p.input_tokens}  out ${p.output_tokens}  ${usd(p.usd)}  ${p.latency_ms}ms`);
-    case "tool_call": return line("tool", `$ ${p.tool} ${short(p.args ?? {}, 160)}`);
-    case "tool_result": return line(p.is_error ? "error" : "result", `  ${short(p.output ?? "", 240)}`);
+    case "tool_call": return line("tool", callText(String(p.tool ?? ""), p.args));
+    case "tool_result": return output(e, p.is_error ? "error" : "result", p.output);
+    // The model's words, sent as each model call returns, before its tools run.
+    case "model_text": return line("text", sent(p.text).text);
     case "file_changed": return line("file", `M ${p.path}`);
     case "tests_run": return line(p.passed === false ? "error" : "result", `tests ${short(p, 200)}`);
     case "guardrail_blocked": return line("error", `guardrail blocked ${short(p, 200)}`);
     case "compacted": return line("info", "context compacted");
     case "plan_updated": return line("info", `plan: ${(p.steps ?? []).map((s: { step: string; status: string }) => `${s.status === "done" ? "[x]" : s.status === "in_progress" ? "[>]" : "[ ]"} ${s.step}`).join("  ")}`);
-    case "turn_finished": return p.text ? line("text", String(p.text)) : null;
+    // A turn's words, unless model_text already showed them as they came.
+    case "turn_finished": return p.text && !p.text_shown ? line("text", sent(p.text).text) : null;
     case "run_finished": return line(p.status === "FINISHED" ? "status" : "error", `run ${p.status} (${p.end_reason ?? ""})${p.error ? ": " + p.error : ""}`);
     // A wait for the code host's checks prints nothing while it lasts, so its start and its end are said.
     case "attempt_finished": {
