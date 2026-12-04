@@ -25,6 +25,22 @@ from meta_harness.planner import voice as voices
 # How many words a reason may run to at each level of detail. High keeps every clause, cleaned.
 WORDS = {"low": 30, "medium": 50, "high": 120}
 
+# The longest a reason may run, in characters. The only real limit is Temporal's payload (2 MB for one, with the
+# rest of the record beside the reason), so the cap leaves a wide margin and cuts only a runaway reason.
+REASON_CAP = 20_000
+
+_SENTENCE_END = re.compile(r"[.?!\u2026](?=\s|$)")
+
+
+def capped(reason: str, cap: int = REASON_CAP) -> str:
+    """The reason whole when it fits `cap`, else cut at the last sentence end within it (at the cap when none)."""
+    if len(reason) <= cap:
+        return reason
+    head = reason[:cap]
+    ends = [m.end() for m in _SENTENCE_END.finditer(head)]
+    return head[: ends[-1]] if ends else head.rstrip()
+
+
 # Reasons whose plain words are known: the first pattern that matches the raw reason gives the words.
 KNOWN: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
     (
