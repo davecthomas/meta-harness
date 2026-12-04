@@ -3,6 +3,7 @@ import { Button, SegmentedControl, Table, Text, Tooltip } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { usd } from "../../money";
 import { candidateName } from "../tasks/path";
 import type { ReviewerRow } from "./api";
@@ -33,7 +34,7 @@ export function ReviewersPage() {
   useEffect(() => {
     setRows(null);
     setError(null);
-    api.reviewers(Number(days)).then((found) => setRows(found.reviewers), (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.reviewers(Number(days)).then((found) => setRows(found.reviewers), (err) => setError(errorText(err)));
   }, [days]);
   return (
     <>
