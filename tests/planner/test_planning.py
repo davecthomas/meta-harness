@@ -211,6 +211,55 @@ def test_approving_creates_the_issues_in_order_with_the_goals_label_and_starts_t
     assert client.put(f"/v1/goals/{goal['id']}/plan", json={"drafts": []}, headers=OPERATOR).status_code == 409
 
 
+def test_a_plan_only_goal_creates_its_issues_on_approval_then_stops_with_nothing_built(world):
+    client, events, tracker, tasks = world
+    goal = _feature(client, plan_only=True)
+    assert goal["plan_only"] is True
+    _planned(client, events, tasks, goal, [draft("api", ("store",)), draft("store")])
+
+    approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
+
+    assert approved.status_code == 200, approved.text
+    assert [i.title for i in tracker.created] == ["Build store", "Build api"]
+    after = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    # Its issues are the goal's, and it waits, paused and never started, for Build this plan.
+    assert after["status"] == "paused" and after["plan_approved_at"] and not after["started_at"]
+    assert {i["ref"] for i in after["issues"]} == {i.ref for i in tracker.created}
+    assert after["moves"] == ["build", "cancel"]
+    # A paused goal is not swept: it starts no task for the issues it planned.
+    assert client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 409
+    assert [t for t in tasks.tasks.values() if t["task_type"] != "plan"] == []
+
+
+def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world):
+    client, events, tracker, tasks = world
+    goal = _feature(client, plan_only=True)
+    _planned(client, events, tasks, goal, [draft("store")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    plans_before = [t["id"] for t in tasks.tasks.values() if t["task_type"] == "plan"]
+
+    built = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
+
+    assert built.status_code == 200, built.text
+    assert built.json()["status"] == "active" and built.json()["plan_only"] is False
+    assert built.json()["started_at"]
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    [issue] = tracker.created
+    assert [t["external_ref"] for t in tasks.tasks.values() if t["task_type"] != "plan"] == [issue.ref]
+    assert [t["id"] for t in tasks.tasks.values() if t["task_type"] == "plan"] == plans_before
+
+
+def test_plan_only_is_dropped_on_a_goal_that_is_not_planned(world):
+    client, _, _, _ = world
+    created = client.post(
+        "/v1/goals",
+        json={"statement": "Fix bugs", "repos": [REPO], "label": "bugs", "modality": "fix", "plan_only": True},
+        headers=OPERATOR,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["plan_only"] is False
+
+
 # The goal's parent: the issue its plan's issues are created under, such as a Jira epic.
 PARENT = "github:davecthomas/meta-harness#900"
 

@@ -108,14 +108,17 @@ def test_a_stage_that_fails_passes_the_text_on_and_a_blocker_stops_the_post(monk
 
     monkeypatch.setattr(stages, "STAGES", (Broken(), stages.Redact()))
     made = _prepare(f"keep going {GH_TOKEN}")
-    assert made == "keep going [redacted]" and made.report[0].error == "RuntimeError: no disk"
+    assert made == "keep going [redacted]" and made.report[0].error == "no disk"
 
     monkeypatch.setattr(stages, "STAGES", (Stops(),))
     with pytest.raises(outbound.Blocked, match="the review stage stopped the text: it names a production host"):
         _prepare("see db-prod-7")
     monkeypatch.setattr(Stops, "run", Broken.run)
-    with pytest.raises(outbound.Blocked, match="could not check the text .* so it was not posted. Try again"):
+    with pytest.raises(outbound.Blocked, match="could not check the text, so it was not posted. Try again"):
         _prepare("anything")
+    with pytest.raises(outbound.Blocked) as blocked:
+        _prepare("anything")
+    assert "RuntimeError" not in str(blocked.value) and "no disk" not in str(blocked.value)
 
 
 def test_every_adapter_that_writes_to_the_outside_refuses_text_that_skipped_the_pipeline():

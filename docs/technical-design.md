@@ -876,6 +876,13 @@ created at `ask` or `yolo`.
 
 Approval creates the plan's issues, then makes the goal `active`.
 
+A goal created with `plan_only` (New goal's "Plan and decompose the work only. Don't build yet.") stops after
+approval instead: `activate` moves it from `planning` to `paused`. Its issues exist in the tracker, and its epic stays
+open, since `epics.close` waits for `met`. No sweep takes a paused goal's issues in, so nothing is built. The console
+shows it as Planned, and its one move is **Build this plan** (`goal_moves.planned_only`). That resumes it: the goal
+becomes `active`, `plan_only` is cleared, and its first sweep builds the issues as they are in the tracker, with no
+new plan. `plan_only` is kept only on a goal that is planned.
+
 - Approval refuses an invalid plan. No plan can be approved or edited while a planning run is drafting the goal's
   plan. An operator can approve with review findings open.
 - Only one approval of a goal runs at a time. It renews its claim every minute, and an unrenewed claim expires after
