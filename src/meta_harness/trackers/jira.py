@@ -1153,8 +1153,8 @@ SPEC = Supported(
                     "When closing without doing it",
                     kind="choice",
                     empty="Won't Do, or the workflow's like status",
-                    help="The status an issue moves to when Muxxy closes it without doing its work, such as when "
-                    "you remove it from a goal and close it.",
+                    help="The status an issue moves to when Muxxy closes it without doing its work, as when you "
+                    "remove it from a goal.",
                 ),
             ],
         ),
