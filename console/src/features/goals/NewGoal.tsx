@@ -304,6 +304,8 @@ export function NewGoal() {
   const parent = parentAsked ? (trackerSettings.parent ?? "").trim() : "";
   // A goal planned into new issues gets an epic for them, where its tracker has parents and it names none.
   const [createEpic, setCreateEpic] = useState(true);
+  // A goal that only plans: approving its plan creates the issues, and nothing is built until Build this plan.
+  const [planOnly, setPlanOnly] = useState(false);
   const asksEpic = parentAsked && !parent && (source === "spec" || source === "describe");
   useEffect(() => {
     if (parentAsked) setSpec((now) => (now && "ref" in now && now.ref !== parent ? null : now));
@@ -338,7 +340,7 @@ export function NewGoal() {
         ? spec ? specName(spec) : ""
         : statement.trim().slice(0, 90);
   const planned = source !== "issues" || plansEvery;
-  const runsAnswer = `${AUTONOMY[autonomy].label}${planned && reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}`}`;
+  const runsAnswer = `${planned && planOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${planned && reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}`}`;
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
@@ -472,6 +474,7 @@ export function NewGoal() {
         ...(planned ? { adversarial_review: reviews } : {}),
         start: started,
         ...(asksEpic ? { create_epic: createEpic } : {}),
+        ...(planned && planOnly ? { plan_only: true } : {}),
         ...(source === "spec" && spec ? { spec } : {}),
         // Where its issues come from: issues that exist run as they are; anything else is planned.
         modality: source === "issues" && !untracked ? "fix" : "feature",
@@ -721,6 +724,14 @@ export function NewGoal() {
                   data-testid="create-epic"
                 />
               )}
+              {planned && (
+                <Checkbox
+                  label="Plan and decompose the work only. Don't build yet."
+                  checked={planOnly}
+                  onChange={(e) => setPlanOnly(e.currentTarget.checked)}
+                  data-testid="plan-only"
+                />
+              )}
               <Group justify="flex-end">
                 <Button rightSection={<IconArrowRight size={16} />} disabled={!madeReady} onClick={() => answer(3)}>Continue</Button>
               </Group>
@@ -733,6 +744,9 @@ export function NewGoal() {
               {source !== "describe" && describing}
               {asksEpic && createEpic && (
                 <Text size="sm" data-testid="creates-epic">Approving the plan creates an epic in {(trackerSettings.project ?? "").trim() || trackerTitle}, with the plan's tasks under it.</Text>
+              )}
+              {planned && planOnly && (
+                <Text size="sm" data-testid="plans-only">Approving the plan creates the issues, then the goal stops. Nothing is built until you press Build this plan on the goal's page.</Text>
               )}
               <div>
                 <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>

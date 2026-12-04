@@ -81,7 +81,7 @@ export function heldBy(thing: (Holdable & { task_id?: string | null }) | null | 
 }
 
 // The status a goal's badge shows: one an outside system holds says that, whatever its own status.
-export function goalBadge(goal: Pick<Goal, "status" | "started_at" | "standing">): string {
+export function goalBadge(goal: Pick<Goal, "status" | "started_at" | "standing" | "plan_only" | "plan_approved_at">): string {
   return heldBy(goal) ? "waits_outside" : goalStatus(goal);
 }
 

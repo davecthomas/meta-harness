@@ -451,6 +451,25 @@ test.each([[true], [false]])("a described goal on a tracker with parents asks fo
   expect(created[0].create_epic).toBe(wanted);
 });
 
+const PLAN_ONLY = "Plan and decompose the work only. Don't build yet.";
+
+test.each([[true], [false]])("a planned goal offers to plan only, off by default, and says nothing will be built: %s", async (wanted) => {
+  const created: Record<string, unknown>[] = [];
+  await describeOn(PARENTS, created);
+  const box = screen.getByRole("checkbox", { name: PLAN_ONLY }) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  if (wanted) fireEvent.click(box);
+  await next(3);
+
+  await screen.findByRole("heading", { name: "Add a CSV export" });
+  if (wanted) expect(screen.getByTestId("plans-only").textContent).toContain("Nothing is built until you press Build this plan");
+  else expect(screen.queryByTestId("plans-only")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+  await waitFor(() => expect(created.length).toBe(1));
+  if (wanted) expect(created[0].plan_only).toBe(true);
+  else expect(created[0]).not.toHaveProperty("plan_only");
+});
+
 test("a tracker with no parents asks for no epic and sends no choice", async () => {
   const created: Record<string, unknown>[] = [];
   await describeOn(TRACKERS, created);

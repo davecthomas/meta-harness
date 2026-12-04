@@ -38,7 +38,7 @@ GOAL_COLUMNS = (
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
-    "create_epic, epic_ref, source"
+    "create_epic, epic_ref, source, plan_only"
 )
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
@@ -111,6 +111,8 @@ class NewGoal:
     # What the goal was created from, saved once: label names, a spec's name, an epic's key, "prompt",
     # "picked issues" or "assigned issues". Never the prompt's text. None: not known.
     source: list[str] | None = None
+    # True: approving the plan creates its issues, and the goal then stops, paused, with nothing built.
+    plan_only: bool | None = None
 
 
 def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = None) -> None:
@@ -150,8 +152,8 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
             f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
-            f"create_epic, source) VALUES (%s, %s, %s, %s, %s, %s, 'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, "
-            f"%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"create_epic, source, plan_only) VALUES (%s, %s, %s, %s, %s, %s, 'operator', %s, %s, %s, %s, "
+            f"CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {GOAL_COLUMNS}",
             (
                 new_goal_id(),
@@ -178,6 +180,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 created_by.strip().lower(),
                 goal.create_epic,
                 goal.source,
+                goal.plan_only,
             ),
         )
         return _goal(cur.fetchone())
@@ -242,7 +245,7 @@ def update(
     **fields: Any,
 ) -> tuple[dict, dict]:
     """Change title, statement, label, repos, auto_merge, priority, max_usd, budget_mode,
-    budget_overage_percent, max_parallel, strict_issues, provenance or status. Returns (goal, the fields that changed with their old values).
+    budget_overage_percent, max_parallel, strict_issues, provenance, plan_only or status. Returns (goal, the fields that changed with their old values).
 
     only_if: change nothing unless the goal's status is this one when its row is locked.
 
@@ -256,7 +259,7 @@ def update(
     can tell a goal's first start, which sweeps at once, from a resume.
     """
     allowed = {"title", "statement", "label", "repos", "auto_merge", "priority", "max_usd", "max_parallel", "status"}
-    allowed |= {"budget_mode", "budget_overage_percent", "strict_issues", "provenance", "autonomy"}
+    allowed |= {"budget_mode", "budget_overage_percent", "strict_issues", "provenance", "autonomy", "plan_only"}
     if set(fields) - allowed:
         raise GoalError(f"a goal update takes only {sorted(allowed)}")
     if "autonomy" in fields and fields["autonomy"] not in AUTONOMY:
