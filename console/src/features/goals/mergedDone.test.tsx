@@ -20,11 +20,11 @@ function counted(issues: IssueProgress[]): string {
       </MemoryRouter>
     </MantineProvider>,
   );
-  return screen.getByText(/issues done/).textContent ?? "";
+  return screen.getByText(/tasks done/).textContent ?? "";
 }
 
 test("the count, the bar and the layout read the served column: a task still running after its merge is not done", () => {
   const running = issue(1, "running");
   expect(layout([running]).column.get(running.ref)).toBe("running");
-  expect(counted([running, issue(2, "done")])).toBe("1 of 2 issues done");
+  expect(counted([running, issue(2, "done")])).toBe("1 of 2 tasks done");
 });
