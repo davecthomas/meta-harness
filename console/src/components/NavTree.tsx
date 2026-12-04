@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { StatusIcon } from "./StatusIcon";
+import { errorText } from "./ReadFailed";
 import { Link, NavLink as RouterLink, useLocation } from "react-router-dom";
 import { ActionIcon, Anchor, Box, Collapse, Group, NavLink, Text } from "@mantine/core";
 import { IconChevronRight } from "@tabler/icons-react";
@@ -160,7 +161,7 @@ export function useRows<T>(load: () => Promise<T[]>, key: string): { rows: T[] |
           setRows(found);
           setError(null);
         },
-        (err: unknown) => live && setError(err instanceof Error ? err.message : String(err)),
+        (err: unknown) => live && setError(errorText(err)),
       );
     read();
     const timer = window.setInterval(read, REFRESH_MS);
