@@ -30,6 +30,9 @@ EXCHANGE = "https://github.com/login/oauth/access_token"
 # workflow file, which a person approves first (tasks/workflow_changes.py).
 WORKFLOW_SCOPE = "workflow"
 SCOPE = f"repo {WORKFLOW_SCOPE}"
+# What each scope in SCOPE lets Muxxy do, to finish "Muxxy needs one more GitHub permission: ...". A scope added to
+# SCOPE with no entry here is said by its name.
+SCOPE_SAYS = {"repo": "to read and push to your repos", WORKFLOW_SCOPE: "to change workflow files"}
 ENV = ("MH_GITHUB_OAUTH_CLIENT_ID", "MH_GITHUB_OAUTH_CLIENT_SECRET", "MH_GITHUB_TOKEN_KEY")
 
 
@@ -53,6 +56,13 @@ def may_change_workflows(scopes: str) -> bool:
     """Whether a connection GitHub gave these scopes may push a change to a workflow file. GitHub lists them
     with commas. A connection made before the scope was asked for has to be made again."""
     return WORKFLOW_SCOPE in scopes.replace(",", " ").split()
+
+
+def missing_scopes(scopes: str) -> list[str]:
+    """The scopes in SCOPE that a connection GitHub gave these scopes lacks, in SCOPE's order. A connection made
+    before a scope joined SCOPE lacks it, and connecting again adds it."""
+    held = scopes.replace(",", " ").split()
+    return [scope for scope in SCOPE.split() if scope not in held]
 
 
 def settings() -> Settings | None:
