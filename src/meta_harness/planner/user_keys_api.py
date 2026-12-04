@@ -255,9 +255,7 @@ def register_routes(
         try:
             task = await asyncio.to_thread(tasks.get, task_id)
         except Exception as err:  # noqa: BLE001 - the task service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"the task could not be read: {err}. Try again"
-            ) from err
+            raise HTTPException(status_code=502, detail=f"the task could not be read: {err}. Try again") from err
         if not task.get("goal_id"):
             return {"owner": None, "profile_id": None}
         owner = owners.owner_of(await asyncio.to_thread(load, task["goal_id"]))

@@ -50,9 +50,7 @@ async def check(provider: str, key: str, transport: httpx.AsyncBaseTransport | N
         async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=retrying.async_transport(transport)) as client:
             status = (await client.get(url, headers=headers)).status_code
     except httpx.HTTPError:
-        raise Unchecked(
-            f"{name} could not be reached to check the key, so it was not saved. Save it again"
-        ) from None
+        raise Unchecked(f"{name} could not be reached to check the key, so it was not saved. Save it again") from None
     if status in REFUSALS[provider]:
         raise Refused(f"{name} refused this key, so it was not saved. Paste the whole key again, or get a new one")
     if status >= 300 and status not in KNOWN[provider]:

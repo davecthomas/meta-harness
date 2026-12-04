@@ -2037,9 +2037,7 @@ def create_app(
             written = await updates.write(goal, tasks, events, update_writer, asked=True)
         except updates.UpdateError as err:
             log.error("goal %s: the update an operator asked for could not be written: %s", goal_id, err)
-            raise HTTPException(
-                status_code=502, detail=f"the update could not be written: {err}. Ask again"
-            ) from err
+            raise HTTPException(status_code=502, detail=f"the update could not be written: {err}. Ask again") from err
         app.state.update_errors.pop(goal_id, None)
         return {"update": written}
 
