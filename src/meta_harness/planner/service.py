@@ -152,6 +152,7 @@ from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
 from meta_harness.health import store as health_store
+from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
 
 log = logging.getLogger("meta_harness.planner")
@@ -918,6 +919,7 @@ def create_app(
     similar_goals.check_settings()
     writing_rules.check_settings()
     charter.check_settings()
+    health_settings.check_settings()
     draft = drafter or drafting.draft_goal
 
     # What a console user is told when they start a goal before connecting GitHub. The console draws the

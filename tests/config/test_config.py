@@ -76,6 +76,7 @@ def test_every_kind_is_seeded_from_its_file_on_first_read(client):
         "skills",
         "planning",
         "task_policy",
+        "system_health",
     ]
     assert all(k["version"] == 1 and k["edited_by"] == "seed" for k in listed)
     assert client.get("/v1/config/tiers").json()["document"] == TIERS
@@ -141,6 +142,33 @@ def test_a_document_the_service_would_refuse_is_refused_with_its_reasons(client,
     assert refused.status_code == 422
     assert any(reason in r for r in refused.json()["detail"]["reasons"]), refused.json()
     assert client.get(f"/v1/config/{kind}").json()["version"] == 1
+
+
+def test_the_system_health_settings_are_seeded_for_the_deployment_saved_and_checked(client, monkeypatch):
+    # Read from the database, as in production: the first version is fitted to the saved trackers and repos.
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    # A first save of another kind seeds every kind it is checked against, this one too, and does not wait on
+    # its own seeds.
+    planning = client.get("/v1/config/planning").json()["document"]
+    assert client.put("/v1/config/planning", json={"document": {**planning, "max_usd": "4.00"}}).status_code == 200
+    seeded = client.get("/v1/config/system_health").json()
+    assert seeded["version"] == 1 and seeded["edited_by"] == "seed"
+    document = seeded["document"]
+    # The shipped trackers set up GitHub alone, and the registry holds Muxxy's own repo.
+    assert (document["tracker"], document["project"], document["repo"]) == ("github", "", "davecthomas/meta-harness")
+
+    saved = client.put("/v1/config/system_health", json={"document": {**document, "assignee": "octocat"}})
+    assert saved.status_code == 200, saved.text
+    from meta_harness.health import settings
+
+    assert settings.current().assignee == "octocat"
+
+    refused = client.put(
+        "/v1/config/system_health",
+        json={"document": {**document, "autonomy": "yolo", "goal_budget": "500.00", "repo": "o/gone"}},
+    )
+    assert refused.status_code == 422
+    assert [r.split(" ")[0] for r in refused.json()["detail"]["reasons"]] == ["repo", "goal_budget", "autonomy"]
 
 
 def test_rollback_makes_an_earlier_document_active_as_a_new_version(client):

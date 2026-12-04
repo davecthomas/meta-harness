@@ -9,6 +9,8 @@
   spend limit a task gets for its issue's size (`max_usd_by_size`).
 - `skills`: the skills a harness profile may name, each with its files
   (skills.py), seeded from config/skills/.
+- `system_health`: the sysadmin's System health settings, as in
+  config/system_health.json (health/settings.py).
 
 A kind's first version is seeded from the deployment's file. A new version is
 refused, with every reason, when the service that reads it would refuse it at
@@ -510,6 +512,18 @@ def check_repos(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
     return reasons
 
 
+def _seed_system_health() -> dict[str, Any]:
+    from meta_harness.health import settings
+
+    return settings.seed()
+
+
+def _check_system_health(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    from meta_harness.health import settings
+
+    return settings.check(document, others)
+
+
 def _seed_models() -> dict[str, Any]:
     from meta_harness.config import ai_models
 
@@ -579,5 +593,12 @@ KINDS: dict[str, Kind] = {
         "Limits on running tasks: how many at once, what they may spend, and who reviews them.",
         seed_task_policy,
         check_task_policy,
+    ),
+    "system_health": Kind(
+        "system_health",
+        "System health",
+        "How Muxxy files and fixes its own defects, and what those fixes may spend.",
+        _seed_system_health,
+        _check_system_health,
     ),
 }

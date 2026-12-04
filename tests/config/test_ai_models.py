@@ -29,6 +29,7 @@ PLANNER = {
     "issue_fixing": {"engine": "claude", "model": "claude-haiku-4-5"},
     "issue_sizing": {"engine": "openai-responses", "model": "gpt-6-luna"},
     "writing_pass": {"engine": "claude", "model": "claude-haiku-4-5"},
+    "health_issue": {"engine": "claude", "model": "claude-haiku-4-5"},
 }
 
 
@@ -147,3 +148,23 @@ def test_the_files_second_models_follow_each_single_call_jobs_first():
     assert document["jobs"]["report"]["models"] == ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
     assert "openai-responses:gpt-6-luna" in document["jobs"]["report"]["allowed"]
     assert document["jobs"]["similar_goals"]["models"] == ["openai:text-embedding-3-small"], "never a second embedding"
+
+
+def test_writing_a_system_health_issue_is_a_job_of_single_calls_from_its_own_section():
+    job = ai_models.BY_KEY["health_issue"]
+    assert (job.tool, job.optional, job.many) == ("", True, True)
+    planner = {**PLANNER, "health_issue": {"engine": "openai-responses", "model": "gpt-6-luna"}}
+    assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["health_issue"] == {
+        "models": ["openai-responses:gpt-6-luna"],
+        "allowed": ["openai-responses:gpt-6-luna"],
+    }
+    assert ai_models.planner_file()["health_issue"]["model"], "config/planner.json names its model"
+
+
+def test_a_document_saved_before_the_job_was_added_is_still_accepted(monkeypatch):
+    monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
+    from meta_harness.config.kinds import KINDS
+
+    document = ai_models.seed()
+    del document["jobs"]["health_issue"]
+    assert ai_models.check(document, {"profiles": KINDS["profiles"].seed()}) == []

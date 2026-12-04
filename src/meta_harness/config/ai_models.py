@@ -95,6 +95,14 @@ JOBS: tuple[Job, ...] = (
         many=True,
     ),
     Job("clean_up", "Clean up text", "Rewrites model-written text before Muxxy posts it", many=True),
+    # optional: a document saved before this job was added has none, and the service uses the file's model.
+    Job(
+        "health_issue",
+        "Write a System health issue",
+        "Drafts the issue Muxxy files for one of its own defects, from what its services logged",
+        optional=True,
+        many=True,
+    ),
     # optional: a document made before the file's model was read has none, and the service uses the file's.
     Job(
         "similar_goals",
@@ -220,6 +228,7 @@ def derive(
             "write": _calls(filed("goal_drafting"), filed("goal_enrich"), filed("issue_fixing"), updates),
             "report": _calls(updates, planned("overview"), planned("narratives")),
             "clean_up": _calls(filed("writing_pass")),
+            "health_issue": _calls(filed("health_issue")),
             # A planning configuration saved before this setting names none, and uses the deployment's file's.
             "similar_goals": _calls(
                 planned("similar_goals"), ((planner.get("planning") or {}).get("similar_goals") or {}).get("model")
@@ -322,6 +331,9 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
             reasons.append(f"jobs.{key} is not a job. The jobs are {', '.join(JOB_KEYS)}")
     for job in JOBS:
         mine = jobs.get(job.key)
+        # A document saved before an optional job was added has none, and its service keeps the file's model.
+        if mine is None and job.optional:
+            continue
         if not isinstance(mine, dict) or not isinstance(mine.get("models"), list):
             reasons.append(f"{job.name} has no models list. Add at least one model")
             continue
@@ -424,14 +436,15 @@ def overlay(kind: str, document: dict[str, Any], models: dict[str, Any]) -> dict
 
 def call_models(job: str) -> list[str] | None:
     """A job's models where services read configuration from the database, in the order tried; None where
-    they read files, and the caller keeps its file's model."""
+    they read files, or the document was saved before the job was added, and the caller keeps its file's model."""
     from meta_harness.config import store
 
     if not store.from_database():
         return None
-    return [
-        str(m) for m in ((store.active_document("ai_models")[1].get("jobs") or {}).get(job) or {}).get("models") or []
-    ]
+    jobs = store.active_document("ai_models")[1].get("jobs") or {}
+    if job not in jobs:
+        return None
+    return [str(m) for m in (jobs.get(job) or {}).get("models") or []]
 
 
 def usable_models(job: str) -> list[str] | None:

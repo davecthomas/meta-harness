@@ -333,6 +333,24 @@ def current_document(kind: str) -> dict[str, Any]:
     return KINDS[kind].seed()
 
 
+def settled_document(kind: str) -> dict[str, Any]:
+    """A kind's document as a service would read it, for another kind's first version: the committed active
+    version where services read the database, else (or while it has none) the deployment's file. It seeds
+    nothing and takes no lock, so a seed may call it from inside a save without waiting on that save's own
+    uncommitted seeds."""
+    _known(kind)
+    if from_database():
+        with db.connect(autocommit=True) as conn:
+            row = conn.execute(
+                "SELECT v.document FROM config.active a JOIN config.config_version v USING (kind, version) "
+                "WHERE a.kind = %s",
+                (kind,),
+            ).fetchone()
+        if row is not None:
+            return row[0]
+    return KINDS[kind].seed()
+
+
 def task_spend_ceiling() -> Decimal:
     """The most one task may spend: the task policy's max_task_usd, else TASK_SPEND_CEILING_USD. No task runs
     without this ceiling, whatever its own limit or the budget policy says. A policy that cannot be read, or

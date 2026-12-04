@@ -277,6 +277,16 @@ def _report_settings(events_client, service: str) -> None:
         logging.getLogger("meta_harness.settings").warning("could not record %s's settings: %s", service, err)
 
 
+def _check_health_lists(tracker) -> None:
+    """Stops the planner when the tracker does not list System health's issue type or assignee
+    (health/settings.py). A list the tracker cannot give is left to the first use."""
+    import asyncio
+
+    from meta_harness.health import settings as health_settings
+
+    asyncio.run(health_settings.check_lists(tracker))
+
+
 @planner.command("serve")
 @click.option("--host", default="127.0.0.1", show_default=True)
 @click.option("--port", default=8303, show_default=True)
@@ -290,6 +300,7 @@ def planner_serve(host: str, port: int) -> None:
     events_client, tracker, tasks_client = _planner_parts()
     _serve_logs("planner")
     app = create_app(events_client, tracker, tasks_client)
+    _check_health_lists(tracker)
     _report_settings(events_client, "planner")
     uvicorn.run(
         app,
