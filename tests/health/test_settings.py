@@ -96,7 +96,8 @@ def test_the_deployments_files_make_settings_the_planner_starts_with(monkeypatch
     monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
     settings.check_settings()
     assert settings.current().suggestions is True
-    assert not fallback.DEFAULTED
+    # Nothing in the shipped file is bad; what it leaves unset keeps System health off and says so on Needs you.
+    assert all("is not set yet" in fell["fix"] for fell in fallback.DEFAULTED.values()), fallback.DEFAULTED
 
 
 @pytest.mark.parametrize(
@@ -190,7 +191,11 @@ def test_an_empty_project_issue_type_repo_or_assignee_is_saved_and_keeps_health_
         "repo",
         "assignee",
     ]
-    assert not fallback.DEFAULTED, "an unset value is not a bad one"
+    # A fresh deployment is never silently off: Needs you names each value to set.
+    assert sorted(fallback.DEFAULTED) == [f"system_health.{n}" for n in ("assignee", "issue_type", "project", "repo")]
+    assert all(
+        fell["fix"].endswith("Fix it under Configuration, System health") for fell in fallback.DEFAULTED.values()
+    )
     assert settings.read({**document, "assignee": "acc-ana"}, OTHERS).enabled
 
 

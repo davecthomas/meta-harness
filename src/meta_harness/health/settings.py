@@ -54,10 +54,10 @@ FIX = "Fix it under Configuration, System health"
 # current while the setting still holds that name.
 _LISTED: dict[str, tuple[str, str]] = {}
 # Sends this process's settings report again (fallback.checked), so Needs you follows a change; None until installed.
-_report: Callable[[], None] | None = None
+_report: Callable[[], object] | None = None
 
 
-def install_report(report: Callable[[], None]) -> None:
+def install_report(report: Callable[[], object]) -> None:
     """How the planner sends its `settings_checked` report again when what System health turned off changes."""
     global _report
     _report = report
@@ -164,14 +164,15 @@ def _tracker_problems(document: dict[str, Any], trackers: dict[str, Any]) -> dic
     project = document.get("project", "")
     site = set_up.get(tracker) or {}
     listed = sorted(site.get("projects") or {}) if isinstance(site.get("projects"), dict) else []
+    title = spec.title if spec else str(tracker)
     if not takes_project:
         if project:
-            found["project"] = f"project must be empty for {spec.title if spec else tracker}, which has no projects"
+            found["project"] = f"project must be empty for {title}, which has no projects"
     elif not isinstance(project, str):
-        found["project"] = f"project is one of the {spec.title} projects Muxxy works in, or empty until you pick one"
+        found["project"] = f"project is one of the {title} projects Muxxy works in, or empty until you pick one"
     elif project and listed and project not in listed:
         found["project"] = (
-            f"project {project} is not one of the {spec.title} projects Muxxy works in ({', '.join(listed)}). Pick "
+            f"project {project} is not one of the {title} projects Muxxy works in ({', '.join(listed)}). Pick "
             "one of those, or add it under Issue trackers"
         )
     return found
@@ -355,6 +356,9 @@ def read(
         and not document.get(name)
         and (name not in ("project", "issue_type") or _takes_project(document))
     ]
+    for reason in unset:
+        name = reason.split(" ", 1)[0]
+        off(name, _value(document, name), reason.removesuffix(". Pick one under Configuration, System health"))
     default = rules.Lines()
 
     def value(name: str, given: Any, otherwise: Any, rule: str) -> Any:
@@ -363,7 +367,8 @@ def read(
     def kept(name: str) -> Any:
         return shipped_values.get(name) if name in stopping else document.get(name, shipped_values.get(name))
 
-    high = document.get("high") if isinstance(document.get("high"), dict) else {}
+    given_high = document.get("high")
+    high: dict[str, Any] = given_high if isinstance(given_high, dict) else {}
     lines = rules.Lines(
         **{
             line: value(
@@ -495,6 +500,7 @@ async def check_lists(trackers: Any, settings: Settings | None = None) -> None:
                 lacking[name] = (given, f"{name} {given} is not one {where} lists. Pick one from the list")
         _LISTED.clear()
         _LISTED.update(lacking)
-        current()
+        # current() reads the database and may send a report: off the event loop, so no request waits on it.
+        await asyncio.to_thread(current)
     except Exception as err:  # noqa: BLE001 - the check is a notice; the names are checked again at first use
         log.warning("System health could not check the tracker's lists: %s", err, extra={"problem": "setup"})
