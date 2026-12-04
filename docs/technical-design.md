@@ -690,6 +690,12 @@ These go to a person at every level:
 
 A task that waits on an outside system is never set aside: it goes on when the system is back.
 
+A paused goal's task that Muxxy would move itself once the goal runs asks only for the goal's Resume
+(`paused_goal_waits`), and stays off Needs you. A running task held for its budget or a person still asks, since it
+keeps its slot and its repo-area lock while it waits. `rules.decide` asks what it would decide with the goal active, at the
+goal's autonomy: a step Muxxy takes, or a YOLO set-aside, waits for the resume, while one a person makes, or an Ask
+goal's asked-first step, is still asked.
+
 Assertive still has a person approve the plan.
 
 ### Friction rules

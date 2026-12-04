@@ -332,7 +332,9 @@ def test_a_hold_no_raise_can_lift_is_ended_not_waited_out():
     assert (asked.owner, asked.situation) == ("operator", "budget_hold_ceiling")
     assert "End the task" in asked.ask and "cannot be raised" in asked.reason
     # A paused goal's task waits for the resume, when Muxxy ends the hold itself (VL-15209).
-    assert decide(_with(held, goal="paused")).kind == rules.PAUSED_WAITS
+    # A paused goal's task held at its limit still asks: it keeps its slot and its repo-area lock while it waits.
+    held_paused = decide(_with(held, goal="paused"))
+    assert (held_paused.owner, held_paused.situation) == ("operator", "budget_hold_ceiling")
     # A raise that can be made still comes first.
     assert decide(_with(held, over_ceiling=False, raise_left=True)).action == "raise_limit"
 
@@ -606,18 +608,16 @@ def test_a_pull_request_github_blocks_for_missing_checks_is_not_read_as_a_rule_o
 def test_a_paused_goals_task_that_muxxy_moves_itself_once_it_runs_asks_nothing_but_resume():
     """VL-15209: a paused YOLO goal asked its operator to decide three unresolved reviews, because every rule
     that lets the Task Manager act needs an active goal. Only the pause was the person's."""
-    from meta_harness.supervisor.rules import PAUSED_WAITS
-
     unresolved = Facts("review_unresolved", "ended", "open", "paused", autonomy="yolo", fix_again_left=True)
     decision = decide(unresolved)
-    assert decision.kind == PAUSED_WAITS and decision.situation == "goal_not_active"
+    assert decision.kind == rules.PAUSED_WAITS and decision.situation == "goal_not_active"
     assert decision.owner == "operator" and decision.action == ""
     assert decide(_with(unresolved, goal="active")).owner == "supervisor"
 
     # A decision that is a person's while the goal runs is still asked while it is paused.
     used_up = _with(unresolved, fix_again_left=False, start_over_left=False, autonomy="standard")
     assert decide(_with(used_up, goal="active")).owner == "operator"
-    assert decide(used_up).kind != PAUSED_WAITS
+    assert decide(used_up).kind != rules.PAUSED_WAITS
 
 
 def test_needs_you_leaves_out_a_paused_goals_task_that_waits_for_its_resume():
@@ -631,3 +631,20 @@ def test_needs_you_leaves_out_a_paused_goals_task_that_waits_for_its_resume():
         "since": "2026-12-04T00:00:00Z",
     }
     assert not waits_on_operator({"id": "t-1", "status": "review_unresolved", "standing": standing})
+
+
+def test_a_paused_goal_reads_its_tasks_through_all_of_decide():
+    """Review of VL-15209: a YOLO set-aside is Muxxy's, an Ask goal's asked-first step is the person's, and a stop
+    a down system caused still waits for that system."""
+    used_up = Facts(
+        "review_unresolved", "ended", "open", "paused", autonomy="yolo", fix_again_left=False, start_over_left=False
+    )
+    assert decide(_with(used_up, goal="active")).owner == "planner"
+    assert decide(used_up).kind == rules.PAUSED_WAITS
+
+    asks = Facts("review_unresolved", "ended", "open", "paused", autonomy="ask", fix_again_left=True)
+    assert decide(_with(asks, goal="active")).kind == "asked_first"
+    assert decide(asks).kind != rules.PAUSED_WAITS
+
+    down = Facts("failed", goal="paused", failure="transient", retry_due=True, outside="github_api")
+    assert decide(down).owner == "outside"

@@ -419,17 +419,20 @@ def decide(facts: Facts) -> Decision:
     """Who has the task, what the supervisor does when it is the supervisor, and what an operator is offered
     when it is an operator's."""
     decision = _decide(facts)
-    if decision.owner == "operator" and facts.goal == "paused" and decision.situation != "goal_not_active":
-        # A paused goal's task that Muxxy would move itself once the goal runs asks nothing but the goal's
-        # Resume (VL-15209): its own decision was never the person's, only the pause was.
-        running = _decide(replace(facts, goal="active"))
-        if running.owner != "operator":
-            return paused_waits(facts)
     waits = _waits_on(decision, facts)
     if waits:
         # A stop a down system caused waits for that system, at every level of autonomy: no person is asked, the
         # task is not set aside, no move is offered and nothing is retried into the outage.
         return waiting_on(waits, saw=moves.account(facts))
+    # A running task held for its budget or a person keeps its sandbox, its slot and its repo-area lock while it
+    # waits, so it still asks: ending it frees them for other goals' tasks.
+    paused = facts.goal == "paused" and not facts.waiting_on
+    if decision.owner == "operator" and paused and decision.situation != "goal_not_active":
+        # A paused goal's task that Muxxy would move itself once the goal runs asks nothing but the goal's
+        # Resume (VL-15209): its own decision was never the person's, only the pause was. Read through all of
+        # decide, so a YOLO set-aside counts as Muxxy's and an Ask goal's asked-first step as the person's.
+        if decide(replace(facts, goal="active")).owner != "operator":
+            return paused_waits(facts)
     asked_already = facts.merge_asked and decision.action == "merge"
     asks = facts.autonomy == "ask" and not asked_already
     if asks and decision.owner == "supervisor" and decision.action in ASKED_FIRST:
@@ -469,6 +472,7 @@ def paused_waits(facts: Facts) -> Decision:
         "goal_not_active",
         "its goal is paused, and Muxxy goes on with it when the goal resumes",
         ask="Resume the goal to let Muxxy go on.",
+        # Written out, not PAUSED_WAITS: tests/test_principles.py finds each kind a rule records by its literal.
         kind="paused_goal_waits",
         facts={"goal": facts.goal},
         moves=moves.ranked("goal_not_active", facts),
