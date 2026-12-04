@@ -38,6 +38,7 @@ import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { api, refLabel, type IssueSource, type LabelIssue, type Tracker, type UserSettings } from "../../api";
 import { GoalTrackerFields } from "../trackers/GoalTrackerFields";
 import { LabelField } from "./LabelField";
+import { NeedButton, type Need } from "./needActions";
 import { RepoPick } from "./RepoPick";
 import { FailingBases } from "../repos/RepoMarker";
 import { aiWriting } from "../../components/AiWriting";
@@ -431,6 +432,22 @@ export function NewGoal() {
 
   const similar = useSimilarGoals(statement);
 
+  // The GitHub permission the goal's issues need before it starts, asked of the server from their Paths.
+  const [permission, setPermission] = useState<Need[]>([]);
+  const askedFor = source === "issues" && reached >= 4 && (label.trim() || refs.length) ? JSON.stringify([chosen, label.trim(), refs, tracker, trackerSettings]) : "";
+  useEffect(() => {
+    if (!askedFor) return setPermission([]);
+    let stale = false;
+    api.newGoalNeeds({ labels: label.trim() ? [label.trim()] : [], repos: chosen, refs, ...(tracker ? { tracker } : {}), tracker_settings: trackerSettings }).then(
+      (found) => !stale && setPermission(found),
+      () => !stale && setPermission([]),
+    );
+    return () => {
+      stale = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedFor]);
+
   async function create(started: boolean): Promise<string | null> {
     if (lacking) {
       setError(lacking);
@@ -799,6 +816,12 @@ export function NewGoal() {
                   ? `Save and plan starts the planner. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`
                   : "Save and start begins work on the goal's issues now. Save stores the goal, and nothing runs until you start it."}
               </Text>
+              {permission.map((need) => (
+                <Alert key={need.scope} color="yellow" title="A GitHub permission is missing" data-testid="goal-permission">
+                  <Text size="sm" mb={6}>{need.what}</Text>
+                  <NeedButton need={need} planning={false} goalId="" label={null} onDone={() => undefined} />
+                </Alert>
+              ))}
               {error && (
                 <Alert color="red" title="The goal was not saved" data-testid="goal-not-saved">
                   <Text size="sm">{error}</Text>
