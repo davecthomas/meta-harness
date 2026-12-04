@@ -84,6 +84,7 @@ def create_app(
         if label := auth.label_for(key, operators):
             return label
         if label := auth.label_for(key, services):
+            auth.not_system(actor)
             return actor or label
         raise HTTPException(status_code=401, detail="unknown API key")
 

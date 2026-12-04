@@ -13,6 +13,7 @@ import { CancelGoal } from "./CancelGoal";
 import { ImproveGoal } from "./ImproveGoal";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { GoalStanding } from "./GoalStanding";
+import { HealthProblem } from "./HealthProblem";
 import { goalChanged, useGoalChanged, useGoalStream } from "./goalSync";
 import { useGoalNeeds } from "../overview/needsYou";
 import { goalBadge } from "../../components/Outside";
@@ -453,6 +454,7 @@ export function GoalPage() {
       <ErrorAlert error={error} />
       <BudgetAlert goal={goal} onResumed={() => void act(async () => undefined)} />
       <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
+      <HealthProblem goal={goal} />
       <IssuesPicker
         opened={picking}
         onClose={() => setPicking(false)}

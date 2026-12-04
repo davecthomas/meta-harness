@@ -22,7 +22,7 @@ from typing import Any, Callable, Literal
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 
-from meta_harness import auth
+from meta_harness import auth, owners
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
@@ -111,6 +111,8 @@ def invite(conn: psycopg.Connection, email: str, role: str, by: str) -> dict:
     """Let an email sign in, with a role. One who was deprovisioned is invited again; one who may already
     sign in is refused, and so is an address at a domain invites are not allowed from."""
     email = email.strip().lower()
+    if owners.is_system(email):
+        raise UserError(f"{owners.SYSTEM} is the owner of Muxxy's own goals, and no user may have it. Invite an email")
     allowed = domains(conn)
     if email.rpartition("@")[2] not in allowed:
         raise UserError(
@@ -204,6 +206,7 @@ def seed(conn: psycopg.Connection, users: list[tuple[str, str]], by: str) -> int
         cur.execute("SELECT count(*) AS n FROM planner.console_user")
         if cur.fetchone()["n"]:
             return 0
+        users = [(email, role) for email, role in users if not owners.is_system(email)]
         for email, role in users:
             # An invitation waiting, like any other: a user is active once they have signed in. Marking the
             # whole first list active made 49 people who had never signed in read as users.

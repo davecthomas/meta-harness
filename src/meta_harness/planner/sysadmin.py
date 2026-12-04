@@ -1,7 +1,8 @@
 """What the sysadmin sees of every user: who they are and how much they use, and none of their work's content.
 
     GET /v1/sysadmin/users    each user with their sign-in, goals, tasks, spend, keys and GitHub connection,
-                              and how full the deployment's sandboxes are
+                              the sysadmin goals' own line (System), and how full the deployment's
+                              sandboxes are
 
 The sysadmin console is for the person who runs the deployment (docs/specs/multi-user.md). The edge lets only
 a sysadmin reach these paths, and this service holds the same rule. A user's goals and tasks are counted here
@@ -14,7 +15,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
-from meta_harness import auth
+from meta_harness import auth, owners
 from meta_harness.config import kinds
 
 STATS = """
@@ -35,13 +36,14 @@ LEFT JOIN (
     SELECT lower(COALESCE(owner, created_by)) AS email,
            count(*) AS goals,
            count(*) FILTER (WHERE status IN ('planning', 'active', 'paused', 'budget_exhausted')) AS open_goals
-    FROM planner.goal GROUP BY 1
+    FROM planner.goal WHERE audience IS DISTINCT FROM 'sysadmin' GROUP BY 1
 ) g ON g.email = u.email
 LEFT JOIN (
     SELECT lower(COALESCE(goal.owner, goal.created_by)) AS email,
            count(*) AS tasks,
            count(*) FILTER (WHERE task.status = 'running') AS running
-    FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id GROUP BY 1
+    FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id
+    WHERE goal.audience IS DISTINCT FROM 'sysadmin' GROUP BY 1
 ) t ON t.email = u.email
 LEFT JOIN (
     SELECT lower(operator) AS email, sum(usd) AS usd FROM costs.daily_cost WHERE operator <> '' GROUP BY 1
@@ -78,6 +80,34 @@ def users(conn: Any) -> list[dict[str, Any]]:
     ]
 
 
+# The sysadmin goals' line: Muxxy's own work on its problems, which counts toward no user (owners.py). Its spend
+# is what the costs record for the operator `system`.
+SYSTEM_STATS = """
+SELECT (SELECT count(*) FROM planner.goal WHERE audience = 'sysadmin') AS goals,
+       (SELECT count(*) FROM planner.goal WHERE audience = 'sysadmin'
+            AND status IN ('planning', 'active', 'paused', 'budget_exhausted')) AS open_goals,
+       (SELECT count(*) FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id
+            WHERE goal.audience = 'sysadmin') AS tasks,
+       (SELECT count(*) FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id
+            WHERE goal.audience = 'sysadmin' AND task.status = 'running') AS running_tasks,
+       (SELECT COALESCE(sum(usd), 0) FROM costs.daily_cost WHERE lower(operator) = %s) AS spent_usd
+"""
+
+
+def system(conn: Any) -> dict[str, Any]:
+    """The System line: the sysadmin goals' goals, tasks and spend, apart from every user's."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(SYSTEM_STATS, (owners.SYSTEM,))
+        row = cur.fetchone()
+    return {
+        "goals": int(row["goals"]),
+        "open_goals": int(row["open_goals"]),
+        "tasks": int(row["tasks"]),
+        "running_tasks": int(row["running_tasks"]),
+        "spent_usd": f"{row['spent_usd']:.2f}",
+    }
+
+
 def capacity(conn: Any) -> dict[str, Any]:
     """How full the deployment is: the sandboxes in use, the most it runs at once, and the tasks waiting only
     for a free one. A sysadmin reads from these whether the limit is too low (docs/specs/multi-user.md).
@@ -103,16 +133,19 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
         which providers they have a key for and their GitHub login. Counts only: nothing of a user's work."""
         with app.state.pool.connection() as conn:
             found = users(conn)
+            own = system(conn)
             full = capacity(conn)
         active = [u for u in found if u["status"] != "deprovisioned"]
         return {
             "users": found,
+            # Muxxy's own work on its problems, on a line of its own: it is no user's.
+            "system": own,
             "totals": {
                 "users": len(active),
                 "signed_in": sum(1 for u in active if u["last_sign_in_at"]),
-                "open_goals": sum(u["open_goals"] for u in found),
-                "running_tasks": sum(u["running_tasks"] for u in found),
-                "spent_usd": f"{sum(float(u['spent_usd']) for u in found):.2f}",
+                "open_goals": sum(u["open_goals"] for u in [*found, own]),
+                "running_tasks": sum(u["running_tasks"] for u in [*found, own]),
+                "spent_usd": f"{sum(float(u['spent_usd']) for u in [*found, own]):.2f}",
             },
             "capacity": full,
         }

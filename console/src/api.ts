@@ -103,6 +103,25 @@ export interface Goal {
   running_seconds?: number | null;
   running_since?: string | null;
   running_as_of?: string | null;
+  // "sysadmin" for a goal Muxxy made to fix a problem it logged, which only a sysadmin sees. Null for a person's.
+  audience?: string | null;
+  // The problem a sysadmin goal fixes, as the planner keeps it: on a sysadmin goal's page only.
+  health_problem?: HealthProblem | null;
+}
+
+// A problem Muxxy logged, kept by system health (planner.health_problem), with how many times it was logged in
+// the last week.
+export interface HealthProblem {
+  signature: string;
+  service: string;
+  level: string;
+  message: string;
+  kind: string;
+  priority: string;
+  state: string;
+  first_seen: string;
+  last_seen: string;
+  week_count: number;
 }
 
 // A goal's moves (planner/goal_moves.MOVES).

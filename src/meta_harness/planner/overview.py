@@ -1056,11 +1056,30 @@ class Overviews:
         """The sweep's turn, for each owner whose Overview is open: a new report when their goals changed.
         One owner's failure is logged and does not stop the next owner's."""
         for owner, overview in list(self.each.items()):
-            with owners.acting_as(owner):
+            # Read as the owner stands now: a sysadmin's report holds the sysadmin goals, and one who is no longer
+            # an admin gets none of them in a report written after the change.
+            with owners.acting_as(owner, await asyncio.to_thread(_is_admin, owner)):
                 try:
                     await overview.refresh()
                 except OverviewError as err:
                     overview._failed(f"the Overview report could not be refreshed: {err}")
+
+
+def _is_admin(owner: str | None) -> bool:
+    """Whether this owner is an admin now, by the console's users. False for nobody, and when the users cannot be
+    read: a report then leaves the sysadmin goals out until the next refresh."""
+    if not owner:
+        return False
+    try:
+        with db.connect(autocommit=True) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM planner.console_user WHERE email = %s AND role = 'admin' AND status <> 'deprovisioned'",
+                (owner,),
+            ).fetchone()
+    except Exception as err:  # noqa: BLE001 - the report is written without the sysadmin goals this time
+        log.warning("the Overview could not read whether %s is an admin: %s. It is read again next pass", owner, err)
+        return False
+    return row is not None
 
 
 def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | Overviews") -> None:

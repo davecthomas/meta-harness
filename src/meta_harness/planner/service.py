@@ -151,6 +151,7 @@ from meta_harness.supervisor import explain, ledger
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
+from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
@@ -864,6 +865,7 @@ def create_app(
             owners.ask_as(None)
             return label
         if label := auth.label_for(key, services):
+            auth.not_system(actor)
             owners.ask_as(actor, role)
             return actor or label
         raise HTTPException(status_code=401, detail="unknown API key")
@@ -2049,6 +2051,13 @@ def create_app(
         goal_moves.give([goal])
         # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
         await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
+        if owners.for_sysadmin(goal):
+            # The problem a sysadmin goal fixes, shown above its board so its reason is in view.
+            def problem() -> dict | None:
+                with app.state.pool.connection() as conn:
+                    return health_goals.problem_for(conn, goal)
+
+            goal["health_problem"] = await asyncio.to_thread(problem)
         return goal
 
     @app.get("/v1/goals/{goal_id}/updates")

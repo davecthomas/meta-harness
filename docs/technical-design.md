@@ -1815,7 +1815,8 @@ forwards the request with its service key. The receiving service checks the key 
   problems and defaulted settings, and says so when it cannot read them.
 - **What users see:** only their own goals, those goals' tasks and data, and events that name them as owner. Another
   user's goal returns 404. Through the task and event services, admins also see tasks and events that belong to no
-  goal or user.
+  goal or user. A sysadmin goal (`audience` `sysadmin`) is seen only by an admin, the sysadmin: `may_see`,
+  `goal_clause` and `event_clause` in `owners.py` say so, and every list follows from them.
 - **Duplicates:** `(caller, external_ref)` is unique, so submitting a task again doesn't create another. If a service
   resubmits a canceled or failed task, the task is renewed. A coding task the kill switch stopped is never renewed for
   the same goal.
@@ -1912,6 +1913,17 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.
+- **Sysadmin goals** (`health/goals.py`): only this code makes one, for a kept problem and its issue picked by ref.
+  Its owner and creator are `system`, a name the users' store and the edge refuse to any person. Its source is
+  `system_health` and the problem's signature, and its page shows that problem's row above the board
+  (`health_problem` on the goal's read). The deployment's keys pay for it. Its spend records the operator `system`,
+  so it counts toward no user, and User statistics shows it on its own line, System. It takes its repo, budget,
+  autonomy, tracker, project and assignee from the System health settings, and is refused while they are off. Its
+  autonomy is `ask` or `standard`, and its own `auto_merge` stays off: `store.update` refuses `full`, `yolo` and
+  `auto_merge`, which let a model approve a workflow change. Whether its pull request merges by itself is the
+  System health setting `auto_merge`, read when the pull request is ready to merge. No API key and no caller may be
+  named `system`. A list that names the goal holding an issue names a sysadmin goal as `system` to anyone but a
+  sysadmin, and the console says "a System health goal" there.
 - **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the
   [grant counter](#spend), not the gateway's cost log.
 

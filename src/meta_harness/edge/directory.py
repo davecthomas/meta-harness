@@ -21,7 +21,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import owners, retrying
 
 log = logging.getLogger("meta_harness.edge")
 # How long a read of the users serves requests before the edge reads again.
@@ -114,9 +114,10 @@ class Directory:
         return self.known
 
     def allowed(self, who: str) -> bool:
-        """Whether this identity may use the console. Nobody, until the planner's users have been read once."""
+        """Whether this identity may use the console. Nobody, until the planner's users have been read once,
+        and never `system`, the owner of the sysadmin goals: signing in as it would show them to anyone."""
         self._read()
-        if not self.known:
+        if not self.known or owners.is_system(who):
             return False
         if self.users is None:
             return who in self.first

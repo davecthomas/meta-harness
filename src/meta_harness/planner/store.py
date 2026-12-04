@@ -3,7 +3,7 @@
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 from psycopg.rows import dict_row
@@ -38,7 +38,7 @@ GOAL_COLUMNS = (
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
-    "create_epic, epic_ref, source, plan_only"
+    "create_epic, epic_ref, source, plan_only, audience"
 )
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
@@ -46,6 +46,9 @@ GOAL_COLUMNS = (
 AUTONOMY = ("ask", "standard", "full", "yolo")
 # The levels at which a pull request that passed its checks and review is merged with nobody asked.
 MERGES_ITSELF = ("full", "yolo")
+# The levels a sysadmin goal may take: full and yolo let a model approve a workflow change. Its merging is System
+# health's auto_merge setting, read when its pull request is ready (docs/specs/system-health.md).
+SYSADMIN_AUTONOMY = ("ask", "standard")
 # picked: an operator picked the issue for the goal by ref; false for one its label's sweep took in.
 LINK_COLUMNS = (
     "ref, goal_id, repo, task_id, state, depends_on, refused_reason, picked, first_seen_at, last_seen_at, title, "
@@ -113,6 +116,9 @@ class NewGoal:
     source: list[str] | None = None
     # True: approving the plan creates its issues, and the goal then stops, paused, with nothing built.
     plan_only: bool | None = None
+    # Who the goal is for. None: its owner. "sysadmin": a sysadmin goal, which only a sysadmin sees (owners.py).
+    # Only Muxxy's own code sets it (health/goals.py): no route takes it from a person.
+    audience: str | None = None
 
 
 def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = None) -> None:
@@ -145,6 +151,8 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
         raise GoalError(f"modality {goal.modality!r} is not one of {sorted(MODALITIES)}")
     if goal.modality not in BUILT_MODALITIES:
         raise GoalError(f"the {goal.modality} modality needs phases, which are not built yet; use fix or feature")
+    if goal.audience not in (None, owners.SYSADMIN):
+        raise GoalError(f"audience {goal.audience!r} is not {owners.SYSADMIN!r}; leave it out for a person's goal")
     check_budget(goal.budget_mode, goal.budget_overage_percent, goal.max_usd)
     planned = goal.planned or goal.modality in PLANNED_MODALITIES
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -152,8 +160,8 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
             f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
-            f"create_epic, source, plan_only) VALUES (%s, %s, %s, %s, %s, %s, 'operator', %s, %s, %s, %s, "
-            f"CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"create_epic, source, plan_only, audience) VALUES (%s, %s, %s, %s, %s, %s, 'operator', %s, %s, %s, "
+            f"%s, CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {GOAL_COLUMNS}",
             (
                 new_goal_id(),
@@ -181,6 +189,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.create_epic,
                 goal.source,
                 goal.plan_only,
+                goal.audience,
             ),
         )
         return _goal(cur.fetchone())
@@ -198,12 +207,12 @@ def get(conn: psycopg.Connection, goal_id: str) -> dict:
 
 def _seen(where: str, params: list) -> tuple[str, list]:
     """A goal query's condition and its values, held to the goals whoever is asking may see: all of them for
-    a service's own work, and a console user's own for that user (owners.py)."""
-    user = owners.asking()
-    if user is None:
+    a service's own work, a console user's own for that user, and sysadmin goals for a sysadmin (owners.py)."""
+    found = owners.goal_row_clause()
+    if found is None:
         return where, params
-    mine = "lower(COALESCE(owner, created_by)) = %s"
-    return (f"{where} AND {mine}" if where else f"WHERE {mine}"), [*params, user]
+    mine, values = found
+    return (f"{where} AND {mine}" if where else f"WHERE {mine}"), [*params, *values]
 
 
 def list_goals(conn: psycopg.Connection, statuses: list[str] | None = None) -> list[dict]:
@@ -272,6 +281,13 @@ def update(
             raise NotFound(goal_id)
         if only_if is not None and row["status"] != only_if:
             return _goal(row), {}
+        if owners.for_sysadmin(row) and (
+            fields.get("autonomy", "standard") not in SYSADMIN_AUTONOMY or fields.get("auto_merge") is True
+        ):
+            raise GoalError(
+                f"a sysadmin goal's level is {' or '.join(SYSADMIN_AUTONOMY)}, and whether its pull requests merge "
+                "by themselves is set under Configuration, System health"
+            )
         # autonomy and auto_merge say one thing between them: full is auto_merge on. Whichever is sent sets
         # the other, so an older caller that only knows auto_merge still moves the goal between the levels.
         row["autonomy"] = autonomy_of(row)
@@ -367,15 +383,15 @@ OPEN_GOAL_STATUSES = ("planning", "active", "paused", "stalled", "budget_exhaust
 
 
 def holders(conn: psycopg.Connection, refs: list[str]) -> dict[str, str]:
-    """For each ref an open goal holds, that goal's id."""
+    """For each ref an open goal holds, that goal's id: `system` for a sysadmin goal the asker may not see."""
     if not refs:
         return {}
     rows = conn.execute(
-        "SELECT l.ref, l.goal_id FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
+        "SELECT l.ref, l.goal_id, g.audience FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
         "WHERE l.ref = ANY(%s) AND g.status = ANY(%s) AND NOT l.dropped",
         (refs, list(OPEN_GOAL_STATUSES)),
     ).fetchall()
-    return {ref: goal_id for ref, goal_id in rows}
+    return {ref: owners.named_goal(goal_id, audience) for ref, goal_id, audience in rows}
 
 
 def links(conn: psycopg.Connection, goal_id: str) -> list[dict]:
@@ -463,12 +479,12 @@ def add_refs(conn: psycopg.Connection, goal_id: str, refs: list[tuple[str, str]]
     with conn.transaction():
         for ref, repo in refs:
             row = conn.execute(
-                "SELECT l.goal_id, g.status, l.dropped FROM planner.issue_link l "
+                "SELECT l.goal_id, g.status, l.dropped, g.audience FROM planner.issue_link l "
                 "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = %s FOR UPDATE OF l",
                 (ref,),
             ).fetchone()
             if row and row[0] != goal_id and not row[2]:
-                raise GoalError(f"{ref} is held by goal {row[0]}, which is {row[1]}")
+                raise GoalError(f"{ref} is held by goal {owners.named_goal(row[0], row[3])}, which is {row[1]}")
             if row and row[0] != goal_id:
                 # Another goal removed it: that goal's mark goes, and this goal takes the issue as new.
                 conn.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
@@ -798,14 +814,16 @@ def _plan_row(cur: psycopg.Cursor, goal_id: str, ref: str, repo: str) -> dict | 
         GoalError: Another open goal holds the issue.
     """
     cur.execute(
-        "SELECT l.goal_id, l.task_id, l.dropped, g.status FROM planner.issue_link l "
+        "SELECT l.goal_id, l.task_id, l.dropped, g.status, g.audience FROM planner.issue_link l "
         "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = %s FOR UPDATE OF l",
         (ref,),
     )
-    row = cur.fetchone()
+    # The cursor makes dicts (dict_row), which its type does not say.
+    row = cast("dict[str, Any] | None", cur.fetchone())
     if row and row["goal_id"] != goal_id:
         if not row["dropped"] and row["status"] in OPEN_GOAL_STATUSES:
-            raise GoalError(f"{ref} is held by goal {row['goal_id']}, which is {row['status']}")
+            held_by = owners.named_goal(row["goal_id"], row["audience"])
+            raise GoalError(f"{ref} is held by goal {held_by}, which is {row['status']}")
         cur.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
         row = None
     if row is None:

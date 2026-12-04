@@ -76,10 +76,11 @@ def standing(email: str | None) -> str:
 
     - `profile`: with their own keys, through their model profile.
     - `deployment`: with the deployment's keys. That is every call while users' keys are off, the deployment's
-      own work (no user), and an admin who has set no key: the deployment's keys are the admin's to use.
+      own work (no user, or `system`, the owner of a sysadmin goal), and an admin who has set no key: the
+      deployment's keys are the admin's to use.
     - `none`: they have set no key, and nothing may be called for them until they do.
     """
-    if not user_keys.enabled() or not email or not email.strip():
+    if not user_keys.enabled() or not email or not email.strip() or owners.is_system(email):
         return DEPLOYMENT
     who = email.strip().lower()
     kept = _standing.get(who)

@@ -20,8 +20,13 @@ export interface UserStats {
   github_login: string | null;
 }
 
+// Muxxy's own work on the problems it logged: the sysadmin goals, which count toward no user.
+export type SystemStats = Pick<UserStats, "goals" | "open_goals" | "tasks" | "running_tasks" | "spent_usd">;
+
 export interface UserStatsAnswer {
   users: UserStats[];
+  // Absent from an older planner.
+  system?: SystemStats;
   totals: { users: number; signed_in: number; open_goals: number; running_tasks: number; spent_usd: string };
   // How full the deployment is. sandboxes: the most it runs at once, null when it sets no limit.
   capacity?: { sandboxes_in_use: number; sandboxes: number | null; waiting_for_sandbox: number };
@@ -65,8 +70,8 @@ export function UserStatsPage() {
           {found.capacity && <Figure label="Waiting for a sandbox" value={found.capacity.waiting_for_sandbox} />}
         </SimpleGrid>
       )}
-      {found && users.length === 0 && <Empty>No user yet. Invite one on the Users page.</Empty>}
-      {users.length > 0 && (
+      {found && users.length === 0 && !found.system && <Empty>No user yet. Invite one on the Users page.</Empty>}
+      {(users.length > 0 || found?.system) && (
         <DataTable head={["User", "Last sign-in", "Goals", "Tasks", "Spent", "Model keys", "GitHub"]} minWidth={860}>
           {users.map((u) => (
             <Table.Tr key={u.email} data-testid={`stats-${u.email}`}>
@@ -84,6 +89,17 @@ export function UserStatsPage() {
               <Table.Td>{u.github_login ?? "Not connected"}</Table.Td>
             </Table.Tr>
           ))}
+          {found?.system && (
+            <Table.Tr data-testid="stats-system">
+              <Table.Td><Text size="sm" fw={500}>System</Text></Table.Td>
+              <Table.Td />
+              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{found.system.goals}{found.system.open_goals > 0 ? ` (${found.system.open_goals} open)` : ""}</Table.Td>
+              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{found.system.tasks}{found.system.running_tasks > 0 ? ` (${found.system.running_tasks} running)` : ""}</Table.Td>
+              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>${found.system.spent_usd}</Table.Td>
+              <Table.Td>The deployment's</Table.Td>
+              <Table.Td />
+            </Table.Tr>
+          )}
         </DataTable>
       )}
     </>

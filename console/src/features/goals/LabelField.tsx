@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Autocomplete, type AutocompleteProps, Group, Loader, Stack, Text } from "@mantine/core";
 import { api, type IssueSource, type LabelCount } from "../../api";
+import { holderName, isSystemHolder, SYSTEM_HOLDER } from "./holder";
 
 // A label for the goal, suggested from the labels on the open issues of the picked repos (every
 // registered repo when none is picked). Each suggestion shows its open-issue count, and is marked when
@@ -37,13 +38,20 @@ export function useLabelSuggestions(repos: string[], source?: IssueSource | null
   return { options, byName, error, loaded: labels !== null, loading };
 }
 
+// The goals that hold a label's issues, in words: "goal g-1, g-2", with a System health goal named apart.
+export function heldByWords(holders: string[]): string {
+  const goals = holders.filter((h) => !isSystemHolder(h));
+  const parts = [goals.length ? `goal ${goals.join(", ")}` : "", holders.some(isSystemHolder) ? holderName(SYSTEM_HOLDER) : ""];
+  return parts.filter(Boolean).join(" and ");
+}
+
 // One suggested label in the dropdown: its name, its open-issue count, and whether goals already hold them all.
 export function LabelOption({ row }: { row: LabelSuggestion }) {
   return (
     <Group justify="space-between" wrap="nowrap" gap="md" w="100%">
       <Text size="sm" ff="monospace">{row.label}</Text>
       <Text size="xs" c={row.allHeld ? "orange" : "dimmed"} ta="right">
-        {row.count} open{row.allHeld ? ` · all already in goal ${row.heldBy.join(", ")}` : ""}{row.repos.length ? ` · ${row.repos.join(", ")}` : ""}
+        {row.count} open{row.allHeld ? ` · all already in ${heldByWords(row.heldBy)}` : ""}{row.repos.length ? ` · ${row.repos.join(", ")}` : ""}
       </Text>
     </Group>
   );

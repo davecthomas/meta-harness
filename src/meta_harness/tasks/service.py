@@ -289,6 +289,8 @@ def create_app(
         """Who is calling. A console user the edge names, or one a service calls for, is held to the tasks of
         their own goals from here on (owners.py). It is a coroutine so that naming them holds for the handler."""
         if label := auth.label_for(key, services):
+            auth.not_system(actor)
+            auth.not_system(for_user)
             owners.ask_for(actor, role, for_user, for_admin)
             return Caller(label, service=True, actor=actor or label)
         if label := auth.label_for(key, callers):
