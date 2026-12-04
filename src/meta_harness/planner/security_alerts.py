@@ -11,6 +11,7 @@ GitHub App lacks the permission, is logged with what to grant, and the others ar
 """
 
 import asyncio
+import re
 import logging
 from typing import Any
 
@@ -19,6 +20,8 @@ from meta_harness.planner import repos
 from meta_harness.run_service import code_host, provenance
 from meta_harness.trackers.base import TrackerError
 
+# How GitHub says an installation lacks a permission, as a 422 to a token or an alerts read.
+NOT_GRANTED = re.compile(r"permissions requested are not granted|not accessible by integration|not accessible to", re.I)
 log = logging.getLogger("meta_harness.planner")
 # How often the alerts are read: once a day.
 EVERY_SECONDS = fallback.seconds("MH_SECURITY_ALERTS_SECONDS", 86400.0)
@@ -130,9 +133,9 @@ async def file_all(tracker: Any, events: Any) -> list[str]:
         try:
             filed += await file_for(repo, tracker, events)
         except code_host.CodeHostError as err:
-            if err.status in (403, 404, 422):
-                # Refused, not found, or (422) "The permissions requested are not granted to this installation":
-                # a grant only the sysadmin can give (docs/specs/system-health.md).
+            if err.status in (403, 404) or (err.status == 422 and NOT_GRANTED.search(str(err))):
+                # Refused, not found, or a 422 that says the permissions are not granted: a grant only the sysadmin
+                # can give (docs/specs/system-health.md). Any other 422 is a bad request, a bug of Muxxy's.
                 log.warning(
                     "the security alerts of %s could not be read: %s. Grant the GitHub App read access to code "
                     "scanning alerts and Dependabot alerts on it, or turn those alerts on for the repo",

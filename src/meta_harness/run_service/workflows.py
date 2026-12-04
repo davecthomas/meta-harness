@@ -421,14 +421,13 @@ class RunTask:
             if isinstance(err.cause, CancelledError):
                 await self._task_status("canceled", "the RunTask workflow was canceled", kind="run_canceled")
             else:
-                # One task's own outcome: its need says what it waits for (docs/specs/system-health.md).
-                workflow.logger.error("%s failed: %s", self._where(), err.cause or err, extra={"problem": "work"})
                 kind, facts = _error_kind(err.cause or err)
+                workflow.logger.error("%s failed: %s", self._where(), err.cause or err, extra=_outcome_mark(kind))
                 await self._task_status("failed", capped(str(err.cause or err)), kind=kind, facts=facts)
             raise
         except ApplicationError as err:
-            workflow.logger.error("%s failed: %s", self._where(), err, extra={"problem": "work"})
             kind, facts = self._why or _error_kind(err)
+            workflow.logger.error("%s failed: %s", self._where(), err, extra=_outcome_mark(kind))
             await self._task_status("failed", capped(str(err)), kind=kind, facts=facts)
             raise
         pr_url = result.published.pr_url if result.published else ""
@@ -2538,6 +2537,15 @@ ERROR_KINDS = {
 
 # The kind of an activity's error of a type ERROR_KINDS does not name.
 UNKNOWN_ERROR = "run_error"
+
+
+def _outcome_mark(kind: str) -> dict[str, str]:
+    """How System health counts a task's failure (docs/specs/system-health.md): one whose kind the workflow decided
+    is that task's own outcome (work). An error of no known kind may be Muxxy's bug, and a system that is down is
+    an outage: both stay unmarked, so the rules decide."""
+    if kind in (UNKNOWN_ERROR, "run_system_down"):
+        return {}
+    return {"problem": "work"}
 
 
 def _error_kind(err: BaseException) -> tuple[str, dict]:

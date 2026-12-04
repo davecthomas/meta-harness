@@ -33,11 +33,12 @@ def _logger(node: ast.expr) -> bool:
 
 
 def _message(call: ast.Call) -> str:
-    # log.log(level, message, ...) names its level first.
+    # log.log(level, message, ...) names its level first; either may be a keyword.
     args = call.args[1:] if isinstance(call.func, ast.Attribute) and call.func.attr == "log" else call.args
-    if not args:
+    keyword = next((k.value for k in call.keywords if k.arg == "msg"), None)
+    first = args[0] if args else keyword
+    if first is None:
         return ""
-    first = args[0]
     if isinstance(first, ast.Constant) and isinstance(first.value, str):
         return first.value
     if isinstance(first, ast.JoinedStr):
@@ -48,11 +49,18 @@ def _message(call: ast.Call) -> str:
 def _warns(call: ast.Call) -> bool:
     """Whether a log.log(level, ...) call can log at warning or above: its level is a name or an expression that
     is not a plain DEBUG or INFO, which a sysadmin is never told of."""
-    if not call.args:
+    level = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "level"), None)
+    if level is None:
         return False
-    level = call.args[0]
+    if isinstance(level, ast.IfExp):
+        return _quiet(level.body) is False or _quiet(level.orelse) is False
+    return _quiet(level) is False
+
+
+def _quiet(level: ast.expr) -> bool:
+    """Whether a level is plainly DEBUG or INFO, which a sysadmin is never told of."""
     name = level.attr if isinstance(level, ast.Attribute) else getattr(level, "id", "")
-    return name not in ("DEBUG", "INFO")
+    return name in ("DEBUG", "INFO")
 
 
 def _marked(call: ast.Call) -> bool:
