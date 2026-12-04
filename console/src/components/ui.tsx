@@ -4,9 +4,11 @@ import { useMediaQuery } from "@mantine/hooks";
 import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core";
 import { IconInfoCircle } from "@tabler/icons-react";
 import { issueUrl } from "../api";
-import { SIGNED_OUT } from "../client";
+import { ApiError, SIGNED_OUT } from "../client";
 import { statusWords } from "./status";
 import { useAdmin } from "./Role";
+import { errorText } from "./ReadFailed";
+import { Details } from "./Said";
 
 // Small pieces every page shares, so each page reads as layout and data.
 
@@ -78,14 +80,18 @@ export function StatusBadge({ status }: { status: string }) {
 // A failure, with what to do about it. A page that knows the remedy passes it; otherwise the banner gives
 // the general one: try again, and where to read why when it fails again. A lost session sends the operator
 // to sign in again.
-export function ErrorAlert({ error, remedy }: { error: string | null; remedy?: ReactNode }) {
+export function ErrorAlert({ error: given, remedy }: { error: string | Error | null; remedy?: ReactNode }) {
   const admin = useAdmin();
-  if (!error) return null;
+  if (!given) return null;
+  // An error object is said by errorText; another type than ApiError keeps its message under Details.
+  const error = typeof given === "string" ? given : errorText(given);
+  const message = typeof given !== "string" && !(given instanceof ApiError) ? given.message : "";
   const signedOut = /not signed in|nobody is signed in/i.test(error);
   return (
     <Alert color="red" mb="md" title={signedOut ? "Your session ended" : "Something failed"} data-testid="error-alert">
       <Stack gap="xs">
         <Text size="sm">{signedOut ? "The console could not read this page because you are no longer signed in." : error}</Text>
+        {message && message !== error ? <Details>{message}</Details> : null}
         {remedy ?? (
           signedOut ? (
             <Group gap="xs">
