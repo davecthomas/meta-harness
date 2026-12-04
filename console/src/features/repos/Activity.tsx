@@ -1,3 +1,4 @@
+import { ApiError } from "../../client";
 import { useEffect, useState } from "react";
 import { useWorkChanged } from "../goals/goalSync";
 import { useNavigate } from "react-router-dom";
@@ -87,7 +88,7 @@ function RepoPullRequests({ repo, prs, held }: { repo: RepoActivity; prs: PullRe
 // is, it would say there are no pull requests.
 async function read(): Promise<PullRequests> {
   const found = await api.pullRequests();
-  if (!Array.isArray(found.repos)) throw new Error("Muxxy is being updated");
+  if (!Array.isArray(found.repos)) throw new ApiError(502, "Muxxy is being updated");
   return found;
 }
 
