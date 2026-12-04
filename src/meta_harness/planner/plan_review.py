@@ -32,7 +32,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db
+from meta_harness import db, outbound, said
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.planner import planning, plans, specs
@@ -355,8 +355,8 @@ def current(goal_id: str) -> dict | None:
         "state": latest["state"],
         "version": latest["version"],
         "task_id": latest["task_id"],
-        "summary": latest["summary"],
-        "findings": findings,
+        "summary": said.checked(latest["summary"] or ""),
+        "findings": [_served(f) for f in findings],
         "counts": {
             "found": len(findings),
             "fixed": count(FIXED, REVISED),
@@ -464,6 +464,34 @@ async def maybe_start(
     return task
 
 
+async def _say(texts: list[str]) -> list[str]:
+    """Each text through the writing pass, which ends with `said.checked`. A text the outbound pipeline stops
+    comes back empty."""
+    where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+
+    async def one(text: str) -> str:
+        try:
+            return str(await outbound.prepare(text, where)).strip()
+        except outbound.Blocked:
+            return ""
+
+    return list(await asyncio.gather(*(one(t) for t in texts)))
+
+
+async def _written(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The findings as the reviewer wrote them, each with what it says and the change it asks for run through
+    the writing pass beside them (`shown_says`, `shown_change`). The planner's note and the next review read
+    the reviewer's own text, and the console serves the checked one."""
+    texts = await _say([t for f in findings for t in (f["says"], f["change"])])
+    return [{**f, "shown_says": texts[2 * n], "shown_change": texts[2 * n + 1]} for n, f in enumerate(findings)]
+
+
+def _served(finding: dict[str, Any]) -> dict[str, Any]:
+    """A finding as the console shows it: the checked text where the pass stored one."""
+    shown = {k: finding[f"shown_{k}"] for k in ("says", "change") if f"shown_{k}" in finding}
+    return {**{k: v for k, v in finding.items() if not k.startswith("shown_")}, **shown}
+
+
 async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict | None:
     """Reads an ended review's findings into the plan's record, and sends the planner back for those that
     block when this run of reviews has a round left. Returns the review collected, or None when none ended."""
@@ -499,7 +527,7 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
             tags={"goal_id": goal["id"]},
         )
         return {**running, "state": state}
-    findings = parse(review, running["round"])
+    findings = await _written(parse(review, running["round"]))
     # What the reviewer says of its earlier findings, on the rows that hold them.
     fixed = {str(p.get("id") or "").strip(): bool(p.get("fixed")) for p in review.get("previous") or []}
     for row in this_run:
