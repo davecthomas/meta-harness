@@ -69,3 +69,38 @@ def test_breaks_passes_a_condition_and_a_named_time():
 
 def test_breaks_returns_what_leaks_too():
     assert said.breaks("GitHub answered at /repos/o/r, and it reads it again shortly.") == ["/repos/", "shortly"]
+
+
+def test_every_service_app_has_the_scrubbing_handler(tmp_path):
+    from fastapi import FastAPI
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    from meta_harness import said
+
+    app = FastAPI()
+    said.install_scrubber(app)
+    assert StarletteHTTPException in app.exception_handlers
+    import inspect
+
+    for mod in ("edge.app", "tasks.service", "planner.service", "scheduler.service", "events.service"):
+        src = inspect.getsource(__import__(f"meta_harness.{mod}", fromlist=["x"]))
+        assert "said.install_scrubber(app)" in src, mod
+
+
+def test_detail_with_exception_class_answers_without_it_and_keeps_remedy():
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+
+    from meta_harness import said
+
+    app = FastAPI()
+    said.install_scrubber(app)
+
+    @app.get("/x")
+    def x():
+        raise HTTPException(409, "Could not save: KeyError: 'a'. Try again in a minute.")
+
+    r = TestClient(app).get("/x")
+    assert r.status_code == 409
+    assert "KeyError" not in r.json()["detail"]
+    assert r.json()["detail"].endswith("Try again in a minute.")

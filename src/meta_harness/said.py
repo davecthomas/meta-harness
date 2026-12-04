@@ -14,10 +14,15 @@ both cleaners must meet, so the two cannot drift apart. tests/test_principles.py
 principles.
 """
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from meta_harness import outside
 from meta_harness.planner import voice as voices
@@ -495,6 +500,52 @@ def _scrub(text: str) -> str:
     text = re.sub(r"\b(?:at|on|by|with|from)\s*(?=[;.,]|$)", "", text)
     text = re.sub(r"[,:]\s*(?=[;.]|$)", "", text)
     return re.sub(r"\s{2,}", " ", text).strip(" ;,:")
+
+
+_log = logging.getLogger(__name__)
+
+
+_KEEP = re.compile(r"\b[a-z]+:[\w.-]+/[\w.-]+#\d+|\b[a-z]-[0-9a-f]{12}\b|\{[\w-]+\}")
+
+
+def _internals_out(text: str) -> str:
+    """The _SCRUB patterns applied, with the ids and issue refs a caller needs held out of them."""
+    kept: list[str] = []
+
+    def hold(m: re.Match[str]) -> str:
+        kept.append(m.group(0))
+        return f"\x00{len(kept) - 1}\x00"
+
+    text = _KEEP.sub(hold, text)
+    for pattern, put in _SCRUB:
+        text = pattern.sub(put, text)
+    text = re.sub(r"\s+([,.;:])", r"\1", text)
+    text = re.sub(r"\s{2,}", " ", text).strip(" ;,:")
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
+
+
+def scrub_detail(detail: str) -> str:
+    """An HTTPException's detail with the internals taken out. The last sentence is the remedy and stays whole."""
+    parts = re.split(r"(?<=[.!?])\s+", detail.strip())
+    remedy = parts[-1] if len(parts) > 1 else ""
+    head = _internals_out(" ".join(parts[:-1] if remedy else parts))
+    if head and head[-1] not in ".!?" and remedy:
+        head += "."
+    return " ".join(x for x in (head, remedy) if x) or detail
+
+
+def install_scrubber(app: FastAPI) -> None:
+    """Install the one HTTPException handler every service shares: it logs the detail as raised and answers
+    with it scrubbed."""
+
+    @app.exception_handler(StarletteHTTPException)
+    async def scrubbed(request: Request, err: StarletteHTTPException):
+        if isinstance(err.detail, str) and err.detail:
+            _log.warning("%s %s answered %s: %s", request.method, request.url.path, err.status_code, err.detail)
+            err = StarletteHTTPException(err.status_code, scrub_detail(err.detail), headers=err.headers)
+        return await http_exception_handler(request, err)
+
+    app.state.scrubs_details = True
 
 
 def _clauses(text: str, detail: str) -> str:
