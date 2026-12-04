@@ -201,7 +201,7 @@ def test_the_kill_switch_reads_off_as_shipped(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_a_regressed_problem_never_starts_on_its_own() -> None:
-    signature, _ = _filed(regressed_count=1, regressed_seen=4, fix_sha="m" * 40)
+    signature, _ = _filed(regressed_count=1, regressed_seen=4, fix_sha="m" * 40, regressed_at=datetime.now(UTC))
     assert starting.run(Events(), AUTO) == []
     assert _row(signature)["state"] == rules.FILED
     [need] = _needs()
@@ -392,3 +392,11 @@ def test_drafts_filed_before_the_spend_record_began_are_counted_from_their_event
     assert starting.drafting_spend(events, month, began) == Decimal("1.25")
     # A record that began before the month needs no read at all.
     assert starting.drafting_spend(None, month, month - timedelta(days=1)) == 0
+
+
+def test_a_problem_whose_merged_fix_never_deployed_never_starts_on_its_own() -> None:
+    signature, _ = _filed(fix_sha="m" * 40, fix_stale_at=datetime.now(UTC))
+    assert starting.run(Events(), AUTO) == []
+    assert "never deployed" in _row(signature)["auto_held"]
+    [need] = _needs()
+    assert need["signature"] == signature
