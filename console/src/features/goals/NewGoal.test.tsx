@@ -461,3 +461,19 @@ test("a tracker with no parents asks for no epic and sends no choice", async () 
   await waitFor(() => expect(created.length).toBe(1));
   expect(created[0]).not.toHaveProperty("create_epic");
 });
+
+test("a goal whose issues change a workflow file draws the GitHub permission need's button", async () => {
+  const asked: string[] = [];
+  const need = { what: "Muxxy needs one more GitHub permission: to change workflow files", ref: "", action: "grant_github", scope: "workflow", issues: ["o/a#1"] };
+  stub([], asked, (url) => (url === "/v1/goals/scope-need" ? respond({ needs: [need] }) : null));
+  show();
+  await pick("issues");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByRole("combobox", { name: /^Label/ }), { target: { value: "bug" } });
+  await next(3);
+
+  const alert = await screen.findByTestId("goal-permission");
+  expect(within(alert).getByRole("button", { name: "Give the permission" })).toBeTruthy();
+  expect(asked).toContain("POST /v1/goals/scope-need");
+});
