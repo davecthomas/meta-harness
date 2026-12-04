@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Loader, Paper, Stack, Text } from "@mantine/core";
 import { Splash } from "../../brand/Splash";
 import { Footer } from "../../components/Footer";
+import { ErrorAlert } from "../../components/ui";
 import { api, ApiError } from "../../api";
 
 // Google Identity Services: Google's sign-in button, which hands this page an ID token for the console's
@@ -26,8 +27,8 @@ function loadGoogle(): Promise<GoogleId> {
     const script = document.createElement("script");
     script.src = GIS_SCRIPT;
     script.async = true;
-    script.onload = () => (window.google ? resolve(window.google.accounts.id) : reject(new Error("Google sign-in did not load. Reload the page to try again.")));
-    script.onerror = () => reject(new Error("Google sign-in did not load. Reload the page to try again."));
+    script.onload = () => (window.google ? resolve(window.google.accounts.id) : reject(new ApiError(0, "Google sign-in did not load. Reload the page to try again.")));
+    script.onerror = () => reject(new ApiError(0, "Google sign-in did not load. Reload the page to try again."));
     document.head.appendChild(script);
   });
 }
@@ -35,7 +36,7 @@ function loadGoogle(): Promise<GoogleId> {
 // expired: the session ended while the console was open (sessions last 36 hours), so the screen says why.
 export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity: string) => void; expired?: boolean }) {
   const button = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [ready, setReady] = useState(false);
   const [running, setRunning] = useState<{ version: string; commit: string | null } | null>(null);
 
@@ -45,7 +46,7 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
       .authConfig()
       .then(async ({ google_client_id, version, commit }) => {
         if (live && version) setRunning({ version, commit: commit ?? null });
-        if (!google_client_id) throw new Error("Google sign-in is not set up for this console. Ask your sysadmin to set it up.");
+        if (!google_client_id) throw new ApiError(0, "Google sign-in is not set up for this console. Ask your sysadmin to set it up.");
         const google = await loadGoogle();
         if (!live || !button.current) return;
         google.initialize({
@@ -53,13 +54,13 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
           callback: ({ credential }) =>
             api.signIn(credential).then(
               (me) => onSignedIn(me.identity),
-              (err) => setError(err instanceof ApiError ? err.detail : String(err)),
+              (err) => setError(err instanceof Error ? err : new Error(String(err))),
             ),
         });
         google.renderButton(button.current, { theme: "outline", size: "large", text: "signin_with", shape: "pill" });
         setReady(true);
       })
-      .catch((err) => live && setError(err instanceof Error ? err.message : String(err)));
+      .catch((err) => live && setError(err instanceof Error ? err : new Error(String(err))));
     return () => {
       live = false;
     };
@@ -84,9 +85,9 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
           {!ready && !error && <Loader size="sm" />}
           <div ref={button} data-testid="google-sign-in" />
           {error && (
-            <Alert color="red" title="Not signed in" w="100%">
-              {error}
-            </Alert>
+            <div style={{ width: "100%" }}>
+              <ErrorAlert error={error} />
+            </div>
           )}
         </Stack>
       </Paper>
