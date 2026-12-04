@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader, when } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { RowCards } from "../../components/RowCards";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
@@ -28,7 +29,7 @@ export function UsersPage() {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "email" ? "email" : "users";
 
-  const load = useCallback(() => api.users().then(setUsers, (err) => setError(err instanceof Error ? err.message : String(err))), []);
+  const load = useCallback(() => api.users().then(setUsers, (err) => setError(errorText(err))), []);
   // The domains an invite may go to, as the admin types them and as they were last saved.
   const [domains, setDomains] = useState("");
   const [savedDomains, setSavedDomains] = useState<string[]>([]);
@@ -39,7 +40,7 @@ export function UsersPage() {
   };
   useEffect(() => {
     void load();
-    api.inviteDomains().then(took, (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.inviteDomains().then(took, (err) => setError(errorText(err)));
     api.me().then((m) => setMe(m.identity), () => setMe(""));
   }, [load]);
 
@@ -51,7 +52,7 @@ export function UsersPage() {
       setConfirming(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }

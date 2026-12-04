@@ -3,6 +3,7 @@ import { Anchor, SegmentedControl, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, when } from "../../components/ui";
+import { errorText } from "../../components/ReadFailed";
 import { candidateName } from "../tasks/path";
 
 // The decisions a model or Muxxy's own rules made about the work, newest first: which model a task was sent
@@ -62,7 +63,7 @@ export function Decisions() {
   useEffect(() => {
     setEvents(null);
     const types = kind === "all" ? Object.keys(DECISIONS) : [kind];
-    api.recentEvents(types, 200).then((found) => setEvents([...found].reverse()), (err) => setError(`${err instanceof Error ? err.message : String(err)}. Reload the page to try again.`));
+    api.recentEvents(types, 200).then((found) => setEvents([...found].reverse()), (err) => setError(`${errorText(err)}. Reload the page to try again.`));
   }, [kind]);
   return (
     <>
