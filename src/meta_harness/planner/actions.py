@@ -798,7 +798,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     name = (task or {}).get("name") or (task or {}).get("title") or (link or {}).get("title") or "A task"
     action = need["action"]
     if action == "grant_github":
-        return need["what"]
+        return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
     if action == "choose_issues":
         return (
             need.get("what")

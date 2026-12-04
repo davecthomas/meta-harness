@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { IconCheck, IconGitMerge, IconRefresh } from "@tabler/icons-react";
 import { api, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { ErrorAlert } from "../../components/ui";
 import { githubApi } from "../github/api";
 import { tasksApi } from "../tasks/api";
 import { retryLimit } from "../tasks/Remedies";
@@ -20,20 +21,20 @@ const findings = (taskId: string) => `/tasks/${taskId}?tab=reviews`;
 
 // A GitHub connection missing a permission Muxxy asks for: the button opens GitHub's approval page.
 export function GrantGitHub() {
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const go = async () => {
     try {
       const { url } = await githubApi.githubConnect();
       setError(null);
       window.location.assign(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof Error ? err : new Error(String(err)));
     }
   };
   return (
     <Group gap="xs" wrap="wrap">
       <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} onClick={go}>Give the permission</Button>
-      {error && <Text size="xs" c="red">{error}</Text>}
+      <ErrorAlert error={error} />
     </Group>
   );
 }
