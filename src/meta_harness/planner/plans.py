@@ -21,7 +21,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness.run_service.code_host import issue_paths
+from meta_harness.run_service.code_host import acceptance_checks, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 EXISTING_REF = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
@@ -30,6 +30,14 @@ PLAN_COLUMNS = (
     "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_at, items, summary, "
     "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices"
 )
+# A check only a person can do: looking at a page in a browser, trying it by hand, approving or signing off.
+MANUAL_CHECK = re.compile(
+    r"\b(manual(ly)?|by hand|visual(ly)?|eyeball\w*|sign[- ]?off|approv\w+|"
+    r"(check|checked|verify|verified|test|tested|open|opened|look|looked|view|viewed)\b.{0,40}"
+    r"\b(in|on|with)\s+(a\s+|the\s+)?(chrome|firefox|safari|edge|browser|phone|device|simulator))\b",
+    re.IGNORECASE,
+)
+MANUAL_ONLY = "This task asks for a step only a person can do. Leave it out of the tasks."
 # What a plan decides for an issue the goal already had.
 KEEP, SPLIT, LEAVE_OUT = "keep", "split", "leave_out"
 DECISIONS = (KEEP, SPLIT, LEAVE_OUT)
@@ -416,6 +424,8 @@ def problems(
                     f"{said} doesn't say how to check it's done.",
                 )
             )
+        if (checks := acceptance_checks(draft["body"])) and all(MANUAL_CHECK.search(c) for c in checks):
+            found.append((f"{name}: {MANUAL_ONLY}", MANUAL_ONLY))
         if draft["repo"].lower() not in allowed:
             where = (
                 f"is for {draft['repo']}, which isn't one of this goal's repos" if draft["repo"] else "names no repo"
