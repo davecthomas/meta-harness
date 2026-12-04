@@ -69,3 +69,20 @@ def test_breaks_passes_a_condition_and_a_named_time():
 
 def test_breaks_returns_what_leaks_too():
     assert said.breaks("GitHub answered at /repos/o/r, and it reads it again shortly.") == ["/repos/", "shortly"]
+
+
+def test_capped_reason_under_cap_comes_back_whole():
+    reason = "It stopped. Retry it."
+    assert said.capped(reason) == reason
+    assert said.capped("a" * said.REASON_CAP) == "a" * said.REASON_CAP
+
+
+def test_capped_reason_over_cap_is_cut_at_a_sentence_end():
+    reason = "First one. Second one. Third one runs on past the cap."
+    cut = said.capped(reason, 30)
+    assert cut == "First one. Second one."
+    assert len(cut) <= 30
+
+
+def test_capped_reason_with_no_sentence_end_is_cut_at_the_cap():
+    assert said.capped("a" * (said.REASON_CAP + 5)) == "a" * said.REASON_CAP
