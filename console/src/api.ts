@@ -68,6 +68,8 @@ export interface Goal {
   budget_overage_percent?: number;
   // Whether the goal is getting anywhere, from where its tasks stand in the supervisor's record.
   standing?: GoalStanding | null;
+  // What the page says of the tasks and issues the goal waits for, with the time of its next sweep (said.awaited).
+  awaited?: { tasks: Served; issues: Served };
   // What the goal's runs had spent at the planner's last look, the spend a block goal stops at, where the goal
   // stands, and the budget a resume would set for a goal past its budget.
   spent_usd?: string;
@@ -190,7 +192,7 @@ export interface Task {
   held?: TaskHold | null;
   // Who has the task, from the supervisor: null for a closed task, or one it has not looked at yet.
   standing?: TaskStanding | null;
-  // What a person reads for the task's last status change, at every voice (said.py `served`).
+  // What a person reads for the task's last status change, at every tone and detail (said.py `served`).
   said?: Served | null;
   // Whether the task has ended (closed, failed or canceled), as the Task API decides it.
   ended?: boolean;
@@ -249,7 +251,7 @@ export interface TaskStanding {
   diagnosis?: Diagnosis | null;
   // What the task's reviews came to, in a sentence; empty when it has had none.
   saw?: string;
-  // What a person reads for the standing, at every voice (said.py `served`).
+  // What a person reads for the standing, at every tone and detail (said.py `served`).
   said?: Served | null;
   // The step the task is at and who owns it, as the supervisor serves them (moves.step_of). A closed task's
   // step is in the past tense, with no owner.

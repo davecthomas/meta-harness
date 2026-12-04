@@ -26,7 +26,7 @@ from fastapi.exception_handlers import http_exception_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from meta_harness import outside
-from meta_harness.planner import voice as voices
+from meta_harness.planner import voice as voice_settings
 
 # How many words a reason may run to at each level of detail. High keeps every clause, cleaned.
 WORDS = {"low": 30, "medium": 50, "high": 120}
@@ -508,11 +508,22 @@ KINDS: dict[str, Kind] = {
     "merge_fix_unresolved": Kind(
         "The fix for {checks} after {pr} did not merge.", "The Task Manager takes the next step."
     ),
+    # --- What a goal's page says of work it waits for (served with the goal: `awaited`) ---
+    "goal_tasks_awaited": Kind(
+        "The goal has no tasks yet.", "Once you approve the plan, Muxxy makes its tasks at {sweep}."
+    ),
+    "goal_issues_awaited": Kind(
+        "Muxxy picks up an issue for this goal at {sweep}.",
+        "Press Check for new issues now to read the goal's issues right away.",
+    ),
 }
 
+# The kinds a goal is served with, which no workflow or rule records.
+GOAL_KINDS = frozenset({"goal_tasks_awaited", "goal_issues_awaited"})
+
 # The kinds the Task Manager records (supervisor/rules.py), and those a task's run records (run_service/workflows.py).
-RUN_KINDS = frozenset(list(KINDS)[list(KINDS).index("run_started") :])
-DECISION_KINDS = frozenset(KINDS) - RUN_KINDS
+RUN_KINDS = frozenset(list(KINDS)[list(KINDS).index("run_started") :]) - GOAL_KINDS
+DECISION_KINDS = frozenset(KINDS) - RUN_KINDS - GOAL_KINDS
 
 # Kinds that no task records: what a page says of the system itself. They are served like the task kinds above.
 HEALTH_KINDS: dict[str, Kind] = {
@@ -699,6 +710,7 @@ class _Facts(dict):
             "on": "its checks",
             "system_name": "an outside system",
             "at": "the end of its wait",
+            "sweep": "its next sweep",
         }
         return defaults.get(key, "")
 
@@ -719,7 +731,7 @@ def _filled(template: str, facts: dict[str, Any]) -> str:
 def kind_text(kind: str, facts: dict[str, Any] | None, voice: dict[str, Any] | None = None) -> str:
     """The sentence for a kind at this voice: what happened and what comes next, with one sentence more at
     medium and high detail."""
-    chosen = voices.of({"voice": voice or {}})
+    chosen = voice_settings.of({"voice": voice or {}})
     known = _KNOWN[kind]
     parts = [known.what, known.next]
     if chosen["detail"] != "low" and known.more:
@@ -745,7 +757,7 @@ def say(
         return Said(kind_text(kind, facts, voice), raw)
     if not raw:
         return Said("", "")
-    chosen = voices.of({"voice": voice or {}})
+    chosen = voice_settings.of({"voice": voice or {}})
     if raw in _OUTSIDE:
         # The one sentence about an outside system that is down (outside.says) is written for a person already.
         return Said(raw, raw)
@@ -929,7 +941,7 @@ def brief(
     """The one sentence a goal at Assertive or YOLO reads: what Muxxy does, or what is the person's, for a kind
     (`SAYS_WHAT` names the kinds whose `what` says it); the first sentence of the cleaned reason for a record with
     none. The voice's detail sets how many words it may run to (`WORDS`), and its tone the contractions."""
-    chosen = voices.of({"voice": voice or {}})
+    chosen = voice_settings.of({"voice": voice or {}})
     if kind in _KNOWN:
         known = _KNOWN[kind]
         part = known.what if kind in SAYS_WHAT or not known.next else known.next
@@ -945,23 +957,24 @@ def served(
     facts: dict[str, Any] | None = None,
     autonomy: str | None = None,
 ) -> dict[str, Any]:
-    """What the task read and a status event carry, so the console draws the server's words at its reader's
-    voice: the words at the default voice, at every voice by "tone.detail", the kind, and the raw reason.
+    """What the task read and a status event carry, so the console draws the server's words at its reader's tone
+    and detail: the words at the default setting, `wordings` at every setting by "tone.detail", the kind, and the
+    raw reason.
 
     autonomy: the goal's. At Assertive and YOLO (`BRIEF_AT`) the owner asked not to be asked, so the words are one
     sentence (`brief`), and `details` holds the sentences served at the other levels, the cause, for a page to
     show under Details beside the raw reason. At Chill, Standard or none, it is what it was before autonomy."""
     every = {
         f"{tone}.{detail}": say(raw, {"tone": tone, "detail": detail}, kind, facts).text
-        for tone in voices.TONES
-        for detail in voices.DETAILS
+        for tone in voice_settings.TONES
+        for detail in voice_settings.DETAILS
     }
     text = say(raw, None, kind, facts).text
     out: dict[str, Any] = {
         "text": text,
         "raw": (raw or "").strip(),
         "kind": kind if kind in _KNOWN else None,
-        "voices": every,
+        "wordings": every,
         # When what the sentence says happens next is due, for a page to show in the reader's own time.
         "until": str((facts or {}).get("until") or "") or None,
         # Each issue, task, pull request or goal the sentence names, for the console to draw as a link.
@@ -973,14 +986,14 @@ def served(
     return {
         **out,
         "text": short,
-        "voices": {
+        "wordings": {
             f"{tone}.{detail}": brief(raw, {"tone": tone, "detail": detail}, kind, facts)
-            for tone in voices.TONES
-            for detail in voices.DETAILS
+            for tone in voice_settings.TONES
+            for detail in voice_settings.DETAILS
         },
         "refs": refs(kind, facts, short),
         "autonomy": autonomy,
-        "details": {"text": text, "voices": every, "refs": out["refs"]},
+        "details": {"text": text, "wordings": every, "refs": out["refs"]},
     }
 
 
@@ -1003,3 +1016,20 @@ def supervisor_failed(raw: str | None, failed_at: str | None, every_seconds: flo
         started = started.replace(tzinfo=UTC)
     nxt = (started + timedelta(seconds=every_seconds)).astimezone(UTC)
     return served(raw, "supervisor_check_failed", {"at": f"{nxt:%H:%M} UTC", "until": nxt.isoformat()})
+
+
+def awaited(swept_at: str | None, interval: float) -> dict[str, Any]:
+    """What a goal's page says of the work it waits for: the sentences for a goal with no tasks and for one with
+    no issues, each served with `until`, the time of the goal's next sweep. That is the last sweep's time plus the
+    planner's interval; with no sweep yet, or no timed sweep, no time is promised."""
+    facts: dict[str, Any] = {}
+    try:
+        when = datetime.fromisoformat(swept_at).astimezone(UTC) + timedelta(seconds=interval) if swept_at else None
+    except ValueError:
+        when = None
+    if when and interval > 0 and when > datetime.now(UTC):
+        facts = {"sweep": f"{when:%H:%M} UTC", "until": when.isoformat()}
+    return {
+        "tasks": served("", "goal_tasks_awaited", facts),
+        "issues": served("", "goal_issues_awaited", facts),
+    }

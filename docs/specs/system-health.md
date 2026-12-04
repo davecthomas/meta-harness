@@ -1,0 +1,377 @@
+# System health: Muxxy finds, files and fixes its own problems
+
+Status: asked for by the owner on 2026-12-04. Not built. An epic: the stories are at the end.
+
+## Why
+
+Every warning and error a service logs reaches the sysadmin's Needs you as a "Check an error" card, and its
+only button opens the Logs page. On 2026-12-03 the sysadmin's list held six such cards, and none named a
+decision a person could make:
+
+- A GitHub App permission was missing. It needs one grant from the sysadmin, made once.
+- A goal hit the planner's own cap of 60 updates and logged an error 43 times. That is a Muxxy bug.
+- The billing export had no table yet. The sysadmin already knew and was waiting on another team.
+- One stuck task showed three times, once for each service that logged it.
+
+Needs you is for decisions. A log line is a fact about the deployment. Muxxy has what it needs to sort these
+facts, file the ones that are its own defects, and fix them in its own repo, with the sysadmin deciding how
+much of that runs without them.
+
+## Today
+
+- `problems.py` sends each non-retry warning and each error as a `service_problem` event, at most once an hour
+  for the same problem, with its count. A problem's signature is its logger and its message template.
+- `problems.recent` reads the last day of those events, and at most the newest 300. `actions.for_problems`
+  makes one `fix_problem` need for each, unless `waits_out` finds an outside system's outage behind it.
+- The event service gives these events only to a sysadmin, so only the sysadmin sees the cards.
+- The Inbox shows a browser notification for each new need, when the user turned notifications on.
+- The scheduler runs at most the task policy's `max_parallel` tasks at once (12), within `MH_MAX_SANDBOXES`
+  (12). Users take turns for a free slot (`fair_order`). Nothing is kept for the deployment's own work except
+  a deploy's smoke task, which runs whatever else is running.
+
+## What a problem is
+
+Each signature is one **problem**, kept in a new table, `planner.health_problem`. A problem has:
+
+- Its signature, service, logger, level, the code location that logged it, and its latest message.
+- Counts for the last hour, day and week, with when it was first and last seen. The row is updated as each
+  `service_problem` arrives and is kept for at least a week. `problems.recent` cannot fill a week: it holds one
+  day and at most 300 events.
+- The tasks and goals its messages named, as a list of IDs.
+- Its **kind**, its **priority** and its **state**, defined below.
+
+### Kind
+
+The kind decides what happens to a problem. A log call that knows its kind says so, and that mark wins.
+Otherwise the first matching rule wins:
+
+| Kind | How it is known | What happens |
+|---|---|---|
+| `outage` | `waits_out` finds an outside system down behind it, as now | Shown on the Health page as an outage. Never filed. |
+| `setup` | The log call marks it with `extra={"problem": "setup"}`: a missing permission, setting or table | Shown with its remedy. If an action exists for the remedy (`grant_github`, `fix_setting`), the sysadmin's Needs you gets that action. Never filed. |
+| `work` | The log call marks it `work`. Or it is an unmarked warning whose messages all name the same task or goal, and the signature has named fewer than 3 different ones in the last week | Belongs to that work. The work's own need says what it waits for. Never filed. |
+| `defect` | None of the rules above: every unmarked error, a warning that names no task or goal, and a warning whose signature named 3 or more different tasks or goals in a week | A suggestion for a fix. It may be filed and fixed. |
+
+An unmarked error is a defect even when it names one task or goal. The update-cap error in Why names only
+g-073fb2a27c1c, and it is a Muxxy bug. A log site that reports one task's own outcome, such as a run that
+ended `review_unresolved`, marks it `extra={"problem": "work"}`. A test lists every `log.warning` and
+`log.error` in `src/` that has no mark and fails when the list grows, so new code marks a kind when it knows
+one.
+
+### Priority
+
+A `defect` is **high** when any one of these holds. The first three are sysadmin settings. The fourth is fixed:
+
+- It happened 20 or more times in the last day (`high.per_day`).
+- It named 3 or more different tasks or goals in the last day (`high.spread`).
+- It has gone on for 6 hours or more with no hour free of it (`high.hours`).
+- The scheduler or the run service logged it at ERROR in the last day. That stopped tasks from starting or
+  finishing.
+
+Every other `defect` is **normal**. Each sweep works out priority again, so a problem rises when it
+grows and falls when it goes quiet. It falls only after a day under all three setting lines, so it never
+flaps. The ERROR rule ends when that day no longer holds such a line.
+
+### State
+
+```text
+seen ──► suggested ──► filed ──► fixing ──► fix merged ──► verified
+              │           │         │            │
+              └► dismissed ◄────────┘            └► regressed ──► filed (same issue, reopened)
+```
+
+- **seen**: a problem of any kind. Only a `defect` moves on, and only while `suggestions` is on, which moves
+  it to `suggested`. With `suggestions` off it stays `seen`.
+- **suggested**: a `defect` waiting for the sysadmin, or for the setting that files it.
+- **filed**: an issue exists for it in the tracker.
+- **fixing**: a sysadmin goal is working that issue.
+- **fix merged**: the fix's pull request merged. Muxxy waits for the deploy that holds it.
+- **verified**: 24 hours have passed since that deploy without the problem. The issue closes.
+- **regressed**: it came back after the deploy. The issue reopens, with a comment saying when and how often.
+  A regressed problem is never started again on its own: it waits for the sysadmin.
+- **dismissed**: the sysadmin chose not to fix it, for a time they pick (a day, a week, or for good) and with
+  a reason. It comes back as `suggested` when that time ends, or when it reaches high priority after a
+  dismissal that was not for good.
+
+## The settings
+
+A new configuration kind, **System health**, on the sysadmin's Configuration page. Like every setting, each
+is checked at service startup (AGENTS.md). The table's last column says what a bad value does.
+
+| Setting | Values | Default | A bad value |
+|---|---|---|---|
+| `suggestions` | on, off | on | Falls back to on |
+| `file_issues` | `ask`, `automatic` | `ask` | Falls back to `ask` |
+| `auto_start` | `off`, `high` | `off` | Stops the service: it spends money |
+| `tracker`, `project` | Picked from the registered trackers and their projects | Jira, that tracker's `default_project` | Stops the service |
+| `issue_type` | Picked from the project's issue types | Bug | Stops the service |
+| `label` | The tracker's labels, or the shipped name | `muxxy-sysadmin-system-health` | Stops the service |
+| `assignee` | Picked from the tracker's users, or empty | Empty in the shipped configuration | A name the tracker does not list stops the service. Empty does not |
+| `repo` | Picked from the repo registry | Muxxy's own repo | Stops the service |
+| `high.per_day`, `high.spread`, `high.hours` | Whole numbers | 20, 3, 6 | Fall back to the defaults |
+| `goal_budget` | Dollars, at most the task policy's `max_goal_usd` ($100 as shipped), and the goal's budget mode `block` or `warn` | $25, `block` | Stops the service |
+| `monthly_budget` | Dollars | $200 | Stops the service |
+| `starts_per_day` | Whole number | 3 | Stops the service |
+| `autonomy` | `ask` or `standard`. `full` and `yolo` are refused | `standard` | Stops the service |
+| `auto_merge` | on, off | off | Stops the service |
+
+The task policy gains `system_parallel` (see Capacity).
+
+Each value that must match a list is picked from that list, as the console's rule says. The label ships as
+`muxxy-sysadmin-system-health`. The field offers the tracker's labels and that name, because a new deployment's
+tracker does not have it yet. Filing creates the label when the tracker is missing it. `MH_SYSADMINS` is a set, so
+the shipped configuration leaves the assignee empty. The first sysadmin to save the section fills it with
+their own tracker account, and any sysadmin can change it. Filing and automatic
+start wait until it is set, and the Health page says so. A name the tracker does not list stops the service,
+since filing onto the wrong person, or quietly dropping the name, would hide the mistake. Each sysadmin goal
+saves it as its `assignee` tracker setting, so `person_for` (`planner/assignees.py`) assigns the issue to
+that person. The goal's owner, `system`, has no tracker account, so without the setting the issue would
+reach Done unassigned.
+
+## The Health page
+
+A new sysadmin page, **Health**, at `/sysadmin/health`, replaces the "Check an error" cards. It lists
+problems grouped by kind, `defect` first, high before normal. Each row shows:
+
+- The service, the message and the code location, linking to the line on GitHub at the deployed commit.
+- Counts for the last hour, day and week, and first and last seen.
+- The tasks and goals it named, each linking to its page.
+- The kind, the priority and the state. A filed problem links to its issue. A fixing one links to its goal
+  and its pull request.
+- Its buttons, by state: **File issue** for `suggested`. **Dismiss** for `suggested`, `filed` and `fixing`,
+  the same three the state diagram sends to `dismissed`. **Fix it** for `filed`, which starts a sysadmin goal
+  on the issue. **Open logs** on every row.
+
+With `suggestions` off, the page lists problems and offers no File issue or Fix it, and nothing is filed or
+started.
+
+A sysadmin can change a problem's kind on its row, for example from `setup` to `defect`. Muxxy keeps that
+choice for the signature from then on.
+
+## Needs you
+
+`for_problems` no longer adds anything to Needs you. A problem reaches it only as a decision, through
+`planner/actions.py`, and only for a sysadmin:
+
+| Action | When | Label (`ASKS`) |
+|---|---|---|
+| `file_health_issue` | A high `defect` is `suggested` and `file_issues` is `ask` | "File the issue" |
+| `start_health_goal` | A high `defect` is `filed`, and `auto_start` is `off`, a limit stopped the start, or the problem has regressed | "Fix it" |
+| `review_health_fix` | A sysadmin goal's plan or pull request waits for the sysadmin | As for any goal's plan or review |
+
+A `setup` problem is not a new action. When its remedy already has one (`grant_github`, `fix_setting`), Needs
+you serves that action. A second action that only borrowed the label would ask twice, or label the wrong move.
+
+A normal-priority `defect` never reaches Needs you. It waits on the Health page. `fix_problem` is removed in
+a later pull request, once no running code reads it.
+
+## Filing the issue
+
+When the sysadmin clicks File issue, or `file_issues` is `automatic` and a `defect` becomes high, Muxxy files
+one issue in the configured tracker and project. `suggestions` off files nothing and starts nothing, whatever
+`file_issues` says:
+
+- **Type** `issue_type`. **One label**, `label`. **Priority**: the tracker's highest for high, its default
+  for normal. **Assignee** `assignee`. **Status** Ready for Development, since Muxxy picks up nothing else.
+- **Title**: what goes wrong, in a sentence, drafted from the message.
+- **Body**, in the repo's issue form, with its Problem, Fix, Tests and `Paths:` sections. Code writes the
+  facts: signature, service, location, counts, first and last seen, three sample messages and the tasks and
+  goals named. A model drafts the Problem and the Fix from those facts and the code around the location, as
+  the planner drafts other text. The model is the `ai_models` job `health_issue`, a single call like the other
+  jobs in `config/ai_models.py`, and its spend counts against `monthly_budget`. `Paths:` names the logging
+  file's directory.
+- **Written through `outbound.prepare`**, as `Context(destination, kind="body", source="generated")` for the
+  body and `kind="comment"` for a comment. `destination` is `jira`, `github` or `own`, from the tracker.
+  `source="generated"` sends the text through the writing pass. Redaction is forced on for these posts even
+  when the task policy's `credential_redaction` is off, because a log message can hold a token. The redact
+  stage otherwise follows that policy, so this call passes a switch that turns it on.
+- **Once for a signature.** Before filing, Muxxy looks for an open issue with the label whose body holds the
+  signature. If it finds one, it links the problem to it and comments with the new counts.
+
+While a problem is `filed`, Muxxy comments on its issue at most once a day, and only when its priority or its
+counts have changed by half or more. An issue closed in the tracker by a person moves the problem to
+`dismissed` for good, with "closed in the tracker" as the reason.
+
+The issue then gets the trail every worked issue gets (VL-15080): the branch link, the pull request link
+and a comment at each status change.
+
+## Sysadmin goals
+
+A sysadmin goal is a goal whose `audience` is `sysadmin`. It is new, and nullable, on `planner.goal`.
+
+- **Who sees it.** A sysadmin goal is visible only to a sysadmin. `may_see` says so, and so do the SQL copies
+  the lists actually run: `goal_clause` and `event_clause` in `owners.py`. Today an admin sees their own goals
+  and rows with no goal, and `may_see` is true only for the owner. A goal owned by `system` matches neither,
+  so both clauses change with `may_see`. Goals, tasks, events, needs, Overview, narratives, Performance and
+  search follow from those three. No other user sees it, its tasks or its costs, and it counts toward no
+  user's statistics. User statistics shows it on its own line, **System**.
+- **Owner.** Its owner is `system`, a name no console user can have. The deployment's own keys pay for it,
+  as they do for an admin's work.
+- **What it holds.** One issue: the problem's. The goal is created with that issue picked by ref, the
+  `repo` setting, `goal_budget`, `autonomy` and `auto_merge`. Its provenance is `system_health` with the
+  signature.
+- **Its page** shows the problem's row from the Health page above the board, so its reason is in view.
+- **Costs.** `daily_cost.operator` is `system`. The sysadmin's cost pages show System health as one line.
+- **Workflow files.** A fix that changes a workflow file waits for a person (`tasks/workflow_changes.py`).
+  `ask` and `standard` already work that way. `full` and `yolo` hand the same change to another model's
+  security review (`leaves_it_to_review`), which is why this setting refuses both.
+
+## Automatic start
+
+With `auto_start` set to `high`, a sweep starts a sysadmin goal for each `filed` high `defect`, in priority
+order, while all of these hold:
+
+- A start leaves no more sysadmin goals open than `system_parallel`: with the default of 2, a goal starts
+  while 0 or 1 are open. A goal still counts while it waits
+  on a plan and has no task running. Capacity's scheduler caps how many of their tasks run.
+- Fewer than `starts_per_day` goals have started on their own in the last 24 hours.
+- The month's System health spend is under `monthly_budget`.
+- The problem has never regressed and was never dismissed.
+- The problem was not logged by the health code itself (`meta_harness.health`), so a fault there cannot
+  start goals to fix itself.
+- The kill switch is off.
+
+When a limit stops a start, the problem waits as `filed`, and the sysadmin's Needs you shows
+`start_health_goal`, saying which limit stopped it. Turning `auto_start` off starts nothing new and stops
+nothing running.
+
+## Capacity
+
+The task policy gains `system_parallel`, the slots kept for sysadmin goals' tasks: 2 by default, 0 to turn
+them off.
+
+- The scheduler admits a sysadmin goal's tasks only into those slots, and every other task only into the
+  `max_parallel` slots. System work never takes a user's slot, and a user's work never takes a system slot.
+  A free system slot stays free.
+- Both lanes share the repo-area locks. A system task and a user's task on the same paths still run one at a
+  time.
+- A user task waiting because `max_parallel` is full keeps today's hold, `system_parallel` (`holds.py`,
+  `admission.py`). That kind means the global cap. A system task waiting because the system slots are full
+  gets a new hold, `system_lane`: "2 system tasks are running, the most kept for system health. This one
+  starts when one ends". The console's hold list learns `system_lane` (`console/src/features/tasks/hold.ts`,
+  `console/src/api.ts`).
+- The check at save becomes `max_parallel + system_parallel <= MH_MAX_SANDBOXES`.
+- `MH_MAX_SANDBOXES` rises from 12 to 14 in `deploy/vm/boot.sh`.
+- A deploy's smoke task keeps running whatever else is running, as it does now. A deploy waits on smoke, so
+  smoke never waits for a task to end. The VM must then hold 15 sandboxes: 14 tasks and smoke.
+- The VM moves from e2-standard-32 to n2-standard-48 (`deploy/terraform/release/variables.tf`). Each sandbox
+  is 6 GB plus a 2 GB database, and the control plane is 16 GB: 15 × 8 + 16 = 136 GB, more than the
+  e2-standard-32's 128 GB. The n2-standard-48 has 192 GB and 48 vCPU. Each sandbox may take 2 vCPU and its database 2
+  more, so 12 tasks use all 48 vCPU, and 15 sandboxes want 60. Those are caps, not reservations, so the
+  sandboxes share the CPU and run slower when all are busy. Memory fits: 136 GB of 192.
+- Changing the machine type stops the VM, and every run on it (`allow_stopping_for_update` in
+  `deploy/terraform/release/main.tf`). The data disk keeps Postgres and Temporal's history, so runs resume
+  once the VM is back. Merge story 6 when few tasks are running, and say so in its pull request.
+- `tests/test_deploy.py` learns the n2-standard-48's memory and asserts a cap of 14. It also checks that
+  `MH_MAX_SANDBOXES` plus one for smoke fits. The story's pull request confirms the zone has n2 quota for
+  48 vCPU and says what the larger machine costs each month.
+
+## Notifications
+
+Every notification below goes to sysadmins only, through the Inbox, which already shows a browser
+notification for each new need when the user turned notifications on.
+
+| What happened | Where it shows |
+|---|---|
+| A `defect` became high | Needs you (`file_health_issue` or `start_health_goal`), unless an automatic setting acts first |
+| A sysadmin goal started on its own | The Inbox, as an item with no button, cleared when read, linking to the goal |
+| A sysadmin goal's plan or pull request waits | Needs you (`review_health_fix`) |
+| A fix was verified | The Health page row, and the issue's closing comment |
+| A fix regressed | Needs you (`start_health_goal`), and a comment on the reopened issue |
+| A limit stopped an automatic start | Needs you (`start_health_goal`), naming the limit |
+| A `setup` problem with an action | Needs you, as that action (`grant_github` or `fix_setting`) |
+
+The Inbox gains items that inform and ask nothing. It lists them below the needs and never counts them in
+the number in the bar.
+
+## Events
+
+- `service_problem` version 2 adds `logger`, `path`, `line`, `mark` (the log call's `extra` problem value,
+  when it set one) and `named` (the task and goal IDs in the message). It does not carry the computed kind.
+  `work`, `defect` and `outage` need history the logger does not have, and the table computes them. Version 1
+  stays registered, and `problems.recent` reads both.
+- New: `health_problem_changed` (state, kind or priority, with the reason), `health_issue_filed` and
+  `health_goal_started` (`by`: the sysadmin, or `auto_start`).
+
+## Out of scope
+
+- Email, Slack or paging. The Inbox and the tracker carry every notification for now.
+- Fixing a problem in a repo other than the `repo` setting.
+- A problem from a sandbox's own logs. Only the services' logs feed this.
+- Watching the label with one standing goal (VL-14591). Each problem gets a goal of its own.
+
+## Checks
+
+- A problems test: the kind rules in their order, the 3-task spread turning `work` into `defect`, and a
+  marked `setup` warning staying `setup`.
+- A priority test: each `high.*` line, the scheduler or run-service ERROR rule, a problem falling to normal
+  only after a day under all three setting lines, and the ERROR rule ending when that day no longer holds
+  such a line.
+- A state test: each move in the diagram, with `fix merged` waiting for the deploy that holds the merge
+  commit, `verified` after 24 quiet hours, and `regressed` reopening the issue.
+- A needs test: `fix_problem` is never served, a normal `defect` never reaches Needs you, and a non-sysadmin
+  is served none of the new actions.
+- A filing test: one issue per signature, the label alone, Ready for Development, the body through
+  `outbound.prepare` as `Context(destination, kind="body", source="generated")` with redaction forced on,
+  and a second filing for the same signature commenting instead.
+- A visibility test: a sysadmin goal, its tasks, events and costs are absent from every route for a
+  non-sysadmin, through `may_see`, `goal_clause` and `event_clause`, and the User statistics line System
+  counts them.
+- An automatic start test: each limit stops a start and says which, a regressed problem never starts on its
+  own, and a problem from `meta_harness.health` never starts.
+- An admission test: with 12 user tasks running, a system task starts in its slot; with 2 system tasks
+  running, a third waits with `system_lane` while a user task starts; a user task waiting on `max_parallel`
+  is still `system_parallel`; a shared area still runs one at a time; smoke starts when both lanes are full.
+- A settings test: each bad value falls back or stops the service as the table says.
+- A console test: the Health page's rows, buttons by state, and the kind change; the Inbox's informing items
+  apart from the count.
+- The kind test over `src/`, which fails when an unmarked warning or error is added.
+- `uv run pytest -q -n auto` and `npm test` in `console/` pass.
+
+## Stories
+
+The epic's stories, in build order. Each is one pull request. The `Paths:` keep parallel stories apart.
+
+1. **Problems, kinds and priority.** `planner.health_problem`, updated as each event arrives and kept for a
+   week, `service_problem` v2, the kind and priority rules and the kind test over `src/`. Marks the existing
+   `setup` warnings in the files that log them. Those files sit outside the paths; the pull request summary
+   names them. Paths: `src/meta_harness/problems.py`, `src/meta_harness/health`,
+   `src/meta_harness/planner/migrations`, `src/meta_harness/events/types.py`, `tests/events/registered_schemas.json`, `tests/health`.
+2. **System health settings.** The configuration kind, its startup checks, its Configuration section, and the
+   `health_issue` job: a new `Job` in `JOBS` and a line in `derive()` (`src/meta_harness/config/ai_models.py`), with
+   its model in a `health_issue` section of `config/planner.json`. `derive()` reads that file section by
+   section, so a new section alone is never read. Paths: `src/meta_harness/config`,
+   `config/planner.json`, `console/src/features/admin`.
+3. **The Health page, and Needs you without log lines.** The page, the buttons by state, the new actions in
+   `planner/actions.py` and `fix_problem` no longer served. Paths: `src/meta_harness/planner/actions.py`,
+   `src/meta_harness/planner/needs.py`, `console/src/features/admin`, `console/src/features/overview`.
+4. **Filing the issue.** Drafting, `outbound.prepare`, the forced redaction, the signature check, comments
+   while filed. Paths: `src/meta_harness/health`, `src/meta_harness/outbound`.
+5. **Sysadmin goals.** `audience`, `may_see`, `goal_clause`, `event_clause`, the `system` owner, costs and
+   the System line. Paths: `src/meta_harness/owners.py`, `src/meta_harness/planner/store.py`,
+   `src/meta_harness/planner/migrations`, `src/meta_harness/costs`.
+6. **System slots.** `system_parallel` on the task policy, the `system_lane` hold, the save check,
+   `MH_MAX_SANDBOXES` 14, the n2-standard-48 and the deploy memory test. Paths: `src/meta_harness/scheduler`,
+   `src/meta_harness/config/kinds.py`, `config/task_policy.json`, `deploy/`, `tests/test_deploy.py`,
+   `tests/scheduler`, `console/src/features/tasks/hold.ts`, `console/src/api.ts`.
+7. **Automatic start and verification.** `auto_start`, its limits, `fix merged`, `verified` and
+   `regressed`. Paths: `src/meta_harness/health`, `src/meta_harness/planner/sweep.py`.
+8. **Inbox items that inform.** Informing items apart from needs, and the notifications table. Paths:
+   `console/src/components/Inbox.tsx`, `src/meta_harness/planner/needs.py`.
+
+Stories 1 and 2 can run at once. Story 3 needs 1 and 2: it registers the page in the same admin feature
+story 2 edits. Story 4 needs 1 and 2, for the table and the settings. Story 5 needs 1. Story 6 needs 2,
+because both edit `src/meta_harness/config/kinds.py`. After those waits, stories 3, 4, 5 and 6 can run at
+once: their paths do not overlap. Story 7 needs 4, 5 and 6. Story 8 needs 3. Stories 7 and 8 can run at once.
+
+## Bugs found on the way
+
+Filed apart from the epic, each labeled `muxxy-bug`:
+
+- A goal at `updates.max_per_goal` logs an error on every sweep (43 times on 2026-12-03 for g-073fb2a27c1c).
+  Reaching a cap Muxxy set itself is not an error: it should stop writing updates and say so once on the
+  goal's page.
+- One task's problem appears once for each service that logged it (t-61885281a206, three times). A
+  signature includes its logger, so these are three problems, and the `work` kind does not merge them. Story 3
+  takes them off Needs you, and the Health page lists `work` rows under the task they name. The bug is that
+  the task's own need did not show why it waited.

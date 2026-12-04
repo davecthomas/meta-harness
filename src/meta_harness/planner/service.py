@@ -2000,6 +2000,8 @@ def create_app(
         goal["spec"] = await asyncio.to_thread(spec)
         # When the planner last swept the goal, and what that sweep could not do: empty when it did all of it.
         goal["sweep"] = app.state.sweeps.get(goal_id)
+        # What the page says of the tasks and issues it waits for, with the time of the next sweep.
+        goal["awaited"] = said.awaited((goal["sweep"] or {}).get("at"), interval)
         await asyncio.to_thread(standings, [goal])
         # What the goal has cost, the one figure every page shows for it: the same as on the goal list.
         goal_costs.give([goal], *await asyncio.to_thread(app.state.goal_costs.get))
