@@ -158,6 +158,13 @@ type StopReason = "canceled" | "max_turns" | "max_minutes" | "spend_limit" | "se
 
 const ACTIVE: readonly RunStatus[] = ["CREATING", "RUNNING"];
 const PREVIEW_CHARS = 2000;
+/**
+ * Appended to pi's system prompt for every run: the agent says what it does next, so a person watching the
+ * task's Terminal reads why each command runs. It used to write almost nothing between tool calls.
+ */
+const NARRATE =
+	"Before each tool call, write one short line for the person watching this run: what you check or change " +
+	"next, and why.";
 
 function preview(value: unknown): unknown {
 	const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -195,6 +202,8 @@ export class Harness {
 	// An operator asked to stop once the turn in progress ends.
 	private stopAfterThisTurn = false;
 	private lastAssistantError?: string;
+	/** The turn whose words model_text already sent. */
+	private textShown = 0;
 	// Args of tool calls still running, by tool call id. A list, because Gemini's tool calls carry no id
 	// and the library sets each id to the tool's name, so two parallel writes share one.
 	private readonly toolArgs = new Map<string, unknown[]>();
@@ -445,6 +454,7 @@ export class Harness {
 			noPromptTemplates: true,
 			noThemes: true,
 			noContextFiles: true,
+			appendSystemPrompt: [NARRATE],
 			// Inline factories load even with noExtensions: they are the server's own code, not files from the repo.
 			extensionFactories: profile.bash_allow
 				? [{ name: "bash-allowlist", factory: bashAllowlist(profile.bash_allow) }]
@@ -684,6 +694,18 @@ export class Harness {
 				if (message.role === "assistant" && message.stopReason === "error") {
 					this.lastAssistantError = message.errorMessage ?? "The model call failed.";
 				}
+				// The model's words as soon as its call returns, before its tools run: the Terminal shows them as
+				// they come, and turn_finished says they were shown.
+				if (message.role === "assistant" && message.stopReason !== "error") {
+					const text = message.content
+						.filter((block) => block.type === "text")
+						.map((block) => block.text)
+						.join("");
+					if (text.trim()) {
+						this.emit("model_text", run, { turn: run.turns, text: preview(text) });
+						this.textShown = run.turns;
+					}
+				}
 				return;
 			}
 			case "turn_end": {
@@ -700,6 +722,7 @@ export class Harness {
 					stop_reason: message.stopReason,
 					text: preview(text),
 					tool_calls: toolCalls,
+					text_shown: this.textShown === run.turns,
 				});
 				if (this.stopAfterThisTurn) void this.stop("operator_stop");
 				return;

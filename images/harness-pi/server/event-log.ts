@@ -14,6 +14,7 @@ export type RunEventType =
 	| "tool_result"
 	| "file_changed"
 	| "compacted"
+	| "model_text"
 	| "turn_finished"
 	| "review_submitted"
 	| "plan_updated"

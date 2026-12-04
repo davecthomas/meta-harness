@@ -9,11 +9,20 @@ export function Terminal(props: { lines: Line[]; className?: string; onScrollTop
   const previousHeight = useRef(0);
   const previousFirst = useRef<number | null>(null);
   const [collapsed, setCollapsed] = useState<Set<number>>(collapsedPrompts);
+  // Folded lines the reader opened, such as a long output: they start closed.
+  const [opened, setOpened] = useState<Set<number>>(() => new Set());
 
   // The open state is the terminal's, not the browser's, so a collapsed prompt stays collapsed.
-  function toggle(event: MouseEvent<HTMLElement>, position: number) {
+  function toggle(event: MouseEvent<HTMLElement>, line: Line) {
     event.preventDefault();
-    setCollapsed(setPromptCollapsed(position, !collapsed.has(position)));
+    if (line.folded) {
+      const next = new Set(opened);
+      if (next.has(line.position)) next.delete(line.position);
+      else next.add(line.position);
+      setOpened(next);
+      return;
+    }
+    setCollapsed(setPromptCollapsed(line.position, !collapsed.has(line.position)));
   }
 
   useLayoutEffect(() => {
@@ -43,8 +52,8 @@ export function Terminal(props: { lines: Line[]; className?: string; onScrollTop
           <div key={line.position + line.kind} className={`t-${line.kind}`}>{line.text}</div>
         ) : (
           // A line with more to it, such as a run's prompt, shows its full text until it is collapsed.
-          <details key={line.position + line.kind} className={`t-${line.kind}`} open={!collapsed.has(line.position)}>
-            <summary style={{ cursor: "pointer" }} onClick={(event) => toggle(event, line.position)}>{line.text}</summary>
+          <details key={line.position + line.kind} className={`t-${line.kind}`} open={line.folded ? opened.has(line.position) : !collapsed.has(line.position)}>
+            <summary style={{ cursor: "pointer" }} onClick={(event) => toggle(event, line)}>{line.text}</summary>
             <pre style={{ margin: "2px 0 6px 16px", whiteSpace: "pre-wrap", font: "inherit" }}>{line.detail}</pre>
           </details>
         ),
