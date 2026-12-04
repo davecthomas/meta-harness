@@ -350,6 +350,22 @@ jobs:
         id: apply
         working-directory: deploy/terraform/release
         run: terraform apply -input=false release.tfplan
+      - name: start the VM if a failed apply left it stopped
+        # A new machine type stops the VM, changes it and starts it. When the start fails, for quota or because
+        # the zone has none of the new type, the VM stays stopped, and the next deploy finds nothing to update.
+        # So start it, and if it will not start on the new type, put the plan's old type back and start that.
+        if: failure() && steps.apply.outcome == 'failure'
+        working-directory: deploy/terraform/release
+        run: |
+          state=$(gcloud compute instances describe mh-vm --zone "$ZONE" --project "$PROJECT" --format='value(status)')
+          echo "after the failed apply the VM is $state"
+          [ "$state" = TERMINATED ] || [ "$state" = STOPPED ] || exit 0
+          gcloud compute instances start mh-vm --zone "$ZONE" --project "$PROJECT" && exit 0
+          before=$(terraform show -json release.tfplan | jq -r '[.resource_changes[] | select(.address == "google_compute_instance.vm")][0].change.before.machine_type // empty')
+          [ -n "$before" ] || { echo "the plan names no machine type to go back to; start mh-vm by hand"; exit 1; }
+          echo "the VM did not start; it goes back to $before"
+          gcloud compute instances set-machine-type mh-vm --machine-type "$before" --zone "$ZONE" --project "$PROJECT"
+          gcloud compute instances start mh-vm --zone "$ZONE" --project "$PROJECT"
       - name: update the running VM in place
         if: steps.release_plan.outputs.boots == 'false'
         run: |
