@@ -15,6 +15,7 @@ from datetime import datetime
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.planner import aside, plans, ready, splits, yolo
+from meta_harness.run_service import code_host
 from meta_harness.run_service.shared import NO_REVIEWER
 from meta_harness.supervisor import failures, moves
 from meta_harness.supervisor.goals import COUNTS_AS
@@ -534,6 +535,30 @@ def for_scopes(missing: list[str], held: list[str], goal: dict) -> list[dict]:
             "signature": f"github_scope:{who}:{scope}",
         }
         for scope in missing
+    ]
+
+
+def for_new_goal(paths: dict[str, list[str]], missing: list[str], who: str) -> list[dict]:
+    """The needs of a goal not yet saved, from the Paths of its issues (ref to paths) and the scopes its owner's
+    connection lacks. An issue whose Paths name a workflow file asks for the workflow permission before the goal
+    starts, as `for_scopes` does for a saved goal: one need, naming those issues. None when the scope is there."""
+    if github_user.WORKFLOW_SCOPE not in missing:
+        return []
+    prefix = f"{code_host.WORKFLOWS_DIR}/"
+    held = [ref for ref, found in paths.items() if any(p.strip().removeprefix("./").startswith(prefix) for p in found)]
+    if not held:
+        return []
+    [need] = for_scopes([github_user.WORKFLOW_SCOPE], held, {"acts_as": who})
+    return [
+        {
+            **need,
+            "what": f"{need['what']}. {_count(len(held), 'issue')} here change{'s' if len(held) == 1 else ''} a workflow file",
+            "asks": ASKS["grant_github"],
+            "title": "GitHub permission",
+            "since": "",
+            "goal_id": "",
+            "label": "",
+        }
     ]
 
 
