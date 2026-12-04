@@ -1,5 +1,6 @@
 import { call, query } from "../../client";
 import type { MhEvent, Page, Task } from "../../api";
+import type { Served } from "../../said";
 
 // One review round on a task's pull request, from GET /v1/tasks/{id}/reviews.
 export interface ReviewRound {
@@ -132,6 +133,8 @@ export interface SupervisorState {
   sweeps_failing?: Record<string, { at: string; errors: string[] }>;
   // Whether its last pass is older than it should be, or it has not finished one: the planner decides.
   late?: boolean;
+  // The server's words for a failed pass, with `until` the next pass (said.py supervisor_failed); null when none.
+  said?: Served | null;
 }
 
 // The tasks feature's calls; src/api.ts spreads them into `api`.

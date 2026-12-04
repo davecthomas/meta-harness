@@ -54,6 +54,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from meta_harness import fallback, outbound
 from meta_harness import charter
+from meta_harness import said as plain_words
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import acting, auth, db, github_user, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
@@ -2281,6 +2282,12 @@ def create_app(
             "last_pass": app.state.supervised,
             "sweeps_failing": failing,
             "late": supervisor_late(app.state.supervised, supervise_seconds),
+            # The words for a failed pass, with `until` the next pass's time (said.py).
+            "said": plain_words.supervisor_failed(
+                (app.state.supervised or {}).get("error"),
+                (app.state.supervised or {}).get("failed_at"),
+                supervise_seconds,
+            ),
         }
 
     @app.get("/v1/supervisor/remedies")

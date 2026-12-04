@@ -17,6 +17,7 @@ principles.
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from meta_harness import outside
@@ -500,6 +501,15 @@ KINDS: dict[str, Kind] = {
 RUN_KINDS = frozenset(list(KINDS)[list(KINDS).index("run_started") :])
 DECISION_KINDS = frozenset(KINDS) - RUN_KINDS
 
+# Kinds that no task records: what a page says of the system itself. They are served like the task kinds above.
+HEALTH_KINDS: dict[str, Kind] = {
+    "supervisor_check_failed": Kind(
+        "The Task Manager's last check of the tasks failed.",
+        "It checks again at {at}.",
+    ),
+}
+_KNOWN: dict[str, Kind] = {**KINDS, **HEALTH_KINDS}
+
 
 def _scrub(text: str) -> str:
     """The reason with every piece a person never needs taken out."""
@@ -651,7 +661,7 @@ def kind_text(kind: str, facts: dict[str, Any] | None, voice: dict[str, Any] | N
     """The sentence for a kind at this voice: what happened and what comes next, with one sentence more at
     medium and high detail."""
     chosen = voices.of({"voice": voice or {}})
-    known = KINDS[kind]
+    known = _KNOWN[kind]
     parts = [known.what, known.next]
     if chosen["detail"] != "low" and known.more:
         parts.append(known.more)
@@ -672,7 +682,7 @@ def say(
     """What a person reads for a status change or decision, at this voice (planner/voice.py `of`): the kind's
     sentence when it has one, and the raw reason, cleaned, for an old record that has none."""
     raw = (raw or "").strip()
-    if kind in KINDS:
+    if kind in _KNOWN:
         return Said(kind_text(kind, facts, voice), raw)
     if not raw:
         return Said("", "")
@@ -782,10 +792,10 @@ def refs(kind: str | None, facts: dict[str, Any] | None, text: str) -> list[dict
     """Each issue, task, pull request or goal the sentence `text` names, built from the kind's facts: its type, the
     label as the sentence writes it, and its address (a pull request's URL, an issue's ref, a console path for a
     task or a goal). A ref whose label the sentence does not hold is left out, so the console can find each."""
-    if kind not in KINDS:
+    if kind not in _KNOWN:
         return []
     facts = facts or {}
-    known = KINDS[kind]
+    known = _KNOWN[kind]
     template = " ".join((known.what, known.next, known.more))
     found: list[dict[str, str]] = []
     if re.search(r"\{[pP]r\}", template) and facts.get("number"):
@@ -861,8 +871,8 @@ def brief(
     (`SAYS_WHAT` names the kinds whose `what` says it); the first sentence of the cleaned reason for a record with
     none. The voice's detail sets how many words it may run to (`WORDS`), and its tone the contractions."""
     chosen = voices.of({"voice": voice or {}})
-    if kind in KINDS:
-        known = KINDS[kind]
+    if kind in _KNOWN:
+        known = _KNOWN[kind]
         part = known.what if kind in SAYS_WHAT or not known.next else known.next
         text = _first(_sentence(_filled(part, facts or {})))
     else:
@@ -891,7 +901,7 @@ def served(
     out: dict[str, Any] = {
         "text": text,
         "raw": (raw or "").strip(),
-        "kind": kind if kind in KINDS else None,
+        "kind": kind if kind in _KNOWN else None,
         "voices": every,
         # When what the sentence says happens next is due, for a page to show in the reader's own time.
         "until": str((facts or {}).get("until") or "") or None,
@@ -918,3 +928,19 @@ def served(
 def sentences(text: str) -> int:
     """How many sentences a text runs to: a stop followed by a space or the end ends one."""
     return len([part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part])
+
+
+def supervisor_failed(raw: str | None, failed_at: str | None, every_seconds: float) -> dict[str, Any] | None:
+    """What a person reads when the Task Manager's last pass failed: the sentence for `supervisor_check_failed`,
+    with `until` the time of its next pass (when the failed one started, plus the seconds between passes). None
+    when the pass has no time to count from, or the Task Manager is off."""
+    if not raw or not failed_at or every_seconds <= 0:
+        return None
+    try:
+        started = datetime.fromisoformat(failed_at)
+    except ValueError:
+        return None
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    nxt = (started + timedelta(seconds=every_seconds)).astimezone(UTC)
+    return served(raw, "supervisor_check_failed", {"at": f"{nxt:%H:%M} UTC", "until": nxt.isoformat()})

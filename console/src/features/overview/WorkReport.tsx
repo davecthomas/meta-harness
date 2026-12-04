@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Anchor, Button, Group, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { Link } from "react-router-dom";
-import { api, ApiError } from "../../api";
+import { api } from "../../api";
 import { SubTitle, when } from "../../components/ui";
 import { NeedButton } from "../goals/needActions";
 import { reloadNeeds, useGoalNeeds, useWaitingGoals } from "./needsYou";
 import { WaitsOnOutside } from "../../components/Outside";
 import { useWorkChanged } from "../goals/goalSync";
 import { AiTyping } from "../../components/AiWriting";
+import { Said } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
 import type { GoalAction, ReportItem, SuggestedAction, WorkAnswer, WorkReportAnswer } from "./api";
 
 const VISIT_KEY = "mh:overview:last-visit";
@@ -34,7 +36,7 @@ function markVisit(): string {
 }
 
 function errorMessage(err: unknown): string {
-  return err instanceof ApiError ? err.detail : err instanceof Error ? err.message : String(err);
+  return errorText(err);
 }
 
 // The rows of one part of the report. A row about a goal names it as a link to its page. actions: what each
@@ -54,7 +56,7 @@ function Items({ title, items, actions, shown, onDone, waits }: { title: string;
           <Stack key={i} gap={6} data-testid="report-row">
             <Text size="sm">
               {item.goal && (item.goal_id ? <><Anchor component={Link} to={`/goals/${item.goal_id}`}>{item.goal}</Anchor>: </> : item.goal + ": ")}
-              {item.what ?? item.why}{item.what && item.why ? " " + item.why : ""}
+              {item.what ?? <Said inline raw={item.why} />}{item.what && item.why ? <>{" "}<Said inline raw={item.why} /></> : ""}
             </Text>
             {first && (
               <Stack gap={6} pl="md" data-testid="report-actions" style={{ borderLeft: "2px solid var(--mantine-color-default-border)" }}>
@@ -192,7 +194,7 @@ export function WorkReport() {
             {report.finished && <Text size="sm">{report.finished}</Text>}
           </>
         )}
-        {found?.error && <Text size="xs" c="dimmed">A new report could not be written: {found.error}</Text>}
+        {found?.error && <div><Text size="xs" c="dimmed" span>A new report could not be written: </Text><Said raw={found.error} /></div>}
         {found?.note && <Text size="xs" c="dimmed">{found.note}</Text>}
         <form onSubmit={(e) => { e.preventDefault(); void ask(); }}>
           <Group gap="xs" align="flex-end" wrap="nowrap">
