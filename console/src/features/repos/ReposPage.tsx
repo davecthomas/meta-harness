@@ -5,6 +5,7 @@ import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table,
 import { IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, type ConfigSummary, type RepoHealth } from "../../api";
+import { errorText } from "../../components/ReadFailed";
 import { ErrorAlert, PageHeader, StatusBadge, when } from "../../components/ui";
 import { KindPanel } from "../config/ConfigPage";
 import { span } from "../tasks/path";
@@ -180,7 +181,7 @@ function Settings() {
   const reload = useCallback(() => {
     api.configKinds().then(
       (found) => setSummary(found.kinds.find((k) => k.kind === "repos") ?? null),
-      (err) => setError(err instanceof Error ? err.message : String(err)),
+      (err) => setError(errorText(err)),
     );
   }, []);
   useEffect(reload, [reload]);

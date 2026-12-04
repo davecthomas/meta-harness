@@ -105,8 +105,6 @@
  "features/performance/MetricChart.tsx\traw\terr.message",
  "features/performance/PerformancePage.tsx\tmessage\terr.message",
  "features/performance/PerformancePage.tsx\traw\ts.error",
- "features/repos/ReposPage.tsx\tmessage\terr.message",
- "features/repos/health.ts\tmessage\terr.message",
  "features/tasks/Attempts.tsx\tmessage\terr.message",
  "features/tasks/Attempts.tsx\tmessage\terr.message",
  "features/tasks/Attempts.tsx\tmessage\terr.message",
