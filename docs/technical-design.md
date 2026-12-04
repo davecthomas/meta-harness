@@ -733,6 +733,14 @@ Every sentence and control a person sees follows one rule (`docs/specs/what-muxx
 6. It holds no internals outside Details: no hash, model id, API path, JSON, field name or exception name.
 7. It links to what it names. An ask also says why it is the person's and which choice fits.
 
+`said.served` takes the goal's autonomy. At `full` and `yolo` each voice's sentence is one sentence (`said.brief`):
+what Muxxy does, or what is the person's, which is a kind's `next`. `SAYS_WHAT` lists the kinds whose `what` says it
+better. A record with no kind keeps its first sentence. The voice's detail still caps its words (`WORDS`). The
+sentences served at the other levels, the cause, go in `details`, and the reason as written stays in `raw`, both for
+Details. At `ask` and `standard` it serves what it served before. `task_standing` v4 carries the goal's autonomy and
+this `said`. `said.py` decides no button. `moves.served` offers no take-over of a running review at `full` and
+`yolo`, and `planner/actions.py` offers no need for an issue held for its gaps there, since Muxxy runs it as it is.
+
 `said.py` `breaks` finds what a sentence leaks, and each prediction or promise of a time on `said.REFUSED`. "As soon
 as" passes: it states a condition. `tests/test_principles.py` `CHANNELS` lists every channel whose texts the code can
 list: a task's served sentence, its standing and its diagnosis, a need, a hold, a Board line, a goal's budget alert,

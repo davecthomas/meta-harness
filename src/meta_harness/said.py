@@ -733,21 +733,112 @@ def breaks(text: str) -> list[str]:
     return [*leaks(text), *refused(text)]
 
 
-def served(raw: str | None, kind: str | None = None, facts: dict[str, Any] | None = None) -> dict[str, Any]:
+# The levels of autonomy whose owner asked not to be asked: Assertive and YOLO (supervisor/rules.py ASKS_NOBODY).
+# At these a served sentence is one sentence.
+BRIEF_AT = ("full", "yolo")
+
+# The kinds whose one sentence at Assertive and YOLO is `what`: their `next` names neither a step Muxxy takes nor
+# what is the person's, or reads wrongly alone. Every other kind's one sentence is its `next`.
+SAYS_WHAT = frozenset(
+    {
+        "waits_on_outside",
+        "canceled",
+        "canceled_pull_open",
+        "failed_goal_ended",
+        "working",
+        "blocked_on_outside",
+        "run_started",
+        "run_canceled",
+        "checks_missing_waiting",
+        "spend_limit_used",
+        "run_ended_for_good",
+        "nothing_changed",
+        "no_attempt_finished",
+        "workflow_change_insecure",
+        "workflow_change_no_verdict",
+        "fix_spend_used",
+        "fix_unfinished",
+        "fix_changed_nothing",
+        "security_no_verdict",
+        "review_no_verdict",
+        "insecure_no_round",
+        "fix_rounds_used",
+        "merged",
+        "merged_before",
+        "already_done",
+        "smoke_finished",
+        "run_finished",
+        "merge_checks_pending",
+        "merge_checks_fix_nothing",
+        "merge_checks_rounds_used",
+        "merge_checks_spend_used",
+        "merge_checks_fix_unfinished",
+        "merge_fix_unresolved",
+    }
+)
+
+
+def _first(text: str) -> str:
+    """The first sentence of a text."""
+    return next((part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part), "")
+
+
+def brief(
+    raw: str | None,
+    voice: dict[str, Any] | None = None,
+    kind: str | None = None,
+    facts: dict[str, Any] | None = None,
+) -> str:
+    """The one sentence a goal at Assertive or YOLO reads: what Muxxy does, or what is the person's, for a kind
+    (`SAYS_WHAT` names the kinds whose `what` says it); the first sentence of the cleaned reason for a record with
+    none. The voice's detail sets how many words it may run to (`WORDS`), and its tone the contractions."""
+    chosen = voices.of({"voice": voice or {}})
+    if kind in KINDS:
+        known = KINDS[kind]
+        part = known.what if kind in SAYS_WHAT or not known.next else known.next
+        text = _first(_sentence(_filled(part, facts or {})))
+    else:
+        text = _first(say(raw, voice).text)
+    return _tone(_sentence(_words(text, WORDS[chosen["detail"]])), chosen["tone"])
+
+
+def served(
+    raw: str | None,
+    kind: str | None = None,
+    facts: dict[str, Any] | None = None,
+    autonomy: str | None = None,
+) -> dict[str, Any]:
     """What the task read and a status event carry, so the console draws the server's words at its reader's
-    voice: the words at the default voice, at every voice by "tone.detail", the kind, and the raw reason."""
+    voice: the words at the default voice, at every voice by "tone.detail", the kind, and the raw reason.
+
+    autonomy: the goal's. At Assertive and YOLO (`BRIEF_AT`) the owner asked not to be asked, so the words are one
+    sentence (`brief`), and `details` holds the sentences served at the other levels, the cause, for a page to
+    show under Details beside the raw reason. At Chill, Standard or none, it is what it was before autonomy."""
     every = {
         f"{tone}.{detail}": say(raw, {"tone": tone, "detail": detail}, kind, facts).text
         for tone in voices.TONES
         for detail in voices.DETAILS
     }
-    return {
+    out: dict[str, Any] = {
         "text": say(raw, None, kind, facts).text,
         "raw": (raw or "").strip(),
         "kind": kind if kind in KINDS else None,
         "voices": every,
         # When what the sentence says happens next is due, for a page to show in the reader's own time.
         "until": str((facts or {}).get("until") or "") or None,
+    }
+    if autonomy not in BRIEF_AT:
+        return out
+    return {
+        **out,
+        "text": brief(raw, None, kind, facts),
+        "voices": {
+            f"{tone}.{detail}": brief(raw, {"tone": tone, "detail": detail}, kind, facts)
+            for tone in voices.TONES
+            for detail in voices.DETAILS
+        },
+        "autonomy": autonomy,
+        "details": {"text": out["text"], "voices": every},
     }
 
 

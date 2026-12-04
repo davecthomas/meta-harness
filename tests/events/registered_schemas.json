@@ -2829,5 +2829,96 @@
       "reason"
     ],
     "type": "object"
+  },
+  "task_standing v4": {
+    "additionalProperties": true,
+    "properties": {
+      "ask": {
+        "type": "string"
+      },
+      "autonomy": {
+        "enum": [
+          "ask",
+          "standard",
+          "full",
+          "yolo"
+        ]
+      },
+      "facts": {
+        "type": "object"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "owner": {
+        "enum": [
+          "workflow",
+          "scheduler",
+          "planner",
+          "supervisor",
+          "operator",
+          "outside"
+        ]
+      },
+      "reason": {
+        "type": "string"
+      },
+      "said": {
+        "properties": {
+          "autonomy": {
+            "enum": [
+              "full",
+              "yolo"
+            ]
+          },
+          "details": {
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "voices": {
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "raw": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "voices": {
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "situation": {
+        "type": "string"
+      },
+      "system": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "owner",
+      "situation",
+      "reason",
+      "autonomy"
+    ],
+    "type": "object"
   }
 }

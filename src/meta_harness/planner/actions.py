@@ -16,7 +16,7 @@ from meta_harness import outside
 from meta_harness import said as plain_words
 from meta_harness.planner import aside, plans, ready, splits, yolo
 from meta_harness.run_service.shared import NO_REVIEWER
-from meta_harness.supervisor import moves
+from meta_harness.supervisor import failures, moves
 from meta_harness.supervisor.goals import COUNTS_AS
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
@@ -25,6 +25,15 @@ ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_
 # settled on the spot (merge as is, try another fix), a failed task is retried, and an issue held for its size
 # is split or run as one, and a plan that cannot be approved is planned again, never offered for approval.
 STATE_ACTIONS = ("settle_review", "retry", "split_or_run", "fix_plan")
+# The holds Muxxy lifts itself at Assertive and YOLO (aside.runs_anyway): an issue with gaps runs as it is, so its
+# hold is not the person's there and is offered as no need. A large one is split first, and auto_split.py offers
+# its Split and Run anyway again when that split is late, so its hold stays here.
+LIFTED_WHEN_ASKING_NOBODY = ("gaps",)
+
+
+def lifts_itself(goal: dict, link: dict | None) -> bool:
+    """Whether Muxxy lifts what holds this issue by itself at the goal's autonomy, so no button offers it."""
+    return bool(link) and aside.asks_nobody(goal) and failures.hold_of(link or {}) in LIFTED_WHEN_ASKING_NOBODY
 
 
 def actionable(
@@ -69,6 +78,9 @@ def actionable(
             action = "retry"
         elif not task and link and outside.marked(link.get("held_reason")) is not None:
             # It waits on a system outside Muxxy, which no answer of a person's lifts.
+            continue
+        elif not task and lifts_itself(goal, link):
+            # Muxxy runs it as it is at this autonomy: deciding that is not the person's.
             continue
         elif not task and link and link.get("held_reason") and not splits.was_split(link):
             action = "split_or_run"
@@ -452,6 +464,8 @@ def for_goal(
         if task is None:
             if outside.marked(link.get("held_reason")) is not None:
                 # Held for a system outside Muxxy that did not answer (sweep.py): nobody's to decide.
+                continue
+            if lifts_itself(goal, link):
                 continue
             if (link.get("held_reason") or link.get("refused_reason")) and not splits.was_split(link):
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
