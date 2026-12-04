@@ -744,7 +744,9 @@ def refs(kind: str | None, facts: dict[str, Any] | None, text: str) -> list[dict
     template = " ".join((known.what, known.next, known.more))
     found: list[dict[str, str]] = []
     if re.search(r"\{[pP]r\}", template) and facts.get("number"):
-        found.append({"type": "pull_request", "label": f"#{facts['number']}", "address": str(facts.get("pr_url") or "")})
+        found.append(
+            {"type": "pull_request", "label": f"#{facts['number']}", "address": str(facts.get("pr_url") or "")}
+        )
     if "{key}" in template and facts.get("key"):
         found.append({"type": "issue", "label": str(facts["key"]), "address": str(facts["key"])})
     if facts.get("task_id") and facts.get("task_name"):
