@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from meta_harness import said
 from meta_harness import auth, budget_request, db, local_repos, owners
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
@@ -262,6 +263,7 @@ def create_app(
             app.state.pool.close()
 
     app = FastAPI(title="meta-harness task service", lifespan=lifespan)
+    said.install_scrubber(app)
 
     def within_ceiling(max_usd: Decimal | None) -> None:
         """Refuse a spend limit above the task policy's ceiling for one task, naming the ceiling."""

@@ -27,6 +27,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from meta_harness import said
 from meta_harness import auth, fallback
 from meta_harness.scheduler import admission as admission_module
 from meta_harness.scheduler.admission import Admission
@@ -77,6 +78,7 @@ def create_app(
                 loop.cancel()
 
     app = FastAPI(title="meta-harness scheduler", lifespan=lifespan)
+    said.install_scrubber(app)
 
     def operator(key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")) -> str:
         if label := auth.label_for(key, operators):
