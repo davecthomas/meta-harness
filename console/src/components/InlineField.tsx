@@ -1,6 +1,7 @@
 import { type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ActionIcon, Badge, Box, Checkbox, Code, Group, Loader, NumberInput, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea } from "@mantine/core";
 import { IconPencil } from "@tabler/icons-react";
+import { errorText } from "./ReadFailed";
 
 // What a commit answers: nothing when the value is taken, or the reasons it is refused. A thrown error refuses too.
 export type CommitResult = void | null | undefined | string | string[];
@@ -185,7 +186,7 @@ export function InlineField(props: InlineFieldProps) {
       else close();
       flash();
     } catch (err) {
-      setErrors([err instanceof Error ? err.message : String(err)]);
+      setErrors([errorText(err)]);
     } finally {
       busyRef.current = false;
       setBusy(false);
