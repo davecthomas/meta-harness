@@ -49,12 +49,14 @@ Otherwise the first matching rule wins:
 |---|---|---|
 | `outage` | `waits_out` finds an outside system down behind it, as now | Shown on the Health page as an outage. Never filed. |
 | `setup` | The log call marks it with `extra={"problem": "setup"}`: a missing permission, setting or table | Shown with its remedy. If an action exists for the remedy (`grant_github`, `fix_setting`), the sysadmin's Needs you gets that action. Never filed. |
-| `work` | Every message names the same task or goal, and the signature has named fewer than 3 different ones in the last week | Belongs to that work, whether the line was a warning or an error. The work's own need says what it waits for. Never filed. |
-| `defect` | None of the rules above. A line that names no task or goal, and a signature that named 3 or more different tasks or goals in a week | A suggestion for a fix. It may be filed and fixed. |
+| `work` | The log call marks it `work`. Or it is an unmarked warning whose messages all name the same task or goal, and the signature has named fewer than 3 different ones in the last week | Belongs to that work. The work's own need says what it waits for. Never filed. |
+| `defect` | None of the rules above: every unmarked error, a warning that names no task or goal, and a warning whose signature named 3 or more different tasks or goals in a week | A suggestion for a fix. It may be filed and fixed. |
 
-An error is not a defect on its own. One whose messages all name one task is `work` until the week holds 3
-or more. A test lists every `log.warning` and `log.error` in `src/` that has no mark and fails when the list
-grows, so new code marks a kind when it knows one.
+An unmarked error is a defect even when it names one task or goal. The update-cap error in Why names only
+g-073fb2a27c1c, and it is a Muxxy bug. A log site that reports one task's own outcome, such as a run that
+ended `review_unresolved`, marks it `extra={"problem": "work"}`. A test lists every `log.warning` and
+`log.error` in `src/` that has no mark and fails when the list grows, so new code marks a kind when it knows
+one.
 
 ### Priority
 
@@ -104,7 +106,7 @@ is checked at service startup (AGENTS.md). The table's last column says what a b
 | `tracker`, `project` | Picked from the registered trackers and their projects | Jira, that tracker's `default_project` | Stops the service |
 | `issue_type` | Picked from the project's issue types | Bug | Stops the service |
 | `label` | The tracker's labels, or the shipped name | `muxxy-sysadmin-system-health` | Stops the service |
-| `assignee` | Picked from the tracker's users, or none | none (unassigned) | Stops the service |
+| `assignee` | Picked from the tracker's users | The tracker account of the sysadmin who first saves this section | Stops the service |
 | `repo` | Picked from the repo registry | Muxxy's own repo | Stops the service |
 | `high.per_day`, `high.spread`, `high.hours` | Whole numbers | 20, 3, 6 | Fall back to the defaults |
 | `goal_budget` | Dollars, at most the task policy's `max_goal_usd` ($100 as shipped), and the goal's budget mode `block` or `warn` | $25, `block` | Stops the service |
@@ -117,10 +119,13 @@ The task policy gains `system_parallel` (see Capacity).
 
 Each value that must match a list is picked from that list, as the console's rule says. The label ships as
 `muxxy-sysadmin-system-health`. The field offers the tracker's labels and that name, because a new deployment's
-tracker does not have it yet. Filing creates the label when the tracker is missing it. There is no single
-"the sysadmin" to assign: `MH_SYSADMINS` is a set, so the assignee starts empty. A name the tracker does not
-list stops the service, since filing onto the wrong person, or quietly dropping the name, would hide the
-mistake.
+tracker does not have it yet. Filing creates the label when the tracker is missing it. `MH_SYSADMINS` is a set, so
+the assignee is the one who first saves the section, and any sysadmin can change it. Filing and automatic
+start wait until it is set, and the Health page says so. A name the tracker does not list stops the service,
+since filing onto the wrong person, or quietly dropping the name, would hide the mistake. Each sysadmin goal
+saves it as its `assignee` tracker setting, so `person_for` (`planner/assignees.py`) assigns the issue to
+that person. The goal's owner, `system`, has no tracker account, so without the setting the issue would
+reach Done unassigned.
 
 ## The Health page
 
@@ -215,7 +220,7 @@ A sysadmin goal is a goal whose `audience` is `sysadmin`. It is new, and nullabl
 With `auto_start` set to `high`, a sweep starts a sysadmin goal for each `filed` high `defect`, in priority
 order, while all of these hold:
 
-- Open sysadmin goals are at most `system_parallel` (2 with the default). A goal still counts while it waits
+- Fewer sysadmin goals are open than `system_parallel` (2 with the default). A goal still counts while it waits
   on a plan and has no task running. Capacity's scheduler caps how many of their tasks run.
 - Fewer than `starts_per_day` goals have started on their own in the last 24 hours.
 - The month's System health spend is under `monthly_budget`.
@@ -244,13 +249,16 @@ them off.
   starts when one ends". The console's hold list learns `system_lane` (`console/src/features/tasks/hold.ts`,
   `console/src/api.ts`).
 - The check at save becomes `max_parallel + system_parallel <= MH_MAX_SANDBOXES`.
-- `MH_MAX_SANDBOXES` rises from 12 to 14 in `deploy/vm/boot.sh`. 14 fills this VM's memory and leaves nothing
-  spare: each sandbox is 6 GB plus a 2 GB database, the control plane is 16 GB, and 14 × 8 + 16 = 128 GB, the
-  whole e2-standard-32. `tests/test_deploy.py` asserts the cap is 12 and changes in the same pull request. A
-  15th sandbox needs 136 GB, so the machine type stays. CPU is already shared thinly at 12 (2 vCPU for the
-  sandbox and 2 for its database, on 32 vCPU).
-- A deploy's smoke task still skips the user lane, as it does now. When user tasks and system tasks already
-  fill `MH_MAX_SANDBOXES`, smoke waits until one ends.
+- `MH_MAX_SANDBOXES` rises from 12 to 14 in `deploy/vm/boot.sh`.
+- A deploy's smoke task keeps running whatever else is running, as it does now. A deploy waits on smoke, so
+  smoke never waits for a task to end. The VM must then hold 15 sandboxes: 14 tasks and smoke.
+- The VM moves from e2-standard-32 to n2-standard-48 (`deploy/terraform/release/variables.tf`). Each sandbox
+  is 6 GB plus a 2 GB database, and the control plane is 16 GB: 15 × 8 + 16 = 136 GB, more than the
+  e2-standard-32's 128 GB. The n2-standard-48 has 192 GB and 48 vCPU. CPU is already thin at 12 tasks: each
+  takes 2 vCPU for the sandbox and 2 for its database.
+- `tests/test_deploy.py` learns the n2-standard-48's memory and asserts a cap of 14. It also checks that
+  `MH_MAX_SANDBOXES` plus one for smoke fits. The story's pull request confirms the zone has n2 quota for
+  48 vCPU and says what the larger machine costs each month.
 
 ## Notifications
 
@@ -307,8 +315,7 @@ the number in the bar.
   own, and a problem from `meta_harness.health` never starts.
 - An admission test: with 12 user tasks running, a system task starts in its slot; with 2 system tasks
   running, a third waits with `system_lane` while a user task starts; a user task waiting on `max_parallel`
-  is still `system_parallel`; a shared area still runs one at a time; smoke waits when both lanes already
-  fill `MH_MAX_SANDBOXES`.
+  is still `system_parallel`; a shared area still runs one at a time; smoke starts when both lanes are full.
 - A settings test: each bad value falls back or stops the service as the table says.
 - A console test: the Health page's rows, buttons by state, and the kind change; the Inbox's informing items
   apart from the count.
@@ -323,9 +330,10 @@ The epic's stories, in build order. Each is one pull request. The `Paths:` keep 
    week, `service_problem` v2, the kind and priority rules and the kind test over `src/`. Marks the existing
    `setup` warnings in the files that log them. Those files sit outside the paths; the pull request summary
    names them. Paths: `src/meta_harness/problems.py`, `src/meta_harness/health`,
-   `src/meta_harness/events/types.py`, `tests/events/registered_schemas.json`, `tests/health`.
+   `src/meta_harness/planner/migrations`, `src/meta_harness/events/types.py`, `tests/events/registered_schemas.json`, `tests/health`.
 2. **System health settings.** The configuration kind, its startup checks, its Configuration section, and the
-   `health_issue` job on `ai_models`. Paths: `src/meta_harness/config`, `console/src/features/admin`.
+   `health_issue` job on `ai_models`, with its model in `config/planner.json`. Paths: `src/meta_harness/config`,
+   `config/planner.json`, `console/src/features/admin`.
 3. **The Health page, and Needs you without log lines.** The page, the buttons by state, the new actions in
    `planner/actions.py` and `fix_problem` no longer served. Paths: `src/meta_harness/planner/actions.py`,
    `src/meta_harness/planner/needs.py`, `console/src/features/admin`, `console/src/features/overview`.
@@ -335,7 +343,7 @@ The epic's stories, in build order. Each is one pull request. The `Paths:` keep 
    the System line. Paths: `src/meta_harness/owners.py`, `src/meta_harness/planner/store.py`,
    `src/meta_harness/planner/migrations`, `src/meta_harness/costs`.
 6. **System slots.** `system_parallel` on the task policy, the `system_lane` hold, the save check,
-   `MH_MAX_SANDBOXES` 14 and the deploy memory test. Paths: `src/meta_harness/scheduler`,
+   `MH_MAX_SANDBOXES` 14, the n2-standard-48 and the deploy memory test. Paths: `src/meta_harness/scheduler`,
    `src/meta_harness/config/kinds.py`, `config/task_policy.json`, `deploy/`, `tests/test_deploy.py`,
    `tests/scheduler`, `console/src/features/tasks/hold.ts`, `console/src/api.ts`.
 7. **Automatic start and verification.** `auto_start`, its limits, `fix merged`, `verified` and
