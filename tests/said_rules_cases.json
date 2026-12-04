@@ -233,12 +233,6 @@
   ]
  },
  "trackers/jira.py": {
-  "class": [
-   "type(err).__name__"
-  ],
-  "phrase": [
-   "shortly: Jira did not answer {} {} after several tries ({}: {}). Try again shortly; Admin, Logs shows each attempt."
-  ],
   "slice": [
    "(response.text or 'no reason given')[:300]"
   ]
