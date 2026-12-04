@@ -6,7 +6,7 @@ import os
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import retrying, said
 
 # The most texts one call embeds: the gateway refuses more.
 MAX_INPUTS = 256
@@ -43,7 +43,7 @@ async def embed(
             except httpx.HTTPError as err:
                 raise EmbeddingError(f"the HTTP Gateway is unreachable: {err}") from err
             if response.status_code != 200:
-                raise EmbeddingError(f"the HTTP Gateway answered {response.status_code}: {response.text[:200]}")
+                raise EmbeddingError(f"the HTTP Gateway answered {response.status_code}: {said.capped(response.text)}")
             vectors = sorted(response.json().get("vectors") or [], key=lambda v: v["index"])
             if len(vectors) != len(batch):
                 raise EmbeddingError(f"the HTTP Gateway returned {len(vectors)} vectors for {len(batch)} texts")
