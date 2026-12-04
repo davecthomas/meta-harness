@@ -12,7 +12,7 @@ This module reads only what it is given: it calls nothing outside it.
 import re
 from datetime import datetime
 
-from meta_harness import outside
+from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.planner import aside, plans, ready, splits, yolo
 from meta_harness.run_service.shared import NO_REVIEWER
@@ -432,10 +432,14 @@ def for_goal(
     suggestion: dict | None = None,
     most: int = MAX_FOR_GOAL,
     bases: list[dict] | None = None,
+    missing: list[str] | None = None,
 ) -> list[dict]:
     """What the goal needs from the operator now, from its records alone, each as the action a page offers:
     most urgent first, `MAX_FOR_GOAL` at most. No model has a say, so a page that lists goals (the Overview)
     shows buttons that are true at the moment it is read, whenever its words were written.
+
+    missing: the scopes in `github_user.SCOPE` that the connection the goal acts as lacks. Each is one need,
+    asked at every autonomy level, and the goal's issues held for access it would give point to it.
 
     Each is what `actionable` answers, with the goal it is about (`goal_id`) and that goal's label, which
     splitting a held issue needs."""
@@ -449,6 +453,15 @@ def for_goal(
         wanted.append({"what": "", "ref": "", "action": "approve_plan"})
     by_id = {task["id"]: task for task in tasks}
     held = []
+    # The issues held for the workflow permission, which the connection lacks: the one need for it answers them.
+    for_scope = [
+        link["ref"]
+        for link in links
+        if github_user.WORKFLOW_SCOPE in (missing or [])
+        and link.get("state") == "open"
+        and not link.get("task_id")
+        and link.get("held_kind") == "access"
+    ]
     # What the goal set aside is asked about only when it got nothing done (aside.py).
     asks_all = goal["status"] == "active" and aside.nothing_done(links)
     for link in links:
@@ -465,7 +478,7 @@ def for_goal(
             if outside.marked(link.get("held_reason")) is not None:
                 # Held for a system outside Muxxy that did not answer (sweep.py): nobody's to decide.
                 continue
-            if lifts_itself(goal, link):
+            if link["ref"] in for_scope or lifts_itself(goal, link):
                 continue
             if (link.get("held_reason") or link.get("refused_reason")) and not splits.was_split(link):
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
@@ -483,6 +496,8 @@ def for_goal(
     if undecided:
         choose = {"what": statuses_said(undecided, goal, plan), "ref": "", "action": "choose_issues"}
         found.insert(0, {**choose, "task_id": "", "pr_url": ""})
+    # A connection lacking a scope Muxxy asks for: one need for each, whatever the goal's autonomy.
+    found = for_scopes(missing or [], for_scope, goal) + found
     # A base branch that fails its checks, which this goal's operator is asked to have fixed (base_fix.py).
     found += for_bases(bases or [])
     by_ref = {link["ref"]: link for link in links}
@@ -492,13 +507,38 @@ def for_goal(
             # What the button beside it is for, said from the records: a button is never shown bare.
             "what": said(need, goal, by_ref.get(need["ref"]), by_id.get(need["task_id"]), plan),
             "asks": asks(need, goal, by_id.get(need["task_id"])),
-            "title": _title(by_ref.get(need["ref"]), by_id.get(need["task_id"])),
+            "title": _title(by_ref.get(need["ref"]), by_id.get(need["task_id"]))
+            or ("GitHub permission" if need["action"] == "grant_github" else ""),
             "since": ((by_id.get(need["task_id"]) or {}).get("standing") or {}).get("since") or "",
             "goal_id": goal["id"],
             "label": goal.get("label") or "",
         }
         for need in found[:most]
     ]
+
+
+def for_scopes(missing: list[str], held: list[str], goal: dict) -> list[dict]:
+    """One need for each scope the connection lacks, from the scopes (`github_user.missing_scopes`) and the refs
+    of the goal's issues held for the permission. Its button opens GitHub's approval page. `signature` names
+    the connection and the scope, so the same need of a person's several goals is one (needs.gather_both)."""
+    who = goal.get("acts_as") or ""
+    return [
+        {
+            "what": scope_said(scope),
+            "ref": "",
+            "action": "grant_github",
+            "task_id": "",
+            "pr_url": "",
+            "scope": scope,
+            "issues": list(held) if scope == github_user.WORKFLOW_SCOPE else [],
+            "signature": f"github_scope:{who}:{scope}",
+        }
+        for scope in missing
+    ]
+
+
+def scope_said(scope: str) -> str:
+    return f"Muxxy needs one more GitHub permission: {github_user.SCOPE_SAYS.get(scope, scope)}"
 
 
 def statuses_said(links: list[dict], goal: dict, plan: dict | None) -> str:
@@ -689,6 +729,8 @@ ASKS = {
     "fix_problem": "Check an error",
     # A repo's base branch fails its standing checks, and a goal that asks before it acts found it.
     "fix_base": "Fix the default branch",
+    # The operator's GitHub connection lacks a scope Muxxy asks for (github_user.SCOPE).
+    "grant_github": "Give a GitHub permission",
 }
 
 
@@ -767,6 +809,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     that lists goals shows it, so "the fix" or "the plan" is never a button with nothing to say which."""
     name = (task or {}).get("name") or (task or {}).get("title") or (link or {}).get("title") or "A task"
     action = need["action"]
+    if action == "grant_github":
+        return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
     if action == "choose_issues":
         return (
             need.get("what")
