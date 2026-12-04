@@ -60,21 +60,6 @@
    "HELD_FOR_GOAL not in (task.get('status_reason') or '')"
   ]
  },
- "planner/drafting.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
- "planner/embeddings.py": {
-  "slice": [
-   "response.text[:200]"
-  ]
- },
- "planner/enrich.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
  "planner/fix_issue.py": {
   "slice": [
    "response.text[:300]"
@@ -83,11 +68,6 @@
  "planner/goal_costs.py": {
   "slice": [
    "f'the goal costs could not be read: {err}'[:300]"
-  ]
- },
- "planner/naming.py": {
-  "slice": [
-   "response.text[:300]"
   ]
  },
  "planner/overview.py": {
@@ -123,11 +103,6 @@
   ]
  },
  "planner/splits.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
- "planner/suggestions.py": {
   "slice": [
    "response.text[:300]"
   ]

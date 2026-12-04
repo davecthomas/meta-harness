@@ -20,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import retrying, said
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner.tracker import Issue
@@ -200,7 +200,7 @@ async def _structured(
         except httpx.HTTPError as err:
             raise DraftError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:
-        raise DraftError(f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}")
+        raise DraftError(f"the HTTP Gateway answered {response.status_code}: {said.capped(response.text)}")
     result = response.json()
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
