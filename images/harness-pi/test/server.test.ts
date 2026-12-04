@@ -505,6 +505,28 @@ test("submit_review records the verdict and ends the review run", async () => {
 	await gateway.close();
 });
 
+test("blocked ends the run with the outcome blocked, its what and its needs", async () => {
+	const input = { what: "docker pull failed: the egress proxy refused registry-1.docker.io", needs: "registry-1.docker.io on the egress allowlist" };
+	const gateway = await startGateway((n) => ({
+		body: turn({ finish_reason: "tool_use", tool_calls: [{ id: `toolu_blocked_${n}`, name: "blocked", input }], token: `tok-blocked-${n}` }),
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-lean", tools: ["read", "write"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	const finished = events.at(-1)!;
+	assert.equal(finished.data.status, "FINISHED");
+	assert.equal(finished.data.end_reason, "blocked");
+	assert.deepEqual(finished.data.blocked, input);
+	assert.deepEqual(events.find((e) => e.type === "run_blocked")?.data, input);
+	// The call ends the run: pi asks the gateway for no turn after it.
+	assert.equal(gateway.requests.length, 1);
+	const status = await api(server, "GET", "/status");
+	assert.deepEqual(status.json.blocked, input);
+	await server.stop();
+	await gateway.close();
+});
+
 test("the profile's bash allowlist refuses a program it does not name, and pi goes on", async () => {
 	const gateway = await startGateway((n) =>
 		n === 1
