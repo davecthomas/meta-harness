@@ -552,7 +552,7 @@ def _system_lane_hold(
         )
     running = f"{len(lane)} system task{'' if len(lane) == 1 else 's'} {'is' if len(lane) == 1 else 'are'}"
     opens = plan.opens(plan.off_hours, now) if now is not None else None
-    if opens is None:
+    if opens is None or now is None:
         more = ""
     elif plan.in_off_hours(now):
         more = (
