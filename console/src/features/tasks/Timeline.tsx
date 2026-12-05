@@ -88,10 +88,10 @@ export function entries(events: MhEvent[]): Entry[] {
         if (turn && p.text) turn.text = String(p.text);
         break;
       case "task_routed":
-        out.push({ kind: "status", position: e.position, text: `Routed to tier ${p.tier}: ${(p.candidates ?? []).join(", ")}`, error: false });
+        out.push({ kind: "status", position: e.position, text: `Routed to tier ${p.tier}`, hidden: (p.candidates ?? []).join(", "), error: false });
         break;
       case "attempt_finished":
-        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt} on ${p.candidate}: ${p.decision}, ${usd(p.spent_usd)}`, raw: recorded(p, "detail"), error: p.decision !== "finished" });
+        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt}: ${p.decision}, ${usd(p.spent_usd)}`, raw: recorded(p, "detail"), hidden: String(p.candidate ?? ""), error: p.decision !== "finished" });
         turn = null;
         break;
       case "run_finished":
@@ -176,8 +176,8 @@ function ModelLine({ e }: { e: MhEvent }) {
   return (
     <Group gap={8}>
       <IconRobot size={14} />
-      <Text size="xs" ff="monospace">{p.engine ? `${p.engine}:${p.model}` : p.model}</Text>
-      <Text size="xs" c="dimmed">{p.input_tokens} in · {p.output_tokens} out · {usd(p.usd)} · {p.latency_ms}ms</Text>
+      <Text size="xs" c="dimmed">Model call · {p.input_tokens} in · {p.output_tokens} out · {usd(p.usd)} · {p.latency_ms}ms</Text>
+      <Details label="Model">{p.engine ? `${p.engine}:${p.model}` : p.model}</Details>
     </Group>
   );
 }

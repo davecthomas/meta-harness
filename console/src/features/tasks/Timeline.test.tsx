@@ -59,3 +59,15 @@ test("the scheduler's hold and its admission show as items", () => {
     "The task's turn came, so its run starts",
   ]);
 });
+
+test("a model's id and a route's candidates are kept for Details, and the line says what happened", () => {
+  const list = entries([
+    ev("task_routed", { tier: "standard", candidates: ["pi-careful/claude:claude-opus-5-5"] }),
+    ev("attempt_finished", { attempt: 1, candidate: "pi-careful/claude:claude-opus-5-5", decision: "finished", spent_usd: "0.40" }),
+  ]);
+  const [routed, attempt] = list.map((e) => (e.kind === "status" ? e : null));
+  expect(routed?.text).toBe("Routed to tier standard");
+  expect(routed?.hidden).toBe("pi-careful/claude:claude-opus-5-5");
+  expect(attempt?.text).toBe("Attempt 1: finished, $0.40");
+  expect(attempt?.hidden).toBe("pi-careful/claude:claude-opus-5-5");
+});
