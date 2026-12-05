@@ -96,7 +96,8 @@ test("the settings show the tracker, project and person by name, and say filing 
 
 test("with no one picked, the settings say the issues go to the sysadmin's own account", async () => {
   show(DOC, [], "ok", [], "o/r", "acc-ana");
-  expect((await screen.findByTestId("assignee-matched")).textContent).toBe("Goes to Ana, matched by your email.");
+  // The name comes with the tracker's list of people, which is read after the match.
+  await waitFor(() => expect(screen.getByTestId("assignee-matched").textContent).toBe("Goes to Ana, matched by your email."));
   expect(screen.queryByTestId("assignee-unmatched")).toBeNull();
 });
 
