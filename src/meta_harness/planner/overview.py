@@ -48,6 +48,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
 from meta_harness import db, outbound, owners, retrying
+from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import actions, drafting, planning, store, updates, voice
 from meta_harness.run_service import writing
@@ -585,7 +586,7 @@ async def _structured(body: dict[str, Any], transport: httpx.AsyncBaseTransport 
         except httpx.HTTPError as err:
             raise OverviewError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:
-        raise OverviewError(f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}")
+        raise OverviewError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}")
     result = response.json()
     if result.get("finish_reason") != "complete" or not isinstance(result.get("data"), dict):
         raise OverviewError(f"the model did not finish ({result.get('finish_reason')})")

@@ -30,6 +30,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import acting, db, outbound, outside
 from meta_harness.planner import aside, store
+from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
 from meta_harness.run_service.code_host import CheckRun, CodeHostError, check_runs
@@ -200,7 +201,7 @@ def _repaired(repo: str) -> bool:
 def _say_why(repo: str, why: str, found: dict | None = None) -> None:
     """Keeps why the base is not repaired, with what fails there now when given."""
     with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.base_fix SET why = %s WHERE repo = %s", (why[:500], repo.lower()))
+        conn.execute("UPDATE planner.base_fix SET why = %s WHERE repo = %s", (capped(why), repo.lower()))
         if found:
             conn.execute(
                 "UPDATE planner.base_fix SET commit_sha = %s, checks = %s WHERE repo = %s",

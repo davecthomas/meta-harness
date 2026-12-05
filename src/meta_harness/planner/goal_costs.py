@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from meta_harness.planner import cost_facts
+from meta_harness.said import capped
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ class Cache:
             costs = by_goal(self.tasks, self.events)
         except Exception as err:  # noqa: BLE001 - the goal list still shows, with each cost unknown and why
             log.warning("goal costs could not be read: %s: %s", type(err).__name__, err)
-            return None, f"the goal costs could not be read: {err}"[:300]
+            return None, capped(f"the goal costs could not be read: {err}")
         self._read = (time.monotonic(), costs)
         return costs, ""
 
