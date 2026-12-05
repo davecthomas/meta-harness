@@ -242,3 +242,15 @@ test("a split issue offers its part's need, and the progress figure counts its p
   render(<MantineProvider theme={theme}><GoalProgress issues={issues} spend={{}} budget={null} /></MantineProvider>);
   expect(screen.getByText("1 of 2 tasks done")).toBeTruthy();
 });
+
+test("a paused goal's board names its Running column Paused", () => {
+  const { container } = render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalBoard issues={[]} tasks={{}} spend={{}} goalPaused />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(container.textContent).toContain("Paused");
+  expect(container.textContent).not.toContain("Running");
+});

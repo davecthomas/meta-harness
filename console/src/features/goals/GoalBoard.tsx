@@ -303,7 +303,10 @@ export function GoalBoard(props: {
           return (
             <Stack key={c.key} gap="xs" data-testid={`column-${c.key}`}>
               <Group gap={6}>
-                <Badge color={c.color} variant="light">{c.label}</Badge>
+                {/* In a paused goal nothing starts: its Running column is Paused, holding only runs finishing their step. */}
+                <Badge color={props.goalPaused && c.key === "running" ? "yellow" : c.color} variant="light">
+                  {props.goalPaused && c.key === "running" ? "Paused" : c.label}
+                </Badge>
                 <Text size="xs" c="dimmed">{cards.length}</Text>
               </Group>
               {cards.map((i) => (
