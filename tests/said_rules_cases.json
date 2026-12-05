@@ -122,21 +122,6 @@
    "type(err).__name__"
   ]
  },
- "run_service/sandbox.py": {
-  "class": [
-   "type(err).__name__"
-  ]
- },
- "run_service/workflows.py": {
-  "class": [
-   "type(err.cause).__name__"
-  ]
- },
- "run_service/writing.py": {
-  "class": [
-   "type(err).__name__"
-  ]
- },
  "supervisor/loop.py": {
   "class": [
    "type(err).__name__"

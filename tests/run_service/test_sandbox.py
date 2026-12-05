@@ -266,3 +266,39 @@ async def test_a_database_killed_for_memory_is_lost_even_once_it_has_started_aga
 async def test_a_stopped_egress_proxy_is_lost(monkeypatch):
     monkeypatch.setattr(sandbox, "_docker", _docker_saying({sandbox.EGRESS_PROXY: (0, "false\n")}))
     assert "the egress proxy" in await sandbox.lost_service("task:run-1", ())
+
+
+def test_a_failed_sandbox_call_gives_a_reason_with_no_exception_class_name(monkeypatch):
+    import asyncio
+
+    import httpx
+    import pytest
+
+    class Down:
+        name = "mh-sandbox-x"
+        url = "http://sandbox.invalid"
+        token = "t"
+        proxy = None
+
+    async def no_destroy(run_id, ref):
+        return None
+
+    async def no_sleep(seconds):
+        return None
+
+    class Boom(httpx.HTTPError):
+        pass
+
+    async def refuse(self, *args, **kwargs):
+        raise Boom("")
+
+    monkeypatch.setattr(sandbox, "READY_SECONDS", 0.2)
+    monkeypatch.setattr(sandbox, "destroy", no_destroy)
+    monkeypatch.setattr(httpx.AsyncClient, "post", refuse)
+    monkeypatch.setattr(httpx.AsyncClient, "get", refuse)
+
+    with pytest.raises(sandbox.SandboxError) as caught:
+        asyncio.run(sandbox._wait_ready(Down(), "task:run-1", "task"))
+
+    assert "Boom" not in str(caught.value)
+    assert "HTTPError" not in str(caught.value)

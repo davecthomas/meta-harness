@@ -543,7 +543,8 @@ async def _wait_ready(sandbox: Sandbox, run_id: str, ref: str) -> None:
                     return
                 last = response.text
             except httpx.HTTPError as err:
-                last = str(err) or type(err).__name__
+                log.info("%s: the harness server did not answer: %r", sandbox.name, err)
+                last = str(err) or "no detail"
             await asyncio.sleep(0.5)
     await destroy(run_id, ref)
     raise SandboxError(f"the harness server in {sandbox.name} was not ready within {READY_SECONDS:.0f}s: {last}")
