@@ -30,7 +30,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness.config import ai_models
-from meta_harness import db, outbound, retrying
+from meta_harness import db, outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import assignees, drafting, planning, plans, ready, splits, store, voice, yolo
 from meta_harness.planner.actions import ACTIONS, STATE_ACTIONS, actionable  # noqa: F401 - the names an update's callers use
@@ -39,7 +39,7 @@ from meta_harness.supervisor import ledger
 from meta_harness.supervisor import failures
 from meta_harness.said import capped
 from meta_harness import errors
-from meta_harness import environment
+from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -405,33 +405,25 @@ async def write_update(
     """One model call that writes the update, through the HTTP Gateway's /v1/structured."""
     config = settings()
     engine, _, model = str(config["model"]).partition(":")
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise UpdateError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     last = {k: before[k] for k in ("headline", "body", "needs_you", "next")} if before else None
     prompt = (
         f"--- facts ---\n{json.dumps(found, indent=1, default=str)}\n--- end of facts ---\n\n"
         f"--- your last update ---\n{json.dumps(last, indent=1) if last else '(none: this is the first)'}\n--- end ---"
     )
-    body = {
-        "engine": engine,
-        "model": model,
-        "system_prompt": writing_rules.after(f"{SYSTEM_PROMPT} {voice.instructions(planning.settings(), 'update')}"),
-        "prompt": prompt,
-        "response_schema": SCHEMA,
-        "max_response_tokens": int(config["max_response_tokens"]),
-    }
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "report"}
-            )
-        except httpx.HTTPError as err:
-            raise UpdateError(f"the HTTP Gateway is unreachable: {err}") from err
-    if response.status_code != 200:
-        raise UpdateError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}")
-    result = response.json()
+    try:
+        answer = await ai.ask(
+            work.current(),
+            "report",
+            f"{engine}:{model}",
+            writing_rules.after(f"{SYSTEM_PROMPT} {voice.instructions(planning.settings(), 'update')}"),
+            prompt,
+            SCHEMA,
+            max_tokens=int(config["max_response_tokens"]),
+            transport=transport,
+        )
+    except errors.MuxxyError as err:
+        raise UpdateError(str(err)) from err
+    result = answer.raw
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise UpdateError(f"the model did not finish ({result.get('finish_reason')})")

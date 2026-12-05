@@ -22,3 +22,12 @@ def no_queued_workflows(monkeypatch):
         return 0
 
     monkeypatch.setattr(code_host, "pending_suites", none)
+
+
+@pytest.fixture(autouse=True)
+def named_work():
+    """The work these tests call a feature for is named, as a service's own request names it: a model call for work that names nobody is refused (meta_harness/ai.py)."""
+    from meta_harness import work
+
+    with work.Work.from_request(None).run():
+        yield

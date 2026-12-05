@@ -400,9 +400,7 @@ async def structured(
         )
     except errors.MuxxyError as err:
         # One error for every way the call fails (meta_harness/ai.py), said as this feature's with what to do.
-        # A failed call's next step is this feature's (`again`); a setting or a limit says its own.
-        said_so = f"{err.what} {again}" if isinstance(err, ai.AiError) else str(err)
-        raise FilingError(said_so, sent=getattr(err, "sent", True)) from err
+        raise FilingError(ai.then(err, again), sent=getattr(err, "sent", True)) from err
     return answer.data, answer.model, answer.usd
 
 

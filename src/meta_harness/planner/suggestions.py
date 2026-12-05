@@ -27,13 +27,12 @@ import httpx
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, retrying
-from meta_harness.said import capped
+from meta_harness import db
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import planning, plans, split_rule, updates, voice
 from meta_harness import errors
-from meta_harness import environment
+from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -101,10 +100,6 @@ async def assess(
     # deployment that reads files uses the status update model.
     model = ai_models.first_model("write") or updates.settings()["model"]
     engine, _, name = model.partition(":")
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise SuggestionError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     shown = {
         "summary": plan.get("summary") or "",
         "gaps": plan.get("gaps") or [],
@@ -117,24 +112,20 @@ async def assess(
         ],
     }
     said = voice.instructions(planning.settings(), "update")
-    body = {
-        "engine": engine,
-        "model": name,
-        "system_prompt": writing_rules.after(charter.after(f"{ASSESS_PROMPT} {said}")),
-        "prompt": f"--- plan ---\n{json.dumps(shown, indent=1)}\n--- end of plan ---",
-        "response_schema": ASSESS_SCHEMA,
-        "max_response_tokens": 800,
-    }
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "write"}
-            )
-        except httpx.HTTPError as err:
-            raise SuggestionError(f"the HTTP Gateway is unreachable: {err}") from err
-    if response.status_code != 200:
-        raise SuggestionError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}")
-    result = response.json()
+    try:
+        answer = await ai.ask(
+            work.current(),
+            "write",
+            f"{engine}:{name}",
+            writing_rules.after(charter.after(f"{ASSESS_PROMPT} {said}")),
+            f"--- plan ---\n{json.dumps(shown, indent=1)}\n--- end of plan ---",
+            ASSESS_SCHEMA,
+            max_tokens=800,
+            transport=transport,
+        )
+    except errors.MuxxyError as err:
+        raise SuggestionError(str(err)) from err
+    result = answer.raw
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise SuggestionError(f"the model did not finish ({result.get('finish_reason')})")

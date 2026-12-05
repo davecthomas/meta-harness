@@ -19,16 +19,14 @@ from typing import Any
 import httpx
 
 from meta_harness import outbound
-from meta_harness import retrying
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import split_rule
 from meta_harness.run_service.code_host import acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import DONE, Issue, Tracker, TrackerError
-from meta_harness.said import capped
 from meta_harness import errors
-from meta_harness import environment
+from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -256,10 +254,6 @@ async def draft(
     # deployment that reads files uses the status update model.
     model = ai_models.first_model("write") or updates.settings()["model"]
     engine, _, name = model.partition(":")
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise SplitError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     shown = {
         "title": issue.title,
         "body": issue.body[:20000],
@@ -267,24 +261,21 @@ async def draft(
         "checks": issue.checks,
         "suggested_titles": titles,
     }
-    body = {
-        "engine": engine,
-        "model": name,
-        "system_prompt": writing_rules.after(charter.after(draft_prompt())),
-        "prompt": f"--- issue ---\n{json.dumps(shown, indent=1)}\n--- end of issue ---",
-        "response_schema": DRAFT_SCHEMA,
-        "max_response_tokens": 4000,
-    }
-    async with httpx.AsyncClient(timeout=120, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "write"}
-            )
-        except httpx.HTTPError as err:
-            raise SplitError(f"the HTTP Gateway is unreachable: {err}. Try Split again") from err
-    if response.status_code != 200:
-        raise SplitError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}. Try Split again")
-    result = response.json()
+    try:
+        answer = await ai.ask(
+            work.current(),
+            "write",
+            f"{engine}:{name}",
+            writing_rules.after(charter.after(draft_prompt())),
+            f"--- issue ---\n{json.dumps(shown, indent=1)}\n--- end of issue ---",
+            DRAFT_SCHEMA,
+            max_tokens=4000,
+            transport=transport,
+            timeout=120,
+        )
+    except errors.MuxxyError as err:
+        raise SplitError(str(err)) from err
+    result = answer.raw
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise SplitError(f"the model did not finish ({result.get('finish_reason')}). Try Split again")

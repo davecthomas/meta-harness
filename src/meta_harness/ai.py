@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import environment, errors, remote, spend, user_keys
+from meta_harness import environment, errors, remote, retrying, spend, user_keys
 from meta_harness.work import Work
 
 STRUCTURED = "/v1/structured"
@@ -57,6 +57,14 @@ class Answer:
     model: str
     # What the call cost, as the gateway said it.
     usd: str
+    # The gateway's whole answer, for a caller that reads more of it: its token counts, its request id.
+    raw: dict[str, Any]
+
+
+def then(err: errors.MuxxyError, again: str) -> str:
+    """A failed call's text with the feature's own next step in place of "Try again": what to press, or where to
+    write it by hand. An error that names a setting or a limit keeps its own."""
+    return f"{err.what} {again}" if isinstance(err, AiError) else str(err)
 
 
 def _gateway() -> tuple[str, str]:
@@ -91,12 +99,14 @@ async def ask(
     timeout: float = SECONDS,
     transport: httpx.AsyncBaseTransport | None = None,
     repeat: bool = False,
+    policy: retrying.Policy | None = None,
     extra: dict[str, Any] | None = None,
 ) -> Answer:
     """One structured answer from a model.
 
     work: who the call is for and whose keys pay. job: the job in AI models it is made for, which names the
-    payer's profile for it and the limit it counts against. model: engine:model. repeat: the call is harmless to
+    payer's profile for it and the limit it counts against. model: engine:model. policy: how it retries, when
+    not as the gateway's row in remote.SYSTEMS says. repeat: the call is harmless to
     send again after an answer that may have been acted on. extra: more fields of the gateway's request.
 
     Raises:
@@ -120,23 +130,26 @@ async def ask(
         **(extra or {}),
     }
     headers = {**remote.bearer(key), user_keys.JOB_HEADER: job}
-    from meta_harness import retrying
-
     try:
         with work.run():
             async with remote.connect(
-                "gateway", url, transport=transport, timeout=timeout, repeat=retrying.always if repeat else None
+                "gateway",
+                url,
+                transport=transport,
+                timeout=timeout,
+                repeat=retrying.always if repeat else None,
+                policy=policy,
             ) as gateway:
                 result = await gateway.post(STRUCTURED, json=body, headers=headers)
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so the model was not asked.") from err
     except remote.Refused as err:
-        told = f": {err.detail}" if err.detail else ""
-        raise AiError(f"The HTTP Gateway answered {err.status}{told}") from err
+        told = f": {err.detail.rstrip('. ')}" if err.detail else ""
+        raise AiError(f"The HTTP Gateway answered {err.status}{told}.") from err
     cost = str(result.get("usd_cost") or "0") if isinstance(result, dict) else "0"
     spend.record(work, job, cost, model)
     data = result.get("data") if isinstance(result, dict) else None
     if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
         finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"
         raise AiError(f"The model did not finish ({finish}).")
-    return Answer(data=data, model=model, usd=cost)
+    return Answer(data=data, model=model, usd=cost, raw=result)

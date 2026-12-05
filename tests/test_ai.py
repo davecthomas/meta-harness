@@ -20,16 +20,9 @@ SCHEMA = {"type": "object", "properties": {"name": {"type": "string"}}}
 MINE = Work.for_deployment("a test")
 # Files that still call the gateway's structured route themselves. The list only shrinks: each moves to ai.ask.
 NOT_MOVED = {
-    "planner/drafting.py",
     "planner/enrich.py",
-    "planner/fix_issue.py",
     "planner/overview.py",
     "planner/sizing.py",
-    "planner/splits.py",
-    "planner/suggestions.py",
-    "planner/updates.py",
-    "run_service/writing.py",
-    "supervisor/diagnose.py",
 }
 
 
