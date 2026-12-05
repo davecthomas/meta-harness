@@ -7,8 +7,9 @@ WORKDIR /console
 COPY console/package.json console/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY console/ ./
-# said.test.ts imports the cases it shares with the Python tests, at ../../tests from /console/src.
-COPY tests/said_cases.json /tests/said_cases.json
+# The console's tests import the cases they share with the Python tests (tests/*_cases.json), at ../../tests
+# from /console/src, and the build type-checks them: a file left out fails the build, and so the deploy.
+COPY tests/*_cases.json /tests/
 RUN npm run build
 
 FROM python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7
