@@ -280,6 +280,7 @@ async def size_issue(
     limit = int(config["max_response_tokens"])
     # An answer cut short by its token limit is asked for once more with room to finish: asked the same way at
     # the next sweep it would be cut short again, and the issue would wait forever.
+    answer: ai.Answer | None = None
     for most in (limit, limit * LENGTH_RETRY_FACTOR):
         await _pace.turn(per_minute)
         try:
@@ -302,6 +303,8 @@ async def size_issue(
         except errors.MuxxyError as err:
             raise SizingError(str(err)) from err
         break
+    if answer is None:
+        raise SizingError("the model did not finish (length)")
     data, result = answer.data, answer.raw
     sized = parse(data, issue, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0"))
     return await _written(sized)
