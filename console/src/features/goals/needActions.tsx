@@ -17,7 +17,7 @@ import { ActionButton } from "../../components/ActionButton";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
 // it from the records): a review no fix settled is merged as is or sent back for another fix right here, a
-// failed task is retried, an issue held for its size is split or run as one. No status is read here.
+// failed task is retried, a held issue gets the buttons that lift its hold. No status is read here.
 
 const findings = (taskId: string) => `/tasks/${taskId}?tab=reviews`;
 
@@ -171,7 +171,7 @@ function StartHealthGoal({ signature, onDone }: { signature: string; onDone: () 
   );
 }
 
-// Split or run as one, for an issue the planner held for its size.
+// The buttons that lift what holds an issue (HeldActions draws the ones its hold allows), or its task's.
 // fallback: shown until the issue is read, and when it cannot be, so the need always has a button.
 export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onDone }: { goalId: string; issueRef: string; action: NeedAction | ""; label: string | null; fallback: ReactNode; onDone: () => void }) {
   const [issue, setIssue] = useState<IssueProgress | null>(null);
@@ -190,13 +190,17 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, onD
   if (issue.task_id) return <TaskNeedAction taskId={issue.task_id} action={action} onDone={onDone} />;
   // Not held, or held for nothing there is a choice about: what the update offered.
   if (!issue.held_reason) return <>{fallback}</>;
+  // A hold no button of the card's lifts, such as one for a workflow file: the issue's page, where it is edited.
+  if (issue.held_buttons && !issue.held_buttons.length) return <>{fallback}</>;
   return <HeldActions goalId={goalId} label={label} issue={issue} onChanged={onDone} />;
 }
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
   | "approve_plan" | "accept_fix" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "start_health_goal" | "fix_task_policy"
-  | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "fix_base" | "choose_issues" | "grant_github";
+  | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "fix_base" | "choose_issues" | "grant_github"
+  // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
+  | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run";
 // changes: for accept_fix, what the planner's fix changes in the plan, a line each.
 // changes: a fix's changes as a count for each kind. fixes: why the fix was drafted, each gap with what settles it.
 // rerun, link: for fix_base, whether its failed checks can be run again, and the page of the first one.
@@ -299,7 +303,12 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "retry":
     case "open_task":
       return task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
-    case "split_or_run": {
+    // An issue held for something a person lifts: the buttons its hold allows, read from the issue as it is now.
+    case "split_or_run":
+    case "edit_issue":
+    case "read_then_run":
+    case "remove_or_run":
+    case "plan_or_run": {
       const issues = <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
       return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} onDone={onDone} /> : issues;
     }

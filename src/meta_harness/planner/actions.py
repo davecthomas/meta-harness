@@ -10,6 +10,7 @@ This module reads only what it is given: it calls nothing outside it.
 """
 
 import re
+from collections.abc import Collection
 from datetime import datetime
 
 from meta_harness import github_user, outside
@@ -25,11 +26,93 @@ ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_
 # The actions a task's or an issue's own state decides, whatever the model wrote: a review no fix settled is
 # settled on the spot (merge as is, try another fix), a failed task is retried, and an issue held for its size
 # is split or run as one, and a plan that cannot be approved is planned again, never offered for approval.
-STATE_ACTIONS = ("settle_review", "retry", "split_or_run", "fix_plan")
+STATE_ACTIONS = (
+    "settle_review",
+    "retry",
+    "split_or_run",
+    "fix_plan",
+    "edit_issue",
+    "read_then_run",
+    "remove_or_run",
+    "plan_or_run",
+)
+# What lifts each kind of hold (failures.HOLDS): the action a need about an issue it holds offers. Empty for a hold
+# no person's answer lifts, which asks nothing: one that waits on a system outside Muxxy, and one whose parts do
+# its work. A hold for workflow access is lifted by the one need for the GitHub permission (for_scopes), which
+# names every issue it holds: the issue offers nothing of its own while that need names it (SHARED_LIFTS).
+# tests/planner/test_lifts.py fails a hold missing here.
+LIFTS = {
+    # Split it, or run it as one. At Assertive and YOLO Muxxy splits it itself first (auto_split.py).
+    "size": "split_or_run",
+    "gaps": "edit_issue",
+    "access": "grant_github",
+    "outside": "",
+    # Read the issue, then Run anyway.
+    "reread": "read_then_run",
+    "outsider": "read_then_run",
+    # Edit the issue to name its repo.
+    "no_repo": "edit_issue",
+    "copy": "remove_or_run",
+    # Add it to the plan (Run anyway), or plan again.
+    "after_plan": "plan_or_run",
+    "split": "",
+    "by_plan": "",
+}
+# The lifts one need answers for every issue the hold holds, asked once and naming them (for_scopes), and what
+# an issue asks of its own when no such need names it: a refusal the connection's scopes do not explain is lifted by
+# taking the workflow file out of the issue's Paths. Neither is Split or Run anyway, which the hold refuses.
+SHARED_LIFTS = {"grant_github": "edit_issue"}
+# What a held issue whose hold has no recorded kind offers: its page, where a person reads why.
+UNKNOWN_LIFT = "open_issue"
+# The buttons each lift draws, so no page offers an action the hold would refuse.
+LIFT_BUTTONS = {
+    "split_or_run": ("split", "run_anyway"),
+    "edit_issue": ("open_issue",),
+    "read_then_run": ("open_issue", "run_anyway"),
+    "remove_or_run": ("remove_issue", "run_anyway"),
+    "plan_or_run": ("run_anyway", "replan"),
+    "grant_github": (),
+    "open_issue": ("open_issue",),
+    "": (),
+}
 # The holds Muxxy lifts itself at Assertive and YOLO (aside.runs_anyway): an issue with gaps runs as it is, so its
 # hold is not the person's there and is offered as no need. A large one is split first, and auto_split.py offers
 # its Split and Run anyway again when that split is late, so its hold stays here.
 LIFTED_WHEN_ASKING_NOBODY = ("gaps",)
+
+
+def lifted_by(link: dict) -> str:
+    """What lifts the issue's hold (LIFTS): empty when nothing holds it, or when no person's answer lifts it."""
+    if not link.get("held_reason"):
+        return ""
+    if splits.was_split(link):
+        return ""
+    kind = failures.hold_of(link)
+    return LIFTS[kind] if kind in LIFTS else UNKNOWN_LIFT
+
+
+def own_lift(link: dict, shared: Collection[str] | None = None) -> str:
+    """What the issue's own need offers to lift its hold: empty when no person's answer lifts it, or when a shared
+    need answers it. shared: the refs a shared need names (for_scopes); None when unknown, and then a shared lift
+    is taken as asked there."""
+    lift = lifted_by(link)
+    if lift in SHARED_LIFTS:
+        return "" if shared is None or link.get("ref") in shared else SHARED_LIFTS[lift]
+    return lift
+
+
+def held_view(link: dict) -> dict:
+    """What an issue's card draws for its hold: its kind (failures.HOLDS), what lifts it (LIFTS) with the buttons
+    that does (LIFT_BUTTONS), and the hold in one served sentence, the recorded reason whole under `raw`."""
+    held = bool(link.get("held_reason"))
+    kind = failures.hold_of(link) if held else ""
+    lift = lifted_by(link)
+    return {
+        "held_kind": kind or None,
+        "lifted_by": lift or None,
+        "held_buttons": list(LIFT_BUTTONS.get(lift, ())),
+        "held_said": plain_words.held_served(link.get("held_reason"), kind) if held else None,
+    }
 
 
 def lifts_itself(goal: dict, link: dict | None) -> bool:
@@ -44,6 +127,8 @@ def actionable(
     tasks: list[dict],
     suggestion: dict | None = None,
     plan: dict | None = None,
+    *,
+    shared: Collection[str] | None = None,
 ) -> list[dict]:
     """Each need with what resolves it, checked against the goal's records: the action the page offers, and
     the task it acts on. Every need gets one. An action the records do not support (a merge of a task with no
@@ -53,7 +138,10 @@ def actionable(
     A plan is offered for approval only when it can be approved. One that cannot (plan: the goal's latest, with
     why in `invalid`) is offered to be planned again, so an Approve button never sits under a sentence asking
     for something else. While a planning task is writing a new version, a need about the plan is dropped: the
-    version it speaks of is being replaced, and nothing about it is the operator's."""
+    version it speaks of is being replaced, and nothing about it is the operator's.
+
+    A held issue gets the one action that lifts its hold (LIFTS), or no need when nothing a person does lifts it.
+    shared: the refs of the issues a need of their own kind answers once, such as the GitHub permission."""
     by_ref = {link["ref"]: link for link in links}
     by_id = {task["id"]: task for task in tasks}
     planning = goal["status"] == "planning"
@@ -84,7 +172,11 @@ def actionable(
             # Muxxy runs it as it is at this autonomy: deciding that is not the person's.
             continue
         elif not task and link and link.get("held_reason") and not splits.was_split(link):
-            action = "split_or_run"
+            # The one action that lifts what holds it. A hold no answer of a person's lifts asks nothing, and
+            # one a shared need lifts is asked there, once (for_scopes).
+            action = own_lift(link, shared)
+            if not action:
+                continue
         elif wanted == "approve_plan" and planning:
             action = of_plan
         elif wanted == "merge" and task and pr and task.get("status") in ("ready", "review_unresolved"):
@@ -481,12 +573,16 @@ def for_goal(
                 continue
             if link["ref"] in for_scope or lifts_itself(goal, link):
                 continue
+            if link.get("held_reason") and not splits.was_split(link) and not own_lift(link, for_scope):
+                # Nothing the issue itself offers lifts its hold: it waits on a system, or on the one need for
+                # the GitHub permission.
+                continue
             if (link.get("held_reason") or link.get("refused_reason")) and not splits.was_split(link):
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
             continue
         if waits_on_operator(task, bool(goal.get("auto_merge"))):
             wanted.append({"what": "", "ref": link["ref"], "action": "open_task"})
-    found = actionable([*wanted, *held], goal, links, tasks, suggestion, plan)
+    found = actionable([*wanted, *held], goal, links, tasks, suggestion, plan, shared=for_scope)
     # One decision on a plan at a time: while the planner's fix waits, approving would approve the plan
     # without it. The fix is decided first, and the approval is offered on the version that follows.
     if any(need["action"] == "accept_fix" for need in found):
@@ -891,6 +987,10 @@ ASKS = {
     "settle_review": "Decide on the review",
     "retry": "Retry or fix",
     "split_or_run": "Split the issue or run it whole",
+    "edit_issue": "Edit the issue",
+    "read_then_run": "Read the issue, then run it",
+    "remove_or_run": "Remove the copy or run it",
+    "plan_or_run": "Add it to the plan",
     "raise_budget": "Raise the budget",
     "review": "Review the changes",
     "open_issue": "Open the issue",
@@ -1035,7 +1135,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         after = f" after opening {pr}" if pr else ""
         why = _plain((task or {}).get("status_reason"))
         return f"{name} failed{after}{': ' + why if why else ''}. Retry runs it again."
-    if action == "split_or_run":
+    held_open = action == UNKNOWN_LIFT and not (link or {}).get("refused_reason") and (link or {}).get("held_reason")
+    if action in ("split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run") or held_open:
         why = _held_said((link or {}).get("held_reason"))
         return f"{name} has not started{': ' + why if why else ''}."
     waiting = (task or {}).get("waiting_on")
@@ -1073,7 +1174,7 @@ _ANSWERS = {
     "review": ("merge", "settle_review", "review"),
     "open_task": ("retry", "settle_review", "merge", "open_task"),
     "raise_budget": ("raise_budget",),
-    "open_issue": ("split_or_run", "open_issue"),
+    "open_issue": ("split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "open_issue"),
 }
 MAX_SUGGESTED = 2
 

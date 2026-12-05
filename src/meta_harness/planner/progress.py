@@ -10,7 +10,7 @@ summary is from `pull_request_summary`.
 
 from typing import Any, Protocol
 
-from meta_harness.planner import ready, splits
+from meta_harness.planner import actions, ready, splits
 from meta_harness.supervisor import explain
 
 PR_EVENT_TYPES = (
@@ -147,8 +147,10 @@ def _sizing_view(link: dict) -> dict[str, Any]:
         "split": list(sizing.get("split") or []),
         "paths": list(sizing.get("paths") or []),
         "checks_named": list(sizing.get("checks") or []),
-        # Why the issue waits for an operator instead of becoming a task: Run anyway or Split answers it.
+        # Why the issue waits for an operator instead of becoming a task, as recorded for the log.
         "held_reason": link.get("held_reason"),
+        # What holds it, what lifts that and with which buttons, and the hold in one sentence (actions.held_view).
+        **actions.held_view(link),
         # The status it is in and the one it needs, and what the goal's owner chose for it (ready.py).
         "tracker_status": link.get("tracker_status"),
         "awaits_status": link.get("awaits_status"),

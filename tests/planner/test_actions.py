@@ -326,8 +326,10 @@ def test_three_issues_held_for_the_missing_permission_point_to_one_need():
     found = actions.for_goal({"id": "g-1", **ACTIVE}, links, [], missing=["workflow"])
 
     assert [(a["action"], a["issues"]) for a in found] == [("grant_github", ["mh:i-1", "mh:i-2", "mh:i-3"])]
-    # Without the need, the same issues are asked about one by one.
-    assert len(actions.for_goal({"id": "g-1", **ACTIVE}, links, [], missing=[])) == 3
+    # Without the need, the same issues are asked about one by one: to take the workflow file out of their Paths,
+    # never to split or run them, which the hold refuses.
+    alone = actions.for_goal({"id": "g-1", **ACTIVE}, links, [], missing=[])
+    assert [a["action"] for a in alone] == ["edit_issue"] * 3
     # Two goals of the same connection ask once, naming the issues of both.
     other = [{**a, "goal_id": "g-2", "issues": ["mh:i-9"]} for a in found]
     both = needs.one_each([*found, *other])
