@@ -1,3 +1,4 @@
+import { speaking } from "../speech/SpeakButton";
 import { spanWords } from "../tasks/path";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { Alert, Anchor, Badge, Button, Card, Code, Collapse, Group, List, Loader, Modal, Paper, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
@@ -692,7 +693,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       <Modal opened={asking === "replan"} onClose={() => setAsking(null)} title="Ask for a new plan">
         <Stack gap="md">
           <Text size="sm">The new plan replaces this one.</Text>
-          <Textarea label="Note for the planner" placeholder="What to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} />
+          <Textarea label="Note for the planner" placeholder="What to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} {...speaking(note, setNote)} />
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setAsking(null)}>Cancel</Button>
             <Button loading={busy} onClick={() => void run(() => api.replan(goal.id, note.trim()))}>Plan again</Button>
@@ -762,7 +763,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
           <Text size="sm">
             Running tasks carry on. No new task starts until you approve the new plan.
           </Text>
-          <Textarea label="Note for the planner" placeholder="What changed, or what to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} />
+          <Textarea label="Note for the planner" placeholder="What changed, or what to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} {...speaking(note, setNote)} />
           {error && <Text size="sm" c="red" role="alert">{error}</Text>}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setAsking(false)}>Cancel</Button>

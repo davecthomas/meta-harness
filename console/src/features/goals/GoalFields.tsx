@@ -1,3 +1,4 @@
+import { speaking } from "../speech/SpeakButton";
 import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { AUTONOMY, AutonomyPicker, autonomyOf } from "./autonomy";
@@ -62,6 +63,7 @@ export function DescriptionField({ goal, readOnly, save }: FieldProps) {
           value={value}
           error={invalid}
           onChange={(e) => onChange(e.currentTarget.value)}
+          {...speaking(value, onChange)}
         />
       )}
     />

@@ -74,7 +74,13 @@ _payer: ContextVar[Any] = ContextVar("mh_payer", default=UNNAMED)
 # their work, or NoKeys. Unset, as in a process that never names a payer, every call uses the deployment's keys.
 _resolve: Callable[[str], str | None] | None = None
 # The gateway's model calls that take a profile. Its other calls (embeddings) use the deployment's keys.
-PROFILE_PATHS = ("/v1/completions", "/v1/structured", "/v1/conversations/turn")
+PROFILE_PATHS = (
+    "/v1/completions",
+    "/v1/structured",
+    "/v1/conversations/turn",
+    "/v1/transcriptions",
+    "/v1/transcriptions/engines",
+)
 PROFILE_HEADER = "X-Model-Profile"
 # A model call names its job here (config/ai_models.py's JOBS), so the payer's profile for that job is used:
 # the one holding the job's other models, which the gateway tries when the first cannot be used. The header
