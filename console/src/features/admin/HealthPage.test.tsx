@@ -414,7 +414,7 @@ test("a card's top line says its priority, kind and state, its counts and dates 
   expect(within(card).getByRole("button", { name: "Show less" })).toBeTruthy();
 });
 
-test("a card opens with its summary above the log line, which is dimmed; one with none shows no gap", async () => {
+test("a card with a summary keeps the log line behind Technical details; one with none shows the log line", async () => {
   const summary = "Goal updates stop once a goal hits its cap. A sysadmin can file an issue.";
   const next = "A sysadmin can file an issue for it here, so a fix can start.";
   serve([], () => ({ ...LIST, problems: [problem({ summary, next_step: next }), problem({ signature: "sig-b" })] }));
@@ -423,11 +423,16 @@ test("a card opens with its summary above the log line, which is dimmed; one wit
   const shown = within(said).getByTestId("health-summary");
   expect(shown.textContent).toBe(summary + next);
   expect(within(said).getByTestId("health-next-step").textContent).toBe(next);
+  // Until asked for, the card says only the plain summary.
+  expect(within(said).queryByText(/reached its cap/)).toBeNull();
+  fireEvent.click(within(said).getByRole("button", { name: "Technical details" }));
   const message = within(said).getByText(/reached its cap/);
+  expect(within(said).getByRole("button", { name: "Hide technical details" })).toBeTruthy();
   // The summary stands before the log line.
   expect(shown.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(message.getAttribute("style") ?? "").toContain("dimmed");
   expect(within(plain).queryByTestId("health-summary")).toBeNull();
+  expect(within(plain).queryByTestId("health-detail-toggle")).toBeNull();
   expect(within(plain).getByText(/reached its cap/).getAttribute("style") ?? "").not.toContain("dimmed");
 });
 

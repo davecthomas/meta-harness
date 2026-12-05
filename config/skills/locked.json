@@ -1,6 +1,7 @@
 {
   "locked": [
     "no-ai-slop2",
-    "adversarial-plan-review"
+    "adversarial-plan-review",
+    "speak-simply"
   ]
 }
