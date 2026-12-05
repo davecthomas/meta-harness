@@ -382,7 +382,7 @@ def undo(goal: dict, who: str) -> dict:
             "edited",
             who,
             note=f"Put back version {fix['from_version']}, undoing the planner's fix",
-            invalid_facts=before.get("invalid_facts"),
+            invalid_facts=(before or {}).get("invalid_facts"),
             items=before["items"],
             summary=before["summary"],
             gaps=before["gaps"],

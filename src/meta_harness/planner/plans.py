@@ -536,7 +536,8 @@ UNKNOWN = "The planner left a problem in the plan that it has to fix."
 
 def _said_other(facts: dict[str, Any] | None, drafts: list[dict[str, Any]]) -> str:
     """A person's reason for one the plan was saved with that `problems` did not make, from its recorded facts."""
-    kind = (facts or {}).get("kind")
+    facts = facts or {}
+    kind = facts.get("kind")
     if kind == "stopped":
         n = int(facts.get("tasks") or 0)
         return (
