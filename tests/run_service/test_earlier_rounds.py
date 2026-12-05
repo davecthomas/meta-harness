@@ -59,3 +59,11 @@ def test_a_long_history_keeps_its_newest_rounds_and_a_read_that_fails_leaves_it_
     assert earlier_rounds.read(Down(), "t-1", 3) == ""
     assert "could not be read" in caplog.text
     assert earlier_rounds.read(Down(), "", 3) == "" and earlier_rounds.read(Down(), "t-1", 1) == ""
+
+
+def test_a_start_over_is_told_what_ended_the_last_try():
+    said = earlier_rounds.last_try(EVENTS[:7], ["deploy/a.sh", "deploy/a.sh"])
+    assert "Its last review, round 1, asked for:\nIt skips a case.\n- x.py: Add the empty case." in said
+    assert "refused its change to: deploy/a.sh." in said and "unless the task cannot be done without them" in said
+    assert earlier_rounds.last_try(EVENTS[:7], []).count("refused") == 0
+    assert earlier_rounds.last_try([], ["deploy/a.sh"]) == "", "a new task has had no try"

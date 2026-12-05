@@ -114,7 +114,7 @@ from meta_harness.run_service.shared import (
 )
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
-REPO_TEMPLATE = "repo-task-v3"
+REPO_TEMPLATE = "repo-task-v4"
 # A goal's planning task: the planner wrote what it asks; this wraps it with where the run is and what it may do.
 PLAN_TEMPLATE = "plan-v1"
 # A plan's adversarial review (planner/plan_review.py): a planning task whose pinned profile cannot draft issues.
@@ -149,6 +149,28 @@ async def prepare(request: RunTaskInput) -> PreparedRun:
     prompt = path.read_text(encoding="utf-8").strip()
     activity.logger.info("prepare attempt %d: read the prompt from prompts/%s", info.attempt, path.name)
     return PreparedRun(template=request.template, prompt=prompt, pinned=pinned, pinned_more=more)
+
+
+async def _refused_files(task_id: str) -> list[str]:
+    """The files the security reviews of the task refused, from what each found. Empty when none did, and when
+    they cannot be read."""
+    if not task_id:
+        return []
+
+    def read() -> list[str]:
+        with db.connect(autocommit=True) as conn:
+            rows = conn.execute(
+                "SELECT findings FROM tasks.security_review WHERE task_id = %s AND NOT passed", (task_id,)
+            ).fetchall()
+        return [str(f.get("path")) for (found,) in rows for f in found or [] if isinstance(f, dict) and f.get("path")]
+
+    try:
+        return await asyncio.to_thread(read)
+    except Exception as err:  # noqa: BLE001 - a first run without them is the old first run
+        activity.logger.warning(
+            "the refused files of %s could not be read: %s", task_id, err, extra={"problem": "work"}
+        )
+        return []
 
 
 async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
@@ -202,6 +224,9 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         description=description,
         checks=listed,
         paths=code_host.paths_rule(description, "task"),
+        last_try=await asyncio.to_thread(
+            earlier_rounds.read_last_try, events.client(), request.task_id, await _refused_files(request.task_id)
+        ),
         writing_rules=_closing(),
     )
     activity.logger.info(
