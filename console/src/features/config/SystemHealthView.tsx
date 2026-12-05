@@ -310,7 +310,7 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
           <Stack gap={4}>
             <AutonomyPicker
               label="Level"
-              value={(doc.level ?? "standard") as Autonomy}
+              value={(doc.level ?? (doc.autonomy === "ask" ? "ask" : "standard")) as Autonomy}
               disabled={s.readOnly}
               onChange={(v) => s.stage(["level"], v)}
             />

@@ -125,8 +125,18 @@ def shipped() -> dict[str, Any]:
     return json.loads(PATH.read_text(encoding="utf-8"))
 
 
+def carried(document: Any) -> Any:
+    """The document with a missing level read from the old autonomy when that was ask or standard, else the
+    shipped level. Documents stored before the level setting hold autonomy and no level."""
+    if not isinstance(document, dict) or "level" in document:
+        return document
+    old = document.get("autonomy")
+    return {**document, "level": old if old in ("ask", "standard") else shipped().get("level", "standard")}
+
+
 def without_retired(document: Any) -> Any:
     """The document without the keys earlier versions held: what a save stores."""
+    document = carried(document)
     if not isinstance(document, dict):
         return document
     return {key: value for key, value in document.items() if key not in RETIRED}
@@ -213,6 +223,7 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
     from meta_harness.trackers.base import check_assignee
 
     others = others or {}
+    document = carried(document)
     if not isinstance(document, dict):
         return {"document": "the System health settings must be an object of settings"}
     found: dict[str, str] = {}
@@ -347,6 +358,7 @@ def read(
     """The settings from a document, never refused: a bad safe setting as its default (defaulted records it), and
     any other bad one, or a name the tracker's list lacks (listed), as System health off (off records it). A
     setting it turns off reads as the shipped value, which nothing uses while it is off."""
+    document = carried(document)
     found = problems(document, others)
     if not isinstance(document, dict):
         document = {}

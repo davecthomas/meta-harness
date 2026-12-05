@@ -3,6 +3,7 @@ turns System health off with its reason, never stopping the planner (docs/specs/
 
 import asyncio
 import json
+import subprocess
 from decimal import Decimal
 
 import pytest
@@ -189,6 +190,22 @@ def test_a_document_with_a_removed_key_loads_and_a_save_drops_the_key(document):
     read = settings.read(old, OTHERS)
     assert read.enabled is False and read.level == "standard" and read.repo == "davecthomas/meta-harness"
     assert settings.without_retired(old) == document
+
+
+def test_main_shipped_file_loads_enabled_and_carries_the_old_autonomy(document):
+    old = json.loads(
+        subprocess.run(
+            ["git", "show", "origin/main:config/system_health.json"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+        ).stdout
+    )
+    assert "level" not in old
+    old = {**old, "project": document["project"], "assignee": "acc-ana"}
+    assert settings.check(old, OTHERS) == []
+    read = settings.read(old, OTHERS)
+    assert read.level == "standard" and read.enabled is True
+    assert settings.read({**old, "autonomy": "ask"}, OTHERS).level == "ask"
+    assert settings.read({**old, "autonomy": "yolo"}, OTHERS).level == "standard"
+    assert settings.without_retired(old)["level"] == "standard" and "autonomy" not in settings.without_retired(old)
 
 
 def test_the_repo_is_the_registered_one_the_deployment_runs_from():
