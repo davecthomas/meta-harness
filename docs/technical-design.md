@@ -1822,6 +1822,9 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
 | `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
 
+**What a budget hold names.** A budget hold's reason names what the next run is for, such as "a fix for what the
+security review found (fix run 3)". A running task with a hold shows the label Waiting.
+
 **The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
 held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
 for the task's own limit, the task policy gives `raise_limit` tries, the raise is within its bounds, a try is left at
