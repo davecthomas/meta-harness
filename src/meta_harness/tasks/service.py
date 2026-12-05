@@ -239,7 +239,8 @@ def _goal_audience(conn: psycopg.Connection, goal_id: str | None) -> dict | None
         return None
     if row is None:
         return None
-    return {"audience": row["audience"] if isinstance(row, dict) else row[0]}
+    found: Any = row
+    return {"audience": found["audience"] if isinstance(found, dict) else found[0]}
 
 
 def _manager_raise(task: dict) -> dict | None:
