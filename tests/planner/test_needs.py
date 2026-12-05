@@ -163,8 +163,6 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/tasks/path.ts": DISPLAY + "a blocked task's step, and the agent's own plan steps",
     "features/tasks/reviewing.tsx": DISPLAY
     + "the banner that an agent is reviewing a running task, which asks nothing",
-    "features/tasks/shownStatus.ts": DISPLAY
-    + "a running task with an open pull request shows as in review, and one past its merge as merged",
     "terminal.ts": OTHER + "how a run ended, and a step of the agent's plan",
 }
 

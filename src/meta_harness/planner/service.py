@@ -2239,6 +2239,8 @@ def create_app(
                     "task_id": task["id"],
                     "title": task.get("title"),
                     "status": task["status"],
+                    # The one status every page shows for it (shown.py), as the Task API served it.
+                    "shown": task.get("shown") or task["status"],
                     "external_ref": task.get("external_ref"),
                     **spend.totals(runs),
                 }

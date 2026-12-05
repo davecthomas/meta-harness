@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
 import { STATUSES, statusWords } from "./status";
 import { StatusBadge } from "./ui";
-import { listedStatus, shownStatus } from "../features/tasks/shownStatus";
+import { statusOf } from "../features/tasks/shownStatus";
 import { stepOwner } from "../features/tasks/owners";
 import { StepList } from "../features/tasks/StepList";
 import { TaskManagerPanel } from "../features/tasks/TaskManagerPanel";
@@ -38,12 +38,6 @@ test("a badge shows the label and says its meaning to a screen reader", () => {
   expect(badge.getAttribute("aria-label")).toContain("A decision is needed on what happens next");
 });
 
-test("a working task with a pull request open is in review on every page", () => {
-  expect(shownStatus({ status: "running", pr_url: "https://github.com/o/r/pull/9" })).toBe("in_review");
-  expect(shownStatus({ status: "running", pr_url: null })).toBe("running");
-  expect(shownStatus({ status: "ready", pr_url: "https://github.com/o/r/pull/9" })).toBe("ready");
-});
-
 // The standings the Task API serves, one for each situation the step has an owner for (moves.step_of). A
 // closed task's standing has no owner, and a task that is over names none whatever its record says.
 const T = "2026-11-20T22:55:44Z";
@@ -69,7 +63,9 @@ function made(one: (typeof SITUATIONS)[number]): Task {
     since: T, checked_at: T, attempts: 0, last_error: null, over: one.over, moves: [], recommended: null,
     system: one.owner === "outside" ? "github_actions" : null, step: { name: one.step, owner: one.owner },
   };
-  return { id: "t-1", status: one.status, status_reason: "", pr_url: "https://github.com/o/r/pull/1", standing } as unknown as Task;
+  // `shown` as the Task API would serve it (shown.py): work an outside system holds says that.
+  const shown = one.owner === "outside" ? "waits_outside" : one.status;
+  return { id: "t-1", status: one.status, shown, status_reason: "", pr_url: "https://github.com/o/r/pull/1", standing } as unknown as Task;
 }
 
 test("for every situation the badge, the step list and the panel name the same owner, and a past event never reads Needs you", () => {
@@ -79,12 +75,12 @@ test("for every situation the badge, the step list and the panel name the same o
     // A task that is over has no owner.
     expect(owner, one.situation).toBe(one.over ? "" : one.owner);
     // The badge: the status it shows is the one for that owner.
-    expect(shownStatus(task) === "waits_outside", one.situation).toBe(owner === "outside");
-    expect(listedStatus(task, new Set(["t-1"])) === "needs_you", one.situation).toBe(!one.over && one.owner !== "outside");
+    expect(statusOf(task) === "waits_outside", one.situation).toBe(owner === "outside");
+    expect(statusOf(task, new Set(["t-1"])) === "needs_you", one.situation).toBe(!one.over && one.owner !== "outside");
     const { container, unmount } = render(
       <MantineProvider theme={theme}>
         <MemoryRouter>
-          <StatusBadge status={shownStatus(task)} />
+          <StatusBadge status={statusOf(task)} />
           <StepList standing={task.standing} path={[]} events={[]} now={0} onOpenRun={() => undefined} onOpenReviews={() => undefined} />
           <TaskManagerPanel task={task} status={task.status} />
         </MemoryRouter>

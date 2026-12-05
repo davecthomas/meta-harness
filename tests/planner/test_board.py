@@ -314,3 +314,29 @@ def test_a_paused_goals_cards_say_whether_each_task_holds_or_is_pausing():
     assert said(working, "running", True) == "Pausing: its run stops after this step and keeps its work"
     assert said(working, "running", False) == "Running now"
     assert said({"ref": "o/r#3"}, "queued", True) == "Paused with its goal"
+
+
+def test_each_row_serves_the_one_status_its_card_node_and_table_row_show():
+    """VL-15248: 2026-12-05 a paused goal's Board said Paused and its Table said Blocked for the same task."""
+    blocked = {"id": "t-11", "status": "blocked"}
+    working = {"id": "t-12", "status": "running"}
+    review = {"id": "t-13", "status": "running", "pr_url": PR}
+    rows = [
+        _part(11, "blocked", task_id="t-11"),
+        _part(12, "running", task_id="t-12"),
+        _part(13, "running", task_id="t-13", pr_url=PR, pr_state="open"),
+        _split(1, 21, 22),
+        _closed(21),
+        _part(22, "queued"),
+        _row(_ref(30)),
+    ]
+
+    def shown(status: str, needs=()) -> list:
+        placed = _place([dict(r) for r in rows], tasks=[blocked, working, review], needs=needs, status=status)
+        return [placed[_ref(n)]["shown"] for n in (11, 12, 13, 1, 21, 22, 30)]
+
+    assert shown("active") == ["blocked", "running", "in_review", "queued", "closed", "queued", None]
+    paused = ["paused_with_goal", "pausing", "in_review", "paused_with_goal", "closed", "paused_with_goal"]
+    assert shown("paused") == [*paused, "paused_with_goal"]
+    asked = shown("paused", needs=[{"ref": _ref(12), "task_id": "t-12", "action": "retry"}])
+    assert asked[1] == "needs_you"

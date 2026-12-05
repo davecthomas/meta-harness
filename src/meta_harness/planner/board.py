@@ -23,7 +23,7 @@ goes on once that system is back.
 import re
 from typing import Any
 
-from meta_harness import outside
+from meta_harness import outside, shown
 from meta_harness import said as plain_words
 from meta_harness.planner import needs as all_needs
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
@@ -289,6 +289,54 @@ def split_says(states: dict[str, list[str]], paused: bool = False) -> str:
     return f"Split into {total} {'part' if total == 1 else 'parts'}: {', '.join(said)}" if said else "Split"
 
 
+# The status an open split issue shows, from the column its parts put it in.
+_SPLIT_SHOWN = {
+    "done": "closed",
+    "attention": "needs_you",
+    "stopped": "failed",
+    "running": "running",
+    "queued": "queued",
+}
+
+
+def shown_of(
+    row: dict,
+    where: str,
+    task: dict | None,
+    asked: bool,
+    held: str | None,
+    split: bool,
+    goal_status: str,
+) -> str | None:
+    """The one status the issue's card, node and row show (shown.py), so no page works a label out itself. Its
+    task's, as the Task API serves it; Needs you when the list of needs asks about it; for an open split issue,
+    its parts'. In a paused goal nothing unfinished reads as working or waiting its turn. None for an issue with
+    no task and nothing to say, which its card says in words (a hold for its size)."""
+    paused = goal_status == "paused"
+    if held:
+        return "waits_outside"
+    if asked:
+        return "needs_you"
+    if split:
+        if paused and where in ("running", "queued"):
+            return "pausing" if where == "running" else "paused_with_goal"
+        return _SPLIT_SHOWN.get(where, where)
+    if task or row.get("task_status"):
+        # Worked out here with the goal's status as the planner has it now, by the rule the Task API uses.
+        facts = task or {
+            "status": row.get("task_status"),
+            "reason_kind": row.get("task_reason_kind"),
+            "pr_url": row.get("pr_url"),
+            "waiting_on": row.get("task_waiting_on"),
+        }
+        return shown.of_task(facts, goal_status)
+    if finished(row):
+        return "closed"
+    if row.get("refused_reason"):
+        return "refused"
+    return "paused_with_goal" if paused else None
+
+
 def fix_offer(row: dict, held: str | None) -> tuple[bool, str | None]:
     """Whether Fix with AI is offered on the issue, and what a person is told first when its task has already
     read the issue. Offered while the issue is open and its sizing marks something to draft; not for work an
@@ -354,7 +402,8 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
     by_id = {task["id"]: task for task in tasks}
     by_ref = {row["ref"]: row for row in rows}
     ended = goal.get("status") in ("met", "canceled")
-    paused = goal.get("status") == "paused"
+    status_now = str(goal.get("status") or "")
+    paused = status_now == "paused"
     held = {row["ref"]: held_by_system(row, by_id.get(row.get("task_id") or "")) for row in rows}
 
     def need_of(row: dict) -> dict | None:
@@ -378,6 +427,9 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 else says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed, paused),
                 # The ref whose need this card offers: a split issue offers its part's.
                 "need_ref": (states["needs"][0] if states and states["needs"] else None),
+                "shown": shown_of(
+                    row, where, task, asked[row["ref"]] is not None and not system, system, bool(open_split), status_now
+                ),
                 "at_work": where == "running" and (row.get("task_status") or "") in AT_WORK,
                 "split_in_place": replaced(row),
                 "held_by_system": system,

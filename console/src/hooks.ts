@@ -51,7 +51,23 @@ export function useInfinite<T>(load: (offset: number, limit: number) => Promise<
   }, [more, total, items.length]);
 
   const reload = useCallback(() => void more(true), [more]);
-  return { items, total, error, sentinel, reload, done: total !== null && items.length >= total };
+  // Reads again what is already on the page, in place: a status that changed shows without losing the reader's
+  // place in a long list, which a reload from the first page would.
+  const refresh = useCallback(async () => {
+    if (loading.current) return;
+    loading.current = true;
+    try {
+      const page = await loadRef.current(0, Math.min(1000, Math.max(itemsRef.current.length, pageSize)));
+      setItems(page.items);
+      setTotal(page.total);
+      setError(null);
+    } catch {
+      // The rows on the page stay; the next change or scroll reads again.
+    } finally {
+      loading.current = false;
+    }
+  }, [pageSize]);
+  return { items, total, error, sentinel, reload, refresh, done: total !== null && items.length >= total };
 }
 
 // One server-sent-event stream for a set of tasks. A new set of ids opens a new stream from `from`.

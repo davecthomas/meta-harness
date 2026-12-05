@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from meta_harness import said
+from meta_harness import said, shown
 from meta_harness import auth, budget_request, db, local_repos, owners
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
@@ -441,7 +441,9 @@ def create_app(
         with app.state.pool.connection() as conn:
             if external_ref is not None:
                 try:
-                    return store.find(conn, owner, external_ref)
+                    found = store.find(conn, owner, external_ref)
+                    shown.mark(conn, [found])
+                    return found
                 except store.NotFound as err:
                     raise HTTPException(status_code=404, detail="no such task") from err
             statuses = status.split(",") if status else None
@@ -454,6 +456,8 @@ def create_app(
                 task["held"] = held.get(task["id"])
                 task["standing"] = moves.served(standings.get(task["id"]), task)
                 task["budget_request"] = requested(task)
+            # The one status each shows on every page (shown.py), from the fields above and its goal's status.
+            shown.mark(conn, tasks)
             return {"tasks": tasks, "total": total, "offset": offset, "limit": limit}
 
     @app.get("/v1/tasks/unnamed")
@@ -473,6 +477,7 @@ def create_app(
                 # Who has the task, from the supervisor's own record of it.
                 task["standing"] = moves.served(standing.get(conn, task_id), task)
                 task["budget_request"] = requested(task)
+                shown.mark(conn, [task])
             task["retry"] = retry_coming(task)
             return task
         except store.NotFound as err:

@@ -36,7 +36,7 @@ import { SideScroll } from "../../components/SideScroll";
 import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusBadge } from "../../components/ui";
 import { statusLabel } from "../../components/status";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
-import { shownStatus } from "./shownStatus";
+import { statusOf, useNeededTasks } from "./shownStatus";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
@@ -93,6 +93,7 @@ export const PLAN_REVIEW_TASK = "Plan review task";
 
 export function TaskPage() {
   const { taskId = "" } = useParams();
+  const needed = useNeededTasks();
   const [task, setTask] = useState<Task | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   // The raw events, for the timeline; the terminal shows them as lines.
@@ -276,8 +277,9 @@ export function TaskPage() {
   if (!task && missing) return <NoSuchRecord kind="task" id={taskId} />;
   if (!task) return error ? <ErrorAlert error={error} /> : <Center h={240}><Loader /></Center>;
   const status = facts.status ?? task.status;
-  // As every list shows it: a working task with a pull request open is in review.
-  const shown = shownStatus({ ...task, status });
+  // As every list shows it (shownStatus.ts). The page's event stream can be a moment ahead of the task it last
+  // read: until the read catches up, it shows the new status as it is.
+  const shown = statusOf(status === task.status ? task : { ...task, status, shown: undefined }, needed);
   // Only a running task has a run under way; an ended one's output is the record of its runs.
   const running = status === "running";
   const ended = ["closed", "failed", "canceled"].includes(status);

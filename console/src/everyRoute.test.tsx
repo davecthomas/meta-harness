@@ -41,11 +41,12 @@ function tasks(world: World) {
   if (world === "empty") return [];
   const held = world === "outage";
   const base = { repo: "o/r", task_type: "bug", cancel_requested: false, goal_id: "g-1", acceptance_checks: ["make test"], created_at: NOW, updated_at: NOW, max_usd: "10.00", depends_on: [] };
+  // `shown` is what the Task API serves for each (src/meta_harness/shown.py): work an outside system holds says so.
   return [
     // A task that looks failed: its checks never ran.
-    { ...base, id: "t-1", external_ref: "github:o/r#1", title: "Held failed task", status: "failed", status_reason: "its checks did not start", pr_url: PR, standing: held ? outside : yours("failed", ["retry", "cancel"]) },
+    { ...base, id: "t-1", external_ref: "github:o/r#1", title: "Held failed task", status: "failed", shown: held ? "waits_outside" : "failed", status_reason: "its checks did not start", pr_url: PR, standing: held ? outside : yours("failed", ["retry", "cancel"]) },
     // A task that looks ready for a decision: its review ended, and its pull request is open.
-    { ...base, id: "t-2", external_ref: "github:o/r#2", title: "Held unresolved task", status: "review_unresolved", status_reason: "the review loop used its 3 fix rounds", pr_url: "https://github.com/o/r/pull/8", standing: held ? outside : yours("review_unresolved", ["retry", "merge_as_is", "start_over", "cancel"]) },
+    { ...base, id: "t-2", external_ref: "github:o/r#2", title: "Held unresolved task", status: "review_unresolved", shown: held ? "waits_outside" : "review_unresolved", status_reason: "the review loop used its 3 fix rounds", pr_url: "https://github.com/o/r/pull/8", standing: held ? outside : yours("review_unresolved", ["retry", "merge_as_is", "start_over", "cancel"]) },
   ];
 }
 

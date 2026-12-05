@@ -255,13 +255,21 @@ test("a paused goal's board names its Running column Paused", () => {
   expect(container.textContent).not.toContain("Running");
 });
 
-test("in a paused goal every unfinished card is labeled Paused, or Pausing while its run finishes its step", async () => {
-  const { cardStatus } = await import("./GoalBoard");
-  const card = (more: Partial<IssueProgress>) => ({ task_status: null, task_reason_kind: null, column: "queued" as const, split_in_place: false, ...more });
-  expect(cardStatus(card({ split_in_place: true, column: "running" }), true)).toBe("paused_with_goal");
-  expect(cardStatus(card({ column: "queued" }), true)).toBe("paused_with_goal");
-  expect(cardStatus(card({ task_status: "queued" }), true)).toBe("paused_with_goal");
-  expect(cardStatus(card({ task_status: "running", column: "running" }), true)).toBe("pausing");
-  expect(cardStatus(card({ split_in_place: true, column: "done" }), true)).toBe("closed");
-  expect(cardStatus(card({ split_in_place: true, column: "running" }), false)).toBe("running");
+test("a card draws the one status the planner serves for its issue, and no label of its own", () => {
+  const rows = [
+    issue(1, { task_status: "blocked", shown: "paused_with_goal", column: "queued" }),
+    issue(2, { task_status: "running", shown: "pausing", column: "running", at_work: true }),
+    issue(3, { task_status: null, task_id: null, shown: null, column: "queued" }),
+  ];
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalBoard issues={rows} tasks={{}} spend={{}} goalPaused />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const cards = screen.getAllByTestId("issue-card");
+  expect(within(cards[0]).getByText("Paused")).toBeTruthy();
+  expect(within(cards[0]).queryByText("Blocked")).toBeNull();
+  expect(within(cards[2]).getByText("Pausing")).toBeTruthy();
 });

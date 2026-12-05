@@ -46,7 +46,7 @@ export interface GoalSpend {
   max_usd: string | null;
   usd: string;
   by_kind: Record<string, string>;
-  tasks: { task_id: string; title: string | null; status: string; usd: string; by_kind: Record<string, string>; runs: number; turns: number }[];
+  tasks: { task_id: string; title: string | null; status: string; shown?: string; usd: string; by_kind: Record<string, string>; runs: number; turns: number }[];
 }
 
 // One issue a planning task proposed. depends_on names other drafts by draft_id, or issues as owner/repo#12.
@@ -212,6 +212,8 @@ export interface IssueProgress {
   refused_reason: string | null;
   task_id: string | null;
   task_status: string | null;
+  // The one status its card, node and row show (planner/board.py shown_of); null when its card says a hold in words.
+  shown?: string | null;
   task_status_reason: string | null;
   // The kind of the task's last status change: paused_with_goal while it holds for its goal's pause.
   task_reason_kind?: string | null;

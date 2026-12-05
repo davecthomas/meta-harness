@@ -18,7 +18,6 @@ import { NeedButton } from "./needActions";
 import type { ServerNeed } from "../overview/needsYou";
 import { originals } from "./splits";
 import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../../components/Outside";
-import { withGoalPaused } from "../tasks/shownStatus";
 import { Said, SaidDetails } from "../../components/Said";
 
 // The board's columns, in order, each with its color in the board and the graph.
@@ -46,19 +45,6 @@ export function needOf(needs: readonly ServerNeed[]): NeedOf {
 // The outside system an issue waits on, when the planner or its task's standing names one (components/Outside.tsx).
 export type HeldOf = (issue: IssueProgress) => string | null;
 export const NOT_HELD: HeldOf = () => null;
-
-// The status a card's badge shows: its task's, said for a paused goal, or for a card with no task its column's.
-const COLUMN_STATUS: Record<Column, string> = { queued: "queued", running: "running", review: "in_review", done: "closed", attention: "needs_you", stopped: "failed" };
-// An issue with neither a task nor a split, such as one held for its size, says its hold on its card instead.
-export function cardStatus(
-  issue: Pick<IssueProgress, "task_status" | "task_reason_kind" | "column" | "split_in_place">,
-  goalPaused: boolean,
-): string | null {
-  if (issue.task_status) return withGoalPaused(issue.task_status, issue.task_reason_kind, goalPaused);
-  const column = columnOf(issue);
-  if (goalPaused && column !== "done" && column !== "attention") return "paused_with_goal";
-  return issue.split_in_place ? COLUMN_STATUS[column] : null;
-}
 
 // Which column an issue is in: the planner decides (planner/board.py), from the same list of needs every page
 // reads, so an issue is in Needs attention exactly when that list asks about it.
@@ -169,11 +155,9 @@ function IssueCard(props: {
           {url ? <Anchor href={url} target="_blank" size="xs" ff="monospace">{shortRef(issue.ref)}</Anchor> : <Text size="xs" ff="monospace">{issue.ref}</Text>}
         </Group>
         <Group gap={6}>
-          {/* Every card has a state. A split issue has no task of its own: it shows its column's, Paused in a
-              paused goal, so no card in a paused goal reads as if it were working. */}
-          {(props.system || cardStatus(issue, Boolean(props.goalPaused))) && (
-            <StatusBadge status={props.system ? "waits_outside" : cardStatus(issue, Boolean(props.goalPaused))!} />
-          )}
+          {/* The one status the planner serves for the issue (board.py shown_of): the Table and the task's page
+              show the same. */}
+          {(props.system || issue.shown) && <StatusBadge status={props.system ? "waits_outside" : issue.shown!} />}
           <SizeBadge issue={issue} />
           {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">${props.usd.toFixed(2)}</Text>}
         </Group>
@@ -299,7 +283,7 @@ export function GoalBoard(props: {
   needs?: readonly ServerNeed[];
   // Called once a need's button did its work.
   onNeedDone?: () => void;
-  // The goal is paused: each card shows whether its task holds, is pausing, or goes on (withGoalPaused).
+  // The goal is paused: its Running column is named Paused. Each card shows the status the planner serves.
   goalPaused?: boolean;
 }) {
   const need = needOf(props.needs ?? []);

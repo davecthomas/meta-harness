@@ -205,6 +205,8 @@ export interface Task {
   max_usd?: string | null;
   // What the running task waits on an operator for: "budget" while it is held for budget.
   waiting_on?: string | null;
+  // The one status every page shows for it (src/meta_harness/shown.py): its review, hold and goal's pause included.
+  shown?: string;
   // What a task held for budget asks for, as numbers; null for any other task and for a hold with no amounts.
   budget_request?: BudgetRequest | null;
   // The operator who took the task's review over; the round waits for their verdict. Null: no one has.
