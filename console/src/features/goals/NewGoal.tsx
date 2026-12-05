@@ -1,3 +1,4 @@
+import { speaking } from "../speech/SpeakButton";
 import { IssueLink } from "../../components/ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -568,6 +569,10 @@ export function NewGoal() {
                   setStatementOwn(Boolean(e.currentTarget.value.trim()));
                 }}
                 {...aiWriting(specDraft.writing || writing || improving, statement, improving ? "AI is improving it" : "AI is writing")}
+                {...speaking(statement, (next) => {
+                  setStatement(next);
+                  setStatementOwn(true);
+                })}
                 data-testid="description"
               />
               {source === "issues" && draftError && !statementOwn && (

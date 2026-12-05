@@ -1,3 +1,4 @@
+import { speaking } from "../speech/SpeakButton";
 import { errorText } from "../../components/ReadFailed";
 import { useState } from "react";
 import { Button, Group, Paper, Stack, Textarea } from "@mantine/core";
@@ -36,7 +37,7 @@ export function SteerBox({ taskId }: { taskId: string }) {
       <Stack gap="xs">
         <SubTitle>Steer the run</SubTitle>
         <ErrorAlert error={error} />
-        <Textarea aria-label="Message to the agent" placeholder="A message for the agent" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} />
+        <Textarea aria-label="Message to the agent" placeholder="A message for the agent" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} {...speaking(text, setText)} />
         <Group justify="space-between">
           <Group gap="xs">
             <Button size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim()} loading={busy === "next_turn"} onClick={() => void send("next_turn")}>Send</Button>
