@@ -311,6 +311,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
   const { problem, list, commit } = props;
   // What the last press of one of this card's buttons was refused with, shown beside them.
   const [failed, setFailed] = useState<{ text: string; after: string } | null>(null);
+  const [detail, setDetail] = useState(false);
   const onError = (err: unknown) => setFailed({ text: errorText(err), after: afterFailedChange(err) });
   const onDone = async () => {
     setFailed(null);
@@ -356,11 +357,21 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             {problem.next_step && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{problem.next_step}</Text>}
           </Box>
         )}
-        <Group gap={6} wrap="wrap">
-          <Text size="xs" c="dimmed">{`${problem.service} · ${problem.level.toLowerCase()}`}</Text>
-          <Location problem={problem} repo={list.repo} commit={commit} />
-        </Group>
-        <Message problem={problem} dimmed={!!problem.summary} />
+        {/* With a summary, what a service logged is the technical detail: closed until asked for. */}
+        {problem.summary && (
+          <Anchor component="button" type="button" size="xs" aria-expanded={detail} onClick={() => setDetail((o) => !o)} data-testid="health-detail-toggle" style={{ alignSelf: "flex-start" }}>
+            {detail ? "Hide technical details" : "Technical details"}
+          </Anchor>
+        )}
+        {(!problem.summary || detail) && (
+          <>
+            <Group gap={6} wrap="wrap">
+              <Text size="xs" c="dimmed">{`${problem.service} · ${problem.level.toLowerCase()}`}</Text>
+              <Location problem={problem} repo={list.repo} commit={commit} />
+            </Group>
+            <Message problem={problem} dimmed={!!problem.summary} />
+          </>
+        )}
         <Seen problem={problem} />
         {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} />}
         {problem.tasks.length > 0 && Number(problem.tasks_usd ?? 0) > 0 && (

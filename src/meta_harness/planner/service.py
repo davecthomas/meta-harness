@@ -156,6 +156,7 @@ from meta_harness.supervisor.rules import OPEN_STATUSES
 from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
+from meta_harness.health import summary as health_summary
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -948,6 +949,7 @@ def create_app(
     costs_api.check_settings()
     planning.check_settings()
     plan_review.check_settings()
+    health_summary.check_settings()
     github_user.check_settings()
     overview.check_settings()
     narratives.check_settings()
