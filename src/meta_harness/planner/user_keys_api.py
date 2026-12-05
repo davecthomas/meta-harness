@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-from meta_harness import db, overrides, owners, retrying, user_keys
+from meta_harness import db, overrides, owners, remote, user_keys
 from meta_harness.planner import key_check
 from meta_harness.said import capped
 from meta_harness import errors
@@ -178,12 +178,9 @@ def job_profile(email: str, job: str) -> str | None:
         return found
     url, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
     try:
-        with httpx.Client(timeout=30.0, transport=retrying.transport(job_transport)) as client:
-            answer = client.put(
-                f"{url}/v1/model-profiles/{found}", json=document, headers={"Authorization": f"Bearer {key}"}
-            )
-        answer.raise_for_status()
-    except httpx.HTTPError as err:
+        with remote.connect_sync("gateway", url, remote.bearer(key), transport=job_transport, timeout=30) as gateway:
+            gateway.put(f"/v1/model-profiles/{found}", json=document)
+    except errors.OutsideError as err:
         log.error(
             "planner: the %s profile of %s could not be registered with the gateway (%s), so the call has no "
             "second model this time. It is tried again at the next call",
@@ -212,23 +209,13 @@ async def register(email: str, transport: httpx.AsyncBaseTransport | None = None
         raise ProfileError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     document = user_keys.profile(email, providers)
     try:
-        async with httpx.AsyncClient(timeout=30.0, transport=retrying.async_transport(transport)) as client:
-            answer = await client.put(
-                f"{url}/v1/model-profiles/{user_keys.user_id(email)}",
-                json=document,
-                headers={"Authorization": f"Bearer {key}"},
-            )
-    except httpx.HTTPError as err:
-        log.error("planner: the HTTP Gateway could not be reached: %s: %s", type(err).__name__, err)
+        async with remote.connect("gateway", url, remote.bearer(key), transport=transport, timeout=30) as gateway:
+            answer = await gateway.put(f"/v1/model-profiles/{user_keys.user_id(email)}", json=document)
+    except remote.Unreachable as err:
         raise ProfileError("the HTTP Gateway could not be reached. Try again") from err
-    if answer.status_code != 200:
-        try:
-            said = answer.json()
-        except ValueError:
-            said = {}
-        why = capped(str(said.get("detail") or said.get("error") or answer.text))
-        raise ProfileError(f"the HTTP Gateway refused the keys ({answer.status_code}): `{why}`")
-    return str(answer.json().get("content_hash") or "")
+    except remote.Refused as err:
+        raise ProfileError(f"the HTTP Gateway refused the keys ({err.status}): `{capped(err.detail)}`") from err
+    return str((answer or {}).get("content_hash") or "")
 
 
 def register_routes(
