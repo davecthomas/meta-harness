@@ -188,19 +188,11 @@ def says(system: "str | System") -> str:
 _MARK = re.compile(r"\(outside_system ([a-z_]+)\)")
 
 
-def marked(reason: str | None) -> System | None:
-    """The system a reason was marked with by the code that recorded it (`mark`); None when it carries none."""
-    found = _MARK.search(reason or "")
-    return BY_ID.get(found.group(1)) if found else None
-
-
-def mark(reason: str, system: "str | System | None") -> str:
-    """The reason with its outside system named in it, for `classify` to read back. Unchanged when no system
-    is given or the reason names one already."""
+def mark(error: str, system: "str | System | None") -> str:
+    """An error's message with its outside system named in it, for `classify` to read back from the failure an
+    activity raises with it. Unchanged when no system is given."""
     found = get(system)
-    if found is None or _MARK.search(reason):
-        return reason
-    return f"{reason} (outside_system {found.id})"
+    return f"{error} (outside_system {found.id})" if found is not None else error
 
 
 _DOWN_WORDS = (

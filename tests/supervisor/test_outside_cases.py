@@ -274,12 +274,21 @@ def test_case_13_a_review_that_got_no_verdict_because_the_model_failed_waits_or_
 def test_case_14_workflow_access_that_could_not_be_read_is_a_wait_on_github_not_a_hold_for_a_person():
     """What sweep.py records when the code host does not answer the access check, and what reads it."""
     unread = outside.classify(CodeHostError("GitHub GET /repos/o/r/installation answered 503: unavailable"))
-    held = outside.mark(
-        "it changes .github/workflows/ci.yml, and whether Muxxy may change one could not be read yet", unread
-    )
-    assert outside.marked(held).id == "github_api"
+    held = "it changes .github/workflows/ci.yml, and whether Muxxy may change one could not be read yet"
     assert aside.ACCESS not in held, "it is not said as missing access, which is asked of a person at every level"
-    link = {"ref": "github:o/r#1", "state": "open", "held_reason": held, "task_id": None, "title": "Tidy CI"}
+    link = {
+        "ref": "github:o/r#1",
+        "state": "open",
+        "held_reason": held,
+        "held_kind": "outside",
+        "held_system": unread.id,
+        "task_id": None,
+        "title": "Tidy CI",
+    }
+    assert failures.system_of(link) == "github_api"
+    # A hold recorded before the system was a fact carries it in its words, and reads the same.
+    old = {**link, "held_kind": None, "held_system": None, "held_reason": outside.mark(held, unread)}
+    assert failures.system_of(old) == "github_api"
     for level in LEVELS:
         goal = {
             "id": "g-1",
@@ -294,7 +303,7 @@ def test_case_14_workflow_access_that_could_not_be_read_is_a_wait_on_github_not_
     refused = "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file: no workflows permission"
     asked = actions.for_goal(
         {"id": "g-1", "status": "active", "autonomy": "full", "label": ""},
-        [{**link, "held_reason": refused}],
+        [{**link, "held_reason": refused, "held_kind": "access", "held_system": None}],
         [],
         None,
         None,

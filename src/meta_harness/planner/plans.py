@@ -29,7 +29,7 @@ EXISTING_REF = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 CHECKS_HEADING = re.compile(r"^##\s+acceptance checks\s*$", re.IGNORECASE | re.MULTILINE)
 PLAN_COLUMNS = (
     "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_at, items, summary, "
-    "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices"
+    "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts"
 )
 # A check only a person can do: looking at a page in a browser, trying it by hand, approving or signing off.
 MANUAL_CHECK = re.compile(
@@ -521,37 +521,37 @@ def problems(
     return [(model, plain[:1].upper() + plain[1:]) for model, plain in found]
 
 
-# The reasons a plan is saved with that do not come from `problems`: a planning run that stopped, and a task
-# sized too large or missing parts (draft_sizes.reasons).
-_STOPPED = re.compile(r"^planning stopped at its (?P<limit>.+?) limit with (?P<n>\d+) tasks? drafted")
-_ENDED = re.compile(r"^the planning task ended (?P<status>\w+)")
-_SIZED = re.compile(r"^the task (?P<id>\S+) (?P<said>(?:is too large|lacks ).+?)(?:\. (?:Split it|Edit it).*|\.)?$")
+# The reasons a plan is saved with that do not come from `problems`, each saved with its kind and facts beside
+# it (the plan's `invalid_facts`, by the reason): a planning run that stopped at a limit (`stopped`: limit,
+# tasks) or ended otherwise (`ended`: status), and a task sized too large or missing parts (`sized`: draft_id,
+# large, missing; draft_sizes.facts).
 _LACKS_SAID = {
-    "acceptance checks": "doesn't say how to check it's done",
-    "a Paths: line": "doesn't name the files it changes",
-    "an outcome a test can prove": "doesn't say what a test can prove",
+    "acceptance_checks": "doesn't say how to check it's done",
+    "paths": "doesn't name the files it changes",
+    "testable_outcome": "doesn't say what a test can prove",
 }
 # What a person reads for a reason no rule here knows, such as one an older planner saved.
 UNKNOWN = "The planner left a problem in the plan that it has to fix."
 
 
-def _said_other(reason: str, drafts: list[dict[str, Any]]) -> str:
-    """A person's reason for one the plan was saved with that `problems` did not make."""
-    if found := _STOPPED.match(reason):
-        n = int(found["n"])
+def _said_other(facts: dict[str, Any] | None, drafts: list[dict[str, Any]]) -> str:
+    """A person's reason for one the plan was saved with that `problems` did not make, from its recorded facts."""
+    facts = facts or {}
+    kind = facts.get("kind")
+    if kind == "stopped":
+        n = int(facts.get("tasks") or 0)
         return (
-            f"Planning hit its {found['limit']} limit after writing {n} task{'' if n == 1 else 's'}, "
+            f"Planning hit its {facts.get('limit')} limit after writing {n} task{'' if n == 1 else 's'}, "
             "so the plan isn't finished."
         )
-    if found := _ENDED.match(reason):
-        how = {"failed": "failed", "canceled": "was canceled"}.get(found["status"], "stopped")
+    if kind == "ended":
+        how = {"failed": "failed", "canceled": "was canceled"}.get(str(facts.get("status")), "stopped")
         return f"The planning run {how} before it finished the plan."
-    if found := _SIZED.match(reason):
-        draft = next((d for d in drafts if d["draft_id"] == found["id"]), None)
+    if kind == "sized":
+        draft = next((d for d in drafts if d["draft_id"] == facts.get("draft_id")), None)
         name = _draft_name(draft) if draft else "A new task"
-        large, _, lacks = found["said"].rpartition("lacks ") if "lacks " in found["said"] else (found["said"], "", "")
-        parts = ["is too big for one pull request"] if "is too large" in large else []
-        parts += [plain for what, plain in _LACKS_SAID.items() if what in lacks]
+        parts = ["is too big for one pull request"] if facts.get("large") else []
+        parts += [plain for what, plain in _LACKS_SAID.items() if what in (facts.get("missing") or [])]
         return f"{name} {_listed(parts) if parts else 'needs another look'}."
     return UNKNOWN
 
@@ -566,7 +566,14 @@ def said(plan: dict[str, Any] | None, repos: list[str]) -> list[str]:
     items = [clean_item(i) for i in plan.get("items") or []]
     issues = [clean_issue(i) for i in plan.get("issues") or []]
     plain = dict(problems(drafts, repos, items, issues))
-    return list(dict.fromkeys(plain.get(reason) or _said_other(str(reason), drafts) for reason in plan["invalid"]))
+    facts = plan.get("invalid_facts") or {}
+    # A plan saved before reasons had facts still records the limit its planning run stopped at.
+    stopped = {"kind": "stopped", "limit": plan["stopped_at"], "tasks": len(drafts)} if plan.get("stopped_at") else None
+    return list(
+        dict.fromkeys(
+            plain.get(reason) or _said_other(facts.get(str(reason)) or stopped, drafts) for reason in plan["invalid"]
+        )
+    )
 
 
 def _cycle(drafts: list[dict[str, Any]], kept: list[dict[str, Any]] | None = None) -> list[str] | None:
@@ -632,9 +639,11 @@ def save(
     gap_choices: dict[str, list[str]] | None = None,
     issues: list[dict[str, Any]] | None = None,
     stopped_at: str | None = None,
+    invalid_facts: dict[str, dict[str, Any]] | None = None,
 ) -> dict:
     """Saves the plan as the goal's next version. source: planned (from a planning task) or edited.
-    stopped_at: the limit its planning run ended at, when it ended at one."""
+    stopped_at: the limit its planning run ended at, when it ended at one. invalid_facts: the kind and facts of
+    each reason in `invalid` that the plan's own validation did not make, by the reason (`said` reads them)."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT id FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         cur.execute("SELECT coalesce(max(version), 0) AS v FROM planner.plan WHERE goal_id = %s", (goal_id,))
@@ -648,8 +657,8 @@ def save(
         gaps = [*(gaps or []), *carried]
         cur.execute(
             "INSERT INTO planner.plan (goal_id, version, drafts, invalid, source, task_id, note, created_by, items, "
-            "summary, gaps, issues, stopped_at, gap_choices) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "summary, gaps, issues, stopped_at, gap_choices, invalid_facts) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {PLAN_COLUMNS}",
             (
                 goal_id,
@@ -667,6 +676,7 @@ def save(
                 stopped_at,
                 # Only for the gaps this version has: an answer to a question that is gone is no button.
                 Jsonb({gap: options for gap, options in (gap_choices or {}).items() if gap in (gaps or [])}),
+                Jsonb({reason: facts for reason, facts in (invalid_facts or {}).items() if reason in invalid}),
             ),
         )
         return _plan(cur.fetchone())

@@ -26,9 +26,6 @@ from meta_harness.money import usd
 from meta_harness.planner import budget, store
 from meta_harness.run_service.shared import DEFAULT_SPEND_LIMIT_USD
 
-# A running task held for its goal's budget says so in its status reason (RunTask's _grant).
-HELD_FOR_GOAL = "goal's budget"
-
 
 class ResumeIn(BaseModel):
     # What to add to the goal's budget. Left out: the amount is worked out (budget.resume_to).
@@ -109,11 +106,12 @@ async def check(goal: dict, tasks: Any, events: Any) -> None:
 
 async def wake_held(found: list[dict], tasks: Any, who: str) -> list[str]:
     """Answers each of the goal's running tasks held for the goal's budget with raise, so it looks at the budget
-    again at once rather than at its next recheck. found: the goal's tasks. Returns the tasks told."""
+    again at once rather than at its next recheck. found: the goal's tasks, as the Task API serves them, each
+    held one with its `budget_request`. Returns the tasks told."""
     told = []
     for task in found:
         held = task["status"] == "running" and task.get("waiting_on") == "budget"
-        if not held or HELD_FOR_GOAL not in (task.get("status_reason") or ""):
+        if not held or (task.get("budget_request") or {}).get("for") != "goal":
             continue
         try:
             await asyncio.to_thread(tasks.budget, task["id"], "raise", actor=who)

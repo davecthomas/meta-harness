@@ -149,6 +149,8 @@ def _sizing_view(link: dict) -> dict[str, Any]:
         "checks_named": list(sizing.get("checks") or []),
         # Why the issue waits for an operator instead of becoming a task, as recorded for the log.
         "held_reason": link.get("held_reason"),
+        # The outside system the hold waits on, when it waits on one (failures.system_of reads it).
+        "held_system": link.get("held_system"),
         # What holds it, what lifts that and with which buttons, and the hold in one sentence (actions.held_view).
         **actions.held_view(link),
         # The status it is in and the one it needs, and what the goal's owner chose for it (ready.py).

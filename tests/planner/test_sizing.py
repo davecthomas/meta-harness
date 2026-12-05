@@ -7,7 +7,7 @@ import uuid
 import httpx
 
 from meta_harness.run_service import code_host
-from meta_harness import outside, retrying
+from meta_harness import retrying
 import pytest
 
 from meta_harness import db
@@ -1000,7 +1000,8 @@ def test_an_issue_that_changes_a_workflow_file_is_held_until_its_goals_access_ma
     unread = _shown(client, goal)[ref]["held_reason"]
     # The code host not answering is no missing access: the issue waits on GitHub, and nobody is asked.
     assert "could not be read yet" in unread and "may not change a workflow file" not in unread
-    assert outside.marked(unread).id == "github_api"
+    link = _shown(client, goal)[ref]
+    assert (link["held_kind"], link["held_by_system"]) == ("outside", "github_api")
 
     # An issue beside the workflows directory runs as before.
     near = f"Tidy the issue template.\n\nPaths: .github/ISSUE_TEMPLATE/bug.md\n\n{CHECKS}"

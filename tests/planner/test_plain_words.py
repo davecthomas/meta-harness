@@ -146,16 +146,20 @@ def test_a_cycle_names_its_tasks_by_title_and_a_muxxy_task_by_its_title():
 
 def test_reasons_saved_from_elsewhere_are_said_plainly_too():
     drafts = [_draft("big-one", "Rework the importer")]
-    plan = {
-        "drafts": drafts,
-        "invalid": [
-            "planning stopped at its turns limit with 3 tasks drafted, so the plan is not finished. Plan again",
-            "the planning task ended failed: harness:pi-review/claude:claude-opus-5-5 at /repos/o/r/pulls/3 {}",
-            "the task big-one is too large for one pull request: four areas and lacks a Paths: line. Split it "
-            "into smaller tasks, or ask for a new plan",
-            "something an older planner wrote: abc1234def",
-        ],
-    }
+    reasons = [
+        "planning stopped at its turns limit with 3 tasks drafted, so the plan is not finished. Plan again",
+        "the planning task ended failed: harness:pi-review/claude:claude-opus-5-5 at /repos/o/r/pulls/3 {}",
+        "the task big-one is too large for one pull request: four areas and lacks a Paths: line. Split it "
+        "into smaller tasks, or ask for a new plan",
+        "something an older planner wrote: abc1234def",
+    ]
+    # Each is said from the kind and facts saved beside it, never from its words.
+    facts = [
+        {"kind": "stopped", "limit": "turns", "tasks": 3},
+        {"kind": "ended", "status": "failed"},
+        {"kind": "sized", "draft_id": "big-one", "large": True, "missing": ["paths"]},
+    ]
+    plan = {"drafts": drafts, "invalid": reasons, "invalid_facts": dict(zip(reasons, facts))}
 
     said = plans.said(plan, REPOS)
 
@@ -166,6 +170,11 @@ def test_reasons_saved_from_elsewhere_are_said_plainly_too():
         plans.UNKNOWN,
     ]
     assert plans.said({**plan, "invalid": []}, REPOS) == []
+    # A plan saved before reasons had facts still says the limit its run stopped at, from its own record of it.
+    older = {"drafts": drafts, "invalid": reasons[:1], "stopped_at": "turns"}
+    assert plans.said(older, REPOS) == [
+        "Planning hit its turns limit after writing 1 task, so the plan isn't finished."
+    ]
 
 
 def test_the_decision_bar_and_needs_you_read_the_plain_reasons():

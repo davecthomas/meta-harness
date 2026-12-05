@@ -39,6 +39,7 @@ from meta_harness.planner import (
     stuck_causes,
 )
 from meta_harness.planner.drafting import PLANNER_CONFIG_PATH
+from meta_harness.supervisor import failures
 from meta_harness.planner.tracker import Issue, ref_for, task_text
 from meta_harness.run_service import provenance, writing
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -50,8 +51,15 @@ PLAN_EVENTS = ("issue_drafted", "issue_planned", "plan_summarized")
 # A planning task whose status is one of these has ended, and its drafts are read (closed) or it failed.
 ENDED = {"closed", "failed", "canceled", "ready", "review_unresolved"}
 # The limit a run ended at, as its task's reason names it, and what a plan calls that limit.
-_LIMIT = re.compile(r"\((max_turns|turn_limit|max_minutes|time_limit|spend_limit)\)|(spend limit)", re.IGNORECASE)
-_LIMITS = {"max_turns": "turns", "turn_limit": "turns", "max_minutes": "time", "time_limit": "time"}
+# The limit a planning run ended at, by its task's recorded cause (supervisor/failures.py CAUSES).
+_LIMITS = {
+    "max_turns": "turns",
+    "turn_limit": "turns",
+    "max_minutes": "time",
+    "time_limit": "time",
+    "spend_limit": "spend",
+    "spend_limit_used": "spend",
+}
 # The planning task that carries on from a plan whose run ended at a limit. One is started for a plan, by the
 # planner itself; if it ends at a limit too, what happens next is the operator's.
 _CONTINUES = re.compile(r":continue$")
@@ -334,10 +342,14 @@ def stopped_at(task: dict) -> str | None:
     """The limit the planning task's run ended at (turns, time or spend); None when it ended otherwise."""
     if task.get("status") == "closed":
         return None
-    found = _LIMIT.search(str(task.get("status_reason") or ""))
-    if not found:
-        return None
-    return _LIMITS.get((found.group(1) or "").lower(), "spend")
+    read = failures.of(task)
+    if read.cause in _LIMITS:
+        return _LIMITS[read.cause]
+    # A record with no cause was read by its words (failures.from_words), which carry the limit they named.
+    if read.diagnosis == "spend_limit":
+        return "spend"
+    named = str(read.found[0] or "").lower() if read.diagnosis == "limit" and read.found else ""
+    return _LIMITS.get(named)
 
 
 def _plan_count(goal_id: str) -> int:
@@ -498,6 +510,7 @@ async def _collect(
     issues = await asyncio.to_thread(issues_given)
     found = await gather(goal, task, events, issues, base=await asyncio.to_thread(revises))
     drafts, items, summary, gaps, invalid = (found[k] for k in ("drafts", "items", "summary", "gaps", "invalid"))
+    invalid_facts = dict(found.get("invalid_facts") or {})
     gap_choices = found.get("gap_choices") or {}
     stopped = stopped_at(task)
     complete = bool(drafts) and complete_of is not None and bool(await complete_of(goal))
@@ -505,6 +518,7 @@ async def _collect(
     oversized = await draft_sizes.findings(held_to, drafts, sizer, events) if drafts else []
     drafts = draft_sizes.with_sizes(goal, drafts) if sizer is not None else drafts
     invalid = [*invalid, *draft_sizes.reasons(oversized)]
+    invalid_facts.update(draft_sizes.facts(oversized))
 
     def save() -> dict | None:
         with db.connect(autocommit=True) as conn:
@@ -524,6 +538,7 @@ async def _collect(
                 gap_choices=gap_choices,
                 issues=issues,
                 stopped_at=stopped,
+                invalid_facts=invalid_facts,
             )
             plans.set_plan_task(conn, goal["id"], None)
             return plan
@@ -613,6 +628,7 @@ async def gather(
     # A draft that names a whole top-level directory would make every task touching it wait for this one: a
     # gap the planner's suggested fix can settle by naming the files.
     gaps = [*gaps, *plans.broad_path_gaps(drafts)]
+    invalid_facts: dict[str, dict] = {}
     if task["status"] != "closed":
         limit = stopped_at(task)
         invalid = [
@@ -621,6 +637,11 @@ async def gather(
             if limit
             else f"the planning task ended {task['status']}: {task.get('status_reason') or 'no reason was recorded'}"
         ]
+        invalid_facts[invalid[0]] = (
+            {"kind": "stopped", "limit": limit, "tasks": len(drafts)}
+            if limit
+            else {"kind": "ended", "status": task["status"]}
+        )
     else:
         invalid = plans.validate(drafts, goal["repos"], items, issues, split_rule.max_parts(settings()))
     return {
@@ -630,6 +651,7 @@ async def gather(
         "gaps": gaps,
         "gap_choices": choices,
         "invalid": invalid,
+        "invalid_facts": invalid_facts,
     }
 
 

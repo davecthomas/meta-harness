@@ -578,7 +578,7 @@ async def _take_in_one(
         refused = f"whether Muxxy may change a workflow file here could not be read yet ({err})"
     if refused:
         reason = (
-            outside.mark(f"it changes {', '.join(workflow_files[:3])}, and {refused}", unread)
+            f"it changes {', '.join(workflow_files[:3])}, and {refused}"
             if unread is not None
             else (
                 f"it changes {', '.join(workflow_files[:3])}, and Muxxy may not change a workflow file: {refused}. "
@@ -590,7 +590,10 @@ async def _take_in_one(
                 _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
             )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason, "outside" if unread is not None else "access")
+            if unread is not None:
+                await asyncio.to_thread(_hold, issue.ref, reason, "outside", system=unread.id)
+            else:
+                await asyncio.to_thread(_hold, issue.ref, reason, "access")
         result.held.append(issue.ref)
         return
     # An issue that is the same work as one the goal already took in is a copy: built too, it is the same change
@@ -1167,10 +1170,11 @@ def _set_status(ref: str, goal_id: str, status: str | None, awaits: str | None) 
         store.set_link_status(conn, ref, goal_id, status, awaits)
 
 
-def _hold(ref: str, reason: str | None, kind: str | None = None) -> None:
-    """Hold the issue, saying why and what holds it (failures.HOLDS), or with None let it go on."""
+def _hold(ref: str, reason: str | None, kind: str | None = None, system: str | None = None) -> None:
+    """Hold the issue, saying why and what holds it (failures.HOLDS), or with None let it go on. system: the
+    outside system a hold of kind `outside` waits on."""
     with db.connect(autocommit=True) as conn:
-        store.set_link_held(conn, ref, reason, kind)
+        store.set_link_held(conn, ref, reason, kind, system)
 
 
 def _bind(ref, goal_id, repo, depends_on, task_id, title, labels) -> bool:
