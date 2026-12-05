@@ -31,8 +31,10 @@ class AiError(errors.OutsideError):
     """A model call failed: the gateway or the provider did not answer, refused, or the model did not finish.
     `sent` says whether the call reached the gateway, so a caller that counts tries counts only those."""
 
-    def __init__(self, what: str, do: str = "Try again.", sent: bool = True) -> None:
+    def __init__(self, what: str, do: str = "Try again.", sent: bool = True, finish: str = "") -> None:
         self.sent = sent
+        # Why the model stopped, when it answered without finishing: "length" for an answer cut at its limit.
+        self.finish = finish
         super().__init__(what, do)
 
 
@@ -151,5 +153,5 @@ async def ask(
     data = result.get("data") if isinstance(result, dict) else None
     if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
         finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"
-        raise AiError(f"The model did not finish ({finish}).")
+        raise AiError(f"The model did not finish ({finish}).", finish=str(finish or ""))
     return Answer(data=data, model=model, usd=cost, raw=result)

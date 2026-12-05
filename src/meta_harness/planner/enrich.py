@@ -37,7 +37,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from meta_harness import charter, db, outbound, retrying, said
+from meta_harness import charter, db, outbound
 from meta_harness.costs import model_source
 from meta_harness.costs import store as costs_store
 from meta_harness.outbound import rules as writing_rules
@@ -45,7 +45,7 @@ from meta_harness.planner import store
 from meta_harness.run_service import writing
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
-from meta_harness import environment
+from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -206,38 +206,22 @@ def fitted(statement: str) -> str:
 async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tuple[dict, dict]:
     """One /v1/structured call on goal_enrich's model. Returns (the data, the whole result)."""
     config = settings()
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise EnrichError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
-    body = {
-        "engine": config["engine"],
-        "model": config["model"],
-        "system_prompt": writing_rules.after(charter.after(SYSTEM_PROMPT)),
-        "prompt": prompt(known, int(config["max_issues"])),
-        "response_schema": ENRICH_SCHEMA,
-        "max_response_tokens": int(config["max_response_tokens"]),
-    }
-    # A proposal saves nothing, so a call that may have reached the gateway is safe to send again.
-    client = httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport, safe=retrying.always))
-    async with client as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "write"}
-            )
-        except httpx.HTTPError as err:
-            raise EnrichError(f"the HTTP Gateway is unreachable: {err}. Try again") from err
-    if response.status_code != 200:
-        raise EnrichError(f"the HTTP Gateway answered {response.status_code}: {said.capped(response.text)}. Try again")
     try:
-        result = response.json()
-    except ValueError as err:
-        raise EnrichError(f"the model's answer was not valid JSON ({err}). Try again") from err
-    data = result.get("data") if isinstance(result, dict) else None
-    if not isinstance(result, dict):
-        raise EnrichError("the model's answer was not a JSON object. Try again")
-    if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise EnrichError(f"the model did not finish ({result.get('finish_reason')}). Try again")
+        # A proposal saves nothing, so a call that may have reached the gateway is safe to send again.
+        answer = await ai.ask(
+            work.current(),
+            "write",
+            f"{config['engine']}:{config['model']}",
+            writing_rules.after(charter.after(SYSTEM_PROMPT)),
+            prompt(known, int(config["max_issues"])),
+            ENRICH_SCHEMA,
+            max_tokens=int(config["max_response_tokens"]),
+            transport=transport,
+            repeat=True,
+        )
+    except errors.MuxxyError as err:
+        raise EnrichError(str(err)) from err
+    data, result = answer.data, answer.raw
     return data, result
 
 

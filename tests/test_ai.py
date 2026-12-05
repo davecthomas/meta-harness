@@ -19,11 +19,7 @@ CALLS = re.compile(r"\{\w+\}/v1/structured")
 SCHEMA = {"type": "object", "properties": {"name": {"type": "string"}}}
 MINE = Work.for_deployment("a test")
 # Files that still call the gateway's structured route themselves. The list only shrinks: each moves to ai.ask.
-NOT_MOVED = {
-    "planner/enrich.py",
-    "planner/overview.py",
-    "planner/sizing.py",
-}
+NOT_MOVED: set[str] = set()
 
 
 @pytest.fixture(scope="module", autouse=True)

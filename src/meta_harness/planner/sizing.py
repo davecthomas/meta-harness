@@ -51,13 +51,12 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from meta_harness import charter, outbound, retrying
-from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import split_rule
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
-from meta_harness import environment
+from meta_harness import ai, work
 
 PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
 log = logging.getLogger("meta_harness.planner")
@@ -277,41 +276,33 @@ async def size_issue(
     if not enabled():
         return None
     config = settings()
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise SizingError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
-    body = {
-        "engine": config["engine"],
-        "model": config["model"],
-        "system_prompt": writing_rules.after(charter.after(system_prompt())),
-        "prompt": size_prompt(issue, int(config["body_chars"])),
-        "response_schema": SIZE_SCHEMA,
-        "max_response_tokens": int(config["max_response_tokens"]),
-    }
     per_minute = int(config.get("max_per_minute", DEFAULT_PER_MINUTE))
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport, policy)) as http:
-        # An answer cut short by its token limit is asked for once more with room to finish: asked the same way
-        # at the next sweep it would be cut short again, and the issue would wait forever.
-        for limit in (body["max_response_tokens"], body["max_response_tokens"] * LENGTH_RETRY_FACTOR):
-            await _pace.turn(per_minute)
-            try:
-                response = await http.post(
-                    f"{url}/v1/structured",
-                    json={**body, "max_response_tokens": limit},
-                    headers={"Authorization": f"Bearer {key}", "X-MH-Job": "size"},
-                )
-            except httpx.HTTPError as err:
-                raise SizingError(f"the HTTP Gateway is unreachable: {err}") from err
-            if response.status_code != 200:
-                raise SizingError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}")
-            result = response.json()
-            if result.get("finish_reason") != "length":
-                break
-            log.warning("sizing %s: the answer was cut short at %s tokens", issue.ref, limit)
-    data = result.get("data")
-    if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise SizingError(f"the model did not finish ({result.get('finish_reason')})")
+    limit = int(config["max_response_tokens"])
+    # An answer cut short by its token limit is asked for once more with room to finish: asked the same way at
+    # the next sweep it would be cut short again, and the issue would wait forever.
+    for most in (limit, limit * LENGTH_RETRY_FACTOR):
+        await _pace.turn(per_minute)
+        try:
+            answer = await ai.ask(
+                work.current(),
+                "size",
+                f"{config['engine']}:{config['model']}",
+                writing_rules.after(charter.after(system_prompt())),
+                size_prompt(issue, int(config["body_chars"])),
+                SIZE_SCHEMA,
+                max_tokens=most,
+                transport=transport,
+                policy=policy,
+            )
+        except ai.AiError as err:
+            if err.finish == "length" and most == limit:
+                log.warning("sizing %s: the answer was cut short at %s tokens", issue.ref, most)
+                continue
+            raise SizingError(str(err)) from err
+        except errors.MuxxyError as err:
+            raise SizingError(str(err)) from err
+        break
+    data, result = answer.data, answer.raw
     sized = parse(data, issue, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0"))
     return await _written(sized)
 
