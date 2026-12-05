@@ -6,7 +6,6 @@ Fix it, the one filed longest ago first, while every limit holds:
 
 - the open sysadmin goals, a goal waiting on its plan among them, number fewer than the task policy's
   `system_parallel` (fixing.start holds this for a sysadmin's Fix it too);
-- fewer than `starts_per_day` goals started on their own in the last 24 hours;
 - the month's System health spend leaves room under `monthly_budget` for one more goal's whole budget, the task
   policy's `max_goal_usd`, its overage included. The spend is, for each sysadmin goal, the larger of its harvested costs this calendar month (UTC) and
   what the planner last recorded it spent, less what was harvested before the month; the System line's other costs;
@@ -41,9 +40,7 @@ from meta_harness.health import settings as health_settings
 
 log = logging.getLogger("meta_harness.health")
 
-# The window starts_per_day counts automatic starts in.
-DAY = timedelta(hours=24)
-# How long an automatic start is kept to be counted: longer than DAY, so a late pass still counts it.
+# How long the record of an automatic start is kept.
 KEEP = timedelta(days=7)
 # How many health_issue_filed events one read takes.
 READ_LIMIT = 500
@@ -126,11 +123,6 @@ def switch_holds() -> str | None:
     if draining:
         return "the scheduler is draining, so nothing starts on its own. It starts once the drain ends"
     return None
-
-
-def _started(conn: psycopg.Connection, now: datetime) -> int:
-    row = conn.execute("SELECT count(*) FROM planner.health_auto_start WHERE started_at > %s", (now - DAY,)).fetchone()
-    return int(row[0]) if row else 0
 
 
 def harvest_holds(conn: psycopg.Connection, now: datetime) -> str | None:
@@ -218,13 +210,6 @@ def limit(conn: psycopg.Connection, health: health_settings.Settings, drafting: 
         return f"the kill switch could not be read: {err}. It is read again at the next pass, or press Fix it"
     if switch:
         return switch
-    started = _started(conn, now)
-    if started >= health.starts_per_day:
-        return (
-            f"{started} {_plural(started, 'fix', 'fixes')} started on their own in the last 24 hours, the most "
-            f"starts_per_day ({health.starts_per_day}) allows. It starts on its own once the 24 hours pass, or press "
-            "Fix it"
-        )
     if late := harvest_holds(conn, now):
         return late
     one = ceiling()

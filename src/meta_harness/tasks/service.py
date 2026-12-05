@@ -17,6 +17,8 @@ fix tasks and set any task's status. Each change appends an event.
 
 import json
 import logging
+
+import psycopg
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
@@ -27,6 +29,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from meta_harness import said, shown
+from meta_harness.health import schedule as health_schedule
 from meta_harness import auth, budget_request, db, local_repos, owners
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
@@ -221,6 +224,23 @@ def retry_coming(task: dict, now: datetime | None = None) -> dict:
     return rules.retry_coming(
         task, now, enabled=enabled, failure=failure or failures.PERMANENT, goal=goal, autonomy=autonomy
     )
+
+
+def _goal_audience(conn: psycopg.Connection, goal_id: str | None) -> dict | None:
+    """The goal's audience, as owners.for_sysadmin reads it; None for no goal or one the planner's table lacks.
+    An unreadable table answers None, so a merge is never refused on a guess."""
+    if not goal_id:
+        return None
+    try:
+        with conn.transaction():
+            row = conn.execute("SELECT audience FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+    except psycopg.Error as err:
+        log.warning("could not read goal %s's audience for its merge: %s", goal_id, err, extra={"problem": "work"})
+        return None
+    if row is None:
+        return None
+    found: Any = row
+    return {"audience": found["audience"] if isinstance(found, dict) else found[0]}
 
 
 def _manager_raise(task: dict) -> dict | None:
@@ -599,7 +619,23 @@ def create_app(
     @app.post("/v1/tasks/{task_id}/merge", status_code=202)
     def merge(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Ask for a ready or review_unresolved task's pull request to be merged: through the merge queue, as an
-        auto-merge would, whatever its goal's auto_merge says, then the wait for the merge commit's checks."""
+        auto-merge would, whatever its goal's auto_merge says, then the wait for the merge commit's checks. A
+        System health fix merges only in off hours (health/schedule.py), whoever asks."""
+        try:
+            with app.state.pool.connection() as conn:
+                task = visible(store.get(conn, task_id), who)
+                opens = health_schedule.merge_opens(_goal_audience(conn, task.get("goal_id")))
+        except store.NotFound as err:
+            raise HTTPException(status_code=404, detail="no such task") from err
+        if opens:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"a System health fix merges only in off hours, so its deploy lands outside work hours. Muxxy "
+                    f"merges this one at {opens}. To merge it now, change the schedule under Configuration, "
+                    "System health"
+                ),
+            )
         return requeue(task_id, "merge", None, who)
 
     def review_word(task_id: str, word: str, who: Caller) -> dict:

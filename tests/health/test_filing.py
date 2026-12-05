@@ -38,7 +38,6 @@ HEALTH = Settings(
     repo="o/muxxy",
     lines=rules.Lines(),
     monthly_budget=Decimal("200"),
-    starts_per_day=3,
     level="standard",
 )
 

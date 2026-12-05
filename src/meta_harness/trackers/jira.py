@@ -907,6 +907,24 @@ class JiraTracker:
             shared.people[key] = (time.monotonic(), await self._read_people(project))
         return [dict(person) for person in shared.people[key][1]]
 
+    async def account_for(self, email: str, scope: dict[str, str] | None = None) -> str:
+        """The account id of the one active person with this email whom the scope's project's issues can be
+        assigned to; "" when none or several match. Jira matches the address even where it hides it, so this
+        finds an account whose label in `choices("assignee")` shows no email."""
+        project = str((scope or {}).get("project") or "").strip().upper()
+        if not PROJECT.match(project) or not email:
+            return ""
+        ask = {"project": project, "query": email, "maxResults": 5}
+        found = [
+            p
+            for p in await self._call("GET", "/user/assignable/search", params=ask) or []
+            if p.get("accountId") and p.get("active", True)
+        ]
+        shown = [p for p in found if str(p.get("emailAddress") or "").lower() == email.lower()]
+        if len(shown) == 1:
+            return str(shown[0]["accountId"])
+        return str(found[0]["accountId"]) if len(found) == 1 else ""
+
     async def _read_people(self, project: str) -> list[dict[str, str]]:
         """The project's people as Jira has them now: the first page, and then, when that is full, the next
         ones a few at a time."""

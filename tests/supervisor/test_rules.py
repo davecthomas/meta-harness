@@ -685,3 +685,24 @@ def test_a_task_held_for_budget_whose_pull_request_a_person_merged_has_its_wait_
             assert (decision.owner, decision.action, decision.kind) == ("supervisor", "end_hold", "held_pull_merged")
     still_open = Facts("running", workflow="running", waiting_on="budget", goal="active", raise_left=True)
     assert decide(still_open).action == "raise_limit"
+
+
+def test_a_system_health_fix_waits_for_off_hours_to_merge_at_every_level_and_asks_no_one():
+    """VL-15239: a merge to main deploys itself, so a fix merges only in the schedule's off hours."""
+    opens = "7 PM Chicago time"
+    held = decide(_ready("clean", merge_opens=opens))
+    assert (held.owner, held.situation, held.action, held.kind) == (
+        "supervisor",
+        "merge_off_hours",
+        "wait",
+        "merge_off_hours",
+    )
+    assert held.reason.endswith("which begin at 7 PM Chicago time") and held.facts["opens"] == opens
+    # A goal a person merges for is not asked to press a Merge the Task API would refuse.
+    for autonomy in ("ask", "standard"):
+        asks = decide(_with(_ready("clean", merge_opens=opens, autonomy=autonomy), auto_merge=False))
+        assert (asks.owner, asks.situation) == ("supervisor", "merge_off_hours")
+    # In off hours it merges as any goal's does.
+    assert decide(_ready("clean")).action == "merge"
+    # What a person must decide is still theirs: off hours hold a merge, not a question.
+    assert decide(_ready("clean", merge_opens=opens, unreviewed=True)).owner == "operator"

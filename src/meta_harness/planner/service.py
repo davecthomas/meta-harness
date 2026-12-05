@@ -688,6 +688,13 @@ def create_app(
             lines, suggestions = health_rules.Lines(), True
         health_store.sweep(events, lambda problem: actions.waits_out(problem, systems), lines, suggestions)
 
+    def sysadmin_emails() -> list[str]:
+        """The admins who may sign in, the longest-standing first: whose tracker account System health's issues
+        go to while no assignee is picked (health/settings.py match_assignee)."""
+        with app.state.pool.connection() as conn:
+            found = [u for u in users.list_users(conn) if u["role"] == "admin" and u["status"] != "deprovisioned"]
+        return [u["email"] for u in sorted(found, key=lambda u: str(u.get("invited_at") or ""))]
+
     async def sweep_forever() -> None:
         followed_up_at: float | None = None
         alerts_read_at: float | None = None
@@ -695,6 +702,8 @@ def create_app(
             await each(await listed(swept_goals, "sweep"), sweep_one, "sweep")
             # System health: each problem the services logged, kept with its kind and priority (meta_harness/health).
             await asyncio.to_thread(health_sweep)
+            # While no assignee is picked, the sysadmin's own tracker account is found by email.
+            await health_settings.match_assignee(tracker, sysadmin_emails)
             # Then what System health files on its own, and what each filed issue is told (health/filing.py).
             await health_filing.sweep(tracker, events)
             # A goal no sweep covers, a met one most of all, keeps its issues' labels and its canceled tasks'

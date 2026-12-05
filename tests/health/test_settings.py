@@ -34,6 +34,7 @@ def document() -> dict:
 def no_fallbacks(monkeypatch):
     monkeypatch.setattr(fallback, "DEFAULTED", {})
     monkeypatch.setattr(settings, "_LISTED", {})
+    monkeypatch.setattr(settings, "_MATCHED", {})
     monkeypatch.setattr(settings, "_report", None)
 
 
@@ -55,7 +56,7 @@ def test_the_shipped_file_holds_the_specs_defaults_and_passes(document):
     assert shipped["label"] == settings.SHIPPED_LABEL == "muxxy-sysadmin-system-health"
     assert shipped["high"] == {"per_day": 20, "spread": 3, "hours": 6}
     assert rules.Lines() == rules.Lines(**shipped["high"])
-    assert (shipped["monthly_budget"], shipped["starts_per_day"], shipped["level"]) == ("200.00", 3, "standard")
+    assert (shipped["monthly_budget"], shipped["level"]) == ("200.00", "standard")
     # What the system already holds is not repeated: the repo, the goal's budget, and autonomy and auto_merge.
     assert not set(shipped) & settings.REMOVED
     assert settings.check(document, OTHERS) == []
@@ -146,7 +147,7 @@ def test_a_bad_value_is_logged_once_per_process(document, caplog):
         ("assignee", {"assignee": "two\nlines"}),
         ("monthly_budget", {"monthly_budget": "lots"}),
         ("monthly_budget", {"monthly_budget": "1000.01"}),
-        ("starts_per_day", {"starts_per_day": -1}),
+        ("schedule.quiet", {"schedule": {"quiet": {"from": 0, "to": 30}}}),
     ],
 )
 def test_any_other_bad_setting_turns_system_health_off_and_the_planner_starts(
@@ -375,3 +376,65 @@ def test_a_list_the_tracker_cannot_give_leaves_system_health_as_it_was(monkeypat
     # A tracker that keeps no such list (GitHub has no issue types) checks nothing either.
     asyncio.run(settings.check_lists(Trackers(Tracker({"assignee": ["acc-ana"]}))))
     assert settings.current().enabled
+
+
+class Jira(Tracker):
+    """A tracker that finds an account by an email it does not show, as Jira's does."""
+
+    def __init__(self, accounts: dict[str, str]) -> None:
+        super().__init__({})
+        self.accounts, self.searched = accounts, []
+
+    async def account_for(self, email: str, scope: dict | None = None) -> str:
+        self.searched.append((email, scope))
+        return self.accounts.get(email, "")
+
+
+def test_with_no_assignee_picked_issues_go_to_the_sysadmins_own_tracker_account(monkeypatch, document):
+    served(monkeypatch, document)
+    before = settings.current()
+    assert not before.enabled and before.unset == ("assignee",)
+    assert before.off_because == ("assignee is not set yet: no account on the tracker matches a sysadmin's email",)
+    tracker = Jira({"ana@example.com": "acc-ana"})
+    asyncio.run(settings.match_assignee(Trackers(tracker), lambda: ["first@example.com", "ana@example.com"]))
+    assert tracker.searched == [("first@example.com", {"project": "VL"}), ("ana@example.com", {"project": "VL"})]
+    read = settings.current()
+    assert read.enabled and read.assignee == "acc-ana" and read.assignee_matched and not read.unset
+    assert "system_health.assignee" not in fallback.DEFAULTED
+    # A match stands: the tracker is not asked again at each pass.
+    asyncio.run(settings.match_assignee(Trackers(tracker), lambda: ["ana@example.com"]))
+    assert len(tracker.searched) == 2
+    # Another project has its own people, so the match does not carry over.
+    served(monkeypatch, {**document, "project": "OPS"})
+    assert not settings.current().enabled
+    # A picked assignee is used as it is, and nothing is looked for.
+    served(monkeypatch, {**document, "assignee": "acc-bo"})
+    asyncio.run(settings.match_assignee(Trackers(tracker), lambda: ["ana@example.com"]))
+    picked = settings.current()
+    assert picked.assignee == "acc-bo" and not picked.assignee_matched and len(tracker.searched) == 2
+
+
+def test_no_matching_account_keeps_system_health_off_and_is_looked_for_again_later(monkeypatch, document):
+    served(monkeypatch, document)
+    tracker = Jira({})
+    asyncio.run(settings.match_assignee(Trackers(tracker), lambda: ["ana@example.com"]))
+    asyncio.run(settings.match_assignee(Trackers(tracker), lambda: ["ana@example.com"]))
+    assert len(tracker.searched) == 1 and not settings.current().enabled
+    monkeypatch.setattr(settings, "MATCH_SECONDS", 0.0)
+    tracker.accounts["ana@example.com"] = "acc-ana"
+    asyncio.run(settings.match_assignee(Trackers(tracker), lambda: ["ana@example.com"]))
+    assert settings.current().assignee == "acc-ana"
+
+
+def test_a_tracker_that_lists_people_by_email_matches_from_its_list_and_an_outage_never_raises(monkeypatch, document):
+    served(monkeypatch, document)
+
+    class Listed(Tracker):
+        async def choices(self, setting: str, scope: dict | None = None) -> list[dict]:
+            return [{"value": "acc-bo", "label": "Bo"}, {"value": "acc-ana", "label": "Ana (Ana@Example.com)"}]
+
+    asyncio.run(settings.match_assignee(Trackers(Listed({})), lambda: ["ana@example.com"]))
+    assert settings.current().assignee == "acc-ana"
+    monkeypatch.setattr(settings, "_MATCHED", {})
+    asyncio.run(settings.match_assignee(Trackers(Tracker({}, fails=TimeoutError("down"))), lambda: ["a@example.com"]))
+    assert settings._MATCHED == {}, "an outage is not kept as no match"

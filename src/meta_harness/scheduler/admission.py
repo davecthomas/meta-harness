@@ -9,7 +9,9 @@ Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
 2. It takes queued tasks by priority, then age, in two lanes. A sysadmin
    goal's task starts while fewer such tasks hold locks than the task
    policy's system_parallel, and every other task while fewer others hold
-   locks than its max_parallel. Neither lane takes the other's slots. Both
+   locks than its max_parallel. A sysadmin goal's task takes a slot users
+   leave free only in the System health schedule's off-hours window
+   (health/schedule.py), after every user's task that waits. Both
    limits are read each pass, so a saved change applies at the next one.
 3. It holds a task whose goal is not active, whose `block` goal has spent
    to its blocking line (its `max_usd` plus its allowed overage; a `warn`
@@ -37,12 +39,13 @@ dependencies close.
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
 from meta_harness import db, local_repos, outside, owners
 from meta_harness.events import pages
+from meta_harness.health import schedule as health_schedule
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
 from meta_harness.scheduler import holds
@@ -134,6 +137,8 @@ class Admission:
         cancel: Callable[[str], Awaitable[None]] | None = None,
         signal: Callable[[str, dict], Awaitable[None]] | None = None,
         health: Callable[[], Awaitable[outside.Health]] | None = None,
+        schedule: Callable[[], health_schedule.Schedule] | None = None,
+        clock: Callable[[], datetime] = health_schedule.now,
     ) -> None:
         self.tasks = tasks
         self.goals = goals
@@ -144,6 +149,9 @@ class Admission:
         self.max_running = max_running
         # The slots kept for sysadmin goals' tasks, beyond max_running: the task policy's system_parallel.
         self.system_running = system_running
+        # When sysadmin goals' tasks may take more than those slots (health/schedule.py); None gives them no more.
+        self.schedule = schedule
+        self.clock = clock
         # Which outside systems are down (outside.health): no run is started into one it needs.
         self.health = health or outside.health
         # Each task holding a lock, with its goal (None for a task with no goal), from the last release pass.
@@ -202,6 +210,60 @@ class Admission:
                 user_flight.add(task_id)
             if running_lane != USER_LANE:
                 system_flight.add(task_id)
+        plan = await asyncio.to_thread(self.schedule) if self.schedule else health_schedule.CLOSED
+        now = self.clock()
+        off_hours, quiet = plan.in_off_hours(now), plan.in_quiet(now)
+
+        def borrowed() -> int:
+            """The user slots sysadmin goals' tasks hold: those running beyond the slots kept for them."""
+            return max(0, len(system_flight) - system_limit)
+
+        async def admit(task: dict, task_lane: str) -> None:
+            """Starts the task if its goal, its budget and its repo's areas let it; else records why it waits."""
+            hold = await self._goal_hold(task, goals, spend)
+            # In the quiet window, with no user's task running, a sysadmin goal's own limit is lifted.
+            lifted = task_lane == SYSTEM_LANE and quiet and not user_flight
+            if hold is None and not lifted:
+                hold = self._goal_parallel_hold(task, goals, per_goal)
+            if hold is None:
+                hold = await asyncio.to_thread(_lock, task["id"], task["repo"], areas_for(task), self._published)
+            if hold is not None:
+                found[task["id"]] = hold
+                return
+            try:
+                await self.start(task["id"])
+            except Exception as err:  # noqa: BLE001 - any failure to start: free the area and say why
+                await asyncio.to_thread(_unlock, task["id"])
+                system = outside.classify(err) or (
+                    outside.BY_ID["temporal"] if type(err).__module__.startswith("temporalio") else None
+                )
+                if system is not None:
+                    # What starts runs did not answer: counted against that system, and said as a wait on it.
+                    outside.gave_up(system, str(err))
+                    found[task["id"]] = Hold("outside", outside.says(system), {"system": system.id})
+                    return
+                found[task["id"]] = Hold(
+                    "start_failed", f"the task's run did not start: {err}. The scheduler tries again by itself"
+                )
+                return
+            outside.worked("temporal")
+            in_flight.add(task["id"])
+            (system_flight if task_lane == SYSTEM_LANE else user_flight).add(task["id"])
+            self._running_goal[task["id"]] = task.get("goal_id")
+            if task.get("goal_id"):
+                per_goal[task["goal_id"]] = per_goal.get(task["goal_id"], 0) + 1
+            self.events.emit(
+                "task_admitted",
+                {"repo": task["repo"], "areas": areas_for(task)},
+                task_id=task["id"],
+                actor="scheduler",
+                event_id=stable_event_id("task_admitted", task["id"]),
+            )
+            result.started.append(task["id"])
+
+        # Sysadmin goals' tasks that fit no slot kept for them, and may take one users leave free: tried after
+        # every user's task, so a user's task that waits always gets a free slot first.
+        late: list[dict] = []
         for task in ordered:
             if task["id"] in in_flight:
                 continue
@@ -217,7 +279,10 @@ class Admission:
                 )
                 continue
             if task_lane == SYSTEM_LANE and len(system_flight) >= system_limit:
-                found[task["id"]] = _system_lane_hold(system_flight, system_limit)
+                if off_hours and system_limit > 0:
+                    late.append(task)
+                else:
+                    found[task["id"]] = _system_lane_hold(system_flight, system_limit, plan, now)
                 continue
             if task_lane == USER_LANE and len(user_flight) >= limit and not smoke:
                 found[task["id"]] = Hold(
@@ -229,6 +294,7 @@ class Admission:
                 )
                 continue
             # However the lanes count, no more run than both lanes' slots together: the sandboxes the VM holds.
+            # A slot a sysadmin goal's task took in off-hours is counted here, so a user's task waits for it.
             if len(in_flight) >= limit + system_limit and not smoke:
                 found[task["id"]] = Hold(
                     "system_parallel",
@@ -237,44 +303,12 @@ class Admission:
                     {"holders": sorted(in_flight)},
                 )
                 continue
-            hold = await self._goal_hold(task, goals, spend)
-            if hold is None:
-                hold = self._goal_parallel_hold(task, goals, per_goal)
-            if hold is None:
-                hold = await asyncio.to_thread(_lock, task["id"], task["repo"], areas_for(task), self._published)
-            if hold is not None:
-                found[task["id"]] = hold
+            await admit(task, task_lane)
+        for task in late:
+            if len(user_flight) + borrowed() >= limit or len(in_flight) >= limit + system_limit:
+                found[task["id"]] = _system_lane_hold(system_flight, system_limit, plan, now)
                 continue
-            try:
-                await self.start(task["id"])
-            except Exception as err:  # noqa: BLE001 - any failure to start: free the area and say why
-                await asyncio.to_thread(_unlock, task["id"])
-                system = outside.classify(err) or (
-                    outside.BY_ID["temporal"] if type(err).__module__.startswith("temporalio") else None
-                )
-                if system is not None:
-                    # What starts runs did not answer: counted against that system, and said as a wait on it.
-                    outside.gave_up(system, str(err))
-                    found[task["id"]] = Hold("outside", outside.says(system), {"system": system.id})
-                    continue
-                found[task["id"]] = Hold(
-                    "start_failed", f"the task's run did not start: {err}. The scheduler tries again by itself"
-                )
-                continue
-            outside.worked("temporal")
-            in_flight.add(task["id"])
-            (system_flight if task_lane == SYSTEM_LANE else user_flight).add(task["id"])
-            self._running_goal[task["id"]] = task.get("goal_id")
-            if task.get("goal_id"):
-                per_goal[task["goal_id"]] = per_goal.get(task["goal_id"], 0) + 1
-            self.events.emit(
-                "task_admitted",
-                {"repo": task["repo"], "areas": areas_for(task)},
-                task_id=task["id"],
-                actor="scheduler",
-                event_id=stable_event_id("task_admitted", task["id"]),
-            )
-            result.started.append(task["id"])
+            await admit(task, SYSTEM_LANE)
         await self._save_holds(found, result)
         return result
 
@@ -504,9 +538,11 @@ async def _read(limit: int | Callable[[], int]) -> int:
     return limit if isinstance(limit, int) else await asyncio.to_thread(limit)
 
 
-def _system_lane_hold(lane: set[str], limit: int) -> Hold:
+def _system_lane_hold(
+    lane: set[str], limit: int, plan: health_schedule.Schedule = health_schedule.CLOSED, now: datetime | None = None
+) -> Hold:
     """Why a sysadmin goal's task waits: the slots kept for system health are full, or the task policy keeps
-    none (system_parallel 0)."""
+    none (system_parallel 0). It says which window gives it more slots and when that opens."""
     if limit <= 0:
         return Hold(
             "system_lane",
@@ -515,9 +551,22 @@ def _system_lane_hold(lane: set[str], limit: int) -> Hold:
             {"holders": sorted(lane), "slots": limit},
         )
     running = f"{len(lane)} system task{'' if len(lane) == 1 else 's'} {'is' if len(lane) == 1 else 'are'}"
+    opens = plan.opens(plan.off_hours, now) if now is not None else None
+    if opens is None or now is None:
+        more = ""
+    elif plan.in_off_hours(now):
+        more = (
+            f", and users' tasks hold every other slot. Until {health_schedule.clock(plan.off_hours.end)} "
+            f"{health_schedule.zone(plan.timezone)} it may take any slot they leave free"
+        )
+    else:
+        more = (
+            f". From {health_schedule.at(opens)} {health_schedule.zone(plan.timezone)} it may also take a slot "
+            "users' tasks leave free"
+        )
     return Hold(
         "system_lane",
-        f"{running} running, the most kept for system health. This one starts when one ends",
+        f"{running} running, the most kept for system health{more}. This one starts when one ends",
         {"holders": sorted(lane), "slots": limit},
     )
 

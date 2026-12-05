@@ -39,6 +39,7 @@ HOST_ONLY = ("merge", "restart_checks")
 # Situations a down system does not explain: the task is over, a person's decision or permission is what it
 # waits on, or Muxxy's own housekeeping moves it. Each stays what it is during an outage.
 NOT_OUTSIDE = (
+    "merge_off_hours",
     "goal_ended",
     "no_workflow",
     "pull_request_ended",
@@ -230,6 +231,9 @@ class Facts:
     # asked for the merge at that commit and been refused for something other than a check still running.
     head: str = ""
     merge_refused_at_head: bool = False
+    # For a sysadmin goal's task outside the System health schedule's off hours: when they begin, as a sentence
+    # says it (health/schedule.py merge_opens). Empty when its pull request may merge now.
+    merge_opens: str = ""
     # Whether the task has waited in its situation longer than a wait of the supervisor's may last.
     stale: bool = False
     # For a failed or unresolved task: whether what it failed on was the system's or its own. unread: no rule
@@ -429,6 +433,17 @@ def decide(facts: Facts) -> Decision:
         # A stop a down system caused waits for that system, at every level of autonomy: no person is asked, the
         # task is not set aside, no move is offered and nothing is retried into the outage.
         return waiting_on(waits, saw=moves.account(facts))
+    if facts.merge_opens and (decision.action == "merge" or decision.kind == "ready"):
+        # A System health fix merges only in off hours, at every level and whoever asks: a merge deploys itself.
+        return Decision(
+            "supervisor",
+            "merge_off_hours",
+            f"its review passed, and a System health fix merges only in off hours, which begin at {facts.merge_opens}",
+            action="wait",
+            kind="merge_off_hours",
+            facts={"opens": facts.merge_opens, **_named(facts)},
+            saw=moves.account(facts),
+        )
     # A running task held for its budget or a person keeps its sandbox, its slot and its repo-area lock while it
     # waits, so it still asks: ending it frees them for other goals' tasks.
     paused = facts.goal == "paused" and not facts.waiting_on
@@ -1350,6 +1365,7 @@ RULES: dict[str, Rule] = {
     "merge_blocked": Rule(("merge_blocked",), _OP),
     "merge_wait_stale": Rule(("merge_wait_stale",), _OP),
     "merge_waiting": Rule(("merge_waiting",), _SUP),
+    "merge_off_hours": Rule(("merge_off_hours",), _SUP),
     "merge_refused": Rule(("merge_refused",), _OP),
     "merge_due": Rule(("merge_due",), _SUP, "merge", "merge_refused_at_head"),
     "merge_tries_used": Rule(("merge_tries_used",), _OP),

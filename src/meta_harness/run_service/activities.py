@@ -2358,6 +2358,12 @@ async def goal_auto_merge(goal_id: str) -> bool:
         raise ApplicationError(
             f"could not read goal {goal_id} from the planner: {err}", type="PlannerUnavailable"
         ) from err
+    # A System health fix merges only in off hours (health/schedule.py): outside them its run ends ready, as for a
+    # goal that does not merge by itself, and the Task Manager merges it when they begin.
+    from meta_harness.health import schedule as health_schedule
+
+    if await asyncio.to_thread(health_schedule.merge_opens, goal):
+        return False
     return bool(goal.get("auto_merge"))
 
 

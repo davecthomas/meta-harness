@@ -6,8 +6,8 @@ deployment's own keys pay for it, as they do for an admin's work (planner/user_k
 `system_health` and the problem's signature, which is how its page finds the problem's row.
 
 Only this code makes one: no console field or API route takes an audience from a person. What starts one, by a
-sysadmin's button or by itself, is the caller's to decide, and so are the month's budget (`monthly_budget`) and
-the starts a day (`starts_per_day`), which limit starting one, not making it (story 7).
+sysadmin's button or by itself, is the caller's to decide, and so is the month's budget (`monthly_budget`), which
+limits starting one, not making it (story 7).
 
 It takes what the system already holds. Its repo is the one the deployment runs from (settings.own_repo). Its
 budget is the task policy's `max_goal_usd`, in the mode `block`, under the task policy's `budget_policy` as any
