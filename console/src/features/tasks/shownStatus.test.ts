@@ -35,3 +35,11 @@ test("a task of a paused goal shows Paused, Pausing while its run finishes its t
   expect(withGoalPaused("closed", "paused_with_goal", true)).toBe("closed");
   expect(withGoalPaused("running", "run_started", false)).toBe("running");
 });
+
+test("a task that holds for budget or a person shows Waiting, not Working", () => {
+    const held = { id: "t-1", status: "running", pr_url: "u", status_reason: "", waiting_on: "budget" };
+    expect(shownStatus(held)).toBe("waiting");
+    expect(listedStatus(held, new Set())).toBe("waiting");
+    expect(listedStatus(held, new Set(["t-1"]))).toBe("needs_you");
+  expect(shownStatus({ ...held, waiting_on: null })).toBe("in_review");
+});

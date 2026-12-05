@@ -4,9 +4,11 @@ import { heldBy } from "../../components/Outside";
 // The status a task shows: a working task whose pull request is open is in its review loop (checks, review,
 // fixes), on every page that shows it. One an outside system holds shows that, whatever its own status: a
 // failure or an open pull request there asks nothing of anyone until the system is back.
-export function shownStatus(task: Pick<Task, "status" | "pr_url"> & Pick<Partial<Task>, "standing" | "said">): string {
+export function shownStatus(task: Pick<Task, "status" | "pr_url"> & Pick<Partial<Task>, "standing" | "said" | "waiting_on">): string {
   if (heldBy(task)) return "waits_outside";
   if (task.status === "running" && task.said?.kind === PAUSED) return "paused_with_goal";
+  // A running task that holds for budget or a person's answer is not working: it waits.
+  if (task.status === "running" && task.waiting_on) return "waiting";
   return task.status === "running" && task.pr_url ? "in_review" : task.status;
 }
 
@@ -33,12 +35,13 @@ const AFTER_MERGE = new Set(["merge_checks_waiting", "merge_checks_fixing"]);
 // The status the left pane's task list shows. It shows no review step, which a task's page says: a working task
 // turns until its pull request merges, then shows the merge until it ends. A task in the needs list (needsYou.ts)
 // shows that instead.
-export function listedStatus(task: Pick<Task, "id" | "status" | "status_reason"> & Pick<Partial<Task>, "standing" | "said">, needed: ReadonlySet<string>): string {
+export function listedStatus(task: Pick<Task, "id" | "status" | "status_reason"> & Pick<Partial<Task>, "standing" | "said" | "waiting_on">, needed: ReadonlySet<string>): string {
   if (heldBy(task)) return "waits_outside";
   // A task that is over reads as what happened to it, never as one that needs you.
   if (needed.has(task.id) && !task.standing?.over) return "needs_you";
   // The merge commit's checks, or a fix for one that failed there: the kind the server recorded for the status.
   if (task.status === "running" && AFTER_MERGE.has(task.said?.kind ?? "")) return "merged";
   if (task.status === "running" && task.said?.kind === PAUSED) return "paused_with_goal";
+  if (task.status === "running" && task.waiting_on) return "waiting";
   return task.status;
 }
