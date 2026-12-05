@@ -1132,6 +1132,9 @@ class RunTask:
                             non_retryable=True,
                         )
             waiting = f"it changed {names}, and nothing is pushed until you approve that change"
+            if refused and not held:
+                # The person gets the whole day: the review and the fix run before it count for nothing.
+                started = workflow.now()
             if refused:
                 waiting = (
                     f"a security review did not pass its change to {names}, after the one fix run it gets: "
@@ -1796,7 +1799,9 @@ class RunTask:
             if outcome != "merged" or not loop.merge_sha:
                 if outcome == "merged":
                     outcome = "merge_checks_failed"
-                self._because("merge_fix_unresolved", checks=failed, **_pr_facts(merged_pr))
+                # A refusal of the security review keeps its kind: a person merges such a task, at every level.
+                if not (self._why and self._why[0] == "security_refused"):
+                    self._because("merge_fix_unresolved", checks=failed, **_pr_facts(merged_pr))
                 return outcome, f"the fix for {names} after {merged_pr}: {reason}"
 
     async def _review_hold(self, loop: "_Loop", round_no: int, findings: list[dict], minutes: int) -> list[dict]:

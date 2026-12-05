@@ -1394,7 +1394,8 @@ the details.
   verdict still applies if bringing in the base changes none of these files. The merge checks the digest at the exact
   commit, and GitHub merges only that commit.
 - A refused change gets one fix run (`security_review.FIX_RUNS`). The task keeps the count
-  (`tasks.task.security_fixes`), and only a person's retry, start over or merge resets it. Rejected commits are
+  (`tasks.task.security_fixes`) and the change that took it, so a retried activity or a merge asked for again at
+  the same commit still gets it. Only a person's retry, start over or merge resets it. Rejected commits are
   never pushed. If the fix run doesn't finish, the task fails before the push.
 - A change refused again is a person's, at every level. Before a push, the task waits for a person's approval of
   that exact change. Before a merge, the task is ready with the kind `security_refused`, and the Task Manager asks

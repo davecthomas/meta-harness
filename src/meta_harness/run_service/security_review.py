@@ -73,14 +73,20 @@ def keep(conn: psycopg.Connection, task_id: str, subject: str, verdict: Verdict)
     )
 
 
-def take_fix(conn: psycopg.Connection, task_id: str) -> bool:
-    """Takes the task's fix run for a refused change, when it has one left: FIX_RUNS, until a person retries,
-    starts over or merges the task. False when it has none, and the change is then a person's to decide."""
+def take_fix(conn: psycopg.Connection, task_id: str, subject: str) -> bool:
+    """Whether the task has its fix run for this refused change: FIX_RUNS, until a person retries, starts over
+    or merges the task. The first refused change takes it, and keeps it each time it is asked about again, so a
+    retried activity, or a merge asked for again at the same commit, still gets its fix run. False for a later
+    change, which is then a person's to decide."""
     row = conn.execute(
-        "UPDATE tasks.task SET security_fixes = security_fixes + 1 WHERE id = %s AND security_fixes < %s RETURNING id",
-        (task_id, FIX_RUNS),
+        "UPDATE tasks.task SET security_fixes = security_fixes + 1, security_fix_subject = %s "
+        "WHERE id = %s AND security_fixes < %s RETURNING id",
+        (subject, task_id, FIX_RUNS),
     ).fetchone()
-    return row is not None
+    if row is not None:
+        return True
+    taken = conn.execute("SELECT security_fix_subject FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+    return taken is not None and taken[0] == subject
 
 
 def judged(review: dict[str, Any], reviewer: str) -> Verdict:

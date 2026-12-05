@@ -2132,14 +2132,14 @@ def _reviewed(task_id: str, subject: str) -> security_review.Verdict | None:
         return security_review.kept(conn, task_id, subject)
 
 
-def _fix_taken(task_id: str) -> bool:
+def _fix_taken(task_id: str, subject: str) -> bool:
     with db.connect(autocommit=True) as conn:
-        return security_review.take_fix(conn, task_id)
+        return security_review.take_fix(conn, task_id, subject)
 
 
 async def _as_result(verdict: security_review.Verdict, task_id: str, subject: str) -> SecurityResult:
     """A kept verdict as the workflow reads it. One that did not pass takes the task's fix run when one is left."""
-    fix = None if verdict.passed else await asyncio.to_thread(_fix_taken, task_id)
+    fix = None if verdict.passed else await asyncio.to_thread(_fix_taken, task_id, subject)
     return SecurityResult(True, verdict.passed, verdict.summary, verdict.findings, subject=subject, fix=fix)
 
 

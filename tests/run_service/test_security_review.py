@@ -326,8 +326,11 @@ async def test_a_verdict_belongs_to_its_prompt_so_an_earlier_prompts_refusal_is_
 @pytest.mark.db
 async def test_a_refused_change_gets_one_fix_run_until_a_person_acts_on_the_task(stored, world):
     assert (await world.keep(stored, "d1", LEAKS)).fix is True
-    assert (await world.ask(stored, "d1")).fix is False, "read again, the same refusal has no fix run left"
-    assert (await world.keep(stored, "d2", LEAKS)).fix is False, "and neither has the next one"
+    # Asked again for the same change, as a retried activity or a merge asked for again at one commit is, the
+    # task still has the fix run that change took.
+    assert (await world.ask(stored, "d1")).fix is True
+    assert (await world.keep(stored, "d2", LEAKS)).fix is False, "the change its fix run made has none"
+    assert (await world.ask(stored, "d1")).fix is True
     assert (await world.keep(stored, "d3", CLEAN)).fix is None
 
     with db.connect(autocommit=True) as conn:
