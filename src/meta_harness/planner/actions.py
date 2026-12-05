@@ -17,7 +17,6 @@ from meta_harness import github_user, outside
 from meta_harness import said as plain_words
 from meta_harness.planner import aside, plans, ready, splits, yolo
 from meta_harness.run_service import code_host
-from meta_harness.run_service.shared import NO_REVIEWER
 from meta_harness.supervisor import failures, moves
 from meta_harness.supervisor.goals import COUNTS_AS
 
@@ -1161,7 +1160,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return f"The goal has spent its budget of ${goal.get('max_usd')}, so its work has stopped."
     pr = _pr(task)
     if action == "merge":
-        if str((task or {}).get("status_reason") or "").startswith(NO_REVIEWER):
+        if failures.of(task or {}).unreviewed:
             return f"{name}: no model could review {pr or 'its pull request'}. Review the change, then merge it."
         return f"{name}: {pr or 'its pull request'} passed checks and review."
     if action == "settle_review":

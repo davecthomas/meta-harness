@@ -221,7 +221,10 @@ _SAID = {
     "unreviewed": ("unreviewed", "the pull request has no reviewer", "start"),
     "held_for_operator": ("held_for_operator", "held for an operator", "within"),
     "already_done": ("already_done", "the work is already on the base branch: ", "start"),
+    "waits_for_base": ("base_failing", "its merge waits for the default branch", "within"),
 }
+# The kinds a task records while its merge waits for the default branch's checks.
+BASE_KINDS = ("base_failing", "base_pending")
 
 
 # The diagnosis a failure's words name (supervisor/explain.py writes each), checked in order: the first that matches
@@ -281,6 +284,8 @@ class Read:
     security_refused: bool = False
     # The default branch already had the work (`already_done`).
     already_done: bool = False
+    # The merge waits for the default branch's checks, read from words (`waits_for_base` reads a kind first).
+    waits_for_base: bool = False
     # What held an issue (HOLDS), read from a link's held reason; empty for none.
     hold: str = ""
     # What the words carried for the diagnosis: an amount, a status, a count (explain.py reads them).
@@ -324,6 +329,13 @@ def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, An
         diagnosis=cause.diagnosis,
         cause=name,
     )
+
+
+def waits_for_base(task: dict[str, Any]) -> bool:
+    """Whether the task's merge waits for the default branch's checks: by its recorded kind, and by its reason's
+    words for a record from before kinds."""
+    kind = task.get("reason_kind")
+    return kind in BASE_KINDS if kind else from_words(task.get("status_reason")).waits_for_base
 
 
 def of(task: dict[str, Any]) -> Read:
@@ -379,6 +391,7 @@ def from_words(reason: str | None) -> Read:
         unreviewed=said["unreviewed"],
         held_for_operator=said["held_for_operator"],
         already_done=said["already_done"],
+        waits_for_base=said["waits_for_base"],
     )
 
 

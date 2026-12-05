@@ -43,7 +43,6 @@ from meta_harness import acting, db, fallback, outside, owners, said, user_keys
 from meta_harness.health import schedule as health_schedule
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness.run_service import code_host
-from meta_harness.run_service.shared import WAITS_FOR_BASE
 from meta_harness.run_service.code_host import CodeHostError
 from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops
 from meta_harness.supervisor.remedies import registry
@@ -207,7 +206,10 @@ class Supervisor:
                         facts = dataclasses.replace(facts, dependency=how, blocker=blocker)
                 decision = decide(facts)
             except Exception as err:  # noqa: BLE001 - one task's facts must not stop the pass for the rest
-                result.errors.append(f"{task['id']}: {type(err).__name__}: {err}")
+                log.warning(
+                    "could not read %s's facts: %s: %s", task["id"], type(err).__name__, err, extra={"problem": "work"}
+                )
+                result.errors.append(f"{task['id']}: {err}")
                 continue
             result.owners[decision.owner] = result.owners.get(decision.owner, 0) + 1
             changed = await asyncio.to_thread(_save, task["id"], decision)
@@ -327,9 +329,8 @@ class Supervisor:
         how = "unknown"
         # A task the supervisor may merge has its pull request's mergeability read, and so does an unresolved
         # review's: a conflict there is resolved, or said to the operator who has it.
-        reason = str(task.get("status_reason") or "")
         # A merge that was asked for and waits for the base keeps the ask: `resume` says what was asked last.
-        merge_asked = status == "ready" and task.get("resume") == "merge" and WAITS_FOR_BASE in reason
+        merge_asked = status == "ready" and task.get("resume") == "merge" and failures.waits_for_base(task)
         may_merge = status == "ready" and ((auto_merge and goal["status"] in SWEPT) or merge_asked)
         if pull_state == "open" and (may_merge or status == "review_unresolved"):
             how = await self._how_mergeable(task, pull)
@@ -784,7 +785,7 @@ def _merge_refused_at(task: dict, head: str) -> bool:
     """Whether the supervisor already asked for the task's merge at this commit and was refused. A refusal for
     a required check that was still running does not count, up to MERGE_ASKS_PER_HEAD asks: the code host said
     the pull request could merge a moment before its check had finished."""
-    if not head or WAITS_FOR_BASE in str(task.get("status_reason") or ""):
+    if not head or failures.waits_for_base(task):
         # The code host was not asked: the merge waited for the base.
         return False
     asked = [

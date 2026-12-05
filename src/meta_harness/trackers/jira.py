@@ -72,6 +72,7 @@ from meta_harness.trackers.base import (
     unknown_person,
     with_section,
 )
+from meta_harness.said import capped
 
 log = logging.getLogger(__name__)
 
@@ -1044,9 +1045,9 @@ def _why(response: httpx.Response) -> str:
     try:
         body = response.json()
     except ValueError:
-        return (response.text or "no reason given")[:300]
+        return capped(response.text or "no reason given")
     said = list(body.get("errorMessages") or []) + [f"{k}: {v}" for k, v in (body.get("errors") or {}).items()]
-    return ("; ".join(said) or body.get("message") or "no reason given")[:300]
+    return capped("; ".join(said) or body.get("message") or "no reason given")
 
 
 def _check_names(where: str, spec: dict[str, Any]) -> list[str]:

@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 
 from meta_harness import retrying
+from meta_harness.said import capped
 import jwt
 
 API = "https://api.github.com"
@@ -192,7 +193,7 @@ async def _call(http: httpx.AsyncClient, method: str, path: str, **kwargs: Any) 
     if response.status_code >= 400:
         rate_limited = response.status_code in (403, 429) and response.headers.get("x-ratelimit-remaining") == "0"
         raise GitHubAppError(
-            f"GitHub {method} {path} answered {response.status_code}: {response.text[:300]}",
+            f"GitHub {method} {path} answered {response.status_code}: {capped(response.text)}",
             retryable=response.status_code >= 500 or rate_limited,
             status=response.status_code,
         )

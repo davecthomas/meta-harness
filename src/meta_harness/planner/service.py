@@ -1265,7 +1265,7 @@ def create_app(
                     entry["patch"] = f"could not read the workspace: {err}"
             shown.append(entry)
         waiting = (
-            task["status"] == "running" and not task.get("pr_url") and "pick one" in (task.get("status_reason") or "")
+            task["status"] == "running" and not task.get("pr_url") and task.get("reason_kind") == "attempts_to_pick"
         )
         return {"task_id": task_id, "waiting": waiting, "attempts": shown}
 

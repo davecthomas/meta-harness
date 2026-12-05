@@ -1,52 +1,13 @@
 {
- "edge/logs.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
- "github_app.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
- "github_user.py": {
-  "slice": [
-   "response.text[:200]"
-  ]
- },
  "outside.py": {
-  "slice": [
-   "why[:300]"
-  ],
   "words": [
    "_MARK.search(reason or '')",
    "_MARK.search(reason)"
   ]
  },
- "planner/actions.py": {
-  "words": [
-   "str((task or {}).get('status_reason') or '').startswith(NO_REVIEWER)"
-  ]
- },
- "planner/auto_split.py": {
-  "slice": [
-   "str(err)[:500]"
-  ]
- },
- "planner/board.py": {
-  "words": [
-   "reason.startswith(_FIXING_CHECKS)",
-   "word in reason"
-  ]
- },
  "planner/budget_api.py": {
   "words": [
    "HELD_FOR_GOAL not in (task.get('status_reason') or '')"
-  ]
- },
- "planner/fix_issue.py": {
-  "slice": [
-   "response.text[:300]"
   ]
  },
  "planner/planning.py": {
@@ -59,49 +20,6 @@
    "_ENDED.match(reason)",
    "_SIZED.match(reason)",
    "_STOPPED.match(reason)"
-  ]
- },
- "planner/service.py": {
-  "words": [
-   "'pick one' in (task.get('status_reason') or '')"
-  ]
- },
- "planner/splits.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
- "planner/updates.py": {
-  "slice": [
-   "((task or {}).get('status_reason') or '')[:300]",
-   "response.text[:300]"
-  ],
-  "words": [
-   "str(task.get('status_reason') or '').startswith(NO_REVIEWER)"
-  ]
- },
- "supervisor/loop.py": {
-  "class": [
-   "type(err).__name__"
-  ],
-  "words": [
-   "WAITS_FOR_BASE in reason",
-   "WAITS_FOR_BASE in str(task.get('status_reason') or '')"
-  ]
- },
- "tasks/service.py": {
-  "slice": [
-   "reason[:500]"
-  ]
- },
- "trackers/jira.py": {
-  "slice": [
-   "(response.text or 'no reason given')[:300]"
-  ]
- },
- "user_keys.py": {
-  "class": [
-   "type(err).__name__"
   ]
  }
 }

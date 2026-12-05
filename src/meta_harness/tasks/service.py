@@ -34,6 +34,7 @@ from meta_harness import auth, budget_request, db, local_repos, owners
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
+from meta_harness.said import capped
 
 
 class Events(Protocol):
@@ -211,7 +212,7 @@ def retry_coming(task: dict, now: datetime | None = None) -> dict:
     reason = str(task.get("status_reason") or "")
     # A reason the rules cannot read was read once by a model, which the ledger kept (supervisor.loop._failure).
     found = failures.of(task)
-    failure = found.kind if found.known else ledger.finding(task["id"], "diagnose", reason[:500])
+    failure = found.kind if found.known else ledger.finding(task["id"], "diagnose", capped(reason))
     goal, autonomy = "none", "standard"
     if task.get("goal_id"):
         with db.connect(autocommit=True) as conn:
