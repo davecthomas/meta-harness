@@ -25,6 +25,8 @@ YOURS = "yours"
 SETTING = "setting"
 OUTSIDE = "outside"
 FAULT = "fault"
+# What an error raised with no text answers with.
+NO_TEXT = "Muxxy could not do that. Try again, and tell a sysadmin if it happens twice."
 
 
 class MuxxyError(Exception):
@@ -49,6 +51,12 @@ class MuxxyError(Exception):
 
     def __str__(self) -> str:
         return str(self.args[0]) if self.args else ""
+
+    @classmethod
+    def code(cls) -> str:
+        """The error's name for code to read: a caller's branch, an activity failure's type. Never text for a
+        person."""
+        return cls.activity_type or cls.__name__
 
 
 class YoursToFix(MuxxyError):
@@ -97,7 +105,7 @@ class Fault(MuxxyError):
 def body(err: MuxxyError, detail: str) -> dict[str, Any]:
     """What an API answers for an error. `detail` stays the text a caller reads, as before this family, so old
     and new code read the same body while a deploy runs both."""
-    return {"detail": detail, "kind": err.kind, "error": type(err).__name__}
+    return {"detail": detail, "kind": err.kind, "error": err.code()}
 
 
 async def answer(request: Request, err: Exception) -> JSONResponse:
@@ -111,9 +119,7 @@ async def answer(request: Request, err: Exception) -> JSONResponse:
     text = str(err)
     level = logging.ERROR if err.kind == FAULT else logging.WARNING
     _log.log(level, "%s %s answered %s: %s", request.method, request.url.path, err.answers_with, text, exc_info=err)
-    return JSONResponse(
-        body(err, said.scrub_detail(text) if text else type(err).__name__), status_code=err.answers_with
-    )
+    return JSONResponse(body(err, said.scrub_detail(text) if text else NO_TEXT), status_code=err.answers_with)
 
 
 def problem_of(record: logging.LogRecord) -> str | None:
