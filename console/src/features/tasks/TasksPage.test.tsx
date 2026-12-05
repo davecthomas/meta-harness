@@ -23,6 +23,8 @@ const IN_REVIEW = {
   title: "Add a root README",
   repo: "o/r",
   status: "running",
+  // What the Task API serves for a working task with a pull request open (src/meta_harness/shown.py).
+  shown: "in_review",
   pr_url: "https://github.com/o/r/pull/104",
   external_ref: "github:o/r#55",
   status_reason: "its pull request is open, waiting for its checks",
@@ -30,7 +32,7 @@ const IN_REVIEW = {
   updated_at: "2026-11-08T20:50:00Z",
 };
 
-const UNRESOLVED = { ...IN_REVIEW, id: "t-2", title: "Fix the crash", status: "review_unresolved", pr_url: "https://github.com/o/r/pull/105" };
+const UNRESOLVED = { ...IN_REVIEW, id: "t-2", title: "Fix the crash", status: "review_unresolved", shown: "review_unresolved", pr_url: "https://github.com/o/r/pull/105" };
 
 function renderAt(path: string, asked: string[], posted: string[] = []) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -59,8 +61,9 @@ test("Running lists every task a workflow is working on, a running one with a pu
 
   expect(await screen.findAllByText("Add a root README")).toBeTruthy();
   expect(screen.getAllByText("In review")).toBeTruthy();
-  expect(asked[0]).toContain("status=running%2Ctaken_over");
-  expect(asked[0]).not.toContain("pr=");
+  const listed = asked.find((url) => url.includes("/v1/tasks?status="))!;
+  expect(listed).toContain("status=running%2Ctaken_over");
+  expect(listed).not.toContain("pr=");
   expect(screen.getAllByRole("link", { name: "#104" })[0].getAttribute("href")).toBe("https://github.com/o/r/pull/104");
 });
 
@@ -70,7 +73,7 @@ test("Pull request open lists the tasks waiting on someone, and clears the ones 
   renderAt("/tasks?show=ready&view=list", asked, posted);
 
   expect(await screen.findAllByText("Fix the crash")).toBeTruthy();
-  expect(asked[0]).toContain("status=ready%2Creview_unresolved");
+  expect(asked.find((url) => url.includes("/v1/tasks?status="))).toContain("status=ready%2Creview_unresolved");
   fireEvent.click(screen.getAllByRole("checkbox", { name: "Clear Fix the crash" })[0]);
   // Clearing asks first, saying what happens to each task, and clears only from its dialog.
   fireEvent.click(screen.getByRole("button", { name: "Clear selected (1)" }));

@@ -4,9 +4,8 @@ import { taskName } from "../../components/TaskName";
 import { useLocation } from "react-router-dom";
 import { api, goalTitle, type Goal, type Task } from "../../api";
 import { goalBadge } from "../../components/Outside";
-import { useNeedsYou } from "../overview/needsYou";
 import { LeafItem, MoreLink, PastGroup, readFailed, StatusDot, TreeItem, TreeNote, useRows } from "../../components/NavTree";
-import { shownStatus, withGoalPaused } from "../tasks/shownStatus";
+import { statusOf, useNeededTasks } from "../tasks/shownStatus";
 
 // Every goal, current and past, under Goals in the left pane. Each one opens to show its tasks.
 
@@ -50,7 +49,7 @@ function GoalItem({ goal }: { goal: Goal }) {
       opened={opened}
       onToggle={() => setOpened(!opened)}
     >
-      <GoalTasks goalId={goal.id} paused={goal.status === "paused"} />
+      <GoalTasks goalId={goal.id} />
     </TreeItem>
   );
 }
@@ -59,7 +58,7 @@ function GoalItem({ goal }: { goal: Goal }) {
 // those waiting. Finished ones fold into one row at the top that says how many of all are done, so a long list of
 // open ones never hides that work is done. The planner's own planning runs are left out: the goal's page
 // has its plan. Read only while the goal is open. Which ones need you is the list of needs' to say (needsYou.ts).
-const MOVING = new Set(["running", "in_review", "taken_over", "ready"]);
+const MOVING = new Set(["running", "in_review", "merged", "pausing", "taken_over", "ready"]);
 const FINISHED = new Set(["closed", "canceled"]);
 
 function rank(status: string): number {
@@ -75,14 +74,13 @@ const waiting = (t: Task) => {
   return why ? `${t.title}. It ${why}` : t.title;
 };
 
-function GoalTasks({ goalId, paused }: { goalId: string; paused: boolean }) {
+function GoalTasks({ goalId }: { goalId: string }) {
   const { rows, error } = useRows(() => api.tasks({ goalId }, 0, MOST).then((page) => page.items), `goal-tasks:${goalId}`);
-  const { items } = useNeedsYou();
-  const needed = new Set((items ?? []).flatMap((i) => (i.need.task_id ? [i.need.task_id] : [])));
+  const needed = useNeededTasks();
   if (!rows) return <TreeNote error={!!error}>{error ? readFailed("its tasks", error) : "Loading…"}</TreeNote>;
   const tasks = rows
     .filter((t) => t.task_type !== "plan")
-    .map((t) => ({ task: t, status: shownStatus(t) === "waits_outside" || !needed.has(t.id) ? withGoalPaused(shownStatus(t), t.said?.kind, paused) : NEEDED }));
+    .map((t) => ({ task: t, status: statusOf(t, needed) }));
   const live = tasks.filter((t) => !FINISHED.has(t.status)).sort((a, b) => rank(a.status) - rank(b.status));
   const done = tasks.filter((t) => FINISHED.has(t.status));
   const leaf = ({ task: t, status }: { task: Task; status: string }) => (

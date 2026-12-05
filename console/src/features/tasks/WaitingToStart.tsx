@@ -50,7 +50,7 @@ function Blocked({ task }: { task: Task }) {
             {issue && <Text size="sm">{issue.state}</Text>}
             {issue?.task_id && (
               <>
-                <StatusBadge status={issue.task_status ?? "queued"} />
+                <StatusBadge status={issue.shown ?? issue.task_status ?? "queued"} />
                 <Anchor component={Link} to={`/tasks/${issue.task_id}`} size="sm">Open its task</Anchor>
               </>
             )}

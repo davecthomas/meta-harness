@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
+import { useWorkChanged } from "../goals/goalSync";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Alert, Badge, Button, Checkbox, Group, SegmentedControl, Table, Text } from "@mantine/core";
@@ -11,10 +12,9 @@ import { waitReason } from "./WaitingToStart";
 import { WaitLine } from "./WaitLine";
 import { useRowKeys } from "../../components/CommandPalette";
 import { DataTable, Empty, ErrorAlert, IssueLink, PageHeader, PrLink, StatusBadge, TitleLink, when } from "../../components/ui";
-import { shownStatus } from "./shownStatus";
+import { statusOf, useNeededTasks } from "./shownStatus";
 import { RowCards } from "../../components/RowCards";
 import { ConfirmButton } from "../../components/ConfirmButton";
-export { shownStatus };
 
 // Each tab: its key, its label, the statuses it shows, whether the tasks have a pull request, and whether it
 // lists only the tasks that wait on a person. "Running" is every task whose workflow is working on it, first
@@ -50,6 +50,7 @@ const NONE: Record<string, ReactNode> = {
 };
 
 export function TasksPage() {
+  const needed = useNeededTasks();
   const [params, setParams] = useSearchParams();
   // Tiles need room: below the sm breakpoint the page shows the list, and the address stays as it is.
   const wide = useMediaQuery("(min-width: 48em)", true, { getInitialValueInEffect: false });
@@ -74,6 +75,8 @@ export function TasksPage() {
     tiles ? (picked_size ?? 32) : 50,
     `${filter[0]}:${tiles}:${picked_size ?? "auto"}:${reload}`,
   );
+  // Every status on the page changes with the work (goalSync.ts): a pause, a run ending, a review.
+  useWorkChanged(() => void tasks.refresh());
   const size: TileSize = picked_size ?? autoSize(tasks.total ?? 0);
   // 1 up shows one task at a time, the newest first, with previous and next.
   const newestFirst = [...tasks.items].sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -143,7 +146,7 @@ export function TasksPage() {
       status: (
         <>
           <Group gap={4} wrap="nowrap">
-            <StatusBadge status={shownStatus(t)} />
+            <StatusBadge status={statusOf(t, needed)} />
             {showVerdicts && verdicts[t.id] && <VerdictBadge verdict={verdicts[t.id]} />}
           </Group>
           {!waiting && <WaitLine task={t} />}
@@ -223,7 +226,7 @@ export function TasksPage() {
               <Button size="compact-sm" variant="default" disabled={at >= newestFirst.length - 1} onClick={() => setOne(at + 1)}>Next ]</Button>
             </Group>
           )}
-          <TileGrid tasks={size === 1 ? newestFirst.slice(at, at + 1) : tasks.items} size={size} onStreamState={setStreamState} />
+          <TileGrid tasks={size === 1 ? newestFirst.slice(at, at + 1) : tasks.items} size={size} needed={needed} onStreamState={setStreamState} />
         </>
       ) : (
         tasks.items.length > 0 && (

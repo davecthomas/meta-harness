@@ -5,6 +5,7 @@ import { api, type MhEvent, type Task } from "../api";
 import { statusColor } from "../theme";
 import { statusLabel } from "./status";
 import { heldBy } from "./Outside";
+import { statusOf } from "../features/tasks/shownStatus";
 import { useEventStream, useSettled } from "../hooks";
 import { PrLink } from "./ui";
 import { describe, fold, taskOf, type Line, type TileFacts } from "../terminal";
@@ -57,7 +58,7 @@ function tileLines(output: Line[], prompts: Line[]): Line[] {
 // open for exactly the visible tasks, reopened half a second after scrolling stops. A tile that
 // scrolls into view first loads its recent events and its runs' prompts, then joins the stream; a
 // tile off screen keeps what it showed. Each tile drops events it has already shown, by position.
-export function TileGrid(props: { tasks: Task[]; size: TileSize; onStreamState?: (s: string) => void }) {
+export function TileGrid(props: { tasks: Task[]; size: TileSize; needed?: ReadonlySet<string>; onStreamState?: (s: string) => void }) {
   const [visible, setVisible] = useState<string[]>([]);
   const [lines, setLines] = useState<Record<string, Line[]>>({});
   const [facts, setFacts] = useState<Record<string, TileFacts>>({});
@@ -157,8 +158,10 @@ export function TileGrid(props: { tasks: Task[]; size: TileSize; onStreamState?:
     <div className={`tiles up-${props.size}`} data-visible={visible.length} data-streaming={settled.length}>
       {props.tasks.map((t) => {
         const f = facts[t.id] ?? EMPTY;
-        // A task an outside system holds says that, whatever its own status (components/Outside.tsx).
-        const status = heldBy(t) ? "waits_outside" : f.status ?? t.status;
+        // The status every page shows (shownStatus.ts). The tile's stream can be a moment ahead of the list's
+        // read: until the list reads again, the tile shows the new status as it is.
+        const live = f.status;
+        const status = !live || live === t.status ? statusOf(t, props.needed) : heldBy(t) ? "waits_outside" : live;
         return (
           <Paper component="section" className="tile" p={0} key={t.id} data-task-id={t.id} ref={watch}>
             <header>

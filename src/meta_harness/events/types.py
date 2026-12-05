@@ -1546,7 +1546,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "github_disconnected": (),
     "goal_acts_as_changed": ("goal",),
     "goal_budget_reached": ("goal", "needs"),
-    "goal_changed": ("goal", "needs"),
+    # A pause or a resume changes what every task and issue of the goal shows (shown.py), not the goal alone.
+    "goal_changed": ("goal", "task", "issue", "needs"),
     "goal_created": ("goal", "needs"),
     "goal_drafted": (),
     "goal_met": ("goal", "needs"),

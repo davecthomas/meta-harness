@@ -56,7 +56,7 @@ export function GoalSpend({ goalId, goalName, opened, onClose }: { goalId: strin
             {spend.tasks.map((task) => (
               <Table.Tr key={task.task_id} data-testid={`goal-spend-${task.task_id}`}>
                 <Table.Td><Anchor component={Link} to={`/tasks/${task.task_id}?tab=spend`} size="sm">{task.title ?? task.task_id}</Anchor></Table.Td>
-                <Table.Td><StatusBadge status={task.status} /></Table.Td>
+                <Table.Td><StatusBadge status={task.shown ?? task.status} /></Table.Td>
                 <Table.Td><Text size="sm">{task.runs}</Text></Table.Td>
                 <Table.Td><Text size="sm">{task.turns}</Text></Table.Td>
                 {(["task", "review", "fix"] as const).map((kind) => (

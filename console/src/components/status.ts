@@ -17,7 +17,7 @@ export const STATUSES: Record<string, StatusWords> = {
   taken_over: { label: "Taken over", color: "grape", meaning: "The work was taken over from the agent." },
   paused_with_goal: { label: "Paused", color: "yellow", meaning: "Its goal is paused. Its work is kept, and it goes on from where it stopped when the goal resumes." },
   pausing: { label: "Pausing", color: "yellow", meaning: "Its goal is paused. Its run stops after its current step and keeps its work." },
-  // A running task that holds (shownStatus.ts waitingStatus): what it waits for, and who acts.
+  // A running task that holds (src/meta_harness/shown.py): what it waits for, and who acts.
   raising_budget: { label: "Muxxy is raising its budget", color: "yellow", meaning: "It needs more money for its next run. Muxxy is raising its spend limit, and it goes on by itself." },
   needs_budget: { label: "Waits for more budget", color: "orange", meaning: "It stopped until a person raises its spend limit or its goal's budget. Needs you lists it when that person is you." },
   review_window: { label: "You can dismiss findings", color: "yellow", meaning: "A review asked for changes. You can dismiss a wrong finding on its page. Then Muxxy fixes the rest by itself." },

@@ -142,7 +142,7 @@ test("a goal's tasks show what needs you first, then work going on, then waiting
         tasks: [
           t("t-q", "Waiting one", "queued"),
           t("t-c", "Shipped one", "closed"),
-          t("t-h", "Held one", "failed", { standing: { owner: "outside", system: "actions", reason: "GitHub Actions is down." } }),
+          t("t-h", "Held one", "failed", { shown: "waits_outside", standing: { owner: "outside", system: "actions", reason: "GitHub Actions is down." } }),
           t("t-r", "Working one", "running"),
           t("t-x", "Dropped one", "canceled"),
           t("t-u", "Stuck one", "review_unresolved"),

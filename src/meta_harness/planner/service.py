@@ -1421,7 +1421,14 @@ def create_app(
                 {"id": g["id"], "title": g.get("title") or g["statement"][:80], "status": g["status"]} for g in goals
             ],
             "tasks": [
-                {"id": t["id"], "title": t["title"], "status": t["status"], "ref": t.get("external_ref")} for t in found
+                {
+                    "id": t["id"],
+                    "title": t["title"],
+                    "status": t["status"],
+                    "shown": t.get("shown") or t["status"],
+                    "ref": t.get("external_ref"),
+                }
+                for t in found
             ],
         }
 
@@ -2239,6 +2246,8 @@ def create_app(
                     "task_id": task["id"],
                     "title": task.get("title"),
                     "status": task["status"],
+                    # The one status every page shows for it (shown.py), as the Task API served it.
+                    "shown": task.get("shown") or task["status"],
                     "external_ref": task.get("external_ref"),
                     **spend.totals(runs),
                 }

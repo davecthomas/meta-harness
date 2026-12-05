@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { statusOf, useNeededTasks } from "../../tasks/shownStatus";
 import { withTasks } from "../issueTasks";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -47,6 +48,7 @@ function ListBox({ count, split, children }: { count: number; split: number; chi
 export function WorkTab(props: GoalTabProps) {
   const { goal, tasks, open, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
   const navigate = useNavigate();
+  const needed = useNeededTasks();
   // Every row with its task, so the board, the graph and the table open the task, not the tracker.
   const progress = useMemo(() => withTasks(props.progress, tasks), [props.progress, tasks]);
   // The goal's needs, from the one list every page reads: what puts an issue in Needs attention.
@@ -205,7 +207,7 @@ export function WorkTab(props: GoalTabProps) {
                 <Table.Td><Text size="sm">{i.state}</Text></Table.Td>
                 <Table.Td>
                   {/* A task an outside system holds says that, whatever its own status (components/Outside.tsx). */}
-                  {task ? <StatusBadge status={heldBy(task) ? "waits_outside" : task.status} /> : i.refused_reason && <StatusBadge status="refused" />}
+                  {read?.shown ? <StatusBadge status={read.shown} /> : task ? <StatusBadge status={statusOf(task, needed)} /> : i.refused_reason && <StatusBadge status="refused" />}
                   {i.refused_reason && <Text size="sm" c="dimmed" mt={4} component="div"><Said raw={i.refused_reason} /></Text>}
                 </Table.Td>
                 <Table.Td onClick={(e) => e.stopPropagation()}>

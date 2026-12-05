@@ -556,7 +556,7 @@ done, in Needs attention while a part needs a person, Stopped when a part stoppe
 part is at work, and Queued while its parts that are left only wait. In a paused goal its line says those parts are
 paused with the goal, and a task that holds for the pause is Queued, never Running. A paused goal's Board names its
 Running column Paused: it holds only runs finishing their step. Every unfinished card in a paused goal is labeled
-Paused, or Pausing while its run finishes its step (`cardStatus` in `GoalBoard.tsx`). Its card says how its parts stand and names each that needs you. It offers that part's
+Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board.py`). Its card says how its parts stand and names each that needs you. It offers that part's
 need (`need_ref`). The progress figure counts the parts and leaves the split issue out.
 
 ## Google Cloud
@@ -1840,7 +1840,7 @@ plan review, and `plans.save` carries an open one into each new version, so no f
 
 **What a budget hold names.** A budget hold's reason names what the next run is for, such as "a fix for what the
 security review found (fix run 3)". A running task that holds shows what it waits for and who acts
-(`shownStatus.ts` `waitingStatus`): Muxxy is raising its budget, Waits for more budget, You can dismiss findings, A
+(`src/meta_harness/shown.py`, served as `shown`): Muxxy is raising its budget, Waits for more budget, You can dismiss findings, A
 person is reviewing, or Waits for a person's approval. Whether it is yours comes from Needs you.
 
 **The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a

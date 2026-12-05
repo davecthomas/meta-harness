@@ -3,9 +3,7 @@ import { taskName } from "../../components/TaskName";
 import { Button } from "@mantine/core";
 import { api } from "../../api";
 import { LeafItem, MoreLink, PastGroup, readFailed, TreeNote, useRows } from "../../components/NavTree";
-import { useMemo } from "react";
-import { useNeedsYou } from "../overview/needsYou";
-import { listedStatus, shownStatus } from "./shownStatus";
+import { statusOf, useNeededTasks } from "./shownStatus";
 
 // Every task, current and past, under Tasks in the left pane: the ones still going first, then the finished
 // ones, read a page at a time when that list is opened.
@@ -20,13 +18,12 @@ const PAGE = 50;
 
 export function TaskHistory() {
   const { rows, error } = useRows(() => api.tasks({ statuses: NOW }, 0, MOST_NOW).then((page) => page.items), "tasks:now");
-  const { items } = useNeedsYou();
-  const needed = useMemo(() => new Set((items ?? []).flatMap((i) => (i.need.task_id ? [i.need.task_id] : []))), [items]);
+  const needed = useNeededTasks();
   if (!rows) return <TreeNote error={!!error}>{error ? readFailed("the tasks", error) : "Loading…"}</TreeNote>;
   return (
     <>
       {error && <TreeNote error>{readFailed("the tasks", error)}</TreeNote>}
-      {rows.slice(0, SHOWN).map((t) => <LeafItem key={t.id} label={taskName(t)} title={t.title} to={`/tasks/${t.id}`} status={listedStatus(t, needed)} />)}
+      {rows.slice(0, SHOWN).map((t) => <LeafItem key={t.id} label={taskName(t)} title={t.title} to={`/tasks/${t.id}`} status={statusOf(t, needed)} />)}
       {rows.length > SHOWN && <MoreLink to="/tasks">All {rows.length} in progress</MoreLink>}
       <PastGroup label="Past tasks">
         <PastTasks />
@@ -47,7 +44,7 @@ function PastTasks() {
   return (
     <>
       {error && <TreeNote error>{readFailed("the past tasks", error)}</TreeNote>}
-      {found.items.map((t) => <LeafItem key={t.id} label={taskName(t)} title={t.title} to={`/tasks/${t.id}`} status={shownStatus(t)} />)}
+      {found.items.map((t) => <LeafItem key={t.id} label={taskName(t)} title={t.title} to={`/tasks/${t.id}`} status={statusOf(t)} />)}
       {found.items.length < found.total && (
         <Button variant="subtle" size="compact-xs" ml="sm" onClick={() => setPages(pages + 1)}>
           Show more ({found.total - found.items.length} left)
