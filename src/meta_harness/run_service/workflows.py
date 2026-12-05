@@ -2696,6 +2696,7 @@ class _Loop:
             base=self.published.base,
             branch=self.published.branch,
             pr_url=self.published.pr_url,
+            task_id=self.request.task_id,
             **fields,
         )
 

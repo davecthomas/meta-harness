@@ -60,6 +60,7 @@ from meta_harness import charter, db, outbound, outside, said
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
+    earlier_rounds,
     owner_route,
     base_repair,
     code_host,
@@ -1731,7 +1732,8 @@ def _closing() -> str:
 
 @activity.defn
 async def loop_prompt(request: LoopPromptRequest) -> str:
-    """A review or fix run's prompt, from prompts/review-v6.txt or prompts/fix-v2.txt. It closes with the
+    """A review or fix run's prompt, from prompts/review-v6.txt or prompts/fix-v3.txt. A fix run is told what
+    the pull request's earlier rounds asked for and what their fix runs changed (earlier_rounds.py). It closes with the
     charter (charter.py), so the reviewer and the fix are held to the same bar, then the writing rules. A review's shows the pull
     request's description as it stands, since the reviewer judges what it explains (why a file outside the
     task's paths changed) and has no other way to read it."""
@@ -1755,6 +1757,9 @@ async def loop_prompt(request: LoopPromptRequest) -> str:
         "answer": request.answer.replace("--- end of the run's answer ---", "")[:ANSWER_CHARS].strip()
         or "(the run said nothing)",
         "writing_rules": _closing(),
+        "earlier": await asyncio.to_thread(earlier_rounds.read, events.client(), request.task_id, request.round_no)
+        if request.kind == "fix"
+        else "",
     }
     name = loop_template(request.kind)
     template = (PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")
