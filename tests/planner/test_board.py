@@ -213,12 +213,13 @@ def _closed(n: int) -> dict:
     return _part(n, "closed", state="closed")
 
 
-def test_an_open_split_issue_is_never_queued_and_stands_where_its_parts_do():
-    assert _column(_split(1, 11, 12), _part(11, None), _part(12, "queued")) == "running"
+def test_an_open_split_issue_stands_where_its_parts_do_and_runs_only_while_a_part_runs():
+    """2026-12-05 a paused goal showed split issues under Running whose parts only waited: nothing ran."""
+    assert _column(_split(1, 11, 12), _part(11, None), _part(12, "queued")) == "queued"
     assert _column(_split(1, 11, 12), _part(11, "running"), _part(12, "queued")) == "running"
     opened = _part(11, "queued", pr_url=PR, pr_state="open")
     assert _column(_split(1, 11, 12), opened, _part(12, "queued")) == "running"
-    assert _column(_split(1, 11, 12), _closed(11), _part(12, "queued")) == "running"
+    assert _column(_split(1, 11, 12), _closed(11), _part(12, "queued")) == "queued"
     assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "queued")) == "stopped"
     assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "running")) == "running"
     assert _column(_part(11, "failed"), _split(1, 11, 12), _part(12, "queued")) == "stopped"
@@ -230,10 +231,10 @@ def test_an_open_split_issue_is_never_queued_and_stands_where_its_parts_do():
 
 def test_an_issue_split_again_runs_once_work_starts_at_any_level_and_a_cycle_does_not_loop():
     middle = _split(11, 21)
-    assert _column(_split(1, 11, 12), dict(middle), _part(12, "queued"), _part(21, "queued")) == "running"
+    assert _column(_split(1, 11, 12), dict(middle), _part(12, "queued"), _part(21, "queued")) == "queued"
     assert _column(_split(1, 11, 12), dict(middle), _part(12, "queued"), _part(21, "running")) == "running"
     assert _column(_split(1, 11, 12), dict(middle), _closed(12), _closed(21)) == "done"
-    assert _column(_split(1, 11, 12), _split(11, 1), _part(12, "queued")) == "running"
+    assert _column(_split(1, 11, 12), _split(11, 1), _part(12, "queued")) == "queued"
     # Both parts split again into one issue: it counts once for each.
     assert _column(_split(1, 10), _split(10, 11, 12), _split(11, 21), _split(12, 21), _closed(21)) == "done"
 
@@ -284,11 +285,21 @@ def test_a_split_issue_whose_part_needs_a_person_is_in_needs_attention_naming_th
     assert _place([_split(1, 11, 12), _closed(11), _part(12, "running")])[_ref(1)]["need_ref"] is None
 
 
-@pytest.mark.parametrize("states", [("queued", None), ("failed", "running"), ("closed", "queued"), ("blocked", None)])
-def test_no_split_issue_is_ever_queued(states):
+@pytest.mark.parametrize("states", [("queued", None), ("closed", "queued"), ("blocked", None)])
+def test_a_split_issue_whose_parts_only_wait_is_queued_until_a_part_needs_a_person(states):
     first, second = states
-    for needs in ((), ({"ref": _ref(11), "action": "retry"},)):
-        assert _column(_split(1, 11, 12), _part(11, first), _part(12, second), needs=needs) != "queued"
+    assert _column(_split(1, 11, 12), _part(11, first), _part(12, second)) == "queued"
+    asked = ({"ref": _ref(12 if first == "closed" else 11), "action": "retry"},)
+    assert _column(_split(1, 11, 12), _part(11, first), _part(12, second), needs=asked) == "attention"
+
+
+def test_a_paused_goals_split_issue_is_queued_and_says_its_parts_are_paused():
+    """Nothing runs in a paused goal: no card is in Running for a part that has not started."""
+    found = _place([_split(1, 11, 12), _closed(11), _part(12, "queued")], status="paused")[_ref(1)]
+    assert (found["column"], found["says"]) == ("queued", "Split into 2 parts: 1 done, 1 paused with the goal")
+    holds = _part(13, "running", task_reason_kind=board.PAUSED_KIND)
+    assert _place([holds], status="paused")[_ref(13)]["column"] == "queued"
+    assert _place([dict(holds)])[_ref(13)]["column"] == "running", "only a paused goal's hold is Queued"
 
 
 def test_a_paused_goals_cards_say_whether_each_task_holds_or_is_pausing():

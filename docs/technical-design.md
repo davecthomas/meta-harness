@@ -551,9 +551,10 @@ ref or its task. Its card and the Graph show that need's button (`needOf` in `Go
 was canceled, with no need, is in Stopped, which shows only when it has a card. An issue with no task is Done
 when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged.
 
-**A split issue** has no work of its own, so it is never in Queued (`split_column` in `planner/board.py`). It is Done
-once every part is done, in Needs attention while a part needs a person, Stopped when a part stopped and none is at
-work, and Running otherwise. Its card says how its parts stand and names each that needs you. It offers that part's
+**A split issue** stands where its parts do (`split_column` in `planner/board.py`). It is Done once every part is
+done, in Needs attention while a part needs a person, Stopped when a part stopped and none is at work, Running while a
+part is at work, and Queued while its parts that are left only wait. In a paused goal its line says those parts are
+paused with the goal, and a task that holds for the pause is Queued, never Running. Its card says how its parts stand and names each that needs you. It offers that part's
 need (`need_ref`). The progress figure counts the parts and leaves the split issue out.
 
 ## Google Cloud
