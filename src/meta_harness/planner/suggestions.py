@@ -274,7 +274,9 @@ async def collect(goal: dict, tasks: Any, events: Any) -> dict | None:
         # A fix changes what it names: every other task is the plan's own, unchanged (plans.merge).
         found = await planning.gather(goal, task, events, issues, base=await asyncio.to_thread(revises))
         status = "failed" if found["invalid"] else "open"
-        await asyncio.to_thread(_set, goal["id"], row["for_version"], status=status, issues=issues, **found)
+        # The facts beside each reason are the saved plan's (plans.save), which a suggestion has no column for.
+        kept = {key: value for key, value in found.items() if key != "invalid_facts"}
+        await asyncio.to_thread(_set, goal["id"], row["for_version"], status=status, issues=issues, **kept)
         if status == "failed":
             log.warning("goal %s: its suggested fix cannot be used: %s", goal["id"], "; ".join(found["invalid"]))
             continue
