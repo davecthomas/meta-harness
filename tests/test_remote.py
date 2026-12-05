@@ -22,7 +22,6 @@ NOT_MOVED = {
     "planner/user_keys_api.py",
     "run_service/code_host.py",
     "run_service/harness_client.py",
-    "run_service/owner_route.py",
     "run_service/sandbox.py",
     "trackers/jira.py",
     "user_keys.py",
