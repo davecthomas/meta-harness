@@ -137,6 +137,7 @@ def test_the_edge_reads_every_sign_in_setting_the_release_stack_gives_it():
     """A renamed variable on either side would start the edge without sign-in, or refuse to start it."""
     release = (ROOT / "deploy" / "terraform" / "release" / "main.tf").read_text()
     edge = (ROOT / "src" / "meta_harness" / "edge" / "app.py").read_text()
+    declared = (ROOT / "src" / "meta_harness" / "environment.py").read_text()
     for name in (
         "MH_GOOGLE_CLIENT_ID",
         "MH_CONSOLE_ORIGIN",
@@ -146,7 +147,9 @@ def test_the_edge_reads_every_sign_in_setting_the_release_stack_gives_it():
         "MH_SESSION_KEY",
     ):
         assert name in release, name
-        assert f'os.environ.get("{name}"' in edge or f'"{name}"' in edge, name
+        # The edge reads a setting by its declaration in environment.py, which holds the variable's name.
+        assert f"environment.{name}()" in edge or f'"{name}"' in edge, name
+        assert f'{name} = Setting("{name}"' in declared, name
     assert "MH_EDGE_IAP_AUDIENCE" not in release
 
 

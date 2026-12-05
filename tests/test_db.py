@@ -1,0 +1,43 @@
+"""db.connect lends connections from one pool for the process, and gives each back as a closed one left things."""
+
+import pytest
+
+from meta_harness import db
+
+pytestmark = pytest.mark.db
+
+
+def test_a_block_gives_its_connection_back_for_the_next_one(conn):
+    seen = set()
+    for _ in range(50):
+        with db.connect(autocommit=True) as lent:
+            seen.add(lent.execute("SELECT pg_backend_pid()").fetchone()[0])
+    # Fifty blocks used to open fifty connections; enough of those in a minute ran the host out of ports.
+    assert len(seen) < 10
+
+
+def test_a_block_commits_as_it_ends_and_rolls_back_when_it_raises(conn):
+    conn.execute("CREATE TABLE IF NOT EXISTS public.lent_check (n integer)")
+    conn.execute("TRUNCATE public.lent_check")
+    try:
+        with db.connect() as lent:
+            lent.execute("INSERT INTO public.lent_check VALUES (1)")
+        with pytest.raises(RuntimeError), db.connect() as lent:
+            lent.execute("INSERT INTO public.lent_check VALUES (2)")
+            raise RuntimeError
+        assert conn.execute("SELECT array_agg(n) FROM public.lent_check").fetchone()[0] == [1]
+    finally:
+        conn.execute("DROP TABLE public.lent_check")
+
+
+def test_a_closed_connection_holds_no_session_lock_for_the_next_caller(conn):
+    held = db.connect(autocommit=True)
+    held.execute("SELECT pg_advisory_lock(918273)")
+    held.close()
+    # Giving a connection back is finished behind the caller, so the lock is looked for until it is gone.
+    for _ in range(200):
+        left = conn.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 918273").fetchone()
+        if left[0] == 0:
+            break
+        conn.execute("SELECT pg_sleep(0.01)")
+    assert left[0] == 0
