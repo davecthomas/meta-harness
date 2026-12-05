@@ -19,10 +19,10 @@ export const STATUSES: Record<string, StatusWords> = {
   pausing: { label: "Pausing", color: "yellow", meaning: "Its goal is paused. Its run stops after its current step and keeps its work." },
   // A running task that holds (shownStatus.ts waitingStatus): what it waits for, and who acts.
   raising_budget: { label: "Muxxy is raising its budget", color: "yellow", meaning: "It needs more money for its next run. Muxxy is raising its spend limit, and it goes on by itself." },
-  needs_budget: { label: "Needs more budget", color: "orange", meaning: "It stopped until someone raises its spend limit or its goal's budget. Its page has the button." },
+  needs_budget: { label: "Waits for more budget", color: "orange", meaning: "It stopped until a person raises its spend limit or its goal's budget. Needs you lists it when that person is you." },
   review_window: { label: "You can dismiss findings", color: "yellow", meaning: "A review asked for changes. You can dismiss a wrong finding on its page. Then Muxxy fixes the rest by itself." },
   person_reviewing: { label: "A person is reviewing", color: "yellow", meaning: "A person took over its review. It goes on when they give their verdict on its page." },
-  needs_approval: { label: "Needs your approval", color: "orange", meaning: "It changed a protected file. Nothing is pushed until a person approves the change on its page." },
+  needs_approval: { label: "Waits for a person's approval", color: "orange", meaning: "It changed a protected file. Nothing is pushed until a person approves the change. Needs you lists it when that person is you." },
   merged: { label: "Merged", color: "teal", meaning: "Its pull request merged. Muxxy waits for the checks on the merge before the task ends." },
   // A system outside Muxxy is down and the task or goal waits for it (components/Outside.tsx).
   waits_outside: { label: "Waiting on a service", color: "gray", meaning: "A service outside Muxxy is down, and this waits for it. It goes on when the service is back." },

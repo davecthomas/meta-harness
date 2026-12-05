@@ -298,8 +298,20 @@ def register(
                 status_code=409,
                 detail="a planning task is already drafting this goal's plan: wait for it, then look again",
             )
+        note = (body.note.strip() if body else "") or None
+
+        def answered() -> None:
+            # An answer to a question about a task that loosens a guard (the Plan page sends "About <gap>:
+            # <answer>") is the person's: it is recorded on the version it was asked on and leaves its gaps, so
+            # the next version does not ask it again.
+            with db.connect(autocommit=True) as conn:
+                latest = plans.latest(conn, goal_id)
+                for gap in plans.guard_gaps(latest):
+                    if note and note.startswith(f"About {gap}:"):
+                        plans.dismiss_gap(conn, goal_id, latest["version"], gap, who)
+
+        await asyncio.to_thread(answered)
         try:
-            note = (body.note.strip() if body else "") or None
             await planning.start(goal, tasks, events, who, note=note, issues=await issues_of(goal))
         except (planning.PlanError, TrackerError) as err:
             raise HTTPException(status_code=502, detail=str(err)) from err

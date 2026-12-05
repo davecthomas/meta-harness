@@ -639,6 +639,13 @@ def save(
         cur.execute("SELECT id FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         cur.execute("SELECT coalesce(max(version), 0) AS v FROM planner.plan WHERE goal_id = %s", (goal_id,))
         version = cur.fetchone()["v"] + 1
+        # A question about a task that loosens a guard is a person's to answer: a planner fix or a revision that
+        # leaves it out does not answer it. It goes on into each new version until a person dismisses or answers
+        # it, which takes it out of the version it was asked on (dismiss_gap).
+        cur.execute("SELECT gaps FROM planner.plan WHERE goal_id = %s AND version = %s", (goal_id, version - 1))
+        before = cur.fetchone()
+        carried = [g for g in guard_gaps(before) if g not in (gaps or [])]
+        gaps = [*(gaps or []), *carried]
         cur.execute(
             "INSERT INTO planner.plan (goal_id, version, drafts, invalid, source, task_id, note, created_by, items, "
             "summary, gaps, issues, stopped_at, gap_choices) "

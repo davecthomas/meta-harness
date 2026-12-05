@@ -411,6 +411,19 @@ def _decision(
             "says": f"The planner is revising the plan. It has {_count(tasks, 'task')} so far.",
             "buttons": [],
         }
+    if (
+        goal["status"] == "planning"
+        and not plan.get("invalid")
+        and not plan.get("stopped_at")
+        and plans.guard_gaps(plan)
+    ):
+        # Asked at every autonomy, YOLO too: Muxxy takes no step on the plan until a person answers.
+        return {
+            "state": "asks",
+            "says": "A planned task would remove or loosen a check, a limit or a review. Answer its question "
+            "below: no task starts until you do.",
+            "buttons": [],
+        }
     if review and review.get("state") == "running" and review.get("version") == plan.get("version"):
         # Waiting is the recommended course, so no button is offered while the reviewer reads.
         return {
@@ -436,19 +449,6 @@ def _decision(
                 {"action": "accept_fix", "label": "Accept the fix"},
                 {"action": "dismiss_fix", "label": "Keep the plan as it is"},
             ],
-        }
-    if (
-        goal["status"] == "planning"
-        and not plan.get("invalid")
-        and not plan.get("stopped_at")
-        and plans.guard_gaps(plan)
-    ):
-        # Asked at every autonomy, YOLO too: Muxxy takes no step on the plan until a person answers.
-        return {
-            "state": "asks",
-            "says": "A planned task would remove or loosen a check, a limit or a review. Answer its question "
-            "below: no task starts until you do.",
-            "buttons": [],
         }
     if yolo_stop and goal.get("autonomy") == "yolo" and (plan.get("invalid") or plan.get("stopped_at")):
         return {

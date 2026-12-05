@@ -339,3 +339,34 @@ def test_a_fix_still_drafting_at_a_dismissal_waits_and_is_accepted_without_the_d
     assert accepted.status_code == 200, accepted.text
     shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
     assert (shown["plan"]["version"], shown["plan"]["gaps"]) == (2, [])
+
+
+GUARD = f"{plans.GUARD_GAP} the issue asks to remove the spend limit check. Do it as asked?"
+
+
+def test_a_revision_that_leaves_out_a_guard_question_does_not_answer_it(world):
+    """Only a person answers a question about a task that loosens a guard: a planner fix or revision that drops
+    it from its gaps carries it on into the new version."""
+    client, events, tasks = world
+    goal, plan = _planned(client, events, tasks, gaps=(GUARD, OPEN))
+    with db.connect(autocommit=True) as conn:
+        saved = plans.save(conn, goal["id"], plan["drafts"], [], "planned", "planner", gaps=[OPEN])
+    assert saved["gaps"] == [OPEN, GUARD]
+
+
+def test_answering_a_guard_question_records_the_answer_and_clears_it(world):
+    """The Plan page sends an answer as a replan note "About <gap>: <answer>": it is the person's, recorded on
+    the version it was asked on, so the next version does not ask it again."""
+    client, events, tasks = world
+    goal, plan = _planned(client, events, tasks, gaps=(GUARD, OPEN))
+    answered = client.post(
+        f"/v1/goals/{goal['id']}/replan", headers=OPERATOR, json={"note": f"About {GUARD}: Drop the task"}
+    )
+    assert answered.status_code < 300, answered.text
+    with db.connect(autocommit=True) as conn:
+        asked_on = conn.execute(
+            "SELECT gaps, dismissed_gaps FROM planner.plan WHERE goal_id = %s AND version = 1", (goal["id"],)
+        ).fetchone()
+        assert GUARD not in asked_on[0] and GUARD in str(asked_on[1])
+        saved = plans.save(conn, goal["id"], plan["drafts"], [], "planned", "planner", gaps=[OPEN])
+    assert saved["gaps"] == [OPEN]

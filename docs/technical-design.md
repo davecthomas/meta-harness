@@ -1831,12 +1831,14 @@ between random markers (`planner/stuck_causes.py`).
 **A task that loosens a guard.** The planning run asks about a task that removes or loosens a check, a limit or a
 review: a gap that starts `Loosens a guard:` (`plans.GUARD_GAP`). While one is open the plan offers no approval at
 any autonomy, YOLO too, the approve route refuses it, and Needs you shows Answer the plan's question. Fine as
-planned is do it as asked; a choice plans again with that answer. Both are on the plan's record.
+planned is do it as asked; a choice plans again with that answer, and the replan route records it as that person's
+dismissal of the question. Both are on the plan's record. The question is checked before the planner's fix and the
+plan review, and `plans.save` carries an open one into each new version, so no fix or revision answers it.
 
 **What a budget hold names.** A budget hold's reason names what the next run is for, such as "a fix for what the
 security review found (fix run 3)". A running task that holds shows what it waits for and who acts
-(`shownStatus.ts` `waitingStatus`): Muxxy is raising its budget, Needs more budget, You can dismiss findings, A
-person is reviewing, or Needs your approval.
+(`shownStatus.ts` `waitingStatus`): Muxxy is raising its budget, Waits for more budget, You can dismiss findings, A
+person is reviewing, or Waits for a person's approval. Whether it is yours comes from Needs you.
 
 **The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
 held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
