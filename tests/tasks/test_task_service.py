@@ -1364,3 +1364,28 @@ def test_a_system_health_fixs_merge_is_refused_outside_off_hours_and_says_when_i
     assert "change the schedule under Configuration, System health" in refused.json()["detail"]
     monkeypatch.setattr(schedule, "merge_opens", lambda goal: "")
     assert api.post(f"/v1/tasks/{ready['id']}/merge", headers=_as(CALLER_KEY)).status_code == 202
+
+
+def test_a_task_of_an_assertive_goal_reads_one_sentence_with_the_full_ones_for_details(api):
+    """At Assertive and YOLO the goal's owner asked not to be asked: the task's own sentence is one sentence, and
+    the sentences every other level reads are served for Details. A Standard goal's task reads as before."""
+    with db.connect(autocommit=True) as conn:
+        for goal_id, level in (("g-brief", "full"), ("g-plain", "standard")):
+            conn.execute(
+                "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
+                "status, autonomy) VALUES (%s, 'op@example.com', 'op@example.com', 'Work.', %s, %s, 'fix', "
+                "'operator', 'active', %s) ON CONFLICT DO NOTHING",
+                (goal_id, [_task()["repo"]], f"mh:{goal_id}", level),
+            )
+    reason = "its checks failed twice. The fix run did not pass them. A person can retry it."
+    reads = {}
+    for goal_id in ("g-brief", "g-plain"):
+        task = api.post("/v1/tasks", json={**_task(), "goal_id": goal_id}, headers=_as(SERVICE_KEY)).json()
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+        api.post(
+            f"/v1/tasks/{task['id']}/status", json={"status": "failed", "reason": reason}, headers=_as(SERVICE_KEY)
+        )
+        reads[goal_id] = api.get(f"/v1/tasks/{task['id']}", headers=_as(SERVICE_KEY)).json()["said"]
+    assert reads["g-brief"]["autonomy"] == "full" and reads["g-brief"]["details"]["text"]
+    assert len(reads["g-brief"]["text"]) <= len(reads["g-brief"]["details"]["text"])
+    assert "details" not in reads["g-plain"] and "autonomy" not in reads["g-plain"]
