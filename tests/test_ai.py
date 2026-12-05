@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from meta_harness import ai, db, errors, spend
+from meta_harness import ai, db, errors, migrations, spend
 from meta_harness.work import Work
 
 pytestmark = pytest.mark.db
@@ -33,12 +33,20 @@ NOT_MOVED = {
 }
 
 
+@pytest.fixture(scope="module", autouse=True)
+def migrated():
+    try:
+        with db.connect(autocommit=True) as conn:
+            migrations.apply(conn)
+    except Exception as err:  # noqa: BLE001 - any failure to connect means no database for this run
+        pytest.skip(f"no Postgres at {db.database_url()}: {err}")
+
+
 @pytest.fixture(autouse=True)
-def gateway(monkeypatch):
+def gateway(monkeypatch, conn):
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
-    with db.connect(autocommit=True) as conn:
-        conn.execute("DELETE FROM planner.model_spend")
+    conn.execute("DELETE FROM planner.model_spend")
 
 
 def _answers(result: dict, seen: list | None = None, status: int = 200) -> httpx.MockTransport:
