@@ -21,7 +21,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from meta_harness import owners
-from meta_harness.health.settings import AUTONOMY, Settings
+from meta_harness.health.settings import AUTONOMY, Settings, off_saying
 
 # SOURCE: the first entry of a sysadmin goal's source; the second is the problem's signature.
 from meta_harness.health.store import SOURCE, WEEK
@@ -54,9 +54,7 @@ def create(
             the problem is not kept, or the issue is another goal's. The message says what to do.
     """
     if not settings.enabled:
-        raise store.GoalError(
-            f"System health is off, so no sysadmin goal starts: {'; '.join(settings.off_because) or 'it is off'}"
-        )
+        raise store.GoalError(f"System health is off, so no sysadmin goal starts: {off_saying(settings.off_because)}")
     if not settings.repo.strip():
         raise store.GoalError("System health names no repo for its fixes. Pick one under Configuration, System health")
     if settings.autonomy not in AUTONOMY:

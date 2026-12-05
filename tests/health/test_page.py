@@ -243,3 +243,67 @@ def test_a_dismissed_problem_is_listed_after_the_rest_of_its_kind_whatever_its_p
 def test_the_logs_are_searched_by_what_every_time_the_line_was_logged_has_in_common() -> None:
     assert store.search("goal g-073fb2a27c1c reached its cap of 60 updates") == "reached its cap of"
     assert store.search("could not write the update") == "could not write the update"
+
+
+def _row(**given: Any) -> dict:
+    return {
+        "state": rules.SEEN, "priority": rules.NORMAL, "kind": rules.WORK, "buttons": ["open_logs"], "message": "",
+        "filing_error": "", "fix_error": "", "auto_start": {"state": "none", "why": ""}, "goal_id": "", "refiled": "",
+        **given,
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        # Only a sysadmin can fix a setup problem, whatever its priority.
+        {"kind": rules.SETUP},
+        # A problem with Muxxy's own systems, whatever its kind or priority.
+        {"kind": rules.DEFECT, "message": "the planner lost its connection: the database is not reachable"},
+        # A high defect someone must act on.
+        {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.SUGGESTED},
+        {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.FILED},
+        {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.REGRESSED},
+        {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.FILED, "goal_id": "g-1", "refiled": "regressed"},
+        # Something failed or was held.
+        {"filing_error": "the tracker refused it"},
+        {"kind": rules.DEFECT, "state": rules.FIXING, "fix_error": "the code host refused the branch"},
+        {"kind": rules.DEFECT, "state": rules.FILED, "auto_start": {"state": "held", "why": "a limit"}},
+        # An action is offered.
+        {"kind": rules.DEFECT, "state": rules.SUGGESTED, "buttons": ["file_issue", "dismiss"]},
+        {"kind": rules.DEFECT, "state": rules.FILED, "buttons": ["fix_it", "dismiss"]},
+    ],
+)
+def test_a_problem_that_needs_a_sysadmin_is_marked_for_attention(given: dict) -> None:
+    assert store.attention(_row(**given))
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        # A work problem, or a normal defect with nothing offered, is read, not acted on.
+        {},
+        {"kind": rules.DEFECT, "state": rules.SUGGESTED},
+        # A high defect whose goal is at work on it waits for no one.
+        {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.FILED, "goal_id": "g-1"},
+        {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.FIXING},
+        {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.FIX_MERGED},
+        {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.VERIFIED},
+        {"kind": rules.SETUP, "state": rules.FIXING},
+        # A high setup or outside outage is the outside system's; one dismissed waits until its dismissal ends.
+        {"kind": rules.OUTAGE, "priority": rules.HIGH},
+        {"kind": rules.SETUP, "state": rules.DISMISSED, "buttons": ["undismiss"], "filing_error": "x"},
+    ],
+)
+def test_a_problem_that_waits_for_no_one_is_not_marked_for_attention(given: dict) -> None:
+    assert not store.attention(_row(**given))
+
+
+def test_a_listed_row_holds_what_attention_reads(conn: psycopg.Connection) -> None:
+    _seed(
+        conn,
+        problem(1, 2, "sig-loud", level="ERROR", count=30, named=[], logger="l", path="p", line=1),
+        problem(2, 1, "sig-work", named=["t-61885281a206"], logger="l", path="p", line=2),
+    )
+    rows = {r["signature"]: r for r in store.listed(conn, now=NOW)}
+    assert store.attention(rows["sig-loud"]) and not store.attention(rows["sig-work"])

@@ -119,8 +119,10 @@ def test_a_sysadmin_goal_refuses_full_and_yolo_and_a_problem_that_is_not_kept():
     with pytest.raises(store.GoalError, match="Health page"), db.connect(autocommit=True) as conn:
         chosen = _settings()
         health_goals.create(conn, "no-such-signature", f"github:{REPO}#{_number()}", chosen)
-    off = _settings(enabled=False, off_because=("system_health.repo is empty: pick a repo",))
-    with pytest.raises(store.GoalError, match="pick a repo"), db.connect(autocommit=True) as conn:
+    off = _settings(enabled=False, off_because=("assignee is not set yet",))
+    # The refusal says what to do: where the settings are, when the reason says nothing of it.
+    remedied = "assignee is not set yet. Fix it under Configuration, System health"
+    with pytest.raises(store.GoalError, match=remedied), db.connect(autocommit=True) as conn:
         health_goals.create(conn, signature, f"github:{REPO}#{_number()}", off)
     with pytest.raises(store.GoalError, match="names no repo"), db.connect(autocommit=True) as conn:
         health_goals.create(conn, signature, f"github:{REPO}#{_number()}", _settings(repo=""))

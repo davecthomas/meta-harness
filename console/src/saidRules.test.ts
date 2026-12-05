@@ -25,6 +25,7 @@ const PERMANENT: Record<string, string> = {
   "components/Terminal.tsx": "a run's terminal output, shown as it ran",
   "terminal.ts": "a run's output, shown as it ran",
   "features/tasks/Changes.tsx": "a pull request's changes, shown as they are",
+  "features/admin/HealthCard.tsx": "a log line shown to a sysadmin as it was logged, with the ids it names",
 };
 
 function found(): Case[] {

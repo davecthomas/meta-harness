@@ -62,12 +62,13 @@ def _outage() -> Callable[[dict], bool]:
 
 
 def _filing() -> tuple[str, str]:
-    """How filing is done now (filing.mode), and why it is off when it is; the reason is empty otherwise."""
+    """How filing is done now (filing.mode), and why System health is off when it is, as the page's one sentence
+    beside its button to the settings (settings.stopped); empty otherwise."""
     try:
         settings = health_settings.current()
     except Exception as err:  # noqa: BLE001 - nothing is filed while the settings cannot be read
-        return filing.OFF, f"the System health settings could not be read: {err}. {health_settings.FIX}"
-    return filing.mode(settings), filing.refusal(settings) or ""
+        return filing.OFF, f"Muxxy files no issues until the System health settings can be read: {err}."
+    return filing.mode(settings), health_settings.stopped(settings)
 
 
 def _fixing() -> str:
@@ -108,20 +109,13 @@ def register(
         how, off_because = _filing()
         with app.state.pool.connection() as conn:
             found, quiet = store.listed(conn), store.listed(conn, quiet=True)
-        if how == filing.OFF:
-            # Nothing is filed while filing is off: the page says why, and offers no File issue.
-            for problem in (*found, *quiet):
-                problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
+        titles = filing.titles(
+            sorted({n for p in (*found, *quiet) for n in (*p["tasks"], *p["goals"])}), with_names=True
+        )
         fixing_off = _fixing()
         auto = _auto_start() if not fixing_off else "off"
-        if auto != "high":
-            # Nothing starts on its own: no row says it does, or why it waits.
-            for problem in (*found, *quiet):
-                problem["auto_start"] = {"state": "none", "why": ""}
-        if fixing_off:
-            # Nothing is started either, for the same reasons.
-            for problem in (*found, *quiet):
-                problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
+        for problem in (*found, *quiet):
+            _final(problem, how, fixing_off, auto)
         return {
             "problems": found,
             "quiet": quiet,
@@ -134,6 +128,9 @@ def register(
             # Whether a filed high defect starts its fix on its own (health/starting.py): high, or off while the
             # setting is off or nothing may start. A row's auto_start says whether it starts, or why it waits.
             "auto_start": auto,
+            # The title of each task and goal a problem names, by its id, with a task's short name after its title:
+            # what the page's search finds a problem by.
+            "titles": titles,
         }
 
     @app.post("/v1/sysadmin/health/{signature}/file", dependencies=[Depends(auth.admin_only)])
@@ -230,6 +227,21 @@ def register(
             except store.Refused as err:
                 raise HTTPException(status_code=422, detail=str(err)) from None
         return {"signature": signature, "kind": body.kind}
+
+
+def _final(problem: dict, how: str, fixing_off: str, auto: str) -> None:
+    """The problem as the page shows it now: the buttons and automatic start the settings leave it, and whether it
+    needs the sysadmin, which only those decide. Every problem the page serves goes through here."""
+    if how == filing.OFF:
+        # Nothing is filed while filing is off: the page says why, and offers no File issue.
+        problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
+    if auto != "high":
+        # Nothing starts on its own: no row says it does, or why it waits.
+        problem["auto_start"] = {"state": "none", "why": ""}
+    if fixing_off:
+        # Nothing is started either, for the same reasons.
+        problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
+    problem["attention"] = store.attention(problem)
 
 
 def _current(signature: str) -> str:

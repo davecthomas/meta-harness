@@ -83,7 +83,7 @@ function words(text: string, most: number): string {
   if (all.length <= most) return text;
   const cut = all.slice(0, most).join(" ");
   const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "));
-  return end > Math.floor(cut.length / 3) ? cut.slice(0, end + 1) : `${cut.replace(/[,;:]+$/, "")}…`;
+  return end > Math.floor(cut.length / 3) ? cut.slice(0, end + 1) : `${cut.replace(/[,;:.]+$/, "")}…`;
 }
 
 function cap(text: string): string {

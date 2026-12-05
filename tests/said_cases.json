@@ -151,5 +151,13 @@
       "standard": "The task failed on a problem outside it. Muxxy retries it at 13:41 UTC. Nothing is needed from you.",
       "yolo": "Muxxy retries it at 13:41 UTC."
     }
+  },
+  {
+    "raw": "the planner could not read the goal it was asked about because the database answered slowly and the request ran past the time it is given to finish the read. it tries again on the next pass and says so",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "The planner could not read the goal it was asked about because the database answered slowly and the request ran past the time it is given to finish the read…"
   }
 ]

@@ -180,7 +180,9 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
   );
 }
 
-// What was logged, folded to two lines with a Show all when it runs past them.
+// What was logged, folded to two lines with a Show all when it runs past them. It is shown as it was logged, ids
+// and all, for a sysadmin finding the task, goal or run it names: never cleaned into a sentence, which drops the
+// ids, and never cut, since the card folds it (saidRules.test.ts PERMANENT).
 function Message({ problem }: { problem: HealthProblem }) {
   const [open, setOpen] = useState(false);
   const [folds, setFolds] = useState(false);
@@ -193,9 +195,9 @@ function Message({ problem }: { problem: HealthProblem }) {
   return (
     <Box>
       {open ? (
-        <Text size="sm" component="div" style={BREAKS}><Said raw={problem.message} /></Text>
+        <Text size="sm" component="div" style={{ ...BREAKS, whiteSpace: "pre-wrap" }}>{problem.message}</Text>
       ) : (
-        <Text ref={box} size="sm" component="div" lineClamp={2} style={BREAKS}><Said raw={problem.message} inline /></Text>
+        <Text ref={box} size="sm" component="div" lineClamp={2} style={BREAKS}>{problem.message}</Text>
       )}
       {(folds || open) && (
         <Anchor component="button" type="button" size="xs" onClick={() => setOpen((o) => !o)}>{open ? "Show less" : "Show all"}</Anchor>

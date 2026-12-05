@@ -1936,7 +1936,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
-  `planner/health_api.py`) lists each problem of the week by kind, with Dismiss and a kind of their choosing, both
+  `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing
+  attention (`store.attention`), with a search and filters over the week, and with Dismiss and a kind of their choosing, both
   undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
   Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue

@@ -177,13 +177,14 @@ def refusal(health: health_settings.Settings) -> str | None:
     if not health.suggestions:
         return "suggestions are off, so Muxxy files nothing. Turn them on under Configuration, System health"
     if not health.enabled:
-        return f"System health is off: {'; '.join(health.off_because) or 'a setting is bad'}. {health_settings.FIX}"
+        return f"System health is off: {health_settings.off_saying(health.off_because)}"
     return None
 
 
-def titles(named: list[str]) -> dict[str, str]:
+def titles(named: list[str], with_names: bool = False) -> dict[str, str]:
     """The title of each goal and task named, by its id, so text quoted from one is replaced by the id. Empty for
-    those that cannot be read."""
+    those that cannot be read. with_names: a task's short name follows its title, for a search that finds it by
+    either."""
     goals = [n for n in named if n.startswith("g-")]
     tasks = [n for n in named if n.startswith("t-")]
     found: dict[str, str] = {}
@@ -196,7 +197,10 @@ def titles(named: list[str]) -> dict[str, str]:
                     ).fetchall()
                 )
             if tasks:
-                found.update(conn.execute("SELECT id, title FROM tasks.task WHERE id = ANY(%s)", (tasks,)).fetchall())
+                column = "concat_ws(' · ', title, name)" if with_names else "title"
+                found.update(
+                    conn.execute(f"SELECT id, {column} FROM tasks.task WHERE id = ANY(%s)", (tasks,)).fetchall()
+                )
     except psycopg.Error as err:
         log.info("system health could not read the titles of %s, so only their quoted text is masked: %s", named, err)
     return {k: str(v) for k, v in found.items() if v}
