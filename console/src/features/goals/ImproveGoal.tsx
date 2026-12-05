@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-46c9a7c1ad78:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { Alert, Anchor, Button, Group, List, Stack, Text } from "@mantine/core";
 import { IconSparkles } from "@tabler/icons-react";
@@ -8,7 +9,7 @@ import type { EnrichRequest, GoalProposal } from "./api";
 import { SubTitle } from "../../components/ui";
 
 function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return errorText(err);
 }
 
 // "Improve with AI" beside a goal's description. A model writes a more detailed statement and it replaces the

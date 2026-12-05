@@ -1,8 +1,8 @@
+import { HoldLine } from "./HoldLine";
 import { Group, Text } from "@mantine/core";
 import { IconHourglass, IconLock } from "@tabler/icons-react";
 import type { Task } from "../../api";
 import { TaskName } from "../../components/TaskName";
-import { holdWords } from "./hold";
 
 // Why a queued or blocked task waits, in one line, wherever a task is listed: a card on a goal's board, a
 // row of the task table. Waiting so two tasks never change the same files at once is a reason to wait, and
@@ -34,7 +34,7 @@ export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "depen
           , which {holders.length === 1 ? "is" : "are"} changing the same files
         </Text>
       ) : (
-        <Text size="xs" c="dimmed">{holdWords(task.held).line}</Text>
+        <Text size="xs" c="dimmed"><HoldLine held={task.held} /></Text>
       )}
     </Group>
   );

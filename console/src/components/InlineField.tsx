@@ -1,7 +1,8 @@
 import { type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ActionIcon, Badge, Box, Checkbox, Code, Group, Loader, NumberInput, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea } from "@mantine/core";
 import { IconPencil } from "@tabler/icons-react";
-import { errorText } from "./ReadFailed";
+import { errorMore, errorText } from "./ReadFailed";
+import { Details } from "./Said";
 
 // What a commit answers: nothing when the value is taken, or the reasons it is refused. A thrown error refuses too.
 export type CommitResult = void | null | undefined | string | string[];
@@ -104,6 +105,8 @@ export function InlineField(props: InlineFieldProps) {
   const [draft, setDraft] = useState<any>(null);
   const [search, setSearch] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
+  // What an error that was no API answer said of itself, shown under Details.
+  const [more, setMore] = useState("");
   const [hover, setHover] = useState(false);
   const [saved, setSaved] = useState(false);
   // A switch's or the checkboxes' value while its commit is in flight.
@@ -187,6 +190,7 @@ export function InlineField(props: InlineFieldProps) {
       flash();
     } catch (err) {
       setErrors([errorText(err)]);
+      setMore(errorMore(err));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -295,6 +299,7 @@ export function InlineField(props: InlineFieldProps) {
             </Group>
           )}
           {shownReasons.map((r) => <Text key={r} size="xs" c="red" role="alert">{r}</Text>)}
+          {errors.length > 0 && more && <Details>{more}</Details>}
           {!busy && !shownReasons.length && <SaveHint multiline={multiline} />}
         </Stack>
       </Box>

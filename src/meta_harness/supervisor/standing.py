@@ -86,7 +86,7 @@ def forget(conn: psycopg.Connection, keep: list[str]) -> None:
     conn.execute("DELETE FROM supervisor.standing WHERE NOT (task_id = ANY(%s))", (keep,))
 
 
-def for_tasks(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
+def for_tasks(conn: psycopg.Connection, task_ids: list[str], autonomy: dict[str, str] | None = None) -> dict[str, dict]:
     """Each of these tasks' standing as the Task API serves it. A task with none is left out. `outside` is the
     id of the outside system the task waits on, or None.
 
@@ -121,7 +121,8 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
             "outside": (row["system"] or None) if row["owner"] == "outside" else None,
             # What a person reads for the standing, at every voice (said.py `served`): the decision's sentence, or
             # for a row from before kinds, its reason cleaned.
-            "said": said.served(row["reason"], row["kind"], row["facts"]),
+            # autonomy: each task's goal's level, at which Assertive and YOLO read one sentence.
+            "said": said.served(row["reason"], row["kind"], row["facts"], (autonomy or {}).get(row["task_id"])),
         }
         for row in rows
     }
@@ -148,5 +149,5 @@ def unread() -> dict:
     }
 
 
-def get(conn: psycopg.Connection, task_id: str) -> dict | None:
-    return for_tasks(conn, [task_id]).get(task_id)
+def get(conn: psycopg.Connection, task_id: str, autonomy: str | None = None) -> dict | None:
+    return for_tasks(conn, [task_id], {task_id: autonomy} if autonomy else None).get(task_id)

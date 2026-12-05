@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from meta_harness import said as plain_words
 from meta_harness.config import ai_models
 from meta_harness.config import api as config_api
 
@@ -108,6 +109,7 @@ def test_services_that_read_files_keep_their_files_model(monkeypatch):
 
 def test_the_page_lists_each_job_once_and_every_model_the_library_knows():
     app = FastAPI()
+    plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     app.include_router(config_api.router(lambda: None, lambda: "op@example.com", events=None))
     client = TestClient(app)
 

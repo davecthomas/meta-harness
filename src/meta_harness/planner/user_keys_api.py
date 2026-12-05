@@ -226,7 +226,7 @@ async def register(email: str, transport: httpx.AsyncBaseTransport | None = None
         except ValueError:
             said = {}
         why = capped(str(said.get("detail") or said.get("error") or answer.text))
-        raise ProfileError(f"the HTTP Gateway refused the keys ({answer.status_code}): {why}")
+        raise ProfileError(f"the HTTP Gateway refused the keys ({answer.status_code}): `{why}`")
     return str(answer.json().get("content_hash") or "")
 
 

@@ -43,7 +43,8 @@ def capped(reason: str, cap: int = REASON_CAP) -> str:
     if len(reason) <= cap:
         return reason
     head = reason[:cap]
-    ends = [m.end() for m in _SENTENCE_END.finditer(head)]
+    # Read one character past the cap, so a period at the cap that the reason goes on from (1.25) is no end.
+    ends = [m.end() for m in _SENTENCE_END.finditer(reason[: cap + 1]) if m.end() <= cap]
     return head[: ends[-1]] if ends else head.rstrip()
 
 
@@ -67,8 +68,8 @@ _SCRUB: list[tuple[re.Pattern[str], str]] = [
     ),
     # JSON bodies.
     (re.compile(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", re.S), ""),
-    # "(mergeable_state blocked)" and the like.
-    (re.compile(r"\(\s*[a-z]+(?:_[a-z]+)+ [\w-]+\s*\)"), ""),
+    # "(mergeable_state blocked)", "(max_tokens)" and the like.
+    (re.compile(r"\(\s*[a-z]+(?:_[a-z]+)+(?: [\w-]+)?\s*\)"), ""),
     # A bare request line: "GET /repos/o/r/pulls/9".
     (re.compile(r"\b(?:GET|PUT|POST|PATCH|DELETE) /\S+"), ""),
     # A harness profile and model, with the word that leads to it: "by harness:pi-review/claude:claude-opus-5-5".
@@ -912,6 +913,15 @@ def refs(kind: str | None, facts: dict[str, Any] | None, text: str) -> list[dict
     return [ref for ref in found if ref["label"] in text]
 
 
+def link_pull(served_as: dict[str, Any] | None, pr_url: str | None) -> None:
+    """Give each pull request the served sentence names the task's own address, in place: a record's facts hold
+    the pull request's number and not its URL, which the task does."""
+    for part in (served_as or {}, (served_as or {}).get("details") or {}):
+        for ref in part.get("refs") or []:
+            if ref.get("type") == "pull_request" and not ref.get("address"):
+                ref["address"] = str(pr_url or "")
+
+
 # The levels of autonomy whose owner asked not to be asked: Assertive and YOLO (supervisor/rules.py ASKS_NOBODY).
 # At these a served sentence is one sentence.
 BRIEF_AT = ("full", "yolo")
@@ -1008,20 +1018,22 @@ def served(
         # When what the sentence says happens next is due, for a page to show in the reader's own time.
         "until": str((facts or {}).get("until") or "") or None,
         # Each issue, task, pull request or goal the sentence names, for the console to draw as a link.
-        "refs": refs(kind, facts, text),
+        # A label only some voices write is still a ref: the page draws the reader's voice.
+        "refs": refs(kind, facts, " ".join((text, *every.values()))),
     }
     if autonomy not in BRIEF_AT:
         return out
     short = brief(raw, None, kind, facts)
+    briefs = {
+        f"{tone}.{detail}": brief(raw, {"tone": tone, "detail": detail}, kind, facts)
+        for tone in voice_settings.TONES
+        for detail in voice_settings.DETAILS
+    }
     return {
         **out,
         "text": short,
-        "wordings": {
-            f"{tone}.{detail}": brief(raw, {"tone": tone, "detail": detail}, kind, facts)
-            for tone in voice_settings.TONES
-            for detail in voice_settings.DETAILS
-        },
-        "refs": refs(kind, facts, short),
+        "wordings": briefs,
+        "refs": refs(kind, facts, " ".join((short, *briefs.values()))),
         "autonomy": autonomy,
         "details": {"text": text, "wordings": every, "refs": out["refs"]},
     }
@@ -1077,6 +1089,200 @@ def held_served(raw: str | None, hold: str) -> dict[str, Any] | None:
         for detail in voice_settings.DETAILS
     }
     return {"text": held_text(hold), "raw": raw, "kind": f"held_{hold}", "wordings": every, "until": None, "refs": []}
+
+
+# Why the scheduler holds a queued task (scheduler/holds.py kinds), and what a queued task nothing holds waits
+# for (`next`): what it waits for, then what lifts it. `WAITS_SHORT` is each in a few words, for a list's row.
+WAITS: dict[str, Kind] = {
+    "next": Kind("This task is next to start.", "Nothing is needed from you."),
+    "repo_area": Kind("Another task is changing the same files.", "This one starts when that task finishes."),
+    "goal_parallel": Kind(
+        "Its goal already has as many tasks running as it allows.", "This one starts when one finishes."
+    ),
+    "system_parallel": Kind(
+        "Muxxy is running as many users' tasks as it allows.", "This one starts when one finishes."
+    ),
+    "system_lane": Kind("The task slots kept for system health are all in use.", "This one starts when one finishes."),
+    "system_lane_none": Kind(
+        "No task slots are kept for system health.", "Set System health tasks in the task policy to start it."
+    ),
+    "goal_unread": Kind("Muxxy could not read its goal, so it waits.", "Muxxy reads the goal again by itself."),
+    "goal_budget": Kind("Its goal is out of budget.", "Raise the budget to carry on."),
+    "goal_status": Kind("Its goal is {status}.", "Resume the goal to start it."),
+    "goal_restarting": Kind("Its goal is starting again.", "This one starts once the goal has."),
+    "kill_switch": Kind("All work is stopped.", "The banner at the top says why."),
+    "draining": Kind("A deploy is in progress.", "This one starts when it ends."),
+    "start_failed": Kind("It failed to start.", "Muxxy starts it again by itself."),
+}
+WAITS_SHORT: dict[str, str] = {
+    "next": "next to start",
+    "repo_area": "waiting for a task that changes the same files",
+    "goal_parallel": "waiting for a running task to finish",
+    "system_parallel": "waiting for a running task to finish",
+    "system_lane": "waiting for a system health slot",
+    "system_lane_none": "no system health slots",
+    "goal_unread": "waiting to read its goal",
+    "goal_budget": "goal is out of budget",
+    "goal_status": "goal is {status}",
+    "goal_restarting": "goal is restarting",
+    "kill_switch": "all work is stopped",
+    "draining": "waiting for a deploy to finish",
+    "start_failed": "failed to start, starting again",
+}
+
+
+def waits_kind(kind: str, detail: dict[str, Any] | None = None, restarting: bool = False) -> str:
+    """The sentence a scheduler hold reads by (`WAITS`): its kind, with the two that say more than their kind."""
+    if kind == "goal_status" and restarting:
+        return "goal_restarting"
+    if kind == "system_lane" and (detail or {}).get("slots") == 0:
+        return "system_lane_none"
+    return kind
+
+
+def waits_served(
+    raw: str | None, kind: str, detail: dict[str, Any] | None = None, restarting: bool = False
+) -> dict[str, Any]:
+    """What a page draws for a queued task's wait, in `served`'s shape with `short` beside it: the sentence for its
+    kind at every voice, and the scheduler's reason whole as `raw`. A kind `WAITS` lacks is the reason cleaned."""
+    raw = (raw or "").strip()
+    name = waits_kind(kind, detail, restarting)
+    known = WAITS.get(name)
+    if known is None:
+        return {**served(raw), "kind": None, "short": "waiting"}
+    status = str((detail or {}).get("status") or "not active")
+
+    def text(tone: str) -> str:
+        parts = (known.what.format(status=status), known.next.format(status=status))
+        return _tone(" ".join(_sentence(part) for part in parts if part), tone)
+
+    every = {f"{tone}.{detail_}": text(tone) for tone in voice_settings.TONES for detail_ in voice_settings.DETAILS}
+    return {
+        "text": text(voice_settings.of({"voice": {}})["tone"]),
+        "raw": raw,
+        "kind": f"waits_{name}",
+        "wordings": every,
+        "until": None,
+        "refs": [],
+        "short": WAITS_SHORT[name].format(status=status),
+    }
+
+
+# What the Goal Planner's panel says about its own updates (planner/updates.py serves these with a goal's
+# updates): none yet, the goal moved since the last, the person just acted, the plan is another version, a new
+# plan is being written, and the goal has had every update the configuration allows. The planner speaks as I.
+UPDATES: dict[str, Kind] = {
+    "first": Kind("Your planner is looking at this goal.", "Its first update comes once it has read the goal."),
+    "moved": Kind("This goal just changed.", "I am writing what changed."),
+    "acted": Kind("Done.", "I am writing what changed."),
+    "replaced": Kind(
+        "I wrote this about version {then} of the plan.",
+        "The plan is now version {now}, and I am writing what changed.",
+    ),
+    "replanning": Kind(
+        "I am writing a new version of the plan.", "Nothing about the plan needs you until the new one is ready."
+    ),
+    "paused": Kind("I wrote this before the goal was paused.", "Resume the goal to have it carry on."),
+    "capped": Kind(
+        "This goal has had its {most} updates, so I write no more for it.",
+        "Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+    ),
+}
+
+
+def updates_served(facts: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """Each sentence of `UPDATES` in `served`'s shape, at every voice, for the panel to draw the one that fits.
+    facts: `then` and `now`, the plan's versions, and `most`, the updates a goal may have."""
+    known = {"then": "", "now": "", "most": "", **{k: v for k, v in (facts or {}).items() if v is not None}}
+
+    def text(kind: Kind, tone: str) -> str:
+        parts = (kind.what.format(**known), kind.next.format(**known))
+        said = _tone(" ".join(_sentence(part) for part in parts if part), tone)
+        return said if tone == "formal" else said.replace("I am ", "I'm ")
+
+    default = voice_settings.of({"voice": {}})["tone"]
+    return {
+        name: {
+            "text": text(kind, default),
+            "raw": "",
+            "kind": f"updates_{name}",
+            "wordings": {
+                f"{tone}.{detail}": text(kind, tone)
+                for tone in voice_settings.TONES
+                for detail in voice_settings.DETAILS
+            },
+            "until": None,
+            "refs": [],
+        }
+        for name, kind in UPDATES.items()
+    }
+
+
+# What a page says where Muxxy's own text had every sentence left out by the text rule (`checked`).
+NOT_PLAIN = "What I wrote here did not come out in plain words, so I left it out."
+
+
+def fixed(text: str, raw: str | None = "", kind: str | None = None) -> dict[str, Any]:
+    """A sentence this code wrote whole, in the shape `served` gives: the same words at every detail, each tone's
+    contractions, and what the record holds in `raw` for a page to show under Details."""
+    return {
+        "text": text,
+        "raw": (raw or "").strip(),
+        "kind": kind,
+        "wordings": {
+            f"{tone}.{detail}": _tone(text, tone) for tone in voice_settings.TONES for detail in voice_settings.DETAILS
+        },
+        "until": None,
+        "refs": [],
+    }
+
+
+def not_plain(as_written: str | None = "") -> dict[str, Any]:
+    """The served sentence for a page's text that the rule left nothing of: it says so, at every tone, with the
+    text as written in `raw`, which a page shows under Details."""
+    return fixed(NOT_PLAIN, as_written, "not_plain")
+
+
+# How the Task Manager's panel on a task opens, by who has the task: said before the standing's own sentence.
+PANEL_OPENS = {
+    "operator": "I need you on this one.",
+    "supervisor": "I have this one.",
+    "workflow": "Nothing for you to do: the task is running.",
+    "scheduler": "Nothing for you to do: the task is waiting its turn.",
+    "planner": "Nothing for you to do: the Goal Planner has it.",
+    # Said with the system's name by the page.
+    "outside": "",
+}
+PANEL_OVER = "Nothing for you to do: this task is over."
+PANEL_SET_ASIDE = "I set this one aside. The goal goes on without it."
+# The fewest words the standing's own sentence keeps before the count of tries gives way to it.
+_PANEL_LEAST = 12
+
+
+def panel(
+    body: dict[str, Any] | None, owner: str, attempts: int = 0, over: bool = False, set_aside: bool = False
+) -> dict[str, Any]:
+    """The Task Manager's panel on a task, within one voice budget: its opening, the standing's sentence (`body`,
+    as `served` gave it) and how many times Muxxy has acted, together no more words than the reader's detail
+    allows (`WORDS`), whatever the panel joins. The sentence is cut to what the opening leaves, and the count of tries
+    ends it only where the sentence keeps `_PANEL_LEAST` words beside it. The page draws these and trims nothing."""
+    opening = PANEL_OVER if over else PANEL_SET_ASIDE if set_aside else PANEL_OPENS.get(owner, "")
+    acted = ""
+    if owner == "supervisor" and attempts > 0 and not over and not set_aside:
+        acted = f"I have acted on it {attempts} {'time' if attempts == 1 else 'times'}."
+    body = body or {}
+    used = len(opening.split())
+    tries = len(acted.split())
+
+    def fits(text: str, detail: str) -> str:
+        left = max(WORDS[detail] - used, 1)
+        if acted and min(len(text.split()), _PANEL_LEAST) + tries <= left:
+            return f"{_words(text, left - tries)} {acted}".strip()
+        return _words(text, left)
+
+    wordings = {key: fits(str(text), key.rsplit(".", 1)[-1]) for key, text in (body.get("wordings") or {}).items()}
+    text = fits(str(body.get("text") or ""), voice_settings.of({"voice": {}})["detail"])
+    return {"opening": opening, "said": {**body, "text": text, "wordings": wordings}}
 
 
 def sentences(text: str) -> int:

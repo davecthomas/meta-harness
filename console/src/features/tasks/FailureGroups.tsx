@@ -1,3 +1,4 @@
+import { AsWritten, Said } from "../../components/Said";
 import { useState } from "react";
 import { Anchor, Code, Collapse, Group, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
@@ -61,10 +62,10 @@ function Failure({ group, onChanged }: { group: FailureGroup; onChanged?: () => 
           : <Text key={i.key} span size="sm" fw={600}>{i.name}</Text>))}
       </Group>
       <Text size="sm">
-        {diagnosis.summary}{items.length > 1 && ` (${items.length} tasks)`}
+        <Said raw={diagnosis.summary} inline />{items.length > 1 && <Text span c="dimmed"> ({items.length} tasks)</Text>}
       </Text>
-      <Text size="sm">{diagnosis.cause}</Text>
-      <Text size="sm"><Text span fw={600}>What to do:</Text> {diagnosis.fix}</Text>
+      <Text size="sm"><Said raw={diagnosis.cause} inline /></Text>
+      <Text size="sm"><Text span fw={600}>What to do:</Text> <Said raw={diagnosis.fix} inline /></Text>
       <Group gap="sm">
         {single?.task?.standing?.recommended ? (
           <TaskMoves task={single.task} moves={offeredMoves(single.task)} onChanged={onChanged} />
@@ -84,7 +85,7 @@ function Failure({ group, onChanged }: { group: FailureGroup; onChanged?: () => 
         )}
       </Group>
       <Collapse expanded={open}>
-        <Code block>{moneyText(diagnosis.detail)}</Code>
+        <AsWritten><Code block>{moneyText(diagnosis.detail)}</Code></AsWritten>
       </Collapse>
     </Stack>
   );

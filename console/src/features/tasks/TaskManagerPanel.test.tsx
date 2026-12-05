@@ -6,7 +6,8 @@ import type { Task, TaskStanding } from "../../api";
 import { theme } from "../../theme";
 import { TaskManagerPanel } from "./TaskManagerPanel";
 import { TaskFailure } from "./TaskFailure";
-import { leaks } from "../../said";
+import { leaks, sayServed, type Served } from "../../said";
+import PANEL from "../../../../tests/panel_cases.json";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -27,8 +28,20 @@ function standing(over: Partial<TaskStanding>): TaskStanding {
   return { recommended: asked ? made.moves?.[0] ?? null : null, ...made };
 }
 
+// The panel as the server serves it (said.py `panel`): its opening, then the sentence with the count of tries.
+// tests/test_said.py holds the server to the same openings (tests/panel_cases.json).
+function panelOf(s: TaskStanding, running?: string): TaskStanding["panel"] {
+  const opening = s.over ? PANEL.over : s.situation === "set_aside" ? PANEL.set_aside : (PANEL.opens as Record<string, string>)[s.owner] ?? "";
+  const acted = s.owner === "supervisor" && s.attempts > 0 ? ` I have acted on it ${s.attempts} ${s.attempts === 1 ? "time" : "times"}.` : "";
+  const body = s.owner === "workflow" && running ? running : s.said?.wordings?.["casual.low"] ?? s.reason;
+  const text = sayServed({ raw: body }) + acted;
+  return { opening, said: { ...(s.said ?? {}), raw: body, text, wordings: { "casual.low": text } } as Served };
+}
+
 function show(over: Partial<TaskStanding>, status = "review_unresolved", failure = false) {
-  const task = { id: "t-1", status, status_reason: "the review loop used its 3 fix rounds", pr_url: PR, goal_id: "g-1", complexity: "high", max_usd: "20.00", external_ref: "jira:ABC-1", standing: standing(over) } as unknown as Task;
+  const stood = standing(over);
+  stood.panel = panelOf(stood, "the review loop used its 3 fix rounds");
+  const task = { id: "t-1", status, status_reason: "the review loop used its 3 fix rounds", pr_url: PR, goal_id: "g-1", complexity: "high", max_usd: "20.00", external_ref: "jira:ABC-1", standing: stood } as unknown as Task;
   const sent: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     sent.push(`${init?.method ?? "GET"} ${url} ${init?.body ?? ""}`.trim());

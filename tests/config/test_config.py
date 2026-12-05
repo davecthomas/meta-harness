@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from meta_harness import said as plain_words
 from meta_harness import db, migrations
 from meta_harness.config import api as config_api
 from meta_harness.config import ai_models, kinds, store
@@ -57,6 +58,7 @@ class Events:
 def client():
     events = Events()
     app = FastAPI()
+    plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     app.state.pool = db.pool()
     app.include_router(config_api.router(lambda: app.state.pool, lambda: "op@example.com", events))
     with TestClient(app) as test_client:

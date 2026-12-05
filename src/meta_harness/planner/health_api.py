@@ -23,8 +23,9 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from meta_harness import auth, db, outbound, outside
+from meta_harness import auth, db, outbound, outside, owners
 from meta_harness.health import filing, fixing, rules, store
+from meta_harness.health import schedule as fix_schedule
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions
 
@@ -140,8 +141,11 @@ def register(
         )
         fixing_off = _fixing()
         auto = _auto_start() if not fixing_off else "off"
+        # A fix merges only in the schedule's off hours: outside them, a problem being fixed says when they begin.
+        opens = fix_schedule.merge_opens({"audience": owners.SYSADMIN})
         for problem in (*found, *quiet):
             _final(problem, how, fixing_off, auto)
+            problem["merges_at"] = opens if problem.get("goal_id") and not problem.get("fix") else ""
         return {
             "problems": found,
             "quiet": quiet,

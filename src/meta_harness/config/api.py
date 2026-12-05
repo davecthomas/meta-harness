@@ -73,7 +73,8 @@ def router(
     def kind_or_404(kind: str) -> str:
         if kind not in KINDS:
             raise HTTPException(
-                status_code=404, detail=f"no configuration kind {kind}; the kinds are {', '.join(KINDS)}"
+                status_code=404,
+                detail=f"no configuration kind `{kind}`; the kinds are {', '.join(f'`{name}`' for name in KINDS)}",
             )
         return kind
 

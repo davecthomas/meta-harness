@@ -1,3 +1,5 @@
+import { HoldLine } from "./HoldLine";
+import { Said } from "../../components/Said";
 import { useEffect, useState } from "react";
 import { Alert, Anchor, Group, Stack, Text } from "@mantine/core";
 import { IconHourglass } from "@tabler/icons-react";
@@ -5,7 +7,6 @@ import { Link } from "react-router-dom";
 import { api, type IssueProgress, type Task } from "../../api";
 import { IssueLink, StatusBadge, when } from "../../components/ui";
 import { RaiseGoalBudget } from "../goals/budget";
-import { holdWords } from "./hold";
 import { TaskName } from "../../components/TaskName";
 
 // A task that has not started says why at the top of its page in a sentence, and what would start it: the action
@@ -19,13 +20,13 @@ const TaskLinks = ({ ids }: { ids: string[] }) => (
 );
 
 // In a list or on a card: why a queued or blocked task waits, in a line. Null for a task that does not wait.
-export function waitReason(task: Pick<Task, "status" | "held" | "depends_on">): string | null {
+export function waitReason(task: Pick<Task, "status" | "held" | "depends_on" | "starts">): string | null {
   if (task.status === "blocked") {
     const n = task.depends_on?.length ?? 0;
     return n ? `waiting for ${n} ${n === 1 ? "issue" : "issues"} to close` : "waiting for other issues to close";
   }
   if (task.status !== "queued") return null;
-  return task.held ? holdWords(task.held).short : "starts in a moment";
+  return task.held ? (task.held.said?.short ?? "waiting") : (task.starts?.short ?? "waiting to start");
 }
 
 function Blocked({ task }: { task: Task }) {
@@ -84,19 +85,18 @@ export function WaitingToStart({ task, onChanged }: { task: Task; onChanged?: ()
   if (task.status !== "queued" && task.status !== "blocked") return null;
   // A task with a pull request has run before: it waits to carry on, not to start.
   const title = task.pr_url ? "Waiting its turn" : "Waiting to start";
-  const words = task.held ? holdWords(task.held) : null;
   return (
     <Alert color="blue" title={title} icon={<IconHourglass size={18} />} mb="md" data-testid="waiting-to-start">
       {task.status === "blocked" ? (
         <Blocked task={task} />
-      ) : words ? (
+      ) : task.held ? (
         <Stack gap="xs" align="flex-start">
-          <Text size="sm">{words.line}</Text>
+          <Text size="sm" component="div"><HoldLine held={task.held} inline={false} /></Text>
           <Action task={task} onChanged={onChanged} />
           <Text size="sm" c="dimmed">{task.held?.yours ? "" : "Nothing for you to do. "}Waiting since {when(task.held!.since)}.</Text>
         </Stack>
       ) : (
-        <Text size="sm">It starts in a moment. Nothing for you to do.</Text>
+        <Text size="sm"><Said served={task.starts} inline /></Text>
       )}
     </Alert>
   );

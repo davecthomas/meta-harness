@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import type { ReactNode } from "react";
 import { Text } from "@mantine/core";
 import { ApiError } from "../../api";
@@ -15,7 +16,7 @@ export function refusal(err: unknown): string {
       return err.detail;
     }
   }
-  return err instanceof Error ? err.message : String(err);
+  return errorText(err);
 }
 
 // A commit for InlineField from a save that throws when refused: the refusal becomes the reason under the input.

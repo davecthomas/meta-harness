@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from meta_harness import said as plain_words
 from meta_harness.config import api as config_api
 from meta_harness.config import images
 from meta_harness.run_service.paths import REPO_ROOT
@@ -24,6 +25,7 @@ class Events:
 def client() -> Iterator[TestClient]:
     """The configuration API with no database: listing the images reads none."""
     app = FastAPI()
+    plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     app.include_router(config_api.router(lambda: None, lambda: "op@example.com", Events()))
     with TestClient(app) as test_client:
         yield test_client

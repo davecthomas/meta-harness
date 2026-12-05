@@ -299,7 +299,7 @@ def parallel_reason(max_parallel: int | None) -> str | None:
     """Why a goal cannot take this parallel limit: one above the system's."""
     system = system_max_parallel()
     if max_parallel is not None and system is not None and max_parallel > system:
-        return f"max_parallel {max_parallel} is more than the system's {system}; a goal may only lower it"
+        return f"`max_parallel` {max_parallel} is more than the system's {system}; a goal may only lower it"
     return None
 
 
@@ -1265,7 +1265,7 @@ def create_app(
                     entry["patch"] = f"could not read the workspace: {err}"
             shown.append(entry)
         waiting = (
-            task["status"] == "running" and not task.get("pr_url") and "pick one" in (task.get("status_reason") or "")
+            task["status"] == "running" and not task.get("pr_url") and task.get("reason_kind") == "attempts_to_pick"
         )
         return {"task_id": task_id, "waiting": waiting, "attempts": shown}
 
@@ -2100,7 +2100,7 @@ def create_app(
                 log.error("goal %s: could not tell whether its update is current: %s", goal_id, err)
         # A goal that has had all the updates the configuration allows gets no more: trying again on every read
         # of the page only logged the same refusal every 15 seconds (2026-12-02). A raised limit lets it write.
-        capped = updates.CAPPED in app.state.update_errors.get(goal_id, "") and updates.at_cap(goal_id)
+        capped = await asyncio.to_thread(updates.at_cap, goal_id)
         if moved and goal_id not in app.state.updates_writing and not capped:
             app.state.updates_writing.add(goal_id)
 
@@ -2117,12 +2117,28 @@ def create_app(
             task = asyncio.create_task(rewrite())
             app.state.update_tasks.add(task)
             task.add_done_callback(app.state.update_tasks.discard)
+        written = await asyncio.to_thread(updates.latest, goal_id)
+        standing = await asyncio.to_thread(updates.plan_standing, goal)
+        most = int(updates.settings()["max_per_goal"])
         return {
             # True: the goal has moved since the latest update, which is shown as the one before, not as now.
             "stale": moved,
-            "updates": await asyncio.to_thread(updates.latest, goal_id),
+            "updates": written,
             # Where the plan stands now: an update written about a version since replaced asks nothing.
-            "plan": await asyncio.to_thread(updates.plan_standing, goal),
+            "plan": standing,
+            # The goal has had every update the configuration allows: no more is written, and the panel says so
+            # in place of saying one is on its way.
+            "capped": bool(written) and int(written[0].get("number") or 0) >= most,
+            # A paused goal gets no update: the panel says its latest one is from before the pause.
+            "paused": goal["status"] == "paused" and bool(written),
+            # The panel's own sentences about its updates, as the server says them (said.py UPDATES).
+            "says": plain_words.updates_served(
+                {
+                    "then": (written[0].get("plan_version") if written else None),
+                    "now": (standing or {}).get("version"),
+                    "most": most,
+                }
+            ),
             # What the goal needs now, from the one list every page reads: the panel's rows and buttons.
             "needs": (await asyncio.to_thread(needs.by_id, goal_id, tasks))[1]
             if goal["status"] not in ("met", "canceled")

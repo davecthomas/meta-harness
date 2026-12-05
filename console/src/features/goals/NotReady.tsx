@@ -1,6 +1,7 @@
+import { IssueLink } from "../../components/ui";
 import { useEffect, useState } from "react";
-import { Alert, Anchor, Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
-import { api, issueUrl, refLabel, type IssueProgress } from "../../api";
+import { Alert, Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
+import { api, type IssueProgress } from "../../api";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import { goalChanged } from "./goalSync";
@@ -10,11 +11,10 @@ import { goalChanged } from "./goalSync";
 export const notReady = (issues: IssueProgress[]): IssueProgress[] => issues.filter((i) => i.waits_for_status);
 
 function Issue({ issue }: { issue: IssueProgress }) {
-  const url = issueUrl(issue.ref);
   return (
     <>
-      {issue.title || refLabel(issue.ref)}{" "}
-      {url ? <Anchor href={url} target="_blank" rel="noreferrer" size="xs" ff="monospace">{refLabel(issue.ref)}</Anchor> : <Text span size="xs" ff="monospace">{refLabel(issue.ref)}</Text>}{" "}
+      {issue.title ? `${issue.title} ` : ""}
+      <IssueLink issueRef={issue.ref} mono />{" "}
       <Text span size="xs" c="dimmed">{issue.tracker_status}</Text>
     </>
   );

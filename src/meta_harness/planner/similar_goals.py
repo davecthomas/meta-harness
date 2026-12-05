@@ -203,8 +203,8 @@ def register(
     def answer(body: AnswerIn, who: str = Depends(operator)) -> dict:
         """What the operator said of a goal they were shown."""
         if body.answer not in ANSWERS or body.answer == "shown":
-            allowed = ", ".join(a for a in ANSWERS if a != "shown")
-            raise HTTPException(status_code=422, detail=f"answer must be one of {allowed}")
+            allowed = ", ".join(f"`{a}`" for a in ANSWERS if a != "shown")
+            raise HTTPException(status_code=422, detail=f"`answer` must be one of {allowed}")
         # An answer is about a goal the user was shown, which is one of their own: one about any other goal
         # would put an event in that goal's history.
         if not _sees(body.goal_id):

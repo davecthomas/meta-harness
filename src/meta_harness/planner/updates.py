@@ -36,8 +36,9 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import assignees, drafting, planning, plans, ready, splits, store, voice, yolo
 from meta_harness.planner.actions import ACTIONS, STATE_ACTIONS, actionable  # noqa: F401 - the names an update's callers use
 from meta_harness.run_service import writing
-from meta_harness.run_service.shared import NO_REVIEWER
 from meta_harness.supervisor import ledger
+from meta_harness.supervisor import failures
+from meta_harness.said import capped
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -246,7 +247,7 @@ def stage(link: dict, task: dict | None, auto_merge: bool) -> str:
             )
         return "an agent is writing the change. Nothing is needed from the operator"
     if status == "ready":
-        if str(task.get("status_reason") or "").startswith(NO_REVIEWER):
+        if failures.of(task).unreviewed:
             return "no model could review its pull request. It waits on the operator to review and merge it"
         if auto_merge:
             return "its pull request passed review and merges itself. Nothing is needed from the operator"
@@ -284,7 +285,7 @@ def facts(
                 "state": link["state"],
                 "task": (task or {}).get("status"),
                 "where_it_stands": stage(link, task, bool(goal.get("auto_merge"))),
-                "task_reason": ((task or {}).get("status_reason") or "")[:300] or None,
+                "task_reason": capped((task or {}).get("status_reason") or "") or None,
                 "waiting_on_operator_for": (task or {}).get("waiting_on"),
                 "pull_request": (task or {}).get("pr_url"),
                 "held": None if splits.is_replaced(link) or link.get("set_aside") else link.get("held_reason"),
@@ -428,7 +429,7 @@ async def write_update(
         except httpx.HTTPError as err:
             raise UpdateError(f"the HTTP Gateway is unreachable: {err}") from err
     if response.status_code != 200:
-        raise UpdateError(f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}")
+        raise UpdateError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}")
     result = response.json()
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
@@ -453,10 +454,6 @@ async def write_update(
 def _row(row: dict) -> dict:
     row["created_at"] = row["created_at"].isoformat()
     return row
-
-
-# The setting a goal's share of updates is held to, named in the refusal so the page can say what to raise.
-CAPPED = "updates.max_per_goal"
 
 
 def at_cap(goal_id: str) -> bool:
@@ -519,7 +516,11 @@ async def _checked(written: Written) -> dict | None:
     looked at nothing."""
     where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
     texts = [written.headline, written.body, written.next, *(str(need.get("what") or "") for need in written.needs_you)]
-    checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))
+    try:
+        checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))
+    except outbound.Blocked as err:
+        log.warning("an update was left out: %s", err, extra={"problem": "work"})
+        raise UpdateError("the update did not come out in plain words, so it was left out") from err
     written.headline, written.body, written.next = (str(text) for text in checked[:3])
     for need, text in zip(written.needs_you, checked[3:], strict=True):
         need["what"] = str(text)
@@ -608,8 +609,8 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
     if before and before["number"] >= int(config["max_per_goal"]):
         if asked:
             raise UpdateError(
-                f"this goal has had its {config['max_per_goal']} updates: raise the planning configuration's "
-                f"{CAPPED} (Configuration, Planning) to have more written"
+                f"this goal has had its {config['max_per_goal']} updates. Raise Most updates a goal may have, under "
+                "Configuration, Planning, to have more written"
             )
         return None
     written = await (writer or write_update)(found, before)

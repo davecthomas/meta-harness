@@ -1,7 +1,6 @@
 import type { MhEvent } from "../../api";
 import { moneyText, usd } from "../../money";
 import { say, sayInline, sayServed, type Served } from "../../said";
-import { heldLine } from "./hold";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
@@ -232,7 +231,9 @@ export function steps(events: MhEvent[]): Step[] {
         else waitFor({ key: `p${e.position}`, column: 0, title: "Queued", detail: "", tone: "plain", start: time });
         break;
       case "task_held": {
-        const reason = heldLine(p);
+        // The event holds the scheduler's own reason: a task's page says the hold in the server's words.
+        const recorded = String(p.reason ?? "");
+        const reason = moneyText(recorded);
         if (wait && wait.kind === "wait" && wait.column === 0) Object.assign(wait, { title: "Waiting its turn", detail: reason });
         else waitFor({ key: `p${e.position}`, column: 0, title: "Waiting its turn", detail: reason, tone: "plain", start: time });
         break;
@@ -494,6 +495,15 @@ function backBecause(left: Step, first: Step): string {
 
 // The steps as rows: each row runs left to right through the stages, and a step in an earlier stage than
 // the one before it starts the next row.
+// The path with its open wait saying what the task read says now. The path is drawn from the task's events, and a
+// wait's event says why it began: a blocked task whose goal was paused since, or whose blocker closed, would go on
+// saying it is blocked. waits: the status every page shows for the task, and its hold's sentence, as served.
+export function withWait(path: Step[], waits?: { title: string; detail: string } | null): Step[] {
+  const last = path.at(-1);
+  if (!waits?.title || !last || last.end || last.column !== 0) return path;
+  return [...path.slice(0, -1), { ...last, title: waits.title, detail: waits.detail, raw: undefined }];
+}
+
 export function rows(path: Step[]): Row[] {
   const out: Row[] = [];
   for (const step of path) {

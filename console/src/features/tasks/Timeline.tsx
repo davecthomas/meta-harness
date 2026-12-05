@@ -1,9 +1,9 @@
+import { Details, Said } from "../../components/Said";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Code, Collapse, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconFile, IconRobot, IconSettings } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
-import { moneyText, usd } from "../../money";
-import { heldLine } from "./hold";
+import { usd } from "../../money";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
@@ -11,7 +11,9 @@ import { summaryLine } from "./summaries";
 // One entry on the timeline: a turn with what happened in it, or an event between turns.
 export type Entry =
   | { kind: "turn"; turn: number; position: number; text: string; models: MhEvent[]; tools: Tool[]; files: string[]; compacted: boolean; planned: boolean }
-  | { kind: "status"; position: number; text: string; error: boolean }
+  // raw: what the event recorded for the log, drawn after the line through Said.
+  // hidden: what the event recorded that names paths and ids, drawn only under Details.
+  | { kind: "status"; position: number; text: string; error: boolean; raw?: string; hidden?: string }
   | { kind: "prompt"; position: number; template: string; prompt: string; runKind: string };
 
 export interface Tool {
@@ -21,6 +23,11 @@ export interface Tool {
   output: unknown;
   ok: boolean | null;
   duration_ms: number | null;
+}
+
+// What an event recorded for the log under these names, joined: a page draws it through Said.
+function recorded(payload: Record<string, unknown>, ...names: string[]): string {
+  return names.map((name) => payload[name]).filter(Boolean).map(String).join(": ");
 }
 
 function short(value: unknown, n: number): string {
@@ -81,14 +88,14 @@ export function entries(events: MhEvent[]): Entry[] {
         if (turn && p.text) turn.text = String(p.text);
         break;
       case "task_routed":
-        out.push({ kind: "status", position: e.position, text: `Routed to tier ${p.tier}: ${(p.candidates ?? []).join(", ")}`, error: false });
+        out.push({ kind: "status", position: e.position, text: `Routed to tier ${p.tier}`, hidden: (p.candidates ?? []).join(", "), error: false });
         break;
       case "attempt_finished":
-        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt} on ${p.candidate}: ${p.decision}, ${usd(p.spent_usd)}${p.detail ? ` (${moneyText(String(p.detail))})` : ""}`, error: p.decision !== "finished" });
+        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt}: ${p.decision}, ${usd(p.spent_usd)}`, raw: recorded(p, "detail"), hidden: String(p.candidate ?? ""), error: p.decision !== "finished" });
         turn = null;
         break;
       case "run_finished":
-        out.push({ kind: "status", position: e.position, text: `Run ${p.status}${p.end_reason ? ` (${p.end_reason})` : ""}${p.error ? `: ${p.error}` : ""}`, error: p.status !== "FINISHED" });
+        out.push({ kind: "status", position: e.position, text: `Run ${p.status}`, raw: recorded(p, "end_reason", "error"), error: p.status !== "FINISHED" });
         turn = null;
         break;
       case "pull_request_opened":
@@ -98,7 +105,7 @@ export function entries(events: MhEvent[]): Entry[] {
         out.push({ kind: "status", position: e.position, text: `${e.actor ?? "Operator"}: ${p.when === "stop" ? "stop after this turn" : `${p.text} (${p.when === "after_stop" ? "after it stops" : "next turn"})`}`, error: false });
         break;
       case "task_held":
-        out.push({ kind: "status", position: e.position, text: `Waiting: ${heldLine(p)}`, error: false });
+        out.push({ kind: "status", position: e.position, text: "Waiting its turn", hidden: recorded(p, "reason"), error: false });
         break;
       case "task_admitted":
         out.push({ kind: "status", position: e.position, text: "The task's turn came, so its run starts", error: false });
@@ -113,7 +120,7 @@ export function entries(events: MhEvent[]): Entry[] {
         out.push({ kind: "status", position: e.position, text: summaryLine(p), error: false });
         break;
       case "task_status_changed":
-        out.push({ kind: "status", position: e.position, text: `Status ${p.from} → ${p.to}${p.reason ? `: ${moneyText(String(p.reason))}` : ""}`, error: p.to === "failed" });
+        out.push({ kind: "status", position: e.position, text: `Status ${p.from} → ${p.to}`, raw: recorded(p, "reason"), error: p.to === "failed" });
         break;
     }
   }
@@ -165,12 +172,12 @@ function PromptRow({ entry }: { entry: Extract<Entry, { kind: "prompt" }> }) {
 
 function ModelLine({ e }: { e: MhEvent }) {
   const p = e.payload ?? {};
-  if (!p.model) return <Text size="xs" c="red">Model call failed after {p.latency_ms ?? "?"}ms: {short(p.error ?? p.error_code, 200)}</Text>;
+  if (!p.model) return <Text size="xs" c="red">Model call failed after {p.latency_ms ?? "?"}ms: <Said raw={short(recorded(p, "error") || p.error_code, 200)} inline /></Text>;
   return (
     <Group gap={8}>
       <IconRobot size={14} />
-      <Text size="xs" ff="monospace">{p.engine ? `${p.engine}:${p.model}` : p.model}</Text>
-      <Text size="xs" c="dimmed">{p.input_tokens} in · {p.output_tokens} out · {usd(p.usd)} · {p.latency_ms}ms</Text>
+      <Text size="xs" c="dimmed">Model call · {p.input_tokens} in · {p.output_tokens} out · {usd(p.usd)} · {p.latency_ms}ms</Text>
+      <Details label="Model">{p.engine ? `${p.engine}:${p.model}` : p.model}</Details>
     </Group>
   );
 }
@@ -202,7 +209,8 @@ export function Timeline({ events }: { events: MhEvent[] }) {
           ) : entry.kind === "status" ? (
             <Group key={entry.position} gap={6}>
               <IconSettings size={14} />
-              <Text size="xs" c={entry.error ? "red" : "dimmed"}>{entry.text}</Text>
+              <Text size="xs" c={entry.error ? "red" : "dimmed"}>{entry.text}{entry.raw ? <>: <Said raw={entry.raw} inline /></> : null}</Text>
+              {entry.hidden && <Details>{entry.hidden}</Details>}
             </Group>
           ) : (
             <Paper key={entry.position} p="sm" withBorder data-testid={`turn-${entry.turn}`}>

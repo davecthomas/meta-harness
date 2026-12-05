@@ -1,7 +1,8 @@
+import { IssueLink } from "../../components/ui";
 import { useEffect, useState } from "react";
 import { Alert, Anchor, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
-import { api, issueUrl, refLabel, type IssueProgress } from "../../api";
+import { api, refLabel, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
@@ -18,7 +19,6 @@ const sentence = (text: string): string => {
 function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: IssueProgress; ended: boolean; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const url = issueUrl(issue.ref);
   const name = issue.title || refLabel(issue.ref);
   const retry = async () => {
     await api.retrySetAside(goalId, issue.ref);
@@ -44,7 +44,7 @@ function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: Issu
         <div style={{ minWidth: 0 }}>
           <Text size="sm" fw={500}>
             {issue.task_id ? <Anchor component={Link} to={`/tasks/${issue.task_id}`} size="sm">{name}</Anchor> : name}{" "}
-            {url ? <Anchor href={url} target="_blank" rel="noreferrer" size="xs" ff="monospace">{refLabel(issue.ref)}</Anchor> : <Text span size="xs" ff="monospace">{refLabel(issue.ref)}</Text>}
+            <IssueLink issueRef={issue.ref} mono />
           </Text>
           <Text size="sm">{sentence(issue.set_aside!)}</Text>
         </div>

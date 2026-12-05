@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
-import { STEP_EVENTS, candidateName, mergeChecksTitle, rows, span, steps, totals } from "./path";
+import { STEP_EVENTS, candidateName, mergeChecksTitle, rows, span, steps, totals, withWait } from "./path";
 import { leaks } from "../../said";
 
 let n = 0;
@@ -327,4 +327,16 @@ test("bringing the base into a reviewed pull request is a step that says whether
   const brought = path.find((s) => s.title === "Brought in main");
   expect(brought?.detail).toBe(again);
   expect(STEP_EVENTS).toContain("base_brought_in");
+});
+
+test("a task's open wait says what the task read says now, and a step that ended keeps its own words", () => {
+  // Made blocked, and its goal paused since: the wait began as Blocked and is Paused now.
+  const blocked = steps([ev("task_created", { status: "blocked" })]);
+  expect(blocked.at(-1)?.title).toBe("Blocked");
+  const now = withWait(blocked, { title: "Paused", detail: "Its goal is paused." });
+  expect([now.at(-1)?.title, now.at(-1)?.detail]).toEqual(["Paused", "Its goal is paused."]);
+  // A task that is running has no open wait to reword.
+  const running = steps(START());
+  expect(withWait(running, { title: "Paused", detail: "" })).toEqual(running);
+  expect(withWait(blocked, null)).toEqual(blocked);
 });

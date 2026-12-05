@@ -13,7 +13,7 @@ import { checksLine } from "./Checks";
 import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { Timeline } from "./Timeline";
-import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, totals, type Step, type Tone } from "./path";
+import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, totals, withWait, type Step, type Tone } from "./path";
 
 // The picture's measures, in pixels: a stage's column, the gap between two, and the strip a loop back is drawn in.
 const WIDE = 184;
@@ -194,10 +194,11 @@ function readView(): "list" | "diagram" {
 }
 
 // standing: the task's standing, which names the step it is at and who owns it; the path draws no step from itself.
+// waits: what the task's open wait says now, as the task read serves it (path.ts withWait).
 // system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
 // failed there is drawn as any other) and the summary says what it waits on.
-export function TaskPath(props: { system?: string | null; standing?: TaskStanding | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
-  const drawn = steps(props.events);
+export function TaskPath(props: { waits?: { title: string; detail: string } | null; system?: string | null; standing?: TaskStanding | null; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
+  const drawn = withWait(steps(props.events), props.waits);
   const path = props.system ? drawn.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : drawn;
   // A link that names a run opens on that run's step.
   const [picked, setPicked] = useState<string | null>(props.pick ?? null);

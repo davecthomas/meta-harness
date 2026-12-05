@@ -44,9 +44,9 @@ STATUS_WORDS = {"closed": "done", "failed": "failed", "canceled": "canceled"}
 # The goal statuses under which a set-aside issue can be tried again: an active goal takes it back, and a met
 # one reopens for it.
 RETRIES_SET_ASIDE = ("active", "met")
-# What a task's reason says while Muxxy fixes or reruns its failed checks.
-_FIXING_CHECKS = ("fixing its failed checks",)
-_RERUNS = ("rerun", "reran")
+# The kinds a task's status records while Muxxy works on failed checks: a fix run, and the default branch's
+# checks being run again (said.py KINDS).
+_FIXING_CHECKS = ("fixing_checks", *failures.BASE_KINDS)
 
 
 def held_by_system(row: dict, task: dict | None) -> str | None:
@@ -197,9 +197,8 @@ def _short(ref: str) -> str:
 
 def _fixing_checks(task: dict | None) -> str:
     """What Muxxy is doing about a task's failed checks, in its own words, when its reason says."""
-    reason = str((task or {}).get("status_reason") or "")
-    if reason.startswith(_FIXING_CHECKS) or any(word in reason for word in _RERUNS):
-        return plain_words.inline(reason)
+    if (task or {}).get("reason_kind") in _FIXING_CHECKS:
+        return plain_words.inline(str((task or {}).get("status_reason") or ""))
     return ""
 
 

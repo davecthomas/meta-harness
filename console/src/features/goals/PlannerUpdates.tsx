@@ -1,4 +1,8 @@
+import { Details, Said } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import type { Served } from "../../said";
 import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Timeline } from "@mantine/core";
 import { IconRefresh } from "@tabler/icons-react";
 import { VoiceMark } from "../../components/Voice";
@@ -42,6 +46,13 @@ export interface PlannerUpdatesRead {
   // What the goal needs now, from the one list every page reads (planner/needs.py). The panel's rows and
   // buttons are these, so they say what the Overview and the inbox say. Absent from an older planner.
   needs?: Need[];
+  // The goal has had every update the configuration allows, so no more is written for it.
+  capped?: boolean;
+  // The goal is paused and the latest update is from before the pause.
+  paused?: boolean;
+  // The panel's own sentences about its updates, by name (said.py UPDATES): first, moved, acted, replaced,
+  // replanning and capped.
+  says?: Record<string, Served>;
 }
 
 const REFRESH_MS = 15000;
@@ -147,7 +158,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
       await api.askForGoalUpdate(goalId);
       await load();
     } catch (err) {
-      setRefused(err instanceof Error ? err.message : String(err));
+      setRefused(errorText(err));
     } finally {
       setAsking(false);
     }
@@ -171,7 +182,9 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
   if (!updates.length && !open) return null;
   const [latest, ...before] = updates;
   // The goal moved since the latest update: its words are held back until the new one arrives.
-  const moved = open && read.stale === true;
+  const moved = open && read.stale === true && !read.capped;
+  // The panel's sentences about its own updates are the server's (said.py UPDATES).
+  const says = read.says ?? {};
   // An update is about the plan as it was when written. Once the plan is another version, what the update asks
   // is about a plan that is gone: it asks nothing, and says the next update is on its way. While the planner
   // writes a new version, nothing about the plan is the operator's either.
@@ -203,13 +216,16 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
             </Text>
             {latest && moved ? (
               <Stack gap={4} data-testid="planner-moved">
-                <Text size="xl" fw={650} lh={1.3} data-testid="planner-headline">This goal just changed. I'm writing what's new.</Text>
+                <Text size="xl" fw={650} lh={1.3} data-testid="planner-headline"><Said served={says.moved} inline /></Text>
                 <AiTyping />
               </Stack>
             ) : latest ? (
-              <Text size="xl" fw={650} lh={1.3} data-testid="planner-headline">{latest.headline}</Text>
+              <>
+                {read.paused && <Text size="sm" c="dimmed" data-testid="planner-paused"><Said served={says.paused} inline /></Text>}
+                <Text size="xl" fw={650} lh={1.3} data-testid="planner-headline">{latest.headline}</Text>
+              </>
             ) : (
-              <Text size="sm">Your planner is looking at this goal. Its first update is a minute or two away.</Text>
+              <Text size="sm"><Said served={says.first} inline /></Text>
             )}
           </Stack>
         </Group>
@@ -233,18 +249,26 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
             // until it arrives the panel says what is happening, where the button was.
             <Group gap="xs" data-testid="planner-acted" role="status">
               <Loader size="xs" />
-              <Text size="sm">Done. I'm writing what changed, which takes a few seconds.</Text>
+              <Text size="sm"><Said served={says.acted} inline /></Text>
             </Group>
+          ) : open && read.capped && read.stale ? (
+            // Every update the configuration allows is written: say so, with where to raise it, and still ask.
+            <>
+              <Group gap="xs" data-testid="planner-capped" role="status">
+                <Text size="sm"><Said served={says.capped} inline /></Text>
+                <Anchor component={Link} to="/config?kind=planning" size="sm">Open the planning configuration</Anchor>
+              </Group>
+              <NeedsYou needs={needs} planning={planning} goalId={goalId} label={label} onDone={() => void done()} />{waiting.length > 0 && <WaitsOnOutside system={waiting[0]} />}
+            </>
           ) : open && replaced ? (
             <Group gap="xs" data-testid="planner-plan-replaced" role="status">
               <Loader size="xs" />
-              <Text size="sm">
-                I wrote this about version {replaced.then} of the plan. The plan is now version {replaced.now}, and I'm writing what changed.
-              </Text>
+              <Text size="sm"><Said served={says.replaced} inline /></Text>
             </Group>
           ) : open ? (
             <>
-              {!replaced && notes.length > 0 && (
+              {/* Notes written before a pause ask about work that has stopped. */}
+              {!replaced && !read.paused && notes.length > 0 && (
                 <Stack gap={2} data-testid="planner-notes">
                   <SubTitle>Notes from the planner</SubTitle>
                   {notes.map((note) => <Text key={note} size="sm">{note}</Text>)}
@@ -253,7 +277,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
               {needs.length < asked.length && (
                 <Group gap="xs" data-testid="planner-replanning" role="status">
                   <Loader size="xs" />
-                  <Text size="sm">I'm writing a new version of the plan. Nothing about it needs you until it's ready.</Text>
+                  <Text size="sm"><Said served={says.replanning} inline /></Text>
                 </Group>
               )}
               <NeedsYou needs={needs} planning={planning} goalId={goalId} label={label} onDone={() => void done()} />{waiting.length > 0 && <WaitsOnOutside system={waiting[0]} />}
@@ -272,8 +296,9 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
       )}
       {refused && <Alert color="red" variant="light" mt="sm" p="xs" data-testid="planner-update-refused">{refused}</Alert>}
       {read.error && !refused && (
-        <Text size="sm" c="dimmed" mt="sm" pl={50}>
-          The planner could not write its latest update ({read.error}). It tries again every minute; Ask for an update tries now.
+        <Text size="sm" c="dimmed" mt="sm" pl={50} component="div">
+          The planner could not write its latest update. It tries again every minute; Ask for an update tries now.
+          <Details>{read.error}</Details>
         </Text>
       )}
       {before.length > 0 && (

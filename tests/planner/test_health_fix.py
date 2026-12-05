@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 
 from meta_harness import db, owners
-from meta_harness.health import fixing, goals, rules, store
+from meta_harness.health import fixing, goals, rules, schedule, store
 from meta_harness.health.settings import Settings
 from meta_harness.planner import actions
 from meta_harness.planner import store as planner_store
@@ -239,6 +239,8 @@ def test_only_a_sysadmin_presses_fix_it_and_it_answers_with_the_goal(client: Tes
     row = next(p for p in client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"])
     assert (row["state"], row["goal_id"], row["buttons"]) == (rules.FIXING, goal_id, ["dismiss", "open_logs"])
     assert not any(n["action"] == "start_health_goal" for n in client.get("/v1/needs", headers=ROOT).json()["needs"])
+    # Its card says when the fix may merge: empty in off hours, the hour they begin otherwise.
+    assert row["merges_at"] == schedule.merge_opens({"audience": owners.SYSADMIN})
     # The goal is the sysadmin's to see, and no other user's.
     assert client.get(f"/v1/goals/{goal_id}", headers=ROOT).status_code == 200
     assert client.get(f"/v1/goals/{goal_id}", headers=ANA).status_code == 404
@@ -402,9 +404,9 @@ def test_a_sysadmin_goals_budget_and_repo_come_from_the_system_and_no_change_set
         assert refused.status_code in (409, 422), refused.text
         assert "Configuration, Task policy" in refused.json()["detail"], refused.text
     with db.connect(autocommit=True) as conn:
-        with pytest.raises(planner_store.GoalError, match="max_usd come from the system"):
+        with pytest.raises(planner_store.GoalError, match="`max_usd` come from the system"):
             planner_store.update(conn, goal["id"], max_usd=ceiling - 1)
-        with pytest.raises(planner_store.GoalError, match="repos come from the system"):
+        with pytest.raises(planner_store.GoalError, match="`repos` come from the system"):
             planner_store.update(conn, goal["id"], repos=["davecthomas/other"])
         assert Decimal(str(planner_store.get(conn, goal["id"])["max_usd"])) == ceiling
 
@@ -532,3 +534,15 @@ def test_a_problem_about_the_health_code_offers_no_fix_it() -> None:
             assert "fix_it" not in store.one(conn, signature)["buttons"]
         with pytest.raises(store.Refused, match="never starts a goal to fix itself"):
             fixing.start(signature, Events(), "root@example.com", HEALTH)
+
+
+def test_a_health_needs_title_is_plain_words_and_never_a_cut_log_line() -> None:
+    """The Overview once titled a need 'GET 10.10.0.10/v1/admin/users failed after 3 tries in 0.4s: ConnectError:
+    [Errno' (2026-12-05): a log line cut at 80 characters."""
+    line = "GET 10.10.0.10/v1/admin/users failed after 3 tries in 0.4s: ConnectError: [Errno 111] Connection refused"
+    problem = {"service": "console", "message": line, "signature": "s-1", "counts": {"day": 8}}
+    for need in (actions.file_need(problem), actions.fix_need(problem)):
+        assert need["title"] == "A problem the console logged"
+        assert line in need["what"], "the sentence keeps the line, which the page cleans and folds under Details"
+    told = {**problem, "summary": "The console could not read the list of users. Sign-ins still work."}
+    assert actions.file_need(told)["title"] == "The console could not read the list of users"

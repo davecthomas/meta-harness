@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Group, NavLink, Paper, ScrollArea, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
@@ -49,7 +50,7 @@ export function Changes({ taskId }: { taskId: string }) {
   const [posting, setPosting] = useState(false);
 
   useEffect(() => {
-    api.pullDiff(taskId).then(setDiff, (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.pullDiff(taskId).then(setDiff, (err) => setError(errorText(err)));
   }, [taskId]);
 
   const files = diff?.files ?? [];
@@ -85,7 +86,7 @@ export function Changes({ taskId }: { taskId: string }) {
       setRange(null);
       setComment("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setPosting(false);
     }

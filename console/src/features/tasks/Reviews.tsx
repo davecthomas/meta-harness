@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { AsWritten, Said } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
+import { useEffect, useState, type ReactNode } from "react";
 import { offers } from "./TaskManagerPanel";
 import { Alert, Anchor, Badge, Button, Card, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ReviewRound, type Task } from "../../api";
 import { Empty, when } from "../../components/ui";
 import { CandidateName, OutcomeBadge, VerdictBadge } from "./words";
-import { moneyText } from "../../money";
 
 function repoOf(prUrl: string | null): string | null {
   const m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(prUrl ?? "");
@@ -17,8 +18,8 @@ function nextLine(round: ReviewRound, taskId: string) {
   if (n.kind === "fix") return <Text size="sm">Sent to <Anchor component={Link} to={`/tasks/${taskId}?run=${encodeURIComponent(n.run_id ?? "")}`}>fix run {n.attempt ?? ""}</Anchor></Text>;
   if (n.kind === "merged") return <Text size="sm">Merged</Text>;
   if (n.kind === "reviewed_again") return <Text size="sm">Reviewed again, because the pull request got a new commit before the next step</Text>;
-  if (n.kind === "waiting") return <Text size="sm">Waiting for a person{n.reason ? `: ${moneyText(n.reason)}` : ""}</Text>;
-  if (n.kind === "ended") return <Text size="sm">The reviews stopped{n.reason ? `: ${moneyText(n.reason)}` : ""}</Text>;
+  if (n.kind === "waiting") return <Text size="sm">Waiting for a person{n.reason ? <>: <Said raw={n.reason} inline /></> : ""}</Text>;
+  if (n.kind === "ended") return <Text size="sm">The reviews stopped{n.reason ? <>: <Said raw={n.reason} inline /></> : ""}</Text>;
   return <Text size="sm" c="dimmed">Still in progress</Text>;
 }
 
@@ -26,8 +27,8 @@ function nextLine(round: ReviewRound, taskId: string) {
 const NO_REVIEW_YET: Record<string, string> = { running: "No review yet. The checks or the review are still running." };
 
 // Why a pull request has no review yet, from its task's state.
-function noReviewYet(task: Task): string {
-  return NO_REVIEW_YET[task.status] ?? `No review: ${moneyText(task.status_reason) ?? task.status}.`;
+function noReviewYet(task: Task): ReactNode {
+  return NO_REVIEW_YET[task.status] ?? (task.status_reason ? <>No review: <Said served={task.said} raw={task.status_reason} inline /></> : "No review.");
 }
 
 // Every review round on a task's pull request: the verdict, who reviewed which commit, the summary, the
@@ -60,7 +61,7 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
       setReason("");
       onAnswered?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -71,7 +72,7 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
       {held !== null && (
         <Alert color="orange" title={`Round ${held} is waiting for you before its fix run starts`} role="alert">
           <Stack gap="xs">
-            <Text size="sm">{moneyText(task.status_reason)}</Text>
+            <Text size="sm"><Said served={task.said} raw={task.status_reason} inline /></Text>
             <Text size="sm">Dismiss any wrong finding and say why. The fix run handles the rest; if none are left, the round counts as clean.</Text>
             <Group gap="sm">
               <Button size="xs" loading={busy} onClick={() => void answer(() => api.proceedReview(task.id, held))}>Send to fix now</Button>
@@ -102,7 +103,7 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
               )}
             </Group>
             {r.summary && (
-              <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{r.summary}</Text>
+              <Text size="sm" style={{ whiteSpace: "pre-wrap" }}><AsWritten>{r.summary}</AsWritten></Text>
             )}
             {r.findings.length > 0 && (
               <Stack gap={4}>
@@ -117,7 +118,7 @@ export function Reviews({ task, rounds, onAnswered }: { task: Task; rounds: Revi
                     <OutcomeBadge outcome={f.outcome} />
                     {f.dismissed && (
                       <Badge color="gray" variant="light" tt="none" style={{ flexShrink: 0 }} title={f.dismissed.reason}>
-                        dismissed{f.dismissed.by ? ` by ${f.dismissed.by}` : ""}: {f.dismissed.reason}
+                        dismissed{f.dismissed.by ? ` by ${f.dismissed.by}` : ""}: <AsWritten>{f.dismissed.reason}</AsWritten>
                       </Badge>
                     )}
                     {held === r.round && !f.dismissed && (

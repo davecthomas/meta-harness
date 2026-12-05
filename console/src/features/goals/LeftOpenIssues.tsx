@@ -1,9 +1,11 @@
+import { IssueLink } from "../../components/ui";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Group, List, Stack, Text } from "@mantine/core";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { api } from "../../api";
-import { refLabel } from "../../api";
+import { Said } from "../../components/Said";
+import type { LeftOpen } from "./api";
 
 const SHOWN = 8;
 
@@ -11,7 +13,7 @@ const SHOWN = 8;
 // that closes them as not planned. A goal canceled without closing them, or met with duplicates left over,
 // otherwise keeps them open for nobody. Nothing shows when it left none.
 export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; tracker: string; onClosed: () => void }) {
-  const [issues, setIssues] = useState<{ ref: string; title: string }[] | null>(null);
+  const [issues, setIssues] = useState<LeftOpen[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [kept, setKept] = useState<string[]>([]);
   const load = useCallback(() => {
@@ -36,7 +38,8 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
         <List size="sm" spacing={2}>
           {issues.slice(0, SHOWN).map((issue) => (
             <List.Item key={issue.ref}>
-              {issue.title} <Text span size="xs" c="dimmed" ff="monospace">{refLabel(issue.ref)}</Text>
+              {issue.title} <IssueLink issueRef={issue.ref} mono />
+              {issue.why && <Text size="xs" c="dimmed" data-testid="left-open-why"><Said served={issue.why} inline />{issue.suggested === "close" && " Closing it fits."}</Text>}
             </List.Item>
           ))}
         </List>

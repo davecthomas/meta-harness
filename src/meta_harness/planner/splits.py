@@ -27,6 +27,7 @@ from meta_harness.planner import split_rule
 from meta_harness.run_service.code_host import acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import DONE, Issue, Tracker, TrackerError
+from meta_harness.said import capped
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -281,7 +282,7 @@ async def draft(
         except httpx.HTTPError as err:
             raise SplitError(f"the HTTP Gateway is unreachable: {err}. Try Split again") from err
     if response.status_code != 200:
-        raise SplitError(f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}. Try Split again")
+        raise SplitError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}. Try Split again")
     result = response.json()
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):

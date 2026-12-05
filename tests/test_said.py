@@ -198,3 +198,143 @@ def test_a_goal_with_no_sweep_time_promises_no_time() -> None:
     for waits in (s.awaited(None, 60), s.awaited("not a time", 60), s.awaited("2020-01-01T00:00:00+00:00", 60)):
         assert waits["tasks"]["until"] is None
         assert "its next sweep" in waits["tasks"]["text"]
+
+
+def _waits_cases() -> dict:
+    """Every wait as the Task API serves it, with no reason: the console's tests draw these (holdFixture.ts)."""
+    details = {
+        "goal_status": {"status": "paused"},
+        "goal_restarting": {"status": "active"},
+        "system_lane_none": {"slots": 0},
+    }
+    kinds = {"goal_restarting": "goal_status", "system_lane_none": "system_lane"}
+    return {
+        name: said.waits_served("", kinds.get(name, name), details.get(name, {}), name == "goal_restarting")
+        for name in said.WAITS
+    }
+
+
+def test_every_wait_has_its_sentence_and_its_few_words_and_the_consoles_cases_are_the_servers():
+    """tests/waits_cases.json is what the server serves for each wait, so the console's tests draw the server's
+    words. Rewrite it when a sentence changes: the assertion's message says how."""
+    assert set(said.WAITS) == set(said.WAITS_SHORT)
+    served = _waits_cases()
+    for name, one in served.items():
+        assert said.breaks(one["text"]) == [], name
+        assert said.sentences(one["text"]) <= 2, name
+        assert one["kind"] == f"waits_{name}" and one["short"]
+    listed = json.loads((Path(__file__).parent / "waits_cases.json").read_text())
+    assert listed == served, "rewrite tests/waits_cases.json from said.waits_served (tests/test_said.py _waits_cases)"
+
+
+def test_a_hold_is_served_by_its_kind_with_the_schedulers_reason_as_its_raw():
+    paused = said.waits_served("goal g-1 is paused", "goal_status", {"status": "paused"})
+    assert paused["text"] == "Its goal is paused. Resume the goal to start it."
+    assert paused["raw"] == "goal g-1 is paused" and paused["short"] == "goal is paused"
+    again = said.waits_served("goal g-1 is active", "goal_status", {"status": "active"}, restarting=True)
+    assert again["kind"] == "waits_goal_restarting" and said.refused(again["text"]) == []
+    assert said.waits_served("r", "system_lane", {"slots": 0})["kind"] == "waits_system_lane_none"
+    # A kind the table lacks is the scheduler's reason, cleaned.
+    unknown = said.waits_served("the lane is closed", "some_new_kind")
+    assert unknown["kind"] is None and unknown["text"] == "The lane is closed." and unknown["short"] == "waiting"
+
+
+def test_the_planner_panels_sentences_are_served_and_the_consoles_cases_are_the_servers():
+    """tests/updates_cases.json is what the planner serves with a goal's updates, for versions 1 and 2 and 60
+    updates, so the console's tests draw the server's words. Rewrite it when a sentence changes."""
+    served = said.updates_served({"then": 1, "now": 2, "most": 60})
+    assert set(served) == set(said.UPDATES)
+    for name, one in served.items():
+        assert said.breaks(one["text"]) == [], name
+        assert said.sentences(one["text"]) <= 2, name
+        assert (
+            "I am" in one["wordings"]["formal.low"]
+            or "I " not in one["text"]
+            or name in ("replaced", "capped", "paused")
+        )
+    assert "version 1" in served["replaced"]["text"] and "version 2" in served["replaced"]["text"]
+    assert "60 updates" in served["capped"]["text"] and "writing" not in served["capped"]["text"]
+    listed = json.loads((Path(__file__).parent / "updates_cases.json").read_text())
+    assert listed == served, (
+        "rewrite tests/updates_cases.json from said.updates_served({'then': 1, 'now': 2, 'most': 60})"
+    )
+
+
+def _answers(detail: str, handled: bool = True):
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    if handled:
+        said.install_scrubber(app)
+
+    @app.get("/x")
+    def x():
+        raise HTTPException(409, detail)
+
+    return TestClient(app).get("/x")
+
+
+def test_the_test_client_fails_an_error_answer_that_breaks_the_text_rule():
+    """tests/conftest.py checks every error a test client is answered with, wherever the client is built."""
+    assert _answers("The goal is paused. Resume it to carry on.").status_code == 409
+    # An id a caller needs and a value in a code span are not sentences.
+    assert _answers("goal g-0123456789ab is paused, so `max_parallel` stays. Resume it.").status_code == 409
+    with pytest.raises(AssertionError, match="breaks the rule"):
+        _answers("Muxxy retries it shortly. Reload the page.")
+    with pytest.raises(AssertionError, match="breaks the rule"):
+        _answers("the limit is max_goal_usd. Raise it.")
+
+
+def test_the_test_client_fails_an_app_with_no_error_handler():
+    with pytest.raises(AssertionError, match="no error handler"):
+        _answers("The goal is paused. Resume it to carry on.", handled=False)
+
+
+def test_the_task_manager_panel_fits_one_voice_budget_whatever_it_joins():
+    """The panel's opening, its sentence and the count of tries together run to no more words than the detail
+    allows, for every kind a decision is recorded with and for a long reason with none."""
+    long = "the review loop ended without a clean review and " * 12
+    bodies = [said.served(None, kind, {}) for kind in said.KINDS] + [said.served(long)]
+    for body in bodies:
+        for owner in said.PANEL_OPENS:
+            for over, aside in ((False, False), (True, False), (False, True)):
+                made = said.panel(body, owner, attempts=12, over=over, set_aside=aside)
+                for key, text in made["said"]["wordings"].items():
+                    most = said.WORDS[key.rsplit(".", 1)[-1]]
+                    words = len(made["opening"].split()) + len(text.split())
+                    assert words <= most, (body["kind"], owner, key, words, made["opening"], text)
+    low = said.panel(said.served(long), "supervisor", attempts=2)
+    assert low["opening"] == "I have this one."
+    assert low["said"]["wordings"]["casual.low"].endswith("I have acted on it 2 times.")
+    assert "acted" not in said.panel(said.served(long), "operator", attempts=2)["said"]["text"]
+
+
+def test_the_panels_openings_are_the_ones_the_consoles_tests_draw():
+    cases = json.loads((Path(__file__).parent / "panel_cases.json").read_text())
+    assert cases == {"opens": said.PANEL_OPENS, "over": said.PANEL_OVER, "set_aside": said.PANEL_SET_ASIDE}
+
+
+def test_text_left_with_no_plain_sentence_serves_a_sentence_that_says_so():
+    """A page's text whose every sentence breaks the rule is served as a kind saying so, with the text as written
+    in `raw` for Details."""
+    written = "Muxxy retries it shortly. It will merge soon."
+    assert said.checked(written).strip() == ""
+    served = said.not_plain(written)
+    assert served["kind"] == "not_plain" and served["raw"] == written
+    assert served["text"] == said.NOT_PLAIN and not said.breaks(served["text"])
+    assert all(not said.breaks(text) for text in served["wordings"].values())
+
+
+def test_a_cap_never_ends_on_a_period_the_reason_goes_on_from():
+    assert said.capped("It stopped. Version 1.25 failed", 22) == "It stopped."
+    assert said.capped("It stopped. It failed. More", 22) == "It stopped. It failed."
+
+
+def test_a_pull_request_a_sentence_names_links_to_the_tasks_own():
+    kind = next(k for k, known in said.KINDS.items() if "{pr}" in f"{known.what} {known.next}".lower())
+    served = said.served(None, kind, {"number": 7})
+    pulls = [r for r in served["refs"] if r["type"] == "pull_request"]
+    assert pulls and pulls[0]["address"] == ""
+    said.link_pull(served, "https://github.com/o/r/pull/7")
+    assert pulls[0]["address"] == "https://github.com/o/r/pull/7"

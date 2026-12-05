@@ -1,14 +1,14 @@
+import { HoldLine } from "../tasks/HoldLine";
 import { useEffect, useState, type ReactNode } from "react";
 import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
-import { issueUrl, type Goal, type IssueProgress, type MhEvent, type Task } from "../../api";
+import { issueUrl, refLabel, type Goal, type IssueProgress, type MhEvent, type Task } from "../../api";
 import { budgetColor, budgetOf } from "./budget";
-import { PrLink, StatusBadge } from "../../components/ui";
+import { PrLink, StatusBadge, IssueLink } from "../../components/ui";
 import { BOX_BORDER_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { projection } from "../tasks/Spend";
 import { NowLine } from "../tasks/TaskPath";
-import { moneyText } from "../../money";
 import { SizeBadge, SizingDoubts, SplitWindows, gapText } from "./sizing";
 import { SummarySource } from "./SummarySource";
 import { FixIssue, withSizing } from "./FixIssue";
@@ -73,9 +73,6 @@ export function layout(issues: IssueProgress[]): { column: Map<string, Column>; 
   return { column, depth };
 }
 
-function shortRef(ref: string): string {
-  return ref.replace(/^[a-z]+:/, "");
-}
 
 // The needs about an issue's hold that the card's own actions answer (planner/actions.py LIFTS).
 const HOLD_ACTIONS = new Set<string>(["split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "open_issue"]);
@@ -108,7 +105,7 @@ function IssueCard(props: {
   // tracker, which lists the parts. Every card opens something.
   const away = !to && url ? url : null;
   const opens = Boolean(to || away);
-  const title = task?.name || task?.title || issue.title || shortRef(issue.ref);
+  const title = task?.name || task?.title || issue.title || refLabel(issue.ref);
   const checks = issue.checks?.state;
   const split = Boolean(issue.was_split);
   const held = issue.held_reason && !issue.task_id && !split && issue.state !== "closed" ? issue.held_reason : null;
@@ -152,7 +149,7 @@ function IssueCard(props: {
           )}
         </Text>
         <Group gap={6}>
-          {url ? <Anchor href={url} target="_blank" size="xs" ff="monospace">{shortRef(issue.ref)}</Anchor> : <Text size="xs" ff="monospace">{issue.ref}</Text>}
+          <IssueLink issueRef={issue.ref} mono />
         </Group>
         <Group gap={6}>
           {/* The one status the planner serves for the issue (board.py shown_of): the Table and the task's page
@@ -188,7 +185,7 @@ function IssueCard(props: {
         ) : props.said && /^(Checks failed|Waits on .* needs you)/.test(props.said) ? (
           <Text size="xs" data-testid="card-standing">{props.said}</Text>
         ) : null}
-        {issue.refused_reason && <Text size="xs" c="red">{issue.refused_reason}</Text>}
+        {issue.refused_reason && <Text size="xs" c="red"><Said raw={issue.refused_reason} inline /></Text>}
         <SplitNote issue={issue} from={props.from} />
         {held && issue.size === "large" ? (
           // Too large for one task: said in parts, since the reason as one sentence is a wall of text.
@@ -222,7 +219,7 @@ function IssueCard(props: {
         {props.fix && !split && <FixIssue goalId={props.fix.goalId} issue={issue} onAccepted={props.fix.onFixed} />}
         {props.actions}
         {/* Why a queued task has not started, from the scheduler. */}
-        {task?.held && <Text size="xs" lineClamp={3}>{moneyText(task.held.reason)}</Text>}
+        {task?.held && <Text size="xs" lineClamp={3}><HoldLine held={task.held} /></Text>}
       </Stack>
     </Paper>
   );
@@ -467,23 +464,23 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
           )}
           {props.issues.map((i) => {
             const p = at.get(i.ref)!;
-            const came = (from.get(i.ref) ?? []).map(shortRef).join(" and ");
+            const came = (from.get(i.ref) ?? []).map(refLabel).join(" and ");
             const why = i.was_split ? i.split_why || (i.split_into?.length ? null : i.held_reason) : null;
             const task = i.task_id ? props.tasks[i.task_id] : undefined;
             const where = column.get(i.ref)!;
-            const title = task?.name || task?.title || i.title || shortRef(i.ref);
+            const title = task?.name || task?.title || i.title || refLabel(i.ref);
             return (
               <g key={i.ref} transform={`translate(${p.x},${p.y})`} style={{ cursor: i.task_id ? "pointer" : "default" }}
                 onClick={() => i.task_id && navigate(`/tasks/${i.task_id}`)} data-testid={`node-${i.ref}`} data-column={where}
                 onMouseEnter={i.task_id ? () => setHovered(i.ref) : undefined} onMouseLeave={i.task_id ? () => setHovered(null) : undefined}>
-                <title>{`${title} (${shortRef(i.ref)}): ${standing(i, waitsOn(i))}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
+                <title>{`${title} (${refLabel(i.ref)}): ${standing(i, waitsOn(i))}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
                 {/* A node under the pointer that opens its task has the strong border; done and needs-you keep their color. */}
                 <rect x={INSET} y={INSET} width={NODE_W - BOX_BORDER_WIDTH} height={NODE_H - BOX_BORDER_WIDTH} rx={6} fill="var(--mantine-color-body)"
                   stroke={hovered === i.ref && NODE_COLORS[where] === "neutral" ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
                 {/* A long title ends in "…" well before the node's right border. */}
                 <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 36 ? `${title.slice(0, 35)}…` : title}</text>
                 <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, waitsOn(i))}</text>
-                <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{shortRef(i.ref).split("/").pop()}</text>
+                <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{refLabel(i.ref).split("/").pop()}</text>
               </g>
             );
           })}
@@ -506,7 +503,7 @@ function NeedButtons({ issues, need, onDone }: { issues: IssueProgress[]; need: 
         if (!asked) return null;
         return (
           <Group key={i.ref} gap="sm" wrap="nowrap">
-            <Text size="sm" style={{ flex: 1 }}>{`${i.title || shortRef(i.ref)}: ${asked.asks || asked.what}`}</Text>
+            <Text size="sm" style={{ flex: 1 }}>{i.title || <IssueLink issueRef={i.ref} />}: {asked.asks || asked.what}</Text>
             <NeedButton need={asked} planning={false} goalId={asked.goal_id} label={asked.label} onDone={onDone ?? (() => undefined)} />
           </Group>
         );

@@ -21,6 +21,7 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
 from meta_harness import retrying
+from meta_harness.said import capped
 
 API = "https://api.github.com"
 AUTHORIZE = "https://github.com/login/oauth/authorize"
@@ -165,7 +166,7 @@ async def call(
     if response.status_code == 401:
         raise GitHubUserError("GitHub no longer accepts this connection. Connect GitHub again", reconnect=True)
     if response.status_code >= 400:
-        raise GitHubUserError(f"GitHub answered {response.status_code} to {method} {path}: {response.text[:200]}")
+        raise GitHubUserError(f"GitHub answered {response.status_code} to {method} {path}: {capped(response.text)}")
     return response.json() if response.content else None
 
 

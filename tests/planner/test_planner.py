@@ -1700,6 +1700,7 @@ def test_attempts_compare_each_finished_attempts_changes_and_say_when_a_pick_is_
         "pr_url": None,
         "goal_id": None,
         "status_reason": "2 attempts finished: waiting for an operator to compare them and pick one",
+        "reason_kind": "attempts_to_pick",
     }
     events.emit(
         "attempt_finished",

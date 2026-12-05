@@ -81,6 +81,29 @@ def duplicate_of(link: dict, links: list[dict]) -> str | None:
     return same[0]["ref"] if same else None
 
 
+# The choice that fits an issue an ended goal left open, where one does.
+CLOSE = "close"
+
+
+def left_why(link: dict, links: list[dict]) -> tuple[dict[str, Any], str | None]:
+    """Why the goal ended without finishing an issue it created, as a served sentence (said.fixed), and the choice
+    that fits it: CLOSE for work that will not be done (a copy of work the goal kept, an issue Muxxy set aside
+    before any task took it), None where another goal could still take it."""
+    from meta_harness import said
+
+    if same := duplicate_of(link, links):
+        return said.fixed(f"It is the same work as {same}, which the goal kept."), CLOSE
+    if aside := link.get("set_aside"):
+        if link.get("task_id"):
+            return said.fixed("Muxxy set its task aside, and the goal went on without it.", aside), None
+        return said.fixed("Muxxy set it aside before any task took it, and the goal went on without it.", aside), CLOSE
+    if held := link.get("held_reason") or link.get("refused_reason"):
+        return said.fixed("It was held, and no task started on it.", held), None
+    if link.get("task_id"):
+        return said.fixed("Its task did not finish before the goal ended."), None
+    return said.fixed("The goal ended before a task started on it."), None
+
+
 def signed_by(body: str, goal_id: str) -> bool:
     """Whether an issue's text says the goal's plan created it: the provenance line the planner signs with."""
     return any(p.get("kind") == ISSUE and p.get("goal") == goal_id for p in parse_provenance(body or ""))
@@ -166,11 +189,18 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
 
     @app.get("/v1/goals/{goal_id}/left-open")
     async def left_open(goal_id: str, who: str = Depends(operator)) -> dict:
-        """The open issues the goal created, each with its title: what a cancel with `close_issues`, or
-        close-left-open, would close. 404 for an unknown goal."""
+        """The open issues the goal created, each with its title, why the goal did not finish it and the
+        choice that fits (left_why): what a cancel with `close_issues`, or close-left-open, would close. 404 for an unknown goal."""
         goal = await asyncio.to_thread(load, goal_id)
         found = await open_created(goal, goal_tracker(tracker, goal))
-        return {"issues": [{"ref": link["ref"], "title": link.get("title") or link["ref"]} for link in found]}
+        links = await asyncio.to_thread(_links, goal_id)
+        issues = []
+        for link in found:
+            why, suggested = left_why(link, links)
+            issues.append(
+                {"ref": link["ref"], "title": link.get("title") or link["ref"], "why": why, "suggested": suggested}
+            )
+        return {"issues": issues}
 
     @app.post("/v1/goals/{goal_id}/close-left-open")
     async def close_left_open(goal_id: str, who: str = Depends(operator)) -> dict:

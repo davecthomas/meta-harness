@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import os
 import re
 from collections.abc import Callable, Iterator
@@ -34,6 +35,8 @@ from typing import Any
 import httpx
 
 from meta_harness import owners
+
+log = logging.getLogger("meta_harness.user_keys")
 
 PROVIDERS = ("anthropic", "openai", "google", "typesafe")
 # What the console calls each provider.
@@ -247,9 +250,9 @@ def _token(client: httpx.Client) -> str:
         answer.raise_for_status()
         return str(answer.json()["access_token"])
     except (httpx.HTTPError, KeyError, ValueError) as err:
+        log.warning("no access token for the key store: %s: %s", type(err).__name__, err, extra={"problem": "setup"})
         raise KeyError_(
-            f"Google Cloud gave this service no access token ({type(err).__name__}), so the key store cannot be "
-            "reached. Try again in a minute"
+            "Google Cloud gave this service no access token, so the key store cannot be reached. Try again in a minute"
         ) from err
 
 

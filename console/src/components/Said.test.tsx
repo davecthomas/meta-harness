@@ -31,3 +31,21 @@ test("Said draws a goal ref as a link, and a ref the sentence lacks as nothing",
   expect(screen.getByRole("link", { name: "Dim text" }).getAttribute("href")).toBe("/goals/g-1");
   expect(screen.getAllByRole("link")).toHaveLength(1);
 });
+
+test("a short name is a link only where it stands as a word of its own", () => {
+  show(<div data-testid="line"><Said served={{ wordings: { "casual.low": "Hinting is off, so the goal Hint waits." }, refs: [
+    { type: "goal", label: "Hint", address: "/goals/g-2" },
+  ] } as never} /></div>);
+  const line = screen.getByTestId("line");
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+  expect(line.textContent).toBe("Hinting is off, so the goal Hint waits.");
+  expect(line.innerHTML.indexOf("Hinting")).toBeLessThan(line.innerHTML.indexOf("<a"));
+});
+
+test("at Assertive and YOLO the full sentences sit under Details, at the reader's voice", () => {
+  show(<Said served={{
+    raw: "", wordings: { "casual.low": "Muxxy merges it once its checks pass." },
+    details: { text: "", wordings: { "casual.low": "The review found nothing to fix. Muxxy merges it once its checks pass." } },
+  } as never} />);
+  expect(screen.getByTestId("said-full").textContent).toBe("The review found nothing to fix. Muxxy merges it once its checks pass.");
+});

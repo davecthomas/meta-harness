@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness import said as plain_words
 from meta_harness import db, migrations
 from meta_harness.costs import api as costs_api
 from meta_harness.costs import cloud_source, model_source, series, store
@@ -528,6 +529,7 @@ def by_facts(clean, monkeypatch):
             [store.Cost(day=date(2026, 11, 10), source="cloud", item="Compute Engine", usd=Decimal("4.20"))],
         )  # fmt: skip
     app = FastAPI()
+    plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get, lambda: FACTS)
     with TestClient(app) as client:
         yield client

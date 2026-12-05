@@ -2,21 +2,14 @@ import { render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Task, TaskHold } from "../../api";
+import type { Task } from "../../api";
+import { STARTS, hold } from "./holdFixture";
 import { theme } from "../../theme";
 import { WaitingToStart, waitReason } from "./WaitingToStart";
 
 afterEach(() => vi.unstubAllGlobals());
 
 const QUEUED = { id: "t-1", title: "Fix it", status: "queued", goal_id: "g-1", external_ref: "github:o/r#7" } as Task;
-// A hold as the Task API serves it, with whose it is to lift (scheduler/holds.py whose).
-const LIFTED_BY: Record<string, TaskHold["move"]> = { goal_budget: "raise_goal_budget", goal_status: "open_goal", kill_switch: null };
-const hold = (kind: TaskHold["kind"], reason: string, detail: Record<string, unknown> = {}): TaskHold => {
-  const restarting = kind === "goal_status" && detail.status === "active";
-  const yours = kind in LIFTED_BY && !restarting;
-  return { kind, reason, detail, since: "2026-11-11T09:00:00Z", last_checked: "2026-11-11T13:00:00Z", yours, move: yours ? LIFTED_BY[kind] : null, restarting };
-};
-
 function show(task: Task) {
   const { container } = render(
     <MantineProvider theme={theme}>
@@ -53,7 +46,10 @@ test("a task waiting on another's files names that task by its title, never by I
   expect(notice?.textContent).toContain("Waiting its turn");
   expect(notice?.textContent).toContain("Another task is changing the same files. This one starts when that task finishes.");
   expect(notice?.textContent).toContain("Nothing for you to do.");
-  expect(notice?.textContent).not.toMatch(/src\/api|t-a|scheduler/);
+  // The scheduler's own reason, which names the path and the ID, is under Details alone.
+  const outside = notice!.cloneNode(true) as Element;
+  outside.querySelectorAll('[data-testid="said-details"]').forEach((fold) => fold.remove());
+  expect(outside.textContent).not.toMatch(/src\/api|t-a|scheduler/);
 });
 
 test("a task whose goal is paused links to the goal, and one stopped by the kill switch points at the banner", () => {
@@ -64,9 +60,9 @@ test("a task whose goal is paused links to the goal, and one stopped by the kill
   expect(screen.getByText("All work is stopped. The banner at the top says why.")).toBeTruthy();
 });
 
-test("a queued task nothing holds starts in a moment, and a running task shows no notice", () => {
-  expect(show({ ...QUEUED, held: null })?.textContent).toContain("It starts in a moment. Nothing for you to do.");
-  expect(waitReason({ status: "queued", held: null })).toBe("starts in a moment");
+test("a queued task nothing holds is next to start, and a running task shows no notice", () => {
+  expect(show({ ...QUEUED, held: null, starts: STARTS })?.textContent).toContain("This task is next to start. Nothing is needed from you.");
+  expect(waitReason({ status: "queued", held: null, starts: STARTS })).toBe("next to start");
   expect(waitReason({ status: "queued", held: hold("repo_area", "x", {}) })).toBe("waiting for a task that changes the same files");
   expect(waitReason({ status: "running", held: null })).toBeNull();
 });

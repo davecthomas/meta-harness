@@ -48,6 +48,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
 from meta_harness import db, outbound, owners, retrying
+from meta_harness import said as plain_words
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import actions, drafting, planning, store, updates, voice
@@ -1010,9 +1011,12 @@ class Overview:
                 answer["owner"] = self.owner
             self.events.emit(ASKED, answer, actor=who)
             self.spent[_today()] = self.spent_today() + _cost(answer)
-            if checked is None:
-                raise OverviewError(f"the answer could not be shown: {blocked}")
             shown = {k: v for k, v in answer.items() if k != "writing"}
+            if checked is None:
+                # Every sentence of the answer broke the text rule: the page says so, with the answer as written
+                # under Details.
+                log.warning("an Overview answer was left out: %s", blocked, extra={"problem": "work"})
+                shown["said"] = plain_words.not_plain(text)
             # The buttons for what the answer suggests, checked against the records now. Not part of the
             # answer's event: they are true when given, and worked out again whenever they are wanted.
             shown["actions"] = await asyncio.to_thread(self.suggested, answered.suggests) if checked else []

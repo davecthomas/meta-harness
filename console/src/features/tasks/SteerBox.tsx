@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useState } from "react";
 import { Button, Group, Paper, Stack, Textarea } from "@mantine/core";
 import { IconPlayerStop, IconSend } from "@tabler/icons-react";
@@ -24,7 +25,7 @@ export function SteerBox({ taskId }: { taskId: string }) {
       });
       if (when !== "stop") setText("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(null);
     }

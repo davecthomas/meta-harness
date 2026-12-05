@@ -23,9 +23,11 @@ export const RAW = new Set([
   "message", "ask", "saw", "cause", "summary", "fix",
 ]);
 // The components and helpers inside which each kind of case is drawn right.
-const DRAWS_TEXT = new Set(["Said", "Details", "ErrorAlert", "ReadFailed"]);
-const DRAWS_NAME = new Set(["IssueLink", "TaskName", "PrLink", "Details"]);
-const READS_ERRORS = new Set(["errorText", "ErrorAlert"]);
+const DRAWS_TEXT = new Set(["Said", "Details", "AsWritten", "ErrorAlert", "ReadFailed"]);
+// title and text are a drawing's own: an SVG shape's tooltip and label, where a link cannot go.
+const DRAWS_NAME = new Set(["IssueLink", "TaskName", "PrLink", "Details", "title", "text"]);
+// errorMore: what such an error says of itself, which a page shows only under Details.
+const READS_ERRORS = new Set(["errorText", "errorMore", "ErrorAlert"]);
 const CLEANS = new Set(["say", "sayInline"]);
 const NAMES = new Set(["refLabel", "shortRef"]);
 
@@ -65,6 +67,16 @@ function within(node: ts.Node): Set<string> {
   return names;
 }
 
+// Whether a node is drawn as the page's own text: inside a JSX child. A label read aloud and a window's title
+// are attributes and a picker's option is data, none of which can hold a link.
+function onPage(node: ts.Node): boolean {
+  for (let at: ts.Node | undefined = node.parent; at; at = at.parent) {
+    if (ts.isJsxAttribute(at) || ts.isObjectLiteralExpression(at)) return false;
+    if (ts.isJsxExpression(at)) return !ts.isJsxAttribute(at.parent);
+  }
+  return false;
+}
+
 const meets = (names: Set<string>, allowed: Set<string>) => [...names].some((name) => allowed.has(name));
 
 // Every case in one file's source.
@@ -91,7 +103,7 @@ export function cases(source: string, file: string): Case[] {
       const names = within(node);
       if (node.arguments.some((arg) => shown(arg).some(isRaw)) && !meets(names, DRAWS_TEXT)) add("raw", node);
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && NAMES.has(node.expression.text) && !meets(within(node), DRAWS_NAME)) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && NAMES.has(node.expression.text) && onPage(node) && !meets(within(node), DRAWS_NAME)) {
       add("name", node);
     }
     if (ts.isJsxExpression(node) && node.expression && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "pr_url"

@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { AUTONOMY, AutonomyPicker, autonomyOf } from "./autonomy";
 import { Badge, Group, NumberInput, Stack, Text, TextInput, Textarea } from "@mantine/core";
@@ -113,7 +114,7 @@ function RepoChoice({ value, onChange }: { value: string[]; onChange: (repos: st
   useEffect(() => {
     api.goalRepos().then(
       (r) => setRegistered(r.map((x) => x.name)),
-      (err) => setError(err instanceof Error ? err.message : String(err)),
+      (err) => setError(errorText(err)),
     );
   }, []);
   return (
@@ -246,7 +247,7 @@ export function AutonomyEdit({ goal, readOnly, save }: FieldProps) {
           setBusy(true);
           setError(null);
           void save({ autonomy: value })
-            .catch((err: unknown) => setError(`It was not saved: ${err instanceof Error ? err.message : String(err)}. Pick it again.`))
+            .catch((err: unknown) => setError(`It was not saved: ${errorText(err)}. Pick it again.`))
             .finally(() => setBusy(false));
         }}
       />
@@ -272,7 +273,7 @@ export function AssigneeField({ goal }: { goal: FieldProps["goal"] }) {
     if (!named) return;
     api.trackerChoices(scheme, "assignee", { ...(project ? { project } : {}), ...(repos ? { repos } : {}) }).then(
       (found) => !stale && setPeople(found),
-      (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
+      (err) => !stale && setError(errorText(err)),
     );
     return () => {
       stale = true;
@@ -312,7 +313,7 @@ export function ParentField({ goal }: { goal: FieldProps["goal"] }) {
     if (!named || !project) return;
     api.trackerChoices(scheme, "parent", { project }).then(
       (found) => !stale && setEpics(found),
-      (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
+      (err) => !stale && setError(errorText(err)),
     );
     return () => {
       stale = true;

@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, type ButtonProps } from "@mantine/core";
 import { afterFailedChange } from "../client";
-import { errorText } from "./ReadFailed";
+import { errorMore, errorText } from "./ReadFailed";
+import { Details } from "./Said";
 
 // A button that asks first. For an action that cannot be taken back, or that stops or ships work: the dialog
 // says what will happen, in full, and the action runs only on its own button. While it runs the button shows
@@ -25,6 +26,7 @@ export function ConfirmButton(props: ButtonProps & {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [more, setMore] = useState("");
   const [after, setAfter] = useState("");
   async function go() {
     setBusy(true);
@@ -34,6 +36,7 @@ export function ConfirmButton(props: ButtonProps & {
       setAsking(false);
     } catch (err) {
       setFailed(errorText(err));
+      setMore(errorMore(err));
       setAfter(afterFailedChange(err));
     } finally {
       setBusy(false);
@@ -48,6 +51,7 @@ export function ConfirmButton(props: ButtonProps & {
           {failed && (
             <Alert color="red" title={after === "Nothing changed." ? "That did not happen" : "No answer came back"} data-testid="confirm-failed">
               <Text size="sm">{failed}</Text>
+              {more && <Details>{more}</Details>}
               <Text size="sm" mt={4}>
                 {after === "Nothing changed." ? "Nothing changed. Try again, or close this and fix what the message names." : after}
               </Text>

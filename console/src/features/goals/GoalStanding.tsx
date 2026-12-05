@@ -1,4 +1,4 @@
-import { say } from "../../said";
+import { Said } from "../../components/Said";
 import { Alert, Anchor, List, Text } from "@mantine/core";
 import { IconHandStop } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
@@ -12,10 +12,6 @@ import type { Need } from "./needActions";
 // (its status already says that) or done shows nothing here. One an outside system holds says that, calmly.
 
 
-// The goal's standing in a line, for a list: empty unless it waits on an operator.
-export function standingNote(standing: Standing | null | undefined): string {
-  return standing?.state === "needs_you" ? `Needs you: ${standing.reason}` : "";
-}
 
 // The needs another part of the page says in full: the plan's, in the planner's panel, and the budget's, in
 // the budget alert.
@@ -34,13 +30,13 @@ export function GoalStanding({ standing, explained, needs = [] }: { standing: St
   if (yours.length === 0 && (standing.yours.length > 0 || elsewhere)) return null;
   return (
     <Alert color="orange" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing">
-      <Text size="sm">{say(standing.reason)} {say(standing.ask)}</Text>
+      <Text size="sm"><Said raw={standing.reason} inline /> <Said raw={standing.ask} inline /></Text>
       {yours.length > 0 && (
         <List size="sm" spacing={4} mt="xs">
           {yours.map((mine) => (
             <List.Item key={mine.task_id}>
               <Anchor component={Link} to={`/tasks/${mine.task_id}`} size="sm">{mine.title}</Anchor>
-              <Text span size="sm">: {say(mine.ask || mine.reason)} </Text>
+              <Text span size="sm">: <Said raw={mine.ask || mine.reason} inline /> </Text>
               <Text span size="xs" c="dimmed">(since {when(mine.since)})</Text>
             </List.Item>
           ))}

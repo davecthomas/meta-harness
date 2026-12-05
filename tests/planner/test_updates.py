@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness import said as plain_words
 from meta_harness import db
 from meta_harness.config import kinds
 from meta_harness.planner import planning, updates
@@ -192,7 +193,7 @@ def test_two_updates_keep_their_distance_and_a_goal_has_only_its_share(world, mo
     asked = client.post(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR)
     assert asked.status_code == 200 and asked.json()["update"]["number"] == 3, "one asked for is written at once"
     refused = client.post(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR)
-    assert refused.status_code == 502 and "updates.max_per_goal" in refused.json()["detail"]
+    assert refused.status_code == 502 and "Raise Most updates a goal may have" in refused.json()["detail"]
     assert len(writer.calls) == 3
 
 
@@ -583,12 +584,17 @@ def test_a_goal_that_has_had_its_updates_is_not_asked_for_one_on_every_read_of_i
     refused = "could not be written after the goal moved"
     with caplog.at_level(logging.ERROR, logger="meta_harness.planner"):
         for _ in range(50):
-            if "updates.max_per_goal" in (client.get(at, headers=OPERATOR).json().get("error") or ""):
+            if client.get(at, headers=OPERATOR).json().get("capped"):
                 break
             time.sleep(0.02)
         for _ in range(5):
             client.get(at, headers=OPERATOR)
             time.sleep(0.02)
     tries = [r for r in caplog.records if refused in r.getMessage()]
-    assert len(tries) == 1, "the refusal is said once, not on every read of the page"
+    assert not tries, "a goal at its limit is not tried at all, on any read of the page"
     assert len(writer.calls) == 1, "and no model is asked for an update the goal may not have"
+    # The page is told the goal has had all its updates, with the sentence that says so and where to raise it.
+    shown = client.get(at, headers=OPERATOR).json()
+    assert shown["capped"] is True
+    assert shown["says"]["capped"]["text"].startswith("This goal has had its 1 updates, so I write no more for it.")
+    assert set(shown["says"]) == set(plain_words.UPDATES)

@@ -1,8 +1,9 @@
-import { Anchor, Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { IssueLink } from "../../components/ui";
+import { Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { IconArrowRight } from "@tabler/icons-react";
 import type { PlanDecision, PlanDraft, PlanItem } from "../../api";
 import { Said } from "../../components/Said";
-import { issueUrl, refLabel } from "../trackers/refs";
+import { refLabel } from "../trackers/refs";
 
 // The parts of a goal's plan that are about the whole of it: what the planner says of it, the order its tasks
 // can be worked in, and its decisions on the issues the goal already had. GoalPlan puts them on the page with
@@ -97,7 +98,6 @@ export function IssueDecisions(props: {
     <Stack gap="xs" data-testid="plan-issues">
       {issues.map((issue) => {
         const item = byRef.get(issue.ref) ?? { ref: issue.ref, decision: "keep" as const, reason: "", depends_on: [], replaced_by: [] };
-        const url = issueUrl(issue.ref);
         // What it may wait on: the other issues the plan keeps, and the new tasks.
         const others = [
           ...items.filter((i) => i.ref !== issue.ref && i.decision === "keep").map((i) => ({ value: i.ref, label: refLabel(i.ref) })),
@@ -108,7 +108,7 @@ export function IssueDecisions(props: {
             <Stack gap="xs">
               <Group justify="space-between" wrap="wrap" gap="xs">
                 <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-                  {url ? <Anchor href={url} target="_blank" size="sm" ff="monospace">{refLabel(issue.ref)}</Anchor> : <Text size="sm" ff="monospace">{refLabel(issue.ref)}</Text>}
+                  <IssueLink issueRef={issue.ref} mono size="sm" />
                   <Text size="sm" fw={600} lineClamp={1}>{issue.title}</Text>
                 </Group>
                 {onChange ? (

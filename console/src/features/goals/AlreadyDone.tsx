@@ -1,8 +1,9 @@
+import { IssueLink } from "../../components/ui";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Group, List, Paper, Text, Title, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconCircleCheck } from "@tabler/icons-react";
-import { api, refLabel, type IssueProgress } from "../../api";
+import { api, type IssueProgress } from "../../api";
 import type { GoalPlan } from "./api";
 
 const PLANNED = /^already done:\s*/i;
@@ -82,7 +83,7 @@ export function AlreadyDone({ goalId, issues, watch }: { goalId: string; issues:
               {item.taskId ? (
                 <Anchor component={Link} to={`/tasks/${item.taskId}`} size="sm">{item.title || item.taskId}</Anchor>
               ) : item.ref ? (
-                <Text span size="sm" fw={500}>{item.title || refLabel(item.ref)} <Text span size="xs" c="dimmed" ff="monospace">{refLabel(item.ref)}</Text></Text>
+                <Text span size="sm" fw={500}>{item.title ? `${item.title} ` : ""}<IssueLink issueRef={item.ref} mono /></Text>
               ) : (
                 <Text span size="sm" fw={500}>Asked for by the goal</Text>
               )}

@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useMemo, useState } from "react";
 import { Autocomplete, type AutocompleteProps, Group, Loader, Stack, Text } from "@mantine/core";
 import { api, type IssueSource, type LabelCount } from "../../api";
@@ -23,7 +24,7 @@ export function useLabelSuggestions(repos: string[], source?: IssueSource | null
     if (source === null) return;
     api.labels(undefined, source).then(
       (r) => !stale && setLabels(r.labels),
-      (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
+      (err) => !stale && setError(errorText(err)),
     );
     return () => {
       stale = true;

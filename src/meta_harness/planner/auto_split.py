@@ -30,6 +30,7 @@ from meta_harness.supervisor.loop import last_tier
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
 from meta_harness import db
+from meta_harness.said import capped
 
 log = logging.getLogger("meta_harness.planner")
 REMEDY = "auto_split"
@@ -225,7 +226,7 @@ async def _failed(events: Any, goal: dict, link: dict, record: dict, tried: int,
             "outcome": "failed",
             "did": "could not split it",
             "next": "split it, or run it as one, from the goal's page" if tried + 1 >= most else "I try again later",
-            "error": str(err)[:500],
+            "error": capped(str(err)),
         },
     )
 

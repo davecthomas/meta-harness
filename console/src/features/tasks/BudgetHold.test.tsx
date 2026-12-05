@@ -51,7 +51,7 @@ function show(task: Task) {
 
 test("a task held for its own limit asks for a new limit, above the old one, and sends it", async () => {
   const { asked, answered } = show(HELD);
-  expect(screen.getByRole("alert").textContent).toContain("fix run 4 needs about $1.00");
+  expect(screen.getByRole("alert").textContent).toContain("Fix run 4 needs about $1.00");
   const input = screen.getByLabelText(/New spend limit/) as HTMLInputElement;
   expect(input.value).toBe("$15");
   fireEvent.change(input, { target: { value: "8" } });
@@ -177,7 +177,7 @@ test("the line stays however long the scheduler takes, and the alert comes back 
   expect(screen.getByRole("status")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   await pass(REREAD_MS);
-  expect((await screen.findByRole("alert")).textContent).toContain("fix run 4 needs about $1.00");
+  expect((await screen.findByRole("alert")).textContent).toContain("Fix run 4 needs about $1.00");
   expect(screen.queryByRole("status")).toBeNull();
 });
 

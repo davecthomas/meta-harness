@@ -196,8 +196,8 @@ def register(
                 raise HTTPException(
                     status_code=409,
                     detail=(
-                        f"the goal's budget is already {usd(old)}, the most one goal may spend. Raise max_goal_usd "
-                        "in the task policy (Admin, Configuration) if it needs more, or start a new goal "
+                        f"the goal's budget is already {usd(old)}, the most one goal may spend. Raise that amount "
+                        "in the task policy (Configuration, Task policy) if it needs more, or start a new goal "
                         "for the work left"
                     ),
                 )

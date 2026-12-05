@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { Group, Paper, ScrollArea, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
@@ -25,7 +26,7 @@ export function RunAttempts({ taskId, attempts, onSet }: { taskId: string; attem
               notifications.show({ color: "teal", title: `${count} attempts`, message: "The task runs them at the same time on its tier's models, then waits for you to pick one." });
               onSet();
             } catch (err) {
-              setError(err instanceof Error ? err.message : String(err));
+              setError(errorText(err));
             }
           }}
         >
@@ -76,7 +77,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
   const [picked, setPicked] = useState<number | null>(null);
 
   useEffect(() => {
-    api.attempts(taskId).then(setCompare, (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.attempts(taskId).then(setCompare, (err) => setError(errorText(err)));
   }, [taskId]);
 
   if (error) return <ErrorAlert error={error} />;
@@ -114,7 +115,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                         setPicked(a.attempt);
                         notifications.show({ color: "teal", title: `Attempt ${a.attempt} picked`, message: "Its changes become the pull request." });
                       } catch (err) {
-                        setError(err instanceof Error ? err.message : String(err));
+                        setError(errorText(err));
                       }
                     }}
                   >

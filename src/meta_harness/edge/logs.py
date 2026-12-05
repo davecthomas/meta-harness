@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from meta_harness import retrying
+from meta_harness.said import capped
 
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ENTRIES_LIST = "https://logging.googleapis.com/v2/entries:list"
@@ -174,5 +175,5 @@ async def read_logs(
             ENTRIES_LIST, json=body, headers={"Authorization": f"Bearer {token.json()['access_token']}"}
         )
     if response.status_code != 200:
-        raise LogsError(f"Cloud Logging answered {response.status_code}: {response.text[:300]}")
+        raise LogsError(f"Cloud Logging answered {response.status_code}: {capped(response.text)}")
     return [entry_row(e) for e in response.json().get("entries", []) if not blank_line(e)]

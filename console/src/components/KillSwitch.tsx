@@ -2,8 +2,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { api, type KillSwitch } from "../api";
-import { errorText } from "./ReadFailed";
-import { Said } from "./Said";
+import { errorMore, errorOpen, errorText } from "./ReadFailed";
+import { Details, Said, SaidDetails } from "./Said";
 import { when } from "./ui";
 
 // The kill switch on every page: a Stop everything button in the header for an admin, and while it is on, or a
@@ -75,6 +75,7 @@ function Confirm(props: { change: Change | null; onClose: () => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [more, setMore] = useState("");
   useEffect(() => {
     setReason("");
     setError(null);
@@ -93,7 +94,8 @@ function Confirm(props: { change: Change | null; onClose: () => void }) {
       publish({ state, error: null, readAt: Date.now() });
       props.onClose();
     } catch (err) {
-      setError(`${errorText(err)}. Try again; if it keeps failing, Sysadmin, Logs has the warning that says why.`);
+      setError(`${errorOpen(err)}. Try again; if it keeps failing, Sysadmin, Logs has the warning that says why.`);
+      setMore(errorMore(err));
     } finally {
       setBusy(false);
     }
@@ -103,7 +105,7 @@ function Confirm(props: { change: Change | null; onClose: () => void }) {
       <Stack gap="md">
         <Text size="sm">{ask.says}</Text>
         <TextInput label="Reason" description="Recorded with the change, and shown to everyone while it lasts." value={reason} onChange={(e) => setReason(e.currentTarget.value)} data-autofocus />
-        {error && <Alert color="red">{error}</Alert>}
+        {error && <Alert color="red">{error}{more && <Details>{more}</Details>}</Alert>}
         <Group justify="flex-end">
           <Button variant="default" onClick={props.onClose}>Cancel</Button>
           <Button color={ask.color} loading={busy} onClick={go}>{ask.button}</Button>
@@ -160,7 +162,7 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
   if (error && !state) {
     return (
       <Alert color="yellow" mb="md" title="Could not read the kill switch">
-        {error}. It tries again in 15 seconds; reload to try now.
+        {error.replace(/\.$/, "").replace(/\. Try again$/, "")}. It tries again in 15 seconds; reload to try now.
       </Alert>
     );
   }
@@ -178,9 +180,10 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
         <Group justify="space-between" wrap="wrap" gap="sm">
           <Stack gap={2}>
             <Text size="sm">{by}{state.reason ? <>: <Said raw={state.reason} inline /></> : null}</Text>
+            <SaidDetails raw={state.reason} />
             {error && (
               <Text size="xs" data-testid="kill-switch-stale">
-                This could not be reread{readAt ? ` since ${when(new Date(readAt).toISOString())}` : ""}, so it may have changed: {error}. It tries again every 15 seconds.
+                This could not be reread{readAt ? ` since ${when(new Date(readAt).toISOString())}` : ""}, so it may have changed: {error.replace(/\.$/, "").replace(/\. Try again$/, "")}. It tries again every 15 seconds.
               </Text>
             )}
           </Stack>

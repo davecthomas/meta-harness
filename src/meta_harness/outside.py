@@ -553,7 +553,7 @@ def _observe(system: "str | System | None", ok: bool, why: str, source: str) -> 
         if share and _emit is not None:
             _emit(
                 EVENT,
-                {"system": found.id, "ok": ok, "source": source, "why": why[:300], "id": item.id},
+                {"system": found.id, "ok": ok, "source": source, "why": _whole(why), "id": item.id},
                 actor="outside",
             )
     except Exception as err:  # noqa: BLE001 - observing a system never becomes a failure of the work
@@ -670,3 +670,10 @@ def health_now() -> Health:
             system, down=True, since=(before.since if before else None) or time.time(), source=STATUS_PAGE
         )
     return found
+
+
+def _whole(why: str) -> str:
+    """A probe's reason kept whole, under the one cap for a reason. said.py reads this module, so it is read here."""
+    from meta_harness.said import capped
+
+    return capped(why)

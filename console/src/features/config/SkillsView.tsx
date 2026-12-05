@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { type ReactNode, useEffect, useState } from "react";
 import { ActionIcon, Alert, Anchor, Badge, Button, Code, Group, Modal, Paper, ScrollArea, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconDownload, IconLock, IconTrash } from "@tabler/icons-react";
@@ -43,7 +44,7 @@ function SkillFiles({ skill }: { skill: SkillEntry }) {
 // A list the import form offers: known is null while it loads, and error says why it could not be read.
 type Listed = { known: string[] | null; error: string | null };
 const LOADING: Listed = { known: null, error: null };
-const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const why = (err: unknown) => errorText(err);
 const loading = (list: Listed) => list.known === null && list.error === null;
 // Whether a committed name is one its list offers. An empty name is always offered, and a list that cannot be
 // read takes any name. A list that was read, even an empty one, takes only its own names; one still loading
@@ -164,7 +165,7 @@ function ImportDialog({ names, onClose, onAdd }: { names: string[]; onClose: () 
     try {
       setRead(await api.readSkill(from === "git" ? { url, ref: ref || undefined, path: path || undefined } : { files: files ?? {} }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }

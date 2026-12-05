@@ -169,3 +169,24 @@ def test_the_standings_step_owner_is_the_owner_of_every_situation_the_rules_retu
         served = moves.served(standing, {"status": facts.status, "waiting_on": facts.waiting_on})
         assert served["step"]["owner"] == decision.owner, decision.situation
         assert served["step"]["name"], decision.situation
+
+
+def test_a_served_standing_carries_the_panel_within_its_budget():
+    from meta_harness import said
+
+    reason = "the review loop ended without a clean review and " * 12
+    stood = {"owner": "supervisor", "situation": "merge_ready", "attempts": 3, "moves": [], "said": said.served(reason)}
+    out = moves.served(stood, {"id": "t-1", "status": "review_unresolved"})
+    panel = out["panel"]
+    assert panel["opening"] == "I have this one."
+    assert len(panel["opening"].split()) + len(panel["said"]["wordings"]["casual.low"].split()) <= said.WORDS["low"]
+    # A running task's panel says the task's own status sentence.
+    running = {
+        "id": "t-1",
+        "status": "running",
+        "status_reason": "the agent is working",
+        "said": said.served("the agent is working"),
+    }
+    out = moves.served({**stood, "owner": "workflow", "situation": "running"}, running)
+    assert out["panel"]["opening"] == "Nothing for you to do: the task is running."
+    assert "agent is working" in out["panel"]["said"]["text"].lower()

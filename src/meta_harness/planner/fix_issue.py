@@ -46,6 +46,7 @@ from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import ISSUE, Provenance
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError, check_section
+from meta_harness.said import capped
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -227,7 +228,7 @@ async def draft_fix(
             raise FixError(f"the HTTP Gateway is unreachable: {err}. Try Fix with AI again") from err
     if response.status_code != 200:
         raise FixError(
-            f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}. Try Fix with AI again"
+            f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}. Try Fix with AI again"
         )
     result = response.json()
     data = result.get("data")

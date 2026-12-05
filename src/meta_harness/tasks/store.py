@@ -472,6 +472,7 @@ def _jsonable(row: dict) -> dict:
         # What a person reads for the task's last status change: its kind's sentence at every voice, or the
         # reason cleaned (said.py `served`).
         row["said"] = said.served(row["status_reason"], row.get("reason_kind"), row.get("reason_facts"))
+        said.link_pull(row["said"], row.get("pr_url"))
     if "status" in row:
         # Whether the task has ended, decided here so a page never reads it from the raw status.
         row["ended"] = row["status"] in TERMINAL

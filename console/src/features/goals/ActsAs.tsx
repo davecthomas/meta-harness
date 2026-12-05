@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { IconBrandGithub } from "@tabler/icons-react";
@@ -15,7 +16,7 @@ export interface ActsAsShown {
   can_take: boolean;
 }
 
-const say = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const say = (err: unknown) => errorText(err);
 
 // The goal page's row for whose GitHub access the goal uses: the operator's account its pull requests come
 // from, or the GitHub App. A connection that no longer works says so, with the button that fixes it. Another

@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from meta_harness import said as plain_words
 from meta_harness.config import api as config_api
 from meta_harness.config import images, programs
 
@@ -41,6 +42,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(programs, "_by_id", {})
     monkeypatch.setattr(programs, "_sleep", lambda seconds: None)
     app = FastAPI()
+    plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     app.include_router(config_api.router(lambda: None, lambda: "op@example.com", Events()))
     with TestClient(app) as test_client:
         yield test_client

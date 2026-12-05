@@ -1,3 +1,4 @@
+import { errorText } from "./components/ReadFailed";
 import { setVoice } from "./said";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useWorkStream } from "./features/goals/goalSync";
@@ -162,7 +163,7 @@ export function App() {
         else {
           // Refused (403) is not the same as unreachable: each says what to do.
           setNotAllowed(err instanceof ApiError && err.status === 403);
-          setRefused(err instanceof ApiError ? err.detail : String(err));
+          setRefused(errorText(err));
         }
       },
     );
