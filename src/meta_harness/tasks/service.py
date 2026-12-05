@@ -589,7 +589,7 @@ def create_app(
                 status_code=403,
                 detail=(
                     f"{action} is a person's move, and {who.actor!r} is a service. "
-                    "Send the task back with POST /v1/tasks/{id}/drive"
+                    "Send the task back with `POST /v1/tasks/{id}/drive`"
                 ),
             )
         try:

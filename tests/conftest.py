@@ -119,7 +119,10 @@ def _error_breaks(client, response) -> str:
     """Why a test client's error answer breaks the rule for what a person reads; empty when it does not."""
     from meta_harness import said
 
-    if response.status_code < 400 or "json" not in response.headers.get("content-type", ""):
+    # A 422 answers a request that was written wrong, to whoever wrote it, and names the request's own fields.
+    if response.status_code < 400 or response.status_code == 422:
+        return ""
+    if "json" not in response.headers.get("content-type", ""):
         return ""
     try:
         detail = response.json().get("detail")
@@ -138,8 +141,8 @@ def _error_breaks(client, response) -> str:
 
 @pytest.fixture(autouse=True)
 def error_answers_follow_the_text_rule(monkeypatch, request):
-    """Every error a service answers a test with is text a person reads (said.breaks), from an app with the
-    shared handler: a test client is checked wherever a test builds one. A test of the rule itself, which
+    """Every error a service answers a test with, but a 422, is text a person reads (said.breaks), from an app
+    with the shared handler: a test client is checked wherever a test builds one. A test of the rule itself, which
     answers with text that breaks it on purpose, is marked `breaks_the_text_rule`."""
     if request.node.get_closest_marker("breaks_the_text_rule"):
         return

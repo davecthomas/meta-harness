@@ -1015,7 +1015,7 @@ class Overview:
             if checked is None:
                 # Every sentence of the answer broke the text rule: the page says so, with the answer as written
                 # under Details.
-                log.warning("an Overview answer was left out: %s", blocked)
+                log.warning("an Overview answer was left out: %s", blocked, extra={"problem": "work"})
                 shown["said"] = plain_words.not_plain(text)
             # The buttons for what the answer suggests, checked against the records now. Not part of the
             # answer's event: they are true when given, and worked out again whenever they are wanted.

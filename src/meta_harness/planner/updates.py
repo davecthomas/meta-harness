@@ -519,7 +519,7 @@ async def _checked(written: Written) -> dict | None:
     try:
         checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))
     except outbound.Blocked as err:
-        log.warning("an update was left out: %s", err)
+        log.warning("an update was left out: %s", err, extra={"problem": "work"})
         raise UpdateError("the update did not come out in plain words, so it was left out") from err
     written.headline, written.body, written.next = (str(text) for text in checked[:3])
     for need, text in zip(written.needs_you, checked[3:], strict=True):

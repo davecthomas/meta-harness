@@ -13,7 +13,7 @@ const LIFTED_BY: Record<string, TaskHold["move"]> = { goal_budget: "raise_goal_b
 export const STARTS: Waits = CASES.next;
 
 export function hold(kind: TaskHold["kind"], reason: string, detail: Record<string, unknown> = {}): TaskHold {
-  const restarting = kind === "goal_status" && detail.status === "active";
+  const restarting = kind === "goal_status" && ["active"].includes(String(detail.status));
   const none = kind === "system_lane" && detail.slots === 0;
   const yours = none || (kind in LIFTED_BY && !restarting);
   const name = restarting ? "goal_restarting" : none ? "system_lane_none" : kind;

@@ -272,7 +272,7 @@ class Narratives:
             )
             log.info("the narrative of %s for %s was written in %.0f s", scope, name, time.monotonic() - started)
         except outbound.Blocked as err:
-            log.warning("the narrative of %s for %s was left out: %s", scope, name, err)
+            log.warning("the narrative of %s for %s was left out: %s", scope, name, err, extra={"problem": "work"})
             self._failed[key] = (digest, "what I wrote didn't come out in plain words, so I left it out")
         except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
             log.warning("the narrative of %s for %s could not be written: %s", scope, name, err)
