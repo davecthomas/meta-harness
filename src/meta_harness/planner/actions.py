@@ -879,7 +879,7 @@ def for_health(found: list[dict], filing: str = "off", slots: str = "", auto_sta
             {
                 "what": f"The {problem.get('service') or 'a service'} logged a problem with {system.name} {times} "
                 f"in the last day: {message}.",
-                "title": f"{system.name}: {message[:80]}",
+                "title": f"{system.name}: {_problem_title(problem)}",
                 "signature": f"health:{problem.get('signature')}",
             }
         )
@@ -890,6 +890,16 @@ def for_health(found: list[dict], filing: str = "off", slots: str = "", auto_sta
         + [file_need(problem) for problem in to_file]
         + [fix_need(problem) for problem in to_fix]
     )
+
+
+def _problem_title(problem: dict) -> str:
+    """A need's title for a System health problem: the first sentence of its plain summary (health/summary.py),
+    else which service logged it. Its log line names addresses and exception classes, and a cut of it ends
+    mid-word: the need's sentence holds the line, which the page cleans and keeps whole under Details."""
+    summary = str(problem.get("summary") or "").strip()
+    if summary:
+        return plain_words.capped(re.split(r"(?<=[.?!])\s+", summary)[0], 120).rstrip(".")
+    return f"A problem the {problem.get('service') or 'a service'} logged"
 
 
 def slots_need(why: str) -> dict:
@@ -929,7 +939,7 @@ def file_need(problem: dict) -> dict:
         "task_id": "",
         "pr_url": "",
         "asks": ASKS["file_health_issue"],
-        "title": message[:80],
+        "title": _problem_title(problem),
         "goal_id": "",
         "signature": str(problem.get("signature") or ""),
     }
@@ -976,7 +986,7 @@ def fix_need(problem: dict) -> dict:
         "task_id": "",
         "pr_url": "",
         "asks": ASKS["start_health_goal"],
-        "title": message[:80],
+        "title": _problem_title(problem),
         "goal_id": "",
         "signature": str(problem.get("signature") or ""),
     }

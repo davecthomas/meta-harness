@@ -534,3 +534,15 @@ def test_a_problem_about_the_health_code_offers_no_fix_it() -> None:
             assert "fix_it" not in store.one(conn, signature)["buttons"]
         with pytest.raises(store.Refused, match="never starts a goal to fix itself"):
             fixing.start(signature, Events(), "root@example.com", HEALTH)
+
+
+def test_a_health_needs_title_is_plain_words_and_never_a_cut_log_line() -> None:
+    """The Overview once titled a need 'GET 10.10.0.10/v1/admin/users failed after 3 tries in 0.4s: ConnectError:
+    [Errno' (2026-12-05): a log line cut at 80 characters."""
+    line = "GET 10.10.0.10/v1/admin/users failed after 3 tries in 0.4s: ConnectError: [Errno 111] Connection refused"
+    problem = {"service": "console", "message": line, "signature": "s-1", "counts": {"day": 8}}
+    for need in (actions.file_need(problem), actions.fix_need(problem)):
+        assert need["title"] == "A problem the console logged"
+        assert line in need["what"], "the sentence keeps the line, which the page cleans and folds under Details"
+    told = {**problem, "summary": "The console could not read the list of users. Sign-ins still work."}
+    assert actions.file_need(told)["title"] == "The console could not read the list of users"
