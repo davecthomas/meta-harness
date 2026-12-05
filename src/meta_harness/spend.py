@@ -101,15 +101,55 @@ def amount(value: Any) -> Decimal:
     return found if found.is_finite() and found > 0 else Decimal(0)
 
 
+class Ledger:
+    """Where each call's cost is kept: the planner's database."""
+
+    def spent(self, purposes: tuple[str, ...], since: datetime) -> Decimal:
+        where, values = "at >= %s", [since]
+        if purposes:
+            where += " AND (" + " OR ".join("purpose LIKE %s" for _ in purposes) + ")"
+            values += [p.replace("%", r"\%").replace("_", r"\_") + "%" for p in purposes]
+        with db.connect(autocommit=True) as conn:
+            row = conn.execute(
+                f"SELECT COALESCE(sum(usd), 0) FROM planner.model_spend WHERE {where}", values
+            ).fetchone()
+        return Decimal(str(row[0] if row else 0))
+
+    def add(self, purpose: str, payer: str | None, model: str, usd: Decimal) -> None:
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO planner.model_spend (purpose, payer, model, usd) VALUES (%s, %s, %s, %s)",
+                (purpose, payer, model or None, usd),
+            )
+
+
+class Memory(Ledger):
+    """A ledger held in memory, for a test of a feature that calls a model: the feature's test needs no
+    database, and reads `rows` to see what its calls cost."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[datetime, str, str | None, str, Decimal]] = []
+
+    def spent(self, purposes: tuple[str, ...], since: datetime) -> Decimal:
+        return sum(
+            (
+                usd
+                for at, purpose, _, _, usd in self.rows
+                if at >= since and (not purposes or purpose.startswith(purposes))
+            ),
+            Decimal(0),
+        )
+
+    def add(self, purpose: str, payer: str | None, model: str, usd: Decimal) -> None:
+        self.rows.append((datetime.now(UTC), purpose, payer, model, usd))
+
+
+ledger: Ledger = Ledger()
+
+
 def spent(purposes: tuple[str, ...], since: datetime) -> Decimal:
     """What the calls of these purposes cost since a time."""
-    where, values = "at >= %s", [since]
-    if purposes:
-        where += " AND (" + " OR ".join("purpose LIKE %s" for _ in purposes) + ")"
-        values += [p.replace("%", r"\%").replace("_", r"\_") + "%" for p in purposes]
-    with db.connect(autocommit=True) as conn:
-        row = conn.execute(f"SELECT COALESCE(sum(usd), 0) FROM planner.model_spend WHERE {where}", values).fetchone()
-    return Decimal(str(row[0] if row else 0))
+    return ledger.spent(purposes, since)
 
 
 def allow(work: Work, purpose: str, now: datetime | None = None) -> None:
@@ -143,11 +183,7 @@ def record(work: Work, purpose: str, usd: Any, model: str = "") -> None:
     already happened, and the totals are short by it."""
     cost = amount(usd)
     try:
-        with db.connect(autocommit=True) as conn:
-            conn.execute(
-                "INSERT INTO planner.model_spend (purpose, payer, model, usd) VALUES (%s, %s, %s, %s)",
-                (purpose, work.payer, model or None, cost),
-            )
+        ledger.add(purpose, work.payer, model, cost)
     except Exception as err:  # noqa: BLE001 - the call stands; its cost is missing from the totals
         log.error(
             "could not record the %s a %s call cost, so the spend limits count less than was spent: %s: %s",

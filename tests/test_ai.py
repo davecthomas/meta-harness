@@ -43,7 +43,8 @@ def migrated():
 
 
 @pytest.fixture(autouse=True)
-def gateway(monkeypatch, conn):
+def gateway(monkeypatch, conn, spend_in_memory):
+    monkeypatch.setattr(spend, "ledger", spend.Ledger())
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
     conn.execute("DELETE FROM planner.model_spend")
