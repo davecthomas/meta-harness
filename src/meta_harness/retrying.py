@@ -112,18 +112,26 @@ class _Tries:
         self.where = f"{request.method} {request.url.host}{request.url.path}"
         self.url = f"{request.url.scheme}://{request.url.host}" + (f":{request.url.port}" if request.url.port else "")
 
-    def _wait(self, why: str, asked: float | None) -> float | None:
+    def _wait(self, why: str, asked: float | None, err: Exception | None = None) -> float | None:
         """The wait before the next try, logged; None, also logged, when this call has run out of tries."""
         left = self.policy.deadline_seconds - (time.monotonic() - self.started)
         wait = asked if asked is not None else backoff(self.policy, self.attempt)
         if self.attempt >= self.policy.attempts or wait >= left:
-            log.error("%s failed after %d tries in %.1fs: %s", self.where, self.attempt, self.elapsed(), why)
+            log.error(
+                "%s failed after %d tries in %.1fs: %s (%s)",
+                self.where,
+                self.attempt,
+                self.elapsed(),
+                why,
+                f"{type(err).__name__}: {err}" if err else "no exception",
+            )
             outside.observe_url(self.url, False, why)
             return None
         log.warning(
-            "%s: %s; try %d of %d failed, trying again in %.1fs",
+            "%s: %s (%s); try %d of %d failed, trying again in %.1fs",
             self.where,
             why,
+            f"{type(err).__name__}: {err}" if err else "no exception",
             self.attempt,
             self.policy.attempts,
             wait,
@@ -134,12 +142,12 @@ class _Tries:
         return time.monotonic() - self.started
 
     def after_error(self, err: httpx.TransportError) -> float | None:
-        why = f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
+        why = "Muxxy got no answer"
         if not (isinstance(err, NOT_SENT) or self.repeatable):
-            log.error("%s failed and is not safe to repeat: %s", self.where, why)
+            log.error("%s failed and is not safe to repeat: %s (%s)", self.where, why, f"{type(err).__name__}: {err}")
             outside.observe_url(self.url, False, why)
             return None
-        return self._wait(why, None)
+        return self._wait(why, None, err)
 
     def after_response(self, response: httpx.Response) -> tuple[bool, float | None]:
         """Whether the response is a transient failure, and the wait before trying again if there is one."""

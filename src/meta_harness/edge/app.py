@@ -710,26 +710,45 @@ def create_app(
             except httpx.TransportError as err:
                 # A request that never arrived can always go again; one that may have, only if that is harmless.
                 never_arrived = isinstance(err, retrying.NOT_SENT)
-                why = f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
                 if not never_arrived and request.method not in retrying.SAFE_METHODS:
-                    log.error("%s %s failed and is not safe to repeat: %s", request.method, request.url.path, why)
+                    log.error(
+                        "%s %s failed and is not safe to repeat: %s: %s",
+                        request.method,
+                        request.url.path,
+                        type(err).__name__,
+                        err,
+                    )
                     return JSONResponse(
                         {
-                            "detail": f"Muxxy did not finish answering ({why}), so the change may or may not "
+                            "detail": "Muxxy did not finish answering, so the change may or may not "
                             "have been saved. Reload the page and check before you try again"
                         },
                         status_code=502,
                     )
                 if waited >= restart_wait_seconds:
-                    log.error("%s %s gave up after %.1fs: %s", request.method, request.url.path, waited, why)
+                    log.error(
+                        "%s %s gave up after %.1fs: %s: %s",
+                        request.method,
+                        request.url.path,
+                        waited,
+                        type(err).__name__,
+                        err,
+                    )
                     return private(
                         JSONResponse(
-                            {"detail": f"Muxxy is updating and is not back yet ({why}). Try again in a minute"},
+                            {"detail": "Muxxy is updating and is not back yet. Try again in a minute"},
                             status_code=503,
                             headers={"Retry-After": "5", "X-MH-Not-Sent": "1"},
                         )
                     )
-                log.warning("%s %s: %s; trying again in %.2fs", request.method, request.url.path, why, pause)
+                log.warning(
+                    "%s %s: %s: %s; trying again in %.2fs",
+                    request.method,
+                    request.url.path,
+                    type(err).__name__,
+                    err,
+                    pause,
+                )
                 await asyncio.sleep(pause)
                 waited += pause
                 pause = min(pause * 2, 2.0)

@@ -97,6 +97,20 @@ def test_a_service_that_stays_down_is_given_up_on_and_every_step_is_logged(caplo
     assert "GET x.test/read failed after 5 tries" in caplog.text and "secret" not in caplog.text
 
 
+def test_a_failed_retry_message_holds_no_exception_class_name(caplog):
+    handler, _ = _flaky(httpx.ConnectTimeout)
+    calls = []
+    real = retrying.outside.observe_url
+    retrying.outside.observe_url = lambda url, ok, why="": calls.append(why)
+    try:
+        with caplog.at_level(logging.INFO, "meta_harness.retrying"), pytest.raises(httpx.ConnectTimeout):
+            _client(handler).get("https://x.test/read")
+    finally:
+        retrying.outside.observe_url = real
+    assert calls and all("ConnectTimeout" not in why and "Error" not in why for why in calls)
+    assert "ConnectTimeout" in caplog.text
+
+
 def test_a_call_that_recovers_says_so(caplog):
     handler, _ = _flaky(503, 200)
     with caplog.at_level(logging.INFO, "meta_harness.retrying"):
