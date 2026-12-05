@@ -402,9 +402,9 @@ def test_a_sysadmin_goals_budget_and_repo_come_from_the_system_and_no_change_set
         assert refused.status_code in (409, 422), refused.text
         assert "Configuration, Task policy" in refused.json()["detail"], refused.text
     with db.connect(autocommit=True) as conn:
-        with pytest.raises(planner_store.GoalError, match="max_usd come from the system"):
+        with pytest.raises(planner_store.GoalError, match="`max_usd` come from the system"):
             planner_store.update(conn, goal["id"], max_usd=ceiling - 1)
-        with pytest.raises(planner_store.GoalError, match="repos come from the system"):
+        with pytest.raises(planner_store.GoalError, match="`repos` come from the system"):
             planner_store.update(conn, goal["id"], repos=["davecthomas/other"])
         assert Decimal(str(planner_store.get(conn, goal["id"])["max_usd"])) == ceiling
 

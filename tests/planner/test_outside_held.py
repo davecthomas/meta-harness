@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from meta_harness import said as plain_words
 from meta_harness import outside
 from meta_harness.edge import app as edge
 from meta_harness.planner import activity, needs, restart_checks_api
@@ -65,6 +66,7 @@ def test_the_needs_endpoint_serves_held_work_apart_and_never_counts_it(monkeypat
     asked = [{"action": "merge", "task_id": "t-2", "key": "merge:t-2"}]
     monkeypatch.setattr(needs, "gather_both", lambda tasks, events=None: (asked, held))
     app = FastAPI()
+    plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     needs.register(app, lambda: "dave", object())
 
     answer = TestClient(app).get("/v1/needs").json()
@@ -143,6 +145,7 @@ def pressed(monkeypatch):
 
     events = SimpleNamespace(emit=lambda kind, payload, **fields: emitted.append((kind, payload, fields)))
     app = FastAPI()
+    plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     restart_checks_api.register(app, lambda: "dave@example.com", task_pull, events, host)
     return TestClient(app), host, emitted, rows, tasks
 

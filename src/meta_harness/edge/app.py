@@ -568,7 +568,7 @@ def create_app(
                 )
             )
         if to not in ("user", "sysadmin"):
-            return private(JSONResponse({"detail": 'send {"as": "user"} or {"as": "sysadmin"}'}, status_code=422))
+            return private(JSONResponse({"detail": 'send `{"as": "user"}` or `{"as": "sysadmin"}`'}, status_code=422))
         if not is_admin(who):
             return private(
                 JSONResponse(

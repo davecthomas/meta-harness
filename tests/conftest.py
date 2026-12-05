@@ -115,6 +115,47 @@ def goals_run_unplanned(monkeypatch):
     monkeypatch.setattr(planning, "plans_every_goal", lambda: False)
 
 
+def _error_breaks(client, response) -> str:
+    """Why a test client's error answer breaks the rule for what a person reads; empty when it does not."""
+    from meta_harness import said
+
+    if response.status_code < 400 or "json" not in response.headers.get("content-type", ""):
+        return ""
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return ""
+    if not isinstance(detail, str) or not detail:
+        return ""
+    where = f"{response.request.method} {response.request.url.path} answered {response.status_code}"
+    state = getattr(getattr(client, "app", None), "state", None)
+    if not getattr(state, "scrubs_details", False):
+        return f"{where} from an app with no error handler: call said.install_scrubber(app) where the app is made"
+    # An id or an issue ref a caller needs, and a value in a code span, are not sentences (said.checked).
+    broke = said.breaks(said._CODE_SPAN.sub("", said._KEEP.sub("", detail)))
+    return f"{where} with {detail!r}, which breaks the rule: {broke}" if broke else ""
+
+
+@pytest.fixture(autouse=True)
+def error_answers_follow_the_text_rule(monkeypatch, request):
+    """Every error a service answers a test with is text a person reads (said.breaks), from an app with the
+    shared handler: a test client is checked wherever a test builds one. A test of the rule itself, which
+    answers with text that breaks it on purpose, is marked `breaks_the_text_rule`."""
+    if request.node.get_closest_marker("breaks_the_text_rule"):
+        return
+    from starlette.testclient import TestClient
+
+    asked = TestClient.request
+
+    def checked(self, *args, **kwargs):
+        response = asked(self, *args, **kwargs)
+        broke = _error_breaks(self, response)
+        assert not broke, broke
+        return response
+
+    monkeypatch.setattr(TestClient, "request", checked)
+
+
 @pytest.fixture
 def unchecked_text(monkeypatch):
     """Lets a test of an adapter's own behavior hand it plain strings: the adapters otherwise take only text

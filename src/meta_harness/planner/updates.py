@@ -456,10 +456,6 @@ def _row(row: dict) -> dict:
     return row
 
 
-# The setting a goal's share of updates is held to, named in the refusal so the page can say what to raise.
-CAPPED = "updates.max_per_goal"
-
-
 def at_cap(goal_id: str) -> bool:
     """Whether the goal has had all the updates the configuration allows, so no more is written for it."""
     newest = latest(goal_id, limit=1)
@@ -609,8 +605,8 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
     if before and before["number"] >= int(config["max_per_goal"]):
         if asked:
             raise UpdateError(
-                f"this goal has had its {config['max_per_goal']} updates: raise the planning configuration's "
-                f"{CAPPED} (Configuration, Planning) to have more written"
+                f"this goal has had its {config['max_per_goal']} updates. Raise Most updates a goal may have, under "
+                "Configuration, Planning, to have more written"
             )
         return None
     written = await (writer or write_update)(found, before)

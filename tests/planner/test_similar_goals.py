@@ -119,7 +119,8 @@ def test_an_operators_answer_is_recorded_and_listed_for_setting_the_cutoff(world
         "/v1/goals/similar/answer", json={"goal_id": same["id"], "score": 0.9, "answer": "maybe"}, headers=OPERATOR
     )
     assert (
-        wrong.status_code == 422 and "answer must be one of opened, not_duplicate, same_work, different" in wrong.text
+        wrong.status_code == 422
+        and "`answer` must be one of `opened`, `not_duplicate`, `same_work`, `different`" in wrong.text
     )
 
     said = client.post(

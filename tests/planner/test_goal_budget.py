@@ -215,7 +215,7 @@ def test_a_resume_never_raises_a_budget_past_the_ceiling(world):
     _spend(events, tasks, goal, "20")
     _sweep(client, goal)
     again = client.post(f"/v1/goals/{goal['id']}/resume-budget", json={"add_usd": "10"}, headers=OPERATOR)
-    assert again.status_code == 409 and "Raise max_goal_usd in the task policy" in again.json()["detail"]
+    assert again.status_code == 409 and "Raise that amount in the task policy" in again.json()["detail"]
 
 
 def test_a_blocked_goal_goes_on_once_its_budget_is_raised_and_the_warning_can_be_recorded_again(world):

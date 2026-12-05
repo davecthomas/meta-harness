@@ -254,3 +254,34 @@ def test_the_planner_panels_sentences_are_served_and_the_consoles_cases_are_the_
     assert listed == served, (
         "rewrite tests/updates_cases.json from said.updates_served({'then': 1, 'now': 2, 'most': 60})"
     )
+
+
+def _answers(detail: str, handled: bool = True):
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    if handled:
+        said.install_scrubber(app)
+
+    @app.get("/x")
+    def x():
+        raise HTTPException(409, detail)
+
+    return TestClient(app).get("/x")
+
+
+def test_the_test_client_fails_an_error_answer_that_breaks_the_text_rule():
+    """tests/conftest.py checks every error a test client is answered with, wherever the client is built."""
+    assert _answers("The goal is paused. Resume it to carry on.").status_code == 409
+    # An id a caller needs and a value in a code span are not sentences.
+    assert _answers("goal g-0123456789ab is paused, so `max_parallel` stays. Resume it.").status_code == 409
+    with pytest.raises(AssertionError, match="breaks the rule"):
+        _answers("Muxxy retries it shortly. Reload the page.")
+    with pytest.raises(AssertionError, match="breaks the rule"):
+        _answers("the limit is max_goal_usd. Raise it.")
+
+
+def test_the_test_client_fails_an_app_with_no_error_handler():
+    with pytest.raises(AssertionError, match="no error handler"):
+        _answers("The goal is paused. Resume it to carry on.", handled=False)

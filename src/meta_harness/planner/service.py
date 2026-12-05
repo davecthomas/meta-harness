@@ -299,7 +299,7 @@ def parallel_reason(max_parallel: int | None) -> str | None:
     """Why a goal cannot take this parallel limit: one above the system's."""
     system = system_max_parallel()
     if max_parallel is not None and system is not None and max_parallel > system:
-        return f"max_parallel {max_parallel} is more than the system's {system}; a goal may only lower it"
+        return f"`max_parallel` {max_parallel} is more than the system's {system}; a goal may only lower it"
     return None
 
 
@@ -2100,7 +2100,7 @@ def create_app(
                 log.error("goal %s: could not tell whether its update is current: %s", goal_id, err)
         # A goal that has had all the updates the configuration allows gets no more: trying again on every read
         # of the page only logged the same refusal every 15 seconds (2026-12-02). A raised limit lets it write.
-        capped = updates.CAPPED in app.state.update_errors.get(goal_id, "") and updates.at_cap(goal_id)
+        capped = await asyncio.to_thread(updates.at_cap, goal_id)
         if moved and goal_id not in app.state.updates_writing and not capped:
             app.state.updates_writing.add(goal_id)
 

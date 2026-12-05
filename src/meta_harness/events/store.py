@@ -79,7 +79,7 @@ def sync_registry(conn: psycopg.Connection) -> None:
 def validate(event: NewEvent) -> None:
     event_type = types.by_key().get((event.event_type, event.schema_version))
     if event_type is None:
-        raise RejectedEvent(f"unknown event type {event.event_type} v{event.schema_version}")
+        raise RejectedEvent(f"unknown event type `{event.event_type}` v{event.schema_version}")
     try:
         jsonschema.validate(event.payload, event_type.json_schema)
     except jsonschema.ValidationError as err:

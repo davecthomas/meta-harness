@@ -129,7 +129,7 @@ def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = N
         raise GoalError(f"budget_mode {mode!r} is not one of {list(budget.MODES)}")
     if mode == "warn":
         raise GoalError(
-            "budget_mode warn is not taken: every goal's budget stops its spending, so a goal cannot run on past "
+            "`budget_mode` `warn` is not taken: every goal's budget stops its spending, so a goal cannot run on past "
             "it. Use block, and set a budget the work fits in"
         )
     ceiling = config_store.goal_spend_ceiling()
@@ -299,9 +299,9 @@ def update(
         changed = {k: row[k] for k, v in fields.items() if row[k] != v}
         if owners.for_sysadmin(row) and (locked := sorted(set(changed) & SYSADMIN_SET)):
             raise GoalError(
-                f"a sysadmin goal's {', '.join(locked)} come from the system: its budget from the task policy's "
-                "max_goal_usd, its repo from the one Muxxy runs from. Change max_goal_usd under Configuration, Task "
-                "policy; a goal started after that takes it"
+                f"a sysadmin goal's {', '.join(f'`{name}`' for name in locked)} come from the system: its budget is "
+                "the most one goal may spend in the task policy, and its repo is the one Muxxy runs from. Change "
+                "that amount under Configuration, Task policy; a goal started after that takes it"
             )
         if not changed:
             return _goal(row), {}

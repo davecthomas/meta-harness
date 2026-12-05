@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from meta_harness import said as plain_words
 from meta_harness.config import api as config_api
 
 
@@ -12,6 +13,7 @@ def _no_pool():
 
 def _client() -> TestClient:
     app = FastAPI()
+    plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     app.include_router(config_api.router(_no_pool, lambda: "op@example.com", events=None))
     return TestClient(app)
 
