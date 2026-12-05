@@ -1,0 +1,110 @@
+{
+ "acted": {
+  "kind": "updates_acted",
+  "raw": "",
+  "refs": [],
+  "text": "Done. I'm writing what changed.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Done. I'm writing what changed.",
+   "balanced.low": "Done. I'm writing what changed.",
+   "balanced.medium": "Done. I'm writing what changed.",
+   "casual.high": "Done. I'm writing what changed.",
+   "casual.low": "Done. I'm writing what changed.",
+   "casual.medium": "Done. I'm writing what changed.",
+   "formal.high": "Done. I am writing what changed.",
+   "formal.low": "Done. I am writing what changed.",
+   "formal.medium": "Done. I am writing what changed."
+  }
+ },
+ "capped": {
+  "kind": "updates_capped",
+  "raw": "",
+  "refs": [],
+  "text": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+   "balanced.low": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+   "balanced.medium": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+   "casual.high": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+   "casual.low": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+   "casual.medium": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+   "formal.high": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+   "formal.low": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+   "formal.medium": "This goal has had its 60 updates, so I write no more for it. Raise Most updates a goal may have, under Configuration, Planning, to have more written."
+  }
+ },
+ "first": {
+  "kind": "updates_first",
+  "raw": "",
+  "refs": [],
+  "text": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
+   "balanced.low": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
+   "balanced.medium": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
+   "casual.high": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
+   "casual.low": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
+   "casual.medium": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
+   "formal.high": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
+   "formal.low": "Your planner is looking at this goal. Its first update comes once it has read the goal.",
+   "formal.medium": "Your planner is looking at this goal. Its first update comes once it has read the goal."
+  }
+ },
+ "moved": {
+  "kind": "updates_moved",
+  "raw": "",
+  "refs": [],
+  "text": "This goal just changed. I'm writing what changed.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "This goal just changed. I'm writing what changed.",
+   "balanced.low": "This goal just changed. I'm writing what changed.",
+   "balanced.medium": "This goal just changed. I'm writing what changed.",
+   "casual.high": "This goal just changed. I'm writing what changed.",
+   "casual.low": "This goal just changed. I'm writing what changed.",
+   "casual.medium": "This goal just changed. I'm writing what changed.",
+   "formal.high": "This goal just changed. I am writing what changed.",
+   "formal.low": "This goal just changed. I am writing what changed.",
+   "formal.medium": "This goal just changed. I am writing what changed."
+  }
+ },
+ "replaced": {
+  "kind": "updates_replaced",
+  "raw": "",
+  "refs": [],
+  "text": "I wrote this about version 1 of the plan. The plan is now version 2, and I'm writing what changed.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "I wrote this about version 1 of the plan. The plan is now version 2, and I'm writing what changed.",
+   "balanced.low": "I wrote this about version 1 of the plan. The plan is now version 2, and I'm writing what changed.",
+   "balanced.medium": "I wrote this about version 1 of the plan. The plan is now version 2, and I'm writing what changed.",
+   "casual.high": "I wrote this about version 1 of the plan. The plan is now version 2, and I'm writing what changed.",
+   "casual.low": "I wrote this about version 1 of the plan. The plan is now version 2, and I'm writing what changed.",
+   "casual.medium": "I wrote this about version 1 of the plan. The plan is now version 2, and I'm writing what changed.",
+   "formal.high": "I wrote this about version 1 of the plan. The plan is now version 2, and I am writing what changed.",
+   "formal.low": "I wrote this about version 1 of the plan. The plan is now version 2, and I am writing what changed.",
+   "formal.medium": "I wrote this about version 1 of the plan. The plan is now version 2, and I am writing what changed."
+  }
+ },
+ "replanning": {
+  "kind": "updates_replanning",
+  "raw": "",
+  "refs": [],
+  "text": "I'm writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "I'm writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
+   "balanced.low": "I'm writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
+   "balanced.medium": "I'm writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
+   "casual.high": "I'm writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
+   "casual.low": "I'm writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
+   "casual.medium": "I'm writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
+   "formal.high": "I am writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
+   "formal.low": "I am writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
+   "formal.medium": "I am writing a new version of the plan. Nothing about the plan needs you until the new one is ready."
+  }
+ }
+}

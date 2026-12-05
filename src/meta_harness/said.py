@@ -1156,6 +1156,55 @@ def waits_served(
     }
 
 
+# What the Goal Planner's panel says about its own updates (planner/updates.py serves these with a goal's
+# updates): none yet, the goal moved since the last, the person just acted, the plan is another version, a new
+# plan is being written, and the goal has had every update the configuration allows. The planner speaks as I.
+UPDATES: dict[str, Kind] = {
+    "first": Kind("Your planner is looking at this goal.", "Its first update comes once it has read the goal."),
+    "moved": Kind("This goal just changed.", "I am writing what changed."),
+    "acted": Kind("Done.", "I am writing what changed."),
+    "replaced": Kind(
+        "I wrote this about version {then} of the plan.",
+        "The plan is now version {now}, and I am writing what changed.",
+    ),
+    "replanning": Kind(
+        "I am writing a new version of the plan.", "Nothing about the plan needs you until the new one is ready."
+    ),
+    "capped": Kind(
+        "This goal has had its {most} updates, so I write no more for it.",
+        "Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
+    ),
+}
+
+
+def updates_served(facts: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """Each sentence of `UPDATES` in `served`'s shape, at every voice, for the panel to draw the one that fits.
+    facts: `then` and `now`, the plan's versions, and `most`, the updates a goal may have."""
+    known = {"then": "", "now": "", "most": "", **{k: v for k, v in (facts or {}).items() if v is not None}}
+
+    def text(kind: Kind, tone: str) -> str:
+        parts = (kind.what.format(**known), kind.next.format(**known))
+        said = _tone(" ".join(_sentence(part) for part in parts if part), tone)
+        return said if tone == "formal" else said.replace("I am ", "I'm ")
+
+    default = voice_settings.of({"voice": {}})["tone"]
+    return {
+        name: {
+            "text": text(kind, default),
+            "raw": "",
+            "kind": f"updates_{name}",
+            "wordings": {
+                f"{tone}.{detail}": text(kind, tone)
+                for tone in voice_settings.TONES
+                for detail in voice_settings.DETAILS
+            },
+            "until": None,
+            "refs": [],
+        }
+        for name, kind in UPDATES.items()
+    }
+
+
 def sentences(text: str) -> int:
     """How many sentences a text runs to: a stop followed by a space or the end ends one."""
     return len([part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part])

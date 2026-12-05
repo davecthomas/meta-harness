@@ -237,3 +237,20 @@ def test_a_hold_is_served_by_its_kind_with_the_schedulers_reason_as_its_raw():
     # A kind the table lacks is the scheduler's reason, cleaned.
     unknown = said.waits_served("the lane is closed", "some_new_kind")
     assert unknown["kind"] is None and unknown["text"] == "The lane is closed." and unknown["short"] == "waiting"
+
+
+def test_the_planner_panels_sentences_are_served_and_the_consoles_cases_are_the_servers():
+    """tests/updates_cases.json is what the planner serves with a goal's updates, for versions 1 and 2 and 60
+    updates, so the console's tests draw the server's words. Rewrite it when a sentence changes."""
+    served = said.updates_served({"then": 1, "now": 2, "most": 60})
+    assert set(served) == set(said.UPDATES)
+    for name, one in served.items():
+        assert said.breaks(one["text"]) == [], name
+        assert said.sentences(one["text"]) <= 2, name
+        assert "I am" in one["wordings"]["formal.low"] or "I " not in one["text"] or name in ("replaced", "capped")
+    assert "version 1" in served["replaced"]["text"] and "version 2" in served["replaced"]["text"]
+    assert "60 updates" in served["capped"]["text"] and "writing" not in served["capped"]["text"]
+    listed = json.loads((Path(__file__).parent / "updates_cases.json").read_text())
+    assert listed == served, (
+        "rewrite tests/updates_cases.json from said.updates_served({'then': 1, 'now': 2, 'most': 60})"
+    )

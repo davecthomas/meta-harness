@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import SAYS from "../../../../tests/updates_cases.json";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -49,7 +50,8 @@ function show(reads: unknown[], open = true, ask: () => Promise<Response> = () =
     const task = String(url).match(/^\/v1\/tasks\/(t-[\w-]+)$/);
     if (task) return respond(TASKS[task[1]] ?? { detail: "no such task" }, TASKS[task[1]] ? 200 : 404);
     if (String(url).startsWith("/v1/goals/g-1/issues")) return respond({ issues: ISSUES });
-    return respond(reads[Math.min(read++, reads.length - 1)]);
+    // Every read carries the panel's sentences, as the planner serves them (tests/updates_cases.json).
+    return respond({ says: SAYS, ...(reads[Math.min(read++, reads.length - 1)] as object) });
   });
   render(
     <MantineProvider theme={theme}>
@@ -83,7 +85,7 @@ test("the latest update leads with its headline, what needs the operator and wha
 test("an open goal with no update yet says one is coming, and asking writes one now", async () => {
   const posts = show([{ updates: [], enabled: true, error: null }, { updates: [LATEST], enabled: true, error: null }]);
 
-  expect(await screen.findByText(/Its first update is a minute or two away/)).toBeTruthy();
+  expect(await screen.findByText(/Its first update comes once it has read the goal/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Ask for an update" }));
 
   await waitFor(() => expect(posts).toEqual(["/v1/goals/g-1/updates"]));
@@ -206,7 +208,7 @@ test("an update written before the goal moved is not shown as how things stand",
   // The operator has just approved the plan: the update still says it waits for approval.
   const old = { ...LATEST, headline: "Plan ready, waiting for you to approve.", body: "Approve the plan so work can start.", next: "Both tasks will start running once you approve." };
   show([{ updates: [old], stale: true, needs: [] }]);
-  expect((await screen.findByTestId("planner-headline")).textContent).toBe("This goal just changed. I'm writing what's new.");
+  expect((await screen.findByTestId("planner-headline")).textContent).toBe("This goal just changed. I'm writing what changed.");
   const panel = screen.getByTestId("planner-updates").textContent ?? "";
   expect(panel).not.toContain("waiting for you to approve");
   expect(panel).not.toContain("Approve the plan so work can start");
@@ -220,4 +222,15 @@ test("the panel reads again the moment its goal changes", async () => {
   await screen.findByTestId("planner-moved");
   goalChanged("g-1");
   await waitFor(() => expect(screen.getByTestId("planner-headline").textContent).toBe("Both tasks are running."));
+});
+
+test("a goal that has had all its updates says so, with where to raise the limit, and never that one is being written", async () => {
+  show([{ updates: [LATEST], stale: true, capped: true, needs: [] }]);
+  const capped = await screen.findByTestId("planner-capped");
+  expect(capped.textContent).toContain("This goal has had its 60 updates, so I write no more for it.");
+  expect(screen.getByRole("link", { name: "Open the planning configuration" }).getAttribute("href")).toBe("/config?kind=planning");
+  // The last update stays, as written, and nothing says another is on its way.
+  expect(screen.getByTestId("planner-headline").textContent).toBe(LATEST.headline);
+  expect(screen.queryByTestId("planner-moved")).toBeNull();
+  expect(screen.getByTestId("planner-updates").textContent).not.toMatch(/writing what changed/);
 });

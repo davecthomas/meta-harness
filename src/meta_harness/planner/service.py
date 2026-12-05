@@ -2117,12 +2117,26 @@ def create_app(
             task = asyncio.create_task(rewrite())
             app.state.update_tasks.add(task)
             task.add_done_callback(app.state.update_tasks.discard)
+        written = await asyncio.to_thread(updates.latest, goal_id)
+        standing = await asyncio.to_thread(updates.plan_standing, goal)
+        most = int(updates.settings()["max_per_goal"])
         return {
             # True: the goal has moved since the latest update, which is shown as the one before, not as now.
             "stale": moved,
-            "updates": await asyncio.to_thread(updates.latest, goal_id),
+            "updates": written,
             # Where the plan stands now: an update written about a version since replaced asks nothing.
-            "plan": await asyncio.to_thread(updates.plan_standing, goal),
+            "plan": standing,
+            # The goal has had every update the configuration allows: no more is written, and the panel says so
+            # in place of saying one is on its way.
+            "capped": bool(written) and int(written[0].get("number") or 0) >= most,
+            # The panel's own sentences about its updates, as the server says them (said.py UPDATES).
+            "says": plain_words.updates_served(
+                {
+                    "then": (written[0].get("plan_version") if written else None),
+                    "now": (standing or {}).get("version"),
+                    "most": most,
+                }
+            ),
             # What the goal needs now, from the one list every page reads: the panel's rows and buttons.
             "needs": (await asyncio.to_thread(needs.by_id, goal_id, tasks))[1]
             if goal["status"] not in ("met", "canceled")
