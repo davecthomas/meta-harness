@@ -391,7 +391,7 @@ export const api = {
   },
   latestPosition: () => call<{ latest_position: number }>("/v1/events" + query({ limit: 1, from_position: 0 })),
   search: (q: string) =>
-    call<{ goals: { id: string; title: string; status: string }[]; tasks: { id: string; title: string; status: string; ref: string | null }[] }>(
+    call<{ goals: { id: string; title: string; status: string }[]; tasks: { id: string; title: string; status: string; shown?: string; ref: string | null }[] }>(
       "/v1/search" + query({ q }),
     ),
   killSwitch: () => call<KillSwitch>("/v1/kill-switch"),

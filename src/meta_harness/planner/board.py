@@ -429,7 +429,12 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 "need_ref": (states["needs"][0] if states and states["needs"] else None),
                 "shown": shown_of(
                     row, where, task, asked[row["ref"]] is not None and not system, system, bool(open_split), status_now
-                ),
+                )
+                # A split issue is Pausing only while a part's run is finishing its step.
+                if not (
+                    open_split and status_now == "paused" and where == "running" and not (states or {}).get("at_work")
+                )
+                else "paused_with_goal",
                 "at_work": where == "running" and (row.get("task_status") or "") in AT_WORK,
                 "split_in_place": replaced(row),
                 "held_by_system": system,

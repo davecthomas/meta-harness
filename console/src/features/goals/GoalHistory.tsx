@@ -58,7 +58,7 @@ function GoalItem({ goal }: { goal: Goal }) {
 // those waiting. Finished ones fold into one row at the top that says how many of all are done, so a long list of
 // open ones never hides that work is done. The planner's own planning runs are left out: the goal's page
 // has its plan. Read only while the goal is open. Which ones need you is the list of needs' to say (needsYou.ts).
-const MOVING = new Set(["running", "in_review", "taken_over", "ready"]);
+const MOVING = new Set(["running", "in_review", "merged", "pausing", "taken_over", "ready"]);
 const FINISHED = new Set(["closed", "canceled"]);
 
 function rank(status: string): number {

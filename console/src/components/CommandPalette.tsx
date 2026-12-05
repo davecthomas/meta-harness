@@ -107,7 +107,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
           setSearchFailed(null);
           setFound([
             ...r.goals.map((g) => ({ group: "Goals" as const, label: g.title, detail: statusLabel(g.status), run: go(`/goals/${g.id}`) })),
-            ...r.tasks.map((t) => ({ group: "Tasks" as const, label: t.title, detail: statusLabel(t.status), run: go(`/tasks/${t.id}`) })),
+            ...r.tasks.map((t) => ({ group: "Tasks" as const, label: t.title, detail: statusLabel(t.shown ?? t.status), run: go(`/tasks/${t.id}`) })),
           ]);
         },
         (err) => {

@@ -220,8 +220,8 @@ export function TaskPage() {
     if (["workflow_change_held", "workflow_change_approved", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "task_held", "operator_review_claimed", "operator_review_released", "operator_review_submitted"].includes(e.event_type)) void api.task(taskId).then(setTask, () => undefined);
     // A dismissal, or a reviewer's judgment, shows on its finding: read the rounds again.
     if (["finding_dismissed", "finding_resolved", "review_hold"].includes(e.event_type)) void api.reviews(taskId).then(setRounds, () => undefined);
-    if (e.event_type === "task_status_changed") setTask((t) => (t ? { ...t, status: e.payload.to, status_reason: e.payload.reason ?? null } : t));
-    if (e.event_type === "pull_request_opened") setTask((t) => (t ? { ...t, pr_url: e.payload.pr_url } : t));
+    if (e.event_type === "task_status_changed") setTask((t) => (t ? { ...t, status: e.payload.to, status_reason: e.payload.reason ?? null, shown: undefined } : t));
+    if (e.event_type === "pull_request_opened") setTask((t) => (t ? { ...t, pr_url: e.payload.pr_url, shown: t.shown === "running" ? "in_review" : t.shown } : t));
     // A prompt read with every run's prompts may come again on the stream.
     setEvents((current) => merge(current, [e]));
     const line = withRun(e);

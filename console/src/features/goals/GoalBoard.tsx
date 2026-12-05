@@ -157,7 +157,7 @@ function IssueCard(props: {
         <Group gap={6}>
           {/* The one status the planner serves for the issue (board.py shown_of): the Table and the task's page
               show the same. */}
-          {(props.system || issue.shown) && <StatusBadge status={props.system ? "waits_outside" : issue.shown!} />}
+          {(props.system || issue.shown || issue.task_status) && <StatusBadge status={props.system ? "waits_outside" : (issue.shown ?? issue.task_status)!} />}
           <SizeBadge issue={issue} />
           {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">${props.usd.toFixed(2)}</Text>}
         </Group>

@@ -15,6 +15,8 @@ export function useInfinite<T>(load: (offset: number, limit: number) => Promise<
   loadRef.current = load;
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const keyRef = useRef(key);
+  keyRef.current = key;
 
   const more = useCallback(async (reset = false) => {
     if (loading.current) return;
@@ -56,8 +58,11 @@ export function useInfinite<T>(load: (offset: number, limit: number) => Promise<
   const refresh = useCallback(async () => {
     if (loading.current) return;
     loading.current = true;
+    const asked = keyRef.current;
     try {
       const page = await loadRef.current(0, Math.min(1000, Math.max(itemsRef.current.length, pageSize)));
+      // The list asked for may have changed while this read was out: its rows are another list's.
+      if (asked !== keyRef.current) return;
       setItems(page.items);
       setTotal(page.total);
       setError(null);
@@ -65,8 +70,10 @@ export function useInfinite<T>(load: (offset: number, limit: number) => Promise<
       // The rows on the page stay; the next change or scroll reads again.
     } finally {
       loading.current = false;
+      // The new list's first read was refused while this one was out: read it now.
+      if (asked !== keyRef.current) void more(true);
     }
-  }, [pageSize]);
+  }, [pageSize, more]);
   return { items, total, error, sentinel, reload, refresh, done: total !== null && items.length >= total };
 }
 

@@ -1421,7 +1421,14 @@ def create_app(
                 {"id": g["id"], "title": g.get("title") or g["statement"][:80], "status": g["status"]} for g in goals
             ],
             "tasks": [
-                {"id": t["id"], "title": t["title"], "status": t["status"], "ref": t.get("external_ref")} for t in found
+                {
+                    "id": t["id"],
+                    "title": t["title"],
+                    "status": t["status"],
+                    "shown": t.get("shown") or t["status"],
+                    "ref": t.get("external_ref"),
+                }
+                for t in found
             ],
         }
 

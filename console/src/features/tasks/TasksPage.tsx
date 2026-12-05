@@ -226,7 +226,7 @@ export function TasksPage() {
               <Button size="compact-sm" variant="default" disabled={at >= newestFirst.length - 1} onClick={() => setOne(at + 1)}>Next ]</Button>
             </Group>
           )}
-          <TileGrid tasks={size === 1 ? newestFirst.slice(at, at + 1) : tasks.items} size={size} onStreamState={setStreamState} />
+          <TileGrid tasks={size === 1 ? newestFirst.slice(at, at + 1) : tasks.items} size={size} needed={needed} onStreamState={setStreamState} />
         </>
       ) : (
         tasks.items.length > 0 && (
