@@ -131,6 +131,24 @@ def local_repos_under_tmp(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("MH_LOCAL_REPO_ROOTS", str(tmp_path_factory.getbasetemp()))
 
 
+@pytest.fixture(autouse=True)
+def no_event_service_to_reach(monkeypatch):
+    """An event sent to the event service's default address goes nowhere: no test runs one there. One test
+    that reached code with a client of its own left an event in that client's outbox, and its sender tried the
+    address again every 30 seconds for the rest of the run, five tries each time, in every CI log. A test of
+    the client names its own address and is left alone."""
+    from meta_harness.events import client
+
+    sent = client.EventClient._send
+
+    def send(self, batch):
+        if self.base_url == client.DEFAULT_URL:
+            return None
+        return sent(self, batch)
+
+    monkeypatch.setattr(client.EventClient, "_send", send)
+
+
 def _allowed_hosts() -> set[str]:
     """Where a test may connect: this machine, and the test database's host."""
     return {"localhost", "127.0.0.1", "::1", "0.0.0.0", "", urlsplit(TEST_DATABASE_URL).hostname or ""}
