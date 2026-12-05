@@ -1325,3 +1325,14 @@ def test_a_yolo_step_that_does_not_start_within_2_minutes_gives_the_owner_the_bu
     late = client.app.state.plan_shown(fresh)["decision"]
     assert late["buttons"][0]["action"] == "approve_plan" and "acts" not in late
     assert late["says"].startswith("Muxxy did not take this step within 2 minutes, so it is yours.")
+
+
+def test_the_planning_run_is_told_each_held_path_and_to_keep_a_held_change_in_its_own_task():
+    """2026-12-05: a task with one line in a held file waited a day, and the rest of its work with it."""
+    from meta_harness.planner import planning
+    from meta_harness.run_service.activities import HELD_PATHS
+
+    told = "\n".join(planning.held_lines())
+    assert "in a task of its own" in told
+    for path in HELD_PATHS:
+        assert path in told

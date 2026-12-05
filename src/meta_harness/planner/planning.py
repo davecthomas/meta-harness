@@ -217,7 +217,9 @@ def prompt(
         "  directories that hold them. Never a whole top-level directory such as tests, src or console: tasks",
         "  whose paths overlap run one after another, so a broad path makes every other task wait for this one.",
         "- depends_on names what must be done first: a new task by its draft_id, an existing issue by its ref as",
-        "  shown above. Name a dependency only when the work truly needs it: what does not wait runs in parallel.",
+        "  shown above. Name a dependency only when the task builds on that task's code. Coming later in the plan,",
+        "  or touching the same feature, is no dependency: what does not wait runs in parallel.",
+        *held_lines(),
         "",
         "Your turns are limited, and a run that reaches the limit stops unfinished. So work in batches: read",
         "several files in one turn, and record several tasks or decisions in one turn, with one tool call each.",
@@ -244,6 +246,20 @@ def prompt(
     if previous:
         lines += ["", *revising_lines(previous)]
     return "\n".join(lines).strip()
+
+
+def held_lines() -> list[str]:
+    """What the planning run is told about held paths. A change to one merges only once a security review or
+    a person passes it, so a task that mixes one into other work holds all of it (2026-12-05: a task with one
+    line in a held file waited a day). Each line is a path prefix and the control it holds."""
+    from meta_harness.run_service.activities import HELD_PATHS
+
+    return [
+        "- A change to a held path merges only once a security review or a person passes it. Put such a change",
+        "  in a task of its own, as small as it can be, so the rest of the work merges without waiting for it.",
+        "  The held paths, each a prefix, with what it controls:",
+        *(f"  {path}: {what}" for path, what in HELD_PATHS.items()),
+    ]
 
 
 def question_lines(budget_policy: str) -> list[str]:
