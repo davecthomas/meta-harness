@@ -47,7 +47,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from meta_harness import charter, db, outbound, retrying
+from meta_harness import charter, db, outbound, retrying, user_keys
 from meta_harness.health import rules, spend, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
@@ -1057,6 +1057,14 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
 
 
 async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
+    """System health's filing pass (`_sweep`), as the deployment's own work: its keys pay for the drafts and the
+    summaries the pass writes. With no payer named, each of those model calls was refused (user_keys.NoPayer), so
+    production wrote no summary at all (2026-12-05)."""
+    with user_keys.paying_for(None):
+        await _sweep(tracker, events, host)
+
+
+async def _sweep(tracker: Any, events: Any, host: Any = None) -> None:
     """System health's filing pass, after the problems are worked out: moves each problem a sysadmin goal ended on,
     and each merged fix toward verified or regressed (health/verifying.py), files what `file_issues` automatic
     files, starts what `auto_start` starts (health/starting.py), writes the summaries due (health/summary.py), then

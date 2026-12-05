@@ -128,7 +128,7 @@ function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () 
           }
         }}
       >
-        File the issue
+        File an issue
       </ActionButton>
       {error && (
         <>

@@ -108,3 +108,20 @@ def test_every_single_model_call_names_its_job():
             if not named or named.group(1) not in ai_models.JOB_KEYS:
                 missing.append(str(path.relative_to(source)))
     assert missing == []
+
+
+def test_system_healths_pass_names_the_deployment_as_its_payer(monkeypatch):
+    """Production wrote no summary on 2026-12-05: the pass named nobody, so each model call was refused."""
+    import asyncio
+
+    from meta_harness.health import filing
+
+    seen = []
+
+    async def passed(tracker, events, host=None):
+        seen.append(user_keys._payer.get())
+
+    monkeypatch.setattr(filing, "_sweep", passed)
+    assert user_keys._payer.get() is user_keys.UNNAMED
+    asyncio.run(filing.sweep(None, None))
+    assert seen == [None], "the deployment's own work: its keys pay"

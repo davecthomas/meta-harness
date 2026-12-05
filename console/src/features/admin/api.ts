@@ -152,7 +152,7 @@ export const adminApi = {
   health: () => call<HealthList>("/v1/sysadmin/health"),
   // Which of the week's defects these lines for a high defect would make high, saving nothing.
   healthPreview: (lines: { per_day: number; spread: number; hours: number }) =>
-    call<{ high: { signature: string; service: string; says: string; high_now: boolean }[]; defects: number }>(
+    call<{ high: { signature: string; service: string; says: string; high_now: boolean }[]; defects: number; earlier?: number }>(
       `/v1/sysadmin/health-preview?per_day=${lines.per_day}&spread=${lines.spread}&hours=${lines.hours}`,
     ),
   // Who System health's issues go to: the account picked, or the sysadmin's own, matched by email.

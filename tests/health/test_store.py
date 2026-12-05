@@ -404,9 +404,14 @@ def test_a_preview_says_which_defects_other_lines_would_make_high_and_saves_noth
     store.ingest(conn, events)
     store.refresh(conn, now=NOW)
     shipped = store.preview(conn, rules.Lines(), NOW)
-    assert shipped == {"high": [], "defects": 2}
+    assert shipped == {"high": [], "defects": 2, "earlier": 0}
     lower = store.preview(conn, rules.Lines(per_day=5), NOW)
     assert [(p["signature"], p["high_now"]) for p in lower["high"]] == [("sig-five", False)]
+    # A defect the Health page still shows as high from earlier is counted beside what the lines make high: the
+    # settings once said 0 of the week's defects were high while the Health page showed 6 (2026-12-05).
+    conn.execute("UPDATE planner.health_problem SET priority = 'high' WHERE signature = 'sig-one'")
+    assert store.preview(conn, rules.Lines(), NOW)["earlier"] == 1
+    conn.execute("UPDATE planner.health_problem SET priority = 'normal' WHERE signature = 'sig-one'")
     # Nothing was saved: the problem is as the sweep left it.
     assert conn.execute("SELECT priority FROM planner.health_problem WHERE signature = 'sig-five'").fetchone() == (
         rules.NORMAL,

@@ -11,7 +11,7 @@ This module reads only what it is given: it calls nothing outside it.
 
 import re
 from collections.abc import Collection
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from meta_harness import github_user, outside
 from meta_harness import said as plain_words
@@ -839,7 +839,7 @@ def for_health(found: list[dict], filing: str = "off", slots: str = "", auto_sta
     slot for those goals, one `fix_task_policy` action says so instead, and its button opens the task policy."""
     own, high, to_file, to_fix = [], 0, [], []
     for problem in found:
-        if problem.get("state") == "dismissed":
+        if problem.get("state") == "dismissed" or _said_by_another(problem, found):
             continue
         system = outside.classify(str(problem.get("message") or ""))
         if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):
@@ -892,6 +892,44 @@ def for_health(found: list[dict], filing: str = "off", slots: str = "", auto_sta
     )
 
 
+# How far apart two services' log lines of one failure may be last seen.
+_SAME_FAILURE = timedelta(minutes=5)
+
+
+def _said_by_another(problem: dict, found: list[dict]) -> bool:
+    """Whether another problem on the list is the same failure, logged by another service: it names every task
+    this one names, was last seen within minutes of it, and was logged more often (or as often, and sorts first).
+    One task's failure is logged by the task service, the run service and the Task Manager, each under its own
+    signature, and asked three times (2026-12-04). The one asked about stands for the rest, whatever its state:
+    the Health page still lists each."""
+    tasks = set(problem.get("tasks") or [])
+    if not tasks or problem.get("kind") != "defect":
+        return False
+
+    def weight(row: dict) -> tuple[int, str]:
+        return int((row.get("counts") or {}).get("week") or 0), str(row.get("signature") or "")
+
+    def seen(row: dict) -> datetime | None:
+        try:
+            return datetime.fromisoformat(str(row.get("last_seen") or "").replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    at = seen(problem)
+    for other in found:
+        if other is problem or other.get("kind") != "defect" or other.get("state") == "dismissed":
+            continue
+        # Only one at the same priority stands for it: a normal one is asked about nowhere.
+        if other.get("priority") != problem.get("priority"):
+            continue
+        then = seen(other)
+        if at is None or then is None or abs(at - then) > _SAME_FAILURE:
+            continue
+        if tasks <= set(other.get("tasks") or []) and weight(other) > weight(problem):
+            return True
+    return False
+
+
 def _problem_title(problem: dict) -> str:
     """A need's title for a System health problem: the first sentence of its plain summary (health/summary.py),
     else which service logged it. Its log line names addresses and exception classes, and a cut of it ends
@@ -923,17 +961,34 @@ def _left_unfiled(problem: dict) -> bool:
     return bool(problem.get("filing_error") or problem.get("filing_waits"))
 
 
+def _summary(problem: dict) -> str:
+    """The problem's plain summary as sentences (health/summary.py); empty when none is written."""
+    summary = str(problem.get("summary") or "").strip()
+    return summary if not summary or summary[-1] in ".?!" else f"{summary}."
+
+
+def _what_broke(problem: dict) -> str:
+    """What a System health need says broke: the problem's plain summary, else which service logged it, how often
+    and its log line, which the page keeps whole under Details. A problem quiet for a day is counted by the week:
+    a high defect stays high for a day after it goes quiet (health/rules.py), and "0 times in the last day" beside
+    an ask to act said nothing."""
+    if summary := _summary(problem):
+        return summary
+    counts = problem.get("counts") or {}
+    day, week = int(counts.get("day") or 0), int(counts.get("week") or 0)
+    n, span = (day, "day") if day or not week else (week, "week")
+    times = "once" if n == 1 else f"{n} times"
+    message = str(problem.get("message") or "").strip().rstrip(".")
+    return f"The {problem.get('service') or 'a service'} logged this {times} in the last {span}: {message}."
+
+
 def file_need(problem: dict) -> dict:
     """A high suggested defect as an action whose button files it as an issue. Its signature is the problem's,
     which the button files. One automatic filing failed for says why."""
-    day = int((problem.get("counts") or {}).get("day") or 0)
-    times = "once" if day == 1 else f"{day} times"
-    message = str(problem.get("message") or "").strip().rstrip(".")
     error = str(problem.get("filing_error") or "").strip().rstrip(".")
     failed = f" Muxxy could not file it: {error}." if error else ""
     return {
-        "what": f"The {problem.get('service') or 'a service'} logged this {times} in the last day: {message}.{failed} "
-        "File it as an issue so it can be fixed.",
+        "what": f"{_what_broke(problem)}{failed} File it as an issue so it can be fixed.",
         "ref": "",
         "action": "file_health_issue",
         "task_id": "",
@@ -954,31 +1009,29 @@ def _regressed(problem: dict) -> bool:
 def fix_need(problem: dict) -> dict:
     """A high defect filed as an issue, or one that came back after its fix was deployed, as an action whose button
     starts a sysadmin goal on that issue. Its signature is the problem's, which the button starts the goal for."""
-    day = int((problem.get("counts") or {}).get("day") or 0)
-    times = "once" if day == 1 else f"{day} times"
     message = str(problem.get("message") or "").strip().rstrip(".")
+    service = problem.get("service") or "a service"
+    summary = _summary(problem)
     if problem.get("refiled") == "regressed":
         seen = int((problem.get("regressed") or {}).get("seen") or 0)
         again = "once" if seen == 1 else f"{seen} times"
-        what = (
-            f"The {problem.get('service') or 'a service'} logged this {again} after its fix was deployed: {message}. "
-            "Its issue is open again. Start a goal to fix it."
+        came_back = (
+            f"{summary} The {service} logged it {again} after its fix was deployed."
+            if summary
+            else f"The {service} logged this {again} after its fix was deployed: {message}."
         )
+        what = f"{came_back} Its issue is open again. Start a goal to fix it."
     elif problem.get("refiled") == "stale":
-        what = (
-            f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}. Its issue is "
-            "open again. Start a goal to fix it, or dismiss it."
+        unshipped = (
+            f"{summary} Its fix merged, and its deploy did not pass within 7 days."
+            if summary
+            else f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}."
         )
+        what = f"{unshipped} Its issue is open again. Start a goal to fix it, or dismiss it."
     elif held := str(problem.get("held") or "").strip().rstrip("."):
-        what = (
-            f"The {problem.get('service') or 'a service'} logged this {times} in the last day: {message}. "
-            f"Its issue is filed, and its fix did not start on its own: {held}."
-        )
+        what = f"{_what_broke(problem)} Its issue is filed, and its fix did not start on its own: {held}."
     else:
-        what = (
-            f"The {problem.get('service') or 'a service'} logged this {times} in the last day: {message}. "
-            "Its issue is filed. Start a goal to fix it."
-        )
+        what = f"{_what_broke(problem)} Its issue is filed. Start a goal to fix it."
     return {
         "what": what,
         "ref": "",
@@ -1042,7 +1095,7 @@ ASKS = {
     # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
     "check_health": "Decide on system problems",
     # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
-    "file_health_issue": "File the issue",
+    "file_health_issue": "File an issue",
     # A high defect filed as an issue, fixed by a sysadmin goal its button starts (for_health).
     "start_health_goal": "Fix it",
     # The task policy keeps no slot for System health's goals (system_parallel), so none can start (for_health).

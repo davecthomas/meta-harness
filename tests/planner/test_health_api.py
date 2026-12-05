@@ -292,7 +292,7 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
     # The high defect is asked of the sysadmin alone, with a button that files it.
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
     [need] = [n for n in needs if n["action"] == "file_health_issue"]
-    assert (need["signature"], need["asks"]) == ("sig-err", "File the issue")
+    assert (need["signature"], need["asks"]) == ("sig-err", "File an issue")
     assert "30 times in the last day" in need["what"]
     assert not any(n["action"] == "check_health" and n["signature"] == "health:high" for n in needs)
     ana = client.get("/v1/needs", headers=_as("ana@example.com")).json()["needs"]
