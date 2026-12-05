@@ -1,0 +1,142 @@
+"""Every call Muxxy's services make to an AI model (docs/specs/service-classes/08-ai-services.md).
+
+A feature says what it wants: the work the call is for, the job, the model, the prompts and the shape of the
+answer. This module does everything else, the same way for every call: it refuses work that named nobody to pay,
+checks the spend limits, finds the HTTP Gateway, signs and sends the call under the payer's keys with the job's
+fallbacks, retries, reads the answer, records what it cost, and fails with one error that says what to do.
+
+Twelve features each did all of that by hand, and each did only the parts its author remembered: three checked
+a spend limit, and one named no payer, which refused every Muxxy Health summary for a day (2026-12-05).
+
+    answer = await ai.ask(work.current(), "report", model, system, prompt, SCHEMA, max_tokens=400)
+    answer.data, answer.model, answer.usd
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from meta_harness import environment, errors, remote, spend, user_keys
+from meta_harness.work import Work
+
+STRUCTURED = "/v1/structured"
+# The longest one model call may take. A call that plans or splits a large issue says so with `timeout`.
+SECONDS = 60.0
+
+
+class AiError(errors.OutsideError):
+    """A model call failed: the gateway or the provider did not answer, refused, or the model did not finish.
+    `sent` says whether the call reached the gateway, so a caller that counts tries counts only those."""
+
+    def __init__(self, what: str, do: str = "Try again.", sent: bool = True) -> None:
+        self.sent = sent
+        super().__init__(what, do)
+
+
+class NoModel(errors.SettingError):
+    """The job has no model, or the gateway is not set: nothing can be asked until an admin sets it."""
+
+    sent = False
+
+
+class NoPayer(errors.Fault):
+    """The work named nobody to pay for the call, not even the deployment, so it was not made."""
+
+    sent = False
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What a model call gave back."""
+
+    data: dict[str, Any]
+    # The model that was asked, as engine:model.
+    model: str
+    # What the call cost, as the gateway said it.
+    usd: str
+
+
+def _gateway() -> tuple[str, str]:
+    url, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
+    if not (url and key):
+        raise NoModel(
+            "The HTTP Gateway is not set for this service, so no model can be called.",
+            "A sysadmin sets GATEWAY_URL and GATEWAY_API_KEY in the service's environment and restarts it.",
+        )
+    return url, key
+
+
+def _checked(work: Work, job: str) -> None:
+    """Refuses a call no one pays for, and one over a spend limit."""
+    if not (work.named or work.payer_named):
+        raise NoPayer(
+            f"A {job} model call named nobody to pay, so it was not made.",
+            "This is a fault in Muxxy: tell a sysadmin, with this line.",
+        )
+    spend.allow(work, job)
+
+
+async def ask(
+    work: Work,
+    job: str,
+    model: str,
+    system: str,
+    prompt: str,
+    schema: dict[str, Any],
+    *,
+    max_tokens: int,
+    timeout: float = SECONDS,
+    transport: httpx.AsyncBaseTransport | None = None,
+    repeat: bool = False,
+    extra: dict[str, Any] | None = None,
+) -> Answer:
+    """One structured answer from a model.
+
+    work: who the call is for and whose keys pay. job: the job in AI models it is made for, which names the
+    payer's profile for it and the limit it counts against. model: engine:model. repeat: the call is harmless to
+    send again after an answer that may have been acted on. extra: more fields of the gateway's request.
+
+    Raises:
+        NoPayer: The work named nobody to pay.
+        spend.OverLimit: A spend limit is reached.
+        NoModel: The job has no model, or the gateway is not set.
+        AiError: The gateway could not be reached or refused, or the model did not finish.
+    """
+    engine, _, name = model.partition(":")
+    if not name or engine == "none":
+        raise NoModel(f"The {job} job has no model, so nothing can be asked.", "Pick one under Settings, AI models.")
+    _checked(work, job)
+    url, key = _gateway()
+    body = {
+        "engine": engine,
+        "model": name,
+        "system_prompt": system,
+        "prompt": prompt,
+        "response_schema": schema,
+        "max_response_tokens": max_tokens,
+        **(extra or {}),
+    }
+    headers = {**remote.bearer(key), user_keys.JOB_HEADER: job}
+    from meta_harness import retrying
+
+    try:
+        with work.run():
+            async with remote.connect(
+                "gateway", url, transport=transport, timeout=timeout, repeat=retrying.always if repeat else None
+            ) as gateway:
+                result = await gateway.post(STRUCTURED, json=body, headers=headers)
+    except remote.Unreachable as err:
+        raise AiError("The HTTP Gateway did not answer, so the model was not asked.") from err
+    except remote.Refused as err:
+        told = f": {err.detail}" if err.detail else ""
+        raise AiError(f"The HTTP Gateway answered {err.status}{told}") from err
+    cost = str(result.get("usd_cost") or "0") if isinstance(result, dict) else "0"
+    spend.record(work, job, cost, model)
+    data = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
+        finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"
+        raise AiError(f"The model did not finish ({finish}).")
+    return Answer(data=data, model=model, usd=cost)

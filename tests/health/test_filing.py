@@ -21,6 +21,16 @@ from meta_harness.run_service import writing
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, Issue, TrackerError
 
 from .test_store import NOW, Events, conn, migrated, problem  # noqa: F401
+from meta_harness import work
+
+
+@pytest.fixture(autouse=True)
+def named_work():
+    """The work these tests call the model for is named, as the pass or the request that calls it in a service
+    names it: a call that names nobody is refused (meta_harness/ai.py)."""
+    with work.Work.for_deployment("a test").run():
+        yield
+
 
 pytestmark = pytest.mark.db
 
@@ -367,7 +377,7 @@ def test_a_refused_issue_keeps_its_draft_and_the_retry_pays_for_no_other(conn) -
 def test_a_failed_draft_is_not_tried_again_that_day_and_failures_are_capped_for_all(conn) -> None:
     _seed(conn)
     failing = Model(fail=True)
-    with pytest.raises(filing.FilingError, match="the model did not finish"):
+    with pytest.raises(filing.FilingError, match="The model did not finish"):
         _file(Tracker(), Emitted(), failing)
     with pytest.raises(filing.FilingError, match="is not drafted again before"):
         _file(Tracker(), Emitted(), failing)

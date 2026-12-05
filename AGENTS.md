@@ -56,6 +56,11 @@ is. Its Classes section lists the main classes.
   those. A new Google Cloud role the deploy needs goes in the platform stack
   in a pull request before the one that uses it.
 - Code names no model and no harness profile: they live in `config/`.
+- A service calls an AI model through `ai.ask` (`src/meta_harness/ai.py`) and nothing else. It takes the `Work`
+  the call is for, refuses work that named nobody to pay, checks the spend limits (`src/meta_harness/spend.py`),
+  makes the call under the payer's keys and records its cost. A feature builds no gateway request and holds no
+  spend limit of its own: a limit is a rule registered with `spend.limit`. `tests/test_ai.py` lists the files
+  still to move, and the list only shrinks.
 - A transient failure is retried before anything reports it. Every HTTP client
   is built with `retrying.transport()` or `retrying.async_transport()`
   (`src/meta_harness/retrying.py`): exponential backoff with jitter, a bounded

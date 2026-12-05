@@ -162,6 +162,7 @@ from meta_harness import work
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
+from meta_harness import spend
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -951,6 +952,7 @@ def create_app(
     costs_api.check_settings()
     planning.check_settings()
     plan_review.check_settings()
+    spend.check_settings()
     health_summary.check_settings()
     github_user.check_settings()
     overview.check_settings()

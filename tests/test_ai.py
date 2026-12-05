@@ -1,0 +1,136 @@
+"""The one way Muxxy's services call an AI model (meta_harness.ai), its spend limits (meta_harness.spend), and
+the ratchet that keeps every caller on it."""
+
+import re
+from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import pytest
+
+from meta_harness import ai, db, errors, spend
+from meta_harness.work import Work
+
+pytestmark = pytest.mark.db
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
+# A call built by hand: the route after an address held in a variable.
+CALLS = re.compile(r"\{\w+\}/v1/structured")
+SCHEMA = {"type": "object", "properties": {"name": {"type": "string"}}}
+MINE = Work.for_deployment("a test")
+# Files that still call the gateway's structured route themselves. The list only shrinks: each moves to ai.ask.
+NOT_MOVED = {
+    "planner/drafting.py",
+    "planner/enrich.py",
+    "planner/fix_issue.py",
+    "planner/overview.py",
+    "planner/sizing.py",
+    "planner/splits.py",
+    "planner/suggestions.py",
+    "planner/updates.py",
+    "run_service/writing.py",
+    "supervisor/diagnose.py",
+}
+
+
+@pytest.fixture(autouse=True)
+def gateway(monkeypatch):
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gw")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.model_spend")
+
+
+def _answers(result: dict, seen: list | None = None, status: int = 200) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        return httpx.Response(status, json=result)
+
+    return httpx.MockTransport(handler)
+
+
+async def _ask(transport, work: Work = MINE, job: str = "report", model: str = "openai:gpt-test") -> ai.Answer:
+    return await ai.ask(work, job, model, "system", "prompt", SCHEMA, max_tokens=50, transport=transport)
+
+
+async def test_a_call_is_signed_sent_once_and_its_cost_recorded():
+    seen: list[httpx.Request] = []
+    done = {"finish_reason": "complete", "data": {"name": "x"}, "usd_cost": "0.0125"}
+    answer = await _ask(_answers(done, seen))
+    assert (answer.data, answer.model, answer.usd) == ({"name": "x"}, "openai:gpt-test", "0.0125")
+    assert len(seen) == 1
+    assert str(seen[0].url) == "http://gateway.test/v1/structured"
+    assert seen[0].headers["Authorization"] == "Bearer gw"
+    assert spend.spent((), spend.day(__import__("datetime").datetime.now(__import__("datetime").UTC))) == Decimal(
+        "0.0125"
+    )
+
+
+async def test_work_that_named_nobody_to_pay_makes_no_call():
+    seen: list[httpx.Request] = []
+    with pytest.raises(ai.NoPayer) as raised:
+        await _ask(_answers({}, seen), work=Work(named=False, payer_named=False))
+    assert not seen
+    assert isinstance(raised.value, errors.Fault)
+
+
+async def test_a_call_over_a_spend_limit_is_not_made_and_says_how_to_raise_it(monkeypatch):
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    spend.record(MINE, "report", "1.00", "openai:gpt-test")
+    seen: list[httpx.Request] = []
+    with pytest.raises(spend.OverLimit) as raised:
+        await _ask(_answers({}, seen))
+    assert not seen
+    assert isinstance(raised.value, errors.SettingError)
+    assert spend.DAY_SETTING in str(raised.value)
+
+
+async def test_a_limit_covers_only_its_own_purposes(monkeypatch):
+    rule = spend.limit(
+        spend.Limit(
+            name="a test",
+            says="The test feature",
+            window_says="today",
+            raise_it="Raise it in Settings.",
+            purposes=("draft",),
+            since=spend.day,
+            most=lambda: Decimal("0.50"),
+        )
+    )
+    try:
+        spend.record(MINE, "draft", "0.50")
+        with pytest.raises(spend.OverLimit, match="The test feature"):
+            spend.allow(MINE, "draft")
+        spend.allow(MINE, "report")
+    finally:
+        spend._limits.pop(rule.name)
+
+
+async def test_a_job_with_no_model_and_a_service_with_no_gateway_say_what_to_set(monkeypatch):
+    with pytest.raises(ai.NoModel, match="AI models"):
+        await _ask(_answers({}), model="none:")
+    monkeypatch.delenv("GATEWAY_URL")
+    with pytest.raises(ai.NoModel, match="GATEWAY_URL"):
+        await _ask(_answers({}))
+
+
+async def test_a_refusal_and_an_unfinished_answer_are_one_error_and_a_paid_call_is_still_recorded():
+    with pytest.raises(ai.AiError, match="answered 400"):
+        await _ask(_answers({"detail": "bad schema"}, status=400))
+    with pytest.raises(ai.AiError, match="did not finish"):
+        await _ask(_answers({"finish_reason": "length", "data": None, "usd_cost": "0.02"}))
+    assert spend.spent((), spend.last_day(__import__("datetime").datetime.now(__import__("datetime").UTC))) == Decimal(
+        "0.02"
+    )
+
+
+def test_only_ai_calls_the_gateways_structured_route():
+    found = {
+        str(path.relative_to(SRC))
+        for path in SRC.rglob("*.py")
+        if path.name != "ai.py" and CALLS.search(path.read_text(encoding="utf-8"))
+    }
+    added = sorted(found - NOT_MOVED)
+    assert not added, f"ask the model through meta_harness.ai.ask: {added}"
+    assert not sorted(NOT_MOVED - found), "take what has moved out of NOT_MOVED"

@@ -8,6 +8,15 @@ import pytest
 
 from meta_harness import owners
 from meta_harness.planner import naming
+from meta_harness import work
+
+
+@pytest.fixture(autouse=True)
+def named_work():
+    """The work these tests call the model for is named, as the pass or the request that calls it in a service
+    names it: a call that names nobody is refused (meta_harness/ai.py)."""
+    with work.Work.for_deployment("a test").run():
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -116,7 +125,7 @@ def test_the_model_call_sends_titles_and_names_taken_and_keeps_only_the_tasks_as
 def test_without_a_gateway_the_error_says_which_settings_to_set(monkeypatch):
     monkeypatch.delenv("GATEWAY_URL", raising=False)
     monkeypatch.setattr(naming.updates, "settings", lambda: {"model": "claude:test-model"})
-    with pytest.raises(naming.NamingError, match="set GATEWAY_URL and GATEWAY_API_KEY"):
+    with pytest.raises(naming.NamingError, match="sets GATEWAY_URL and GATEWAY_API_KEY"):
         asyncio.run(naming.write([_task("t-1")], []))
 
 

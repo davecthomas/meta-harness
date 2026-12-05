@@ -1,0 +1,178 @@
+"""Whether a model call may be made, and what it cost (docs/specs/service-classes/07-spend.md).
+
+Every model call Muxxy's services make passes here twice (meta_harness/ai.py): `allow` before it is sent and
+`record` after. A limit is a rule registered once. `allow` asks each rule that covers the call's purpose, and the
+first that is reached refuses the call with what to raise and where. No feature holds a limit of its own.
+
+A run's calls are held by its grant at the gateway, and a task's and a goal's budgets by the run service. Those are
+not here. Costs for the Performance pages are the cost events' (meta_harness/costs); this is the running total a
+limit needs before the next call.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from meta_harness import db, errors, fallback, money
+from meta_harness.work import Work
+
+log = logging.getLogger("meta_harness.spend")
+
+# The most every direct model call together may cost in a day, whoever pays. A hard cap: Muxxy runs no model with
+# no limit over it. A bad value falls back to this default, which is the safe side.
+DAY_SETTING, DAY_USD = "MH_MODEL_CALLS_DAY_USD", 100
+
+
+class OverLimit(errors.SettingError):
+    """A spend limit is reached, so the call was not made."""
+
+    def __init__(self, limit: Limit, spent: Decimal, most: Decimal) -> None:
+        self.limit, self.spent, self.most = limit, spent, most
+        super().__init__(
+            f"{limit.says} has spent {money.usd(spent)} of its {money.usd(most)} {limit.window_says}, so no model "
+            "was called.",
+            limit.raise_it,
+        )
+
+
+@dataclass(frozen=True)
+class Limit:
+    """One spend limit: the purposes it covers, the window it sums, and where its amount comes from."""
+
+    name: str
+    # What a person calls the thing that is limited, and the window, in a sentence.
+    says: str
+    window_says: str
+    # How to raise it: the last sentence of a refusal.
+    raise_it: str
+    # The purposes it covers: each purpose starting with one of these. Empty: every purpose.
+    purposes: tuple[str, ...]
+    # When the window that holds `now` began.
+    since: Callable[[datetime], datetime]
+    # The most the window may spend, read when it is asked. None: no limit is set, and the rule passes.
+    most: Callable[[], Decimal | None]
+    # What was spent in the window before this ledger held it: a feature's old table, until its window passes.
+    before: Callable[[datetime], Decimal] | None = None
+
+    def covers(self, purpose: str) -> bool:
+        return not self.purposes or any(purpose.startswith(p) for p in self.purposes)
+
+
+def day(now: datetime) -> datetime:
+    """The start of the UTC day."""
+    return now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def month(now: datetime) -> datetime:
+    """The start of the UTC month."""
+    return day(now).replace(day=1)
+
+
+def last_day(now: datetime) -> datetime:
+    """A day ago."""
+    return now - timedelta(days=1)
+
+
+_limits: dict[str, Limit] = {}
+
+
+def limit(rule: Limit) -> Limit:
+    """Registers a limit, once, by name. Registering the same name again replaces it."""
+    _limits[rule.name] = rule
+    return rule
+
+
+def limits() -> list[Limit]:
+    """Every registered limit."""
+    return list(_limits.values())
+
+
+def amount(value: Any) -> Decimal:
+    """A cost as a Decimal, 0 for none or for what is not an amount."""
+    try:
+        found = Decimal(str(value or "0"))
+    except InvalidOperation:
+        return Decimal(0)
+    return found if found.is_finite() and found > 0 else Decimal(0)
+
+
+def spent(purposes: tuple[str, ...], since: datetime) -> Decimal:
+    """What the calls of these purposes cost since a time."""
+    where, values = "at >= %s", [since]
+    if purposes:
+        where += " AND (" + " OR ".join("purpose LIKE %s" for _ in purposes) + ")"
+        values += [p.replace("%", r"\%").replace("_", r"\_") + "%" for p in purposes]
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(f"SELECT COALESCE(sum(usd), 0) FROM planner.model_spend WHERE {where}", values).fetchone()
+    return Decimal(str(row[0] if row else 0))
+
+
+def allow(work: Work, purpose: str, now: datetime | None = None) -> None:
+    """Says whether a model call for this purpose may be made now.
+
+    Raises:
+        OverLimit: A limit that covers the purpose is reached. The message says which, and how to raise it.
+        errors.Fault: The totals cannot be read. A call is refused when its limit cannot be checked.
+    """
+    at = now or datetime.now(UTC)
+    for rule in limits():
+        if not rule.covers(purpose):
+            continue
+        most = rule.most()
+        if most is None:
+            continue
+        try:
+            since = rule.since(at)
+            total = spent(rule.purposes, since) + (rule.before(since) if rule.before else Decimal(0))
+        except Exception as err:
+            raise errors.Fault(
+                f"Muxxy could not read what {rule.says} has spent, so no model was called.",
+                "Try again, and tell a sysadmin if it happens twice.",
+            ) from err
+        if total >= most:
+            raise OverLimit(rule, total, most)
+
+
+def record(work: Work, purpose: str, usd: Any, model: str = "") -> None:
+    """Records what one model call cost. A cost that cannot be recorded is logged as Muxxy's fault: the call
+    already happened, and the totals are short by it."""
+    cost = amount(usd)
+    try:
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO planner.model_spend (purpose, payer, model, usd) VALUES (%s, %s, %s, %s)",
+                (purpose, work.payer, model or None, cost),
+            )
+    except Exception as err:  # noqa: BLE001 - the call stands; its cost is missing from the totals
+        log.error(
+            "could not record the %s a %s call cost, so the spend limits count less than was spent: %s: %s",
+            money.usd(cost),
+            purpose,
+            type(err).__name__,
+            err,
+            extra={"problem": "defect"},
+        )
+
+
+limit(
+    Limit(
+        name="model calls",
+        says="Muxxy's own model calls",
+        window_says="for the last day",
+        raise_it=f"It frees up as the day's calls age out. A sysadmin raises it with {DAY_SETTING}.",
+        purposes=(),
+        since=last_day,
+        most=lambda: Decimal(fallback.count(DAY_SETTING, DAY_USD, least=1)),
+    )
+)
+
+
+def check_settings() -> None:
+    """Reads every limit's amount once, at startup, so a bad one is reported then (fallback.py)."""
+    for rule in limits():
+        rule.most()
