@@ -64,6 +64,8 @@ export interface HealthProblem {
   summary: string;
   // What happens next, written by the planner from where the problem stands now; shown with a summary.
   next_step: string;
+  // A task's own failure that many tasks shared: read by a sysadmin, never filed or fixed.
+  pattern?: boolean;
   // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.
   attention: boolean;
   // The buttons its row offers, decided by the planner from its state and whether filing is on.

@@ -47,6 +47,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from psycopg.rows import dict_row
 from meta_harness import charter, db, outbound, retrying, user_keys
 from meta_harness.health import rules, spend, store
 from meta_harness.health import settings as health_settings
@@ -615,6 +616,12 @@ def _claim(signature: str, now: datetime) -> None:
         store.Refused: It is not suggested, or a filing of it is under way.
     """
     with db.connect(autocommit=True) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            found = cur.execute(
+                "SELECT mark, kind, kind_chosen FROM planner.health_problem WHERE signature = %s", (signature,)
+            ).fetchone()
+        if found and store.pattern(found):
+            raise store.Refused(store.PATTERN)
         held = conn.execute(
             "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
             "AND (state = %s OR (state = %s AND issue_missing_at IS NOT NULL)) "
@@ -628,7 +635,7 @@ def _claim(signature: str, now: datetime) -> None:
         raise store.NotFound(signature)
     if row[0] != rules.SUGGESTED:
         raise store.Refused(
-            f"the problem is {row[0]}, and only a suggested one is filed. Read the Health page again for its state"
+            f"the problem is {row[0]}, and only a suggested one is filed. Read the Muxxy Health page again for its state"
         )
     raise store.Refused("a filing of this problem is under way. Read the Health page again in a minute")
 
@@ -848,8 +855,10 @@ def _due(now: datetime) -> list[str]:
     with db.connect(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT signature FROM planner.health_problem WHERE state = %s AND kind = %s AND priority = %s "
-            "AND (filing_tried_at IS NULL OR filing_tried_at < %s) ORDER BY last_seen DESC LIMIT %s",
-            (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER, MOST_PER_PASS),
+            "AND (filing_tried_at IS NULL OR filing_tried_at < %s) "
+            # A pattern across tasks (store.pattern) is never filed.
+            "AND (mark IS DISTINCT FROM %s OR kind_chosen IS NOT NULL) ORDER BY last_seen DESC LIMIT %s",
+            (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER, rules.WORK, MOST_PER_PASS),
         ).fetchall()
     return [row[0] for row in rows]
 
@@ -859,8 +868,8 @@ def _left(now: datetime) -> None:
     with db.connect(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
-            "AND auto_seen_at IS NULL",
-            (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH),
+            "AND auto_seen_at IS NULL AND (mark IS DISTINCT FROM %s OR kind_chosen IS NOT NULL)",
+            (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH, rules.WORK),
         )
 
 
