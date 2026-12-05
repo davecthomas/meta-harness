@@ -171,8 +171,6 @@ def register(
             drafts, model, cost = await splits.draft(issue, titles)
         except TrackerError as err:
             raise HTTPException(status_code=502, detail=f"could not read {body.ref}: {err}. Try Split again") from err
-        except splits.SplitError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
         events.emit(
             "split_drafted",
             {"goal_id": goal_id, "ref": body.ref, "parts": len(drafts), "model": model, "usd_cost": cost},

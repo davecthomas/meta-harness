@@ -1011,8 +1011,6 @@ def create_app(
                 return store.set_name(conn, task_id, body.name)
         except store.NotFound as err:
             raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
 
     @app.post("/v1/tasks/{task_id}/status")
     def set_status(task_id: str, body: StatusIn, who: Caller = Depends(service_only)) -> dict:

@@ -345,8 +345,6 @@ def register_routes(
             await key_check.check(provider, key, provider_transport)
         except (user_keys.KeyError_, key_check.Refused) as err:
             raise HTTPException(status_code=422, detail=str(err)) from err
-        except key_check.Unchecked as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
         try:
             ref = user_keys.store(who, provider, key, store_transport)
         except user_keys.KeyError_ as err:
