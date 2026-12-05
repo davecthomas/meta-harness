@@ -444,7 +444,8 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None) -> O
     except WritingError as err:
         outcome.reason = str(err)
     except Exception as err:  # noqa: BLE001 - the pass never stops a post
-        log.warning("the writing pass failed: %s: %s", type(err).__name__, err)
+        # An exception the pass does not expect is a defect in Muxxy: the text is still posted as it was.
+        log.warning("the writing pass failed: %s: %s", type(err).__name__, err, extra={"problem": "defect"})
         outcome.reason = f"the writing pass failed: {err or 'no detail'}; the text is posted as it was"
     return outcome
 
