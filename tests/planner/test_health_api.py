@@ -95,7 +95,7 @@ def test_the_sysadmin_reads_each_problem_with_its_buttons_and_what_its_choices_a
 
 
 def test_the_page_finds_a_problem_by_the_titles_of_what_it_names(client: TestClient) -> None:
-    goal = "g-" + uuid.uuid4().hex[:12]
+    goal, task = "g-" + uuid.uuid4().hex[:12], "t-" + uuid.uuid4().hex[:12]
     with db.connect(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO planner.goal (id, created_by, owner, title, statement, repos, label, modality, "
@@ -104,18 +104,25 @@ def test_the_page_finds_a_problem_by_the_titles_of_what_it_names(client: TestCli
             (goal, ["o/muxxy"], f"mh:test-{uuid.uuid4().hex[:6]}"),
         )
         conn.execute(
+            "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, name, "
+            "description, acceptance_checks, status) VALUES (%s, 'planner', %s, 'o/muxxy', 'bug', %s, 0, "
+            "'Retry the export', 'Export retry', 'Do it.', '[]', 'running')",
+            (task, f"ref-{uuid.uuid4().hex[:8]}", goal),
+        )
+        conn.execute(
             "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named) "
             "VALUES ('sig-err', 2, now(), 'planner', 'ERROR', 1, %s)",
-            ([goal, "t-61885281a206"],),
+            ([goal, task, "t-000000000000"],),
         )
     try:
         found = client.get("/v1/sysadmin/health", headers=ROOT).json()
     finally:
         with db.connect(autocommit=True) as conn:
+            conn.execute("DELETE FROM tasks.task WHERE id = %s", (task,))
             conn.execute("DELETE FROM planner.goal WHERE id = %s", (goal,))
-    # A task that cannot be read is left out; the goal's title is served by its id.
+    # A task that cannot be read is left out; a goal by its title, a task by its title and short name.
     assert found["problems"][0]["goals"] == [goal]
-    assert found["titles"] == {goal: "Export reports"}
+    assert found["titles"] == {goal: "Export reports", task: "Retry the export · Export retry"}
 
 
 def test_a_dismissal_and_a_kind_change_are_kept_through_the_next_sweep(client: TestClient) -> None:
@@ -254,8 +261,10 @@ def test_with_filing_off_the_page_says_why_and_offers_no_file_issue(client: Test
     assert found["filing"]["mode"] == "off"
     assert found["filing"]["off_because"] == "Muxxy files no issues until a repo and an assignee are set."
     assert "file_issue" not in found["problems"][0]["buttons"]
-    # With File issue taken off, a normal suggested defect is no call to act: it waits in All open.
-    assert found["problems"][0]["attention"] is False
+    # With File issue taken off, a normal suggested defect is no call to act: it waits in All open. A setup
+    # problem is the sysadmin's alone to fix, so it needs them.
+    attention = {p["signature"]: p["attention"] for p in found["problems"]}
+    assert attention == {"sig-err": False, "sig-setup": True}
     refused = client.post("/v1/sysadmin/health/sig-err/file", headers=ROOT)
     assert refused.status_code == 409 and "System health is off" in refused.json()["detail"]
 

@@ -6,16 +6,19 @@ import { KINDS } from "./HealthCard";
 import { DEFAULTS, isDefault, SEEN, SORTS, VIEWS, type Counts, type Filters } from "./healthQuery";
 
 // The Health page's search box, view, filters and sort. Each choice says how many problems it would show.
-export function HealthFilters({ filters, counts, kinds, services, onChange }: {
+// The page draws it again (a new key) when the filters are cleared, so nothing typed and not yet written outlives
+// the clearing.
+export function HealthFilters({ filters, counts, kinds, services, onChange, onClear }: {
   filters: Filters;
   counts: Counts;
   // The kinds the planner serves, and the services the problems name, which the choices are picked from.
   kinds: string[];
   services: string[];
   onChange: (next: Filters, typing?: boolean) => void;
+  onClear: () => void;
 }) {
   const [typed, setTyped] = useState(filters.q);
-  const [settled] = useDebouncedValue(typed, 250);
+  const [settled, cancel] = useDebouncedValue(typed, 250);
   // The search last written to the address, so a search changed there (Clear filters, Back) fills the box again.
   const written = useRef(filters.q);
   useEffect(() => {
@@ -25,9 +28,11 @@ export function HealthFilters({ filters, counts, kinds, services, onChange }: {
   }, [settled]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (filters.q === written.current) return;
+    // Changed outside the box: what was typed and not yet written is dropped, not written over it.
+    cancel();
     written.current = filters.q;
     setTyped(filters.q);
-  }, [filters.q]);
+  }, [filters.q]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (more: Partial<Filters>) => onChange({ ...filters, ...more });
   const n = (count: number | undefined) => ` ${count ?? 0}`;
@@ -101,17 +106,7 @@ export function HealthFilters({ filters, counts, kinds, services, onChange }: {
           data={SEEN.map(([value, label]) => ({ value, label: `${label}${n(counts.seen[value])}` }))}
         />
         {!isDefault(filters) && (
-          <Button
-            size="xs"
-            variant="default"
-            onClick={() => {
-              written.current = "";
-              setTyped("");
-              onChange(DEFAULTS);
-            }}
-          >
-            Clear filters
-          </Button>
+          <Button size="xs" variant="default" onClick={onClear}>Clear filters</Button>
         )}
       </Group>
     </Stack>

@@ -108,11 +108,13 @@ export interface HealthList {
   kinds: string[];
   dismiss_for: string[];
   // How a suggested defect is filed: by its File issue button (ask), by the planner (automatic), or not at all
-  // (off), with why it is off.
+  // (off). off_because: the planner's one short sentence for the page, already plain words, naming what to set and
+  // which settings to fix; empty while filing is on.
   filing: { mode: "ask" | "automatic" | "off"; off_because: string };
   // high: a filed high defect starts its fix on its own, unless its row's auto_start holds it. off otherwise.
   auto_start: "off" | "high";
-  // The title of each task and goal a problem names, by its id, which the page's search finds it by.
+  // The title of each task and goal a problem names, by its id, with a task's short name after its title: what the
+  // page's search finds a problem by.
   titles: Record<string, string>;
 }
 

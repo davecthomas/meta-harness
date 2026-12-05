@@ -19,7 +19,6 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
@@ -110,24 +109,13 @@ def register(
         how, off_because = _filing()
         with app.state.pool.connection() as conn:
             found, quiet = store.listed(conn), store.listed(conn, quiet=True)
-            titles = _titles(conn, [n for p in (*found, *quiet) for n in (*p["tasks"], *p["goals"])])
-        if how == filing.OFF:
-            # Nothing is filed while filing is off: the page says why, and offers no File issue.
-            for problem in (*found, *quiet):
-                problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
+        titles = filing.titles(
+            sorted({n for p in (*found, *quiet) for n in (*p["tasks"], *p["goals"])}), with_names=True
+        )
         fixing_off = _fixing()
         auto = _auto_start() if not fixing_off else "off"
-        if auto != "high":
-            # Nothing starts on its own: no row says it does, or why it waits.
-            for problem in (*found, *quiet):
-                problem["auto_start"] = {"state": "none", "why": ""}
-        if fixing_off:
-            # Nothing is started either, for the same reasons.
-            for problem in (*found, *quiet):
-                problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
         for problem in (*found, *quiet):
-            # Decided from the buttons the row offers now, so a problem no one can act on waits in All open.
-            problem["attention"] = store.attention(problem)
+            _final(problem, how, fixing_off, auto)
         return {
             "problems": found,
             "quiet": quiet,
@@ -140,7 +128,8 @@ def register(
             # Whether a filed high defect starts its fix on its own (health/starting.py): high, or off while the
             # setting is off or nothing may start. A row's auto_start says whether it starts, or why it waits.
             "auto_start": auto,
-            # The title of each task and goal a problem names, by its id, which the page's search finds it by.
+            # The title of each task and goal a problem names, by its id, with a task's short name after its title:
+            # what the page's search finds a problem by.
             "titles": titles,
         }
 
@@ -240,20 +229,19 @@ def register(
         return {"signature": signature, "kind": body.kind}
 
 
-def _titles(conn: psycopg.Connection, named: list[str]) -> dict[str, str]:
-    """The title of each task and goal named, by its id; an id whose title cannot be read is left out."""
-    goals = sorted({n for n in named if n.startswith("g-")})
-    tasks = sorted({n for n in named if n.startswith("t-")})
-    found: dict[str, str] = {}
-    if goals:
-        found.update(
-            conn.execute("SELECT id, title FROM planner.goal WHERE id = ANY(%s) AND title IS NOT NULL", (goals,))
-        )
-    if tasks:
-        found.update(
-            conn.execute("SELECT id, title FROM tasks.task WHERE id = ANY(%s) AND title IS NOT NULL", (tasks,))
-        )
-    return found
+def _final(problem: dict, how: str, fixing_off: str, auto: str) -> None:
+    """The problem as the page shows it now: the buttons and automatic start the settings leave it, and whether it
+    needs the sysadmin, which only those decide. Every problem the page serves goes through here."""
+    if how == filing.OFF:
+        # Nothing is filed while filing is off: the page says why, and offers no File issue.
+        problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
+    if auto != "high":
+        # Nothing starts on its own: no row says it does, or why it waits.
+        problem["auto_start"] = {"state": "none", "why": ""}
+    if fixing_off:
+        # Nothing is started either, for the same reasons.
+        problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
+    problem["attention"] = store.attention(problem)
 
 
 def _current(signature: str) -> str:

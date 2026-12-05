@@ -56,15 +56,24 @@ PICKED = {"project": "a project", "issue_type": "an issue type", "repo": "a repo
 REMEDIES = (". Pick ", ". Remove ", ". Fix ", ". Set ", ". Turn ")
 
 
+def split_remedy(why: str) -> tuple[str, str]:
+    """The reason, and the remedy its last sentence gives: "" when its last sentence gives none. A remedy is only
+    ever its last sentence, so nothing before it is cut."""
+    at = max(why.rfind(start) for start in REMEDIES)
+    if at < 0 or ". " in why[at + 2 :]:
+        return why, ""
+    return why[:at], why[at + 2 :]
+
+
 def remedied(why: str) -> str:
     """The reason with one remedy: its own when it says what to do, else where a sysadmin fixes the setting."""
-    return why if any(start in why for start in REMEDIES) else f"{why}. {FIX}"
+    reason, remedy = split_remedy(why)
+    return f"{reason}. {remedy or FIX}"
 
 
-def bare(why: str) -> str:
-    """The reason without the remedy it carries, for a sentence that a button to the settings follows."""
-    cut = min((why.find(start) for start in REMEDIES if start in why), default=len(why))
-    return why[:cut]
+def off_saying(reasons: tuple[str, ...] | list[str]) -> str:
+    """Why System health is off, each reason with its one remedy: what a refusal or an error names."""
+    return "; ".join(remedied(why) for why in reasons) or remedied("a setting is bad")
 
 
 # What the tracker's lists turned off, by setting, as the name checked and why: written by check_lists, read by
@@ -108,6 +117,8 @@ class Settings:
     off_because: tuple[str, ...] = ()
     # The settings of PICKED that are still empty, which keep it off until a sysadmin picks one.
     unset: tuple[str, ...] = ()
+    # The settings set to a value it cannot use, by name.
+    wrong: tuple[str, ...] = ()
 
 
 def shipped() -> dict[str, Any]:
@@ -337,8 +348,14 @@ def _turned_off(name: str, value: Any, why: str) -> None:
     raw = json.dumps(value)[:200]
     if fallback.DEFAULTED.get(key, {}).get("value") == raw:
         return
-    log.error("System health is off: %s", remedied(why), extra={"problem": "setup"})
+    # The log call's template is kept, so the Health page's problem for it, and a dismissal of it, still apply.
+    log.error("System health is off: %s. %s", *_said(why), extra={"problem": "setup"})
     fallback.DEFAULTED[key] = {"setting": key, "value": raw, "default": "System health off", "fix": remedied(why)}
+
+
+def _said(why: str) -> tuple[str, str]:
+    reason, remedy = split_remedy(why)
+    return reason, remedy or FIX
 
 
 def _value(document: dict[str, Any], name: str) -> Any:
@@ -415,6 +432,7 @@ def read(
         enabled=not stopping and not unset,
         off_because=tuple([*stopping.values(), *(f"{name} is not set yet" for name in unset)]),
         unset=tuple(unset),
+        wrong=tuple(stopping),
     )
 
 
@@ -471,19 +489,20 @@ def check_settings() -> None:
 
 
 def stopped(health: Settings) -> str:
-    """Why System health files and starts nothing, as one sentence for a page that offers a button to the
-    settings beside it, so the sentence names no remedy of its own. Empty while it is on."""
+    """Why System health files and starts nothing, as one short sentence for a page that offers a button to the
+    settings beside it: what to set and which settings to fix, by name, with no remedy of its own. Needs you holds
+    each reason in full. Empty while it is on."""
     if health.enabled:
         return ""
     unset = [PICKED[name] for name in health.unset if name in PICKED]
-    said_unset = {f"{name} is not set yet" for name in health.unset}
-    wrong = [bare(why) for why in health.off_because if why not in said_unset]
     waits = []
     if unset:
         named = unset[0] if len(unset) == 1 else f"{', '.join(unset[:-1])} and {unset[-1]}"
         waits.append(f"{named} {'is' if len(unset) == 1 else 'are'} set")
-    if wrong:
-        waits.append(f"{'a setting is' if len(wrong) == 1 else f'{len(wrong)} settings are'} fixed: {'; '.join(wrong)}")
+    if len(health.wrong) == 1:
+        waits.append(f"the {health.wrong[0]} setting is fixed")
+    elif health.wrong:
+        waits.append(f"{len(health.wrong)} settings are fixed: {', '.join(health.wrong)}")
     return f"Muxxy files no issues until {' and '.join(waits) or 'its settings are fixed'}."
 
 

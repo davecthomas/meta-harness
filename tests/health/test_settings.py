@@ -201,29 +201,51 @@ def test_an_empty_project_issue_type_repo_or_assignee_is_saved_and_keeps_health_
     assert settings.read({**document, "assignee": "acc-ana"}, OTHERS).enabled
 
 
-def test_the_health_page_says_why_health_is_off_once_with_no_remedy_of_its_own(document):
-    # The page's sentence sits beside its button to the settings, so it names each reason once and no remedy.
+def test_the_health_page_says_why_health_is_off_in_one_short_sentence(document):
+    # The page's sentence sits beside its button to the settings: what to set and what to fix, by name, no remedy.
     unset = settings.read({**document, "assignee": ""}, OTHERS)
     assert settings.stopped(unset) == "Muxxy files no issues until an assignee is set."
     both = settings.read({**document, "assignee": "", "repo": ""}, OTHERS)
     assert settings.stopped(both) == "Muxxy files no issues until a repo and an assignee are set."
-    wrong = settings.read({**document, "assignee": "acc-ana", "repo": "o/gone", "autonomy": "yolo"}, OTHERS)
-    said = settings.stopped(wrong)
-    assert said.startswith("Muxxy files no issues until 2 settings are fixed: ") and said.endswith(".")
-    assert "Configuration" not in said and "Pick one" not in said and said.count("o/gone") == 1, said
+    one = settings.read({**document, "assignee": "acc-ana", "autonomy": "yolo"}, OTHERS)
+    assert settings.stopped(one) == "Muxxy files no issues until the autonomy setting is fixed."
+    two = settings.read({**document, "assignee": "acc-ana", "repo": "o/gone", "autonomy": "yolo"}, OTHERS)
+    assert settings.stopped(two) == "Muxxy files no issues until 2 settings are fixed: repo, autonomy."
+    mixed = settings.read({**document, "assignee": "", "autonomy": "yolo"}, OTHERS)
+    assert settings.stopped(mixed) == (
+        "Muxxy files no issues until an assignee is set and the autonomy setting is fixed."
+    )
     assert settings.stopped(settings.read({**document, "assignee": "acc-ana"}, OTHERS)) == ""
-    # Needs you and the refusals carry exactly one remedy: the reason's own, else where the settings are.
-    assert fallback.DEFAULTED
+
+
+def test_each_reason_carries_one_remedy_its_own_or_where_the_settings_are(document):
+    # Only a last sentence is a remedy: one mid-text is never cut.
+    assert settings.split_remedy("repo o/gone is not registered. Pick one, or register it") == (
+        "repo o/gone is not registered",
+        "Pick one, or register it",
+    )
+    assert settings.split_remedy("a. Pick one. It is the most a goal spends") == (
+        "a. Pick one. It is the most a goal spends",
+        "",
+    )
+    assert settings.remedied("repo o/gone is not registered. Pick one") == "repo o/gone is not registered. Pick one"
+    assert settings.remedied("assignee is not set yet") == f"assignee is not set yet. {settings.FIX}"
+    # Joined, each reason keeps its own: the refusals name a remedy for every one.
+    assert settings.off_saying(("assignee is not set yet", "repo o/gone is not registered. Pick one")) == (
+        f"assignee is not set yet. {settings.FIX}; repo o/gone is not registered. Pick one"
+    )
+    settings.read({**document, "assignee": "", "repo": "o/gone", "autonomy": "yolo"}, OTHERS)
+    assert len(fallback.DEFAULTED) == 3
     for fell in fallback.DEFAULTED.values():
         assert sum(fell["fix"].count(start) for start in settings.REMEDIES) == 1, fell["fix"]
-    assert (
-        settings.remedied("repo o/gone is not a registered repo. Pick one")
-        == "repo o/gone is not a registered repo. Pick one"
-    )
-    assert (
-        settings.remedied("assignee is not set yet")
-        == "assignee is not set yet. Fix it under Configuration, System health"
-    )
+
+
+def test_the_log_line_that_turns_health_off_keeps_its_template(document, caplog):
+    # A dismissal of the problem this line makes is kept by its signature, which its template is part of.
+    settings.read({**document, "assignee": "acc-ana", "repo": "o/gone"}, OTHERS)
+    logged = [r for r in caplog.records if r.getMessage().startswith("System health is off")]
+    assert [r.msg for r in logged] == ["System health is off: %s. %s"]
+    assert logged[0].args[1].startswith("Pick one") and "Pick one" not in logged[0].args[0]
 
 
 def test_a_setting_that_is_not_one_is_refused_at_save_and_ignored_at_startup(document):

@@ -621,7 +621,8 @@ def _words(text: str, most: int) -> str:
         return text
     cut = " ".join(words[:most])
     end = max(cut.rfind(". "), cut.rfind("? "))
-    return cut[: end + 1] if end > len(cut) // 3 else cut.rstrip(",;:") + "…"
+    # A cut after a sentence's own stop drops the stop, so the text never ends with a period and an ellipsis.
+    return cut[: end + 1] if end > len(cut) // 3 else cut.rstrip(",;:.") + "…"
 
 
 def _tone(text: str, tone: str) -> str:

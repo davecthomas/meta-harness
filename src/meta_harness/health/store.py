@@ -582,17 +582,31 @@ def buttons(problem: dict[str, Any]) -> list[str]:
 
 # The buttons that ask a sysadmin to act on a problem, rather than only read it.
 ACTING = ("file_issue", "fix_it")
+# The states in which a fix is on its way, which wait for no one unless something in them failed.
+UNDER_WAY = (rules.FIXING, rules.FIX_MERGED, rules.VERIFIED)
 
 
 def attention(problem: dict[str, Any]) -> bool:
-    """Whether a problem needs a sysadmin's attention, which the Health page lists first: one not dismissed that is
-    a high defect or outage, came back after its fix, or offers File issue or Fix it. problem: as the page shows it,
-    with the buttons it offers now."""
+    """Whether a problem needs a sysadmin, which the Health page opens on: nothing that needs one is left out of
+    that view. One not dismissed that a sysadmin alone can fix (a setup problem, or one with Muxxy's own systems),
+    a high defect that waits for someone (suggested, filed with no goal, or back after its fix), one whose filing,
+    fix or automatic start failed or was held, or one offering File issue or Fix it. A fix on its way waits for no
+    one unless it failed. problem: as the page shows it, with the buttons and automatic start it offers now."""
+    from meta_harness import outside
+
     if problem["state"] == rules.DISMISSED:
         return False
-    loud = problem["priority"] == rules.HIGH and problem["kind"] in (rules.DEFECT, rules.OUTAGE)
-    came_back = problem["state"] == rules.REGRESSED or problem.get("refiled") == "regressed"
-    return loud or came_back or any(b in problem["buttons"] for b in ACTING)
+    failed = bool(problem.get("filing_error") or problem.get("fix_error"))
+    failed = failed or (problem.get("auto_start") or {}).get("state") == "held"
+    if problem["state"] in UNDER_WAY:
+        return failed
+    system = outside.classify(str(problem.get("message") or ""))
+    ours = system is not None and system.ours
+    waiting = problem["state"] in (rules.SUGGESTED, rules.REGRESSED) or bool(problem.get("refiled"))
+    waiting = waiting or (problem["state"] == rules.FILED and not problem.get("goal_id"))
+    loud = problem["kind"] == rules.DEFECT and problem["priority"] == rules.HIGH and waiting
+    offers = any(b in problem["buttons"] for b in ACTING)
+    return failed or problem["kind"] == rules.SETUP or ours or loud or offers
 
 
 def search(message: str) -> str:
@@ -697,9 +711,6 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
     }
-    # Whether it needs a sysadmin's attention, from the buttons it offers; the Health page's call decides it again
-    # once it has taken off the buttons its settings turn off.
-    shown["attention"] = attention(shown)
     return shown
 
 

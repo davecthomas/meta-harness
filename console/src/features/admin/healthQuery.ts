@@ -96,6 +96,11 @@ export function shown(problems: HealthProblem[], f: Filters, titles: Record<stri
   return kept;
 }
 
+// The quiet problems the search and filters leave, which stand apart from the views.
+export function quietShown(quiet: HealthProblem[], f: Filters, titles: Record<string, string>): HealthProblem[] {
+  return quiet.filter((p) => passes(p, f, titles, "view"));
+}
+
 export interface Counts {
   views: Record<View, number>;
   kinds: Record<string, number>;

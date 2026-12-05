@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { NeedButton } from "../goals/needActions";
@@ -67,7 +67,13 @@ function draw(at = "/sysadmin/health?view=all") {
 // The address the page is at, for a test of what it keeps there.
 function Where() {
   const at = useLocation();
-  return <output data-testid="where">{at.search}</output>;
+  const go = useNavigate();
+  return (
+    <>
+      <output data-testid="where">{at.search}</output>
+      <button type="button" onClick={() => go(-1)}>Back</button>
+    </>
+  );
 }
 
 test("problems are cards by kind, defects first, with counts, the line on GitHub, what they name and their logs", async () => {
@@ -500,6 +506,68 @@ test("the page opens on what the planner says needs attention, and each view say
   await waitFor(() => expect(signatures()).toEqual(["sig-a"]));
   expect(screen.getByTestId("where").textContent).toBe("");
   expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+});
+
+test("with every problem dismissed the page says so, and offers no empty view", async () => {
+  serve([], () => ({ ...MIXED, problems: [MIXED.problems[3]] }));
+  draw("/sysadmin/health");
+  const calm = await screen.findByTestId("health-calm");
+  expect(calm.textContent).toBe("Nothing needs attention, and every problem this week is dismissed.");
+  expect(within(calm).queryByRole("button")).toBeNull();
+});
+
+test("the off banner draws the planner's sentence whole, however many settings it names", async () => {
+  const off_because = "Muxxy files no issues until an assignee is set and 2 settings are fixed: repo, autonomy.";
+  serve([], () => ({ ...LIST, filing: { mode: "off", off_because } }));
+  draw();
+  const off = await screen.findByTestId("health-filing-off");
+  expect(off.textContent).toBe(`${off_because}Fix the settings`);
+});
+
+test("the search and filters narrow the quiet problems too", async () => {
+  const quiet = [
+    problem({ signature: "sig-q1", kind_chosen: true, state: "seen", message: "the export timed out", buttons: ["open_logs"] }),
+    problem({ signature: "sig-q2", kind_chosen: true, state: "seen", message: "a webhook was late", buttons: ["open_logs"] }),
+  ];
+  serve([], () => ({ ...MIXED, quiet }));
+  draw();
+  const fold = await screen.findByTestId("health-quiet");
+  expect(fold.textContent).toContain("Show 2 quiet problems");
+  fireEvent.change(screen.getByRole("textbox", { name: "Search problems" }), { target: { value: "webhook" } });
+  await waitFor(() => expect(screen.getByTestId("health-quiet").textContent).toContain("Show 1 quiet problem with"));
+  fireEvent.click(within(screen.getByTestId("health-quiet")).getByRole("button"));
+  expect(signatures()).toEqual(["sig-q2"]);
+});
+
+test("a view is a step Back undoes, the search's first keystroke another, and its typing no more", async () => {
+  serve([], () => MIXED);
+  draw("/sysadmin/health");
+  await screen.findByTestId("health-defect");
+  fireEvent.click(screen.getByRole("radio", { name: "All open 3" }));
+  await waitFor(() => expect(where().get("view")).toBe("open"));
+  const box = screen.getByRole("textbox", { name: "Search problems" });
+  fireEvent.change(box, { target: { value: "lac" } });
+  await waitFor(() => expect(where().get("q")).toBe("lac"));
+  fireEvent.change(box, { target: { value: "lacks" } });
+  await waitFor(() => expect(where().get("q")).toBe("lacks"));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(where().get("q")).toBeNull());
+  expect(where().get("view")).toBe("open");
+  expect((box as HTMLInputElement).value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(where().get("view")).toBeNull());
+});
+
+test("clearing the filters drops what was typed and not yet searched", async () => {
+  serve([], () => MIXED);
+  draw("/sysadmin/health?view=all");
+  await screen.findByTestId("health-defect");
+  fireEvent.change(screen.getByRole("textbox", { name: "Search problems" }), { target: { value: "webhook" } });
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  await new Promise((done) => setTimeout(done, 400));
+  expect(screen.getByTestId("where").textContent).toBe("");
+  expect((screen.getByRole("textbox", { name: "Search problems" }) as HTMLInputElement).value).toBe("");
+  expect(signatures()).toEqual(["sig-a"]);
 });
 
 test("with nothing that needs attention the page says so, and All open is one press away with its count", async () => {
