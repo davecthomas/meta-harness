@@ -299,8 +299,8 @@ def update(
         changed = {k: row[k] for k, v in fields.items() if row[k] != v}
         if owners.for_sysadmin(row) and (locked := sorted(set(changed) & SYSADMIN_SET)):
             raise GoalError(
-                f"a sysadmin goal's {', '.join(f'`{name}`' for name in locked)} come from the system: its budget is "
-                "the most one goal may spend in the task policy, and its repo is the one Muxxy runs from. Change "
+                f"a sysadmin goal's {', '.join(f'`{name}`' for name in locked)} come from the system. Its budget "
+                "is the most one goal may spend in the task policy. Its repo is the one Muxxy runs from. Change "
                 "that amount under Configuration, Task policy; a goal started after that takes it"
             )
         if not changed:
