@@ -12,10 +12,17 @@ from meta_harness.supervisor.rules import SET_ASIDE, SETS_ASIDE
 
 log = logging.getLogger("meta_harness.supervisor")
 
+# A failed task whose goal is not running: its goal's resume moves it, so it is not stuck.
+NOT_STUCK_KINDS = ("failed_goal_held",)
 
-def stopped(situation: str) -> bool:
-    """Whether a decision in this situation means the task stopped stuck."""
-    return situation == SET_ASIDE or situation in SETS_ASIDE
+
+def stopped(owner: str, situation: str, kind: str) -> bool:
+    """Whether a decision means the task stopped stuck: set aside, or handed to a person in a stuck situation.
+    The Task Manager still acting on a task in one of those situations (a merge, a review, a start over) is no
+    stop."""
+    if kind in NOT_STUCK_KINDS:
+        return False
+    return situation == SET_ASIDE or (owner == "operator" and situation in SETS_ASIDE)
 
 
 def logged(task_id: str, cause: str, reason: str) -> None:

@@ -18,6 +18,9 @@ def test_stops_with_one_cause_are_one_problem_and_another_cause_is_another(caplo
     assert problems.NAMED.findall(first.getMessage()) == ["t-0123456789ab"]
 
 
-def test_a_set_aside_or_a_stuck_situation_is_a_stop_and_a_wait_is_not():
-    assert stops.stopped("set_aside") and stops.stopped("merge_tries_used")
-    assert not stops.stopped("merge_waiting")
+def test_a_set_aside_or_a_stuck_situation_a_person_has_is_a_stop_and_one_the_task_manager_acts_on_is_not():
+    assert stops.stopped("planner", "set_aside", "set_aside")
+    assert stops.stopped("operator", "merge_tries_used", "merge_tries_used")
+    assert not stops.stopped("supervisor", "review_clean_conflict", "review_clean_conflict"), "it merges it"
+    assert not stops.stopped("operator", "merge_waiting", "merge_waiting")
+    assert not stops.stopped("operator", "failed", "failed_goal_held"), "its goal's resume moves it"
