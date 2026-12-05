@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSystemGoalIds } from "../goals/GoalHistory";
 import { taskName } from "../../components/TaskName";
 import { Button } from "@mantine/core";
 import { api } from "../../api";
@@ -17,9 +18,12 @@ const SHOWN = 10;
 const PAGE = 50;
 
 export function TaskHistory() {
-  const { rows, error } = useRows(() => api.tasks({ statuses: NOW }, 0, MOST_NOW).then((page) => page.items), "tasks:now");
+  const { rows: found, error } = useRows(() => api.tasks({ statuses: NOW }, 0, MOST_NOW).then((page) => page.items), "tasks:now");
   const needed = useNeededTasks();
-  if (!rows) return <TreeNote error={!!error}>{error ? readFailed("the tasks", error) : "Loading…"}</TreeNote>;
+  // A System health goal's tasks are under System Health Goals, with their goal.
+  const system = useSystemGoalIds();
+  if (!found) return <TreeNote error={!!error}>{error ? readFailed("the tasks", error) : "Loading…"}</TreeNote>;
+  const rows = found.filter((t) => !t.goal_id || !system.has(t.goal_id));
   return (
     <>
       {error && <TreeNote error>{readFailed("the tasks", error)}</TreeNote>}
