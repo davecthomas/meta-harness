@@ -46,37 +46,34 @@ def test_the_shipped_file_holds_the_specs_defaults_and_passes(document):
     assert shipped["suggestions"] is True and shipped["file_issues"] == "ask" and shipped["auto_start"] == "off"
     assert shipped["tracker"] == "jira" and shipped["issue_type"] == "Bug" and shipped["assignee"] == ""
     assert shipped["label"] == settings.SHIPPED_LABEL == "muxxy-sysadmin-system-health"
-    assert shipped["repo"] == "davecthomas/meta-harness"
+    assert not set(shipped) & set(settings.RETIRED)
     assert shipped["high"] == {"per_day": 20, "spread": 3, "hours": 6}
     assert rules.Lines() == rules.Lines(**shipped["high"])
-    assert (shipped["goal_budget"], shipped["goal_budget_mode"], shipped["monthly_budget"]) == (
-        "25.00",
-        "block",
-        "200.00",
-    )
-    assert (shipped["starts_per_day"], shipped["autonomy"], shipped["auto_merge"]) == (3, "standard", False)
+    assert (shipped["monthly_budget"], shipped["starts_per_day"], shipped["level"]) == ("200.00", 3, "standard")
     assert settings.check(document, OTHERS) == []
     read = settings.read(document, OTHERS)
-    assert read.lines == rules.Lines() and read.goal_budget == Decimal("25.00") and read.project == "VL"
+    assert read.lines == rules.Lines() and read.monthly_budget == Decimal("200.00") and read.project == "VL"
+    assert read.level == "standard" and read.repo == "davecthomas/meta-harness"
 
 
-def test_the_first_version_takes_the_trackers_default_project_and_a_registered_repo(monkeypatch):
+def test_the_first_version_takes_the_trackers_default_project(monkeypatch):
     seen = {"trackers": TRACKERS, "repos": REPOS, "task_policy": POLICY}
     monkeypatch.setattr(store, "settled_document", lambda kind: seen[kind])
     seeded = settings.seed()
-    assert (seeded["tracker"], seeded["project"], seeded["repo"]) == ("jira", "VL", "davecthomas/meta-harness")
+    assert (seeded["tracker"], seeded["project"]) == ("jira", "VL")
+    assert not set(seeded) & set(settings.RETIRED)
     assert settings.check(seeded, OTHERS) == []
 
 
-def test_without_jira_or_the_repo_the_first_version_uses_the_default_tracker_and_no_repo_yet(monkeypatch):
+def test_without_jira_the_first_version_uses_the_default_tracker(monkeypatch):
     seen = {"trackers": {"default": "github", "trackers": {"github": {}}}, "repos": {"repos": {}}, "task_policy": {}}
     monkeypatch.setattr(store, "settled_document", lambda kind: seen[kind])
     seeded = settings.seed()
-    assert (seeded["tracker"], seeded["project"], seeded["repo"]) == ("github", "", "")
+    assert (seeded["tracker"], seeded["project"]) == ("github", "")
     assert settings.check(seeded, seen) == []
 
 
-def test_the_first_version_passes_with_a_low_goal_ceiling_and_no_default_project(monkeypatch):
+def test_the_first_version_passes_with_no_default_project(monkeypatch):
     jira = {"site": "https://example.atlassian.net", "projects": {"VL": {}}}
     seen = {
         "trackers": {"default": "jira", "trackers": {"jira": jira}},
@@ -85,7 +82,7 @@ def test_the_first_version_passes_with_a_low_goal_ceiling_and_no_default_project
     }
     monkeypatch.setattr(store, "settled_document", lambda kind: seen[kind])
     seeded = settings.seed()
-    assert (seeded["project"], seeded["goal_budget"], seeded["issue_type"]) == ("", "10.00", "Bug")
+    assert (seeded["project"], seeded["issue_type"]) == ("", "Bug")
     assert settings.check(seeded, seen) == []
     # Health stays off until a project is picked, and says so.
     read = settings.read(seeded, seen)
@@ -139,15 +136,10 @@ def test_a_bad_value_is_logged_once_per_process(document, caplog):
         ("issue_type", {"issue_type": " Bug"}),
         ("label", {"label": "has space"}),
         ("assignee", {"assignee": "two\nlines"}),
-        ("repo", {"repo": "o/unregistered"}),
-        ("goal_budget", {"goal_budget": "150.00"}),
-        ("goal_budget", {"goal_budget": "0"}),
-        ("goal_budget_mode", {"goal_budget_mode": "warn"}),
         ("monthly_budget", {"monthly_budget": "lots"}),
         ("starts_per_day", {"starts_per_day": -1}),
-        ("autonomy", {"autonomy": "full"}),
-        ("autonomy", {"autonomy": "yolo"}),
-        ("auto_merge", {"auto_merge": "on"}),
+        ("level", {"level": "chill"}),
+        ("level", {"level": None}),
     ],
 )
 def test_any_other_bad_setting_turns_system_health_off_and_the_planner_starts(
@@ -172,29 +164,49 @@ def test_any_other_bad_setting_turns_system_health_off_and_the_planner_starts(
 def test_a_fixed_setting_leaves_needs_you_and_the_report_is_sent_again(monkeypatch, document):
     sent = []
     settings.install_report(lambda: sent.append(dict(fallback.DEFAULTED)))
-    served(monkeypatch, {**document, "assignee": "acc-ana", "autonomy": "yolo"})
-    assert not settings.current().enabled and "system_health.autonomy" in sent[-1]
+    served(monkeypatch, {**document, "assignee": "acc-ana", "level": "chill"})
+    assert not settings.current().enabled and "system_health.level" in sent[-1]
     served(monkeypatch, {**document, "assignee": "acc-ana"})
-    assert settings.current().enabled and "system_health.autonomy" not in sent[-1]
+    assert settings.current().enabled and "system_health.level" not in sent[-1]
 
 
-def test_the_goal_budget_is_held_to_the_task_policys_ceiling(document):
-    assert settings.check({**document, "goal_budget": "50.00"}, {**OTHERS, "task_policy": {"max_goal_usd": "40.00"}})
-    assert settings.check({**document, "goal_budget": "50.00"}, OTHERS) == []
+def test_every_level_goals_use_is_a_level_and_yolo_merges_itself(document):
+    for level in ("ask", "standard", "full", "yolo"):
+        assert settings.check({**document, "level": level}, OTHERS) == []
+        assert settings.read({**document, "level": level}, OTHERS).level == level
 
 
-def test_an_empty_project_issue_type_repo_or_assignee_is_saved_and_keeps_health_off_until_set(document):
-    empty = {**document, "project": "", "issue_type": "", "assignee": "", "repo": ""}
+def test_a_document_with_a_removed_key_loads_and_a_save_drops_the_key(document):
+    old = {
+        **document,
+        "repo": "o/gone",
+        "goal_budget": "25.00",
+        "goal_budget_mode": "block",
+        "autonomy": "yolo",
+        "auto_merge": True,
+    }
+    assert settings.check(old, OTHERS) == []
+    read = settings.read(old, OTHERS)
+    assert read.enabled is False and read.level == "standard" and read.repo == "davecthomas/meta-harness"
+    assert settings.without_retired(old) == document
+
+
+def test_the_repo_is_the_registered_one_the_deployment_runs_from():
+    assert settings.own_repo({"Davecthomas/Meta-Harness": {}, "o/r": {}}) == "Davecthomas/Meta-Harness"
+    assert settings.own_repo({"o/r": {}}) == ""
+
+
+def test_an_empty_project_issue_type_or_assignee_is_saved_and_keeps_health_off_until_set(document):
+    empty = {**document, "project": "", "issue_type": "", "assignee": ""}
     assert settings.check(empty, OTHERS) == []
     read = settings.read(empty, OTHERS)
     assert not read.enabled and [r.split(" ")[0] for r in read.off_because] == [
         "project",
         "issue_type",
-        "repo",
         "assignee",
     ]
     # A fresh deployment is never silently off: Needs you names each value to set.
-    assert sorted(fallback.DEFAULTED) == [f"system_health.{n}" for n in ("assignee", "issue_type", "project", "repo")]
+    assert sorted(fallback.DEFAULTED) == [f"system_health.{n}" for n in ("assignee", "issue_type", "project")]
     assert all(
         fell["fix"].endswith("Fix it under Configuration, System health") for fell in fallback.DEFAULTED.values()
     )
@@ -205,16 +217,14 @@ def test_the_health_page_says_why_health_is_off_in_one_short_sentence(document):
     # The page's sentence sits beside its button to the settings: what to set and what to fix, by name, no remedy.
     unset = settings.read({**document, "assignee": ""}, OTHERS)
     assert settings.stopped(unset) == "Muxxy files no issues until an assignee is set."
-    both = settings.read({**document, "assignee": "", "repo": ""}, OTHERS)
-    assert settings.stopped(both) == "Muxxy files no issues until a repo and an assignee are set."
-    one = settings.read({**document, "assignee": "acc-ana", "autonomy": "yolo"}, OTHERS)
-    assert settings.stopped(one) == "Muxxy files no issues until the autonomy setting is fixed."
-    two = settings.read({**document, "assignee": "acc-ana", "repo": "o/gone", "autonomy": "yolo"}, OTHERS)
-    assert settings.stopped(two) == "Muxxy files no issues until 2 settings are fixed: repo, autonomy."
-    mixed = settings.read({**document, "assignee": "", "autonomy": "yolo"}, OTHERS)
-    assert settings.stopped(mixed) == (
-        "Muxxy files no issues until an assignee is set and the autonomy setting is fixed."
-    )
+    both = settings.read({**document, "assignee": "", "project": "", "issue_type": ""}, OTHERS)
+    assert settings.stopped(both) == "Muxxy files no issues until a project, an issue type and an assignee are set."
+    one = settings.read({**document, "assignee": "acc-ana", "level": "chill"}, OTHERS)
+    assert settings.stopped(one) == "Muxxy files no issues until the level setting is fixed."
+    two = settings.read({**document, "assignee": "acc-ana", "project": "NOPE", "level": "chill"}, OTHERS)
+    assert settings.stopped(two) == "Muxxy files no issues until 2 settings are fixed: project, level."
+    mixed = settings.read({**document, "assignee": "", "level": "chill"}, OTHERS)
+    assert settings.stopped(mixed) == "Muxxy files no issues until an assignee is set and the level setting is fixed."
     assert settings.stopped(settings.read({**document, "assignee": "acc-ana"}, OTHERS)) == ""
 
 
@@ -234,7 +244,7 @@ def test_each_reason_carries_one_remedy_its_own_or_where_the_settings_are(docume
     assert settings.off_saying(("assignee is not set yet", "repo o/gone is not registered. Pick one")) == (
         f"assignee is not set yet. {settings.FIX}; repo o/gone is not registered. Pick one"
     )
-    settings.read({**document, "assignee": "", "repo": "o/gone", "autonomy": "yolo"}, OTHERS)
+    settings.read({**document, "assignee": "", "project": "NOPE", "level": "chill"}, OTHERS)
     assert len(fallback.DEFAULTED) == 3
     for fell in fallback.DEFAULTED.values():
         assert sum(fell["fix"].count(start) for start in settings.REMEDIES) == 1, fell["fix"]
@@ -242,7 +252,7 @@ def test_each_reason_carries_one_remedy_its_own_or_where_the_settings_are(docume
 
 def test_the_log_line_that_turns_health_off_keeps_its_template(document, caplog):
     # A dismissal of the problem this line makes is kept by its signature, which its template is part of.
-    settings.read({**document, "assignee": "acc-ana", "repo": "o/gone"}, OTHERS)
+    settings.read({**document, "assignee": "acc-ana", "project": "NOPE"}, OTHERS)
     logged = [r for r in caplog.records if r.getMessage().startswith("System health is off")]
     assert [r.msg for r in logged] == ["System health is off: %s. %s"]
     assert logged[0].args[1].startswith("Pick one") and "Pick one" not in logged[0].args[0]
@@ -250,7 +260,7 @@ def test_the_log_line_that_turns_health_off_keeps_its_template(document, caplog)
 
 def test_a_setting_that_is_not_one_is_refused_at_save_and_ignored_at_startup(document):
     assert settings.check({**document, "colour": "red"}, OTHERS) == ["colour is not a System health setting. Remove it"]
-    assert settings.read({**document, "colour": "red"}, OTHERS).autonomy == "standard"
+    assert settings.read({**document, "colour": "red"}, OTHERS).level == "standard"
 
 
 def test_the_kind_is_registered_with_its_seed_and_check():

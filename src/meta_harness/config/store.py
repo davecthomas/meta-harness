@@ -95,6 +95,10 @@ def save(conn: psycopg.Connection, kind: str, document: dict[str, Any], who: str
     # Seed first, so the deployment's shipped version is always version 1 and can be rolled back to.
     active(conn, kind)
     with conn.transaction():
+        if kind == "system_health":
+            from meta_harness.health.settings import without_retired
+
+            document = without_retired(document)
         check(conn, kind, document)
         return _insert(conn, kind, document, who, note, "edit", None)
 

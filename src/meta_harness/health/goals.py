@@ -9,9 +9,9 @@ Only this code makes one: no console field or API route takes an audience from a
 sysadmin's button or by itself, is the caller's to decide, and so are the month's budget (`monthly_budget`) and
 the starts a day (`starts_per_day`), which limit starting one, not making it (story 7).
 
-Its row is coherent: autonomy ask or standard, and auto_merge false. Whether its pull request merges by itself is
-System health's `auto_merge` setting, read when the pull request is ready to merge (story 7), so a sysadmin's
-change to it holds for every sysadmin goal at once.
+It goes to the repo the deployment runs from, takes the task policy's `max_goal_usd` as its budget under the
+budget policy, and works at System health's `level`. Whether its pull request merges by itself follows that level,
+as for any goal (`planner.store.MERGES_ITSELF`).
 """
 
 from datetime import UTC, datetime
@@ -21,10 +21,11 @@ import psycopg
 from psycopg.rows import dict_row
 
 from meta_harness import owners
-from meta_harness.health.settings import AUTONOMY, Settings, off_saying
+from meta_harness.health.settings import Settings, off_saying
 
 # SOURCE: the first entry of a sysadmin goal's source; the second is the problem's signature.
 from meta_harness.health.store import SOURCE, WEEK
+from meta_harness.config import store as config_store
 from meta_harness.planner import store
 from meta_harness.trackers.base import ASSIGNEE
 
@@ -45,22 +46,25 @@ def create(
     events: Any = None,
     start: bool = True,
 ) -> dict[str, Any]:
-    """Makes the sysadmin goal for one problem and its issue, with the System health settings' repo, goal
-    budget, autonomy and tracker, and returns it. events: where goal_created and issue_added go, as for a goal a
+    """Makes the sysadmin goal for one problem and its issue, at the System health settings' level and
+    tracker, in the repo the deployment runs from and with the task policy's goal budget, and returns it. events: where goal_created and issue_added go, as for a goal a
     person makes; None records nothing.
 
     Raises:
-        store.GoalError: System health is off, it names no repo, its autonomy is one a sysadmin goal may not take,
-            the problem is not kept, or the issue is another goal's. The message says what to do.
+        store.GoalError: System health is off, the registry does not hold the repo the deployment
+            runs from, the level is not one goals use, the problem is not kept, or the issue is another goal's. The message says what to do.
     """
     if not settings.enabled:
         raise store.GoalError(f"System health is off, so no sysadmin goal starts: {off_saying(settings.off_because)}")
     if not settings.repo.strip():
-        raise store.GoalError("System health names no repo for its fixes. Pick one under Configuration, System health")
-    if settings.autonomy not in AUTONOMY:
         raise store.GoalError(
-            f"a sysadmin goal's autonomy is one of {', '.join(AUTONOMY)}, not {settings.autonomy!r}: full and yolo "
-            "let a model approve a workflow change. Set autonomy to standard under Configuration, System health"
+            "the repo this deployment runs from is not registered, so System health has no repo for its fixes. "
+            "Register it under Repos"
+        )
+    if settings.level not in store.AUTONOMY:
+        raise store.GoalError(
+            f"a sysadmin goal's level is one of {', '.join(store.AUTONOMY)}, not {settings.level!r}. Set the level "
+            "under Configuration, System health"
         )
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT message, service FROM planner.health_problem WHERE signature = %s", (signature,))
@@ -78,11 +82,11 @@ def create(
         statement=f"Fix the problem the {problem['service']} logged: {message[:3500]}",
         repos=[settings.repo],
         label=None,
-        auto_merge=False,
-        max_usd=settings.goal_budget,
+        auto_merge=settings.level in store.MERGES_ITSELF,
+        max_usd=config_store.goal_spend_ceiling(),
         start=start,
         title=f"Fix: {message[:74]}" if len(message) <= 74 else f"Fix: {message[:73]}…",
-        budget_mode=settings.goal_budget_mode,
+        budget_mode="block",
         tracker=settings.tracker or None,
         tracker_settings=told or None,
         source=[SOURCE, signature],
@@ -90,7 +94,7 @@ def create(
     )
     with conn.transaction():
         goal = store.create(conn, owners.SYSTEM, new)
-        goal, _ = store.update(conn, goal["id"], autonomy=settings.autonomy)
+        goal, _ = store.update(conn, goal["id"], autonomy=settings.level)
         held = store.add_refs(conn, goal["id"], [(ref, settings.repo)])
     if events is not None:
         announce(events, goal, held)

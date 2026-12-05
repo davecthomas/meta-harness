@@ -8,6 +8,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness.config import store as config_store
 from meta_harness import db, owners
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules
@@ -55,8 +56,7 @@ def _settings(**changed) -> Settings:
     chosen = {
         "suggestions": True, "file_issues": "ask", "auto_start": "off", "tracker": "", "project": "",
         "issue_type": "Bug", "label": "muxxy-sysadmin-system-health", "assignee": "", "repo": REPO,
-        "lines": rules.Lines(), "goal_budget": Decimal("25"), "goal_budget_mode": "block",
-        "monthly_budget": Decimal("200"), "starts_per_day": 3, "autonomy": "standard", "auto_merge": False,
+        "lines": rules.Lines(), "monthly_budget": Decimal("200"), "starts_per_day": 3, "level": "standard",
     }  # fmt: skip
     return Settings(**{**chosen, **changed})
 
@@ -94,28 +94,34 @@ def test_a_sysadmin_goal_is_systems_holds_the_problems_issue_and_names_its_signa
     events = Events()
     signature = _problem(word)
     ref = f"github:{REPO}#{_number()}"
-    chosen = _settings(auto_merge=True, project="VL", assignee="dave")
+    chosen = _settings(project="VL", assignee="dave")
     with db.connect(autocommit=True) as conn:
         goal = health_goals.create(conn, signature, ref, chosen, events=events, start=False)
         links = store.links(conn, goal["id"])
 
     assert goal["owner"] == owners.SYSTEM and goal["created_by"] == owners.SYSTEM
     assert goal["audience"] == owners.SYSADMIN and goal["source"] == [health_goals.SOURCE, signature]
-    # Coherent: merging by itself is System health's auto_merge setting, read when a pull request is ready.
+    # Coherent: the level is System health's, and standard does not merge by itself.
     assert goal["autonomy"] == "standard" and goal["auto_merge"] is False
     assert goal["tracker_settings"] == {"project": "VL", "assignee": "dave"}
-    assert goal["max_usd"] == "25.00" or Decimal(goal["max_usd"]) == Decimal("25")
+    assert Decimal(str(goal["max_usd"])) == config_store.goal_spend_ceiling()
     assert word in goal["statement"] and goal["label"] is None
     assert [(link["ref"], link["picked"]) for link in links] == [(ref, True)]
     assert [kind for kind, _ in events.events] == ["goal_created", "issue_added"]
 
 
-def test_a_sysadmin_goal_refuses_full_and_yolo_and_a_problem_that_is_not_kept():
+def test_a_sysadmin_goal_takes_the_level_and_merges_as_any_goal_does_and_a_bad_level_is_refused():
+    for level, merges in (("ask", False), ("standard", False), ("full", True), ("yolo", True)):
+        signature = _problem(f"level {level}")
+        with db.connect(autocommit=True) as conn:
+            goal = health_goals.create(
+                conn, signature, f"github:{REPO}#{_number()}", _settings(level=level), start=False
+            )
+        assert (goal["autonomy"], goal["auto_merge"]) == (level, merges)
+        assert (goal["autonomy"] in store.MERGES_ITSELF) is merges
     signature = _problem("thing")
-    for level in ("full", "yolo"):
-        with pytest.raises(store.GoalError, match="standard"), db.connect(autocommit=True) as conn:
-            chosen = _settings(autonomy=level)
-            health_goals.create(conn, signature, f"github:{REPO}#{_number()}", chosen)
+    with pytest.raises(store.GoalError, match="level"), db.connect(autocommit=True) as conn:
+        health_goals.create(conn, signature, f"github:{REPO}#{_number()}", _settings(level="chill"))
     with pytest.raises(store.GoalError, match="Health page"), db.connect(autocommit=True) as conn:
         chosen = _settings()
         health_goals.create(conn, "no-such-signature", f"github:{REPO}#{_number()}", chosen)
@@ -124,23 +130,18 @@ def test_a_sysadmin_goal_refuses_full_and_yolo_and_a_problem_that_is_not_kept():
     remedied = "assignee is not set yet. Fix it under Configuration, System health"
     with pytest.raises(store.GoalError, match=remedied), db.connect(autocommit=True) as conn:
         health_goals.create(conn, signature, f"github:{REPO}#{_number()}", off)
-    with pytest.raises(store.GoalError, match="names no repo"), db.connect(autocommit=True) as conn:
+    with pytest.raises(store.GoalError, match="not registered"), db.connect(autocommit=True) as conn:
         health_goals.create(conn, signature, f"github:{REPO}#{_number()}", _settings(repo=""))
 
 
-def test_a_sysadmin_goal_keeps_ask_or_standard_and_never_merges_by_itself_through_a_change(console, tracker):
-    goal = _sysadmin_goal(f"heron{uuid.uuid4().hex[:8]}", tracker)
+def test_a_sysadmin_goals_budget_is_the_task_policys_goal_limit_in_mode_block(monkeypatch):
+    from meta_harness.config import store as config_store
+
+    monkeypatch.setattr(config_store, "goal_spend_ceiling", lambda: Decimal("40"))
+    signature = _problem("budget")
     with db.connect(autocommit=True) as conn:
-        for change in ({"autonomy": "full"}, {"autonomy": "yolo"}, {"auto_merge": True}):
-            with pytest.raises(store.GoalError, match="Configuration, System health"):
-                store.update(conn, goal["id"], **change)
-        assert store.update(conn, goal["id"], autonomy="ask")[0]["autonomy"] == "ask"
-    sysadmin = _as(_user("admin"), "admin")
-    for change in ({"autonomy": "full"}, {"auto_merge": True}):
-        refused = console.patch(f"/v1/goals/{goal['id']}", json=change, headers=sysadmin)
-        assert refused.status_code == 409 and "System health" in refused.json()["detail"], refused.text
-    saved = console.get(f"/v1/goals/{goal['id']}", headers=sysadmin).json()
-    assert (saved["autonomy"], saved["auto_merge"]) == ("ask", False)
+        goal = health_goals.create(conn, signature, f"github:{REPO}#{_number()}", _settings(), start=False)
+    assert Decimal(str(goal["max_usd"])) == Decimal("40") and goal["budget_mode"] == "block"
 
 
 def test_only_a_sysadmin_may_see_a_sysadmin_goal_whoever_its_owner_is():

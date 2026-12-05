@@ -154,8 +154,8 @@ def test_the_system_health_settings_are_seeded_for_the_deployment_saved_and_chec
     seeded = client.get("/v1/config/system_health").json()
     assert seeded["version"] == 1 and seeded["edited_by"] == "seed"
     document = seeded["document"]
-    # The shipped trackers set up GitHub alone, and the registry holds Muxxy's own repo.
-    assert (document["tracker"], document["project"], document["repo"]) == ("github", "", "davecthomas/meta-harness")
+    # The shipped trackers set up GitHub alone.
+    assert (document["tracker"], document["project"], document["level"]) == ("github", "", "standard")
 
     saved = client.put("/v1/config/system_health", json={"document": {**document, "assignee": "octocat"}})
     assert saved.status_code == 200, saved.text
@@ -165,10 +165,16 @@ def test_the_system_health_settings_are_seeded_for_the_deployment_saved_and_chec
 
     refused = client.put(
         "/v1/config/system_health",
-        json={"document": {**document, "autonomy": "yolo", "goal_budget": "500.00", "repo": "o/gone"}},
+        json={"document": {**document, "level": "chill", "monthly_budget": "5000.00"}},
     )
     assert refused.status_code == 422
-    assert [r.split(" ")[0] for r in refused.json()["detail"]["reasons"]] == ["repo", "goal_budget", "autonomy"]
+    assert [r.split(" ")[0] for r in refused.json()["detail"]["reasons"]] == ["monthly_budget", "level"]
+
+    # A removed key loads and a save drops it.
+    old = {**document, "assignee": "octocat", "repo": "o/gone", "autonomy": "yolo", "goal_budget": "25.00"}
+    assert client.put("/v1/config/system_health", json={"document": old}).status_code == 200
+    kept = client.get("/v1/config/system_health").json()["document"]
+    assert not set(kept) & {"repo", "autonomy", "goal_budget", "goal_budget_mode", "auto_merge"}
 
 
 def test_rollback_makes_an_earlier_document_active_as_a_new_version(client):

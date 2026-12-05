@@ -134,7 +134,7 @@ seen ──► suggested ──► filed ──► fixing ──► fix merged �
 - **fixing**: a sysadmin goal is working that issue. A goal that ends while the problem is still `fixing` sends it
   back to `filed`, and the row names that goal.
 - **fix merged**: the sysadmin goal met with a merged pull request, and the row keeps the newest merge in the
-  `repo` setting's repo. A goal met with nothing merged goes back to `filed`, and a met goal opened again sends the
+  deployment's own repo. A goal met with nothing merged goes back to `filed`, and a met goal opened again sends the
   problem back to `fixing`, so its next merge replaces the one kept. Muxxy waits for the deploy that holds the
   merge: the repo's `deploy_check` ending in success (skipped and neutral deployed nothing) on the merge commit, or
   on the default branch's newest commit once that commit holds the merge. A repo whose settings name no deploy
@@ -164,7 +164,7 @@ is checked at service startup (AGENTS.md). The table's last column says what a b
 fails, with its reasons. A bad value that reaches the planner some other way never stops it, because
 the planner serves the page that fixes it. A value whose default is safe falls back. Any other turns System
 health off: Muxxy files and starts nothing, and Needs you names the setting and its fix. An empty project, issue
-type, repo or assignee also keeps System health off until a sysadmin picks one.
+type or assignee also keeps System health off until a sysadmin picks one.
 
 | Setting | Values | Default | A bad value |
 |---|---|---|---|
@@ -175,13 +175,17 @@ type, repo or assignee also keeps System health off until a sysadmin picks one.
 | `issue_type` | Picked from the project's issue types | Bug | Turns System health off, as does a name the tracker does not list |
 | `label` | The tracker's labels, or the shipped name | `muxxy-sysadmin-system-health` | Turns System health off |
 | `assignee` | Picked from the tracker's users, or empty | Empty in the shipped configuration | A name the tracker does not list turns System health off. Empty keeps it off |
-| `repo` | Picked from the repo registry | Muxxy's own repo | Turns System health off. Empty keeps it off |
 | `high.per_day`, `high.spread`, `high.hours` | Whole numbers | 20, 3, 6 | Fall back to the defaults |
-| `goal_budget` | Dollars, at most the task policy's `max_goal_usd` ($100 as shipped), and the goal's budget mode `block`. The planner refuses `warn` | $25, `block` | Turns System health off |
 | `monthly_budget` | Dollars, at most $1,000 | $200 | Turns System health off |
 | `starts_per_day` | Whole number | 3 | Turns System health off |
-| `autonomy` | `ask` or `standard`. `full` and `yolo` are refused | `standard` | Turns System health off |
-| `auto_merge` | on, off | off | Turns System health off |
+| `level` | `ask`, `standard`, `full` or `yolo`, the levels goals use (Chill to YOLO) | `standard` | Turns System health off |
+
+A sysadmin goal takes what the system already has. Its repo is the registered repo the deployment runs from,
+Muxxy's own. Its budget is the task policy's `max_goal_usd` under the task policy's budget policy. Its level is
+`level`, and its pull request merges as for any goal at that level (`planner.store.MERGES_ITSELF`). The `repo`,
+`goal_budget`, `goal_budget_mode`, `autonomy` and `auto_merge` keys of earlier versions are ignored when a document
+still holds them, and the next save drops them. `monthly_budget` stays a hard cap on what System health spends by
+itself, read through `starting.monthly_cap`.
 
 The task policy gains `system_parallel` (see Capacity).
 
@@ -352,7 +356,7 @@ A sysadmin goal is a goal whose `audience` is `sysadmin`. It is new, and nullabl
 - **Owner.** Its owner is `system`, a name no console user can have. The deployment's own keys pay for it,
   as they do for an admin's work.
 - **What it holds.** One issue: the problem's. The goal is created with that issue picked by ref, the
-  `repo` setting, `goal_budget`, `autonomy` and `auto_merge`. Its provenance is `system_health` with the
+  deployment's own repo, the task policy's goal budget and the `level` setting. Its provenance is `system_health` with the
   signature.
 - **Its page** shows the problem's row from the Health page above the board, so its reason is in view.
 - **Costs.** `daily_cost.operator` is `system`. The sysadmin's cost pages show System health as one line.
@@ -460,7 +464,7 @@ notification as a new need does.
 ## Out of scope
 
 - Email, Slack or paging. The Inbox and the tracker carry every notification for now.
-- Fixing a problem in a repo other than the `repo` setting.
+- Fixing a problem in a repo other than the deployment's own.
 - A problem from a sandbox's own logs. Only the services' logs feed this.
 - Watching the label with one standing goal (VL-14591). Each problem gets a goal of its own.
 

@@ -180,9 +180,10 @@ def budget_holds(health: health_settings.Settings, drafting: Decimal, now: datet
         if starting.harvest_holds(conn, now):
             return "the model costs are not harvested on time, so the month's spend is not known. They wait for it", ""
         spent, left = starting.month_spend(conn, drafting, now)
-    if spent + left + reserve(now) > health.monthly_budget:
+    cap = starting.monthly_cap(health)
+    if spent + left + reserve(now) > cap:
         return (
-            f"System health spent ${spent:.2f} of its ${health.monthly_budget:.2f} monthly_budget this month and its "
+            f"System health spent ${spent:.2f} of its ${cap:.2f} monthly_budget this month and its "
             f"open goals may spend ${left:.2f} more. Raise monthly_budget under Configuration, System health",
             SYSTEM_HEALTH,
         )

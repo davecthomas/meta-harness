@@ -18,14 +18,10 @@ const DOC = {
   issue_type: "Bug",
   label: SHIPPED_LABEL,
   assignee: "",
-  repo: "o/r",
   high: { per_day: 20, spread: 3, hours: 6 },
-  goal_budget: "25.00",
-  goal_budget_mode: "block",
   monthly_budget: "200.00",
   starts_per_day: 3,
-  autonomy: "standard",
-  auto_merge: false,
+  level: "standard",
 };
 
 const JIRA = {
@@ -99,12 +95,12 @@ test("a list that cannot be read says why, and the value can still be typed", as
 test("a refused save's reasons show beside the setting each names", async () => {
   const reasons = [
     "high.per_day must be a whole number above 0: how many times a day a defect is seen before it is high",
-    "autonomy must be ask or standard, not 'yolo': full and yolo would let a System health goal approve its own plan",
-    "goal_budget must be an amount above 0 and at most 100.00",
+    "level must be one of ask, standard, full, yolo, the levels goals use, not 'chill': how much a System health goal does without asking",
+    "monthly_budget must be an amount above 0 and at most 1000",
   ];
   expect(reasonTarget("system_health", DOC, reasons[0])).toBe("high.per_day");
-  expect(reasonTarget("system_health", DOC, reasons[1])).toBe("autonomy");
-  expect(reasonTarget("system_health", DOC, reasons[2])).toBe("goal_budget");
+  expect(reasonTarget("system_health", DOC, reasons[1])).toBe("level");
+  expect(reasonTarget("system_health", DOC, reasons[2])).toBe("monthly_budget");
   show(DOC, reasons);
   for (const reason of reasons) expect(await screen.findByText(reason)).toBeTruthy();
 });
@@ -133,4 +129,14 @@ test("a tracker with no projects shows no issue type, and its person is typed wi
   await waitFor(() => expect(screen.queryByText("Issue type")).toBeNull());
   expect(screen.getByText("octocat")).toBeTruthy();
   expect(screen.queryByTestId("unlisted-assignee")).toBeNull();
+});
+
+test("the level is picked on the scale goals use, with no repo, goal budget or merge setting", async () => {
+  const staged: [unknown[], unknown][] = [];
+  show(DOC, [], "ok", staged);
+  fireEvent.click(await screen.findByTestId("autonomy-full"));
+  expect(staged).toEqual([[["level"], "full"]]);
+  expect(screen.queryByText("Repo")).toBeNull();
+  expect(screen.queryByText("Merging")).toBeNull();
+  expect(screen.queryByText(/Each goal/)).toBeNull();
 });

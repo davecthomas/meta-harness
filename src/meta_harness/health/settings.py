@@ -1,15 +1,16 @@
 """The sysadmin's System health settings: the `system_health` configuration kind (docs/specs/system-health.md).
 
 They say whether Muxxy suggests fixes for its own defects, where it files their issues, when a defect is high,
-and what a sysadmin goal that fixes one may spend and do. The first version is config/system_health.json, with
-the tracker and repo fitted to the deployment (`seed`).
+and what level a sysadmin goal that fixes one works at. Its repo is the one the deployment runs from, and its
+budget is the task policy's. The first version is config/system_health.json, with the tracker fitted to the
+deployment (`seed`).
 
 `check` is the save's check: one reason for each bad value, naming the setting and what it may be. The planner
 reads the settings with `current`, at startup and at each pass. A bad value whose default is safe (`suggestions`,
 `file_issues`, `high.*`) falls back to it through fallback.py. Any other bad value could spend money, file onto the
 wrong person or start the wrong work, so it turns System health off: nothing is filed or started. Both are logged
-once and listed in Needs you. Neither stops the planner, which serves the page that fixes them. An empty project,
-repo or assignee keeps System health off too, until a sysadmin picks one.
+once and listed in Needs you. Neither stops the planner, which serves the page that fixes them. An empty project
+or assignee keeps System health off too, until a sysadmin picks one.
 
 `check_lists` asks the tracker, in the background after startup, for the issue types and people it lists. A name
 it lacks turns System health off the same way. A list it cannot give is checked again at first use.
@@ -34,10 +35,10 @@ KIND = "system_health"
 PATH = REPO_ROOT / "config" / "system_health.json"
 FILE_ISSUES = ("ask", "automatic")
 AUTO_START = ("off", "high")
-# What a sysadmin goal may do without asking. full and yolo would let it approve its own plan or merge unread.
-AUTONOMY = ("ask", "standard")
-# A goal's budget stops its spending: the planner refuses a goal whose budget only warns (planner/store.py).
-BUDGET_MODES = ("block",)
+# The repo the deployment runs from, which a fix goal goes to: the registered repo for Muxxy's own code.
+OWN_REPO = "davecthomas/meta-harness"
+# The keys earlier versions held: a document that still has one loads, the key is ignored and a save drops it.
+RETIRED = ("repo", "goal_budget", "goal_budget_mode", "autonomy", "auto_merge")
 SHIPPED_LABEL = "muxxy-sysadmin-system-health"
 # The most a month of System health may spend: a hard cap, as every spend limit is.
 MAX_MONTHLY_USD = Decimal("1000")
@@ -51,7 +52,7 @@ LIST_SECONDS = 20.0
 # Where a sysadmin fixes a setting.
 FIX = "Fix it under Configuration, System health"
 # The settings left empty until a sysadmin picks one, as a sentence names each.
-PICKED = {"project": "a project", "issue_type": "an issue type", "repo": "a repo", "assignee": "an assignee"}
+PICKED = {"project": "a project", "issue_type": "an issue type", "assignee": "an assignee"}
 # How a reason that already says what to do starts saying it, so FIX is not said after it as well.
 REMEDIES = (". Pick ", ". Remove ", ". Fix ", ". Set ", ". Turn ")
 
@@ -102,15 +103,13 @@ class Settings:
     label: str
     # Empty until a sysadmin picks their own tracker account: filing and automatic start wait for it.
     assignee: str
-    # Empty while the registry has no repo to pick: filing and automatic start wait for it.
+    # The repo the deployment runs from, as the registry names it; empty while the registry does not hold it.
     repo: str
     lines: rules.Lines
-    goal_budget: Decimal
-    goal_budget_mode: str
     monthly_budget: Decimal
     starts_per_day: int
-    autonomy: str
-    auto_merge: bool
+    # The level a fix goal takes, on the scale goals use: ask, standard, full or yolo (planner.store.AUTONOMY).
+    level: str
     # False while a setting that is not safe to default is bad or unset: nothing is filed or started.
     enabled: bool = True
     # Why it is off, a reason for each setting, naming it; a bad one's says what fixes it.
@@ -126,11 +125,25 @@ def shipped() -> dict[str, Any]:
     return json.loads(PATH.read_text(encoding="utf-8"))
 
 
+def without_retired(document: Any) -> Any:
+    """The document without the keys earlier versions held: what a save stores."""
+    if not isinstance(document, dict):
+        return document
+    return {key: value for key, value in document.items() if key not in RETIRED}
+
+
+def own_repo(registered: Any) -> str:
+    """The registered name of the repo the deployment runs from, or empty when the registry does not hold it.
+    registered: the repos document's `repos` object."""
+    if not isinstance(registered, dict):
+        return ""
+    return next((name for name in registered if str(name).lower() == OWN_REPO.lower()), "")
+
+
 def seed() -> dict[str, Any]:
     """The kind's first version: the shipped file, fitted to this deployment so the save's check passes it. Its
-    tracker when that tracker is set up, else the trackers' default; the project, when the file names none, that
-    tracker's default project, or none yet; its repo when the registry holds it, else none yet; and its goal budget
-    at most the task policy's max_goal_usd. A project or repo left empty keeps System health off until it is set."""
+    tracker when that tracker is set up, else the trackers' default; and the project, when the file names none, that
+    tracker's default project, or none yet. A project left empty keeps System health off until it is set."""
     from meta_harness.config import store
     from meta_harness.trackers import registry
 
@@ -143,13 +156,6 @@ def seed() -> dict[str, Any]:
     spec = registry.spec(document["tracker"])
     if not document.get("project") and spec:
         document["project"] = spec.goal_defaults(set_up.get(document["tracker"])).get("project", "")
-    registered = (store.settled_document("repos").get("repos") or {}).keys()
-    wanted = str(document.get("repo") or "").lower()
-    document["repo"] = next((name for name in registered if name.lower() == wanted), "")
-    ceiling = _goal_ceiling(store.settled_document("task_policy"))
-    budget = _dollars(document.get("goal_budget"))
-    if budget is None or budget > ceiling:
-        document["goal_budget"] = f"{ceiling:.2f}"
     return document
 
 
@@ -166,14 +172,6 @@ def _dollars(value: Any) -> Decimal | None:
     except InvalidOperation:
         return None
     return amount if amount.is_finite() and amount > 0 else None
-
-
-def _goal_ceiling(task_policy: dict[str, Any]) -> Decimal:
-    """The most one goal may spend: the task policy's max_goal_usd, else the default ceiling."""
-    from meta_harness.config.kinds import GOAL_SPEND_CEILING_USD, MAX_GOAL_USD
-
-    named = _dollars(task_policy.get("max_goal_usd"))
-    return named if named is not None and named <= MAX_GOAL_USD else GOAL_SPEND_CEILING_USD
 
 
 def _tracker_problems(document: dict[str, Any], trackers: dict[str, Any]) -> dict[str, str]:
@@ -227,17 +225,13 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
         "issue_type",
         "label",
         "assignee",
-        "repo",
         "high",
-        "goal_budget",
-        "goal_budget_mode",
         "monthly_budget",
         "starts_per_day",
-        "autonomy",
-        "auto_merge",
+        "level",
     }
     for key in document:
-        if key not in known:
+        if key not in known and key not in RETIRED:
             found[f"?{key}"] = f"{key} is not a System health setting. Remove it"
     if not isinstance(document.get("suggestions", True), bool):
         found["suggestions"] = "suggestions must be true or false: whether Muxxy suggests fixes for its own defects"
@@ -270,13 +264,6 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
         )
     if why := check_assignee(document, lambda value: True, "one person the tracker lists, on one line"):
         found["assignee"] = why[0]
-    repo = document.get("repo", "")
-    registered = (others.get("repos") or {}).get("repos")
-    if not isinstance(repo, str):
-        found["repo"] = "repo is one of the registered repos, as owner/name"
-    elif repo and isinstance(registered, dict) and repo not in registered:
-        names = ", ".join(sorted(registered)) or "none yet"
-        found["repo"] = f"repo {repo} is not a registered repo ({names}). Pick one, or register it under Repos first"
     high = document.get("high", {})
     for line, what in (
         ("per_day", "how many times a day a defect is seen before it is high"),
@@ -285,19 +272,6 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
     ):
         if not isinstance(high, dict) or not _whole(high.get(line, getattr(rules.Lines(), line)), 1):
             found[f"high.{line}"] = f"high.{line} must be a whole number above 0: {what}"
-    ceiling = _goal_ceiling(others.get("task_policy") or {})
-    budget = _dollars(document.get("goal_budget"))
-    if budget is None or budget > ceiling:
-        found["goal_budget"] = (
-            f'goal_budget must be an amount above 0 and at most {ceiling:.2f}, such as "25.00". It is the most one '
-            "System health goal may spend, and the task policy's max_goal_usd caps it"
-        )
-    mode = document.get("goal_budget_mode", "block")
-    if mode not in BUDGET_MODES:
-        found["goal_budget_mode"] = (
-            f"goal_budget_mode must be block, not {mode!r}: a goal's budget stops its spending, and the planner "
-            "refuses a goal whose budget only warns"
-        )
     monthly = _dollars(document.get("monthly_budget"))
     if monthly is None or monthly > MAX_MONTHLY_USD:
         found["monthly_budget"] = (
@@ -308,15 +282,13 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
         found["starts_per_day"] = (
             "starts_per_day must be a whole number, 0 or more: how many fixes may start on their own in a day"
         )
-    autonomy = document.get("autonomy")
-    if autonomy not in AUTONOMY:
-        found["autonomy"] = (
-            f"autonomy must be ask or standard, not {autonomy!r}: full and yolo would let a System health goal "
-            "approve its own plan"
-        )
-    if not isinstance(document.get("auto_merge"), bool):
-        found["auto_merge"] = (
-            "auto_merge must be true or false: whether a System health goal's pull request merges on its own"
+    from meta_harness.planner.store import AUTONOMY
+
+    level = document.get("level")
+    if level not in AUTONOMY:
+        found["level"] = (
+            f"level must be one of {', '.join(AUTONOMY)}, the levels goals use, not {level!r}: how much a System "
+            "health goal does without asking, and whether its pull request merges on its own"
         )
     return found
 
@@ -421,14 +393,11 @@ def read(
         issue_type=str(kept("issue_type") or ""),
         label=str(kept("label") or ""),
         assignee=str(kept("assignee") or ""),
-        repo=str(kept("repo") or ""),
+        repo=own_repo((others.get("repos") or {}).get("repos")),
         lines=lines,
-        goal_budget=Decimal(str(kept("goal_budget"))),
-        goal_budget_mode=str(kept("goal_budget_mode") or "block"),
         monthly_budget=Decimal(str(kept("monthly_budget"))),
         starts_per_day=kept("starts_per_day"),
-        autonomy=kept("autonomy"),
-        auto_merge=kept("auto_merge"),
+        level=kept("level"),
         enabled=not stopping and not unset,
         off_because=tuple([*stopping.values(), *(f"{name} is not set yet" for name in unset)]),
         unset=tuple(unset),

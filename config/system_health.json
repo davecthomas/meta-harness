@@ -7,16 +7,12 @@
   "issue_type": "Bug",
   "label": "muxxy-sysadmin-system-health",
   "assignee": "",
-  "repo": "davecthomas/meta-harness",
   "high": {
     "per_day": 20,
     "spread": 3,
     "hours": 6
   },
-  "goal_budget": "25.00",
-  "goal_budget_mode": "block",
   "monthly_budget": "200.00",
   "starts_per_day": 3,
-  "autonomy": "standard",
-  "auto_merge": false
+  "level": "standard"
 }

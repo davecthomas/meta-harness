@@ -35,6 +35,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from meta_harness import db, owners
+from meta_harness.config import store as config_store
 from meta_harness.health import fixing, rules, spend, store
 from meta_harness.health import settings as health_settings
 
@@ -76,11 +77,18 @@ def _outage(what: str, err: BaseException | None) -> None:
     _unread[what] = str(err)
 
 
+def monthly_cap(health: health_settings.Settings) -> Decimal:
+    """The most System health may spend by itself in a month, a hard cap whatever the budget policy says. The one
+    place an automatic start and a summary read it, so it can move to another setting without touching them."""
+    return health.monthly_budget
+
+
 def ceiling(health: health_settings.Settings) -> Decimal:
-    """The most one sysadmin goal may spend: its budget and the overage a blocking goal may run past it."""
+    """The most one sysadmin goal may spend: the task policy's goal budget and the overage a blocking goal may run
+    past it."""
     from meta_harness.planner import budget
 
-    return health.goal_budget * (1 + Decimal(budget.DEFAULT_OVERAGE_PERCENT) / 100)
+    return config_store.goal_spend_ceiling() * (1 + Decimal(budget.DEFAULT_OVERAGE_PERCENT) / 100)
 
 
 def drafting_spend(events: Any, since: datetime, until: datetime | None) -> Decimal:
@@ -209,9 +217,10 @@ def limit(conn: psycopg.Connection, health: health_settings.Settings, drafting: 
         return late
     spent, left = month_spend(conn, drafting, now)
     one = ceiling(health)
-    if spent + left + one > health.monthly_budget:
+    cap = monthly_cap(health)
+    if spent + left + one > cap:
         return (
-            f"System health spent ${spent:.2f} of its ${health.monthly_budget:.2f} monthly_budget this month and its "
+            f"System health spent ${spent:.2f} of its ${cap:.2f} monthly_budget this month and its "
             f"open goals may spend ${left:.2f} more, so another goal's ${one:.2f} could pass it. Raise monthly_budget "
             "under Configuration, System health, or press Fix it"
         )

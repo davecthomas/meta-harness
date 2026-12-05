@@ -27,8 +27,8 @@ ROOT = _as("root@example.com", "admin")
 HEALTH = Settings(
     suggestions=True, file_issues="ask", auto_start="off", tracker="jira", project="VL", issue_type="Bug",
     label="muxxy-sysadmin-system-health", assignee="acct-1", repo="o/muxxy", lines=rules.Lines(),
-    goal_budget=Decimal("25"), goal_budget_mode="block", monthly_budget=Decimal("200"), starts_per_day=3,
-    autonomy="standard", auto_merge=False,
+    monthly_budget=Decimal("200"), starts_per_day=3,
+    level="standard",
 )  # fmt: skip
 
 
@@ -262,7 +262,7 @@ def test_with_filing_off_the_page_says_why_and_offers_no_file_issue(client: Test
     found = client.get("/v1/sysadmin/health", headers=ROOT).json()
     # One sentence beside the page's button to the settings: each reason once, and no remedy of its own.
     assert found["filing"]["mode"] == "off"
-    assert found["filing"]["off_because"] == "Muxxy files no issues until a repo and an assignee are set."
+    assert found["filing"]["off_because"] == "Muxxy files no issues until an assignee is set."
     assert "file_issue" not in found["problems"][0]["buttons"]
     # With File issue taken off, a normal suggested defect is no call to act: it waits in All open. A setup
     # problem is the sysadmin's alone to fix, so it needs them.

@@ -39,6 +39,14 @@ def _quiet() -> None:
 
 
 @pytest.fixture(autouse=True)
+def goal_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The task policy's goal limit: $25, so a start's room is $27.50 with its overage."""
+    from meta_harness.config import store as config_store
+
+    monkeypatch.setattr(config_store, "goal_spend_ceiling", lambda: Decimal("25"))
+
+
+@pytest.fixture(autouse=True)
 def clean() -> Iterator[None]:
     _quiet()
     yield

@@ -5,7 +5,7 @@ import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { errorText } from "../../components/ReadFailed";
 import { Facts } from "../../components/ui";
-import { AUTONOMY } from "../goals/autonomy";
+import { AutonomyPicker, type Autonomy } from "../goals/autonomy";
 import { changed, type Staging } from "./ConfigViews";
 
 // The label each System health issue gets unless the sysadmin picks another (config/system_health.json).
@@ -111,18 +111,16 @@ const AUTO_START = [
   { value: "off", label: "Wait for me" },
   { value: "high", label: "Start a fix for each high defect" },
 ];
-const SYSTEM_AUTONOMY = (["ask", "standard"] as const).map((value) => ({ value, label: `${AUTONOMY[value].label}. ${AUTONOMY[value].says}` }));
 
 // An amount as the document keeps it: dollars and cents, as text.
 const dollars = (v: number | null) => (v === null ? undefined : v.toFixed(2));
 
 // The sysadmin's System health settings: whether Muxxy files and fixes its own defects, where their issues go,
-// when a defect is high, and what a fix may spend and do. Each value that must match a list is picked from it.
+// when a defect is high, what the fixes may spend in a month and the level they work at. Each value that must match a list is picked from it.
 export function SystemHealthView({ staging: s }: { staging: Staging }) {
   const doc = s.document;
   const tracker: string = doc.tracker ?? "";
   const project: string = doc.project ?? "";
-  const repo: string = doc.repo ?? "";
 
   // The trackers set up, each with whether a goal on it names a project (Jira does).
   const [projectTrackers, setProjectTrackers] = useState<string[] | null>(null);
@@ -137,14 +135,13 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
   const takesProject = projectTrackers ? projectTrackers.includes(tracker) : !!project;
   const projects = useList(takesProject ? `project:${tracker}` : "", () => api.trackerChoices(tracker, "project"));
   const issueTypes = useList(takesProject && project ? `issue_type:${tracker}:${project}` : "", () => api.trackerChoices(tracker, "issue_type", { project }));
-  const scope: Record<string, string> = project ? { project } : repo ? { repo } : {};
-  const people = useList(Object.keys(scope).length ? `assignee:${tracker}:${project}:${repo}` : "", () => api.trackerChoices(tracker, "assignee", scope));
+  const scope: Record<string, string> = project ? { project } : {};
+  const people = useList(`assignee:${tracker}:${project}`, () => api.trackerChoices(tracker, "assignee", scope));
   const labels = useList(`labels:${tracker}:${project}`, () =>
     api.labels(undefined, { tracker, settings: project ? { project } : undefined }).then((r) =>
       [...new Set([SHIPPED_LABEL, ...r.labels.map((l) => l.label)])].map((label) => ({ value: label, label })),
     ),
   );
-  const repos = useList("repos", () => api.repos().then((r) => r.map(({ name }) => ({ value: name, label: name }))));
   const where = project || tracker;
   // Another tracker or project has its own issue types and people: the old ones are cleared with the change.
   const elsewhere = { project: "", issue_type: "", assignee: "" };
@@ -248,11 +245,6 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
           "Who System health issues are assigned to.",
         ],
         [
-          "Repo",
-          <ListField label="Repo" what="repo" where="The registry" path={["repo"]} staging={s} list={repos} empty="Not set" />,
-          "The repo a System health goal changes.",
-        ],
-        [
           "When a defect is high",
           <Group gap="lg">
             {(
@@ -280,21 +272,8 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
           "A defect is high when any of these holds.",
         ],
         [
-          "Budgets",
+          "Monthly budget",
           <Group gap="lg">
-            <InlineField
-              kind="number"
-              label="Each goal"
-              value={doc.goal_budget === undefined ? null : Number(doc.goal_budget)}
-              min={0.01}
-              decimalScale={2}
-              prefix="$"
-              display={<Text size="sm">Each goal: ${doc.goal_budget ?? "not set"}</Text>}
-              changed={changed(s, ["goal_budget"])}
-              reasons={[...s.reasons("goal_budget"), ...s.reasons("goal_budget_mode")]}
-              readOnly={s.readOnly}
-              onCommit={(v) => s.stage(["goal_budget"], dollars(v))}
-            />
             <InlineField
               kind="number"
               label="Each month"
@@ -309,7 +288,7 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
               onCommit={(v) => s.stage(["monthly_budget"], dollars(v))}
             />
           </Group>,
-          "The most one System health goal, and all of them in a month, may spend.",
+          "The most System health may spend by itself in a month. Each goal takes the task policy's goal limit.",
         ],
         [
           "Fixes started in a day",
@@ -327,33 +306,17 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
           "The most fixes that start on their own in a day.",
         ],
         [
-          "Autonomy",
-          <InlineField
-            kind="select"
-            label="Autonomy"
-            value={doc.autonomy ?? null}
-            data={SYSTEM_AUTONOMY}
-            changed={changed(s, ["autonomy"])}
-            reasons={s.reasons("autonomy")}
-            readOnly={s.readOnly}
-            onCommit={(v) => v && s.stage(["autonomy"], v)}
-          />,
-          "How much a System health goal does without asking.",
-        ],
-        [
-          "Merging",
-          <InlineField
-            kind="switch"
-            label="Merge a fix on its own"
-            nameByLabel
-            value={doc.auto_merge === true}
-            switchLabel={doc.auto_merge === true ? "Merges once it passes its checks and review" : "You merge each fix"}
-            changed={changed(s, ["auto_merge"])}
-            reasons={s.reasons("auto_merge")}
-            readOnly={s.readOnly}
-            onCommit={(on) => s.stage(["auto_merge"], on)}
-          />,
-          "Whether a System health goal's pull request merges on its own.",
+          "Level",
+          <Stack gap={4}>
+            <AutonomyPicker
+              label="Level"
+              value={(doc.level ?? "standard") as Autonomy}
+              disabled={s.readOnly}
+              onChange={(v) => s.stage(["level"], v)}
+            />
+            {s.reasons("level").map((r) => <Text key={r} size="xs" c="red">{r}</Text>)}
+          </Stack>,
+          "How much a System health goal does without asking, and whether its pull request merges on its own.",
         ],
       ]}
     />
