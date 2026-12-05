@@ -792,7 +792,7 @@ async def test_a_task_past_its_sizes_turns_is_sent_back_no_more_and_still_merges
         for index, used in enumerate(turns):
             run = f"r-{task['id']}-{index}"
             events.stored.append(
-                {"task_id": task["id"], "run_id": run, "event_type": "attempt_finished", "payload": {"spent_usd": "0"}}
+                {"task_id": task["id"], "run_id": run, "event_type": "attempt_finished", "payload": {"spent_usd": "1"}}
             )
             if used is not None:
                 stored = {
@@ -809,6 +809,10 @@ async def test_a_task_past_its_sizes_turns_is_sent_back_no_more_and_still_merges
     unsized = parked(73, [118, 118, 118])
 
     assert loop.turns_so_far(events, past["id"]) == 118 + 60 + loop.UNREPORTED_TURNS
+    # A candidate that failed before it reached a model spent nothing and used no turns.
+    never_ran = {"task_id": within["id"], "run_id": "r-none", "event_type": "attempt_finished", "payload": {}}
+    events.stored += [never_ran, {**never_ran, "run_id": "r-none-2"}]
+    assert loop.turns_so_far(events, within["id"]) == 54 + 60
     await supervisor.pass_once()
 
     sent_back = {task_id for task_id, *_ in tasks.driven}

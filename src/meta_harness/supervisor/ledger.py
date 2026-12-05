@@ -66,20 +66,27 @@ REFUSALS = 3
 # How a refusal by the Task API reads in a failed try's error (tasks.client.TaskApiError): a 4xx answer. A 5xx
 # or an outside system's failure is an outage, which is waited out and never counted.
 REFUSED = "Task API 4"
+# A 409 is the Task API saying the task has moved on since the pass read it: a race, not a refusal.
+MOVED_ON = "Task API 409"
+# How far back a refusal still counts. A remedy that gave way is tried again after this, so one refused for a
+# defect that has since been fixed comes back by itself, and refusals from before a fix never lock it out.
+REFUSED_WITHIN_HOURS = 2
 
 
 def refused_in_a_row(task_id: str, remedy: str) -> int:
-    """How many of the remedy's newest tries on the task, in a row, a Muxxy service refused. tries() leaves a
-    failed try out, so a remedy that could never be applied was tried each hour without end: on 2026-12-05 a
-    raise answered 404 twelve times."""
+    """How many of the remedy's newest tries on the task, in a row and within REFUSED_WITHIN_HOURS, a Muxxy
+    service refused, up to one more than REFUSALS. tries() leaves a failed try out, so a remedy that could never
+    be applied was tried each hour without end: on 2026-12-05 a raise answered 404 twelve times."""
     with db.connect(autocommit=True) as conn:
         rows = conn.execute(
-            "SELECT outcome, error FROM supervisor.remedy WHERE task_id = %s AND remedy = %s ORDER BY id DESC LIMIT %s",
-            (task_id, remedy, REFUSALS),
+            "SELECT outcome, error FROM supervisor.remedy WHERE task_id = %s AND remedy = %s "
+            "AND created_at > now() - make_interval(hours => %s) ORDER BY id DESC LIMIT %s",
+            (task_id, remedy, REFUSED_WITHIN_HOURS, REFUSALS + 1),
         ).fetchall()
     count = 0
     for outcome, error in rows:
-        if outcome != "failed" or not str(error or "").startswith(REFUSED):
+        said = str(error or "")
+        if outcome != "failed" or not said.startswith(REFUSED) or said.startswith(MOVED_ON):
             break
         count += 1
     return count
@@ -88,6 +95,18 @@ def refused_in_a_row(task_id: str, remedy: str) -> int:
 def gave_way(task_id: str, remedy: str) -> bool:
     """Whether the remedy was refused REFUSALS times in a row for the task: its next step is taken instead."""
     return refused_in_a_row(task_id, remedy) >= REFUSALS
+
+
+def applied_within(task_id: str, remedy: str, minutes: int) -> bool:
+    """Whether the remedy was applied to the task in the last minutes: its answer may not have reached the
+    task's workflow yet."""
+    with db.connect(autocommit=True) as conn:
+        found = conn.execute(
+            "SELECT 1 FROM supervisor.remedy WHERE task_id = %s AND remedy = %s AND outcome <> 'failed' "
+            "AND created_at > now() - make_interval(mins => %s) LIMIT 1",
+            (task_id, remedy, minutes),
+        ).fetchone()
+    return found is not None
 
 
 def tries_for_issue(ref: str, remedy: str) -> int:

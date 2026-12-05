@@ -546,9 +546,9 @@ def create_app(
 
     def requeue(task_id: str, action: str, max_usd: Decimal | None, who: Caller, complexity: str | None = None) -> dict:
         # These are a person's moves: they start a new count of what the task spent, and a person's merge is
-        # the approval of a held change. A service acting under its own name has /drive, which carries the
-        # spend over and leaves the security review in place.
-        if who.service and owners.is_service_actor(who.actor) and owners.asking() is None:
+        # the approval of a held change. A service acting for itself, under its own name or none, has /drive,
+        # which carries the spend over and leaves the security review in place.
+        if who.service and owners.asking() is None:
             raise HTTPException(
                 status_code=403,
                 detail=(

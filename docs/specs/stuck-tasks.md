@@ -114,16 +114,16 @@ health. A person hears of a task only when the decision is theirs.
 - **Only a person's request counts as a person's.** `/merge`, `/retry` and `/restart` refuse a service that
   acts under its own name. It has `/drive`.
 - **The Task Manager counts each raise, at every level.** One raise takes a task's limit to twice its size's
-  limit, or to what the goal's budget and `max_task_usd` leave room for. It makes no raise for a task past its turn limit.
+  limit, or to what the goal's budget and `max_task_usd` leave room for.
 - **Spend counts across a start over.** What the task spent before counts against its limit after. The Task
   Manager starts a task over only while the spend left covers what the task's last run cost. Otherwise it
   takes the next step.
 - **A person's own Retry, Merge and Start over begin a new count,** as they do today. A person's request is
   one that came with a role.
 - **Turns have a limit by size.** The Task Manager adds up the turns of every run since a person last acted.
-  A run that ended without a count adds 80. The size comes from the task's issue, and
+  A run that spent money and reported no count adds 80. The size comes from the task's issue, and
   a task with no issue has no turn limit. Past the limit the Task Manager takes no further "fix again",
-  stronger retry, start over, raise or counted review. A merge, a check restart, a retry after an outage and
+  stronger retry or start over. A merge, a check restart, a retry after an outage and
   the one fix after a passed review still happen. The planner may still split its issue. The task is then
   stuck, as below.
 - **A failed check gets one re-run for a task.** The ledger keeps the check's name and how its re-run ended.
@@ -228,7 +228,7 @@ earlier keep their limit.
 - Every remedy in `registry.REMEDIES` reaches the real task service app with the actor `supervisor` and no
   role. A request with no role and an `X-MH-For` user answers 404 for another user's task. A request with no
   role, no such user and an unlisted actor gets a refusal. So does a `/merge` with no role and no user.
-- At YOLO the Task Manager raises a task to twice its size's limit and no further, and makes no raise past its turn limit.
+- At YOLO the Task Manager raises a task to twice its size's limit, once.
 - After the task service refused a raise three times in a row, the Task Manager tries it no more, and the log record has
   `problem: defect` and names no task.
 - A check that failed after its re-run goes to a fix run on the next commit of the same task, with no re-run.

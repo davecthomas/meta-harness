@@ -224,6 +224,32 @@ async def test_a_raise_the_task_service_keeps_refusing_gives_way_and_is_logged_a
             "SELECT owner, situation FROM supervisor.standing WHERE task_id = %s", (task["id"],)
         ).fetchone()
     assert (owner, situation) == ("operator", "budget_hold"), "with no goal that asks nobody, a person has the hold"
+    assert len([r for r in caplog.records if getattr(r, "problem", "") == "defect"]) == 1, "said once"
+
+    # Refusals from before a fix do not lock the remedy out: past the window it is tried again.
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE supervisor.remedy SET created_at = now() - interval '3 hours' WHERE task_id = %s", (task["id"],)
+        )
+    assert not ledger.gave_way(task["id"], "raise_limit")
+    # A 409 is a race with someone who moved the task first, and is none of them.
+    for _ in range(3):
+        ledger.write(
+            {
+                "task_id": task["id"],
+                "goal_id": None,
+                "situation": "review_unresolved",
+                "remedy": "start_over",
+                "try": 1,
+                "of": 1,
+                "outcome": "failed",
+                "because": "x",
+                "did": "could not apply it",
+                "next": "it is tried again later",
+                "error": "Task API 409: the task is running",
+            }
+        )
+    assert not ledger.gave_way(task["id"], "start_over")
 
 
 async def test_a_failure_the_rules_cannot_read_is_read_once_by_a_model_and_the_rules_act_on_it():

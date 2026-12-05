@@ -166,8 +166,9 @@ def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
 
     A deployment's stored policy keeps its own limits when the shipped file changes, so without this the new
     defaults reach no deployment that was seeded earlier. A limit someone chose differs from the old shipped
-    one and stays. It runs once: a deployment that has the raising version is left as it is, so a sysadmin who
-    sets a limit back to the old value keeps it. Returns the version saved, if any.
+    one and stays. Only a limit the policy was first stored with is raised, and only once: a deployment that
+    was seeded with other limits, or that has the raising version, is left as it is, so a sysadmin who sets a
+    limit to the old value keeps it. Returns the version saved, if any.
     """
     kind, key = "task_policy", "max_usd_by_size"
     shipped = KINDS[kind].seed().get(key) or {}
@@ -181,12 +182,17 @@ def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
             return []
         document = active(conn, kind)["document"]
         held = document.get(key)
+        first = conn.execute(
+            "SELECT document->%s FROM config.config_version WHERE kind = %s ORDER BY version LIMIT 1", (key, kind)
+        ).fetchone()
+        seeded = first[0] if first and isinstance(first[0], dict) else {}
         if not isinstance(held, dict):
             return []
         raised = {}
         for size, before in SIZE_LIMITS_BEFORE.items():
             try:
                 same = held.get(size) is not None and Decimal(str(held[size])) == Decimal(before)
+                same = same and seeded.get(size) is not None and Decimal(str(seeded[size])) == Decimal(before)
                 more = shipped.get(size) is not None and Decimal(str(shipped[size])) > Decimal(before)
             except ArithmeticError:
                 continue
@@ -197,7 +203,13 @@ def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
         changed = {**document, key: {**held, **raised}}
         try:
             check(conn, kind, changed)
-        except ConfigError:
+        except ConfigError as err:
+            log.error(
+                "the task policy's spend limits by size were not raised to the shipped ones: the policy with them "
+                "would be refused (%s). Fix the task policy under Configuration, then set max_usd_by_size there",
+                err,
+                extra={"problem": "setup"},
+            )
             return []
         note = f"{SIZE_LIMITS_RAISED}: {', '.join(f'{size} to ${raised[size]}' for size in sorted(raised))}"
         return [_insert(conn, kind, changed, SHIPPED_BY, note, "shipped", None)]

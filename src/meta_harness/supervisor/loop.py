@@ -236,6 +236,12 @@ class Supervisor:
                     # The version that carries what a person reads at the goal's autonomy (said.py `served`).
                     schema_version=5,
                 )
+            if decision.action == "end_hold" and await asyncio.to_thread(
+                ledger.applied_within, task["id"], "raise_limit", RAISE_SETTLES_MINUTES
+            ):
+                # The raise was made a moment ago and its answer may still be on its way to the workflow: an
+                # end sent now could arrive with it and win. The hold is looked at again on a later pass.
+                continue
             if decision.action and _due(decision, earlier if not changed else None, now):
                 await self._act(task, goal, pull, decision, result)
         await asyncio.to_thread(_forget, [task["id"] for task in found])
@@ -355,9 +361,8 @@ class Supervisor:
             waits_on = waits_on or (hosts.id if hosts else "")
         needs = tuple(system for system in outside.RUN_NEEDS if self._health.is_down(system))
         # A task that has used more turns than its size allows is not converging: the Task Manager's own
-        # send-backs and its raise stop, and the task's next step is a person's or it is set aside.
-        spends = stopped or status == "ready" or task.get("waiting_on") == "budget"
-        past_turns = spends and await asyncio.to_thread(over_turns, self.events, task)
+        # send-backs stop, and the task's next step is a person's or it is set aside.
+        past_turns = (stopped or status == "ready") and await asyncio.to_thread(over_turns, self.events, task)
         if missing.get("actions_down") and not waits_on:
             waits_on = "github_actions"
         return (
@@ -411,9 +416,7 @@ class Supervisor:
                 and pull_state == "open"
                 and not past_turns
                 and await asyncio.to_thread(_start_over_left, task, self.events),
-                raise_left=task.get("waiting_on") == "budget"
-                and not past_turns
-                and await asyncio.to_thread(self._may_raise, task, goal),
+                raise_left=task.get("waiting_on") == "budget" and await asyncio.to_thread(self._may_raise, task, goal),
                 own_limit=task.get("waiting_on") == "budget" and for_task(task),
                 merged_elsewhere=merged_elsewhere,
                 over_ceiling=task.get("waiting_on") == "budget" and await asyncio.to_thread(over_ceiling, task),
@@ -608,7 +611,8 @@ class Supervisor:
                     "error": said.capped(str(err)),
                 }
             )
-            refused = isinstance(err, TaskApiError) and 400 <= err.status < 500
+            status = err.status if isinstance(err, TaskApiError) else 0
+            refused = 400 <= status < 500 and status != 409
             if refused and await asyncio.to_thread(ledger.refused_in_a_row, task_id, remedy.id) == ledger.REFUSALS:
                 # Muxxy's own service refused its own remedy: a defect in Muxxy, whatever the task. It names no
                 # task, so System health keeps one problem for the remedy and files it.
@@ -618,7 +622,7 @@ class Supervisor:
                     "is a defect in Muxxy: file it from the Health page",
                     remedy.id,
                     ledger.REFUSALS,
-                    err.status,
+                    status,
                     extra={"problem": "defect"},
                 )
             return
@@ -830,6 +834,9 @@ def _since_status(task: dict, now: datetime) -> timedelta:
     return now - datetime.fromisoformat(str(changed))
 
 
+# How long after a raise the Task Manager sends no end to the same hold.
+RAISE_SETTLES_MINUTES = 5
+
 # What a run that ended without reporting its turns counts as: it died or timed out, and those are the runs
 # that used the most.
 UNREPORTED_TURNS = 80
@@ -841,7 +848,7 @@ def turns_so_far(events: Events, task_id: str) -> int:
     kinds = "attempt_finished,run_finished,task_retried,task_restarted"
     page = events.read(0, 5000, task_id=task_id, event_type=kinds)
     reported: dict[Any, int] = {}
-    attempts: list[Any] = []
+    attempts: list[tuple[Any, bool]] = []
     for event in page.get("events") or []:
         kind = event["event_type"]
         if kind in ("task_retried", "task_restarted"):
@@ -849,8 +856,10 @@ def turns_so_far(events: Events, task_id: str) -> int:
         elif kind == "run_finished":
             reported[event.get("run_id")] = int((event.get("payload") or {}).get("turns") or 0)
         else:
-            attempts.append(event.get("run_id"))
-    return sum(reported.get(run, 0) or UNREPORTED_TURNS for run in attempts)
+            # A run that spent nothing never reached a model: a candidate that failed in an outage used no turns.
+            spent = Decimal(str((event.get("payload") or {}).get("spent_usd") or 0)) > 0
+            attempts.append((event.get("run_id"), spent))
+    return sum(reported[run] if run in reported else (UNREPORTED_TURNS if spent else 0) for run, spent in attempts)
 
 
 def _size(task: dict) -> str | None:
@@ -859,14 +868,17 @@ def _size(task: dict) -> str | None:
     if not ref:
         return None
     with db.connect(autocommit=True) as conn:
-        row = conn.execute("SELECT size FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()
+        row = conn.execute(
+            "SELECT size FROM planner.issue_link WHERE ref = %s AND goal_id IS NOT DISTINCT FROM %s",
+            (ref, task.get("goal_id")),
+        ).fetchone()
     return str(row[0]) if row and row[0] else None
 
 
 def over_turns(events: Events, task: dict) -> bool:
     """Whether the task has used more turns than the task policy lets a task of its size use. Past it the Task
-    Manager sends the task back no more by itself: no stronger retry, further fix rounds, start over or raise.
-    A merge, a check restart and a retry after an outage are none of those."""
+    Manager sends the task back no more by itself: no stronger retry, further fix rounds or start over. A
+    merge, a check restart, a retry after an outage and the one counted raise are none of those."""
     most = max_turns_for(routing.task_policy(), _size(task))
     return most is not None and turns_so_far(events, task["id"]) > most
 

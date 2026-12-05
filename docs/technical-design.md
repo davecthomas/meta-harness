@@ -721,7 +721,7 @@ Each rule prevents a known way for work to stop or be wasted:
   request a person already merged on the code host. A canceled goal asks for nothing.
 - **Stop sending back a task that is not converging** (docs/specs/stuck-tasks.md). A task has a turn limit for all
   its runs by its issue's size (the task policy's `max_turns_by_size`: 100, 200 and 400). Past it the Task Manager
-  makes no stronger retry, further fix rounds, start-over or raise. Its start-over keeps what the task spent, and
+  makes no stronger retry, further fix rounds or start-over. Its start-over keeps what the task spent, and
   needs room for one more run. A remedy the Task API refuses three times in a row for a task gives way to the next
   step, and is logged as a Muxxy defect for System health.
 - **Find the limits first.** An issue that changes a workflow file is held at intake unless its goal's access may push
@@ -1050,8 +1050,8 @@ don't count. The task policy's `max_goal_usd` caps the budget plus overage: $100
 - Before each run, running tasks share what is left, so they can't spend the same money. If a task's share is too
   small, it waits for an operator. [Spend](#spend) gives the exceptions.
 
-**A task's limit** covers all its runs, including reviews and fixes. Spending starts again at zero when an operator or
-`start_over` sends the task back, or when `renew` remakes it.
+**A task's limit** covers all its runs, including reviews and fixes. Spending starts again at zero when an operator
+sends the task back or starts it over, or when `renew` remakes it.
 
 - Under `block`, the limit is the task's own, or $10. It can't pass the task policy's `max_task_usd`: $100 by default,
   at most $1,000. The Task API refuses a higher limit (422).
@@ -1768,8 +1768,8 @@ tries. The default is 1, and 0 turns one off.
 - **Clean merges** don't use `drives`. Each commit gets one request, or up to five if each refusal is only for a
   running required check.
 - **Resets:** an operator's send-back, remaking a task from its issue (`renew`) or `start_over` resets `drives` and
-  `restart_retries`. Spending starts again at zero. Other supervisor send-backs and recoveries carry recorded
-  spending. After a supervisor's `start_over`, they also count spending from before it.
+  `restart_retries`. Spending starts again at zero for an operator's send-back or start-over and for `renew`. Every
+  supervisor send-back, its `start_over` included, and every recovery carry recorded spending.
 - **Failed actions** wait one minute, doubling up to an hour. The Task API refuses actions that no longer apply.
 - **Ask first:** in an `ask` goal, the supervisor asks before any merge, review, retry, fix or start-over. It doesn't
   ask about a merge already requested.
