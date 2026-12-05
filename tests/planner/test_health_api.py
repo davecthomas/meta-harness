@@ -142,7 +142,7 @@ def test_a_dismissal_and_a_kind_change_are_kept_through_the_next_sweep(client: T
     assert (rows["sig-setup"]["kind"], rows["sig-setup"]["state"]) == (rules.DEFECT, rules.SUGGESTED)
     # A second dismissal of one already dismissed, an unknown kind and an unknown problem are refused with why.
     again = client.post("/v1/sysadmin/health/sig-err/dismiss", json={"for": "day", "reason": "x"}, headers=ROOT)
-    assert again.status_code == 409 and "Read the Health page again" in again.json()["detail"]
+    assert again.status_code == 409 and "Read the Muxxy Health page again" in again.json()["detail"]
     assert client.put("/v1/sysadmin/health/sig-err/kind", json={"kind": "bug"}, headers=ROOT).status_code == 422
     gone = client.post("/v1/sysadmin/health/sig-none/dismiss", json={"for": "day", "reason": "x"}, headers=ROOT)
     assert gone.status_code == 404

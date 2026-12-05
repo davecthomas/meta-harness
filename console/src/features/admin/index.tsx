@@ -41,7 +41,7 @@ export const feature: Feature = {
     { section: "Admin", label: "Users", to: "/sysadmin/users", icon: IconUsers, admin: true },
     { section: "Admin", label: "Privacy and terms", to: "/sysadmin/pages", icon: IconShieldLock, admin: true },
     { section: "Admin", label: "Deploys", to: "/sysadmin/deploys", icon: IconRocket, admin: true },
-    { section: "Admin", label: "Health", to: "/sysadmin/health", icon: IconHeartbeat, admin: true },
+    { section: "Admin", label: "Muxxy Health", to: "/sysadmin/health", icon: IconHeartbeat, admin: true },
     { section: "Admin", label: "Logs", to: "/sysadmin/logs", icon: IconFileText, admin: true },
     { section: "Admin", label: "Audit", to: "/sysadmin/audit", icon: IconHistory, admin: true },
     { section: "Admin", label: "Reviewer findings", to: "/sysadmin/reviewers", icon: IconScale, admin: true },
