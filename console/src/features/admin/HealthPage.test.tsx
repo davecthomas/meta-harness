@@ -15,7 +15,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", summary: "", next_step: "", attention: false, buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
+  search: "goal g-073fb2a27c1c reached its cap", summary: "", next_step: "", attention: false, buttons: ["dismiss", "open_logs"], fix_off: null, issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
 });
 
 const LIST: HealthList = {
@@ -712,4 +712,24 @@ test("a card shows the message as it was logged, with the ids it names and no cu
   const work = within(await screen.findByTestId("health-work")).getByTestId("health-problem");
   expect(work.textContent).toContain("Task t-61885281a206 is review_unresolved (was running).");
   expect(work.textContent).not.toContain("…");
+});
+
+test("a suggested defect offers Fix it beside File issue, and one press asks the planner to file and fix", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  serve(sent, () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "fix_it", "dismiss", "open_logs"] })] }));
+  draw();
+  const row = await screen.findByTestId("health-problem");
+  expect(within(row).getByRole("button", { name: "File issue" })).toBeTruthy();
+  fireEvent.click(within(row).getByRole("button", { name: "Fix it" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/fix", method: "POST", body: null }]));
+});
+
+test("with filing off, Fix it is disabled and the card says why, with a link to the settings", async () => {
+  const why = "System health is off: no assignee is set. Fix it under Configuration, System health";
+  serve([], () => ({ ...LIST, problems: [problem({ buttons: ["dismiss", "open_logs"], fix_off: why })] }));
+  draw();
+  const row = await screen.findByTestId("health-problem");
+  expect((within(row).getByRole("button", { name: "Fix it" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(within(row).getByTestId("health-fix-off-why").textContent).toContain("no assignee is set");
+  expect(within(row).getByRole("link", { name: "Open the settings" }).getAttribute("href")).toBe("/config?kind=system_health");
 });
