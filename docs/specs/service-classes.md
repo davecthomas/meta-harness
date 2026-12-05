@@ -127,17 +127,42 @@ One runner, `meta_harness/passes`.
 - **Inbound API.** Routes declare what they need and return data. Sign-in, `Work` and errors are supplied.
 - **Console.** One hook for loading and refreshing data in place of each page's own effect and timer.
 
+## Priority and pattern
+
+Ranked by the harm a missed rule does and how many callers can miss it. The pattern is the one that fits the need,
+and it differs by class.
+
+| # | Class | Why this rank | Pattern | Why this pattern |
+|---|---|---|---|---|
+| 1 | Work context | Two defaults fail open: every user's rows, and writes as the GitHub App | A required value object, built only by three named constructors | The need is a fact that must travel with the work. An object passed as an argument cannot be forgotten; a hidden value can |
+| 2 | AI services | 12 copies, no shared limits, the fault that started this | A facade: one small module with four functions | The gateway already hides the providers, so adapters would add nothing. Callers need one simple front |
+| 3 | Spend | Money, and 9 of 12 AI callers have no limit | An append-only ledger and a chain of limit rules | Limits stack (goal, user, feature, month) and each can say no. One ledger makes every cost report agree |
+| 4 | Errors | 305 hand-written failure answers decide what a person reads | A small class hierarchy, a base and four kinds, with one translator at the API edge | The kinds differ in who fixes them, which is what subclasses are for. One translator keeps wording and status in one place |
+| 5 | Background passes | A failed pass is silent, which hid the summaries for a day | A registered job runner | Every pass has the same life: start, time, catch, record, wait. Only the body differs |
+| 6 | Outbound HTTP | 37 clients, each reading status and choosing timeouts | A client factory keyed by service name, wrapping the retry transport | The differences between services are data (address, key, timeout), so they belong in a table, not in code |
+| 7 | Code host | Identity is hidden, and two interfaces overlap | An interface with an adapter, as trackers have | A second host is plausible, and the tracker design is proven here |
+| 8 | Database rows by user | Each query adds its own filter | A query helper that takes `Work` | The filter is the same rule everywhere and should be written once |
+| 9 | Settings | 120 direct reads of the environment | One typed settings object per service, read at startup | A setting has a name, a type and a default. Reading it in one place lets startup check all of them |
+| 10 | Calls between services | Addresses read in 33 places | Thin typed clients built by the HTTP factory | Three clients exist. The work is moving callers onto them |
+| 11 | Inbound API | Per-route failure answers | Injected dependencies for sign-in and `Work`, plus the error translator | The framework already supports this. No new structure is needed |
+| 12 | Console loading | 290 effects and 25 timers | One data hook | Loading, refreshing and failing are the same on every page |
+
+Trackers, text for people and retries stay as they are. Events needs only its four duplicate interfaces replaced by
+the one in `events/client.py`.
+
 ## Order of work
 
-Each step ends with every caller moved and the check turned on, so the class is finished before the next starts.
+Priority says what matters most. The build order differs where one class depends on another. Each step ends with
+every caller moved and the check turned on.
 
-1. Errors, since every other interface raises them.
-2. Outbound HTTP.
-3. Work context, the fail-open cases first: rows read with nobody asking, and writes as the GitHub App.
+1. Work context, starting with the two fail-open defaults.
+2. Errors, since every later interface raises them.
+3. Outbound HTTP.
 4. Spend.
 5. AI services, on top of 1 to 4.
 6. Background passes.
-7. Code host, service clients, settings, database, inbound API, console loading.
+7. Code host, then database rows by user.
+8. Settings, calls between services, inbound API, console loading.
 
 ## Checks
 
