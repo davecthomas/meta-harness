@@ -26,7 +26,6 @@ NOT_MOVED = {
     "run_service/code_host.py",
     "run_service/harness_client.py",
     "run_service/owner_route.py",
-    "run_service/run_grants.py",
     "run_service/sandbox.py",
     "tasks/client.py",
     "trackers/jira.py",

@@ -13,9 +13,7 @@ Environment: GATEWAY_URL (default http://localhost:8080), GATEWAY_API_KEY.
 
 from typing import Any
 
-import httpx
-
-from meta_harness import retrying
+from meta_harness import remote
 from meta_harness import errors
 from meta_harness import environment
 
@@ -35,21 +33,8 @@ def gateway_key() -> str | None:
     return environment.GATEWAY_API_KEY()
 
 
-def _client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        base_url=GATEWAY_URL,
-        headers={"Authorization": f"Bearer {gateway_key() or ''}"},
-        timeout=REQUEST_TIMEOUT_SECONDS,
-        transport=retrying.async_transport(),
-    )
-
-
-def _detail(response: httpx.Response) -> str:
-    try:
-        body = response.json()
-    except ValueError:
-        return response.text
-    return str(body.get("detail") or body.get("error") or body)
+def _client() -> remote.Remote:
+    return remote.connect("gateway", GATEWAY_URL, remote.bearer(gateway_key() or ""), timeout=REQUEST_TIMEOUT_SECONDS)
 
 
 async def issue(
@@ -77,38 +62,31 @@ async def issue(
     if profile_id:
         body["profile_id"] = profile_id
     try:
-        async with _client() as client:
-            response = await client.post("/v1/run-grants", json=body)
-    except httpx.HTTPError as err:
+        async with _client() as gateway:
+            return await gateway.post("/v1/run-grants", json=body)
+    except remote.Unreachable as err:
         raise RunGrantError(f"no HTTP Gateway at {GATEWAY_URL}: {err}", None) from err
-    if response.status_code != 200:
-        raise RunGrantError(
-            f"the HTTP Gateway refused the run grant ({response.status_code}): {_detail(response)}",
-            response.status_code,
-        )
-    return response.json()
+    except remote.Refused as err:
+        raise RunGrantError(f"the HTTP Gateway refused the run grant ({err.status}): {err.detail}", err.status) from err
 
 
 async def get(run_id: str) -> dict[str, Any] | None:
     """GET /v1/run-grants/{run_id}, or None when the grant is gone or the gateway is unreachable."""
     try:
-        async with _client() as client:
-            response = await client.get(f"/v1/run-grants/{run_id}")
-    except httpx.HTTPError:
+        async with _client() as gateway:
+            return await gateway.get(f"/v1/run-grants/{run_id}")
+    except (remote.Unreachable, remote.Refused):
         return None
-    return response.json() if response.status_code == 200 else None
 
 
 async def revoke(run_id: str) -> dict[str, Any]:
     """DELETE /v1/run-grants/{run_id}. Revoking a grant that is gone succeeds with revoked false."""
     try:
-        async with _client() as client:
-            response = await client.delete(f"/v1/run-grants/{run_id}")
-    except httpx.HTTPError as err:
+        async with _client() as gateway:
+            return await gateway.delete(f"/v1/run-grants/{run_id}")
+    except remote.Unreachable as err:
         raise RunGrantError(f"no HTTP Gateway at {GATEWAY_URL}: {err}", None) from err
-    if response.status_code != 200:
+    except remote.Refused as err:
         raise RunGrantError(
-            f"the HTTP Gateway did not revoke the run grant ({response.status_code}): {_detail(response)}",
-            response.status_code,
-        )
-    return response.json()
+            f"the HTTP Gateway did not revoke the run grant ({err.status}): {err.detail}", err.status
+        ) from err

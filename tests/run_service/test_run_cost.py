@@ -23,7 +23,8 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 
-from meta_harness import db, migrations, retrying
+from meta_harness import db, migrations
+from meta_harness import remote
 from meta_harness.run_service import activities, run_grants
 from meta_harness.run_service.shared import AttemptRecord, Candidate, HarnessRequest, RunTaskInput, TaskStatusRequest
 from meta_harness.run_service.workflows import RunTask
@@ -94,9 +95,8 @@ class Gateway:
 def gateway(monkeypatch):
     fake = Gateway()
 
-    def client() -> httpx.AsyncClient:
-        transport = retrying.async_transport(httpx.MockTransport(fake.handle))
-        return httpx.AsyncClient(base_url="http://gateway", transport=transport)
+    def client() -> remote.Remote:
+        return remote.connect("gateway", "http://gateway", transport=httpx.MockTransport(fake.handle))
 
     monkeypatch.setattr(run_grants, "_client", client)
 
