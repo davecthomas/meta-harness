@@ -50,7 +50,7 @@ inside the interface is the implementer's.
 | 11 | [Inbound API](service-classes/11-inbound-api.md) | One middleware, shared dependencies | 1, 3 | 0.3 |
 | 12 | [Console loading](service-classes/12-console-loading.md) | Query cache, invalidation by key | 11 | 0.4 |
 
-A page is 500 words. This overview is 1.2 pages.
+A page is 500 words. This overview is 1.6 pages.
 
 A class's interface and ratchet land first, and its callers move in small pull requests after. The next class
 starts once the interface it needs is live. A class's hidden values or old copies are deleted when their last
