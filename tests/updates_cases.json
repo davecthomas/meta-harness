@@ -71,6 +71,24 @@
    "formal.medium": "This goal just changed. I am writing what changed."
   }
  },
+ "paused": {
+  "kind": "updates_paused",
+  "raw": "",
+  "refs": [],
+  "text": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
+   "balanced.low": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
+   "balanced.medium": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
+   "casual.high": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
+   "casual.low": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
+   "casual.medium": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
+   "formal.high": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
+   "formal.low": "I wrote this before the goal was paused. Resume the goal to have it carry on.",
+   "formal.medium": "I wrote this before the goal was paused. Resume the goal to have it carry on."
+  }
+ },
  "replaced": {
   "kind": "updates_replaced",
   "raw": "",

@@ -2129,6 +2129,8 @@ def create_app(
             # The goal has had every update the configuration allows: no more is written, and the panel says so
             # in place of saying one is on its way.
             "capped": bool(written) and int(written[0].get("number") or 0) >= most,
+            # A paused goal gets no update: the panel says its latest one is from before the pause.
+            "paused": goal["status"] == "paused" and bool(written),
             # The panel's own sentences about its updates, as the server says them (said.py UPDATES).
             "says": plain_words.updates_served(
                 {

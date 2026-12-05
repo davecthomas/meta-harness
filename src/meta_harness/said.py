@@ -1182,6 +1182,7 @@ UPDATES: dict[str, Kind] = {
     "replanning": Kind(
         "I am writing a new version of the plan.", "Nothing about the plan needs you until the new one is ready."
     ),
+    "paused": Kind("I wrote this before the goal was paused.", "Resume the goal to have it carry on."),
     "capped": Kind(
         "This goal has had its {most} updates, so I write no more for it.",
         "Raise Most updates a goal may have, under Configuration, Planning, to have more written.",

@@ -48,6 +48,8 @@ export interface PlannerUpdatesRead {
   needs?: Need[];
   // The goal has had every update the configuration allows, so no more is written for it.
   capped?: boolean;
+  // The goal is paused and the latest update is from before the pause.
+  paused?: boolean;
   // The panel's own sentences about its updates, by name (said.py UPDATES): first, moved, acted, replaced,
   // replanning and capped.
   says?: Record<string, Served>;
@@ -218,7 +220,10 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
                 <AiTyping />
               </Stack>
             ) : latest ? (
-              <Text size="xl" fw={650} lh={1.3} data-testid="planner-headline">{latest.headline}</Text>
+              <>
+                {read.paused && <Text size="sm" c="dimmed" data-testid="planner-paused"><Said served={says.paused} inline /></Text>}
+                <Text size="xl" fw={650} lh={1.3} data-testid="planner-headline">{latest.headline}</Text>
+              </>
             ) : (
               <Text size="sm"><Said served={says.first} inline /></Text>
             )}

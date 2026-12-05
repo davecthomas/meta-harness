@@ -247,7 +247,11 @@ def test_the_planner_panels_sentences_are_served_and_the_consoles_cases_are_the_
     for name, one in served.items():
         assert said.breaks(one["text"]) == [], name
         assert said.sentences(one["text"]) <= 2, name
-        assert "I am" in one["wordings"]["formal.low"] or "I " not in one["text"] or name in ("replaced", "capped")
+        assert (
+            "I am" in one["wordings"]["formal.low"]
+            or "I " not in one["text"]
+            or name in ("replaced", "capped", "paused")
+        )
     assert "version 1" in served["replaced"]["text"] and "version 2" in served["replaced"]["text"]
     assert "60 updates" in served["capped"]["text"] and "writing" not in served["capped"]["text"]
     listed = json.loads((Path(__file__).parent / "updates_cases.json").read_text())
