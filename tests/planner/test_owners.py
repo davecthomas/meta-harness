@@ -11,6 +11,7 @@ from meta_harness import db, owners
 from meta_harness.planner import service as planner_service
 from meta_harness.planner.service import create_app
 from .test_planner import REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
+from meta_harness import work
 
 pytestmark = pytest.mark.db
 OPERATOR = {"Authorization": "Bearer op-key"}
@@ -39,7 +40,7 @@ def console():
     )
     with TestClient(app) as client:
         yield client
-    owners.ask_as(None)
+    work.Work.from_request(None).begin()
 
 
 def _goal(client, headers: dict, statement: str = "Add exports.") -> dict:
@@ -166,10 +167,10 @@ def test_each_user_has_their_own_overview_report_and_an_operators_key_has_its_ow
     from meta_harness.planner import overview
 
     every = overview.Overviews(Events(), FakeTasks())
-    with owners.acting_as("ana@example.com"):
+    with work.current().seen_by("ana@example.com").run():
         anas = every.mine()
         assert every.mine() is anas and anas.owner == "ana@example.com"
-    with owners.acting_as("bo@example.com"):
+    with work.current().seen_by("bo@example.com").run():
         assert every.mine() is not anas and every.mine().owner == "bo@example.com"
     assert every.mine().owner is None, "an operator's key names no user"
 

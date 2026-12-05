@@ -9,13 +9,14 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, owners
+from meta_harness import db
 from meta_harness.config import store as config_store
 from meta_harness.planner import similar_goals
 from meta_harness.planner.service import create_app
 from meta_harness.supervisor import ledger
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
+from meta_harness import work
 
 pytestmark = pytest.mark.db
 
@@ -39,7 +40,7 @@ def test_new_goals_similar_goals_are_the_askers_own_and_never_another_users():
     ana, bo = _user("ana"), _user("bo")
     hers, his = _goal_of(ana, "Ana's secret launch"), _goal_of(bo, "Bo's work")
 
-    with owners.acting_as(bo):
+    with work.current().seen_by(bo).run():
         seen = {g["id"] for g in similar_goals.open_goals()}
         assert his in seen and hers not in seen
         assert similar_goals._sees(his) and not similar_goals._sees(hers)
@@ -59,7 +60,7 @@ def test_the_task_managers_record_is_read_for_the_askers_own_goals_only():
             }
         )  # fmt: skip
 
-    with owners.acting_as(bo):
+    with work.current().seen_by(bo).run():
         assert {r["goal_id"] for r in ledger.read(limit=500)} == {his}
         assert ledger.read(goal_id=hers) == [], "naming another user's goal answers nothing"
     assert {hers, his} <= {r["goal_id"] for r in ledger.read(limit=500)}

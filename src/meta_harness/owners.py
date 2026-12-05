@@ -4,8 +4,8 @@ Every goal has one owner: the user who created it. Everything made for a goal (i
 events, costs) is its owner's. A console user reads and acts on their own goals only, and a goal they do not
 own answers as if it did not exist (docs/specs/multi-user.md).
 
-The check is held in one place. A service's request handling names who is asking (`ask_as`), once, where it
-reads the caller's identity. The stores read it (`asking`) and leave out what that user may not see. So a new
+The check is held in one place. A service's request handling names who is asking (`work.Work.from_request`),
+once, where it reads the caller's identity. The stores read it (`asking`) and leave out what that user may not see. So a new
 route that reads a goal through its store is filtered without naming the user itself.
 
 Only a console user is held to it: a request the edge forwards for a signed-in person. A service's own work
@@ -19,8 +19,6 @@ events and costs: an admin is the sysadmin. `may_see`, `goal_clause` and `event_
 follows from them.
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
@@ -29,7 +27,7 @@ _asking: ContextVar[str | None] = ContextVar("mh_asking", default=None)
 # They also see what belongs to no goal: the deployment's own tasks and events, such as a deploy's smoke task
 # or a change of configuration.
 _admin: ContextVar[bool] = ContextVar("mh_asking_admin", default=False)
-# Whether this work named who it is for (ask_as or acting_as), nobody included. Work that never named anyone, such
+# Whether this work named who it is for (meta_harness.work), nobody included. Work that never named anyone, such
 # as a loop a service starts, is told apart by it from a service's own request.
 _named: ContextVar[bool] = ContextVar("mh_asking_named", default=False)
 
@@ -50,19 +48,11 @@ def for_sysadmin(goal: dict[str, Any]) -> bool:
     return goal.get("audience") == SYSADMIN
 
 
-def ask_as(user: str | None, role: str | None = None) -> None:
-    """Names the console user this request is for, or nobody for a service's own work, and their role as the
-    edge sends it. It holds for the request's own task and for the threads and tasks started from it."""
-    _asking.set(user.strip().lower() if user and user.strip() else None)
-    _admin.set(role == "admin")
-    _named.set(True)
-
-
 # What a service sends another when it calls for a console user: the user, and whether they are an admin. The
 # edge names the user with X-MH-Actor and X-MH-Role. A service calling a second service inside that user's
 # request sent neither, so the second answered as for a service's own work, with every user's rows: the
 # planner's search, activity and pull request routes read the task service that way and showed any user's
-# tasks. So every service-to-service client adds these (for_headers) and every service reads them (ask_for).
+# tasks. So every service-to-service client adds these (for_headers) and every service reads them (work.py).
 FOR_USER, FOR_ADMIN = "X-MH-For", "X-MH-For-Admin"
 
 
@@ -82,41 +72,6 @@ SERVICE_ACTORS = ("supervisor", "planner", "scheduler", "sweep")
 def is_service_actor(actor: str | None) -> bool:
     """Whether this name is one a service acts under for itself."""
     return bool(actor) and str(actor).strip().lower() in SERVICE_ACTORS
-
-
-def ask_for(actor: str | None, role: str | None, for_user: str | None, for_admin: str | None) -> None:
-    """Names who a request is for, as ask_as does.
-
-    A request with a role is the edge's, for the signed-in user it names (actor, role): the edge sends a role
-    on everything it forwards, and no service does. One with no role is a service's. It is for the user that
-    service called for (for_user, for_admin) when it names one. With no such user, a service acting under its
-    own name (SERVICE_ACTORS) reads everything: the Task Manager's raise of a held task's limit named
-    `supervisor`, was read as a console user who owns no goal, and answered 404 for every task. Any other
-    actor is held to their own goals, as before."""
-    named_actor = bool(actor and actor.strip())
-    if named_actor and role is not None:
-        ask_as(actor, role)
-    elif for_user and for_user.strip():
-        ask_as(for_user, "admin" if for_admin == "1" else None)
-    elif named_actor and not is_service_actor(actor):
-        ask_as(actor, None)
-    else:
-        ask_as(None)
-
-
-@contextmanager
-def acting_as(user: str | None, admin: bool = False) -> Iterator[None]:
-    """For a service's own work done for one owner, such as their Overview report written between visits:
-    inside it, the stores read what that owner may see."""
-    token = _asking.set(user.strip().lower() if user and user.strip() else None)
-    role = _admin.set(admin)
-    named = _named.set(True)
-    try:
-        yield
-    finally:
-        _asking.reset(token)
-        _admin.reset(role)
-        _named.reset(named)
 
 
 def asking_admin() -> bool:

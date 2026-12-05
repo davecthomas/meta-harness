@@ -10,10 +10,8 @@ in an event.
 
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import time
-from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -39,21 +37,6 @@ class ActingError(errors.OutsideError, RuntimeError):
 def current() -> str:
     """The operator the running work acts as; empty for the GitHub App."""
     return _acting.get()
-
-
-def use(identity: str | None) -> None:
-    """From here on, this piece of work acts as the operator; empty or None for the GitHub App."""
-    _acting.set(identity or "")
-
-
-@contextlib.contextmanager
-def as_operator(identity: str | None) -> Iterator[None]:
-    """Acts as the operator inside the block."""
-    token = _acting.set(identity or "")
-    try:
-        yield
-    finally:
-        _acting.reset(token)
 
 
 def of_goal(goal_id: str | None) -> str:

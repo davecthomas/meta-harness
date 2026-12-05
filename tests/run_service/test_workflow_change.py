@@ -10,6 +10,7 @@ from meta_harness.run_service import code_host
 from meta_harness.supervisor import failures
 
 from .test_code_host import _git, origin, run_dir  # noqa: F401 - fixtures
+from meta_harness import work
 
 WORKFLOW = ".github/workflows/ci.yml"
 
@@ -237,11 +238,11 @@ async def test_why_an_access_may_not_change_workflows_names_what_to_do(monkeypat
     monkeypatch.setattr(code_host, "apps", lambda: apps)
     for who, granted, expected in (("", True, ""), ("", False, "Workflows: read and write")):
         apps.granted = granted
-        with acting.as_operator(who):
+        with work.current().acting(who).run():
             why = await code_host.why_no_workflows("o/r")
         assert (why == "") if not expected else expected in why
     for may, expected in ((True, ""), (False, "Press Reconnect GitHub in Settings")):
         monkeypatch.setattr(acting, "may_change_workflows", lambda who, may=may: may)
-        with acting.as_operator("dave@example.test"):
+        with work.current().acting("dave@example.test").run():
             why = await code_host.why_no_workflows("o/r")
         assert (why == "") if not expected else expected in why

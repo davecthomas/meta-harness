@@ -8,6 +8,7 @@ import pytest
 from meta_harness import db, owners
 
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401
+from meta_harness import work
 
 pytestmark = pytest.mark.db
 
@@ -35,7 +36,7 @@ def _goal_of(owner: str) -> str:
 @pytest.fixture(autouse=True)
 def nobody_asking():
     yield
-    owners.ask_as(None)
+    work.Work.from_request(None).begin()
 
 
 def _made(api, owner: str, **fields) -> dict:  # noqa: F811
@@ -149,10 +150,10 @@ def test_the_clients_carry_the_asking_user_and_nothing_for_a_services_own_work(m
 
     tasks.get("t-1")
     reader.read(0, 1)
-    with owners.acting_as("Bo@Example.com"):
+    with work.current().seen_by("Bo@Example.com").run():
         tasks.get("t-1")
         reader.read(0, 1)
-    with owners.acting_as("root@example.com", admin=True):
+    with work.current().seen_by("root@example.com", admin=True).run():
         tasks.get("t-1")
 
     assert seen == [
@@ -165,19 +166,19 @@ def test_the_clients_carry_the_asking_user_and_nothing_for_a_services_own_work(m
 
 
 def test_the_edges_word_comes_before_a_services_and_an_admin_is_one_only_when_said():
-    owners.ask_for("ana@example.com", "user", "bo@example.com", "1")
+    work.Work.from_request("ana@example.com", "user", "bo@example.com", "1").begin()
     assert (owners.asking(), owners.asking_admin()) == ("ana@example.com", False)
-    owners.ask_for(None, None, "bo@example.com", "1")
+    work.Work.from_request(None, None, "bo@example.com", "1").begin()
     assert (owners.asking(), owners.asking_admin()) == ("bo@example.com", True)
-    owners.ask_for(None, None, None, "1")
+    work.Work.from_request(None, None, None, "1").begin()
     assert (owners.asking(), owners.asking_admin()) == (None, False), "nobody named: no admin either"
     # A service that calls for a user names that user as the actor too: the user it calls for decides, with
     # their admin flag, which the actor alone lost.
-    owners.ask_for("bo@example.com", None, "bo@example.com", "1")
+    work.Work.from_request("bo@example.com", None, "bo@example.com", "1").begin()
     assert (owners.asking(), owners.asking_admin()) == ("bo@example.com", True)
-    owners.ask_for("supervisor", None, "bo@example.com", None)
+    work.Work.from_request("supervisor", None, "bo@example.com", None).begin()
     assert owners.asking() == "bo@example.com", "a service's name never widens what its user reads"
-    owners.ask_for("supervisor", "user", None, None)
+    work.Work.from_request("supervisor", "user", None, None).begin()
     assert owners.asking() == "supervisor", "with a role it came from the edge, and is a console user"
 
 

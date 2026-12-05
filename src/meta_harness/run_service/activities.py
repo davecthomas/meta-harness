@@ -81,6 +81,7 @@ from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import workflow_changes
 from meta_harness import environment
+from meta_harness import work
 from meta_harness.run_service.shared import (
     DeliverRequest,
     INLINE_TEMPLATE,
@@ -724,7 +725,7 @@ async def _written(kind: str, texts: list[str], task_id: str, **extra: Any) -> l
             activity.logger.warning("a %s text was left out of its post: %s", kind, err, extra={"problem": "work"})
             return await outbound.prepare(WITHHELD, outbound.Context(where.destination, where.kind, outbound.FIXED))
 
-    with user_keys.paying_for(owner or None):
+    with work.current().paid_by(owner or None).run():
         checked = list(await asyncio.gather(*(one(text) for text in texts)))
     payload = writing.record(kind, outbound.writing_outcomes(checked), **extra)
     if payload and task_id:
@@ -1578,9 +1579,8 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
         waited += CHECKS_POLL_SECONDS
     if request.task_id:
         # The repo's deploy check as the task's goal's owner set it, else the registry's.
-        from meta_harness import user_keys
 
-        with user_keys.paying_for(((await _who_pays(request.task_id)) or {}).get("owner")):
+        with work.current().paid_by(((await _who_pays(request.task_id)) or {}).get("owner")).run():
             skipped = {run.name for run in runs if run.conclusion == "skipped"}
             live = await asyncio.to_thread(_live, request.repo, result, skipped)
         if inherited:

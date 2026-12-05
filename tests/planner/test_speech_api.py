@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import said, user_keys
 from meta_harness.planner import speech_api
+from meta_harness import work
 
 
 class Gateway(httpx.AsyncBaseTransport):
@@ -68,7 +69,7 @@ def test_a_caller_with_no_model_key_still_reads_which_keys_turn_it_on(served, mo
     monkeypatch.setenv("MH_USER_KEYS", "file:/tmp/none")
     user_keys.install(no_keys)
     gateway = Gateway(["openai", "google"])
-    with user_keys.paying_for("dave@example.test"):
+    with work.current().paid_by("dave@example.test").run():
         found = served(gateway).get("/v1/me/speech").json()
     # The deployment's own keys are not the caller's: nothing is set for them.
     assert not found["enabled"] and [p["name"] for p in found["providers"]] == ["OpenAI", "Google"]
@@ -78,7 +79,7 @@ def test_a_caller_with_no_model_key_still_reads_which_keys_turn_it_on(served, mo
 def test_a_recording_is_sent_under_the_callers_profile_and_its_text_comes_back(served):
     user_keys.install(lambda email: "aiapi-profile-dave")
     gateway = Gateway(["google"])
-    with user_keys.paying_for("dave@example.test"):
+    with work.current().paid_by("dave@example.test").run():
         answer = served(gateway).post(
             "/v1/me/speech", content=b"sound", headers={"Content-Type": "audio/webm;codecs=opus"}
         )

@@ -17,6 +17,7 @@ from meta_harness.planner import store
 from meta_harness.planner.service import create_app
 
 from .test_planner import REPO, Events, FakeTasks, FakeTracker, _label, _no_title, _number, migrated, registry  # noqa: F401
+from meta_harness import work
 
 pytestmark = pytest.mark.db
 
@@ -33,7 +34,7 @@ def _user(name: str) -> str:
 @pytest.fixture(autouse=True)
 def nobody_asking():
     yield
-    owners.ask_as(None)
+    work.Work.from_request(None).begin()
 
 
 @pytest.fixture

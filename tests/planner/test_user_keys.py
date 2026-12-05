@@ -13,6 +13,7 @@ from meta_harness.planner import user_keys_api
 from meta_harness.planner.service import create_app
 
 from .test_planner import Events, FakeTasks, FakeTracker, _no_title, migrated, registry  # noqa: F401
+from meta_harness import work
 
 pytestmark = pytest.mark.db
 KEY = "sk-ant-" + "a1B2" * 10 + "WXYZ"
@@ -335,7 +336,6 @@ def test_a_users_own_keys_pay_an_admin_with_none_uses_the_deployments_and_anyone
 
 def test_a_model_call_to_the_gateway_names_the_payers_profile_and_no_other_call_does(keys):
     """Every HTTP client passes one place, so no caller names a profile itself."""
-    from meta_harness import owners
 
     client, _, _, _ = keys
     ana = _user("ana")
@@ -346,15 +346,15 @@ def test_a_model_call_to_the_gateway_names_the_payers_profile_and_no_other_call_
         user_keys.stamp(request)
         return request.headers.get(user_keys.PROFILE_HEADER)
 
-    with user_keys.paying_for(ana):
+    with work.current().paid_by(ana).run():
         assert stamped("http://gateway.test/v1/structured") == user_keys.user_id(ana)
         assert stamped("http://gateway.test/v1/conversations/turn") == user_keys.user_id(ana)
         assert stamped("http://gateway.test/v1/embeddings") is None, "a call the gateway takes no profile on"
         assert stamped("http://elsewhere.test/v1/structured") is None, "not the gateway"
         assert stamped("http://gateway.test/v1/structured", token="a-runs-grant-key") is None, "the grant names it"
-    with user_keys.paying_for(None):
+    with work.current().paid_by(None).run():
         assert stamped("http://gateway.test/v1/structured") is None, "the deployment's own work, named as such"
-    with owners.acting_as(None):
+    with work.current().seen_by(None).run():
         assert stamped("http://gateway.test/v1/structured") is None, "a service's own request"
     # Work that names nobody, not even the deployment, would put a user's work on the deployment's keys.
     # In a context that never named anyone, as a loop a service starts: another test's request may have named
@@ -362,9 +362,9 @@ def test_a_model_call_to_the_gateway_names_the_payers_profile_and_no_other_call_
     with pytest.raises(user_keys.NoPayer, match="named nobody to pay"):
         contextvars.Context().run(stamped, "http://gateway.test/v1/structured")
     assert stamped("http://elsewhere.test/v1/structured") is None, "only a model call to the gateway is refused"
-    with owners.acting_as(ana):
+    with work.current().seen_by(ana).run():
         assert stamped("http://gateway.test/v1/structured") == user_keys.user_id(ana), "a console user pays"
-    with user_keys.paying_for(_user("bo")), pytest.raises(user_keys.NoKeys):
+    with work.current().paid_by(_user("bo")).run(), pytest.raises(user_keys.NoKeys):
         stamped("http://gateway.test/v1/structured")
 
 
@@ -492,7 +492,7 @@ def test_a_jobs_first_model_is_the_first_the_payer_has_a_key_for(jobs, monkeypat
     ana, root = _user("ana"), _user("root")
     client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(ana))
     # monkeypatched call_models answers the same list; usable_models filters it for whoever pays.
-    with user_keys.paying_for(ana):
+    with work.current().paid_by(ana).run():
         assert ai_models.first_model("report") == "openai-responses:gpt-5.6-luna"
         assert ai_models.with_model("report", {"max_response_tokens": 5}) == {
             "max_response_tokens": 5,

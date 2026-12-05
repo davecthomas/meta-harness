@@ -62,6 +62,7 @@ from meta_harness.supervisor.rules import (
 )
 from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 from meta_harness.tasks.client import TaskApiError, TaskClient
+from meta_harness import work
 
 log = logging.getLogger("meta_harness.supervisor")
 
@@ -185,7 +186,7 @@ class Supervisor:
         goals: dict[str, dict | None] = {}
         by_id = {task["id"]: task for task in found}
         for task in found:
-            acting.use(await asyncio.to_thread(acting.of_goal, task.get("goal_id")))
+            work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
             result.looked_at += 1
             try:
                 goal = await self._goal(task.get("goal_id"), goals)
@@ -474,7 +475,7 @@ class Supervisor:
         try:
             # The task's goal's owner's keys pay for the model that reads its failure.
             owner = await asyncio.to_thread(owners.owner_of_goal, task.get("goal_id"))
-            with user_keys.paying_for(owner or None):
+            with work.current().paid_by(owner or None).run():
                 kind, why, model, cost = await self.diagnoser(reason)
         except user_keys.NoKeys as err:
             # The goal's owner has no model key: theirs to add, at every level (rules.PERMISSIONS).

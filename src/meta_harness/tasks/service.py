@@ -35,6 +35,7 @@ from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
 from meta_harness.said import capped
+from meta_harness import work
 
 
 class Events(Protocol):
@@ -328,10 +329,10 @@ def create_app(
         if label := auth.label_for(key, services):
             auth.not_system(actor)
             auth.not_system(for_user)
-            owners.ask_for(actor, role, for_user, for_admin)
+            work.Work.from_request(actor, role, for_user, for_admin).begin()
             return Caller(label, service=True, actor=actor or label)
         if label := auth.label_for(key, callers):
-            owners.ask_as(None)
+            work.Work.from_request(None).begin()
             return Caller(label, service=False, actor=label)
         raise HTTPException(status_code=401, detail="unknown API key")
 

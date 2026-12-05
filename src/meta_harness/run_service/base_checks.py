@@ -27,6 +27,7 @@ from temporalio.exceptions import ApplicationError
 from meta_harness import db, fallback
 from meta_harness.run_service import code_host, events, sandbox
 from meta_harness.run_service.shared import ref_for
+from meta_harness import work
 
 # How long one check may run on the base before it counts as failing.
 CHECK_SECONDS = fallback.seconds("MH_BASE_CHECK_SECONDS", 1200.0)
@@ -88,13 +89,12 @@ async def _checks_for(request: BaseChecksRequest) -> tuple[list[str], str]:
     result. A user's own checks are kept under a name of their own (`owner/repo#user`). Kept under the repo's
     name, a command of theirs that altered the checkout decided the result of the checks after it, and another
     user's task on the same commit was told a check failed, or passed, on that say-so."""
-    from meta_harness import user_keys
     from meta_harness.run_service import activities
 
     owner = ((await activities._who_pays(request.task_id)) or {}).get("owner")
-    with user_keys.paying_for(owner):
+    with work.current().paid_by(owner).run():
         theirs = await asyncio.to_thread(standing_checks, request.repo)
-    with user_keys.paying_for(None):
+    with work.current().paid_by(None).run():
         shared = await asyncio.to_thread(standing_checks, request.repo)
     own = bool(owner) and theirs != shared
     return theirs, f"{request.repo}#{str(owner).lower()}" if own else request.repo

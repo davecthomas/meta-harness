@@ -77,6 +77,9 @@ is. Its Classes section lists the main classes.
   `Fault` (Muxxy is wrong). The kind sets the API's status, whether an activity is retried and the mark for
   Muxxy Health, so no route, activity or log call decides those again. `tests/test_errors.py` fails a class
   outside the family.
+- Who a piece of work is for, who pays for it and who it acts as on the code host are said with a `Work`
+  (`src/meta_harness/work.py`): `Work.from_request`, `Work.for_goal`, `Work.for_task`, `Work.as_user` or
+  `Work.for_deployment`, then `run()`. Nothing else sets those values; `tests/test_work.py` fails code that does.
 - Every text written for people to a tracker or the code host goes through
   `outbound.prepare` (`src/meta_harness/outbound/`): it redacts credentials
   when the task policy turns that on, runs

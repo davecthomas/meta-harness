@@ -158,6 +158,7 @@ from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
 from meta_harness.health import summary as health_summary
+from meta_harness import work
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -460,7 +461,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             goals = store.untitled(conn)
         for goal in goals:
-            with user_keys.paying_for(owners.owner_of(goal)):
+            with work.current().paid_by(owners.owner_of(goal)).run():
                 await title_one(goal)
 
     async def issues_to_plan(goal: dict) -> list:
@@ -600,7 +601,7 @@ def create_app(
         sweep, and the goal's page keeps the one before it."""
         for goal in only if only is not None else await listed(updates.goals, "updates"):
             try:
-                with user_keys.paying_for(owners.owner_of(goal)):
+                with work.current().paid_by(owners.owner_of(goal)).run():
                     await updates.write(goal, tasks, events, update_writer)
             except asyncio.CancelledError:
                 raise
@@ -653,7 +654,7 @@ def create_app(
                 # GitHub is done as the operator it acts as, for this goal's turn only. The identity a sweep set
                 # used to stay for whatever came next in the loop: the next goal's planning, or the daily read
                 # of security alerts, then read and wrote GitHub with another user's token.
-                with user_keys.paying_for(owners.owner_of(goal)), acting.as_operator(goal.get("acts_as")):
+                with work.Work.for_goal(goal).run():
                     result = await one(goal)
             except asyncio.CancelledError:
                 raise
@@ -717,7 +718,7 @@ def create_app(
                 # The canceled tasks of no goal, which no goal's sweep lists.
                 try:
                     # Tasks of no goal: the deployment's own work, which its keys pay for.
-                    with user_keys.paying_for(None):
+                    with work.current().paid_by(None).run():
                         await follow_up_goalless(tasks, events, host)
                 except Exception as err:  # noqa: BLE001 - logged; the next follow-up tries again
                     log.error("planner: the follow-up of tasks of no goal failed: %s: %s", type(err).__name__, err)
@@ -727,7 +728,7 @@ def create_app(
                 alerts_read_at = now
                 try:
                     # The deployment's own work: the GitHub App, never a user's token.
-                    with acting.as_operator(""), user_keys.paying_for(None):
+                    with work.Work.for_deployment("security alerts").run():
                         await security_alerts.file_all(tracker, events)
                 except Exception as err:  # noqa: BLE001 - logged; the next day's read tries again
                     log.error("planner: the read of security alerts failed: %s: %s", type(err).__name__, err)
@@ -880,11 +881,11 @@ def create_app(
         A console user the edge names is held to their own goals from here on (owners.py). It is a coroutine so
         that naming them holds for the handler: a plain function would run in a thread of its own."""
         if label := auth.label_for(key, operators):
-            owners.ask_as(None)
+            work.Work.from_request(None).begin()
             return label
         if label := auth.label_for(key, services):
             auth.not_system(actor)
-            owners.ask_as(actor, role)
+            work.Work.from_request(actor, role if role is not None else "").begin()
             return actor or label
         raise HTTPException(status_code=401, detail="unknown API key")
 
@@ -1018,7 +1019,7 @@ def create_app(
         none is asked for. Each must be in the registry or readable with the caller's own GitHub connection;
         404 otherwise. The rest of the request then reads GitHub as the caller when they have connected it."""
         connected = await asyncio.to_thread(acting.connected, who)
-        acting.use(who if connected else "")
+        work.current().acting(who if connected else "").begin()
         # A console user reads a repo with their own GitHub access, as their goals work with it. The registry
         # alone opens none to them: it once did, and a user with no connection read every registered repo's
         # issues and files through the GitHub App. An operator's key, and a deployment with no GitHub sign-in
@@ -1227,7 +1228,7 @@ def create_app(
         except code_host.CodeHostError as err:
             raise HTTPException(status_code=404, detail=str(err)) from err
         # The rest of this request reads and writes the pull request as the goal's operator, when it has one.
-        acting.use(await asyncio.to_thread(acting.of_goal, task.get("goal_id")))
+        work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
         return task, repo, number
 
     restart_checks_api.register(app, operator, task_pull, events)

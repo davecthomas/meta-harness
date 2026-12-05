@@ -20,6 +20,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from meta_harness import retrying, said, user_keys
 from meta_harness import errors
 from meta_harness import environment
+from meta_harness import work
 
 # The longest recording the console takes, and the most sound one call may carry: two minutes of speech is well
 # under a megabyte as browsers record it.
@@ -57,7 +58,7 @@ async def engines(transport: httpx.AsyncBaseTransport | None = None) -> dict[str
         names, mine = _listed(await _ask(transport))
     except user_keys.NoKeys:
         # The caller has no key at all. The list is still read, as the deployment, to say which keys turn it on.
-        with user_keys.paying_for(None):
+        with work.current().paid_by(None).run():
             names, mine = _listed(await _ask(transport))[0], []
     return {
         "enabled": bool(mine),

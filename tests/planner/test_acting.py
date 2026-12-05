@@ -10,6 +10,7 @@ from meta_harness.run_service.shared import PublishRequest
 
 from .test_github_connection import _connect, configured, reaching  # noqa: F401
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
+from meta_harness import work
 
 
 def _new_goal(client, headers) -> dict:
@@ -94,7 +95,7 @@ async def test_the_code_host_uses_the_acting_operator_and_the_app_for_everyone_e
     assert await code_host._token("acme/api", code_host.READ_CODE) == "ghs_app"
     with pytest.raises(code_host.CodeHostError):
         code_host.check_repo("acme/api")
-    with acting.as_operator("dave"):
+    with work.current().acting("dave").run():
         assert await code_host._github("acme/api", code_host.READ_CODE, "GET", "/x") == {"ok": True}
         assert await code_host._token("acme/api", code_host.WRITE_CODE) == "gho_dave"
         code_host.check_repo("acme/api")  # the operator's access decides: the repo needs no App
@@ -146,7 +147,7 @@ async def test_a_tracker_or_spec_read_uses_the_acting_operator_and_the_app_other
 
     monkeypatch.setattr(acting, "call", as_operator)
     await acting.github(Apps(), "acme/api", {}, "GET", "/repos/acme/api/issues")
-    with acting.as_operator("dave"):
+    with work.current().acting("dave").run():
         await acting.github(Apps(), "acme/api", {}, "GET", "/repos/acme/api/issues")
         with pytest.raises(github_app.GitHubAppError) as err:
             await acting.github(Apps(), "acme/api", {}, "GET", "/repos/acme/api/broken")
