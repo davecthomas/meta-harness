@@ -16,7 +16,6 @@ BUILDS = re.compile(r"\bhttpx\.(Async)?Client\(")
 NOT_MOVED = {
     "acting.py",
     "edge/app.py",
-    "edge/directory.py",
     "events/client.py",
     "github_app.py",
     "github_user.py",

@@ -21,7 +21,8 @@ from typing import Any
 
 import httpx
 
-from meta_harness import owners, retrying
+from meta_harness import owners
+from meta_harness import remote
 
 log = logging.getLogger("meta_harness.edge")
 # How long a read of the users serves requests before the edge reads again.
@@ -58,11 +59,12 @@ class Directory:
             )
         self.refresh_seconds = refresh_seconds
         self.http = (
-            httpx.Client(
-                base_url=base_url,
+            remote.connect_sync(
+                "planner",
+                base_url,
+                {**remote.bearer(service_key), "X-MH-Actor": "edge"},
+                transport=transport,
                 timeout=TIMEOUT_SECONDS,
-                transport=retrying.transport(transport, retrying.THROUGH_RESTART),
-                headers={"Authorization": f"Bearer {service_key}", "X-MH-Actor": "edge"},
             )
             if base_url
             else None
@@ -91,12 +93,10 @@ class Directory:
             # Whatever comes of it, do not ask again for a while: a planner that is down is not asked per request.
             self.read_at = time.monotonic()
             try:
-                found = self.http.get("/v1/admin/users").raise_for_status().json()["users"]
+                found = self.http.get("/v1/admin/users")["users"]
                 if not found and self.first:
                     seed = [{"email": email, "role": "admin"} for email in sorted(self.first)]
-                    found = (
-                        self.http.post("/v1/admin/users/seed", json={"users": seed}).raise_for_status().json()["users"]
-                    )
+                    found = self.http.post("/v1/admin/users/seed", json={"users": seed})["users"]
                     log.warning("handed the planner the console's first %d users", len(found))
                 if found:
                     self.users = {user["email"]: user for user in found}
@@ -146,9 +146,7 @@ class Directory:
 
     def _record(self, who: str) -> None:
         try:
-            self.http.post(
-                f"/v1/admin/users/{who}/signed-in", json={"first_name": self.first_names.get(who)}
-            ).raise_for_status()
+            self.http.post(f"/v1/admin/users/{who}/signed-in", json={"first_name": self.first_names.get(who)})
         except Exception as err:  # noqa: BLE001
             log.warning("could not record %s's sign-in: %s", who, err)
             self.unrecorded.add(who)
