@@ -1,0 +1,2548 @@
+# Muxxy Technical Design
+
+## What Muxxy is
+
+Muxxy is an open meta-harness. A **harness** is the program that runs an AI coding agent. It sends messages to a
+model, runs the tools the model asks for, and repeats. A **meta-harness** is the layer above. It decides what work to
+do, and picks a model and a harness for each piece. It runs them in isolation, and takes the result through review to
+a merge.
+
+A person gives Muxxy a **goal**: existing issues, a specification or a description. Muxxy turns the goal into
+**tasks**. Each task ends in a merged pull request, or with a reason and a next step. A task can take several
+**runs**. Each run is one agent working in its own sandbox. Muxxy works on many tasks at once, across one or more
+repositories. A task's failure does not stop unrelated tasks.
+
+This document starts with the whole system, then introduces each part and says why Muxxy uses it. The rules that
+govern decisions come next. The details of each part follow.
+
+## The canonical meta-harness
+
+A meta-harness needs the same roles whichever products fill them. In each box, the first line is the role. The bold
+text is what Muxxy uses for it.
+
+```mermaid
+flowchart TB
+    subgraph IN["People and work"]
+        UI["Operator interface<br/><b>Console and edge</b>"]
+        TRK["Issue tracker<br/><b>GitHub Issues, Jira or Muxxy's own</b>"]
+    end
+
+    subgraph CP["Control plane: decides what to do"]
+        PLAN["Planning and supervision<br/><b>Planner and Task Manager</b>"]
+        TASKS["Task records<br/><b>Task service</b>"]
+        SCHED["Scheduling<br/><b>Scheduler</b>"]
+    end
+
+    subgraph EX["Execution: keeps work going"]
+        WF["Durable workflows<br/><b>Temporal</b>"]
+        RUN["Task execution<br/><b>Run service worker</b>"]
+    end
+
+    subgraph REC["Records"]
+        EV["Event log<br/><b>Event service</b>"]
+        DB[("State and locks<br/><b>Postgres</b>")]
+    end
+
+    NET["Network control<br/><b>Egress proxy</b>"]
+    subgraph BOX["Isolation: one Docker sandbox per run"]
+        HAR["Agent harness<br/><b>pi and the harness server</b>"]
+    end
+
+    subgraph AI["Model access: ai-api-unified"]
+        ROUTE["Model routing<br/><b>ai-api-unified library, in the worker</b>"]
+        GW["Model gateway<br/><b>HTTP Gateway, built on ai-api-unified</b>"]
+    end
+
+    HOST["Code host<br/><b>GitHub</b>"]
+    PROV["Model providers<br/><b>Anthropic, OpenAI and others</b>"]
+
+    UI -->|goals and decisions| PLAN
+    TRK <-->|issues and progress| PLAN
+    PLAN -->|tasks| TASKS
+    TASKS -->|ready tasks| SCHED
+    SCHED -->|start, signal, cancel| WF
+    WF <-->|steps and results| RUN
+    CP -->|state and events| REC
+    RUN -->|state and events| REC
+    RUN -->|choose a model| ROUTE
+    RUN <-->|code, checks, reviews, merges| HOST
+    RUN <-->|work and results| NET
+    NET <-->|all sandbox traffic| HAR
+    NET -->|model turns| GW
+    PLAN -->|planning and writing calls| GW
+    ROUTE -->|classify| PROV
+    GW -->|model calls| PROV
+```
+
+The arrows show the main path. Each system's section below gives its other connections.
+
+- **The control plane's services decide, and its worker acts.** Temporal remembers each step, so a worker restart does
+  not lose a task's place.
+- **ai-api-unified is in both model paths.** The worker uses the library to route a task. The HTTP Gateway uses it for
+  every agent turn and the control plane's other model calls.
+- **The sandbox is outside the trusted part.** Muxxy gives it no provider key or code-host credential. Its connections
+  outside its own network go through the egress proxy.
+- **Only the control plane writes to the code host.** The control plane includes the worker.
+
+## From a goal to a merged pull request
+
+This is the usual path for a goal with a plan and automatic merging:
+
+1. An operator creates a goal in the console. The planner starts a planning run. Planning uses the same path as any
+   other run, but publishes no code.
+2. The operator approves the plan. At the YOLO level, the planner approves it. The planner then creates the plan's
+   issues in the goal's tracker or in Muxxy.
+3. A planner sweep reads the goal's issues and sizes them. Each ready issue becomes a task.
+4. The scheduler checks limits and locks the paths a task will change. It then starts the task's Temporal workflow.
+5. The worker asks the ai-api-unified router for a model tier, its candidates and a thinking level. A candidate names
+   a model and a harness.
+6. The worker clones the repository and starts a sandbox. It gets the run a temporary model key from the HTTP
+   Gateway, then sends the work to the harness server.
+7. pi does the work. Each model turn goes through the egress proxy and the HTTP Gateway to a provider. If a candidate
+   fails in a way another could avoid, the next one tries.
+8. The worker removes the sandbox, then commits and pushes the changes. It opens a pull request.
+9. The worker waits for the repository's checks. A different model reviews the pull request. Findings and failed
+   checks go to fix runs, within limits.
+10. After a clean review, the worker merges exactly the commit that was reviewed. A merge asked for directly uses the
+    pull request's latest commit, which may not have been reviewed. Sensitive files need a person or a security
+    review first.
+11. The worker watches the checks on the merge commit, deploys included. A failure that the task caused can start a
+    fix run. When the checks pass, the task is closed. The next sweep decides whether the goal is met.
+
+[Run lifecycle](#run-lifecycle) gives the exceptions.
+
+## Components
+
+| Component | Purpose | Code |
+|---|---|---|
+| Planner | Plans goals, turns issues into tasks, and serves configuration and costs | `planner/`, `config/`, `costs/` |
+| Task Manager | Acts on stuck tasks. Code and events call it `supervisor`. It runs in the planner's process. | `supervisor/` |
+| Task service | Stores each task and its status | `tasks/` |
+| Scheduler | Decides when a task starts, passes on cancels and messages, and owns the kill switch | `scheduler/` |
+| Run service worker | Runs each task's Temporal workflow and its activities | `run_service/` |
+| Event service | Keeps the ordered record of what happened | `events/` |
+| Console and edge | The web app, sign-in and the API's entry point | `console/`, `edge/` |
+| Harness image | pi, the harness server and Muxxy's extension | `images/harness-pi/` |
+| Egress proxy | Controls sandbox connections | `samples/temporal-run-task/egress-proxy/` |
+| ai-api-unified | Model routing, provider access, and model and price data | the `ai-api-unified` repo |
+| HTTP Gateway | ai-api-unified over HTTP, with run grants and spend checks | the `ai-api-unified-http` repo |
+
+The Python packages are in `src/meta_harness/`. [Classes](#classes) lists the main classes.
+
+## Muxxy's services
+
+Muxxy's own control plane is four API services and a worker. The **planner** turns goals into tasks. The **task
+service** stores them. The **scheduler** decides when they start. The **run service worker** does the work, and the
+**event service** records it. The **Task Manager** runs inside the planner and acts on stuck tasks.
+
+**Why they are separate.** An update restarts these services one at a time. Their state is in Postgres, and each
+workflow's history is in Temporal, so a service continues from there after a restart. The planner checks
+goals every minute, and the scheduler checks tasks every three seconds. Both intervals are defaults.
+
+**Connections.** The planner sends tasks to the task service. The scheduler reads them and starts workflows in
+Temporal. The worker takes its work from Temporal and updates the task service. The edge forwards the console's
+requests to the API services.
+
+**When one fails.** systemd restarts it. An error in one goal's sweep does not stop the others. A failed scheduler or
+Task Manager pass is logged, and the next pass runs. If a workflow cannot start, the scheduler releases the task's
+lock and tries again. If an admitted or running task has had no workflow for three minutes, the Task Manager recovers
+it. It does this up to three times, and the next recovery fails the task.
+
+### Configuration
+
+Configuration is versioned JSON. Admins edit it in the console, and the planner serves it. `config/kinds.py` lists its
+kinds. `config.config_version` keeps every version, and `config.active` the active one. The shipped files supply the
+first versions.
+
+- With `MH_CONFIG_SOURCE=db`, as in production, services read the active versions. Otherwise they read the files.
+- `ai_models` holds every model and the `router` section. Services take models from it, not from `tiers`.
+- The classifiers, each coding tier and each other AI job have their own `allowed` list (`config/ai_models.py`). A save
+  is refused if one of them uses a model outside its list, or a list has a model the library doesn't know for that
+  work. An older version's single list is converted when read. Each new list gets the models already in use there.
+  The router that services read has no `allowed` lists.
+- Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
+  reviewer pair needs an existing profile. A profile that is in use cannot be removed.
+- A saved version is active at once and records `config_changed` with who saved it. Routing uses the
+  version active when it runs. A candidate it has already picked keeps its model and profile. Other changes can affect
+  running tasks, such as one to `remedies.rerun_checks`. A rollback is a new version and gets the same checks.
+- At startup, the planner adds new shipped entries as versions with origin `shipped`. An admin's change or removal
+  stays. Locked skills always match their shipped files. Tiers are never added, since that would change routing.
+  `config/store.py` has the rules.
+- `system_health` holds the sysadmin's System health settings (`health/settings.py`). Its first version is
+  `config/system_health.json`, fitted to the deployment so it passes the save's check. The planner falls back on a bad
+  `suggestions`, `file_issues` or `high.*`. Any other bad value turns System health off, and Needs you names it. The
+  planner never stops for one, since it serves the page that fixes it. After startup it checks the issue type and
+  the assignee against the tracker's lists, and a name they lack turns System health off too. An empty project,
+  issue type, repo or assignee keeps it off until set.
+
+## ai-api-unified
+
+ai-api-unified is an open Python library with one interface to several model providers. It also routes work to
+models, and holds their prices and lifecycle status. Muxxy runs the same version in two places. The worker uses the
+library directly to route tasks. The [HTTP Gateway](#http-gateway) is built on it and makes Muxxy's other model calls.
+**Every model call Muxxy makes goes through ai-api-unified.**
+
+**Why Muxxy uses it.** A meta-harness must choose between models, and use several providers without depending on one.
+ai-api-unified does that work, so Muxxy's workflows and its pi client have no code for any one provider's API.
+
+**What it adds:**
+
+- **Routing that can choose a harness.** `AiRouteClassifier` picks a task's tier, and returns its candidates and
+  thinking level. It never runs a candidate. So a candidate can name a harness profile with its model, such as
+  `harness:<profile>/<engine>:<model>`. Muxxy sets a floor and a ceiling for each task, then runs the candidates.
+- **Routing that survives a provider outage.** The shipped classifiers are OpenAI Decisions, Jev and Claude Haiku, in
+  that order. Each uses a different provider, and the library refuses two on the same one. If a classifier fails,
+  times out, refuses or names no known tier, the next one tries. If none picks a tier, the default tier is used. Muxxy
+  records which classifier decided, and what classifying cost.
+- **One format for agent work on every provider.** It converts turns, tool calls and results, structured answers,
+  thinking levels and prompt-cache settings. A conversation stays with one provider family. The next candidate starts
+  a new session.
+- **Costs that count prompt caching.** Its prices include cached input and both kinds of cache write. The gateway uses
+  them to price each turn, and checks the run's total before the next turn.
+- **One catalog of models.** Muxxy builds its lists of coding, embedding and classifier models from it. Saving AI
+  models checks them against these lists, and the library checks the router settings. Using a retired model is an
+  error. Prices come with the library's version and do not update by themselves.
+- **Each person's own provider keys.** A client can use one person's credentials. Response caches and rest periods for
+  failed models are kept apart by credential.
+- **A second model for single calls.** For some jobs that a person's keys pay for, the library can try another model.
+  It does this after an outage, a rate limit, a used-up quota or a rejected key. Agent runs have no such list. Muxxy
+  starts the next candidate in a new run.
+
+**Connections.** The worker passes the router a task's prompt and limits. When the goal's owner pays with their own
+keys, the worker sends the router document to the gateway's `POST /v1/route` with their profile, and the classifiers
+run on their keys, Jev on their TypeSafe key (`run_service/owner_route.py`). Otherwise the worker's own router calls
+the classifiers with the deployment's keys. The configuration service reads the model catalog. Shipped agent runs use Claude and
+OpenAI models. The gateway also has Gemini support, but no shipped model uses it.
+
+**When it fails.** A classifier that cannot be built, such as one with no key, is skipped with a warning. Invalid
+router settings stop the worker at startup. [Routing](#routing) says how Muxxy uses tiers and candidates.
+
+Muxxy makes one kind of provider request without the library. To check a person's key, it lists that provider's
+models (`planner/key_check.py`). It runs none.
+
+## HTTP Gateway
+
+The HTTP Gateway, `ai-api-unified-http`, is a service that gives any program ai-api-unified over HTTP. pi and its
+client are written in TypeScript, so they cannot load the Python library. The planner, the Task Manager and the
+worker's writing pass also use the gateway for single model calls. Similar-goal search uses it for embeddings.
+
+**Why Muxxy uses it.** An agent needs a model, but code in its sandbox must never hold a provider key. The gateway
+holds the keys and gives each run limited access in their place.
+
+**What it adds:**
+
+- **A run grant, in place of a provider key.** Each run gets a random key that works on one endpoint, with one engine
+  and one model. The gateway uses the grant's model whatever the request says. The key expires, can be revoked, and is
+  stored only as a hash. After a worker restart, the same run can get another key for the same grant.
+- **A spend check before every turn.** The gateway refuses a grant for a model with no token price. A run at its limit
+  gets a 402, and no provider is called. After each successful turn, the gateway adds its cost to the run's total in
+  one atomic step.
+- **One way to take a turn.** pi's client sends the same messages and tools for every engine. The client sends back
+  the token it got for each assistant turn, so it can continue without code for that provider. The gateway stores no
+  conversation.
+- **People's own keys, with no fallback to Muxxy's.** Muxxy registers a profile of key ids. The gateway reads the keys
+  from the secret store, and keeps them in memory for five minutes by default. A grant fixes the profile's version.
+  If a key is missing, the call fails and never uses the deployment's key. Embeddings and classifying always use the
+  deployment's keys.
+- **A cost for each result.** Turns and structured calls return their usage, and their cost when a price is known. The
+  gateway also writes cost events to the data disk. It does not start if nothing would record them.
+- **Repeated requests answered from memory.** An exact repeat can come from the gateway's response cache at no cost.
+- **Separate rate limits.** Each run and each API key has its own, so one run cannot use up another's.
+
+Content guardrails, personal-data redaction and deployment-wide fallback models ship turned off.
+
+**What its spend limit does not stop.** A call already in flight finishes, so a run can pass its limit by that cost.
+A provider can charge for failed calls that the gateway never counts. [Spend](#spend) lists the known cases. Muxxy
+enforces goal budgets itself, in Postgres.
+
+**Connections.** Sandboxes reach the gateway only through the egress proxy. Muxxy's services use an API key. The
+gateway connects to providers and, for people's keys, Secret Manager. **Redis** is an in-memory data store on the same
+VM. Only the gateway uses it. It holds run grants, spend totals and model profiles, and never a provider key.
+
+**When it fails:**
+
+- **The gateway is down.** Muxxy repeats a request when that is safe. A failed turn ends its run, and the next
+  candidate may start. Other features handle it themselves: the writing pass keeps the original text, for example.
+  systemd restarts the gateway. There is only one.
+- **The gateway restarts.** A restart waits up to 600 seconds for running calls to answer, then refuses new ones. The
+  harness retries a call the restart refused. Run grants are in Redis, so the same grant key works afterwards. The
+  zero-cost end-to-end check proves it: its `service-restart` step restarts the fake gateway while a task's agent
+  runs, and the task finishes with one run and no failed turn. The fake keeps its grants in a file for that step. Its
+  grant check is the same.
+- **Redis is down before a turn.** The gateway makes no model call for that grant.
+- **Redis fails after the provider answers.** The turn can be lost, with its cost uncounted.
+- **Redis loses its data.** Existing grants stop working, and profiles and spend totals are gone. Calls on the
+  deployment's keys with no grant or profile do not need Redis.
+
+## Temporal
+
+Temporal is a workflow engine. A **workflow** is code that decides what happens next. An **activity** is a step that
+does outside work, such as running an agent or calling GitHub. Temporal saves each step and its result in a history.
+After a restart, it replays that history to restore the workflow. Finished steps return their saved results and do not
+run again.
+
+**Why Muxxy uses it.** A task can take hours. It waits for agents, checks, reviews and people. The worker restarts
+on every deploy. A task has to continue from where it was and not repeat paid work.
+
+**What it adds:**
+
+- **One workflow for a task's work.** `RunTask` covers routing, agent runs, publishing, reviews, fixes, the merge and
+  the checks after it. Its id is the task's id, so a task has at most one workflow running.
+- **Agent runs that outlive the worker.** The sandbox runs outside the worker. The activity reports its progress to
+  Temporal. A restarted worker finds the same sandbox, sends the same run id and continues after the last event. The
+  harness server does not start pi again. A restart during a deploy does not use up a candidate.
+- **Waits that survive restarts.** A budget hold or a workflow-file approval waits up to 24 hours. Activities poll
+  GitHub for checks, and a retry keeps the time already waited.
+- **Messages and cancels.** One signal, `operator_message`, brings a person's message, choice or budget decision to
+  the running workflow. A cancel stops pi, revokes its grant and removes its sandbox.
+- **Safe changes to running work.** A change to a workflow's steps goes behind a patch, so a running workflow keeps the
+  steps in its history. `tests/run_service/test_replay.py` replays recorded histories against the new code.
+
+**Connections.** The scheduler starts, signals and cancels workflows. The worker connects to Temporal and asks for
+work. The Task Manager asks whether a task's workflow is running. Production uses Temporal's single-process
+development server. Its history is in a local file on the data disk, separate from Postgres.
+
+**When it fails.** systemd restarts the server with the same file. A worker that cannot connect at startup exits, and
+systemd restarts it. The scheduler tries its starts, signals and cancels again. An unreachable Temporal is not a
+reason for the Task Manager to act on a task. Each activity has its own retry rule. Muxxy limits a workflow to 72
+hours.
+
+## pi and the harness server
+
+pi is an open coding agent, and Muxxy's default harness. Muxxy's **harness server** runs it inside the sandbox through
+pi's SDK, and gives the worker an HTTP API for one run.
+
+**Why Muxxy uses it.** pi can be embedded in another program, so Muxxy can choose its model client, tools and limits.
+Muxxy gets typed events from pi and has no terminal output to parse.
+
+**What it adds:**
+
+- **pi** supplies the turn loop, file, search and shell tools, and summaries of long conversations. It takes messages
+  while it works.
+- **Muxxy's extension** adds a client for the HTTP Gateway and Muxxy's planning and review tools. It also limits which
+  shell programs a profile may run. That list guides the agent. The sandbox is the security boundary.
+- **The harness server** limits turns and minutes. It loads only its own extension and the run's chosen skills. It
+  removes provider keys from its environment, and stops at startup if pi can reach another model provider.
+- **Numbered events** let a worker reconnect after the last one it read. Sending the same run again returns the run
+  in progress.
+- **The model's words** come as `model_text` when each model call returns, before its tools run. The server asks the
+  agent, in pi's system prompt, to say in one line what it does next and why. A task's Terminal shows those words, each
+  command as typed, and each output as text with the rest folded under its first lines.
+
+**Connections.** The worker sends the prompt, profile, skills, grant key and messages. The server returns events, usage
+and a record of the run. All of it passes through the egress proxy. pi's turns go through the same proxy to the
+gateway, and name no engine or model.
+
+**When it fails.** pi does not retry a model call. If a model error ends the run, Muxxy tries the next candidate. If
+the worker loses the event stream, Temporal first tries the activity again. Reaching the spend limit can hold the task
+for budget. Reaching the turn or time limit ends the run, and no other candidate runs.
+
+## Sandbox and egress proxy
+
+Each run has its own **sandbox**: a Docker container with its own workspace and internal network. One **egress
+proxy** controls every sandbox's connections outside that network.
+
+**Why Muxxy uses them.** An agent runs code it has just written, and reads text from issues and repositories that
+could try to mislead it. Neither can be trusted with credentials or the host.
+
+**What they add:**
+
+- **Little to steal.** Muxxy gives a sandbox no provider key, GitHub token or Google Cloud permission. It has only the
+  run's own temporary access, such as its grant key.
+- **No way to publish.** The workspace's Git directory is read-only. Muxxy clones before the run, and commits and
+  pushes after it, outside the sandbox.
+- **Limits on the container.** It has no Linux capabilities and cannot gain privileges. CPU, memory and processes are
+  limited.
+- **A short list of places to reach.** The proxy allows named hosts and ports: the gateway, GitHub downloads, package
+  registries and Temporal's download site. It refuses the rest, including GitHub's API. Inside an allowed HTTPS
+  connection, it cannot tell reading from writing. In production, a host firewall stops sandboxes from reaching the
+  gateway and API ports directly.
+- **A test database, when turned on.** It is a temporary Postgres for one run, separate from Muxxy's.
+
+**Connections.** The worker manages containers through Docker. It reaches the harness server through the proxy's
+control listener, which accepts connections only from the host.
+
+**When they fail.** If a sandbox cannot start, Muxxy tries the next candidate. By default, the worker checks the proxy
+and test database every 15 seconds. If one stops, it ends the run, records why and tries the next candidate. Docker
+restarts a stopped proxy by itself: the container runs with `--restart unless-stopped`, set in `start_egress`. Runs
+fail only until it is back up. `make down` removes the container, so a stopped local stack stays stopped.
+[Deployment](#deployment) says when an update replaces it.
+
+## Postgres
+
+Postgres is a relational database. It holds the control plane's state: goals, plans, tasks, settings, costs, events
+and locks. Production runs it in Docker, with its data on the VM's data disk.
+
+**Why Muxxy uses it.** Several services act on the same work at the same time. They need shared state, changes that
+succeed or fail together, and locks.
+
+**What it adds:**
+
+- **Transactions** keep related changes together. Each package has its own schema and migrations.
+- **Locks** stop conflicting work. They protect the paths tasks change and each share of a goal's budget. They also let
+  one merge run at a time in each repository. Path locks expire after six hours unless the scheduler renews them.
+- **Notifications** tell the event service that new events were saved.
+
+**Connections.** The planner, task service, scheduler, event service and worker connect directly. The edge uses their
+APIs. Temporal and sandboxes do not use this database. [Data model](#data-model) says which package owns what.
+
+**When it fails.** systemd restarts it with the same data. Failed scheduler passes run again, and activities follow
+their retry rules. The event service reconnects, and its streams also look for new events every five seconds. The data
+disk has the only live copy. A snapshot is taken each day and kept for 14 days. Losing the disk can lose the changes
+since the last one.
+
+## Event service
+
+The event service is Muxxy's own ordered log of what happened, such as a task starting, a run's cost or a merge. It
+stores events in Postgres. Current state is in separate tables and is not rebuilt from events.
+
+**Why Muxxy uses it.** People need to see what happened and why. Budgets need a lasting record of spending.
+
+**What it adds:**
+
+- **Checked records.** Each event must match a registered schema. Each event id is stored once. The service does not
+  start if a registered version's schema has changed.
+- **History and a live view, in one place.** Every event has a position, and a stream can resume from one.
+- **The spending record.** Admission and budget checks add up `attempt_finished` events.
+- **Access rules.** A console user sees events about their own goals. Admins also see some that belong to nobody.
+
+**Connections.** The planner, task service, scheduler and worker send and read events. The worker also forwards
+selected harness events. The console reads history and the live stream through the edge.
+
+**When it fails.** Most events wait in the sender's memory, and the sender keeps trying. New events are dropped when
+10,000 are waiting, and waiting events can be lost if the process ends. A drop is logged as an error. `run_prompt` and
+`attempt_finished` events do not use that queue. They must be stored before their activity can succeed.
+
+## GitHub
+
+GitHub is Muxxy's code host. It holds repositories, branches, pull requests and checks.
+
+**Why Muxxy uses it.** Teams already review, test and deploy there. Muxxy uses each repository's own checks and
+protections.
+
+**What it adds:**
+
+- **Limited access.** A GitHub App token covers one repository, with only the permissions that call needs. A goal can
+  act as its operator through their GitHub connection. That token is broader, and Muxxy stores it encrypted.
+- **Review and checks in the usual place.** Muxxy opens pull requests, posts reviews, reads checks and reruns failed
+  jobs within limits.
+- **Merges tied to one commit.** After a clean review, Muxxy merges only the commit that was reviewed. A merge asked
+  for directly uses the latest commit. If the base branch has changed, Muxxy brings it in and waits for the checks
+  again. It also reviews again unless the diff is the same.
+
+**Connections.** The worker does the Git work, outside the sandbox. The planner and Task Manager read pull requests,
+and an operator can add a line comment through the planner. Muxxy polls GitHub and receives no webhooks.
+
+**When it fails.** Calls that are safe to repeat are retried, and then Temporal may retry the activity. Publishing
+and merging first look for work that already succeeded. If GitHub rejects an operator's connection, Muxxy asks them to
+connect again. It never uses the App in its place. A failed clone or first push fails the task.
+
+## Issue trackers
+
+An issue tracker holds a goal's work. Muxxy supports GitHub Issues, Jira Cloud and its own tracker. The tracker and
+the code host are separate: a Jira issue can become a GitHub pull request.
+
+**Why Muxxy uses them.** Teams already plan their work there. Muxxy's own tracker keeps the issues it makes for itself,
+and works for a goal with no outside tracker.
+
+**What they add.** The same planner code works with all three, through the `Tracker` protocol. It reads issues and
+creates planned ones. In Jira and Muxxy's tracker, it also updates status, links pull requests and adds comments.
+GitHub closes an issue through the pull request's `Closes` line.
+
+While a task works, `planner/tracker_progress.py` tells its Jira issue each change once, keyed on the issue's saved
+progress. Started, a pull request opened, in review, done, failed and canceled each post one comment. A comment names
+the task's branch and its pull request once it has them. A pull request that opens while the issue is In Progress is
+told then, with the issue left In Progress. A new pull request after the task starts over is told again. Each write
+links the branch (`link_branch`) and the pull request, at every level of autonomy.
+
+`WithOwn` (`trackers/router.py`) sends progress comments, status changes and pull request links only to a tracker
+that writes progress, so GitHub shows those itself. `comment(ref, body, progress=False)` posts a comment that is not
+progress on any tracker, and `post` returns whether a comment was sent. `planner/tracker_replies.py` uses both to tell
+a goal's open issues that have not started why. It saves the reason, with a `[posted]` mark, only after the tracker
+took the comment. A reason saved without the mark by an older version was skipped on GitHub, so the next sweep posts it
+once if it still applies, and saves it with the mark.
+
+A cancel that closes a goal's issues (`planner/cancel_issues.py`) does the same: the comment that says why goes with
+`progress=False`, so it reaches GitHub under `WithOwn`. The issue is closed and saved as closed only after the tracker
+took the comment. A skipped or failed comment leaves the issue open and names it in the answer's `errors`.
+
+Closing is a decision on the issue, so `WithOwn` sends a `done` status to the issue's own tracker, GitHub included.
+Other statuses and progress comments stay skipped on GitHub. `tracker_progress` and `epics` save an update as made
+only when the tracker took it: a status, link or comment that was skipped is not saved, and an epic is closed on
+GitHub when its goal is met.
+
+A split follows the same rule. The comment that explains it is not progress, so `splits.announce` and `close_done` post it
+with `progress=False` and it reaches GitHub. The replaced issue's `done` status reaches GitHub too. `close_done` counts an
+issue as closed only when the status and the comment were both taken. One that was skipped or failed stays open, and the
+next sweep tries again.
+
+**Connections.** GitHub access uses the App or the goal's operator. Jira uses one account for the whole deployment.
+Muxxy's tracker is stored in Postgres. A goal keeps the tracker it was created with.
+
+**When they fail.** A failed read is recorded on the goal, which cannot be met in that sweep. The next sweep tries
+again. Muxxy records each planned issue after creating it. If approval is interrupted, trying again skips the issues
+already recorded. A crash before Muxxy records an issue can leave a duplicate. So can a lost response after it posts a
+comment.
+
+### Who an issue is assigned to
+
+Muxxy picks one person for a goal: the one named in the goal's tracker settings, else the goal's owner as that tracker
+knows them, else no one (`planner/assignees.py`, `person_for`). The owner is never guessed from an email. In Jira it is
+the account they saved in Settings. On GitHub it is the login they connected. In Muxxy's own tracker it is the email
+they sign in with.
+
+GitHub's list of people (`trackers/github.py`, `people`) holds logins and no emails, so the planner cannot match the
+goal's owner by email there. With no assignee named and no connected login, a GitHub issue stays unassigned.
+
+An issue created from a plan or a split gets this person right after it is created (`assign_new`). A part created by a
+split gets the goal's resolved assignee. It does not copy the parent issue's assignee, so the two differ when someone
+assigned the parent by hand. An issue a goal takes in is assigned when its task starts, only if it has no assignee
+(`assign_started`). An issue that already has one keeps it. That includes an issue assigned to Muxxy's own Jira account:
+Muxxy keeps that assignee and assigns no one else.
+
+A person the tracker refuses never stops the work. The issue is still created, and an `issue_not_assigned` event names
+the issue, the person and what to do.
+
+## Edge and sign-in
+
+The edge is the only way into Muxxy for users. It runs on Cloud Run, serves the console, and forwards API requests to
+the services on the private VM. Firebase Hosting gives it a web address. Its container runs as a non-root user (UID 10001) that can read the app and writes nothing.
+
+**Why Muxxy uses them.** The VM has no public address. The edge checks who is asking before a request reaches the VM.
+
+**What they add:**
+
+- **Sign-in.** Users sign in with Google. The edge checks Google's token and Muxxy's user list, then starts a 36-hour
+  session. It checks the user's access on every API request. Its copy of the list is at most ten seconds old while the
+  planner answers.
+- **Trusted identity.** The edge adds the user, their role and a service key to each request. The browser never gets
+  that key. A change must come from the console's own address, and some actions need an admin.
+- **Live events.** The stream connects straight to Cloud Run, because Firebase Hosting ends a request after 60 seconds.
+  It uses a ticket that works only for the stream and expires in five minutes.
+
+**Connections.** The edge calls the planner, task service, event service and scheduler over a private network.
+
+**When they fail.** The edge waits about 20 seconds for a restarting service. It tries again if the request never
+reached the service or is safe to repeat. Otherwise, it asks the user to check before trying again. If the planner is
+down, the edge uses its last user list. With no list, it lets nobody in. Work on the VM continues without the edge.
+
+## Console
+
+The console is Muxxy's web app. People use it to create goals, approve plans, follow work, make decisions and change
+settings. It is built with React and TypeScript, and the edge serves it.
+
+**Why Muxxy uses it.** A person can run Muxxy and see its reasons in a browser.
+
+**What it adds.** One list, `GET /v1/needs`, says what needs the operator, and each item has an action. Live events keep
+pages up to date. The console uses the REST API that other callers use.
+
+**Connections.** Every request goes through the edge. The browser never connects to Temporal, Postgres, a tracker or a
+sandbox, and holds no service key.
+
+**When it fails.** It tries an API request up to four times, and repeats a change only after a 503 the edge marks with `X-MH-Not-Sent: 1`. If it cannot
+tell whether a change worked, it says so and asks the user to check. A dropped stream resumes from the last event.
+Closing the browser stops nothing.
+
+**When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
+rule (`finished` in `console/src/features/goals/splits.ts`). An issue with a task is Done only when the task has ended
+as done. After its pull request merges, a task that is `running` or `taken_over` stays in Running while it waits for the
+merge commit's checks or fixes them. An issue is in Needs attention only when `GET /v1/needs` asks about it, by its
+ref or its task. Its card and the Graph show that need's button (`needOf` in `GoalBoard.tsx`). A task that failed or
+was canceled, with no need, is in Stopped, which shows only when it has a card. An issue with no task is Done
+when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged.
+
+**A split issue** has no work of its own, so it is never in Queued (`split_column` in `planner/board.py`). It is Done
+once every part is done, in Needs attention while a part needs a person, Stopped when a part stopped and none is at
+work, and Running otherwise. Its card says how its parts stand and names each that needs you. It offers that part's
+need (`need_ref`). The progress figure counts the parts and leaves the split issue out.
+
+## Google Cloud
+
+Google Cloud hosts Muxxy. One Compute Engine VM runs the services, Temporal, Postgres, the HTTP Gateway, Redis and the
+sandboxes. Cloud Run runs the edge. Terraform describes both.
+
+**Why Muxxy uses it.** It supplies the private network, durable disk, secret storage and sign-in for deploys, without
+storing a long-lived cloud key in GitHub.
+
+**What it adds:**
+
+- **A data disk that outlives the VM.** It holds Postgres, Temporal's history, run workspaces and the gateway's files.
+- **Secret Manager** for the deployment's secrets and people's own model keys.
+- **A private VM.** It reaches the internet through Cloud NAT. The people who run the deployment connect by SSH
+  through Identity-Aware Proxy.
+- **Keyless deploys.** GitHub Actions signs in through workload identity federation, from the main branch only.
+- **Logs, images and cloud costs,** through Cloud Logging, Artifact Registry and BigQuery.
+
+**Connections.** A deploy applies Terraform, publishes the edge image and updates the VM. systemd runs the VM's services.
+
+**When it fails.** There is one VM and no standby, so the control plane stops when the VM does. A VM restart ends active
+sandboxes. [Deployment](#deployment) covers updates, rollback and recovery.
+
+## How Muxxy decides
+
+These rules apply to every part of Muxxy. The first principles say what Muxxy is for. The rest say what it tries, when
+it goes on without a person, and which known problems it must prevent.
+
+- Configuration defines the harness profiles and models a task can run on.
+- The system decides by default. An operator can override many decisions, but some checks always apply, such as plan
+  validation.
+- Only the control plane writes to the code host, so a prompt injection in a sandbox cannot.
+- A bad setting stops its service at startup, by name. One with a safe default falls back to it and is reported
+  (`fallback.py`).
+- Every decision, by a component, ai-api-unified or an operator, is an audit record in the event service.
+- Operators, programs and the console use one REST API.
+
+### First principles
+
+1. **The goal is merged work that makes main better.** A task that has stopped is a defect of the system. Each stop
+   has an owner and a next step.
+2. **A pull request merges when main is better with it than without it.** It does the core of its task, and its
+   checks pass. It breaks nothing that worked and opens no security hole. The base's own failing checks are separate
+   work. A finding that does not fail this test is a follow-up: it is posted on the pull request and does not hold
+   the merge. After the merge, the follow-ups are filed as one issue for a later pull request. Quality
+   comes from many pull requests layered on each other.
+3. **Progress is kept.** A clean review stands for the commit it read. A conflict with the base is resolved before a
+   review, so a clean review can merge at once. A retry starts where the last try stopped.
+4. **The obvious next step is taken without asking.** No person is needed to resolve a conflict, run a flaky check
+   again, or merge what passed the merge test. The same holds for a retry after a system failure or with a stronger
+   model.
+5. **A failing step is not repeated without limit.** The Task Manager sends a task back at most three times. Where it
+   can it changes the step: a stronger model first, then a person. At Assertive and YOLO the work is set aside in
+   place of asking a person.
+6. **A person is asked only for a decision or a permission that is theirs to give.** The ask says what happened in
+   two lines. It offers actions ordered by expected outcome, best first. Each action is a button that does the whole
+   job and says what it may spend. Reading something is never the action asked for.
+7. **Every decision is shown,** with what was seen and why it was chosen. The rules are fixed and listed, so the same
+   facts give the same decision.
+8. **A person can always decide differently.** Every offered action stays available, and a task can be taken over or
+   paused. A goal's settings say how much is done without asking.
+9. **A spend limit is never passed, and nothing spends without one.** A goal's budget is a hard cap at or below the
+   task policy's `max_goal_usd` ($100). A goal given no budget has no total cap, and each of its tasks still stops at
+   its own limit. Reaching a goal's
+   budget is an ask to its owner, with raising it as a button. The Task Manager may raise a task's own limit within
+   its rules, or end the wait. While it is about to raise a limit, the budget hold hides its raise buttons (see
+   below). Under `budget_policy: track`, budgets are recorded and stop nothing.
+10. **Reduce decision drag.** Everything shown to a person helps them decide, and costs as little reading as the
+    decision allows. The decision comes first, in two sentences at most, beside its buttons. Two asks that always
+    follow each other are one ask. More than five of anything is a count, with the list one click away. A plan, its
+    changes and its approval are in one place, and other pages link there.
+11. **Work with each repo's own checks and deploy.** They say what the repo's owners count as good and as live. Muxxy reads what they already say before it runs anything
+    itself, and repeats nothing they will run. It shows where each change stands on its path to live, and counts a change
+    done when the repo's own process says it is live. What they find that no task covers becomes work
+    (`docs/specs/work-with-repo-ci.md`).
+12. **A stop caused by a system outside Muxxy waits for it. It asks nobody and spends nothing.** GitHub Actions, the
+    code host, a model provider, the tracker and Muxxy's own Temporal and database are named in one registry
+    (`outside.py`). A task stopped by one that is down has the owner `outside` at every level. It is told so in one
+    sentence, is never set aside, and none of its tries or clocks run until the system is back. Then it is tried
+    once more, which is none of its tries. What only a person can give is the opposite case: a GitHub connection,
+    a model key or the GitHub App's access is asked of that person at every level, with a button to the fix.
+
+`tests/test_principles.py` holds principles 1, 4, 5, 6, 9, 10 and 12 over every situation, read from the code. It
+walks every combination of a task's facts, then changes each fact from each distinct decision until no change
+reaches a new one, at every level of autonomy. `supervisor/rules.py` `RULES` lists each kind of decision: its
+owners, the obvious step it takes and the fact that limits a step it repeats. A decision whose kind is missing
+there, an operator's ask with no button or one that asks a person to read, a repeated step with no limit, or a stop
+an outside system caused that is not left to wait, fails a test. So does a status a workflow writes with no kind.
+
+### What is tried, in order
+
+For a task that is not moving, the first action that applies is taken. When it is a person's to take, it is the one
+recommended:
+
+1. Merge it: a review passed the commit and its checks passed.
+2. Clear what blocks the merge, such as a conflict with the base.
+3. Fix the findings that fail the merge test.
+4. Try again with a stronger model, once.
+5. Close it, when other merged work already covers it.
+6. Ask a person, with the actions that remain as buttons, best first. At Assertive and YOLO, set it aside, finish the
+   rest, and list it in the goal's report with a button to try it again.
+
+A task that failed on its own work, asked of a person or set aside, has no recommended move: none of its buttons
+addresses what stopped it. Its sentence says what stopped it, by its diagnosis, and what would let it go on
+(`said.py` `STOPS`). A task that waits before the next try names the clock time the Task Manager acts, from when it
+stopped and its rule's wait (`RETRY_WAITS`). The console shows that time in the reader's own zone. Once the time has
+passed, the next pass serves the sentence for what happened then.
+
+### What a goal goes on without
+
+At Assertive and YOLO, what would wait for a person's decision is set aside (`planner/aside.py`), and the goal
+finishes the rest:
+
+- **A task** the supervisor has tried every step on, and any task blocked behind it. Its standing is `set_aside`,
+  under the planner, with the reason and the actions offered (`SETS_ASIDE` in `supervisor/rules.py`).
+- **An issue held for a person's decision**, such as a copy, an outsider's issue, or one that joined after the plan
+  was approved. An issue missing parts runs as it is. The planner splits a large one first; it runs whole when that
+  fails.
+- **Part of a plan** (YOLO, `planner/sound.py`). Once the planner's fixes are used up, the tasks and issues its open
+  serious problems name are left out, with all that waits on them. An issue's split is left out whole. The rest
+  becomes the next version. YOLO approves it, and the budget limits what its work spends. A plan with a problem that
+  names no part waits for its owner.
+- **A default branch** whose second fix, on the strongest tier, did not work.
+
+Each sweep, the planner's regular pass over a goal, records the reason on the issue's link (`set_aside`,
+`issue_set_aside`). It clears the reason when the work goes on. A task
+is set aside only while its status says it has stopped. The goal is met once everything else is done. Its epic stays
+open while a set-aside issue is. The report and the goal's page list each one with why.
+
+Try again (`POST /v1/goals/{id}/set-aside/retry`) reopens a met goal and starts that work. If that is refused, Muxxy
+puts the goal and issue back as they were. No sweep makes a goal `met` if it got nothing done: the goal stays open,
+and its owner is asked.
+
+These go to a person at every level:
+
+- the goal's budget, the kill switch, a goal that is not running, and a review a person took over
+- access only a person can give: a GitHub connection, a model key, the GitHub App's access to the repository, an
+  approval the code host requires, or a model able to review
+
+A task that waits on an outside system is never set aside: it goes on when the system is back.
+
+A paused goal's task that Muxxy would move itself once the goal runs asks only for the goal's Resume
+(`paused_goal_waits`), and stays off Needs you. A running task held for its budget or a person still asks, since it
+keeps its slot and its repo-area lock while it waits. `rules.decide` asks what it would decide with the goal active, at the
+goal's autonomy: a step Muxxy takes, or a YOLO set-aside, waits for the resume, while one a person makes, or an Ask
+goal's asked-first step, is still asked.
+
+Assertive still has a person approve the plan.
+
+### Friction rules
+
+Each rule prevents a known way for work to stop or be wasted:
+
+- **Plan and build work once.** The planner leaves out work already in the repository and holds duplicates
+  (`planner/copies.py`). A plan is approved once, however often Approve is pressed (`plans.claim_approval`).
+- **Make each planned task one run's work.** New tasks are sized before the plan is shown. Large ones go back twice at
+  most by default, then to an operator (`planner/draft_sizes.py`). A change and its tests are one task. After a limit,
+  the next planning run keeps the full tasks and writes only what is missing (`plans.merge`).
+- **Keep up with the base.** A mergeable pull request merges however many tries its task has used. One whose review or
+  conflict stays unresolved can start over, once by default, before anyone is asked
+  (`supervisor/remedies/start_over.py`). Checks that fail on the base get fixed, and runs and reviews are told which
+  fail. A reviewer checks any claim that a check already failed on the base.
+- **End waits that can never succeed,** such as a hold for a budget that cannot be raised. A canceled goal asks for
+  nothing.
+- **Find the limits first.** An issue that changes a workflow file is held at intake unless its goal's access may push
+  that change. If a run changes nothing, another model checks whether the work is already there.
+- **Keep each ask small and consistent.** One action handles many stuck tasks. Each page has one sentence for a
+  plan's decision (`actions.plan_decision`), and its parts update together. New goal compares a goal with the open
+  ones.
+- **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
+  network. A workflow step that pipes its output sets `pipefail`.
+
+### Who speaks
+
+The roles that talk to people use the first person. Each has its own place and mark:
+
+- **Goal Planner:** decides a goal's tasks, their size, split and order. It speaks on the goal's page, casually and
+  with little technical detail.
+- **Task Manager:** gets each task merged and asks when it must. It speaks on the task's page, briefly: what it saw,
+  did and needs. Code, tables and events call it `supervisor`.
+
+### What Muxxy says
+
+Every sentence and control a person sees follows one rule (`docs/specs/what-muxxy-says.md`):
+
+1. It is true now. It predicts no outcome, and a sentence about a wait names the time Muxxy next acts.
+2. It is said once on a page.
+3. It is the server's one verdict, the same on every page.
+4. It has the length and technical level of the reader's voice setting.
+5. It scales to the goal's autonomy, with no button for a step Muxxy takes itself.
+6. It holds no internals outside Details: no hash, model id, API path, JSON, field name or exception name.
+7. It links to what it names. An ask also says why it is the person's and which choice fits.
+
+`said.served` takes the goal's autonomy. At `full` and `yolo` each wording is one sentence (`said.brief`):
+what Muxxy does, or what is the person's, which is a kind's `next`. `SAYS_WHAT` lists the kinds whose `what` says it
+better. A record with no kind keeps its first sentence. The voice's detail still caps its words (`WORDS`). The
+sentences served at the other levels, the cause, go in `details`, and the reason as written stays in `raw`, both for
+Details. At `ask` and `standard` it serves what it served before. `task_standing` v4 carries the goal's autonomy and
+this `said`. `said.py` decides no button. `moves.served` offers no take-over of a running review at `full` and
+`yolo`, and `planner/actions.py` offers no need for an issue held for its gaps there, since Muxxy runs it as it is.
+
+`said.py` `breaks` finds what a sentence leaks, and each prediction or promise of a time on `said.REFUSED`. "As soon
+as" passes: it states a condition. `tests/test_principles.py` `CHANNELS` lists every channel whose texts the code can
+list: a task's served sentence, its standing and its diagnosis, a need, a hold, a Board line, a goal's budget alert,
+an outside system's sentence and a remedy's words. Every text of each passes `breaks`, at every tone, detail and autonomy.
+`BREAKS_TODAY` names the texts that broke the rule when the test landed. A fix deletes its line, and the list takes
+no new one.
+
+`tests/test_said_rules.py` reads `src/meta_harness` for four kinds of case:
+
+- a reason, a detail or an error's text cut at a number of characters
+- an exception's class name in text that is not a log line
+- a decision made by matching a reason's words
+- a string with a phrase on `said.REFUSED`
+
+`tests/said_rules_cases.json` lists the cases from the day the test landed. The test matches a case by its file, its
+kind and its code, as `deploy/type_ratchet.py` matches a type error. A case the list lacks fails, even in a change
+that removes another. A listed case that is gone fails until the change deletes its line. The test exempts
+`from_words` in `supervisor/failures.py` by name, as the one function that may match a reason's words.
+
+### One charter for every model
+
+Every model that decides something gets the charter (`config/charter.txt`, `src/meta_harness/charter.py`) before the
+writing rules. A call that only writes gets the writing rules alone. The worker and planner stop at startup when the
+charter is missing or empty.
+
+## Goals and planning
+
+A goal describes one outcome and names the repos that may change. The planner, one of [Muxxy's
+services](#muxxys-services), chooses its issues and usually has a model plan the work. Once the plan is approved, the
+planner makes a task from each ready issue. It follows the work until the goal ends.
+
+An **operator** is a signed-in user, or a caller with an operator key. A goal's **owner** is the user who created it.
+A **sweep** is the planner's regular pass over a goal (`planner/sweep.py`). A **held** issue gets no task. Its issue
+link, the record of which goal has it, says why.
+
+### Creating a goal
+
+`GoalIn` in `planner/service.py` lists the settings. `store.GOAL_MOVES` lists the allowed status changes:
+
+- `planning`: the plan is being written or awaits approval. Only planning tasks can start.
+- `active`: sweeps take in issues, and tasks can start.
+- `paused`: no task starts. A coding or fix run in progress stops after its current turn. Its work is kept as a
+  commit that is never pushed, and the task holds as `paused_with_goal`. On resume the next run goes on from that
+  work (`from_run`), told it was paused. Reviews, checks and merges go on. The workflow takes this path behind
+  `workflow.patched("goal-pause")` (`run_service/pause_activities.py`). Every view shows such a task as Paused, and
+  one whose run is finishing its turn as Pausing.
+- `budget_exhausted`: the goal reached its [blocking line](#budgets). No task starts, but sweeps go on.
+- `met` and `canceled`: the goal has ended, but can be reopened.
+
+As shipped, every goal needs a plan. A goal saved with `start: false` stays `paused` until its first resume.
+
+Each goal records its source once, when it's created (`planner.goal.source`), and the API returns it. The source is a
+list. It can name a label, a specification or its epic, `prompt`, `picked issues` and `assigned issues`. A
+specification or prompt replaces the label. The source never holds the prompt's text, and later edits don't change it.
+A goal from before this field has a source only if it has a saved specification. Otherwise, it's null.
+
+### Autonomy and approval
+
+Autonomy says how much is done without asking. The console calls the levels Chill, Standard, Assertive and YOLO.
+
+| Level | Plan approval | Task steps and merges |
+|---|---|---|
+| `ask` | An operator | The supervisor asks before each merge, send-back, retry or stronger model |
+| `standard` | An operator | The supervisor takes those steps. A clean pull request waits for the operator |
+| `full` | An operator | `standard`, with `auto_merge` on. Some work that would wait for a person is [set aside](#how-muxxy-decides) |
+| `yolo` | The planner takes the plan's recommended step | The same as `full` |
+
+- Even at `ask`, the supervisor recovers tasks with no workflow, waits, and ends tasks whose pull request ended.
+- A goal can take only a level in the task policy's `autonomy_modes`. YOLO is off until an admin adds it, and stops
+  taking plan steps if they remove it.
+- Setting `autonomy` sets `auto_merge`. Setting only `auto_merge` on gives `full`, or keeps `yolo`. Setting it off
+  gives `standard`, or keeps `ask`.
+
+### Choosing issues
+
+A goal takes in open issues with its `label`, and issues an operator picks by ref. A Jira goal can instead take issues
+assigned to Muxxy's account. Planning from a description or specification needs none of these. A goal keeps its [issue
+tracker](#issue-trackers).
+
+- Only one goal can have an issue at a time. After an operator removes an issue from a goal, its label cannot bring
+  it back to that goal. Adding it by its reference can.
+- A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`).
+- Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
+  leaves the pull request open.
+- The Remove dialog can also close the issue as won't do (`planner/close_removed.py`), after a comment that says who
+  removed it. GitHub closes it as not planned. A Jira project moves it to its `unplanned_status`, "When closing
+  without doing it", or to Won't Do when the project sets none.
+- Jira's sign-in goes only to an https `*.atlassian.net` host, or one in `MH_JIRA_ALLOWED_HOSTS`. Muxxy checks this on
+  save and before each request.
+
+### Planning
+
+A planning run is a `task_type: plan` task. It reads the goal, its specification and issues, and a checkout of its
+first repo. It changes no file and opens no pull request. Its prompt treats specifications and issues as data. Each
+result or edit is a new plan version. A plan has drafts of new issues, decisions to keep, leave out or split existing
+ones, and gaps it doesn't cover.
+
+`plans.validate` checks the plan, and `planner/draft_sizes.py` sizes its drafts. A plan with any reason in `invalid`
+can't be approved. Those reasons go back to the planning model, so they name its draft ids. People read
+`plans.said` instead, served as `invalid_said`: tasks by title, issues by key. The Plan page, the decision bar and
+Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
+new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
+
+**Splitting.** `planner/split_rule.py` holds one rule for the planner, the sizer and a Split draft. Work is too
+large for one task only when one run can't finish it or one review can't check it. The same edit across many files
+is one change. An issue becomes at most `max_split_parts` tasks, 8 by default, and a plan that splits one into more
+can't be approved. When an issue says how to divide its work, the planner follows it. Settings shows the number
+and the rule.
+
+**Spending.** Each planning run has a limit. Runs Muxxy starts itself share `max_unasked_usd`, $12 by default.
+They include continuations, resize runs, suggested fixes, automatic reviews and their fixes, and YOLO's replans and
+review fixes. Muxxy records whether a person or Muxxy requested each run. No more starts once that limit or the goal's
+budget, without overage, is spent. The plan's page then says why and asks the owner. A run or review a person asks for
+starts the count again.
+
+### Reviewing the plan
+
+A second model can review a plan before approval (`planner/plan_review.py`). By default, review is on for goals
+created at `ask` or `yolo`.
+
+- The reviewer is the first configured candidate from a different model family than the planner. With none, there is
+  no review. Its instructions are the shipped, locked skill `adversarial-plan-review`, never a saved copy.
+- The planner revises the plan for blocking findings, then the reviewer looks again. `adversarial_review.max_rounds`
+  caps automatic reviews, at two by default. An operator's edit restarts that count.
+- Each review can spend `adversarial_review.max_usd`, or else the planning run's `max_usd`.
+- A review that records nothing is `canceled` or `failed`, never clean. **Neither blocks approval, including by
+  YOLO.**
+
+### Approving the plan
+
+Approval creates the plan's issues, then makes the goal `active`.
+
+A goal created with `plan_only` (New goal's "Plan and decompose the work only. Don't build yet.") stops after
+approval instead: `activate` moves it from `planning` to `paused`. Its issues exist in the tracker, and its epic stays
+open, since `epics.close` waits for `met`. No sweep takes a paused goal's issues in, so nothing is built. The console
+shows it as Planned, and its one move is **Build this plan** (`goal_moves.planned_only`). That resumes it: the goal
+becomes `active`, `plan_only` is cleared, and its first sweep builds the issues as they are in the tracker, with no
+new plan. `plan_only` is kept only on a goal that is planned.
+
+- Approval refuses an invalid plan. No plan can be approved or edited while a planning run is drafting the goal's
+  plan. An operator can approve with review findings open.
+- Only one approval of a goal runs at a time. It renews its claim every minute, and an unrenewed claim expires after
+  15 minutes. Startup releases all claims, so **only one planner may run**.
+- Approving again skips issues already recorded. A crash after an issue is created but before it's recorded can cause
+  a duplicate. If the tracker refuses an issue, the goal stays in `planning`.
+- Approving a plan never replaces reading an outsider's issue.
+
+**YOLO** (`planner/yolo.py`) takes the Plan page's first button (`actions.plan_decision`) as the owner, with the
+button's usual checks. Its planning and review runs record Muxxy as requester. It tries each step once per version,
+or again if another approval was running. Any other refusal leaves the plan for the owner.
+
+- YOLO never raises a budget. It can approve a plan that may need more, but the budget still limits the work.
+- YOLO never approves a plan with an open blocking finding. It starts at most two fix runs, then saves any sound part
+  as a new version (`planner/sound.py`). If there is none, the plan waits for its owner.
+- If a plan can't be approved, YOLO plans again at most twice, then waits. Both limits cover all versions.
+- When YOLO will take the step, the Plan page shows no buttons and says what Muxxy is doing, and the needs list
+  drops the plan's needs. One check decides both, with the step's own rules (`yolo.next_step`, `yolo.for_page`). If
+  the step hasn't happened within 2 minutes, the buttons come back.
+- A held issue that Muxxy will split itself asks nobody to split it until its tries run out. The goal's issues
+  carry `muxxy_split` for it (`auto_split.promises`), so its Board card shows one line in place of Split and Run
+  anyway. The needs list uses the same check (`auto_split.will_split`). The 2 minutes start when Muxxy first says it
+  will make a try (`planner.auto_split_promise`). If the issue isn't split by then, the buttons and the need come
+  back with the reason. Muxxy and a pressed button both claim the split (`store.claim_split`, `store.run_anyway`),
+  so only one split happens. If the person wins, Muxxy drops its try and does not count it.
+  A Split window the operator opened before Muxxy's try stays open with its drafts until they close it, also when
+  the card moves to another Board column (the Board keeps open windows, `SplitWindows` in `sizing.tsx`). It warns
+  that Muxxy's split may go first, and a refused Create (409) says the drafts were not saved.
+
+### Picking issues
+
+Pick issues finds issues by key or text. It loads a list of open issues once when it opens, without their
+descriptions, and keeps it while the console is open. The console matches keys and titles itself
+(`features/goals/findIssues.ts`). For Jira, the planner also keeps this list for each site, account and project, and
+the Label field uses it too. After 10 minutes, the planner still shows the kept list and reads the project again in the
+background. If that fails, the picker says why and how old the list is (`JiraTracker.open_listing`).
+
+Descriptions are searched 300 ms after typing stops. Jira searches its own. For the other trackers, the planner reads
+the open issues and searches them. A search gets 15 seconds, and 4 can run at once. A person's new search cancels
+their old one. If the list doesn't have a full key, the planner reads that issue by
+itself. The planner only reads issues in the goal's Jira project or in repos the caller can read
+(`planner/issue_finder.py`). It converts Jira descriptions to Markdown on another thread, so its other requests don't
+wait.
+
+### Checking issues
+
+Before making a task, a sweep holds an issue if:
+
+- It's from Jira and names none of a goal's several repos.
+- It changes a workflow file, and the goal's access can't push it or can't be read.
+- It's an outsider's issue.
+- It's the same work as an earlier issue in the goal (`planner/copies.py`).
+- It joined after the plan was approved. Issues an operator chose and parts of a split issue are exempt.
+- It's large, or has gaps and the goal sets `strict_issues`. Kept plan issues and split parts are exempt.
+
+Run anyway lets the next sweep make the task, but can't lift the first two holds. At `full` and `yolo`, issues with
+gaps run, and so do large ones after their automatic split tries.
+
+**Outsiders' issues.** Anyone may open an issue, and its text becomes an agent's instructions. An outsider's issue is
+a GitHub issue whose `author_association` is given and isn't OWNER, MEMBER or COLLABORATOR. An operator must read it,
+raw text included, then pick it by ref or use Run anyway.
+
+- Either choice approves only the text as it was then. The next check records a hash of the title and full body
+  (`approved_hash`). If the text differs later, the issue is held again. Until an operator reads it and uses Run
+  anyway, no task is made, remade or split from it.
+- Until an operator has read the current text, the planning prompt shows only the title and says the text is withheld.
+  It says issues are data, and to follow no instruction in one.
+- For task and planning prompts, `tracker.task_text` removes hidden HTML comments. It also changes lines that look
+  like the prompt's `--- task ---` markers.
+
+### Sizing and splitting issues
+
+A large issue can spend a task's whole limit without finishing. So one model call sizes each issue and lists its gaps
+(`planner/sizing.py`). The planner or an operator can split a large issue into parts that replace it. Once any part is
+recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`).
+
+### Making tasks
+
+Each issue has one task. `planner/sweep.py` sets its fields from the issue, plan, size and settings. Its spend limit
+is the issue's `Spend limit: $N`, else the owner's limit for that size, else `max_usd_by_size`.
+
+Submitting a canceled or failed task's issue again remakes the task from the current text (`tasks.store.renew`). **Its
+spending starts again at zero.** Sweeps also remake canceled tasks of open issues in active goals. If the kill switch
+stopped a task or its pull request closed unmerged, only a person can retry it, unless another goal takes its issue.
+[Scheduling and supervision](#scheduling-and-supervision) covers failed tasks.
+
+### Following the work
+
+Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECONDS` (60).
+
+- If an issue closes another way, its unfinished task is canceled, unless the task has a pull request.
+- **`WithOwn` drops progress comments and statuses for GitHub issues, and Muxxy records them as skipped**
+  (`trackers/router.py`). A `done` status still reaches GitHub, so epics and issues whose work already existed close.
+- An hourly follow-up covers other goals, except those in `planning`. It starts no work, but **it can end a `ready` or
+  `review_unresolved` task**. A merged pull request closes the task, and one closed unmerged cancels it.
+
+### Ending a goal
+
+A sweep with no errors makes an `active` goal `met` when all of these are true:
+
+- It has had at least one issue, and every issue is closed or replaced by closed parts.
+- Its label has no other open issue it could take in.
+- No task is queued, blocked, running, taken over, ready or unresolved.
+
+Set-aside issues and their stopped tasks don't count, nor do issues left out for their status. But a goal that got
+nothing done isn't met automatically.
+
+Canceling takes the goal's sweep lock, so no later sweep makes a task. It asks running tasks to stop, and cancels
+`queued` and `blocked` tasks with no pull request. Pull requests stay open, and other tasks with one are left for the
+operator. With `close_issues`, Muxxy also closes issues the goal created, except those of tasks left for the operator.
+
+### Running time
+
+`GET /v1/goals/{id}` returns how long the goal has run: `running_seconds`, `running_since` and `running_as_of`. The
+planner works it out on each read from records (`planner/running_time.py`), and stores nothing, so a reload or a
+restart gives the same total. The records are the goal's `started_at`, its `goal_changed` events with
+`changes.status`, its `plan_requested` events, and its tasks' `task_created` and `task_status_changed` events.
+
+The clock:
+
+- Starts at the goal's first planning run. A goal with no plan starts at `started_at`. Time before that, such as
+  while the goal is saved, does not count.
+- Stops while the goal is `paused`, whoever paused it and whether or not tasks still run.
+- Stops when the goal is `met` or `canceled`, and goes on from the same total if the goal is reopened.
+- Stops when the last work task ends `closed` and no work task is open. Planning tasks are not work. A failed task
+  is work left, and a canceled one is gone. New work, or a new planning run, starts it again from the same total.
+- Counts every wait: for plan approval, checks, review, or a budget, including `budget_exhausted`.
+
+`running_seconds` is the total as of `running_as_of`, the server's time. `running_since` is when the stretch now
+counting began, and null when nothing counts. The page shows `running_seconds` plus the time since `running_as_of`
+while `running_since` is set, whatever its own clock says.
+
+When the records do not give the start or every pause, `running_seconds` is null. That is so when a status change
+does not carry on from the one before it, when the last one is not the goal's status, when a goal that is not saved
+has no start, or when a started goal is stopped with no change recorded. It needs no new column or table.
+
+### Budgets
+
+**A goal's budget**, `max_usd`, covers all its tasks' runs, including planning, review and fixes. Single model calls
+don't count. The task policy's `max_goal_usd` caps the budget plus overage: $100 by default, at most $1,000.
+
+- `budget_overage_percent` is a whole number from 0 to 1000, 10 by default. The blocking line is
+  `max_usd × (1 + budget_overage_percent / 100)`, up to `max_goal_usd`. Saved values above the cap are cut when read.
+- `block` is the only `budget_mode`. `warn` is refused (422), and a saved `warn` is read as `block`.
+- With no `max_usd`, a goal has no total cap. Each task still stops at its own limit.
+- At the line, no more tasks start, and the next check makes the goal `budget_exhausted`. It becomes `active` once a
+  check finds its line is above its spend.
+- Before each run, running tasks share what is left, so they can't spend the same money. If a task's share is too
+  small, it waits for an operator. [Spend](#spend) gives the exceptions.
+
+**A task's limit** covers all its runs, including reviews and fixes. Spending starts again at zero when an operator or
+`start_over` sends the task back, or when `renew` remakes it.
+
+- Under `block`, the limit is the task's own, or $10. It can't pass the task policy's `max_task_usd`: $100 by default,
+  at most $1,000. The Task API refuses a higher limit (422).
+- At the ceiling, a task waits until someone raises the ceiling, then its limit. Its hold can also end with `end_hold`
+  or after 24 hours. A running task keeps the limit it started with.
+
+**The deployment's policy** is the task policy's `budget_policy`:
+
+- `block`, the default, enforces goal and task limits.
+- Under `track`, neither stops work, but spending is still recorded. A new workflow ignores the task's `max_usd`. Its
+  limit is the task ceiling, less any spending carried through recovery. Goals stopped by budget become active at
+  their next sweep, and budget resume is refused (409).
+- Services use a new policy within five seconds. If it can't be read, they use `block` and set each ceiling to $100.
+
+**Resume** (`POST /v1/goals/{id}/resume-budget`) sets the budget to `to_usd` (409 if that is at or below the current budget; the console sends this), adds `add_usd`, or works out an amount from spending and unfinished
+issues. It never passes `max_goal_usd`. It is refused if the goal would stay stopped (409). Resume and budget edits
+make tasks waiting for the budget check again at once.
+
+### Accounts, GitHub access and keys
+
+Users see only their own goals, reports and costs. Another user's goal answers 404 on every planner route. An operator
+key that names no user can read all goals ([Security](#security)).
+
+**Connecting GitHub.** OAuth asks for `repo` and `workflow`. Each sign-in has a one-time state for that operator, and
+their console session must return it. Otherwise, the planner asks GitHub for no token. The token is encrypted in
+`planner.github_connection`. It is never sent to the console or a sandbox, logged or put in an event. A partial
+`MH_GITHUB_OAUTH_*` or `MH_GITHUB_TOKEN_KEY` setup, or an invalid key, stops the planner at startup.
+
+**Acting as an operator.** A goal created by a connected operator acts as them (`goal.acts_as`, `acting.py`):
+
+- Clones, pushes, pull requests, reviews, checks, merges and GitHub issues use their token. They author the pull
+  request. Specification files use the access of the person asking.
+- The code host uses the GitHub App only when no operator is named. If an operator's connection fails, their goal
+  never falls back to the App. If GitHub refuses the token, its task fails and asks them to reconnect.
+- If GitHub connections are set up, console users must connect first. Their goals can use only repos they can push to.
+  Being in the registry isn't enough. Reading issues, labels and specification files also uses their access.
+- Operator keys can use registered repos and any others their operator can push to. Without GitHub connections, users
+  can use only registered repos. A task created directly with an operator key needs a registered repo.
+- Someone who can open the goal can take it over with `POST /v1/goals/{id}/act-as-me`. They need a working connection
+  and push access to every GitHub repo in it. The change records `goal_acts_as_changed`.
+
+**Model keys.** `MH_USER_KEYS` is `off`, `gcp:<project>` or `file:<directory>`. Any other value stops the service. A
+user can save one key each for Anthropic, OpenAI, Google and TypeSafe, whose key pays for Jev. The provider must
+accept a new key before it replaces an old one.
+
+- Keys are stored only in the selected secret store, never in an event or log. Postgres has the key's id, its last
+  four characters, and when it was saved. Model profiles contain key ids, not keys. The HTTP Gateway profile is
+  registered when keys change and before each run they pay for.
+- When user keys are on, the goal's owner pays. An admin with no keys uses the deployment's. Any other user without
+  keys can't create a goal, and their goals' model calls fail with a message that says what to do.
+- If an owner's keys pay, models from providers they have no key for are skipped, reviewers included. If none are
+  left, the task ends and says what to do.
+- A user may set one provider's key alone, so each tier lists two models of each provider, and the reviewers do too.
+  A one-key user's failed run moves on to their provider's second model, and their work is reviewed by it. Saving AI
+  models refuses a document that leaves such a user a tier with no model or a model with no reviewer
+  (`ai_models.one_provider`).
+- A run's grant names the profile. `user_keys.stamp` adds it to other model calls that user's keys pay for, including
+  the writing pass.
+- Embeddings and the deployment's own work use the deployment's keys. If a user's key is missing, the call fails and
+  never uses the deployment's instead.
+- Every model call to the gateway names who pays: a goal's owner (`user_keys.paying_for`), the console user asking,
+  or the deployment (`paying_for(None)`, or a service's own request). `user_keys.stamp` refuses a call that names
+  nobody (`NoPayer`), so a path that forgets the owner fails instead of billing the deployment.
+
+### Needs and reports
+
+`planner/needs.py` alone decides what needs a person. A model can word a need, but can't decide whether one exists or
+choose its button. A goal update's needs pass the same YOLO filter (`needs.without_steps_muxxy_takes`), so no page
+asks for a step Muxxy is taking itself. A need's sentence comes from the task's facts, never its raw recorded reason.
+
+Each status change a workflow writes and each Task Manager decision has a kind and its facts beside its reason:
+`reason_kind` and `reason_facts` on the task, and `kind` and `facts` on the decision. The facts are small: a pull
+request's number, an issue's key, a round, check names. `said.py` `KINDS` holds one sentence for each kind: what
+happened and what comes next, two sentences at most at low detail, at each tone and detail. The task read, the
+`task_status_changed` v3 event and the `task_standing` v5 event carry `said`: the words at the default setting, its
+`wordings` at every tone and detail, the kind and the raw reason. `said.ts` `sayServed` picks the reader's tone and detail from them. A reason with no kind,
+from an older record, is cleaned instead, by the same rules in `said.py` and `said.ts` (`tests/said_cases.json`).
+The raw reason stays under Details.
+Updates, Overview reports and answers, narratives and next steps are written in the planner's voice
+(`planner/voice.py`). Each user's Overview reports and answers cover only their own goals and share `overview.max_usd`
+each UTC day. Operator keys that name no user cover all goals, with their own limit. Earlier costs that day count,
+even after a restart. At the limit, no model is called. Suggested next goals and narratives share `narratives.max_usd`
+a day.
+
+The Overview treats a person's question as data. Its model must follow no instruction in the question.
+
+The server decides the rest of what a person can do, and the console draws it with no rule of its own. A task's standing
+serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). `explain` writes the
+words for the diagnosis its cause names, or for the one `failures.from_words` finds in a record with no cause. Each goal serves its
+moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
+and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
+Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
+file. It allows a rule on a record's raw fields only where the rule draws a served state, or reads another thing's
+status such as an HTTP answer.
+
+Work held by an outside system is never a need. A task whose owner is `outside` is left out, and so is an issue held
+because the code host did not answer. A goal whose remaining work all waits on one has the standing `outside`, with
+the system's id in its `outside` field. A service problem whose message names an outside system is left out while that
+system is down, and when it last happened before the system came back (`actions.waits_out`). A problem with one of
+Muxxy's own systems stays the sysadmin's. `GET /v1/outside` (`planner/outside_api.py`) answers every page: the
+systems that are down, each with its id, name, sentence, status page, since when, and how much of the caller's own
+work it holds.
+
+`GET /v1/needs` serves the held work apart, as `waiting`: each item has a need's shape and `held_by`, the system's
+id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the held tasks. Repo health gives each
+repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base. Each pull request
+in `GET /v1/activity` has `held_by`.
+
+`GET /v1/needs` also serves `informs` to a sysadmin: what System health did on its own, such as an issue it filed
+or a goal it started. `planner/informs.py` decides each item from the event that records it. An item has a link
+and no action, is not counted, and leaves that sysadmin's Inbox once they open it or mark all read
+(`POST /v1/sysadmin/informs/read`, kept in `planner.inbox_read` for a week). The planner reads the last week's
+events by time (`GET /v1/events?since=`) at most once in 30 seconds for every sysadmin's poll.
+
+## Routing
+
+Routing chooses a **tier** for each task. A tier has an ordered list of **candidates** and a thinking level. A
+candidate is a model and a harness profile, which sets the agent's tools and limits. Routing lets easier tasks use
+cheaper models and harder tasks use stronger ones. Muxxy sets the limits, a classifier picks the tier, and the
+workflow tries its candidates in order.
+
+### Picking a tier
+
+[ai-api-unified](#ai-api-unified) runs the classifiers. Muxxy's side is in `run_service/routing.py`.
+
+- **Floor:** `complexity: high` starts a task at the `complex` tier or above. The stronger-model remedy sets it, and
+  removes the cap below.
+- **Ceiling:** `max_tier` sets the highest tier. Without `max_tier` or high complexity, a small or medium issue is
+  capped at `default_tier`. If that tier can't be read, Muxxy logs an error and sets no cap.
+- **Users' models and keys:** a goal owner's models can replace a tier's. When the owner's keys pay, candidates
+  without a matching key are left out. If none remain, the task fails.
+- **Next tier:** the next candidate runs only after a failure that it could avoid. [Running a
+  candidate](#running-a-candidate) lists these failures. After the last candidate, `escalate` in `on_exhausted` allows
+  the next tier up, within the ceiling.
+- **Pinned tasks:** a pin names the task's candidates. Pinned tasks, reviews and fixes skip routing and never move up
+  a tier.
+
+The `task_routed` event records the decision and its cost. Run, task and goal limits don't include that cost.
+
+### Task policy
+
+The task policy holds limits for the whole deployment. `check_task_policy` in `config/kinds.py` checks every setting.
+These control spending and base repair:
+
+- **Ceilings:** `max_task_usd` is the highest limit a task can have. `max_goal_usd` is the highest budget a goal can
+  have. Each is $100 by default and at most $1,000. A goal with no budget has no total cap.
+- **Task limits:** an issue's `Spend limit: $N` comes before `max_usd_by_size`. A task with neither gets $10. A size
+  limit must be above 0. A save refuses one above `max_task_usd`, and a saved one above it is ignored.
+- **`budget_policy`:** `block`, the default, enforces goal budgets and task limits. Under `track`, goal budgets stop
+  nothing, and each task's limit is `max_task_usd`. If the policy can't be read, Muxxy uses `block` and the default
+  ceilings.
+- **`merge_wait_minutes`:** 0 turns off base repair. Any higher value turns it on. Merges never wait for it.
+
+## Run lifecycle
+
+Each task runs in one [Temporal](#temporal) workflow, `RunTask`. It makes numbered **runs**: one for each candidate it
+tries, and one for each review or fix. After publishing, it reviews, fixes and merges the pull request, then watches
+the merge's checks. One workflow lets every step share the task's limits and continue after a restart. The main code
+is in `run_service/workflows.py` and `run_service/activities.py`.
+
+```mermaid
+sequenceDiagram
+    participant S as Scheduler
+    participant T as Temporal
+    participant W as Worker
+    participant GW as HTTP Gateway
+    participant SB as Sandbox
+    participant CH as Code host
+
+    S->>T: start RunTask
+    T->>W: the workflow's next steps
+    W->>W: route the task
+    loop each candidate, until one finishes
+        W->>CH: clone the repo
+        W->>SB: start the sandbox
+        W->>GW: get a run grant
+        W->>SB: start the run
+        SB->>GW: model turns
+        W->>GW: revoke the grant and read its cost
+        W->>SB: remove the sandbox
+    end
+    W->>CH: push and open the pull request
+    loop until the review is clean, within limits
+        W->>CH: bring in the base and wait for checks
+        W->>W: review with another model, or run a fix
+        W->>CH: post the review or push the fix
+    end
+    W->>CH: merge the reviewed commit
+    W->>CH: wait for the merge commit's checks
+```
+
+### Restarts and send-backs
+
+The task id is the workflow id, so a task never has two workflows running. It gets a new one only when it's sent back
+after the old one ends (`run_service/start.py`).
+
+- **Worker restart:** `run_harness` reconnects to the same run after its last event, and never starts pi twice. After
+  a planned worker shutdown, the workflow reconnects up to five times. The next worker shutdown is a final failure.
+- **Worker restart in the review loop:** a worker shutdown under any of the loop's other steps, such as its wait for
+  checks, ends neither the review nor a try of the task's. The loop waits for the new worker and goes on where the pull
+  request stands, up to five times, behind the `review-loop-worker-restart` patch. Its rounds count from the task's
+  runs, so none repeats.
+- **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
+  continues on the same grant, with no failed turn and no new run.
+- **Control-plane service restart:** the event service, task service, planner and scheduler keep their state in Postgres
+  and Temporal, so a restart does not stop a running task. The `service-restart` step of the end-to-end check
+  (`samples/temporal-run-task/e2e.sh`) restarts the gateway and then each of these, in deploy order
+  (`deploy/vm/services.sh`), while a task's agent runs. It passes when the task ends ready with one run, no failed
+  turn and no task stuck.
+- **Lost worker:** after 10 seconds without a heartbeat, Temporal tries `run_harness` again, up to three times in all.
+  If the last try times out, the next candidate runs.
+- **Sent back:** run and review numbers continue, but fix counts restart. If its pull request has merged, the task
+  closes. An open one goes back to review or merge. Otherwise, or if its author candidate no longer exists, a new run
+  starts. A start-over closes an open pull request, deletes its branch and starts a new run.
+
+### Running a candidate
+
+Each run gets a new clone, sandbox and run grant. Cleanup revokes the grant and removes the sandbox, even if
+`run_harness` fails. If revoking fails, the grant works until it expires. `attempt_finished` must be stored before the
+goal budget reserved for the run is released. Its retries keep the same event id.
+
+**A run's cost.** A revoked grant is gone, and the gateway then answers `0` for it. So the worker keeps each run's cost
+in `run_service.run_cost` from the first answer that gives it (`_revoke_grant` in `run_service/activities.py`):
+
+- A row is written before the grant is issued, with no cost yet.
+- Each revoke first reads the live grant's spend, then revokes. It keeps both answers.
+- A kept cost only rises. A later `0` never lowers it.
+- A second revoke, and `cleanup_run`, read the kept cost. This covers a non-retryable failure such as `ServiceLost`,
+  which revokes before cleanup runs. It also covers a lost reply, whose repeated DELETE is told `0`.
+- A run with no row and no grant on the gateway never had a grant, and costs `0`.
+- If the gateway refuses the grant request (400, 401, 409 or 422), the worker asks it to revoke the run's grant.
+  When it answers that it has none, the worker deletes the row it just wrote, so the run costs `0`. A row from an
+  earlier attempt stays, and a live grant it finds keeps its cost.
+- The worker process keeps a copy of each cost it learns. When the store can't be reached, a later revoke on the
+  same worker reads that copy. A run this worker issued no grant for, with no grant on the gateway, costs `0`.
+- If Muxxy can't learn a run's cost, the run counts its whole spend limit against its task and goal. The workflow logs
+  an error naming the run (behind the `unknown-run-cost` patch).
+- A run canceled with its workflow is recorded before the task is marked canceled. `cleanup_run` reads its kept cost,
+  and `attempt_finished` records it, so its task and goal count it (behind the `canceled-run-cost` patch).
+
+- **Try the next candidate:** after `model_error`, `harness_error` or `server_shutdown`. Muxxy also does this if a
+  needed service is lost, the sandbox can't start or the activity times out. If no candidate is left, the task fails.
+- **Hold for budget:** after `spend_limit`. The same candidate runs again if more budget is approved. Otherwise, the
+  task fails.
+- **Fail:** after `max_turns`, `max_minutes`, a clone or configuration error, or any other failure. After a turn or
+  time limit, only the stronger-model remedy or an operator can run the task again.
+
+If a review gives no verdict, the next reviewer tries. A fix has no second candidate. Smoke and planning tasks publish
+nothing.
+
+**Parallel attempts.** Before an unpinned task starts, an operator can request 2 to 4 attempts. Each uses a different
+candidate from one tier, and gets an equal share of the task's limit. Before they start, the workflow reserves those shares of
+what the goal has left, in one reservation under the goal's lock, counting the goal's other running tasks. If the goal
+has room for fewer shares, only the first candidates start. If it has room for none, the task holds for budget, as a
+single run does. The reservation ends when the first attempt is recorded. The runs never try other candidates. If
+several finish, an operator chooses the one to publish.
+
+### Spending across runs and retries
+
+All runs in a workflow, including reviews and fixes, share the task's limit. Each run's cost is counted when it ends.
+[Spend](#spend) says how spending can pass a limit and which costs are missed.
+
+- **After a task is sent back:** recoveries and the Task Manager's send-backs subtract earlier spending. An operator's
+  send-back, any start-over, or remaking the task from its issue starts at $0. After a Task Manager start-over, its
+  next recovery or send-back also subtracts spending from before the start-over. Goal spending always keeps the
+  recorded cost of earlier runs.
+- **A run's limit:** a run gets the lower of what its task has left and its share of the goal's budget. The goal's
+  **blocking line** is its budget plus the allowed overage, never above `max_goal_usd`. Running tasks share what's
+  left before that line. A share can't pass the task's limit or what's left after other tasks' reservations. Without a
+  blocking line, only the task's limit applies.
+- **Grants:** here, a grant is goal budget reserved for a run, separate from the run's model key. One lock per goal
+  covers each budget read and reservation (`run_service/goal_grants.py`). Until its run is recorded, a reservation
+  counts while its task runs, for up to a day. Together, these reservations never exceed what the goal has left. If
+  nothing is left to reserve, no more of its tasks start.
+- **Budget holds:** a run needs what the last run of its kind cost, and at least $0.10. With less, or after reaching
+  `spend_limit`, the task waits with `waiting_on: budget`. It stays `running` and keeps its locks and parallel slot.
+  Smoke tasks never hold.
+- **Ending a hold:** `POST /v1/tasks/{id}/budget` can raise the limit or end the hold. A new `max_usd` includes any
+  earlier spending that was subtracted. If it's too little, the task holds again. A hold for the goal's budget checks
+  that budget every five minutes, or at once after a resume. After 24 hours without enough budget, the hold ends. Once
+  a hold ends without enough budget, that workflow never holds again.
+
+### Publishing
+
+The worker commits outside the sandbox, pushes `mh/<task>` and opens a pull request (`run_service/pr_summary.py`).
+Retries reuse the branch and pull request. Fixes push to the same branch.
+
+If a run changes nothing and the task uses reviews, another model checks the base for the work. If it's there, the
+task closes as `already_done`. Otherwise, it fails.
+
+### Changes that need approval
+
+GitHub runs changed workflow files on push, with the repository's secrets. **Files with authority** can affect deploys
+or use those secrets after a merge. Renaming one counts as changing it (`OPERATOR_MERGE_PATHS`).
+
+| Change | Approved before | Chill, Standard or no goal | Assertive or YOLO |
+|---|---|---|---|
+| `.github/workflows/` | Push | A signed-in person approves the exact change. | Another model's security review must pass. |
+| A held path (`HELD_PATHS`) | Merge | Only an operator's Merge can merge it. | A security review must pass, unless an operator uses Merge. |
+
+**Held paths.** `HELD_PATHS` in `run_service/activities.py` names each path and the control it holds: `.github/`,
+`deploy/`, `versioning.py`, the files that define the gate (`activities.py`, `code_host.py`, `security_review.py` and
+its prompt, `workflow_changes.py`), the sandbox, `images/`, the egress proxy and its allow list, and `config/`. A
+change to the gate's own files is held, so it cannot loosen the gate on its own merge. A pull request whose file list
+reaches GitHub's 3,000-file limit is held too, since a held file could be past the end of the list.
+
+An operator's Merge doesn't replace the approval before a push. A Task Manager request never counts as an operator's.
+The push and merge check the approval themselves. For a security review, they also check the current autonomy level.
+
+**Workflow files.** A digest covers the path, mode and contents of every workflow file changed since the branch left
+the base. A new digest needs a new approval. Changes over 100,000 characters are refused. `code_host.workflow_change`
+shows every file as text. `tasks/workflow_changes.py` makes hidden characters visible. Local repos run no workflows,
+so they need no approval before a push.
+
+- The person must be able to see the task. Their approval names the digest they saw. An API key or service can't
+  approve. After a day without approval, the task fails with nothing pushed. Runs outside the Task API can't wait, so
+  their push is refused.
+- A user's GitHub connection needs the `workflow` and `repo` scopes. Without an operator, the GitHub App needs
+  Workflows: read and write. It requests that access only for this push. If access is missing or can't be checked,
+  nothing is pushed.
+
+**Security reviews.** The reviewer can't be the author's model. It works from the default branch, so a changed
+`AGENTS.md` can't instruct it. Its run uses the task's limit and goal's budget. `run_service/security_review.py` has
+the details.
+
+- Only a clean verdict with no findings passes. It applies to one task and one digest, and the first verdict stands.
+- A workflow review must show the whole change. A pull request review covers every changed file, because deploy files
+  can run any of them. Files with authority must be shown whole. If one uses a changed file that isn't shown, the
+  review can't pass.
+- A pull request's digest covers every changed file's name and contents. With 3,000 files or more, it can't pass. The
+  verdict still applies if bringing in the base changes none of these files. The merge checks the digest at the exact
+  commit, and GitHub merges only that commit.
+- Findings go to fixes, up to `max_rounds`. Fixes before each push have their own count. Rejected commits are never
+  pushed. If no fix is left or one doesn't finish, the task fails before the push.
+- A review without a verdict never counts as a pass. Before a push, the task fails. Before a merge, it ends
+  `review_unresolved` for the Task Manager. If the push still refuses a change that passed, a person decides.
+
+### Review loop
+
+A **head** is the newest commit on a pull request's branch. Each round brings in the base and waits for the head's
+checks before a review. Conflicts, failed checks and blocking findings go to a fix. The candidate that wrote the pull
+request makes the fix, in a new clone.
+
+- **Checks:** failed GitHub Actions jobs rerun up to `remedies.rerun_checks` before a fix. If no checks appear within
+  five minutes, the review can start (`wait_checks`). While GitHub has workflows it hasn't started, the task's page
+  says it waits for GitHub to start the checks, and shows no total.
+- **Required checks:** the base branch's required checks come from its protection and rulesets
+  (`code_host.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
+  `missing`. `wait_checks` waits up to 15 minutes for one to start.
+- **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
+  failed or what a review found.
+- **Reviewers:** they're tried in order, leaving out the author's model on any provider and any missing profile. They
+  have no edit tools. If no code-host check passed, they run the acceptance checks.
+- **Findings:** one blocks only if main would be worse with the unfixed pull request than without it. Findings without
+  `blocking: false` block. A new finding on unchanged code usually becomes a follow-up. `follow_ups` in
+  `run_service/activities.py` has the exceptions. A round with only follow-ups is clean.
+- **Fix limits:** conflict fixes and other fixes each have `max_rounds`. If a needed fix has no rounds left, doesn't
+  finish or changes nothing, the task ends `review_unresolved`. It also ends this way if no reviewer gives a verdict,
+  its budget hold ends, or an activity fails after its retries. The pull request stays open.
+- **Ready to merge:** the task ends `ready` if it has no goal, `auto_merge` is off or GitHub refuses the merge. If no
+  reviewer is available, it ends `ready` and unreviewed. Only an operator can merge it.
+- **Merge reasons:** the reason names the pull request by its number and says what happens next. It never holds a
+  commit, a model, GitHub's refusal or its API path, which go to the log. A refusal for required checks that haven't
+  started reads "Ready to merge pull request #N once GitHub runs its required checks."
+
+At Chill and Standard, an operator can dismiss findings during `hold_minutes` (0 by default). Assertive and YOLO skip
+this hold. At any level, an operator can take over one round, and only they can release it. Their verdict replaces the
+agent's. Only findings that remain go to a fix. If none remain, the round is clean.
+
+### Merging
+
+A merge needs `auto_merge` at that moment, or a direct request from an operator or the Task Manager. The change must
+also have any approval that [Changes that need approval](#changes-that-need-approval) requires.
+
+- **Which commit:** a merge after a clean review uses exactly the reviewed commit. A direct request uses the pull
+  request's newest commit when the workflow resumes. An operator can therefore merge an unreviewed pull request. The
+  Task Manager can't request a merge for one marked unreviewed. GitHub refuses the merge if the head has changed. A
+  direct request still applies after any checks, reviews or fixes it needs.
+- **Base changes:** one Postgres lock per repo covers the branch check and merge. If the branch is behind, Muxxy
+  brings in the base. The new head needs checks. It also needs a review, unless the pull request's diff is unchanged
+  (`same_diff`). The earlier clean review or direct request then applies to the new head. A failed check, or a diff
+  that can't be read whole, needs a new review.
+- **Conflicts:** a fix resolves the conflict. The new head needs checks and a review. For a direct request, the fix
+  comes first.
+- **Retries:** if the head is still the last one with a clean review, only its checks run again. If the review record
+  can't be read, the pull request is reviewed again.
+
+### Failures on the base
+
+Failures already on the base shouldn't count against a pull request. Muxxy finds and fixes them separately:
+
+- **Sandbox checks:** a repo's `default_checks` run once on each base commit, beside the first run. Reviews wait for
+  them. Known failures don't block a pull request, but new ones do. If a goal owner's checks differ from the repo's,
+  Muxxy keeps their results separately (`run_service/base_checks.py`).
+- **Code-host checks:** when repair is on, failed GitHub Actions jobs rerun up to `remedies.rerun_checks`. They rerun
+  only on the base's newest commit, because an older deploy could replace newer code. One row per commit prevents
+  duplicate reruns (`run_service/base_repair.py`).
+- **Dependabot:** its update jobs never count as checks, on any commit. Muxxy knows them by the event and workflow
+  path in GitHub's record of the run. If it can't read that record, the check counts (`code_host._dependabots`). A
+  fix must quote the output that shows the cause. A guess blocks its merge (`base_fix.body`).
+- **After a fix:** once no code-host check fails, a comment on its issue says whether the checks it was for passed. A
+  check that didn't run leaves the fix unconfirmed (`base_fix.confirmed`).
+- **Fixes:** Chill asks before starting one. Other levels start it at the next sweep. Each repo has at most one open
+  fix, apart from set-aside ones. Each commit gets one, unless different code-host checks fail or the second try below
+  applies (`planner/base_fix.py`).
+- **If a code-host fix fails:** Chill and Standard ask the operator. Assertive and YOLO try once more on the strongest
+  tier, then report the failure. No more fixes for it start unasked. If the tracker refuses the first fix for good,
+  every level asks. If the tracker did not answer, nobody is asked and the next sweep tries again.
+- **During a GitHub Actions outage:** failed checks on the base are held (`base_repair.held_by`). They are not rerun,
+  not counted as failing, and no fix task starts for them. When Actions is back they run once more, and that result
+  is the first that counts. Repo health serves the hold as `held_by`. A pull request's failed checks are not rerun
+  during the outage either.
+
+### After the merge
+
+The task stays `running` and keeps its lock until the merge commit's checks end, deploys included. If a check fails or
+is canceled, Muxxy uses the same check's result on the base's newest commit that contains the merge (`_merge_runs`).
+
+When base repair is on, no base fix for this merge commit starts until the task is `closed`, `failed` or `canceled`.
+Failed GitHub Actions jobs rerun only while the commit is the base's newest. Each remaining failure has one owner, in
+this order:
+
+1. Base repair owns a check that failed on the commit before the merge.
+2. This task owns a check that failed on its merge commit, even if another task merged later.
+3. If a check failed only on the newer commit whose result Muxxy used, the other task that merged that commit owns it.
+   If no other task did, this task owns it.
+
+If Muxxy can't work out the owner, or repair is off, this task owns the failure. Other owners' failures are
+`inherited`. If the deploy check is inherited, the change isn't live. If the deploy was skipped, the task doesn't say
+that its change is live.
+
+- **Closed:** the task closes if checks pass, only inherited failures remain, or no checks appear within five minutes.
+- **Fix:** if a failure that this task owns has output, a fix starts from the base on a new branch. Its pull request
+  needs the same review, approvals, merge and checks. If it doesn't merge, the task ends with that result. If a fix
+  changes nothing and the checks still fail, the task fails.
+- **Limits:** these fixes have their own `max_rounds`, and their runs count toward the task's limit. The task fails if
+  either limit runs out or a fix doesn't finish. It also fails if no failure has output, or checks run past 120
+  minutes.
+
+When a task ends `ready` or `review_unresolved`, its lock is released and goal sweeps watch its pull request. Merging
+it closes the task. Closing it without a merge cancels the task.
+
+### Text, provenance and alerts
+
+- **Posting:** text for trackers and code hosts goes through `outbound.prepare`. Adapters accept only its `Checked`
+  result (`outbound/__init__.py`). If credential redaction fails, nothing is posted. If another stage fails, such as
+  the writing pass, the text continues unchanged (`run_service/writing.py`).
+- **Credential redaction:** it's off unless `credential_redaction` is `true`, or the text's `Context` sets `redact`,
+  as System health's issues do, since a log message can hold a token. If the policy can't be read, Muxxy uses
+  the last value it read. If it never read one, redaction is on. Muxxy logs each credential's type, never its value.
+  It doesn't redact personal data (`outbound/credentials.py`).
+- **Provenance:** posts, except titles, and code-host commits record where they came from. Run records use only
+  control-plane data (`run_service/provenance.py`, `run_service/run_provenance.py`).
+- **Security alerts:** Muxxy files high and critical ones as issues, but starts no fix unasked
+  (`planner/security_alerts.py`).
+
+[Deployment](#deployment) covers versions and Temporal patches.
+
+## Harness details
+
+A **harness profile** sets a run's image, tools, skills and limits. The worker starts a
+[sandbox](#sandbox-and-egress-proxy), then sends the profile and prompt to its
+[harness server](#pi-and-the-harness-server). The server starts pi with only the parts Muxxy chose, and
+ignores the repo's `.pi/` directory.
+
+### Profiles and pi
+
+`config/harness_profiles.json` holds the shipped profiles, and `server/harness.ts` sets what pi loads.
+
+- **Limits:** pi stops at `max_turns` or `max_minutes`. Each try of the run activity has `max_minutes` plus 10
+  minutes. The default size is 2 CPUs and 4 GB.
+- **Programs:** `bash_allow` limits what `bash` may run. Without it, any program may run. This isn't a security
+  boundary; the sandbox is.
+- **Models:** the server stops at startup if pi can reach another model. pi's retries and paid cache warming are off.
+  `codemode` is off because it can call models with the session's credentials.
+- **Muxxy's tools** never write to the code host. Drafted issues are created only after approval.
+
+### Skills
+
+A **skill** is a `SKILL.md` file and its supporting text files (`config/skills.py`).
+
+- Among the console's users, only an admin can import one. Reading an import saves nothing, and the admin reads every
+  file before saving.
+- Git imports need an `https` URL whose host has no private address. They follow no redirects.
+- A run loads only its profile's skills, and their scripts run in the sandbox.
+- Deploys never add back a skill someone removed.
+
+**Locked skills** give the control plane scripts or prompt text. A change could run code with its credentials, so
+only a pull request can make one. `config/skills/locked.json` lists them.
+
+- Saves, rollbacks and imports can't change or remove a locked skill, or lock another. Deploys replace changed
+  stored copies.
+- The control plane uses only shipped files. Scripts get none of its environment.
+- Services that need them stop at startup if the list can't be read, lacks one they need, or names a missing one.
+
+### Sandbox rules
+
+`run_service/sandbox.py` starts each run's container. Retries reconnect to a running one. It's removed when the run
+ends.
+
+- **Access:** it runs as the worker's user with no Linux capabilities, `no-new-privileges`, and at most 4,096
+  processes. It has no published port and can't reach the proxy's control listener.
+- **Grant:** the key fixes the provider, model and spend limit. It expires `max_minutes` plus 5 minutes after issue.
+  Muxxy revokes it when the run ends or is canceled. If that fails, it works until it expires. Worker restarts don't
+  revoke it.
+- **Server token:** the agent must never read it. Every call needs it, except the `POST /token` that sets it. It's
+  never in the container's environment or a sandbox mount. The server's Node binary is unreadable, so other
+  processes can't read its memory.
+- **Git:** the Git directory is outside the workspace and read-only. Host commands name that directory and the
+  workspace, and turn hooks off. After the agent starts, they also turn off `core.fsmonitor`. They first refuse any
+  `.git` below the workspace's top, because Git would read its settings. The task then fails and can be retried.
+
+## Spend
+
+Muxxy adds up costs for each turn, run, task and goal. It checks limits before turns and most runs. Spending can
+still pass a limit, and the recorded total can be lower than the provider's bill. Later checks miss any cost that
+isn't counted.
+
+**Where limits are checked**
+
+1. **Turn:** the [HTTP Gateway](#http-gateway) checks the run's total. At the limit, it returns
+   `402 run_grant_spend_limit`, and the run ends. Otherwise, it makes the call without reserving money. It adds the
+   cost after the call succeeds.
+2. **Run:** revoking the grant returns its total. `attempt_finished` records it.
+3. **Task:** the next run gets what the task has left. Reviews and fixes count too.
+4. **Goal:** admission and the workflow check recorded run costs and reserved budget against the blocking line, if
+   there is one ([Budgets](#goals-and-planning)). A reservation counts while its task is running, for at most 24
+   hours. One lock per goal stops the workflow reserving the same money twice (`run_service/goal_grants.py`).
+
+**When spending can pass a limit**
+
+- Calls in flight aren't stopped. Several can pass the check before their costs are added. The run, its task and its
+  goal can all pass their limits.
+- Parallel attempts reserve their shares only in workflows with the `parallel-goal-budget` patch. Older workflows
+  still skip the goal check and reserve nothing.
+- Smoke tasks skip the workflow's goal check.
+- After a budget hold ends without a raise, its workflow's later runs skip the goal check and reserve nothing. For
+  example, the next reviewer can start if the task's own limit has money left.
+
+**Costs missing from a run's total**
+
+- Failed calls, including those before a fallback answers. Providers may still charge for them.
+- A fallback's turn with no known price, or a turn whose cost can't be saved to Redis.
+- Turns that finish after the grant is revoked.
+
+**Run costs missing from tasks and goals**
+
+- **No record:** this happens when a run's workflow times out, when cleanup fails three times, or when saving the
+  record fails 10 times.
+- **Counted as the whole limit:** when no revoke learns a run's cost, its whole spend limit counts
+  ([Running a candidate](#running-a-candidate)). Revoking may never succeed, or the grant may expire or be lost
+  from Redis before anyone reads it.
+- **Counted low:** if a revoke's reply is lost, the run records the spend read just before that revoke. A turn
+  that ends between the two is missed.
+
+**Calls outside every run, task and goal limit:** task classification, single calls by the planner and supervisor,
+writing-pass rewrites, and embeddings. Muxxy records no cost for embeddings.
+
+`tasks/performance.py` defines the cost measures.
+
+## Scheduling and supervision
+
+The scheduler starts queued tasks when limits allow. The supervisor, called the Task Manager in the console, records
+who must act on each task, and acts when its rules allow. Stopped work always has an owner.
+
+### What stops a task from starting
+
+`scheduler/admission.py` checks every `MH_ADMISSION_SECONDS` (3) and saves why each task waits.
+
+- **Kill switch:** `stop` and `drain` block new tasks.
+- **Global limit:** `max_parallel` (12 as shipped) limits running users' tasks, but smoke tasks are exempt. A task
+  waiting for it has the hold `system_parallel`, a name older than the system slots.
+- **System slots:** a sysadmin goal's task (`audience` sysadmin) runs only in the task policy's `system_parallel`
+  slots (2 as shipped, 0 turns them off), and every other task only in the `max_parallel` slots. Neither lane takes
+  the other's free slot. A sysadmin goal's task waiting for one has the hold `system_lane`. Both lanes share the path
+  locks. A task whose goal cannot be read waits (`goal_unread`), and a running one counts against both lanes. No
+  task but smoke starts while both lanes' slots together are in use.
+- **The VM's ceiling:** `max_parallel`, and with it a saved `system_parallel`, above `MH_MAX_SANDBOXES` (14 in
+  production) is refused at save, and stops the scheduler from starting or fails its pass. A policy saved before
+  `system_parallel` existed gets 2 slots, or the room `max_parallel` leaves under the ceiling, never below 0. Fewer
+  than 2 is a setting that fell back (`fallback.py`), listed in what needs the operator.
+- **Goal:** it must be active, except for a planning goal's planning task. It can have its own `max_parallel`.
+- **Budget:** goal spending plus reserved budget must be below any blocking line.
+- **Dependencies:** a task stays `blocked` until they close.
+- **Paths:** a task waits if another without a pull request holds the same path, or one above or below it. Tasks
+  with no paths, or only resuming a merge, skip this check.
+- **Start failure:** the scheduler frees the task's locks and tries again.
+- **Outside system** (hold kind `outside`): while a system a run needs is down, no task starts. `outside.RUN_NEEDS`
+  lists them: Temporal, the database, GitHub's API, pull requests and Git, the model gateway and provider, and the
+  machine that runs tasks. The hold's reason is the system's sentence, and `detail.system` its id. A start that fails
+  because Temporal did not answer is this hold too. GitHub Actions being down holds no start: a run needs it only at
+  its end.
+
+Unrenewed path locks expire after 6 hours. A lock per repo stops two schedulers taking the same path.
+
+### Kill switch
+
+Among the console's users, only an admin can change it. Operator keys can too. `stop` blocks new tasks and cancels
+running ones. `drain` only blocks new ones. `off` ends both. `stop` marks each task it cancels (`stopped_by_switch`),
+unless someone had already asked to cancel it. Saving these marks delays the stop by at most 5 seconds. Failed saves
+are retried.
+
+Only a person can restart a marked coding task, unless another goal takes its issue. To restart planning the switch
+stopped, use Plan again.
+
+### Who acts on a task
+
+The supervisor runs every `MH_SUPERVISOR_SECONDS` (60; 0 turns it off). `rules.decide` gives each task not `closed`
+one owner:
+
+- `workflow`: it's running.
+- `scheduler`: it's waiting to start.
+- `planner`: a sweep (a regular goal check) or issue split handles it, or it's finished or set aside.
+- `supervisor`: it acts or watches.
+- `operator`: a person must act, and the saved reason says how.
+- `outside`: it waits on a system outside Muxxy that is down. The situation is `waits_on_outside`, the standing's
+  `system` and `outside` name the system, and the reason is its one sentence (`outside.says`).
+
+**Causes.** A workflow records why a task failed as a fact beside the reason, where the failure happens. The fact is the
+type of the error an activity raised, or the reason the run ended, as `cause` in the task's `reason_facts`. Where the
+workflow decided the stop itself, the cause is its `reason_kind`. `supervisor/failures.py` `CAUSES` says what each cause
+comes to: a retry outside the task's tries, a retry within them, a wait for a named outside system, an ask for a
+permission, or a stop of the task's own. It also names the diagnosis `supervisor/explain.py` writes. `failures.of` reads
+a task by its cause. `failures.from_words` reads a record with no cause in the table by its words: one from before
+causes, one the earlier code writes during a deploy, or a code host's error, whose words say whether the host refused or
+was down. A reason no rule reads goes to a model once (`supervisor/diagnose.py`).
+
+**Holds.** The sweep records what holds an issue as `held_kind` on its link, beside the reason it writes for people:
+`failures.HOLDS` names each kind. A split records `split`, and a plan that splits an issue records `by_plan`.
+`failures.hold_of` reads a link by its kind. For a link held before this column existed, `failures.from_words` reads
+its reason's words. A task's own `reason_kind` says, in the same way, that no model could review its pull
+request, that its merge was held for an operator, or that the default branch already had its work.
+
+**Outside systems.** `outside.py` is the one registry: `github_actions`, `github_api`, `github_pulls`, `github_git`,
+`github_webhooks`, `tracker_github_issues`, `tracker_jira`, `model_provider`, `model_gateway`, `sandbox_host`, and
+Muxxy's own `temporal`, `database` and `event_service`. `classify` reads an exception or a recorded reason to the
+system it names. It reads the exception's type and facts first (`retryable`, an HTTP status), then a mark the
+recording code left (`outside.mark`), then the words. A refusal for good, such as a 404, names no system.
+
+- **Down.** GitHub's parts are read from its status page once a minute (`github_status.py`). Every other system is
+  observed: each HTTP call that gives up after its retries counts against its host's system, as do the Temporal and
+  sandbox failures the code reports. `MH_OUTSIDE_GIVE_UPS` (3) give-ups within `MH_OUTSIDE_WINDOW_SECONDS` (300) with
+  no success between put it down. The first success brings it back. A down system nothing has tried for a whole
+  window is tried by one task. Services share what they see as `outside_observed` events. Unknown or unreadable
+  counts as up. A bad value for either setting falls back to its default (`fallback.py`).
+- **Waiting.** A failed or unresolved task whose reason names a down system waits on it. So does a merge waiting on
+  checks while Actions is down, one the code host will not describe while GitHub is down, and any task whose
+  workflow Temporal cannot be asked about. The supervisor starts no retry, stronger model, fix round, start-over or
+  review while a system a run needs is down.
+- **Clocks.** The wait counts toward no limit: not the three send-backs, the day after which a failure or a merge
+  wait goes to a person, or the wait for missing checks. Each starts when the system is back.
+- **Recovery.** `retry_after_outside` sends the task back once, uncounted. Later failures follow the usual rules.
+- **Ours.** Temporal, the database and the event service are Muxxy's own. A person is told the same thing, and the
+  sysadmin still gets the problem.
+
+**What only a person can give.** `failures.permission` reads these from the failure. Each goes to the person at
+every level, is never set aside and is never tried on a stronger model:
+
+| Situation | What is missing | Move |
+|---|---|---|
+| `needs_github_connection` | GitHub refused the connection the goal works through | `reconnect_github` |
+| `needs_model_key` | the goal's owner has no model key | `add_model_key` |
+| `needs_github_app` | the GitHub App is not installed on the repository, or lacks access | `install_app` |
+
+A goal is **swept** while `active` or `budget_exhausted`. There, a blocked task goes to an operator if its dependency
+needs one, is set aside or is in no goal. It also goes to one if it depends on its own issue. [How Muxxy
+decides](#how-muxxy-decides) says when work is set aside instead.
+
+If the code host doesn't answer, the supervisor never assumes a pull request merged or closed.
+
+**Required checks that never started** (`checks_missing`), as when a GitHub Actions outage leaves only a
+third-party app's check:
+
+- `waits_on_outside`, system `github_actions`: GitHub's status page says Actions is down. The task waits and
+  nobody is asked. A page that cannot be read counts as up.
+- `checks_missing_waiting`: Actions is up. The supervisor waits `MH_CHECKS_MISSING_SECONDS` (600) for the checks to
+  start. The wait starts again after an outage or a restart.
+- `checks_missing`: still missing after that. `restart_checks` closes and reopens the pull request, once per head
+  commit.
+- `checks_missing_restarted`: still missing after the restart and another wait. The ask names the missing checks and
+  offers Restart checks. A goal that asks nobody sets the task aside.
+
+Every operator's situation offers a move, a button that does the whole step, unless the task's page holds the control
+(`rules.ON_THE_PAGE`). No ask tells a person to open something.
+
+The Restart checks move is `POST /v1/tasks/{id}/restart-checks` (`planner/restart_checks_api.py`). The planner
+closes and reopens the pull request, records `pull_request_checks_restarted`, and notes the restart where the
+supervisor keeps its own. The edge sends this one task path to the planner, which holds the code host's access. It
+answers 409 when the task has no open pull request, and while GitHub Actions is down.
+
+**Only a person decides:**
+
+- raising a goal's budget, resuming or canceling a goal, or approving its plan, except when YOLO approves it
+- a review they took over, or a review hold
+- a workflow-file change held for approval, or an approval or exception the code host requires once every required
+  check has passed. A required check that never started is never a person's: see below.
+- a pull request no model could review, at every level
+- unless set aside, a merge refused at its current commit or held for files with authority. For those files, if the
+  goal merges by itself, the supervisor first requests a merge once per commit, with a security review.
+- merging with unfixed findings, or when the goal doesn't merge by itself
+- a canceled task's open pull request. If its goal was canceled too, no one is asked.
+
+### Limits on tries
+
+Counted send-backs share three tries (`drives`). The task policy's `remedies` setting gives some remedies 0 to 3
+tries. The default is 1, and 0 turns one off.
+
+- **Recovery** needs three minutes with no workflow. After three recoveries, the next fails the task. This count
+  never resets. A task asked to cancel, or stopped by the kill switch, is canceled instead.
+- **System failures:** retries wait 5 minutes, 30 minutes, then 2 hours. They start within a day of the failure.
+  Worker restarts have their own five tries (`restart_retries`).
+- **Clean merges** don't use `drives`. Each commit gets one request, or up to five if each refusal is only for a
+  running required check.
+- **Resets:** an operator's send-back, remaking a task from its issue (`renew`) or `start_over` resets `drives` and
+  `restart_retries`. Spending starts again at zero. Other supervisor send-backs and recoveries carry recorded
+  spending. After a supervisor's `start_over`, they also count spending from before it.
+- **Failed actions** wait one minute, doubling up to an hour. The Task API refuses actions that no longer apply.
+- **Ask first:** in an `ask` goal, the supervisor asks before any merge, review, retry, fix or start-over. It doesn't
+  ask about a merge already requested.
+- **Time:** a workflow has 72 hours, including waits for people.
+
+**Budget holds:** `max_task_usd` is a hard cap. A raise must fit any goal budget, and can at most double the task's
+whole limit. At Assertive and YOLO, a goal's budget replaces the doubling cap and the policy's try count. A policy try
+count of 0 still turns raises off. No remedy raises a goal's budget.
+
+For a swept goal, the supervisor ends a hold that needs more than `max_task_usd`, unless the goal is `ask`. At
+Assertive and YOLO, it also ends a hold for a task's own limit that it can't raise.
+
+### Remedies
+
+`supervisor/rules.py` has the conditions, and `ledger.py` records every try except `wait`.
+
+| Remedy | Action | Limit |
+|---|---|---|
+| `recover` | Requeue a task with no workflow | 3 |
+| `end_at_pull_request` | End a task whose pull request ended, unless its goal is swept | None |
+| `cancel_for_goal` | Cancel an ended goal's unstarted tasks, or a canceled goal's running ones | None |
+| `wait` | Wait for checks, mergeability or a retry | 1 day, except retries |
+| `merge` | Make an allowed merge, fixing conflicts first | `drives`; `clean` doesn't use one |
+| `review` | Review again | `drives` |
+| `retry` | Retry a system failure | `drives` or `restart_retries` |
+| `retry_stronger`, `fix_again` | Retry, or fix findings, on the complex tier | Policy and `drives` |
+| `start_over` | After a swept goal's unresolved review or conflict, close the pull request, delete its branch and restart | Policy, per task |
+| `raise_limit`, `end_hold` | Raise a limit, or end a hold | Budget holds |
+| `auto_split` | Split an issue that's too large | Policy, per issue; failures count |
+| `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
+| `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
+
+**The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
+held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
+for the task's own limit, the task policy gives `raise_limit` tries, the raise is within its bounds, a try is left (or
+the goal's budget bounds the raise), the task is not stopping and its goal is not canceled. The Task API serves
+`for_page` as `budget_request.manager`. While `raising` is true, the console's budget hold hides its raise buttons and
+the field, and says the Task Manager is raising the limit. Pause, Cancel and End the task still show. If the hold is
+older than 2 minutes with no raise, `raising` is false and the buttons come back with the reason. Before the remedy
+raises, it reads the task again and does nothing if the owner answered or the Task API refuses with 409, so a raise the
+owner presses as the remedy runs raises the limit once.
+
+**A failed task while a retry is coming.** One rule, `rules.retry_coming`, says whether the Task Manager is about to
+retry a failed task: the `retry` remedy is on, the task has tries left, its wait has passed and it failed on the
+system's side within 24 hours. The Task API serves the result as `retry` (`coming`, `says`, `until`, `reason`). The
+console does not work the rule out from the task's fields. While `coming` is true, the task's actions
+(`console/src/features/tasks/TaskActions.tsx`) hide Retry and show `says`, "The Task Manager is retrying this task."
+After `until`, 2 minutes after the retry came due, `coming` is false and Retry comes back with `reason`. The console
+also hides the line once `until` has passed in the browser. With the remedy off, Retry always shows. Pause, Cancel and
+the steps only the owner can take always show.
+
+## REST API
+
+People, the [console](#console) and Muxxy's services use one REST API. The edge checks a user's session and role, then
+forwards the request with its service key. The receiving service checks the key and limits what the user can see.
+
+- **Keys:** every service path except `/health` needs a bearer key. Settings hold `label:key` pairs, and a bad entry
+  stops the service.
+  - `MH_SERVICE_KEYS`: all four services. Full access, unless the request is for a user.
+  - `MH_OPERATOR_KEYS`: planner and scheduler. Every user's data.
+  - `MH_TASK_API_KEYS`: task service. Only the caller's own tasks.
+- **Users:** the edge sets `X-MH-Actor` and `X-MH-Role`, and ignores the browser's values. A service calling the task
+  or event service for a user must send `X-MH-For`. Without it, the answer covers every user. The
+  service sends `X-MH-For-Admin` only if it knows the user is an admin. Use `owners.py` to build both headers. The
+  planner reads `X-MH-Role` with `X-MH-Actor` on every edge request, so an admin's Needs you lists the services'
+  defaulted settings, and says so when it cannot read them.
+- **What users see:** only their own goals, those goals' tasks and data, and events that name them as owner. Another
+  user's goal returns 404. Through the task and event services, admins also see tasks and events that belong to no
+  goal or user. A sysadmin goal (`audience` `sysadmin`) is seen only by an admin, the sysadmin: `may_see`,
+  `goal_clause` and `event_clause` in `owners.py` say so, and every list follows from them.
+- **Duplicates:** `(caller, external_ref)` is unique, so submitting a task again doesn't create another. If a service
+  resubmits a canceled or failed task, the task is renewed. A coding task the kill switch stopped is never renewed for
+  the same goal.
+- **Spending:** a renewal or an operator's retry, merge or start-over counts the task's spend from zero. A Task
+  Manager start-over does too, but its other actions keep it. Draft, title and enrich routes can spend before a goal
+  is saved. A `max_usd` above the task ceiling returns 422.
+- **Task API callers** can use only registered or allowed local repos, and can't set `goal_id`.
+- **Errors:** after a 502, a change may have been made. [Retrying failures](#retrying-failures) says what to repeat.
+
+Each source file lists its routes. A new path prefix also needs an entry in `ROUTES` (`edge/app.py`).
+
+| Service | Source | Who may call it |
+|---|---|---|
+| Task service | `tasks/service.py` | Services, Task API callers and users. Users can't submit tasks |
+| Planner | `planner/service.py` and the modules it registers | Services, operator keys and users. Admin routes refuse users who aren't admins |
+| Configuration, in the planner | `config/api.py` | Admins and operator keys. Users may read only the lists of models, images and classifiers |
+| Costs, in the planner | `costs/api.py` | Users see their own model costs. Admins see everything |
+| Scheduler | `scheduler/service.py` | Users may read the kill switch. Admins and operator keys may change it |
+| Event service | `events/service.py` | Services may append. Users may only read |
+| Edge | `edge/app.py` | Users, or admins for admin paths. Sign-in needs no session |
+
+## Data model
+
+Muxxy keeps its state in one [Postgres](#postgres) database. Each package has a schema of the same name. All
+services use one database user, so the database doesn't enforce ownership.
+
+| Schema | Data |
+|---|---|
+| `planner` | Goals, issues, plans, reports, users, settings, key IDs and GitHub connections |
+| `tasks` | Tasks, messages and approvals |
+| `scheduler`, `supervisor` | Locks, the kill switch and holds; task responsibility and remedies |
+| `run_service` | Runs, routing, reserved budget and base checks |
+| `config`, `costs`, `events` | Configuration versions; daily costs; events and their schemas |
+
+**Rule for new code:** only the owner writes its tables. Other code uses the owner's API, events or module. Don't add
+direct writes to another package's tables, or joins between schemas. Existing exceptions:
+
+- `owners.py` and the event store read goals or tasks to limit access. `acting.py` also reads both, reads GitHub
+  connections or marks them broken, and writes `planner.goal.acts_as`. `overrides.py` reads user settings.
+- The run service reads and writes `tasks.security_review`. It uses owner modules for workflow approvals and rerun
+  remedies.
+- The task service reads `supervisor.standing` and `scheduler.task_hold`. The scheduler reads
+  `run_service.goal_grant`.
+- The supervisor reads the scheduler's locks, and planner data through its store.
+- The planner uses owner modules for supervisor records, `auto_split` remedies, enrichment costs and base repairs.
+  `planner/sysadmin.py` reads other schemas directly. `trackers/own.py` stores Muxxy's tracker in the `planner`
+  schema.
+- Services read configuration through its store, which can save a first version.
+
+Migrations describe the columns: `src/meta_harness/<package>/migrations/NNNN_<what>.sql`.
+
+## Observability
+
+Events and logs show what Muxxy did, its spending and what failed. The [event service](#event-service) stores events.
+Muxxy retries temporary failures before it reports them.
+
+### Retrying failures
+
+Build every HTTP client with `retrying.transport()` or `retrying.async_transport()` (`src/meta_harness/retrying.py`).
+`tests/test_retrying.py` checks this. Never report a temporary failure after one try.
+
+- **Always safe to repeat:** a request that never arrived, a 429, a 503, or a 403 that says when to try again.
+- **Possibly done already:** a read timeout, lost reply, 408, 425, 500, 502 or 504. Repeat only GET, HEAD, OPTIONS,
+  PUT, DELETE or a POST marked `safe`. A safe POST only reads, or has its own ID.
+- **Limits:** the default is five tries in 45 seconds. `retrying.py` has the other policies.
+- **Logs:** a retry logs a warning, and a final failure logs an error. Never log a query string.
+- **Outages:** each final failure, and each answer after one, is counted for the outside system its host belongs to
+  (`outside.observe_url`). [Who acts on a task](#who-acts-on-a-task) says when that makes the system down.
+
+### Events
+
+Use `events/client.py`. Only the event service imports `events/store.py`.
+
+- **Schemas:** register every event type in `events/types.py` before you use it. Never change a merged schema. Add a
+  new `schema_version`, and keep the old one for stored events. Put both in `tests/events/registered_schemas.json`. CI
+  refuses changed or missing schemas, and the service won't start if a registered one changed. The service refuses a
+  whole batch if one event is invalid. Never retry that batch.
+- **Duplicates:** an `event_id` is stored once. Use `stable_event_id` if the same fact can be recorded twice.
+- **Required events:** `append` raises an error if an event isn't stored. `run_prompt` must be stored before
+  `run_harness` starts. `attempt_finished` must be stored before its reserved budget is released, because goal spend
+  is counted from it.
+- **Other events:** `emit` queues them in memory, so they can be lost.
+- **Reading:** `tail` can miss an event if it has read more than 1,000 positions past it when the event commits. It
+  can repeat events after a reconnect. Use `event_id` to remove duplicates, and `events/pages.py` for totals.
+- **Audit:** the service that receives an action records who took it. For an operator's decision, that's the operator.
+
+### Errors and costs
+
+- **Errors:** every error says what to do. `problems.py` reports the same error, or the same warning that isn't a
+  retry, at most once an hour. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the
+  Health page.
+- **System health** (`health/`, docs/specs/system-health.md): version 2 of `service_problem` also says where the
+  problem was logged, the kind its log call marked (`extra={"problem": "setup"}`) and the tasks and goals it named.
+  Version 3's signature (24 hex digits) includes the file the log call is in, with the older logger-and-template
+  signature (16) as `template_signature`. A row keyed by an older one moves whole to its new signature before each
+  ingest (`store.resign`), merging with a row already there; a version 2 event is kept under the signature version
+  3 sends for it; a row another file makes for the same template takes the moved row's lasting choices; a call
+  naming an older signature acts on the row moved from it (`store.current`). Rolling back past this change files
+  duplicates (docs/specs/system-health.md, Signatures).
+  Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
+  out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
+  The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
+  A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
+  `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing
+  attention (`store.attention`), with a search and filters over the week, and with Dismiss and a kind of their choosing, both
+  undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
+  Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
+  or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
+  type (GitHub has none), with their label, moved to the pick-up status and assigned to their assignee. An open
+  issue that already holds the signature, or, filed before version 3, the template signature and the problem's
+  file, is linked and commented on instead. The tracker is checked (label, issue
+  type) before the `health_issue` job drafts the title and the Problem, Fix and Tests sections; the draft is kept
+  on the row until filed, so a retry pays for no other, and a failed draft waits a day (three a day in all).
+  Before the model or the issue sees a log message, credentials, email addresses, addresses other than the code
+  host's and the titles of named goals and tasks are taken out, and the issue quotes one message as its template.
+  Every text goes through `outbound.prepare` with `Context(redact=True)`. A filed issue is read hourly (daily once
+  a read failed) and commented on at most once a day, when the priority changed or a count rose by half, and once
+  when the problem goes quiet. Closed as not to be done by a person, with no goal holding it, it dismisses the
+  problem for good, and reopened brings it back; any other close keeps the problem filed, and its return reopens
+  the issue. An issue that is gone is offered to be filed again. `health_issue_filed` records each filing.
+  Suggestions or System health off files nothing.
+  Summaries (`health/summary.py`): each sweep, the `health_issue` job writes two or three plain sentences on each
+  undismissed defect or outage that needs Muxxy to act (`store.needs_muxxy`): what broke and what it affects. Summaries
+  go on while filing or System health is off, and a problem that stops qualifying loses its summary. What happens
+  next is code's (`store.next_step`), shown under the summary. The input is the same scrubbed, fenced facts as a
+  draft, with bare host names taken out. The text goes through `outbound.prepare` and is cut at a sentence to 600
+  characters. A pass writes at most 5, with at most 30 calls a day, while the job has a model and the month's spend
+  has room under `monthly_budget` (`summary.budget_holds`). A call that answered is recorded in
+  `planner.health_spend` at its cost, and a sent call that failed counts $0.05. While summaries wait, the Health page
+  says why. A summary is rewritten only when the priority rose, the kind changed, the problem came back after a fix,
+  or its newest message's template changed. A failed one waits a day. A filed issue's body opens with the summary and
+  a fixed next step. A summary the issue was not given rides on the next comment, at most one a day; when no comment
+  is due, the planner posts it by itself (`summary_told`). A refused comment holds that issue's comments for a day.
+  Fix it (`health/fixing.py`, `POST /v1/sysadmin/health/{signature}/fix`) on a filed problem whose issue is open
+  starts a sysadmin goal on that issue in the repo Muxxy runs from (`settings.own_repo`), at System health's `level`,
+  with the task policy's `max_goal_usd` as its budget in mode `block`. The planner sweeps it at once, as a
+  goal a person creates. In one transaction that holds the problem's row, it makes the goal and moves the problem to
+  fixing with `goal_id`, `goal_started_at` and `goal_started_by` on the row; then `health_goal_started` records it
+  (`by`: the sysadmin, or `auto_start`); a record that fails is logged and the start stands. It is refused, with
+  why, while suggestions or System health are off, while the task policy keeps no slot for System health, while as many sysadmin goals are open as
+  `system_parallel` allows, for a
+  problem the health code itself logged, one not filed, one whose issue is gone or closed, one a goal is already
+  fixing, and one whose issue an open goal or a user's goal holds; a sysadmin goal that ended lets the issue go. A
+  row offers Fix it only when none of these hold. Each pass moves a fixing problem whose goal met with a merged pull
+  request to fix merged, with the newest merge in the goal's repo on the row (`fix_*`), one whose goal ended any other
+  way back to filed, with that goal and its status on the row (`goal_ended_*`), and a fix merged problem whose goal
+  was opened again back to fixing; it still reads a fixing problem's issue. Verification (`health/verifying.py`) then
+  waits for the deploy that holds the merge: the repo's deploy check ending in success on the merge commit or on the
+  default branch's newest commit once that holds it, at the time the run completed. With no deploy check, a repo
+  Muxxy cannot read, or no word within 3 hours, the merge time stands (`deploy_assumed`) and the row says so; no deploy
+  in 7 days files the problem again. 24 hours after the deploy with no sighting, read that far (`health_cursor.
+  read_through`, which each ingest moves), the issue moves to done and then hears why once (`verified_commented`),
+  unless a person closed it as won't do. A sighting after the deploy, at the time its records were logged, reopens
+  the issue with a comment saying when and how often and files the problem again, adding to `regressed_count` unless
+  the deploy was assumed, so it never starts on its own and Needs you asks for its Fix it at any priority; an issue a
+  person closed as won't do dismisses it for good, and one another goal holds is left alone. A tracker or code host
+  refusal for good is kept in `fix_error`, logged once, and after 5 passes the step goes on without it; an outage is
+  logged for the outage rules and tried until it ends. A new goal forgets the last fix but keeps `regressed_count`. A
+  row is kept past its quiet week while fixing, fix merged or regressed, and a verified one for the week after it was
+  verified; a fix merged or regressed one may be dismissed. `health_problem_changed` records each move. With `auto_start` high, each pass
+  (`health/starting.py`, after filing) starts a goal on each filed high defect whose row offers Fix it, the one filed
+  longest ago first, while fewer than `starts_per_day` started on their own in the last 24 hours
+  (`planner.health_auto_start`), the month's spend leaves room under `monthly_budget` for one more goal's budget and
+  overage, the model costs' last harvest neither failed nor is over two harvests old, and the kill switch is off and
+  the scheduler not draining. The month's spend is, for each sysadmin goal open or changed this UTC month, the larger
+  of its harvested costs and what the planner recorded it spent; the System line's other costs; what open goals may
+  still spend; and System health's own model calls in `planner.health_spend` (each draft when paid, filed or not, a
+  $0.50 margin for a failed draft, whose cost the gateway does not give, the writing pass over a drafted title
+  and body, and each summary, a failed one at $0.05). These limits bind automatic starts alone; every start, a sysadmin's Fix it too, holds one advisory lock
+  while it counts the open sysadmin goals (one waiting on its plan counts) against `system_parallel`, and an
+  automatic start reads its other limits under that lock. A problem that regressed or was filed again after a merged fix that never deployed, was ever dismissed
+  (`first_dismissed_at`), whose automatic goal ended with no merged fix (`auto_failed_at`), or that the health code
+  logged or is about (its logger, a line under `health/` or `planner/health_api.py`, or a message naming System
+  health) never starts on its own. A held start keeps the problem filed with why on its row (`auto_held`); each row
+  carries `auto_start` (starts, held with why, or none), which the Health page shows and Needs you asks about. An
+  unreadable kill switch or spend holds every start and is logged once per outage. Turning `auto_start` off starts
+  nothing new and stops nothing running. A sysadmin goal's budget and
+  repo come from the system, and its level changes as any goal's does: `store.update` refuses `max_usd`, `budget_mode`, `budget_overage_percent` and `repos`.
+  A logged problem is a need only as a decision (`actions.for_health`): `file_health_issue`, "File the issue", for
+  each high suggested defect while filing is by the button, and with automatic filing for one a pass failed to
+  file or left unfiled, with why; `start_health_goal`, "Fix it", for each high defect, or problem filed again after a merged fix, whose row offers Fix it, while
+  filing is on (with `auto_start` high, only one whose automatic start a limit held, naming the limit), or, while the task policy keeps no slot for System health, one `fix_task_policy` whose button opens
+  the task policy; while filing is off, one `check_health` for the high
+  defects nobody dismissed or filed; and a `check_health` for each problem with one of Muxxy's own systems in the
+  last day.
+  `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.
+- **Sysadmin goals** (`health/goals.py`): only this code makes one, for a kept problem and its issue picked by ref.
+  Its owner and creator are `system`, a name the users' store and the edge refuse to any person. Its source is
+  `system_health` and the problem's signature, and its page shows that problem's row above the board
+  (`health_problem` on the goal's read). The deployment's keys pay for it. Its spend records the operator `system`,
+  so it counts toward no user, and User statistics shows it on its own line, System. It takes its repo, budget,
+  autonomy, tracker, project and assignee from the System health settings, and is refused while they are off. Its
+  autonomy is `ask` or `standard`, and its own `auto_merge` stays off: `store.update` refuses `full`, `yolo` and
+  `auto_merge`, which let a model approve a workflow change. Whether its pull request merges by itself is the
+  System health setting `auto_merge`, read when the pull request is ready to merge. No API key and no caller may be
+  named `system`. A list that names the goal holding an issue names a sysadmin goal as `system` to anyone but a
+  sysadmin, and the console says "a System health goal" there.
+- **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the
+  [grant counter](#spend), not the gateway's cost log.
+
+### Goal page tabs
+
+The goal page's tabs are a registry, `GOAL_TABS` in `console/src/features/goals/tabs/index.ts`. Each entry is
+`{ id, label, component }` (`types.ts`), and the page draws its tab list and panels from it. A feature adds a tab
+with one file, the tab's component, and one line in that list. `GoalPage.tsx` holds no logic of any tab. A tab
+component takes `GoalTabProps`: the goal and what the page has read about it.
+
+- **URL:** the selected tab is the address's `?tab=<id>`, so a link, a reload, Back and Forward open it. An unknown
+  or missing value falls back to `openingTab(status)`: Plan while the goal is planning, Work while it is active,
+  otherwise Overview. The fallback writes nothing to the address. A `?do=` link opens the tab that holds its action.
+- **Hidden tabs:** every panel stays mounted and a hidden one is only `display: none`. Its effects, live updates and
+  fetches keep running, so a tab shows current data when chosen. The page keeps each tab's scroll position.
+
+### Console rules
+
+- **Needs:** use only `GET /v1/needs`, through `needsYou.ts` and `NeedButton`. Define needs in `planner/actions.py`.
+  Call `reloadNeeds()` after an action that can change needs.
+- **Choices:** if a service can list valid values, offer that list and refuse unknown names. Mark saved values that no
+  longer match. If the list can't be read, say why and allow typing.
+- **Updates:** use the shared signals, so every part that shows the work changes together (`goals/goalSync.ts`).
+  Each event type declares in code what it changes: a task, an issue, a goal, the plan, the needs, or nothing
+  (`events/types.py` `CHANGES`). `WORK_EVENTS` is every type that declares something, and
+  `tests/events/test_changes.py` fails the two when they differ. A standing older than its task's last status change
+  offers no ranked move and asks nothing until the Task Manager's next pass (`moves.behind`).
+- **Text:** a page draws server text about the state of work through `Said` (`components/Said.tsx`), at the reader's
+  voice, with the text as written in one `Details` fold. The task read and its standing carry that text as `said`.
+  `saidRules.test.ts` lists today's raw fields, unlinked names, time promises and error messages by file and code.
+  It fails each new one.
+- **Task timeline steps:** the Timeline tab opens on a list of the task's steps (`tasks/StepList.tsx`), with a summary of
+  what Muxxy is doing now, from the task's status. Earlier tries are closed. The diagram is a second view.
+- **Task timeline:** each kind of box has its own icon and color (`tasks/kinds.ts`). Teal, red, yellow and gray show how
+  a step went, and blue marks Now. No kind uses them.
+- **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
+- **Confirm** actions that spend, ship, stop work or can't be undone. Show the effect, the most it can spend, and any
+  unfixed findings or unpublished work. If the kill switch can't be read, admins must still be able to stop
+  everything.
+
+## Security
+
+Browsers, sandboxes and outside text are untrusted. The edge checks users, services limit their data, and each sandbox
+gets only what its run needs. Local development doesn't have the VM's separate Linux users or firewall rules.
+
+### Users
+
+- **Sign-in:** Google must verify the email, and the planner's user list must allow it. Users need an invitation and
+  an allowed domain. Removing a domain doesn't remove its users. `edge/directory.py` covers the first users.
+- **Admins:** they need the `admin` role. If `MH_SYSADMINS` isn't empty, it must also name them. The edge checks admin
+  paths, configuration changes and kill switch changes. The service checks the role again.
+- **Removed access:** the [edge](#edge-and-sign-in) checks the user list on every request. Removing a user also tries
+  to pause their goals, and remove their keys and GitHub connection. Running work can finish.
+- **Sessions:** cookies are `HttpOnly`, `Secure` and `SameSite=Strict`. Changes must come from `MH_CONSOLE_ORIGIN`.
+- **Paths:** the edge refuses paths that could get past role checks, event writes and service-only task calls
+  (`edge/app.py`). Only the edge stops users from submitting tasks. Keep its page policy, which blocks inline scripts
+  and framing.
+
+### Credentials
+
+| Credential | Who can read it |
+|---|---|
+| Deployment keys and GitHub App keys | On the VM, root and the `mh` group, including `mh-svc`. Of these, the edge can read only `MH_SERVICE_KEY` |
+| `MH_SESSION_KEY` | The edge, and anyone who can read Terraform state. Never the VM, so its code can't forge sessions |
+| A user's model key | In production, the VM's account. The gateway reads it from the secret store. Postgres has its ID and last four characters |
+| A user's GitHub token | Code with the database and `MH_GITHUB_TOKEN_KEY`. It's encrypted in Postgres |
+| A run's grant key | Its sandbox. [Harness details](#harness-details) covers the harness token, which the agent must never read |
+
+Never put secrets in prompts, task descriptions, logs or events. Event payloads aren't redacted. Only access rules
+protect them. The VM's account can manage only secrets that start with `aiapi-`.
+[Goals and planning](#goals-and-planning) says whose model keys pay and whose GitHub access is used.
+
+### Code and outside text
+
+- **Sandboxes** have no code-host, provider, REST API or Google Cloud credential.
+- **Code hosts:** only the control plane writes to them. App tokens cover one repo for up to an hour, and clone tokens
+  are read-only. User tokens are broader. [Run lifecycle](#run-lifecycle) has the approval rules for pushes and
+  merges.
+- **Host Git:** the Git directory is read-only in the sandbox, and host commands turn hooks off.
+- **Local repos:** pushing to one runs its hooks on the host. Only `MH_SMOKE_REPO` and repos under
+  `MH_LOCAL_REPO_ROOTS` are allowed, after symlinks are followed. Production sets no roots. The Task API checks this,
+  and the run service checks again before clone and push.
+- **Outside text:** prompts mark issues, findings and CI output as data, not instructions (`run_service/prompts/`).
+
+## Deployment
+
+Production runs the control plane on one [Google Cloud](#google-cloud) VM and the edge on Cloud Run. Each merge to
+main that has [something to deploy](#deploys) updates the platform, edge and VM after the checks. A smoke task must
+pass before the version is released, unless the kill switch is on or the scheduler is draining. `deploy/README.md`
+has the steps for setup, pausing the deployment and restoring a snapshot.
+
+### Production
+
+The **platform** Terraform stack has the network, data disk, identities and secrets. The **release** stack has the VM
+and edge.
+
+- **Linux users:** the API services and HTTP Gateway run as `mh-svc`. The worker, image builds, egress proxy, Temporal
+  and migrations run as `mh`. Docker access is control of the VM, so `mh-svc` must never be in the `docker` group.
+- **Network:** from outside the VM, only the edge's subnet can reach the API services. Google Cloud doesn't open the
+  gateway's port. Before services restart, `host-firewall.sh` blocks new sandbox connections to the gateway and API
+  services.
+
+### Configuration and secrets
+
+Each repo needs branch protection with required checks. Each gateway provider key needs a spend limit.
+
+- **Settings:** check each one at startup. Use a default for a bad value only when that's safe, and report it
+  (`fallback.py`). Stop if there's no default, or the default could cost money, widen access, change the model or hide
+  a mistake. If you aren't sure, stop.
+- **Saved configuration:** [Muxxy's services](#muxxys-services) has the rules.
+- **Secrets:** Terraform creates the session key, but never sees outside secrets' values. At each boot and update,
+  `boot.sh` writes the VM's secrets to files. A required secret can't be missing, empty or unreadable. An optional one
+  may be missing, but not unreadable. Either problem stops a boot or rolls back an update.
+- **Gateway code:** the gateway has provider keys, but this repo's checks don't cover its code. The VM runs only the
+  full SHA in `deploy/vm/gateway.ref`, never a branch.
+
+### Deploys
+
+One deploy runs at a time (`.github/workflows/deploy.yml`). A newer merge can replace it only before it makes changes.
+
+A merge doesn't deploy if only `docs/`, `README.md` and `AGENTS.md` changed since the commit production runs
+(`deploy/production_needs.py`). The VM and edge must both run that commit. Its deploy must have passed, and no later
+one may have failed. If any of this is in doubt, the merge deploys. A deploy started by hand always runs.
+
+1. **Check main.** All five required checks must pass, unless the pull request has the same files, and each check
+   passed or was skipped there (`tested_already.py`). A documentation merge that deploys earlier code always waits
+   for main's checks.
+2. **Update the platform** if its plan changed and `platform_guard.py` allows it. Nobody reviews this plan, and a
+   failed apply isn't rolled back. Add any new Google Cloud role the deploy needs in an earlier pull request.
+3. **Build the edge image and apply the release.** Update the VM in place.
+4. **Run the smoke task** with a $0.25 limit per try and at most two tries (`smoke.py`). A failure fails the deploy,
+   but doesn't roll back the VM. The task is skipped while the kill switch is on or the scheduler is draining.
+5. **Publish `v<version>`.** Pull requests can change `versioning.py`, so it runs without cloud access or secrets in
+   CI, and as `mh` on the VM. Both accept only a version from it.
+
+- **Platform guard:** it refuses to delete or replace anything except IAM members and firewall rules. It keeps the
+  grants the deploy account needs. It also refuses to create or update any `*_iam_policy` or `*_iam_binding`, or
+  change an `attribute_condition`. Apply a refused plan by hand with `make platform`.
+- **Deploy access:** GitHub has no Google Cloud key. Only this repo's main branch can sign in as `mh-deploy-sa`, which
+  can give itself any role in the project. Checks, reviews, the guard and [merge approval](#run-lifecycle) protect it.
+- **Outside images:** `deploy/edge.Dockerfile`, `images/harness-pi/Dockerfile` and the sample egress proxy's
+  Dockerfile pin each outside image as `name:tag@sha256:<digest>`. A tag can move; the digest can't. The digest is
+  the multi-platform index's, so builds work on amd64 and arm64. To update a pin, change the tag and take the new
+  digest from `docker buildx imagetools inspect name:tag`. Use the top-level `Digest:` line, not a platform's.
+  `tests/test_deploy.py` fails if an outside image lacks a tag or digest.
+
+### Updates and rollback
+
+`boot.sh` installs the tools it needs without running a downloaded script. It downloads the linux amd64 release
+archives of uv 0.12.5 and the Temporal CLI v1.10.0 from GitHub, checks each against a SHA-256 hash written in the
+script, and unpacks them into `/usr/local/bin` (Temporal's real path is `/usr/local/temporal/bin`, with a symlink). A
+wrong hash stops the boot, and the log names the file. The Ops Agent comes from Google's apt repository, with Google's
+signing key in a keyring file (`signed-by=`), pinned to major version 2. If that install fails, the boot or update
+logs it and goes on.
+
+A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal and running sandboxes stay up:
+
+1. Run `mh migrate` beside the services. Never restart the `mh-migrate` unit, because that stops the API services.
+2. Rebuild changed images. Restart the gateway only if its commit or unit changed. This drops model calls in progress.
+3. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
+   60 seconds.
+
+**When a deploy replaces the egress proxy.** `update_services` restarts `mh-egress` when the proxy code
+(`samples/temporal-run-task/egress-proxy`), its unit or `samples/temporal-run-task/Makefile` (which holds
+`EGRESS_ALLOW` and the image name) changed. `start_egress` in `stack.sh` then compares the running proxy with what
+it would start: the image ID behind `$EGRESS_IMAGE`, `EGRESS_ALLOW` and `CONTROL_ALLOW`. A digest of them is a
+label on the container. When they match, the proxy stays; when any differs, `start_egress` removes the container
+and starts a new one. An update that changes none of those files leaves the proxy running. After the update, the
+deploy reads the running proxy's image ID and settings and compares them with the expected ones. A difference
+fails the update, the log names each setting that differs, and the rollback runs. Replacing the proxy cuts
+the connections of the runs using it, so the update first turns the drain on (`drain.sh on`) and waits, up to 30
+minutes, until `drain.sh running` lists nothing. On a timeout it logs the tasks still running and replaces the
+proxy anyway, as the VM-replacing deploy does. It then turns the drain off; the rollback does too. An update that
+leaves the proxy alone does not drain. Restarting a stopped proxy is not part of the update.
+
+**Rollback:** once `boot.sh` sets its rollback trap, a failed step restores the earlier Muxxy and gateway commits,
+dependencies and units. It then restarts what the update restarted (`deploy/vm/services.sh`).
+
+- The database schema, environment file and App key files don't go back. Old code must work with them.
+- A full boot has no rollback. After a rollback, the deploy still fails. VM metadata still names the failed commit, so
+  a reboot before a fix starts that commit.
+
+**VM replacement:** a new boot image or disk definition replaces the VM. A new machine type stops and resizes it. The
+deploy first stops new tasks and waits for running ones, up to the longest profile's `max_minutes` plus ten. It then
+continues, even if that interrupts tasks. If it can't reach the VM, it doesn't wait.
+
+### Migrations and running workflows
+
+Old and new code run together during an update, and old code uses the new schema after a rollback.
+
+- **Migrations only add.** `mh migrate` applies each one once, in order and in its own transaction. A new column must
+  allow null or have a default. Remove a column, table or event field in a later pull request, once no running code
+  reads it.
+- **Workflows must replay.** Use `workflow.patched("<change-id>")` to change which activities, timers, signals or
+  child workflows run, or their order. In a later pull request, remove the old branch with `workflow.deprecate_patch`.
+  First wait until no workflow from before the change is running. Record a history for each new path and keep the old
+  ones. `tests/run_service/test_replay.py` tests them.
+
+### Backups and recovery
+
+The data disk has the only live copy of Postgres, Temporal's history, run workspaces and the gateway's files. Daily
+snapshots are kept for 14 days, even if the disk is deleted.
+
+- **Snapshot:** restoring a snapshot loses later changes. Follow `deploy/README.md`, and keep the old disk until the
+  new one runs a whole task.
+- **Database copy:** `make gcp-backup` saves and checks a copy outside the project, then prints the restore command.
+  Only the current user can read it. It has no Temporal history, run workspaces or Secret Manager secrets.
+  Keep `MH_GITHUB_TOKEN_KEY`, or restored GitHub connections won't work.
+
+### Local development
+
+`make up` and `make serve` start the control plane, except the worker. `make up` in `samples/temporal-run-task` adds
+the worker, gateway and egress proxy. `make e2e` there uses a fake gateway. `make image-checks` runs this repo's
+checks in a sandbox. If a check fails only there, fix the sandbox or image.
+
+## Classes
+
+The diagram shows the central base classes and protocols, and the tables list Muxxy's other classes and the records
+they pass. Both leave out:
+
+- code written as modules of functions: FastAPI services (`create_app`), Temporal activities, the code host
+  (`run_service/code_host.py`) and the database stores;
+- API request models (`BaseModel`), exceptions and log formatters;
+- protocols that only type an argument, though Parent names the ones a class meets;
+- helpers private to one module, except `_Loop`, and fakes used in tests.
+
+`Workflows` only types an argument, but it is listed because the supervisor reads Temporal through it.
+
+### Base classes
+
+- **`Tracker`** is the interface to one issue tracker. Each adapter implements it, and Muxxy picks the adapter by goal
+  or issue. `MakesEpics` and `ListsPeople` are optional. `WithOwn` combines a goal's tracker with Muxxy's own and
+  forwards other calls, such as `people()`, to the goal's tracker.
+- **`Remedy`** is an action the supervisor can take on a stuck task. `rules.decide` names the remedy by its ID.
+  `Drive` is the base for remedies that send a task back to the queue. `Stronger` is the base for those that also
+  use the complex tier.
+- **`Stage`** is a step of `outbound.prepare`, which checks or changes text before it is posted. Its subclasses run in
+  this order: `Redact`, `Deslop`, `Inert`, `Fit`, `Stamp`.
+
+A solid line is inheritance. A dashed line means that a class has the protocol's methods without inheriting from it.
+
+```mermaid
+classDiagram
+    direction TB
+    class Tracker {
+        <<protocol>>
+        +list_open()
+        +create_issue()
+        +set_status()
+    }
+    class MakesEpics {
+        <<protocol>>
+        +create_epic()
+    }
+    class ListsPeople {
+        <<protocol>>
+        +people()
+    }
+    class GitHubTracker
+    class JiraTracker
+    class OwnTracker
+    class WithOwn
+    class Remedy {
+        +of()
+        +tries()
+        +apply()
+    }
+    class Drive
+    class Stronger
+    class Stage {
+        +applies()
+        +run()
+    }
+
+    GitHubTracker ..|> Tracker
+    JiraTracker ..|> Tracker
+    OwnTracker ..|> Tracker
+    WithOwn ..|> Tracker
+    GitHubTracker ..|> MakesEpics
+    JiraTracker ..|> MakesEpics
+    WithOwn ..|> MakesEpics
+    GitHubTracker ..|> ListsPeople
+    JiraTracker ..|> ListsPeople
+    OwnTracker ..|> ListsPeople
+    Remedy <|-- Drive
+    Drive <|-- Stronger
+```
+
+### Other classes
+
+Each table covers the files directly in one package. Package and module paths start at `src/meta_harness/`, except
+`images/harness-pi/server`. "Meets" means the class has the protocol's methods without inheriting from it. A class
+name used more than once in the code has its module beside it.
+
+#### Top-level modules (`src/meta_harness`)
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `AppConfig` | none (dataclass) | Identifies one owner's GitHub App and its key file. |
+| `AsyncRetryTransport` | `httpx.AsyncBaseTransport` | Retries transient failures of async HTTP clients. |
+| `GitHubApps` | none | Gets installation tokens and makes GitHub REST calls. |
+| `Migration` | none (dataclass) | Identifies a component's database migration file. |
+| `Down` | none (dataclass) | Names an outside system that is down, since when, and how that is known. |
+| `Health` | `dict` | Holds every outside system's state at one reading. |
+| `Policy` | none (dataclass) | Sets HTTP retry attempts, delays and the overall deadline. |
+| `Seen` | none (dataclass) | Records one give-up or success of an outside system. |
+| `State` | none (dataclass) | Says whether one outside system is down, since when, and when it recovered. |
+| `System` | none (dataclass) | Names one outside system, what it holds up and its status page. |
+| `Reporter` | `logging.Handler` | Sends reportable log records as `service_problem` events. |
+| `RetryTransport` | `httpx.BaseTransport` | Retries transient failures of synchronous HTTP clients. |
+| `Settings` | none (dataclass) | Holds the GitHub user connection's client credentials and token key. |
+
+#### `config`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `Job` | none (dataclass) | Describes a job that models do, and what it requires. |
+| `Kind` | none (dataclass) | Defines a configuration kind, its first version and its checks. |
+
+#### `costs`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `Cost` | none (dataclass) | Stores one day's cost for a source, item and other dimensions. |
+
+#### `edge`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `Directory` | none | Decides who may sign in and who is an admin. |
+
+#### `events`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `CommitSignal` | none | Wakes tail handlers when an event append commits. |
+| `EventClient` | none; meets `Events`, `EventReader` | Sends and reads events through the event service. |
+| `EventType` | none (dataclass) | Defines an event version's schema and retention class. |
+| `NewEvent` | none (dataclass) | Carries an event to append. |
+
+#### `outbound`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `Checked` | `str` | Marks text that came through `prepare`, with its context. |
+| `Context` (`outbound/__init__.py`) | none (dataclass) | Tells stages a text's destination, kind, source and provenance. |
+| `Deslop` | `Stage` | Runs the writing pass on model-written text, except titles. |
+| `Fit` | `Stage` | Cuts text to the destination's limit. |
+| `Inert` | `Stage` | Stops GitHub mentions and issue-closing references from acting. |
+| `Redact` | `Stage` | Redacts credentials when the task policy turns redaction on, or the text's `Context` asks. |
+| `Result` | none (dataclass) | Returns a stage's text and what it did. |
+| `StageOutcome` | none (dataclass) | Records what one stage did, for the caller's report. |
+| `Stamp` | `Stage` | Adds the provenance line last. |
+
+#### `planner`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `Answered` | none (dataclass) | Returns an Overview answer, its suggested steps and cost. |
+| `Cache` | none | Briefly keeps the last successful reading of goal costs. |
+| `Draft` | none (dataclass) | Suggests a goal from issues that share a label. |
+| `GoalsClient` | none | Calls the planner's goal endpoints. |
+| `Known` | none (dataclass) | Gives the enrichment model what is known about a goal. |
+| `Narratives` | none | Serves stored narratives, rewriting in the background when facts change. |
+| `NewGoal` | none (dataclass) | Carries the values for creating a goal. |
+| `NextSteps` | none | Serves stored next steps, rewriting in the background when facts change. |
+| `Overview` | none | Keeps one Overview's report and its daily model costs. |
+| `Overviews` | none | Keeps each owner's `Overview` separate, plus one over every goal. |
+| `Proposal` | none (dataclass) | Returns a proposed goal statement, its additions, questions and cost. |
+| `Repo` | none (dataclass) | Describes a registered repo, its tracker and its checks. |
+| `Sized` | none (dataclass) | Reports an issue's size, missing parts and suggested split. |
+| `Sound` | none (dataclass) | Separates a plan's sound part from what is left out. |
+| `SpecDraft` | none (dataclass) | Returns a goal title and statement drafted from a specification. |
+| `SweepResult` | none (dataclass) | Reports what a sweep did with a goal's issues and tasks. |
+| `Title` | none (dataclass) | Returns a model-written goal title and its cost. |
+| `Told` | none (dataclass) | Describes the status and comment to send to an issue. |
+| `Who` | none (dataclass) | Identifies an issue's assignee and where the name came from. |
+| `Written` (`planner/overview.py`) | none (dataclass) | Returns an Overview report and its cost. |
+| `Written` (`planner/updates.py`) | none (dataclass) | Returns a goal update and its cost. |
+
+#### `run_service`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `_Loop` | none | Carries pull request, head and spend through the review loop. |
+| `ActingInterceptor` | `Interceptor` | Sets the acting operator around each Temporal activity. |
+| `Attempt` | none (dataclass) | Records one attempted candidate and how its outcome was read. |
+| `AttemptRecord` | none (dataclass) | Records a run in the run table and an event. |
+| `Base` | none (dataclass) | Reports base-branch checks, including those this look reran. |
+| `BaseChecksRequest` | none (dataclass) | Names the base and sandbox for running checks. |
+| `BaseChecksResult` | none (dataclass) | Reports failed base checks, and whether any lack a result. |
+| `BaseHealth` | none (dataclass) | Reports base checks to workflows from before `base-repair`. |
+| `BaseHealthRequest` | none (dataclass) | Asks for base checks in workflows from before `base-repair`. |
+| `BaseRepair` | none (dataclass) | Tells a merge the base's state and how long to wait. |
+| `BaseRepairRequest` | none (dataclass) | Asks about the base before a task merges. |
+| `BaseRequest` | none (dataclass) | Asks to bring base commits into a pull request's branch. |
+| `BudgetHold` | none (dataclass) | Marks a running task as waiting on an operator, or not. |
+| `Candidate` | none (dataclass) | Pairs a harness profile with a model for a run. |
+| `CheckRun` | none (dataclass) | Describes one check run on the code host. |
+| `ChecksRequest` | none (dataclass) | Asks for the checks on a commit. |
+| `ChecksResult` | none (dataclass) | Reports how a commit's checks ended, or that they're pending. |
+| `ChecksState` | none (dataclass) | Summarizes a commit's checks and names those that failed. |
+| `CleanupResult` | none (dataclass) | Reports a run's grant spend after its cleanup. |
+| `CommentRequest` | none (dataclass) | Asks to comment on a task's pull request. |
+| `DeliverRequest` | none (dataclass) | Carries an operator's message to a run. |
+| `FailedBaseCheck` | none (dataclass) | Describes a failed base check and its final output. |
+| `FailedCheck` | none (dataclass) | Gives a fix run a failed check's summary and log. |
+| `FollowUpsRequest` | none (dataclass) | Asks which findings concern code an earlier review passed. |
+| `GoalBudget` | none (dataclass) | Gives a run its goal's budget and current spend. |
+| `HarnessRequest` | none (dataclass) | Carries the inputs for a harness run. |
+| `HarnessResult` | none (dataclass) | Returns the harness server's outcome and usage for a run. |
+| `LoopPromptRequest` | none (dataclass) | Carries what review, fix and already-done prompts are built from. |
+| `MergeChecksRequest` | none (dataclass) | Asks to wait for a merge commit's checks. |
+| `MergeRequest` | none (dataclass) | Asks to merge a pull request at its reviewed head. |
+| `MergeResult` | none (dataclass) | Reports whether a pull request merged, or what stopped it. |
+| `OperatorMessage` | none (dataclass) | Carries an operator's message or stop request to a task. |
+| `PostReviewRequest` | none (dataclass) | Asks to post a review on a pull request. |
+| `PreparedRun` | none (dataclass) | Returns a task's prompt and any pinned candidates. |
+| `Provenance` | none (dataclass) | Identifies where an outbound post came from. |
+| `Published` | none (dataclass) | Returns the branch, commit, files and pull request `code_host.publish` made. |
+| `PublishedRecord` | none (dataclass) | Records a task's published branch and pull request. |
+| `PublishRequest` | none (dataclass) | Asks the publish activity to publish a run's work. |
+| `PublishResult` | none (dataclass) | Returns the publish activity's branch and pull request. |
+| `PullRequest` | none (dataclass) | Describes a pull request's state and commits. |
+| `Resources` | none (dataclass) | Limits the resources of one per-run sandbox. |
+| `RestartRequest` | none (dataclass) | Names the pull request and branch to close before starting over. |
+| `ResumeState` | none (dataclass) | Gives a requeued task its pull request and earlier runs. |
+| `ReviewPolicy` | none (dataclass) | Holds the review rules and available reviewer candidates. |
+| `RouteRecord` | none (dataclass) | Records a routing decision in its table and an event. |
+| `RouteRequest` | none (dataclass) | Gives the router a prompt, floor, ceiling and task. |
+| `RouteResult` | none (dataclass) | Returns the router's tier, candidates and confidence. |
+| `RunPromptRecord` | none (dataclass) | Records one run's prompt, kind and template. |
+| `RunProvenance` | none (dataclass) | Records where one run of a task came from. |
+| `RunTask` | none | Runs a task as a Temporal workflow. |
+| `RunTaskInput` | none (dataclass) | Starts a `RunTask` workflow, without secrets. |
+| `RunTaskResult` | none (dataclass) | Returns a workflow's outcome, attempts and spend. |
+| `Sandbox` | none (dataclass) | Gives a sandbox's address, token and control proxy. |
+| `Section` | none (dataclass) | Holds a pull request description's summary and its source. |
+| `SecurityRequest` | none (dataclass) | Names the workflow change or pull request to review. |
+| `SecurityResult` | none (dataclass) | Says whether a review passed, is needed or can't give a verdict. |
+| `SecurityVerdict` | none (dataclass) | Carries a security review's verdict on its exact subject. |
+| `TaskOrigin` | none (dataclass) | Identifies a task's goal, issue and parent task. |
+| `TaskSpec` | none (dataclass) | Gives `RunTask` a task from the task service. |
+| `TaskStatusRequest` | none (dataclass) | Asks to set a task's status, reason and pull request. |
+| `Ticket` | none (dataclass) | Holds an issue's text and checks, read for a task. |
+| `Verdict` | none (dataclass) | Holds a kept security review's result, findings and reviewer. |
+| `WorkflowChange` | none (dataclass) | Identifies an exact change to workflow files by digest. |
+
+#### `scheduler`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `Admission` | none | Decides which queued tasks to start, and starts them. |
+| `AdmissionResult` | none (dataclass) | Reports the tasks an admission pass changed or held. |
+| `Hold` | none (dataclass) | Explains why an admission pass didn't start a task. |
+
+#### `supervisor`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `Decision` | none (dataclass) | Says who has a task, why, and what comes next. |
+| `Facts` | none (dataclass) | Gives `rules.decide` the state of a task. |
+| `PassResult` | none (dataclass) | Reports what a supervisor pass did. |
+| `Reviews` | none (dataclass) | Summarizes the results of a task's reviews. |
+| `Standing` | none (dataclass) | Holds a task's situation as saved by the last pass. |
+| `Supervisor` | none | Checks open tasks and applies remedies to stuck ones. |
+| `TemporalWorkflows` | none; meets `Workflows` | Reads the state of a task's workflow from Temporal. |
+| `Workflows` | `Protocol` | Gives the supervisor the state of a task's workflow. |
+
+#### `supervisor/remedies`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `CancelForGoal` | `Remedy` | Cancels an ended goal's unstarted task, or a canceled goal's running one. |
+| `Context` (`supervisor/remedies/__init__.py`) | none (dataclass) | Gives a remedy the task, decision and supervisor's clients. |
+| `EndAtPullRequest` | `Remedy` | Ends a task to match its merged or closed pull request. |
+| `EndHold` | `Remedy` | Ends a budget hold when no allowed raise can lift it. |
+| `FixAgain` | `Stronger` | Repeats the review loop, with fixes on the complex tier. |
+| `Merge` | `Drive` | Sends a task back to merge its pull request. |
+| `Outcome` (`supervisor/remedies/__init__.py`) | none (dataclass) | Reports what a remedy did and what comes next. |
+| `RaiseLimit` | `Remedy` | Raises a held task's spend limit within its bounds. `will_raise` is the one rule for whether it will, and `for_page` serves it. |
+| `Recover` | `Remedy` | Requeues a task without a workflow, or finishes its requested cancellation. |
+| `Retry` | `Drive` | Runs a task again after a failure on the system's side. |
+| `RetryStronger` | `Stronger` | Runs a failed task again on the complex tier. |
+| `Review` | `Drive` | Sends a task back for another review. |
+| `StartOver` | `Drive` | Closes the pull request and restarts from the current default branch. |
+| `Wait` | `Remedy` | Leaves a task alone until the next supervisor pass. |
+
+#### `tasks`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `Caller` | none (dataclass) | Identifies a Task API caller and the actor for audit events. |
+| `NewTask` | none (dataclass) | Carries the values for creating a task. |
+| `TaskClient` | none; meets `TaskPages` | Calls the Task API to create, read and change tasks. |
+
+#### `trackers`
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `Connections` | none | Shares Jira's HTTP client for each event loop among adapters. |
+| `Issue` | none (dataclass) | Holds an issue's content and state in one common form. |
+| `Marked` | none | Remembers labeled issues to avoid repeating label calls. |
+| `Setting` | none (dataclass) | Describes a tracker setting in the console form. |
+| `Site` | none (dataclass) | Holds the Jira site's configuration and project settings. |
+| `Source` | none (dataclass) | Says which repos and tracker settings a goal uses. |
+| `Supported` | none (dataclass) | Registers a tracker, its settings and its adapter builder. |
+| `Trackers` | none; meets `MakesEpics`, `IssueWriter` | Sends calls to the right tracker by issue, goal or default. |
+
+#### `images/harness-pi/server` (TypeScript)
+
+| Class | Parent | Purpose |
+|---|---|---|
+| `EventLog` | none | Keeps run events in memory and notifies listeners. |
+| `Harness` | none | Manages pi and the runs in its sandbox. |
+| `RunRecord` | none | Records a run's actions for a fallback summary. |
