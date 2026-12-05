@@ -76,6 +76,7 @@ ALLOWED_STRINGS: list[tuple[str, str, str]] = [
 IDENTIFIERS: list[tuple[str, str, str]] = [
     ("src/meta_harness/run_service/code_host.py", "meta-harness", "the git author name of every commit"),
     ("src/meta_harness/trackers/own.py", "meta-harness", "the author login of an issue the planner wrote"),
+    ("src/meta_harness/health/settings.py", "davecthomas/meta-harness", "the GitHub repo slug of Muxxy's own code"),
     ("src/meta_harness/user_keys.py", "meta-harness", "the label of this deployment's API key at the HTTP Gateway"),
     ("src/meta_harness/config/store.py", "meta-harness", "the actor saved on shipped config, as older rows hold"),
     ("src/meta_harness/edge/app.py", "meta-harness edge", "a service's name in its API metadata"),

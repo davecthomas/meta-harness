@@ -287,8 +287,8 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
     level = document.get("level")
     if level not in AUTONOMY:
         found["level"] = (
-            f"level must be one of {', '.join(AUTONOMY)}, the levels goals use, not {level!r}: how much a System "
-            "health goal does without asking, and whether its pull request merges on its own"
+            f"level must be one of {', '.join(AUTONOMY)}, the levels goals use, not {level!r}. "
+            "It sets how much a System health goal does without asking."
         )
     return found
 
