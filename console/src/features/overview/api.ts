@@ -1,5 +1,6 @@
 import type { Need } from "../goals/needActions";
 import { call, query } from "../../client";
+import type { Served } from "../../said";
 
 // One line of the Overview report: a goal and what is said of it.
 export interface ReportItem {
@@ -46,6 +47,8 @@ export interface GoalAction extends Need {
 // POST /v1/overview/ask
 export interface WorkAnswer {
   answer: string;
+  // Served in place of an answer whose every sentence broke the text rule (said.py `not_plain`).
+  said?: Served | null;
   in_record: boolean;
   // The buttons for the steps the answer suggests, each checked against its goal's records as it was given.
   actions?: SuggestedAction[];

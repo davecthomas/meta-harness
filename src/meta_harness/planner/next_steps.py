@@ -260,6 +260,9 @@ class NextSteps:
                 tags={"goal_id": goal_id},
                 event_id=stable_event_id("next_steps_written", goal_id, digest),
             )
+        except outbound.Blocked as err:
+            log.warning("the next steps of goal %s were left out: %s", goal_id, err)
+            self._failed[goal_id] = (digest, "what I wrote didn't come out in plain words, so I left it out")
         except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
             log.warning("the next steps of goal %s could not be written: %s", goal_id, err)
             # The error is in the log; a person reads what happened and what to do.

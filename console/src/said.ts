@@ -43,7 +43,7 @@ const OUTSIDE = /^[^{}/]+ (?:is having an outage|is not answering), so [^{}/]+ M
 const SCRUB: [RegExp, string][] = [
   [/GitHub (?:GET|PUT|POST|PATCH|DELETE) \/\S+ answered \d{3}:?\s*(?:\{[\s\S]*\})?/g, "GitHub refused it"],
   [/\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, ""],
-  [/\(\s*[a-z]+(?:_[a-z]+)+ [\w-]+\s*\)/g, ""],
+  [/\(\s*[a-z]+(?:_[a-z]+)+(?: [\w-]+)?\s*\)/g, ""],
   [/\b(?:GET|PUT|POST|PATCH|DELETE) \/\S+/g, ""],
   [/\s*\b(?:by|on|with|from) [\w.-]+:[\w.-]+\/[\w.-]+:[\w.:-]+/g, ""],
   [/\s*\b[\w.-]+:[\w.-]+\/[\w.-]+:[\w.:-]+/g, ""],

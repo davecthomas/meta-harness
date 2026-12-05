@@ -309,3 +309,14 @@ def test_the_task_manager_panel_fits_one_voice_budget_whatever_it_joins():
 def test_the_panels_openings_are_the_ones_the_consoles_tests_draw():
     cases = json.loads((Path(__file__).parent / "panel_cases.json").read_text())
     assert cases == {"opens": said.PANEL_OPENS, "over": said.PANEL_OVER, "set_aside": said.PANEL_SET_ASIDE}
+
+
+def test_text_left_with_no_plain_sentence_serves_a_sentence_that_says_so():
+    """A page's text whose every sentence breaks the rule is served as a kind saying so, with the text as written
+    in `raw` for Details."""
+    written = "Muxxy retries it shortly. It will merge soon."
+    assert said.checked(written).strip() == ""
+    served = said.not_plain(written)
+    assert served["kind"] == "not_plain" and served["raw"] == written
+    assert served["text"] == said.NOT_PLAIN and not said.breaks(served["text"])
+    assert all(not said.breaks(text) for text in served["wordings"].values())

@@ -205,7 +205,7 @@ export function WorkReport() {
         </form>
         {answer && (
           <div data-testid="work-answer">
-            <Text size="sm">{answer.answer}</Text>
+            {answer.said ? <Said served={answer.said} /> : <Text size="sm">{answer.answer}</Text>}
             {!answer.in_record && <Text size="xs" c="dimmed">Muxxy's records do not have the answer.</Text>}
             <Suggested actions={answer.actions ?? []} onDone={reread} />
           </div>

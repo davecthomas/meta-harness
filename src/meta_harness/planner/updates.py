@@ -516,7 +516,11 @@ async def _checked(written: Written) -> dict | None:
     looked at nothing."""
     where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
     texts = [written.headline, written.body, written.next, *(str(need.get("what") or "") for need in written.needs_you)]
-    checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))
+    try:
+        checked = list(await asyncio.gather(*(outbound.prepare(text, where) for text in texts)))
+    except outbound.Blocked as err:
+        log.warning("an update was left out: %s", err)
+        raise UpdateError("the update did not come out in plain words, so it was left out") from err
     written.headline, written.body, written.next = (str(text) for text in checked[:3])
     for need, text in zip(written.needs_you, checked[3:], strict=True):
         need["what"] = str(text)

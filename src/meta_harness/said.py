@@ -67,8 +67,8 @@ _SCRUB: list[tuple[re.Pattern[str], str]] = [
     ),
     # JSON bodies.
     (re.compile(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", re.S), ""),
-    # "(mergeable_state blocked)" and the like.
-    (re.compile(r"\(\s*[a-z]+(?:_[a-z]+)+ [\w-]+\s*\)"), ""),
+    # "(mergeable_state blocked)", "(max_tokens)" and the like.
+    (re.compile(r"\(\s*[a-z]+(?:_[a-z]+)+(?: [\w-]+)?\s*\)"), ""),
     # A bare request line: "GET /repos/o/r/pulls/9".
     (re.compile(r"\b(?:GET|PUT|POST|PATCH|DELETE) /\S+"), ""),
     # A harness profile and model, with the word that leads to it: "by harness:pi-review/claude:claude-opus-5-5".
@@ -1202,6 +1202,27 @@ def updates_served(facts: dict[str, Any] | None = None) -> dict[str, dict[str, A
             "refs": [],
         }
         for name, kind in UPDATES.items()
+    }
+
+
+# What a page says where Muxxy's own text had every sentence left out by the text rule (`checked`).
+NOT_PLAIN = "What I wrote here did not come out in plain words, so I left it out."
+
+
+def not_plain(as_written: str | None = "") -> dict[str, Any]:
+    """The served sentence for a page's text that the rule left nothing of: it says so, at every tone, with the
+    text as written in `raw`, which a page shows under Details."""
+    return {
+        "text": NOT_PLAIN,
+        "raw": (as_written or "").strip(),
+        "kind": "not_plain",
+        "wordings": {
+            f"{tone}.{detail}": _tone(NOT_PLAIN, tone)
+            for tone in voice_settings.TONES
+            for detail in voice_settings.DETAILS
+        },
+        "until": None,
+        "refs": [],
     }
 
 

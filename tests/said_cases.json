@@ -159,5 +159,13 @@
       "detail": "low"
     },
     "text": "The planner could not read the goal it was asked about because the database answered slowly and the request ran past the time it is given to finish the read…"
+  },
+  {
+    "raw": "the model did not finish (max_tokens)",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "The model didn't finish."
   }
 ]
