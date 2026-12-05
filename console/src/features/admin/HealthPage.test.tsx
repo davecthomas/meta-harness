@@ -752,3 +752,11 @@ test("with the page's banner saying filing is off, no card says it again", async
   expect((within(row).getByRole("button", { name: "Fix it" }) as HTMLButtonElement).title).toContain("no assignee is set");
   expect(within(row).queryByTestId("health-fix-off-why")).toBeNull();
 });
+
+test("a pattern across tasks says no fix starts from it and offers only Dismiss", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({ pattern: true, buttons: ["dismiss", "open_logs"] })] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  expect(within(card).getByTestId("health-pattern").textContent).toBe("Many tasks ended this way. Muxxy starts no fix from it: a sysadmin reads it and decides.");
+  expect(within(card).queryByRole("button", { name: /File an issue|Fix it/ })).toBeNull();
+});

@@ -92,6 +92,8 @@ def _checked(conn: psycopg.Connection, problem: dict[str, Any]) -> str:
     Raises:
         store.Refused: The problem is not one a goal starts on; the message says why and what to do.
     """
+    if store.pattern(problem):
+        raise store.Refused(store.PATTERN)
     if store.own(problem):
         raise store.Refused(
             "the health code itself logged this problem, and a fault there never starts a goal to fix itself. Fix "

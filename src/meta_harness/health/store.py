@@ -578,10 +578,32 @@ def auto_start(problem: dict[str, Any]) -> dict[str, str]:
     return {"state": "held", "why": why} if why else {"state": "starts", "why": ""}
 
 
+# What a press to file or fix a pattern across tasks is refused with.
+PATTERN = (
+    "many tasks ended this way, so this is a pattern to read, and Muxxy files and fixes no pattern. Dismiss it, "
+    "or choose its kind if it is a fault in Muxxy"
+)
+
+
+def pattern(problem: dict[str, Any]) -> bool:
+    """Whether the problem is a pattern across tasks: a task's own failure (its log call marks it work) that
+    became a defect only because it named many tasks or goals in a week (rules.WORK_SPREAD), with no kind a
+    sysadmin chose. On 2026-12-05 four of production's six high defects were these: unresolved reviews, a merge
+    conflict. A sysadmin reads one; no issue is filed and no fix starts from it, since the easy fix for "many
+    reviews failed" is a weaker review."""
+    return problem.get("mark") == rules.WORK and problem.get("kind") == rules.DEFECT and not problem.get("kind_chosen")
+
+
 def buttons(problem: dict[str, Any]) -> list[str]:
     """What the Health page offers on a problem's row, by its state: File issue for a suggested one, or a filed one
     whose issue is gone, Fix it for a filed one whose issue is open, Dismiss for
-    the states the diagram sends to dismissed, its undoing for a dismissed one, and the logs on every row."""
+    the states the diagram sends to dismissed, its undoing for a dismissed one, and the logs on every row. A
+    pattern across tasks is never offered File issue or Fix it."""
+    offered = _buttons(problem)
+    return [b for b in offered if b not in ACTING] if pattern(problem) else offered
+
+
+def _buttons(problem: dict[str, Any]) -> list[str]:
     if problem["state"] == rules.SUGGESTED or (problem["state"] == rules.FILED and problem.get("issue_missing_at")):
         # A filed problem whose issue is gone from the tracker is offered to be filed again.
         return ["file_issue", "dismiss", "open_logs"]
@@ -719,6 +741,8 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         # (health/summary.py); "" until one is written, and while the problem does not qualify. Set below.
         "summary": "",
         "buttons": buttons(problem),
+        # A task's own failure that many tasks shared: read by a sysadmin, never filed or fixed.
+        "pattern": pattern(problem),
         # The issue it is filed as, once it is; kept while a later dismissal holds, since the issue is still there.
         "issue": (
             {
@@ -799,6 +823,8 @@ def next_step(problem: dict[str, Any]) -> str:
     summary, which says only what broke and what it affects. problem: as the Health page shows it, after final."""
     if problem["kind"] == rules.OUTAGE:
         return "It clears once the system it depends on is back. A sysadmin may need to check that system."
+    if pattern(problem):
+        return "Many tasks ended this way. Muxxy starts no fix from it: a sysadmin reads it and decides."
     if (problem.get("auto_start") or {}).get("state") == "starts":
         return "Muxxy starts a fix on its own at its next pass."
     if problem.get("filing_error"):

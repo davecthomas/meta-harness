@@ -357,6 +357,9 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             {problem.next_step && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{problem.next_step}</Text>}
           </Box>
         )}
+        {problem.pattern && !problem.summary && (
+          <Text size="sm" data-testid="health-pattern">Many tasks ended this way. Muxxy starts no fix from it: a sysadmin reads it and decides.</Text>
+        )}
         {/* With a summary, what a service logged is the technical detail: closed until asked for. */}
         {problem.summary && (
           <Anchor component="button" type="button" size="xs" aria-expanded={detail} onClick={() => setDetail((o) => !o)} data-testid="health-detail-toggle" style={{ alignSelf: "flex-start" }}>
