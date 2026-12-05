@@ -66,6 +66,8 @@ export interface HealthProblem {
   attention: boolean;
   // The buttons its row offers, decided by the planner from its state and whether filing is on.
   buttons: ("file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
+  // Why Fix it is off on a card that would offer it, with what to turn on; null when it is on or not offered.
+  fix_off: string | null;
   // The issue it is filed as, once it is.
   // closed_as: how the tracker closed it ("done" or "wont_do"), empty while open. missing: the tracker no longer
   // has it, so the row offers File issue again.

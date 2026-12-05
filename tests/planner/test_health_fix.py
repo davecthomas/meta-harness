@@ -254,6 +254,43 @@ def test_with_the_settings_off_the_page_offers_no_fix_it_and_a_press_says_why(
     assert refused.status_code == 409 and "Turn them on under Configuration" in refused.json()["detail"]
 
 
+def test_fix_it_on_a_suggested_defect_files_it_then_starts_the_goal(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    signature, ref = _filed()
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.health_problem SET state = 'suggested', issue_ref = NULL WHERE signature = %s", (signature,)
+        )
+    row = next(p for p in client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"])
+    assert row["buttons"] == ["file_issue", "fix_it", "dismiss", "open_logs"]
+    called: list[str] = []
+
+    async def fake_file(sig: str, *_: Any, **__: Any) -> dict[str, Any]:
+        called.append(sig)
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "UPDATE planner.health_problem SET state = 'filed', issue_ref = %s WHERE signature = %s", (ref, sig)
+            )
+        return {"ref": ref}
+
+    monkeypatch.setattr("meta_harness.health.filing.file", fake_file)
+    done = client.post(f"/v1/sysadmin/health/{signature}/fix", headers=ROOT)
+    assert done.status_code == 200, done.text
+    assert called == [signature] and done.json()["state"] == rules.FIXING
+
+
+def test_with_filing_off_a_defect_shows_fix_it_off_with_the_reason(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from meta_harness.health import settings as health_settings
+
+    monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH, suggestions=False))
+    signature, _ = _filed()
+    row = next(p for p in client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"])
+    assert "fix_it" not in row["buttons"] and "Turn them on under Configuration" in row["fix_off"]
+
+
 def _cancel(goal_id: str) -> None:
     with db.connect(autocommit=True) as conn:
         planner_store.update(conn, goal_id, status="canceled")
