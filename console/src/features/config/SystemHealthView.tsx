@@ -316,7 +316,7 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
             />
             {s.reasons("level").map((r) => <Text key={r} size="xs" c="red">{r}</Text>)}
           </Stack>,
-          "How much a System health goal does without asking, and whether its pull request merges on its own.",
+          "How much a System health goal does without asking. Only Chill and Standard are allowed: its pull requests never merge on their own.",
         ],
       ]}
     />

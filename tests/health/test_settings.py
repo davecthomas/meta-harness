@@ -171,10 +171,12 @@ def test_a_fixed_setting_leaves_needs_you_and_the_report_is_sent_again(monkeypat
     assert settings.current().enabled and "system_health.level" not in sent[-1]
 
 
-def test_every_level_goals_use_is_a_level_and_yolo_merges_itself(document):
-    for level in ("ask", "standard", "full", "yolo"):
+def test_a_system_health_level_is_ask_or_standard_and_full_and_yolo_are_refused(document):
+    for level in ("ask", "standard"):
         assert settings.check({**document, "level": level}, OTHERS) == []
         assert settings.read({**document, "level": level}, OTHERS).level == level
+    for level in ("full", "yolo"):
+        assert any("level must be ask or standard" in r for r in settings.check({**document, "level": level}, OTHERS))
 
 
 def test_a_document_with_a_removed_key_loads_and_a_save_drops_the_key(document):

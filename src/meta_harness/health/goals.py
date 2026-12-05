@@ -25,6 +25,7 @@ from meta_harness.health.settings import Settings, off_saying
 
 # SOURCE: the first entry of a sysadmin goal's source; the second is the problem's signature.
 from meta_harness.health.store import SOURCE, WEEK
+from meta_harness.config import kinds
 from meta_harness.config import store as config_store
 from meta_harness.planner import store
 from meta_harness.trackers.base import ASSIGNEE
@@ -61,10 +62,14 @@ def create(
             "the repo this deployment runs from is not registered, so System health has no repo for its fixes. "
             "Register it under Repos"
         )
-    if settings.level not in store.AUTONOMY:
+    if settings.level not in store.SYSADMIN_AUTONOMY:
         raise store.GoalError(
-            f"a sysadmin goal's level is one of {', '.join(store.AUTONOMY)}, not {settings.level!r}. Set the level "
-            "under Configuration, System health"
+            f"a sysadmin goal's level is one of {', '.join(store.SYSADMIN_AUTONOMY)}, not {settings.level!r}: full "
+            "and yolo let a model approve a workflow change. Set the level under Configuration, System health"
+        )
+    if settings.level not in kinds.autonomy_modes(config_store.current_document("task_policy")):
+        raise store.GoalError(
+            f"the task policy does not offer the level {settings.level}. Set the level under Configuration, System health"
         )
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT message, service FROM planner.health_problem WHERE signature = %s", (signature,))
@@ -82,7 +87,7 @@ def create(
         statement=f"Fix the problem the {problem['service']} logged: {message[:3500]}",
         repos=[settings.repo],
         label=None,
-        auto_merge=settings.level in store.MERGES_ITSELF,
+        auto_merge=False,
         max_usd=config_store.goal_spend_ceiling(),
         start=start,
         title=f"Fix: {message[:74]}" if len(message) <= 74 else f"Fix: {message[:73]}…",
