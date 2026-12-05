@@ -74,13 +74,34 @@ def for_headers() -> dict[str, str]:
     return {FOR_USER: who, **({FOR_ADMIN: "1"} if asking_admin() else {})}
 
 
+# The names Muxxy's own services act under when they act for themselves: the Task Manager raising a held task's
+# limit, the planner's sweep closing a task. No console user can have one: a user signs in with an email.
+SERVICE_ACTORS = ("supervisor", "planner", "scheduler", "sweep")
+
+
+def is_service_actor(actor: str | None) -> bool:
+    """Whether this name is one a service acts under for itself."""
+    return bool(actor) and str(actor).strip().lower() in SERVICE_ACTORS
+
+
 def ask_for(actor: str | None, role: str | None, for_user: str | None, for_admin: str | None) -> None:
-    """Names who a request is for, as ask_as does, from what the edge sent (actor, role) or, when a service
-    called for a user, from what that service sent (for_user, for_admin). The edge's word comes first."""
-    if actor and actor.strip():
+    """Names who a request is for, as ask_as does.
+
+    A request with a role is the edge's, for the signed-in user it names (actor, role): the edge sends a role
+    on everything it forwards, and no service does. One with no role is a service's. It is for the user that
+    service called for (for_user, for_admin) when it names one. With no such user, a service acting under its
+    own name (SERVICE_ACTORS) reads everything: the Task Manager's raise of a held task's limit named
+    `supervisor`, was read as a console user who owns no goal, and answered 404 for every task. Any other
+    actor is held to their own goals, as before."""
+    named_actor = bool(actor and actor.strip())
+    if named_actor and role is not None:
         ask_as(actor, role)
+    elif for_user and for_user.strip():
+        ask_as(for_user, "admin" if for_admin == "1" else None)
+    elif named_actor and not is_service_actor(actor):
+        ask_as(actor, None)
     else:
-        ask_as(for_user, "admin" if for_user and for_admin == "1" else None)
+        ask_as(None)
 
 
 @contextmanager

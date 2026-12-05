@@ -1219,7 +1219,17 @@ def test_a_task_the_kill_switch_stopped_stays_stopped_until_a_person_retries_it(
     again = api.post("/v1/tasks", json=made, headers=_as(SERVICE_KEY)).json()
     assert again["id"] == task["id"] and again["status"] == "canceled", "its goal cannot take it up again"
 
-    retried = api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(SERVICE_KEY)).json()
+    # A person's retry: the edge names them and their role. A service acting for itself has /drive.
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.goal (id, created_by, owner, statement, repos, label, modality, modality_source, "
+            "status) VALUES ('g-switch', 'op@example.com', 'op@example.com', 'Work.', %s, 'mh:switch', 'fix', "
+            "'operator', 'active') ON CONFLICT DO NOTHING",
+            ([made["repo"]],),
+        )
+    person = {**_as(SERVICE_KEY), "X-MH-Actor": "op@example.com", "X-MH-Role": "user"}
+    assert api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(SERVICE_KEY)).status_code == 403
+    retried = api.post(f"/v1/tasks/{task['id']}/retry", headers=person).json()
     assert retried["status"] == "queued" and not retried["stopped_by_switch"]
     assert mark(0).json() == {"marked": False}, "a record that comes late does not stop the retry"
 

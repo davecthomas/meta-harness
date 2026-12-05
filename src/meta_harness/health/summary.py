@@ -124,10 +124,12 @@ def cut(text: str, chars: int = SUMMARY_CHARS) -> str:
     return head[:space].rstrip(" ,;:") if space > 0 else ""
 
 
-def _rows() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Every problem kept, as the Health page shows it, and each one's row as kept, by signature."""
+def _rows(now: datetime | None = None) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Every problem kept, as the Health page shows it at `now`, and each one's row as kept, by signature. The
+    pass's own time is used for the counts too: read at the clock's, a pass run for another time gave the model
+    counts for a different hour, day and week."""
     with db.connect(autocommit=True) as conn:
-        shown = [*store.listed(conn), *store.listed(conn, quiet=True)]
+        shown = [*store.listed(conn, now), *store.listed(conn, now, quiet=True)]
         with conn.cursor(row_factory=dict_row) as cur:
             rows = {r["signature"]: r for r in cur.execute("SELECT * FROM planner.health_problem").fetchall()}
     return shown, rows
@@ -137,7 +139,7 @@ def _picked(now: datetime) -> list[dict[str, Any]]:
     """The problems whose summary is due, in the Health page's order, each with its row as kept: one that needs
     Muxxy with no summary or a stale one, and no failed try in the last day. A summary whose problem stopped
     qualifying (its kind changed, it was dismissed, it needs no one) is cleared."""
-    shown, rows = _rows()
+    shown, rows = _rows(now)
     due, cleared = [], []
     for problem in shown:
         row = rows.get(problem["signature"])

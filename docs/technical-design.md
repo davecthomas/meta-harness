@@ -717,8 +717,13 @@ Each rule prevents a known way for work to stop or be wasted:
   conflict stays unresolved can start over, once by default, before anyone is asked
   (`supervisor/remedies/start_over.py`). Checks that fail on the base get fixed, and runs and reviews are told which
   fail. A reviewer checks any claim that a check already failed on the base.
-- **End waits that can never succeed,** such as a hold for a budget that cannot be raised. A canceled goal asks for
-  nothing.
+- **End waits that can never succeed,** such as a hold for a budget that cannot be raised, or for a run whose pull
+  request a person already merged on the code host. A canceled goal asks for nothing.
+- **Stop sending back a task that is not converging** (docs/specs/stuck-tasks.md). A task has a turn limit for all
+  its runs by its issue's size (the task policy's `max_turns_by_size`: 100, 200 and 400). Past it the Task Manager
+  makes no stronger retry, further fix rounds or start-over. Its start-over keeps what the task spent, and
+  needs room for one more run. A remedy the Task API refuses three times in a row for a task gives way to the next
+  step, and is logged as a Muxxy defect for System health.
 - **Find the limits first.** An issue that changes a workflow file is held at intake unless its goal's access may push
   that change. If a run changes nothing, another model checks whether the work is already there.
 - **Keep each ask small and consistent.** One action handles many stuck tasks. Each page has one sentence for a
@@ -1045,8 +1050,8 @@ don't count. The task policy's `max_goal_usd` caps the budget plus overage: $100
 - Before each run, running tasks share what is left, so they can't spend the same money. If a task's share is too
   small, it waits for an operator. [Spend](#spend) gives the exceptions.
 
-**A task's limit** covers all its runs, including reviews and fixes. Spending starts again at zero when an operator or
-`start_over` sends the task back, or when `renew` remakes it.
+**A task's limit** covers all its runs, including reviews and fixes. Spending starts again at zero when an operator
+sends the task back or starts it over, or when `renew` remakes it.
 
 - Under `block`, the limit is the task's own, or $10. It can't pass the task policy's `max_task_usd`: $100 by default,
   at most $1,000. The Task API refuses a higher limit (422).
@@ -1194,7 +1199,9 @@ These control spending and base repair:
 - **Ceilings:** `max_task_usd` is the highest limit a task can have. `max_goal_usd` is the highest budget a goal can
   have. Each is $100 by default and at most $1,000. A goal with no budget has no total cap.
 - **Task limits:** an issue's `Spend limit: $N` comes before `max_usd_by_size`. A task with neither gets $10. A size
-  limit must be above 0. A save refuses one above `max_task_usd`, and a saved one above it is ignored.
+  limit must be above 0. A save refuses one above `max_task_usd`, and a saved one above it is ignored. The shipped
+  limits are $10, $25 and $50. At its next start the planner raises a stored one that still equals the earlier
+  shipped $3, $8 or $20, once (`config_store.raise_shipped_size_limits`).
 - **`budget_policy`:** `block`, the default, enforces goal budgets and task limits. Under `track`, goal budgets stop
   nothing, and each task's limit is `max_task_usd`. If the policy can't be read, Muxxy uses `block` and the default
   ceilings.
@@ -1309,10 +1316,10 @@ several finish, an operator chooses the one to publish.
 All runs in a workflow, including reviews and fixes, share the task's limit. Each run's cost is counted when it ends.
 [Spend](#spend) says how spending can pass a limit and which costs are missed.
 
-- **After a task is sent back:** recoveries and the Task Manager's send-backs subtract earlier spending. An operator's
-  send-back, any start-over, or remaking the task from its issue starts at $0. After a Task Manager start-over, its
-  next recovery or send-back also subtracts spending from before the start-over. Goal spending always keeps the
-  recorded cost of earlier runs.
+- **After a task is sent back:** recoveries and the Task Manager's send-backs and start-over subtract earlier
+  spending. An operator's send-back or start-over, or remaking the task from its issue, starts at $0. The Task
+  Manager starts a task over only while its limit has room for a run that costs what its last one did. Goal
+  spending always keeps the recorded cost of earlier runs.
 - **A run's limit:** a run gets the lower of what its task has left and its share of the goal's budget. The goal's
   **blocking line** is its budget plus the allowed overage, never above `max_goal_usd`. Running tasks share what's
   left before that line. A share can't pass the task's limit or what's left after other tasks' reservations. Without a
@@ -1761,8 +1768,8 @@ tries. The default is 1, and 0 turns one off.
 - **Clean merges** don't use `drives`. Each commit gets one request, or up to five if each refusal is only for a
   running required check.
 - **Resets:** an operator's send-back, remaking a task from its issue (`renew`) or `start_over` resets `drives` and
-  `restart_retries`. Spending starts again at zero. Other supervisor send-backs and recoveries carry recorded
-  spending. After a supervisor's `start_over`, they also count spending from before it.
+  `restart_retries`. Spending starts again at zero for an operator's send-back or start-over and for `renew`. Every
+  supervisor send-back, its `start_over` included, and every recovery carry recorded spending.
 - **Failed actions** wait one minute, doubling up to an hour. The Task API refuses actions that no longer apply.
 - **Ask first:** in an `ask` goal, the supervisor asks before any merge, review, retry, fix or start-over. It doesn't
   ask about a merge already requested.
@@ -1790,15 +1797,16 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `retry` | Retry a system failure | `drives` or `restart_retries` |
 | `retry_stronger`, `fix_again` | Retry, or fix findings, on the complex tier | Policy and `drives` |
 | `start_over` | After a swept goal's unresolved review or conflict, close the pull request, delete its branch and restart | Policy, per task |
-| `raise_limit`, `end_hold` | Raise a limit, or end a hold | Budget holds |
+| `raise_limit`, `end_hold` | Raise a limit, or end a hold. A hold also ends when a person merged its pull request on the code host (`held_pull_merged`) | Budget holds |
 | `auto_split` | Split an issue that's too large | Policy, per issue; failures count |
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
 | `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
 
 **The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
 held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
-for the task's own limit, the task policy gives `raise_limit` tries, the raise is within its bounds, a try is left (or
-the goal's budget bounds the raise), the task is not stopping and its goal is not canceled. The Task API serves
+for the task's own limit, the task policy gives `raise_limit` tries, the raise is within its bounds, a try is left at
+every level, the task is not stopping and its goal is not canceled. A raise goes to twice the task's limit, or to
+what the goal's budget and `max_task_usd` leave room for, and never under what the next run needs. The Task API serves
 `for_page` as `budget_request.manager`. While `raising` is true, the console's budget hold hides its raise buttons and
 the field, and says the Task Manager is raising the limit. Pause, Cancel and End the task still show. If the hold is
 older than 2 minutes with no raise, `raising` is false and the buttons come back with the reason. Before the remedy
@@ -1825,8 +1833,12 @@ forwards the request with its service key. The receiving service checks the key 
   - `MH_OPERATOR_KEYS`: planner and scheduler. Every user's data.
   - `MH_TASK_API_KEYS`: task service. Only the caller's own tasks.
 - **Users:** the edge sets `X-MH-Actor` and `X-MH-Role`, and ignores the browser's values. A service calling the task
-  or event service for a user must send `X-MH-For`. Without it, the answer covers every user. The
+  or event service for a user must send `X-MH-For`. A request with a role is the edge's, for its actor. One with no
+  role is for its `X-MH-For` user. With neither, a service acting under its own name (`owners.SERVICE_ACTORS`, such
+  as `supervisor`) reads every user's rows, and any other actor is held to their own goals. The
   service sends `X-MH-For-Admin` only if it knows the user is an admin. Use `owners.py` to build both headers. The
+  task service refuses a retry, start-over or merge from a service under its own name: those are a person's, and a
+  service has `/drive`. The
   planner reads `X-MH-Role` with `X-MH-Actor` on every edge request, so an admin's Needs you lists the services'
   defaulted settings, and says so when it cannot read them.
 - **What users see:** only their own goals, those goals' tasks and data, and events that name them as owner. Another
@@ -1836,8 +1848,8 @@ forwards the request with its service key. The receiving service checks the key 
 - **Duplicates:** `(caller, external_ref)` is unique, so submitting a task again doesn't create another. If a service
   resubmits a canceled or failed task, the task is renewed. A coding task the kill switch stopped is never renewed for
   the same goal.
-- **Spending:** a renewal or an operator's retry, merge or start-over counts the task's spend from zero. A Task
-  Manager start-over does too, but its other actions keep it. Draft, title and enrich routes can spend before a goal
+- **Spending:** a renewal or an operator's retry, merge or start-over counts the task's spend from zero. The Task
+  Manager's actions keep it, its start-over included. Draft, title and enrich routes can spend before a goal
   is saved. A `max_usd` above the task ceiling returns 422.
 - **Task API callers** can use only registered or allowed local repos, and can't set `goal_id`.
 - **Errors:** after a 502, a change may have been made. [Retrying failures](#retrying-failures) says what to repeat.

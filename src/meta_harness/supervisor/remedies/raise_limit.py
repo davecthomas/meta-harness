@@ -2,11 +2,12 @@
 
 A run that cannot start for the task's spend limit holds the task and says how much it needs (budget_request).
 The supervisor answers it itself when the raise is small and safe: it is for the task's own limit, never the
-goal's budget; the new limit is at most twice the old one; and the goal's budget has room for the raise. Past
-any of those, or once its tries are used, the hold is the operator's. Where the goal asks nobody and has a
-budget, that budget is what bounds the raise: it may be more than twice, and made again. What no raise can
-lift there ends the hold (end_hold.py). The most one task may spend holds at every level, and a goal's budget
-is never raised by a remedy.
+goal's budget; the new limit is at most twice the old one; and the goal's budget has room for the raise. The
+raise goes to twice the limit where the ceiling and the goal's budget have room, so the task is not held again
+at its next run. Each raise is counted at every level (the task policy's `remedies.raise_limit`). Past any of
+those, or once its tries are used, the hold is the operator's, and where the goal asks nobody the hold ends
+(end_hold.py). The most one task may spend holds at every level, and a goal's budget is never raised by a
+remedy.
 """
 
 import asyncio
@@ -51,26 +52,26 @@ def for_task(task: dict) -> bool:
     return asked(task) is not None
 
 
-def from_budget(goal: dict | None) -> bool:
-    """Whether the goal's own budget bounds its tasks' raises: it has one, and it asks nobody."""
-    return bool(goal) and goal.get("max_usd") is not None and autonomy_of(goal) in MERGES_ITSELF
-
-
 def raise_to(task: dict, goal: dict | None) -> Decimal | None:
     """The limit the supervisor may raise the held task to, or None when it may not: the hold is not for the
     task's own limit, the run needs more than twice it or more than one task may spend, or the goal's budget
-    has no room for the raise."""
+    has no room for what the run needs. It is twice the limit, less where the most one task may spend or the
+    goal's budget leaves less room, and never under what the run needs."""
+    from meta_harness.config import store as config_store
+
     found = asked(task)
     if found is None:
         return None
-    limit, to = found
-    if limit <= 0 or over_ceiling(task) or (to > limit * MOST and not from_budget(goal)):
+    limit, needs = found
+    if limit <= 0 or over_ceiling(task) or needs > limit * MOST:
         return None
+    most = min(limit * MOST, config_store.task_spend_ceiling())
     if goal and goal.get("max_usd") is not None:
         room = Decimal(str(goal["max_usd"])) - Decimal(str(goal.get("spent_usd") or 0))
-        if room < to - limit:
+        if room < needs - limit:
             return None
-    return to
+        most = min(most, limit + room)
+    return max(needs, most)
 
 
 # How long the Task Manager may take to raise a limit before the budget hold's buttons come back.
@@ -82,14 +83,15 @@ NOT_RAISED = "The Task Manager did not raise this task's limit within 2 minutes,
 def will_raise(task: dict, goal: dict | None) -> bool:
     """Whether the Task Manager will raise this held task's limit: the checks the remedy makes. The hold is for
     the task's own limit, the task policy gives raise_limit tries, the raise is within its bounds (raise_to),
-    and either the goal's budget bounds it or a try is left. The task is not stopping and its goal not canceled.
+    and a try is left, at every level. The task is not stopping and its goal not canceled.
     The supervisor's rules read it too (loop.py), so the page and the remedy cannot disagree."""
     if task.get("cancel_requested") or (goal or {}).get("status") == "canceled":
         return False
     most = remedy_tries(routing.task_policy(), "raise_limit")
     if raise_to(task, goal) is None or most <= 0:
         return False
-    return from_budget(goal) or ledger.tries(task["id"], "raise_limit") < most
+    # A raise the Task API keeps refusing gives way: the hold ends, or is the person's.
+    return ledger.tries(task["id"], "raise_limit") < most and not ledger.gave_way(task["id"], "raise_limit")
 
 
 def for_page(task: dict, goal: dict | None, now: datetime | None = None) -> dict | None:
@@ -136,7 +138,11 @@ class RaiseLimit(Remedy):
             raise
         return Outcome(
             "started",
-            f"raised its spend limit from {usd(was)} to {usd(to)}, what its next run asked for",
+            f"raised its spend limit from {usd(was)} to {usd(to)}",
             "it keeps going; if it reaches this limit too, "
-            + ("I raise it again while its goal's budget has room" if from_budget(ctx.goal) else "I will ask you"),
+            + (
+                "I end its wait and take its next step"
+                if autonomy_of(ctx.goal or {}) in MERGES_ITSELF
+                else "I will ask you"
+            ),
         )

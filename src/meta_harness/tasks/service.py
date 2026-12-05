@@ -545,6 +545,17 @@ def create_app(
         return {"message_id": queued["id"], "when": queued["deliver"]}
 
     def requeue(task_id: str, action: str, max_usd: Decimal | None, who: Caller, complexity: str | None = None) -> dict:
+        # These are a person's moves: they start a new count of what the task spent, and a person's merge is
+        # the approval of a held change. A service acting for itself, under its own name or none, has /drive,
+        # which carries the spend over and leaves the security review in place.
+        if who.service and owners.asking() is None:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"{action} is a person's move, and {who.actor!r} is a service. "
+                    "Send the task back with POST /v1/tasks/{id}/drive"
+                ),
+            )
         try:
             with app.state.pool.connection() as conn:
                 visible(store.get(conn, task_id), who)

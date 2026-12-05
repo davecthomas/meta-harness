@@ -107,23 +107,25 @@ health. A person hears of a task only when the decision is theirs.
 ### The Task Manager's calls and limits
 
 - **Its calls reach the task.** A request with a role comes from the edge, and the task service holds it to
-  its actor's own goals. The service holds a request with no role and an `X-MH-For` user to that user. A request with no
-  role and no such user reads every task only when its actor is on a fixed list of service names. The task
-  service refuses any other. The event service follows the same rule.
-- **Only a person's request counts as a person's.** `/merge`, `/retry` and `/restart` refuse a request with
-  no role and no `X-MH-For` user.
-- **The Task Manager counts each raise, at every level.** The Task Manager raises a task's limit to at most twice its size's
-  limit, within the goal's budget and under `max_task_usd`. It makes no raise for a task past its turn limit.
+  its actor's own goals. The service holds a request with no role and an `X-MH-For` user to that user. A
+  request with no role and no such user reads every task only when its actor is on a fixed list of service
+  names (`owners.SERVICE_ACTORS`). The service holds any other actor to that actor's own goals, as today. The
+  event service follows the same rule.
+- **Only a person's request counts as a person's.** `/merge`, `/retry` and `/restart` refuse a service that
+  acts under its own name. It has `/drive`.
+- **The Task Manager counts each raise, at every level.** One raise takes a task's limit to twice its size's
+  limit, or to what the goal's budget and `max_task_usd` leave room for.
 - **Spend counts across a start over.** What the task spent before counts against its limit after. The Task
   Manager starts a task over only while the spend left covers what the task's last run cost. Otherwise it
   takes the next step.
 - **A person's own Retry, Merge and Start over begin a new count,** as they do today. A person's request is
   one that came with a role.
 - **Turns have a limit by size.** The Task Manager adds up the turns of every run since a person last acted.
-  A run that ended without a count adds its profile's `max_turns`. The size comes from the task's issue, and
+  A run that spent money and reported no count adds 80. The size comes from the task's issue, and
   a task with no issue has no turn limit. Past the limit the Task Manager takes no further "fix again",
-  stronger retry, start over, raise or counted review. A merge, a check restart, a retry after an outage and
-  the one fix after a passed review still happen. The task is then stuck, as below.
+  stronger retry or start over. A merge, a check restart, a retry after an outage and
+  the one fix after a passed review still happen. The planner may still split its issue. The task is then
+  stuck, as below.
 - **A failed check gets one re-run for a task.** The ledger keeps the check's name and how its re-run ended.
   A check that failed again after its re-run goes straight to a fix run on later commits. A re-run skipped
   during a GitHub Actions outage leaves the re-run available. A person's request begins a new count.
@@ -134,37 +136,32 @@ health. A person hears of a task only when the decision is theirs.
 
 ### A remedy that keeps failing
 
-A remedy counts as failing when one of Muxxy's own services refuses it three times in a row in one situation.
-A failure of GitHub or another outside system stays uncounted. The Task Manager then takes the remedy's next
-step:
+A remedy counts as failing when the task service refuses it three times in a row for a task, with a 4xx
+answer. A 5xx answer, and a failure of GitHub or another outside system, stay uncounted. The Task Manager
+then takes the remedy's next step:
 
 | Remedy | Next step |
 |---|---|
-| Raise the limit | End the hold |
-| End the hold, cancel for a canceled goal, end at a pull request, recover | The stuck case |
-| Re-run checks | A fix run |
+| Raise the limit | End the hold where the goal asks nobody. Otherwise the hold is the person's |
 | Fix again, stronger retry | Start over |
-| Start over, merge, review | The stuck case |
+| Start over | Set aside where the goal asks nobody. Otherwise an ask |
+| Any other | Tried again each hour |
 
 On the third refusal the Task Manager logs an error marked `defect`, naming the remedy and the answer's
-status. System health files it and can start its fix.
+status and no task. System health keeps one problem for it, files it and can start its fix.
 
-### A pull request merged or closed elsewhere
+### A pull request merged elsewhere
 
-A person, or another tool, may merge or close a task's pull request on the code host. The Task Manager ends
-the task to match, in any goal, a paused one included.
+A person, or another tool, may merge a task's pull request on the code host while the task waits for budget.
 
 - **Merged elsewhere** means the pull request is merged and the task has no `pull_request_merged` event of its
-  own for it. Muxxy's own merge keeps its checks and fixes after the merge.
-- **Closed elsewhere** means two reads ten minutes apart both say closed, on a pull request someone other
-  than Muxxy closed. A pull request closed and opened again within that time changes nothing.
-- **How the task ends.** The Task Manager asks the task's workflow to cancel, whatever it is running or
-  waiting for. Once the workflow is gone, it closes the task as merged or cancels it, with the record a
-  goal's sweep writes. The issue's link shows the same.
-- **What waits on it.** Tasks that waited on a merged task start, or start when a paused goal resumes. Tasks
-  that waited on a task canceled this way are stuck, as below.
+  own. Muxxy's own merge goes on to the checks and fixes after the merge.
+- **How the task ends.** The Task Manager ends the wait, before any raise, in any goal, a paused one included.
+  The task then stands at its merged pull request, and Muxxy closes it as merged, as it does for any task
+  parked there. The issue's link shows the same.
+- **What waits on it.** Tasks that waited on it start, or start when a paused goal resumes.
 
-This check comes before any other step for the task, a raise included.
+A task in a run reads its pull request at its next step, as today.
 
 ### Muxxy keeps a catalogue of stuck tasks
 
@@ -203,17 +200,17 @@ person. A task at the most one task may spend still has its hold ended by the Ta
 
 ## Settings
 
-Both are in the task policy. `check_task_policy` refuses a bad value on save. At startup a stored policy with
-a bad or missing `max_turns_by_size` reads the defaults through `fallback.py`, which logs it and lists it
-for the sysadmin.
+Both are in the task policy. `check_task_policy` refuses a bad value on save, so a stored policy holds none.
+A stored policy from before `max_turns_by_size` reads the defaults (`kinds.max_turns_for`).
 
 | Setting | Default | What it does |
 |---|---|---|
 | `max_usd_by_size` | small $10, medium $25, large $50 (was $3, $8, $20) | A task's spend limit, by its issue's size |
 | `max_turns_by_size` | small 100, medium 200, large 400 (new) | The turns a task may use across its runs before it is stuck |
 
-A migration raises a stored size limit that still equals the old shipped value, in the deployment's policy and
-in each user's own. A limit someone chose stays. Tasks made earlier keep their limit.
+At its next start the planner raises a stored size limit that still equals the old shipped value, once
+(`config_store.raise_shipped_size_limits`). A limit someone chose stays, a user's own included. Tasks made
+earlier keep their limit.
 
 ## Tests
 
@@ -231,44 +228,38 @@ in each user's own. A limit someone chose stays. Tasks made earlier keep their l
 - Every remedy in `registry.REMEDIES` reaches the real task service app with the actor `supervisor` and no
   role. A request with no role and an `X-MH-For` user answers 404 for another user's task. A request with no
   role, no such user and an unlisted actor gets a refusal. So does a `/merge` with no role and no user.
-- At YOLO the Task Manager raises a task to twice its size's limit and no further, and makes no raise past its turn limit.
-- A remedy one of Muxxy's services refused three times in a row takes its next step from the table, and the
-  log record has `problem: defect`. Three failures of the code host leave the remedy as it was.
+- At YOLO the Task Manager raises a task to twice its size's limit, once.
+- After the task service refused a raise three times in a row, the Task Manager tries it no more, and the log record has
+  `problem: defect` and names no task.
 - A check that failed after its re-run goes to a fix run on the next commit of the same task, with no re-run.
 - A review loop resumed with complexity high runs its fix on the complex tier, and that model reviews neither
   the fix nor its security. With one other model keyed, the fix stays with the first model. A recorded history
   of the old path still replays.
 - A task the Task Manager started over keeps its spend. One a person started over starts from zero. A task
   with too little spend left for its last run's cost is not started over.
-- A held task whose pull request merged elsewhere closes as merged once its workflow is gone, in an active
-  goal and in a paused one, and the workflow's last status write harms nothing. The Task Manager makes no raise for it.
-- A task Muxxy merged itself keeps running its checks after the merge. A task in a start over keeps
-  running past its old closed pull request. A pull request closed and opened again leaves its task alone.
+- A task held for budget whose pull request merged elsewhere has its wait ended, in an active goal and in a
+  paused one. The Task Manager makes no raise for it. A held task Muxxy merged itself keeps its raise.
 - A task past its size's turn limit gets no further "fix again" or start over, and still merges when its
-  review passed. A run that died adds its profile's turns. `tests/test_principles.py` covers each new kind of
+  review passed. A run that reported no turns adds 80. `tests/test_principles.py` covers each new kind of
   decision.
-- `check_task_policy` refuses a policy with a bad `max_turns_by_size` on save. A stored one reads the defaults,
-  and the sysadmin's list names it.
+- `check_task_policy` refuses a policy with a bad `max_turns_by_size` on save. A policy without the setting
+  reads the defaults.
 - Two tasks refused for the same cause are one problem on the Health page, with both costs. A group classed as
   a defect offers File issue. A planning prompt for that repo holds the cause.
 
 ## Order of work
 
-Each item is one pull request, and each updates `docs/technical-design.md`: the first principles on repeated
-steps and spend limits, "What is tried, in order", "What a goal goes on without" and the Friction rules. A
-change to which steps a workflow runs goes behind `workflow.patched`, with a recorded history. Items 3, 4, 5
-and 8 touch held paths, so a person merges them.
+Four pull requests, grouped by what deploys together. Each updates `docs/technical-design.md`: the first
+principles on repeated steps and spend limits, "What is tried, in order", "What a goal goes on without" and the
+Friction rules. A change to which steps a workflow runs goes behind `workflow.patched`, with a recorded
+history.
 
-1. **Calls and spend.** The actor rule, the counted raise, spend across a start over, and the new spend
-   defaults with their migration.
-2. **A merge made elsewhere.** The rule, the cancel of the workflow, and what waits on the task.
-3. **The security review's prompt.** `security-v2`, the longer held list, and the verdict's template.
-4. **A refusal.** One fix run, the kept count, the safety ask and its merge.
-5. **Tries that know the earlier ones.** `fix-v3`, the start-over prompt, and one check re-run for a task.
-6. **A remedy that keeps failing.** The count, the next steps and the defect record.
-7. **The turn limit.** The setting, the stuck case, and the card's label and hold line.
-8. **The stronger fix model.** "Fix again" on the complex tier, with its reviewers.
-9. **Plans that avoid the stop.** Paths on every planned task, held changes as their own task, the ask and its
-   answer to the security review, and dependencies only for code.
-10. **The catalogue.** The record of each stop, and the planning prompt that reads a repo's causes.
-11. **Stuck tasks on the Health page.** The grouping, whose problem it is, and the fix buttons.
+1. **Task Manager.** Its calls reach the task, the counted raise, spend across a start over, the new spend
+   defaults, a merge made elsewhere, a failing remedy's next step, and the turn limit.
+2. **Security review.** `security-v2`, the longer held list, the verdict's template, one fix run for a refusal,
+   and the safety ask with its merge. It changes held files, so a person merges it.
+3. **Runs.** `fix-v3`, the start-over prompt, one check re-run for a task, and "fix again" on the complex tier
+   with its reviewers.
+4. **Planner and System health.** Paths on every planned task, held changes as their own task, the ask and its
+   answer to the security review, dependencies only for code, the catalogue, stuck tasks on the Health
+   page, and the card's label and hold line.

@@ -206,6 +206,10 @@ KINDS: dict[str, Kind] = {
     "stopping": Kind("The task was asked to cancel.", "Its run is stopping."),
     "goal_ended_running": Kind("The task's goal was canceled.", "Muxxy stops its run."),
     "goal_ended_not_started": Kind("The task's goal {ended}.", "Muxxy cancels the task, which never started."),
+    "held_pull_merged": Kind(
+        "The task's pull request was merged on GitHub while the task waited for budget.",
+        "Muxxy ends the wait and closes the task as merged.",
+    ),
     "budget_hold_raise": Kind(
         "The task reached its spend limit.",
         "Muxxy raises it enough for the next run, to at most twice the limit and within the goal's budget.",

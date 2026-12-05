@@ -18,6 +18,13 @@ class EndHold(Remedy):
 
     async def apply(self, ctx: Context) -> Outcome:
         await asyncio.to_thread(ctx.supervisor.tasks.budget, ctx.task["id"], "end", None, "supervisor")
+        ctx.supervisor.forget_reads(ctx.task["id"])
+        if ctx.decision.kind == "held_pull_merged":
+            return Outcome(
+                "started",
+                "ended its wait for budget: its pull request was merged on the code host",
+                "it is closed as merged",
+            )
         return Outcome(
             "started",
             "ended its wait for budget: its spend limit cannot be raised enough for its next run",

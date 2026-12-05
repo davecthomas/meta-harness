@@ -3,9 +3,9 @@
 A task parked at a pull request the base has left behind (it conflicts, and the fix runs did not resolve it),
 or one whose review never came clean after its fix rounds, has one step left that needs no person: close the
 pull request, delete its branch, and run the task fresh from the base as it is now. An operator's Start over
-does the same. The fresh run meets the task's spend limit anew, as an operator's does, which is why this is
-tried once per task and no more: the task policy's `remedies.start_over` (0 turns it off), counted in the
-ledger.
+does the same, with one difference: what the task spent so far still counts against its spend limit, since
+only a person decides to spend a task's limit twice. It is tried once per task and no more: the task policy's
+`remedies.start_over` (0 turns it off), counted in the ledger.
 """
 
 from meta_harness.config.kinds import remedy_tries
@@ -33,8 +33,10 @@ class StartOver(Drive):
     async def apply(self, ctx: Context) -> Outcome:
         import asyncio
 
+        from meta_harness.supervisor.loop import spent_so_far
+
         sup, task = ctx.supervisor, ctx.task
-        # Nothing carried: the fresh run has the task's whole spend limit, once.
-        await asyncio.to_thread(sup.tasks.drive, task["id"], self.action, ctx.decision.reason, "0", False)
+        spent = await asyncio.to_thread(spent_so_far, sup.events, task["id"])
+        await asyncio.to_thread(sup.tasks.drive, task["id"], self.action, ctx.decision.reason, str(spent), False)
         sup.forget_reads(task["id"])
         return Outcome("started", self.did, self.next)

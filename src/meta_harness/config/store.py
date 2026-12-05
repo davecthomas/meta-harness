@@ -153,6 +153,68 @@ def add_shipped(conn: psycopg.Connection) -> list[dict[str, Any]]:
     return saved
 
 
+# The spend limits by issue size the task policy shipped with until 2026-12-05, and the note of the version
+# that raised them. A medium task's $8.00 was spent by one stronger model's run, and a task held for it waited
+# on a person for a few cents (docs/specs/stuck-tasks.md).
+SIZE_LIMITS_BEFORE = {"small": "3.00", "medium": "8.00", "large": "20.00"}
+SIZE_LIMITS_RAISED = "raised the spend limits by size that were still the earlier shipped ones"
+
+
+def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
+    """Raises each of the task policy's spend limits by size that still equals the one it shipped with before,
+    to the one it ships with now.
+
+    A deployment's stored policy keeps its own limits when the shipped file changes, so without this the new
+    defaults reach no deployment that was seeded earlier. A limit someone chose differs from the old shipped
+    one and stays. Only a limit the policy was first stored with is raised, and only once: a deployment that
+    was seeded with other limits, or that has the raising version, is left as it is, so a sysadmin who sets a
+    limit to the old value keeps it. Returns the version saved, if any.
+    """
+    kind, key = "task_policy", "max_usd_by_size"
+    shipped = KINDS[kind].seed().get(key) or {}
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
+        done = conn.execute(
+            "SELECT 1 FROM config.config_version WHERE kind = %s AND origin = 'shipped' AND note LIKE %s LIMIT 1",
+            (kind, SIZE_LIMITS_RAISED + "%"),
+        ).fetchone()
+        if done:
+            return []
+        document = active(conn, kind)["document"]
+        held = document.get(key)
+        first = conn.execute(
+            "SELECT document->%s FROM config.config_version WHERE kind = %s ORDER BY version LIMIT 1", (key, kind)
+        ).fetchone()
+        seeded = first[0] if first and isinstance(first[0], dict) else {}
+        if not isinstance(held, dict):
+            return []
+        raised = {}
+        for size, before in SIZE_LIMITS_BEFORE.items():
+            try:
+                same = held.get(size) is not None and Decimal(str(held[size])) == Decimal(before)
+                same = same and seeded.get(size) is not None and Decimal(str(seeded[size])) == Decimal(before)
+                more = shipped.get(size) is not None and Decimal(str(shipped[size])) > Decimal(before)
+            except ArithmeticError:
+                continue
+            if same and more:
+                raised[size] = shipped[size]
+        if not raised:
+            return []
+        changed = {**document, key: {**held, **raised}}
+        try:
+            check(conn, kind, changed)
+        except ConfigError as err:
+            log.error(
+                "the task policy's spend limits by size were not raised to the shipped ones: the policy with them "
+                "would be refused (%s). Fix the task policy under Configuration, then set max_usd_by_size there",
+                err,
+                extra={"problem": "setup"},
+            )
+            return []
+        note = f"{SIZE_LIMITS_RAISED}: {', '.join(f'{size} to ${raised[size]}' for size in sorted(raised))}"
+        return [_insert(conn, kind, changed, SHIPPED_BY, note, "shipped", None)]
+
+
 def sync_locked(conn: psycopg.Connection) -> list[dict[str, Any]]:
     """Sets each locked skill (config.skills.locked) to its shipped files, when the active version differs.
 

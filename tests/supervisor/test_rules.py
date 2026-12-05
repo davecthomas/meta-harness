@@ -648,3 +648,24 @@ def test_a_paused_goal_reads_its_tasks_through_all_of_decide():
 
     down = Facts("failed", goal="paused", failure="transient", retry_due=True, outside="github_api")
     assert decide(down).owner == "outside"
+
+
+def test_a_task_held_for_budget_whose_pull_request_a_person_merged_has_its_wait_ended_in_any_goal():
+    """On 2026-12-05 a person merged a held task's pull request on GitHub. The task stayed running, and the
+    Task Manager went on trying to raise its limit for a run that was never coming."""
+    for goal in ("active", "paused", "budget_exhausted"):
+        for autonomy in ("standard", "full", "yolo"):
+            held = Facts(
+                "running",
+                workflow="running",
+                waiting_on="budget",
+                goal=goal,
+                autonomy=autonomy,
+                raise_left=True,
+                own_limit=True,
+                merged_elsewhere=True,
+            )
+            decision = decide(held)
+            assert (decision.owner, decision.action, decision.kind) == ("supervisor", "end_hold", "held_pull_merged")
+    still_open = Facts("running", workflow="running", waiting_on="budget", goal="active", raise_left=True)
+    assert decide(still_open).action == "raise_limit"

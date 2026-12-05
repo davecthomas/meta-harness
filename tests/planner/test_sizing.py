@@ -288,7 +288,7 @@ def test_a_large_issue_is_held_with_its_split_until_an_operator_runs_it_anyway(w
     _sweep(client, goal)
 
     task = _task(tasks, ref)
-    assert task is not None and task["max_usd"] == "20.00", "the task policy's limit for a large issue"
+    assert task is not None and task["max_usd"] == "50.00", "the task policy's limit for a large issue"
     assert task["complexity"] == "high", "the size is stored on the task"
     assert _shown(client, goal)[ref]["held_reason"] is None
     assert _payloads(events, "issue_released")[0]["ref"] == ref
@@ -308,7 +308,7 @@ def test_an_issue_with_a_gap_runs_with_the_gap_shown_and_its_size_sets_the_spend
 
     _sweep(client, goal)
 
-    assert _task(tasks, gap)["max_usd"] == "8.00", "the task policy's limit for a medium issue"
+    assert _task(tasks, gap)["max_usd"] == "25.00", "the task policy's limit for a medium issue"
     assert (_task(tasks, gap)["complexity"], _task(tasks, own)["complexity"]) == ("medium", "low")
     assert _task(tasks, own)["max_usd"] == "1.50", "the issue's own limit comes first"
     assert _shown(client, goal)[gap]["missing"] == ["paths"]
