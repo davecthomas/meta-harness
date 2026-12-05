@@ -243,3 +243,32 @@ def test_a_dismissed_problem_is_listed_after_the_rest_of_its_kind_whatever_its_p
 def test_the_logs_are_searched_by_what_every_time_the_line_was_logged_has_in_common() -> None:
     assert store.search("goal g-073fb2a27c1c reached its cap of 60 updates") == "reached its cap of"
     assert store.search("could not write the update") == "could not write the update"
+
+
+def test_a_problem_needs_attention_when_it_is_loud_came_back_or_offers_a_fix_and_is_not_dismissed() -> None:
+    def row(**given: Any) -> dict:
+        return {"state": rules.SEEN, "priority": rules.NORMAL, "kind": rules.WORK, "buttons": ["open_logs"], **given}
+
+    assert not store.attention(row())
+    assert store.attention(row(kind=rules.DEFECT, priority=rules.HIGH))
+    assert store.attention(row(kind=rules.OUTAGE, priority=rules.HIGH))
+    # A high setup or work problem is a fact to read, not a call to act.
+    assert not store.attention(row(kind=rules.SETUP, priority=rules.HIGH))
+    assert store.attention(row(kind=rules.DEFECT, state=rules.SUGGESTED, buttons=["file_issue", "dismiss"]))
+    assert store.attention(row(kind=rules.DEFECT, state=rules.FILED, buttons=["fix_it", "dismiss"]))
+    assert store.attention(row(kind=rules.DEFECT, state=rules.REGRESSED))
+    assert store.attention(row(kind=rules.DEFECT, state=rules.FILED, refiled="regressed"))
+    # A dismissed one waits until its dismissal ends, however loud.
+    assert not store.attention(
+        row(kind=rules.DEFECT, priority=rules.HIGH, state=rules.DISMISSED, buttons=["undismiss"])
+    )
+
+
+def test_the_page_marks_what_needs_attention(conn: psycopg.Connection) -> None:
+    _seed(
+        conn,
+        problem(1, 2, "sig-loud", level="ERROR", count=30, named=[], logger="l", path="p", line=1),
+        problem(2, 1, "sig-work", named=["t-61885281a206"], logger="l", path="p", line=2),
+    )
+    rows = {r["signature"]: r for r in store.listed(conn, now=NOW)}
+    assert rows["sig-loud"]["attention"] is True and rows["sig-work"]["attention"] is False

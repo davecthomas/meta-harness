@@ -580,6 +580,21 @@ def buttons(problem: dict[str, Any]) -> list[str]:
     return ["open_logs"]
 
 
+# The buttons that ask a sysadmin to act on a problem, rather than only read it.
+ACTING = ("file_issue", "fix_it")
+
+
+def attention(problem: dict[str, Any]) -> bool:
+    """Whether a problem needs a sysadmin's attention, which the Health page lists first: one not dismissed that is
+    a high defect or outage, came back after its fix, or offers File issue or Fix it. problem: as the page shows it,
+    with the buttons it offers now."""
+    if problem["state"] == rules.DISMISSED:
+        return False
+    loud = problem["priority"] == rules.HIGH and problem["kind"] in (rules.DEFECT, rules.OUTAGE)
+    came_back = problem["state"] == rules.REGRESSED or problem.get("refiled") == "regressed"
+    return loud or came_back or any(b in problem["buttons"] for b in ACTING)
+
+
 def search(message: str) -> str:
     """What the Logs page searches for to find every time a problem was logged. The event carries the message as
     written, with its values filled in, not the log call's template, and the Logs page searches the text as
@@ -606,7 +621,7 @@ def _under(problem: dict[str, Any], counted: dict[str, Any]) -> str:
 
 def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
     named = counted["named"]
-    return {
+    shown = {
         "signature": problem["signature"],
         "service": problem["service"],
         "logger": problem["logger"],
@@ -682,6 +697,10 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
     }
+    # Whether it needs a sysadmin's attention, from the buttons it offers; the Health page's call decides it again
+    # once it has taken off the buttons its settings turn off.
+    shown["attention"] = attention(shown)
+    return shown
 
 
 def _fix(problem: dict[str, Any]) -> dict[str, Any] | None:

@@ -162,7 +162,9 @@ def test_any_other_bad_setting_turns_system_health_off_and_the_planner_starts(
     assert not read.enabled and read.off_because == tuple(reasons)
     # Needs you lists it as a setting to fix, logged once at ERROR.
     recorded = fallback.DEFAULTED[f"system_health.{name}"]
-    assert recorded["default"] == "System health off" and "Configuration, System health" in recorded["fix"]
+    # It says one thing to do: its own remedy, else where the settings are.
+    assert recorded["default"] == "System health off"
+    assert sum(recorded["fix"].count(start) for start in settings.REMEDIES) == 1, recorded["fix"]
     logged = [r for r in caplog.records if r.levelname == "ERROR" and "System health is off" in r.getMessage()]
     assert len(logged) == 1 and logged[0].problem == "setup"
 
@@ -197,6 +199,31 @@ def test_an_empty_project_issue_type_repo_or_assignee_is_saved_and_keeps_health_
         fell["fix"].endswith("Fix it under Configuration, System health") for fell in fallback.DEFAULTED.values()
     )
     assert settings.read({**document, "assignee": "acc-ana"}, OTHERS).enabled
+
+
+def test_the_health_page_says_why_health_is_off_once_with_no_remedy_of_its_own(document):
+    # The page's sentence sits beside its button to the settings, so it names each reason once and no remedy.
+    unset = settings.read({**document, "assignee": ""}, OTHERS)
+    assert settings.stopped(unset) == "Muxxy files no issues until an assignee is set."
+    both = settings.read({**document, "assignee": "", "repo": ""}, OTHERS)
+    assert settings.stopped(both) == "Muxxy files no issues until a repo and an assignee are set."
+    wrong = settings.read({**document, "assignee": "acc-ana", "repo": "o/gone", "autonomy": "yolo"}, OTHERS)
+    said = settings.stopped(wrong)
+    assert said.startswith("Muxxy files no issues until 2 settings are fixed: ") and said.endswith(".")
+    assert "Configuration" not in said and "Pick one" not in said and said.count("o/gone") == 1, said
+    assert settings.stopped(settings.read({**document, "assignee": "acc-ana"}, OTHERS)) == ""
+    # Needs you and the refusals carry exactly one remedy: the reason's own, else where the settings are.
+    assert fallback.DEFAULTED
+    for fell in fallback.DEFAULTED.values():
+        assert sum(fell["fix"].count(start) for start in settings.REMEDIES) == 1, fell["fix"]
+    assert (
+        settings.remedied("repo o/gone is not a registered repo. Pick one")
+        == "repo o/gone is not a registered repo. Pick one"
+    )
+    assert (
+        settings.remedied("assignee is not set yet")
+        == "assignee is not set yet. Fix it under Configuration, System health"
+    )
 
 
 def test_a_setting_that_is_not_one_is_refused_at_save_and_ignored_at_startup(document):

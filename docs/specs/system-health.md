@@ -214,7 +214,16 @@ that shows:
   every card.
 
 With `suggestions` off, the page lists problems and offers no File issue or Fix it, and nothing is filed or
-started. With System health off, it offers no File issue either, and says which setting to fix.
+started. With System health off, it offers no File issue either. It says in one sentence what filing waits for
+(`settings.stopped`), beside a button to the settings.
+
+A card shows the message as it was logged, with the ids it names. The page opens on **Needs attention**: the
+problems the planner marks `attention` (`store.attention`). That is a problem not dismissed that is a high defect or
+outage, came back after its fix, or offers File issue or Fix it. **All open**, **Dismissed** and **All** show the
+rest. A search box finds a problem by its message, service, logger, path, signature, or the ids and titles of the
+tasks and goals it names (`titles` in the response). Filters by kind, priority, service and when it was last seen
+narrow the list, each with how many problems it would show. A sort picks the planner's order, the newest, or the
+most frequent. The search, view, filters and sort are kept in the page's address.
 
 A sysadmin can change a problem's kind from its card's menu, for example from `setup` to `defect`. Muxxy keeps that
 choice for the signature from then on. A problem with a chosen kind, or dismissed for good, is kept past its quiet

@@ -1,5 +1,6 @@
 """The Health page's calls: a sysadmin's alone, and what they decide is kept (planner/health_api.py, VL-15202)."""
 
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -89,6 +90,32 @@ def test_the_sysadmin_reads_each_problem_with_its_buttons_and_what_its_choices_a
     assert (err["kind"], err["state"], err["buttons"]) == (rules.DEFECT, rules.SUGGESTED, ["dismiss", "open_logs"])
     assert err["counts"] == {"hour": 0, "day": 2, "week": 2} and err["search"] == "could not write the update"
     assert found["kinds"] == list(rules.KINDS) and found["dismiss_for"] == ["day", "week", "good"]
+    # The message is served as it was logged, ids and all: the sysadmin reads it on the card.
+    assert err["message"] == "could not write the update" and found["titles"] == {}
+
+
+def test_the_page_finds_a_problem_by_the_titles_of_what_it_names(client: TestClient) -> None:
+    goal = "g-" + uuid.uuid4().hex[:12]
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.goal (id, created_by, owner, title, statement, repos, label, modality, "
+            "modality_source, status) VALUES (%s, 'root', 'root', 'Export reports', 'Work.', %s, %s, 'fix', "
+            "'operator', 'active')",
+            (goal, ["o/muxxy"], f"mh:test-{uuid.uuid4().hex[:6]}"),
+        )
+        conn.execute(
+            "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named) "
+            "VALUES ('sig-err', 2, now(), 'planner', 'ERROR', 1, %s)",
+            ([goal, "t-61885281a206"],),
+        )
+    try:
+        found = client.get("/v1/sysadmin/health", headers=ROOT).json()
+    finally:
+        with db.connect(autocommit=True) as conn:
+            conn.execute("DELETE FROM planner.goal WHERE id = %s", (goal,))
+    # A task that cannot be read is left out; the goal's title is served by its id.
+    assert found["problems"][0]["goals"] == [goal]
+    assert found["titles"] == {goal: "Export reports"}
 
 
 def test_a_dismissal_and_a_kind_change_are_kept_through_the_next_sweep(client: TestClient) -> None:
@@ -223,8 +250,12 @@ def test_only_a_sysadmin_files_a_problem(client: TestClient) -> None:
 def test_with_filing_off_the_page_says_why_and_offers_no_file_issue(client: TestClient) -> None:
     # The shipped settings name no project or assignee, so System health is off.
     found = client.get("/v1/sysadmin/health", headers=ROOT).json()
-    assert found["filing"]["mode"] == "off" and "is not set yet" in found["filing"]["off_because"]
+    # One sentence beside the page's button to the settings: each reason once, and no remedy of its own.
+    assert found["filing"]["mode"] == "off"
+    assert found["filing"]["off_because"] == "Muxxy files no issues until a repo and an assignee are set."
     assert "file_issue" not in found["problems"][0]["buttons"]
+    # With File issue taken off, a normal suggested defect is no call to act: it waits in All open.
+    assert found["problems"][0]["attention"] is False
     refused = client.post("/v1/sysadmin/health/sig-err/file", headers=ROOT)
     assert refused.status_code == 409 and "System health is off" in refused.json()["detail"]
 

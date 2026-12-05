@@ -177,7 +177,7 @@ def refusal(health: health_settings.Settings) -> str | None:
     if not health.suggestions:
         return "suggestions are off, so Muxxy files nothing. Turn them on under Configuration, System health"
     if not health.enabled:
-        return f"System health is off: {'; '.join(health.off_because) or 'a setting is bad'}. {health_settings.FIX}"
+        return health_settings.remedied(f"System health is off: {'; '.join(health.off_because) or 'a setting is bad'}")
     return None
 
 

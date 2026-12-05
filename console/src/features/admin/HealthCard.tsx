@@ -180,6 +180,12 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
   );
 }
 
+// A log line as it was logged, ids and all: the sysadmin reads it to find the task, goal or run it names. It is
+// never cleaned into a sentence, which would drop the ids, and never cut: the card folds it.
+function LogLine({ text }: { text: string }) {
+  return <>{text}</>;
+}
+
 // What was logged, folded to two lines with a Show all when it runs past them.
 function Message({ problem }: { problem: HealthProblem }) {
   const [open, setOpen] = useState(false);
@@ -193,9 +199,9 @@ function Message({ problem }: { problem: HealthProblem }) {
   return (
     <Box>
       {open ? (
-        <Text size="sm" component="div" style={BREAKS}><Said raw={problem.message} /></Text>
+        <Text size="sm" component="div" style={{ ...BREAKS, whiteSpace: "pre-wrap" }}><LogLine text={problem.message} /></Text>
       ) : (
-        <Text ref={box} size="sm" component="div" lineClamp={2} style={BREAKS}><Said raw={problem.message} inline /></Text>
+        <Text ref={box} size="sm" component="div" lineClamp={2} style={BREAKS}><LogLine text={problem.message} /></Text>
       )}
       {(folds || open) && (
         <Anchor component="button" type="button" size="xs" onClick={() => setOpen((o) => !o)}>{open ? "Show less" : "Show all"}</Anchor>

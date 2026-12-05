@@ -57,6 +57,8 @@ export interface HealthProblem {
   dismissed: { for: string; until: string | null; reason: string; by: string } | null;
   // What the Logs page searches for to show it.
   search: string;
+  // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.
+  attention: boolean;
   // The buttons its row offers, decided by the planner from its state and whether filing is on.
   buttons: ("file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
   // The issue it is filed as, once it is.
@@ -110,6 +112,8 @@ export interface HealthList {
   filing: { mode: "ask" | "automatic" | "off"; off_because: string };
   // high: a filed high defect starts its fix on its own, unless its row's auto_start holds it. off otherwise.
   auto_start: "off" | "high";
+  // The title of each task and goal a problem names, by its id, which the page's search finds it by.
+  titles: Record<string, string>;
 }
 
 // The admin feature's calls; src/api.ts spreads them into `api`.

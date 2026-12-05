@@ -50,6 +50,23 @@ LIST_SECONDS = 20.0
 
 # Where a sysadmin fixes a setting.
 FIX = "Fix it under Configuration, System health"
+# The settings left empty until a sysadmin picks one, as a sentence names each.
+PICKED = {"project": "a project", "issue_type": "an issue type", "repo": "a repo", "assignee": "an assignee"}
+# How a reason that already says what to do starts saying it, so FIX is not said after it as well.
+REMEDIES = (". Pick ", ". Remove ", ". Fix ", ". Set ", ". Turn ")
+
+
+def remedied(why: str) -> str:
+    """The reason with one remedy: its own when it says what to do, else where a sysadmin fixes the setting."""
+    return why if any(start in why for start in REMEDIES) else f"{why}. {FIX}"
+
+
+def bare(why: str) -> str:
+    """The reason without the remedy it carries, for a sentence that a button to the settings follows."""
+    cut = min((why.find(start) for start in REMEDIES if start in why), default=len(why))
+    return why[:cut]
+
+
 # What the tracker's lists turned off, by setting, as the name checked and why: written by check_lists, read by
 # current while the setting still holds that name.
 _LISTED: dict[str, tuple[str, str]] = {}
@@ -87,8 +104,10 @@ class Settings:
     auto_merge: bool
     # False while a setting that is not safe to default is bad or unset: nothing is filed or started.
     enabled: bool = True
-    # Why it is off, a reason for each setting, naming it and what fixes it.
+    # Why it is off, a reason for each setting, naming it; a bad one's says what fixes it.
     off_because: tuple[str, ...] = ()
+    # The settings of PICKED that are still empty, which keep it off until a sysadmin picks one.
+    unset: tuple[str, ...] = ()
 
 
 def shipped() -> dict[str, Any]:
@@ -318,8 +337,8 @@ def _turned_off(name: str, value: Any, why: str) -> None:
     raw = json.dumps(value)[:200]
     if fallback.DEFAULTED.get(key, {}).get("value") == raw:
         return
-    log.error("System health is off: %s. %s", why, FIX, extra={"problem": "setup"})
-    fallback.DEFAULTED[key] = {"setting": key, "value": raw, "default": "System health off", "fix": f"{why}. {FIX}"}
+    log.error("System health is off: %s", remedied(why), extra={"problem": "setup"})
+    fallback.DEFAULTED[key] = {"setting": key, "value": raw, "default": "System health off", "fix": remedied(why)}
 
 
 def _value(document: dict[str, Any], name: str) -> Any:
@@ -350,15 +369,14 @@ def read(
     for name, why in stopping.items():
         off(name, _value(document, name), why)
     unset = [
-        f"{name} is not set yet. Pick one under Configuration, System health"
-        for name in ("project", "issue_type", "repo", "assignee")
+        name
+        for name in PICKED
         if name not in stopping
         and not document.get(name)
         and (name not in ("project", "issue_type") or _takes_project(document))
     ]
-    for reason in unset:
-        name = reason.split(" ", 1)[0]
-        off(name, _value(document, name), reason.removesuffix(". Pick one under Configuration, System health"))
+    for name in unset:
+        off(name, _value(document, name), f"{name} is not set yet")
     default = rules.Lines()
 
     def value(name: str, given: Any, otherwise: Any, rule: str) -> Any:
@@ -395,7 +413,8 @@ def read(
         autonomy=kept("autonomy"),
         auto_merge=kept("auto_merge"),
         enabled=not stopping and not unset,
-        off_because=tuple([*stopping.values(), *unset]),
+        off_because=tuple([*stopping.values(), *(f"{name} is not set yet" for name in unset)]),
+        unset=tuple(unset),
     )
 
 
@@ -449,6 +468,23 @@ def check_settings() -> None:
         current()
     except Exception as err:  # noqa: BLE001 - an unreadable configuration is reported; the planner still starts
         log.error("System health's settings could not be read: %s. %s", err, FIX, extra={"problem": "setup"})
+
+
+def stopped(health: Settings) -> str:
+    """Why System health files and starts nothing, as one sentence for a page that offers a button to the
+    settings beside it, so the sentence names no remedy of its own. Empty while it is on."""
+    if health.enabled:
+        return ""
+    unset = [PICKED[name] for name in health.unset if name in PICKED]
+    said_unset = {f"{name} is not set yet" for name in health.unset}
+    wrong = [bare(why) for why in health.off_because if why not in said_unset]
+    waits = []
+    if unset:
+        named = unset[0] if len(unset) == 1 else f"{', '.join(unset[:-1])} and {unset[-1]}"
+        waits.append(f"{named} {'is' if len(unset) == 1 else 'are'} set")
+    if wrong:
+        waits.append(f"{'a setting is' if len(wrong) == 1 else f'{len(wrong)} settings are'} fixed: {'; '.join(wrong)}")
+    return f"Muxxy files no issues until {' and '.join(waits) or 'its settings are fixed'}."
 
 
 async def check_lists(trackers: Any, settings: Settings | None = None) -> None:

@@ -19,6 +19,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
@@ -62,12 +63,13 @@ def _outage() -> Callable[[dict], bool]:
 
 
 def _filing() -> tuple[str, str]:
-    """How filing is done now (filing.mode), and why it is off when it is; the reason is empty otherwise."""
+    """How filing is done now (filing.mode), and why System health is off when it is, as the page's one sentence
+    beside its button to the settings (settings.stopped); empty otherwise."""
     try:
         settings = health_settings.current()
     except Exception as err:  # noqa: BLE001 - nothing is filed while the settings cannot be read
-        return filing.OFF, f"the System health settings could not be read: {err}. {health_settings.FIX}"
-    return filing.mode(settings), filing.refusal(settings) or ""
+        return filing.OFF, f"Muxxy files no issues until the System health settings can be read: {err}."
+    return filing.mode(settings), health_settings.stopped(settings)
 
 
 def _fixing() -> str:
@@ -108,6 +110,7 @@ def register(
         how, off_because = _filing()
         with app.state.pool.connection() as conn:
             found, quiet = store.listed(conn), store.listed(conn, quiet=True)
+            titles = _titles(conn, [n for p in (*found, *quiet) for n in (*p["tasks"], *p["goals"])])
         if how == filing.OFF:
             # Nothing is filed while filing is off: the page says why, and offers no File issue.
             for problem in (*found, *quiet):
@@ -122,6 +125,9 @@ def register(
             # Nothing is started either, for the same reasons.
             for problem in (*found, *quiet):
                 problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
+        for problem in (*found, *quiet):
+            # Decided from the buttons the row offers now, so a problem no one can act on waits in All open.
+            problem["attention"] = store.attention(problem)
         return {
             "problems": found,
             "quiet": quiet,
@@ -134,6 +140,8 @@ def register(
             # Whether a filed high defect starts its fix on its own (health/starting.py): high, or off while the
             # setting is off or nothing may start. A row's auto_start says whether it starts, or why it waits.
             "auto_start": auto,
+            # The title of each task and goal a problem names, by its id, which the page's search finds it by.
+            "titles": titles,
         }
 
     @app.post("/v1/sysadmin/health/{signature}/file", dependencies=[Depends(auth.admin_only)])
@@ -230,6 +238,22 @@ def register(
             except store.Refused as err:
                 raise HTTPException(status_code=422, detail=str(err)) from None
         return {"signature": signature, "kind": body.kind}
+
+
+def _titles(conn: psycopg.Connection, named: list[str]) -> dict[str, str]:
+    """The title of each task and goal named, by its id; an id whose title cannot be read is left out."""
+    goals = sorted({n for n in named if n.startswith("g-")})
+    tasks = sorted({n for n in named if n.startswith("t-")})
+    found: dict[str, str] = {}
+    if goals:
+        found.update(
+            conn.execute("SELECT id, title FROM planner.goal WHERE id = ANY(%s) AND title IS NOT NULL", (goals,))
+        )
+    if tasks:
+        found.update(
+            conn.execute("SELECT id, title FROM tasks.task WHERE id = ANY(%s) AND title IS NOT NULL", (tasks,))
+        )
+    return found
 
 
 def _current(signature: str) -> str:

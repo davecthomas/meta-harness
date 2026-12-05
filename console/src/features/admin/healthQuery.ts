@@ -1,0 +1,122 @@
+import type { HealthProblem } from "./api";
+
+// The Health page's search, view, filters and sort, kept in the address so a link opens the same list. Every
+// value here selects among what the planner served: what needs attention is its `attention`, never worked out here.
+
+export type View = "attention" | "open" | "dismissed" | "all";
+export type Priority = "any" | "high";
+export type Seen = "hour" | "day" | "week";
+export type Sort = "urgent" | "recent" | "frequent";
+
+export interface Filters {
+  q: string;
+  view: View;
+  kinds: string[];
+  priority: Priority;
+  service: string;
+  seen: Seen;
+  sort: Sort;
+}
+
+export const DEFAULTS: Filters = { q: "", view: "attention", kinds: [], priority: "any", service: "", seen: "week", sort: "urgent" };
+
+export const VIEWS: [View, string][] = [["attention", "Needs attention"], ["open", "All open"], ["dismissed", "Dismissed"], ["all", "All"]];
+export const SEEN: [Seen, string][] = [["hour", "Last hour"], ["day", "Last day"], ["week", "Last week"]];
+export const SORTS: [Sort, string][] = [["urgent", "Most urgent"], ["recent", "Most recent"], ["frequent", "Most frequent"]];
+
+const one = <T extends string>(value: string | null, allowed: [T, string][], otherwise: T): T =>
+  (allowed.find(([v]) => v === value)?.[0] ?? otherwise);
+
+// The filters an address asks for; a value the page does not offer reads as its default.
+export function readFilters(params: URLSearchParams, kinds: string[]): Filters {
+  return {
+    q: params.get("q") ?? "",
+    view: one(params.get("view"), VIEWS, DEFAULTS.view),
+    kinds: (params.get("kind") ?? "").split(",").filter((k) => kinds.includes(k)),
+    priority: params.get("priority") === "high" ? "high" : "any",
+    service: params.get("service") ?? "",
+    seen: one(params.get("seen"), SEEN, DEFAULTS.seen),
+    sort: one(params.get("sort"), SORTS, DEFAULTS.sort),
+  };
+}
+
+// The address for these filters, with each default left out.
+export function writeFilters(f: Filters): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (f.q.trim()) out.q = f.q;
+  if (f.view !== DEFAULTS.view) out.view = f.view;
+  if (f.kinds.length) out.kind = f.kinds.join(",");
+  if (f.priority !== DEFAULTS.priority) out.priority = f.priority;
+  if (f.service) out.service = f.service;
+  if (f.seen !== DEFAULTS.seen) out.seen = f.seen;
+  if (f.sort !== DEFAULTS.sort) out.sort = f.sort;
+  return out;
+}
+
+export const isDefault = (f: Filters) => Object.keys(writeFilters(f)).length === 0;
+
+// Whether a problem holds every word searched for, in what it logged, where, its signature, or the ids and
+// titles of what it names.
+export function matches(p: HealthProblem, q: string, titles: Record<string, string>): boolean {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const named = [...p.tasks, ...p.goals];
+  const text = [p.message, p.service, p.logger, p.path, p.signature, ...named, ...named.map((id) => titles[id] ?? "")].join("\n").toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+
+export function inView(p: HealthProblem, view: View): boolean {
+  if (view === "attention") return p.attention;
+  if (view === "open") return !p.dismissed;
+  if (view === "dismissed") return Boolean(p.dismissed);
+  return true;
+}
+
+const seenIn = (p: HealthProblem, seen: Seen) => (seen === "week" ? true : p.counts[seen] > 0);
+
+type Facet = "view" | "kinds" | "priority" | "service" | "seen";
+
+// Whether a problem passes the search and every filter but the one left out, which its own counts are for.
+function passes(p: HealthProblem, f: Filters, titles: Record<string, string>, without?: Facet): boolean {
+  return (
+    matches(p, f.q, titles) &&
+    (without === "view" || inView(p, f.view)) &&
+    (without === "kinds" || !f.kinds.length || f.kinds.includes(p.kind)) &&
+    (without === "priority" || f.priority === "any" || p.priority === "high") &&
+    (without === "service" || !f.service || p.service === f.service) &&
+    (without === "seen" || seenIn(p, f.seen))
+  );
+}
+
+// The problems to show, in the order picked: the planner's for Most urgent.
+export function shown(problems: HealthProblem[], f: Filters, titles: Record<string, string>): HealthProblem[] {
+  const kept = problems.filter((p) => passes(p, f, titles));
+  if (f.sort === "recent") return [...kept].sort((a, b) => b.last_seen.localeCompare(a.last_seen));
+  if (f.sort === "frequent") return [...kept].sort((a, b) => b.counts.week - a.counts.week);
+  return kept;
+}
+
+export interface Counts {
+  views: Record<View, number>;
+  kinds: Record<string, number>;
+  priority: Record<Priority, number>;
+  services: Record<string, number>;
+  seen: Record<Seen, number>;
+}
+
+// How many problems each choice would show, with the search and the other filters as they are.
+export function counts(problems: HealthProblem[], f: Filters, titles: Record<string, string>): Counts {
+  const by = (facet: Facet) => problems.filter((p) => passes(p, f, titles, facet));
+  const tally = (rows: HealthProblem[], key: (p: HealthProblem) => string) =>
+    rows.reduce<Record<string, number>>((all, p) => ({ ...all, [key(p)]: (all[key(p)] ?? 0) + 1 }), {});
+  const forView = by("view");
+  const forPriority = by("priority");
+  const forSeen = by("seen");
+  return {
+    views: Object.fromEntries(VIEWS.map(([v]) => [v, forView.filter((p) => inView(p, v)).length])) as Record<View, number>,
+    kinds: tally(by("kinds"), (p) => p.kind),
+    priority: { any: forPriority.length, high: forPriority.filter((p) => p.priority === "high").length },
+    services: tally(by("service"), (p) => p.service),
+    seen: Object.fromEntries(SEEN.map(([s]) => [s, forSeen.filter((p) => seenIn(p, s)).length])) as Record<Seen, number>,
+  };
+}

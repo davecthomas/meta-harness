@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { NeedButton } from "../goals/needActions";
@@ -15,7 +15,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
+  search: "goal g-073fb2a27c1c reached its cap", attention: false, buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
 });
 
 const LIST: HealthList = {
@@ -26,6 +26,7 @@ const LIST: HealthList = {
   dismiss_for: ["day", "week", "good"],
   filing: { mode: "ask", off_because: "" },
   auto_start: "off",
+  titles: {},
   problems: [
     problem({}),
     problem({ signature: "sig-setup", kind: "setup", priority: "normal", state: "seen", message: "the GitHub App lacks a permission", buttons: ["open_logs"], goals: [] }),
@@ -51,14 +52,22 @@ function serve(sent: { url: string; method: string; body: unknown }[], list: () 
   });
 }
 
-function draw() {
+// The page at an address; All, unless a test is about which problems a view shows.
+function draw(at = "/sysadmin/health?view=all") {
   render(
     <MantineProvider theme={theme}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <HealthPage />
+        <Where />
       </MemoryRouter>
     </MantineProvider>,
   );
+}
+
+// The address the page is at, for a test of what it keeps there.
+function Where() {
+  const at = useLocation();
+  return <output data-testid="where">{at.search}</output>;
 }
 
 test("problems are cards by kind, defects first, with counts, the line on GitHub, what they name and their logs", async () => {
@@ -211,10 +220,11 @@ test("a refused filing says why on the page", async () => {
 });
 
 test("with filing off the page says why and links to the settings that fix it", async () => {
-  serve([], () => ({ ...LIST, filing: { mode: "off", off_because: "System health is off: project is not set yet." } }));
+  serve([], () => ({ ...LIST, filing: { mode: "off", off_because: "Muxxy files no issues until an assignee is set." } }));
   draw();
   const off = await screen.findByTestId("health-filing-off");
-  expect(off.textContent).toContain("project isn't set yet");
+  // The planner's one sentence, once, and the button is its one remedy.
+  expect(off.textContent).toBe("Muxxy files no issues until an assignee is set.Fix the settings");
   expect(within(off).getByRole("link", { name: "Fix the settings" }).getAttribute("href")).toBe("/config?kind=system_health");
 });
 
@@ -455,4 +465,156 @@ test("cards stand in the planner's order, and each heading counts its cards", as
   await screen.findByTestId("health-defect");
   expect(screen.getAllByTestId("health-problem").map((c) => c.getAttribute("data-signature"))).toEqual(["sig-b", "sig-d"]);
   expect(screen.getByRole("heading", { name: "Defects 2" })).toBeTruthy();
+});
+
+// Four problems for the search and the filters: one the planner says needs attention, a setup and a work one
+// that do not, and a dismissed defect.
+const MIXED: HealthList = {
+  ...LIST,
+  titles: { "t-61885281a206": "Export retry" },
+  problems: [
+    problem({ signature: "sig-a", attention: true }),
+    problem({ signature: "sig-setup", kind: "setup", priority: "normal", state: "seen", service: "run service", logger: "meta_harness.run_service", path: "src/meta_harness/run_service/app.py", message: "the GitHub App lacks a permission", goals: [], buttons: ["open_logs"], counts: { hour: 0, day: 1, week: 1 }, last_seen: "2026-12-04T08:00:00Z" }),
+    problem({ signature: "sig-work", kind: "work", priority: "normal", state: "seen", message: "Task t-61885281a206 is review_unresolved (was running).", tasks: ["t-61885281a206"], goals: [], under: "t-61885281a206", buttons: ["open_logs"], counts: { hour: 0, day: 0, week: 50 }, last_seen: "2026-12-01T08:00:00Z" }),
+    problem({ signature: "sig-d", state: "dismissed", priority: "normal", goals: [], buttons: ["undismiss", "open_logs"], counts: { hour: 0, day: 0, week: 90 }, last_seen: "2026-12-02T08:00:00Z", dismissed: { for: "day", until: NOW, reason: "later", by: "root@example.com" } }),
+  ],
+};
+
+const signatures = () => screen.queryAllByTestId("health-problem").map((c) => c.getAttribute("data-signature"));
+const where = () => new URLSearchParams(screen.getByTestId("where").textContent ?? "");
+
+test("the page opens on what the planner says needs attention, and each view says how many it holds", async () => {
+  serve([], () => MIXED);
+  draw("/sysadmin/health");
+  await screen.findByTestId("health-defect");
+  expect(signatures()).toEqual(["sig-a"]);
+  expect(screen.getByRole("heading", { name: "Defects 1" })).toBeTruthy();
+  for (const name of ["Needs attention 1", "All open 3", "Dismissed 1", "All 4"]) expect(screen.getByRole("radio", { name })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "All open 3" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a", "sig-setup", "sig-work"]));
+  expect(where().get("view")).toBe("open");
+  fireEvent.click(screen.getByRole("radio", { name: "Dismissed 1" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-d"]));
+  // Not the default, so the filters can be cleared.
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a"]));
+  expect(screen.getByTestId("where").textContent).toBe("");
+  expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+});
+
+test("with nothing that needs attention the page says so, and All open is one press away with its count", async () => {
+  serve([], () => ({ ...MIXED, problems: MIXED.problems.map((p) => ({ ...p, attention: false })) }));
+  draw("/sysadmin/health");
+  const calm = await screen.findByTestId("health-calm");
+  expect(calm.textContent).toContain("Nothing needs attention.");
+  fireEvent.click(within(calm).getByRole("button", { name: "All open 3" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a", "sig-setup", "sig-work"]));
+});
+
+test("the search finds a problem by its message, service, path, signature, and the ids and titles it names", async () => {
+  serve([], () => MIXED);
+  draw();
+  await screen.findByTestId("health-defect");
+  const box = screen.getByRole("textbox", { name: "Search problems" });
+  const search = async (q: string, found: string[]) => {
+    fireEvent.change(box, { target: { value: q } });
+    await waitFor(() => expect(signatures()).toEqual(found));
+  };
+  await search("review_unresolved", ["sig-work"]);
+  expect(where().get("q")).toBe("review_unresolved");
+  await search("export retry", ["sig-work"]);
+  await search("t-61885281a206", ["sig-work"]);
+  await search("run service", ["sig-setup"]);
+  await search("run_service/app.py", ["sig-setup"]);
+  await search("sig-d", ["sig-d"]);
+  await search("g-073fb2a27c1c", ["sig-a", "sig-d"]);
+  // The counts follow the search.
+  expect(screen.getByRole("radio", { name: "All 2" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a", "sig-d", "sig-setup", "sig-work"]));
+  expect(where().get("q")).toBeNull();
+});
+
+test("each filter narrows the list and counts what it would show", async () => {
+  serve([], () => MIXED);
+  draw();
+  await screen.findByTestId("health-defect");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Setup 1" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-setup"]));
+  expect(where().get("kind")).toBe("setup");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Work 1" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-setup", "sig-work"]));
+  expect(where().get("kind")).toBe("setup,work");
+  // Clearing goes back to Needs attention.
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a"]));
+  fireEvent.click(screen.getByRole("radio", { name: "All 4" }));
+  await waitFor(() => expect(signatures()).toHaveLength(4));
+
+  fireEvent.click(screen.getByRole("radio", { name: "High 1" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a"]));
+  fireEvent.click(screen.getByRole("radio", { name: /^Any priority/ }));
+
+  // The service is picked from those the problems name.
+  fireEvent.click(screen.getByLabelText("Service", { selector: "input" }));
+  const options = within(screen.getByRole("listbox", { name: "Service", hidden: true })).getAllByRole("option", { hidden: true });
+  expect(options.map((o) => o.textContent)).toEqual(["planner 3", "run service 1"]);
+  fireEvent.click(options[1]);
+  await waitFor(() => expect(signatures()).toEqual(["sig-setup"]));
+  expect(where().get("service")).toBe("run service");
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  await waitFor(() => expect(where().get("service")).toBeNull());
+  fireEvent.click(screen.getByRole("radio", { name: "All 4" }));
+
+  await waitFor(() => expect(screen.getByRole("radio", { name: "Last hour 1" })).toBeTruthy());
+  fireEvent.click(screen.getByRole("radio", { name: "Last hour 1" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a"]));
+  fireEvent.click(screen.getByRole("radio", { name: "Last day 2" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a", "sig-setup"]));
+  expect(where().get("seen")).toBe("day");
+});
+
+test("the sort orders each section by the planner, the newest, or the most frequent", async () => {
+  serve([], () => MIXED);
+  draw();
+  const defects = await screen.findByTestId("health-defect");
+  const order = () => within(screen.getByTestId("health-defect")).getAllByTestId("health-problem").map((c) => c.getAttribute("data-signature"));
+  expect(defects).toBeTruthy();
+  expect(order()).toEqual(["sig-a", "sig-d"]);
+  fireEvent.click(screen.getByLabelText("Sort problems", { selector: "input" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Most frequent", hidden: true }));
+  await waitFor(() => expect(order()).toEqual(["sig-d", "sig-a"]));
+  expect(where().get("sort")).toBe("frequent");
+  fireEvent.click(screen.getByLabelText("Sort problems", { selector: "input" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Most recent", hidden: true }));
+  await waitFor(() => expect(order()).toEqual(["sig-a", "sig-d"]));
+});
+
+test("an address opens the page with its search and filters, and one that matches nothing offers to clear them", async () => {
+  serve([], () => MIXED);
+  draw("/sysadmin/health?q=lacks&view=open&kind=setup&service=run%20service&seen=day&sort=recent");
+  await screen.findByTestId("health-setup");
+  expect(signatures()).toEqual(["sig-setup"]);
+  expect((screen.getByRole("textbox", { name: "Search problems" }) as HTMLInputElement).value).toBe("lacks");
+  expect((screen.getByLabelText("Service", { selector: "input" }) as HTMLInputElement).value).toBe("run service 1");
+  expect((screen.getByLabelText("Sort problems", { selector: "input" }) as HTMLInputElement).value).toBe("Most recent");
+  expect(screen.getByRole("checkbox", { name: "Setup 1" })).toHaveProperty("checked", true);
+  expect(where().get("seen")).toBe("day");
+  cleanup();
+
+  draw("/sysadmin/health?view=all&q=nothing-names-this");
+  const none = await screen.findByTestId("health-no-match");
+  expect(none.textContent).toContain("No problems match.");
+  expect(screen.getByRole("heading", { level: 2, name: "Health" })).toBeTruthy();
+  fireEvent.click(within(none).getByRole("button", { name: "Clear filters" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a"]));
+  expect((screen.getByRole("textbox", { name: "Search problems" }) as HTMLInputElement).value).toBe("");
+});
+
+test("a card shows the message as it was logged, with the ids it names and no cut", async () => {
+  serve([], () => MIXED);
+  draw();
+  const work = within(await screen.findByTestId("health-work")).getByTestId("health-problem");
+  expect(work.textContent).toContain("Task t-61885281a206 is review_unresolved (was running).");
+  expect(work.textContent).not.toContain("…");
 });
