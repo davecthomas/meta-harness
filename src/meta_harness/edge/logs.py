@@ -17,6 +17,7 @@ from meta_harness import retrying
 from meta_harness.said import capped
 from meta_harness import errors
 from meta_harness import environment
+from meta_harness import remote
 
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ENTRIES_LIST = "https://logging.googleapis.com/v2/entries:list"
@@ -157,24 +158,21 @@ async def read_logs(
     if not project:
         raise LogsError("MH_PROJECT is not set here, so there is no project to read logs from")
     since = datetime.now(timezone.utc) - timedelta(minutes=minutes)
-    async with httpx.AsyncClient(
-        timeout=30, transport=retrying.async_transport(transport, safe=retrying.always)
-    ) as http:
+    async with remote.connect("google cloud", transport=transport, repeat=retrying.always) as cloud:
         try:
-            token = await http.get(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
-        except httpx.HTTPError as err:
+            token = await cloud.get(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
+        except remote.Unreachable as err:
             raise LogsError(f"no Google credentials here (the metadata server is unreachable: {err})") from err
-        if token.status_code != 200:
-            raise LogsError(f"the metadata server gave no token ({token.status_code})")
+        except remote.Refused as err:
+            raise LogsError(f"the metadata server gave no token ({err.status})") from err
         body = {
             "resourceNames": [f"projects/{project}"],
             "filter": log_filter(project, unit, severity, since, q),
             "orderBy": "timestamp desc",
             "pageSize": MAX_ENTRIES,
         }
-        response = await http.post(
-            ENTRIES_LIST, json=body, headers={"Authorization": f"Bearer {token.json()['access_token']}"}
-        )
-    if response.status_code != 200:
-        raise LogsError(f"Cloud Logging answered {response.status_code}: {capped(response.text)}")
-    return [entry_row(e) for e in response.json().get("entries", []) if not blank_line(e)]
+        try:
+            found = await cloud.post(ENTRIES_LIST, json=body, headers=remote.bearer(token["access_token"]))
+        except remote.Refused as err:
+            raise LogsError(f"Cloud Logging answered {err.status}: {capped(err.detail)}") from err
+    return [entry_row(e) for e in (found or {}).get("entries", []) if not blank_line(e)]

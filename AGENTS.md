@@ -63,6 +63,10 @@ is. Its Classes section lists the main classes.
   failure as an error. A request that may have been acted on is repeated only
   when that is harmless. The console's `call` does the same. A test fails a
   client built without it. Never report a transient failure after one try.
+- A call to another system over HTTP goes through `remote.connect` (`src/meta_harness/remote.py`): it returns the
+  answer's data or raises `remote.Unreachable` or `remote.Refused`, which name the system. New code builds no
+  `httpx` client and reads no status code; `tests/test_remote.py` lists the files still to move, and the list
+  only shrinks.
 - The environment is read in one module, `src/meta_harness/environment.py`, where each setting is declared once
   with its default. Code calls the declaration (`environment.GATEWAY_URL()`). `tests/test_environment.py` fails
   another module that reads `os.environ`.
