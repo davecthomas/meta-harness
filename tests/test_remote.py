@@ -21,7 +21,6 @@ NOT_MOVED = {
     "github_app.py",
     "github_user.py",
     "planner/client.py",
-    "planner/speech_api.py",
     "planner/user_keys_api.py",
     "run_service/code_host.py",
     "run_service/harness_client.py",

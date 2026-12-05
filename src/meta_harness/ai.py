@@ -31,8 +31,12 @@ class AiError(errors.OutsideError):
     """A model call failed: the gateway or the provider did not answer, refused, or the model did not finish.
     `sent` says whether the call reached the gateway, so a caller that counts tries counts only those."""
 
-    def __init__(self, what: str, do: str = "Try again.", sent: bool = True, finish: str = "") -> None:
+    def __init__(
+        self, what: str, do: str = "Try again.", sent: bool = True, finish: str = "", status: int | None = None
+    ) -> None:
         self.sent = sent
+        # The gateway's status and its own reason, when it answered with a failure.
+        self.status, self.detail = status, ""
         # Why the model stopped, when it answered without finishing: "length" for an answer cut at its limit.
         self.finish = finish
         super().__init__(what, do)
@@ -157,6 +161,8 @@ async def ask(
     return Answer(data=data, model=model, usd=cost, raw=result)
 
 
+# The gateway's route for speech to text.
+HEARD = "/v1/transcriptions"
 # The most texts one call embeds: the gateway refuses more.
 EMBED_MOST = 256
 
@@ -201,3 +207,31 @@ async def embed(
         told = f": {err.detail.rstrip('. ')}" if err.detail else ""
         raise AiError(f"The HTTP Gateway answered {err.status}{told}.") from err
     return found
+
+
+async def hear(work: Work, audio: bytes, mime_type: str, *, transport: httpx.AsyncBaseTransport | None = None) -> str:
+    """What was said in a recording, as text, from the first of the payer's providers that answers. Sent once:
+    the gateway has already tried each provider, and a second try is paid for again.
+
+    Raises:
+        NoPayer, spend.OverLimit, NoModel: As `ask`.
+        AiError: The gateway could not be reached, or refused: `status` and `detail` are its answer.
+    """
+    import base64
+
+    _checked(work, "speech")
+    url, key = _gateway()
+    body = {"audio_base64": base64.b64encode(audio).decode("ascii"), "mime_type": mime_type}
+    try:
+        with work.run():
+            async with remote.connect("gateway", url, remote.bearer(key), transport=transport) as gateway:
+                result = await gateway.post(HEARD, json=body)
+    except remote.Unreachable as err:
+        raise AiError("The HTTP Gateway did not answer, so nothing was written.") from err
+    except remote.Refused as err:
+        failed = AiError(f"The HTTP Gateway answered {err.status}.", status=err.status)
+        failed.detail = err.detail
+        raise failed from err
+    result = result if isinstance(result, dict) else {}
+    spend.record(work, "speech", str(result.get("usd_cost") or "0"), str(result.get("engine") or ""))
+    return str(result.get("text") or "").strip()
