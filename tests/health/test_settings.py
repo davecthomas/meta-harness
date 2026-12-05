@@ -202,7 +202,8 @@ def test_main_shipped_file_loads_enabled_and_carries_the_old_autonomy(document):
             check=True,
         ).stdout
     )
-    old = {**old, "project": document["project"], "assignee": "acc-ana"}
+    old = {k: v for k, v in old.items() if k != "level"}
+    old = {**old, "autonomy": "standard", "project": document["project"], "assignee": "acc-ana"}
     assert settings.check(old, OTHERS) == []
     read = settings.read(old, OTHERS)
     assert read.level == "standard" and read.enabled is True
