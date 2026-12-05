@@ -1409,12 +1409,18 @@ A **head** is the newest commit on a pull request's branch. Each round brings in
 checks before a review. Conflicts, failed checks and blocking findings go to a fix. The candidate that wrote the pull
 request makes the fix, in a new clone.
 
-- **Checks:** failed GitHub Actions jobs rerun up to `remedies.rerun_checks` before a fix. If no checks appear within
+- **Checks:** failed GitHub Actions jobs rerun up to `remedies.rerun_checks` before a fix. A check reruns once for a
+  task, until a person retries it: the ledger keeps its name (`supervisor.remedy.finding`), and a check that failed
+  again goes straight to a fix on later commits. If no checks appear within
   five minutes, the review can start (`wait_checks`). While GitHub has workflows it hasn't started, the task's page
   says it waits for GitHub to start the checks, and shows no total.
 - **Required checks:** the base branch's required checks come from its protection and rulesets
   (`code_host.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
   `missing`. `wait_checks` waits up to 15 minutes for one to start.
+- **Fix prompts:** a fix run's prompt (`fix-v3`) lists the pull request's earlier rounds: what each asked for and
+  what its fix run said it changed (`run_service/earlier_rounds.py`). It keeps those changes. A start over's first
+  run (`repo-task-v4`) is told what ended the last try: the last review's findings, and the files a security review
+  refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found.
 - **Reviewers:** they're tried in order, leaving out the author's model on any provider and any missing profile. They
