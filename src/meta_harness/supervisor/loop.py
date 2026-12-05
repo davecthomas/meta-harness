@@ -44,7 +44,7 @@ from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness.run_service import code_host
 from meta_harness.run_service.shared import WAITS_FOR_BASE
 from meta_harness.run_service.code_host import CodeHostError
-from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing
+from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops
 from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
@@ -210,6 +210,8 @@ class Supervisor:
                 continue
             result.owners[decision.owner] = result.owners.get(decision.owner, 0) + 1
             changed = await asyncio.to_thread(_save, task["id"], decision)
+            if changed and stops.stopped(decision.situation):
+                stops.logged(task["id"], str(decision.facts.get("cause") or decision.situation), decision.reason)
             if changed:
                 self.events.emit(
                     "task_standing",

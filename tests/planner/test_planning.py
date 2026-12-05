@@ -1336,3 +1336,14 @@ def test_the_planning_run_is_told_each_held_path_and_to_keep_a_held_change_in_it
     assert "in a task of its own" in told
     for path in HELD_PATHS:
         assert path in told
+
+
+def test_the_planning_run_asks_before_a_task_removes_a_check_a_limit_or_a_guard(world):
+    """The ask comes with the plan, before any run, with the three answers in order."""
+    from meta_harness.planner import planning
+
+    asked = " ".join(
+        planning.prompt({"id": "g-1", "title": "g", "statement": "d", "repos": ["o/r"]}, None, None).split()
+    )
+    assert "'Do it as asked', 'Do the task without that change' and 'Drop the task', in that order" in asked
+    assert "src/meta_harness/planner/store.py" in asked, "the held paths are in the prompt"
