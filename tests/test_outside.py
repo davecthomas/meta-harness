@@ -177,11 +177,11 @@ def test_a_recorded_reason_names_its_system_and_the_works_own_failure_names_none
     assert (found.id if found else None) == system, reason
 
 
-def test_a_reason_is_marked_once_and_a_person_never_reads_the_mark():
+def test_an_error_is_marked_with_its_system_and_a_person_never_reads_the_mark():
     marked = outside.mark("GitHub is not answering", outside.classify(CodeHostError("no answer")))
     assert marked == "GitHub is not answering (outside_system github_api)"
-    assert outside.mark(marked, "tracker_jira") == marked and outside.mark("as it was", None) == "as it was"
-    assert outside.marked(marked).id == "github_api" and outside.marked("as it was") is None
+    assert outside.mark("as it was", None) == "as it was"
+    assert outside.classify(marked).id == "github_api" and outside.classify("as it was") is None
     assert said.say(marked, {"tone": "formal"}).text == "GitHub is not answering."
     assert said.leaks(said.say(marked).text) == []
 

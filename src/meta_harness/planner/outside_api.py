@@ -21,6 +21,7 @@ from fastapi import Depends, FastAPI
 from meta_harness import db, outside
 from meta_harness.planner import needs, store
 from meta_harness.run_service import base_repair
+from meta_harness.supervisor import failures
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -51,8 +52,7 @@ def held(tasks: Any) -> dict[str, int]:
             for goal in goals:
                 for link in store.links(conn, goal["id"]):
                     if link.get("state") == "open" and not link.get("task_id"):
-                        marked = outside.marked(link.get("held_reason"))
-                        add(marked.id if marked else None)
+                        add(failures.system_of(link) or None)
         for repo in repos:
             add(base_repair.held_by(repo))
     except Exception as err:  # noqa: BLE001 - the systems that are down are still the answer

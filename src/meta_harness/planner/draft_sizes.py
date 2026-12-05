@@ -149,6 +149,15 @@ def reasons(found: list[dict]) -> list[str]:
     return lines
 
 
+def facts(found: list[dict]) -> dict[str, dict]:
+    """The kind and facts of each line `reasons` writes, by the line, saved beside the plan's reasons so a page
+    says each in plain words without reading the line (plans.said)."""
+    return {
+        line: {"kind": "sized", "draft_id": f["draft_id"], "large": bool(f["large"]), "missing": list(f["missing"])}
+        for line, f in zip(reasons(found), found, strict=True)
+    }
+
+
 def note(found: list[dict]) -> str:
     """What the planner is told when it is sent back: which of its tasks to resize, and how."""
     lines = [

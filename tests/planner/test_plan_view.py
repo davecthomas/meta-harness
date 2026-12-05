@@ -85,7 +85,9 @@ def test_each_state_of_a_plan_has_its_sentence_and_its_buttons_the_recommended_o
     stopped = said(GOAL, _plan(stopped_at="turns", invalid=["planning stopped at its turns limit"]))
     assert stopped["says"] == "Planning stopped at its turns limit with 2 tasks drafted."
     assert stopped["buttons"] == [{"action": "replan", "label": "Carry on planning (up to $4)"}]
-    blocked = said(GOAL, _plan(invalid=["the task api is too large for one pull request.", "another"]))
+    large = "the task api is too large for one pull request."
+    sized = {large: {"kind": "sized", "draft_id": "api", "large": True, "missing": []}}
+    blocked = said(GOAL, _plan(invalid=[large, "another"], invalid_facts=sized))
     assert blocked["state"] == "cannot_approve"
     assert blocked["says"] == (
         'This plan can\'t be approved yet: it has 2 problems. "Build api" is too big for one pull request.'

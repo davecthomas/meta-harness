@@ -107,7 +107,22 @@ def test_each_action_says_what_its_button_is_for_from_the_records():
     assert approve["what"] == "The plan is ready, with 3 new tasks. None of its tasks start until you approve it."
     drafts = [{"draft_id": "api", "title": "Add the export API"}]
     [stuck] = actions.for_goal(
-        planning, [], [], {**plan, "drafts": drafts, "invalid": ["the task api is too large for one pull request."]}
+        planning,
+        [],
+        [],
+        {
+            **plan,
+            "drafts": drafts,
+            "invalid": ["the task api is too large for one pull request."],
+            "invalid_facts": {
+                "the task api is too large for one pull request.": {
+                    "kind": "sized",
+                    "draft_id": "api",
+                    "large": True,
+                    "missing": [],
+                }
+            },
+        },
     )
     assert stuck["what"] == (
         'The plan can\'t be approved yet. "Add the export API" is too big for one pull request. Plan again to fix it.'

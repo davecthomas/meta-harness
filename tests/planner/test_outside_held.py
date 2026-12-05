@@ -41,9 +41,13 @@ def test_a_goals_held_work_is_listed_in_a_needs_shape_with_what_holds_it(monkeyp
         {"id": "t-2", "status": "failed", "title": "Mine", "standing": {"owner": "operator", "situation": "failed"}},
         {"id": "t-3", "status": "closed", "title": "Done", "standing": _waits("model_provider")},
     ]
-    unread = outside.mark("it changes .github/workflows/ci.yml, and its access could not be read yet", "github_api")
+    unread = {
+        "held_reason": "it changes .github/workflows/ci.yml, and its access could not be read yet",
+        "held_kind": "outside",
+        "held_system": "github_api",
+    }
     links = [
-        {"ref": "github:o/r#4", "state": "open", "task_id": None, "title": "Tidy CI", "held_reason": unread},
+        {"ref": "github:o/r#4", "state": "open", "task_id": None, "title": "Tidy CI", **unread},
         {"ref": "github:o/r#5", "state": "open", "task_id": None, "title": "Big", "held_reason": "sized large"},
     ]
 

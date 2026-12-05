@@ -169,7 +169,7 @@ def actionable(
             action = "merge"
         elif task and status == "failed":
             action = "retry"
-        elif not task and link and outside.marked(link.get("held_reason")) is not None:
+        elif not task and link and failures.system_of(link):
             # It waits on a system outside Muxxy, which no answer of a person's lifts.
             continue
         elif not task and lifts_itself(goal, link):
@@ -585,7 +585,7 @@ def for_goal(
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
             continue
         if task is None:
-            if outside.marked(link.get("held_reason")) is not None:
+            if failures.system_of(link):
                 # Held for a system outside Muxxy that did not answer (sweep.py): nobody's to decide.
                 continue
             if link["ref"] in for_scope or lifts_itself(goal, link):

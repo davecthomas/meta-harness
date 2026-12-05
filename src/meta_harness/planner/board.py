@@ -54,8 +54,8 @@ def held_by_system(row: dict, task: dict | None) -> str | None:
     its hold was marked with. None when none holds it."""
     if task:
         return all_needs.held_by(task)
-    marked = outside.marked(row.get("held_reason"))
-    return marked.id if marked is not None and row.get("state") == "open" else None
+    system = failures.system_of(row)
+    return system if system and row.get("state") == "open" else None
 
 
 def replaced(row: dict) -> bool:

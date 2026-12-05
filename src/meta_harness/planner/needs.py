@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, outside, owners
 from meta_harness.planner import actions, budget, informs, plans, store
+from meta_harness.supervisor import failures
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -167,9 +168,9 @@ def waiting_of_goal(goal: dict, tasks: list[dict], links: list[dict] | None = No
                        pr_url=task.get("pr_url") or "")
             )  # fmt: skip
     for link in links:
-        marked = outside.marked(link.get("held_reason"))
-        if marked is not None and link.get("state") == "open" and not link.get("task_id"):
-            found.append(_waits(marked.id, "open_issue", link.get("title") or link["ref"], goal, ref=link["ref"]))
+        system = failures.system_of(link)
+        if system and link.get("state") == "open" and not link.get("task_id"):
+            found.append(_waits(system, "open_issue", link.get("title") or link["ref"], goal, ref=link["ref"]))
     for repo in goal.get("repos") or []:
         if system := base_repair.held_by(repo):
             found.append(_waits(system, "open_repo", repo, goal, repo=repo))

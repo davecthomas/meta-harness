@@ -403,6 +403,14 @@ def hold_of(link: dict[str, Any]) -> str:
     return str(link.get("held_kind") or "") or from_words(link.get("held_reason")).hold
 
 
+def system_of(link: dict[str, Any]) -> str:
+    """The id of the outside system an issue's hold waits on (outside.py IDS): its link's recorded `held_system`,
+    else read from the words of a hold recorded before that. Empty when it waits on none."""
+    if hold_of(link) != "outside":
+        return ""
+    return str(link.get("held_system") or "") or (from_words(link.get("held_reason")).outside or "")
+
+
 def kind(reason: str | None) -> str:
     """transient when the reason's words name a failure of the system, else permanent: for a reason with no
     record beside it, such as one a model is asked about (diagnose.py)."""

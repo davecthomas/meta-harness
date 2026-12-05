@@ -240,9 +240,9 @@ def test_resume_raises_the_budget_by_a_worked_out_amount_and_tells_the_held_task
     goal = _goal(client, tracker, issues=3)
     _spend(events, tasks, goal, "6", status="closed")
     held = _spend(events, tasks, goal, "6", status="running")
-    held |= {"waiting_on": "budget", "status_reason": "fix run 2 needs about $1. Raise the goal's budget, or end"}
+    held |= {"waiting_on": "budget", "budget_request": {"for": "goal"}}
     own_limit = next(t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued")
-    own_limit |= {"status": "running", "waiting_on": "budget", "status_reason": "Raise the task's spend limit"}
+    own_limit |= {"status": "running", "waiting_on": "budget", "budget_request": {"for": "task"}}
     _sweep(client, goal)
     assert _read(client, goal)["status"] == "budget_exhausted"
 
@@ -266,7 +266,7 @@ def test_raising_the_budget_by_hand_takes_effect_at_once(world):
     client, events, tracker, tasks = world
     goal = _goal(client, tracker, issues=3)
     held = _spend(events, tasks, goal, "26.79", status="running")
-    held |= {"waiting_on": "budget", "status_reason": "fix run 2 needs about $1. Raise the goal's budget, or end"}
+    held |= {"waiting_on": "budget", "budget_request": {"for": "goal"}}
     _sweep(client, goal)
     assert _read(client, goal)["budget_resume_to"] is not None
 
