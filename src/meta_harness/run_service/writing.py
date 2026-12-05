@@ -21,6 +21,7 @@ turns the pass off. Only future text goes through it; nothing posted is changed.
 
 import asyncio
 import json
+import logging
 import os
 import re
 import subprocess
@@ -39,6 +40,7 @@ from meta_harness import retrying, said
 from meta_harness.config import store as config_store
 from meta_harness.run_service.paths import REPO_ROOT
 
+log = logging.getLogger("meta_harness.run_service")
 CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
 # The longest text the pass rewrites: a longer one is scanned, and posted as it is.
 MAX_REWRITE_CHARS = 20_000
@@ -442,7 +444,9 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None) -> O
     except WritingError as err:
         outcome.reason = str(err)
     except Exception as err:  # noqa: BLE001 - the pass never stops a post
-        outcome.reason = f"the writing pass failed: {type(err).__name__}: {err}"
+        # An exception the pass does not expect is a defect in Muxxy: the text is still posted as it was.
+        log.warning("the writing pass failed: %s: %s", type(err).__name__, err, extra={"problem": "defect"})
+        outcome.reason = f"the writing pass failed: {err or 'no detail'}; the text is posted as it was"
     return outcome
 
 

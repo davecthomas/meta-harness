@@ -2417,7 +2417,12 @@ class RunTask:
                                 unrecorded.cause or unrecorded,
                             )
                     raise
-                kind = err.cause.type if isinstance(err.cause, ApplicationError) else type(err.cause).__name__
+                # A timeout keeps its name: the Task Manager reads it as one that passes (supervisor/failures.py).
+                kind = (
+                    err.cause.type
+                    if isinstance(err.cause, ApplicationError)
+                    else ("TimeoutError" if isinstance(err.cause, TimeoutError) else "")
+                )
                 # The worker stopped under the run: a deploy restarts it on every merge. That is not the
                 # run's failure. The run goes on in its sandbox, so the same run is taken up again once the
                 # worker is back: the activity re-attaches to it by its run id. Behind a patch, which is
