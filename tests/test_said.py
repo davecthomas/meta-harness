@@ -285,3 +285,27 @@ def test_the_test_client_fails_an_error_answer_that_breaks_the_text_rule():
 def test_the_test_client_fails_an_app_with_no_error_handler():
     with pytest.raises(AssertionError, match="no error handler"):
         _answers("The goal is paused. Resume it to carry on.", handled=False)
+
+
+def test_the_task_manager_panel_fits_one_voice_budget_whatever_it_joins():
+    """The panel's opening, its sentence and the count of tries together run to no more words than the detail
+    allows, for every kind a decision is recorded with and for a long reason with none."""
+    long = "the review loop ended without a clean review and " * 12
+    bodies = [said.served(None, kind, {}) for kind in said.KINDS] + [said.served(long)]
+    for body in bodies:
+        for owner in said.PANEL_OPENS:
+            for over, aside in ((False, False), (True, False), (False, True)):
+                made = said.panel(body, owner, attempts=12, over=over, set_aside=aside)
+                for key, text in made["said"]["wordings"].items():
+                    most = said.WORDS[key.rsplit(".", 1)[-1]]
+                    words = len(made["opening"].split()) + len(text.split())
+                    assert words <= most, (body["kind"], owner, key, words, made["opening"], text)
+    low = said.panel(said.served(long), "supervisor", attempts=2)
+    assert low["opening"] == "I have this one."
+    assert low["said"]["wordings"]["casual.low"].endswith("I have acted on it 2 times.")
+    assert "acted" not in said.panel(said.served(long), "operator", attempts=2)["said"]["text"]
+
+
+def test_the_panels_openings_are_the_ones_the_consoles_tests_draw():
+    cases = json.loads((Path(__file__).parent / "panel_cases.json").read_text())
+    assert cases == {"opens": said.PANEL_OPENS, "over": said.PANEL_OVER, "set_aside": said.PANEL_SET_ASIDE}

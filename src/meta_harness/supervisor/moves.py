@@ -191,6 +191,22 @@ def step_of(owner: str, situation: str) -> dict:
 
 
 def served(standing: dict | None, task: dict, autonomy: str | None = None) -> dict | None:
+    """The task's standing as a page reads it (`_served`), with the Task Manager's panel within its one voice
+    budget (said.panel). A running task's panel says the task's own status sentence, as the page always has."""
+    from meta_harness import said
+
+    out = _served(standing, task, autonomy)
+    if out is None or "said" not in out:
+        return out
+    owner = str(out.get("owner") or "")
+    body = task.get("said") if owner == "workflow" and task.get("status_reason") and task.get("said") else out["said"]
+    out["panel"] = said.panel(
+        body, owner, int(out.get("attempts") or 0), bool(out.get("over")), out.get("situation") == "set_aside"
+    )
+    return out
+
+
+def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> dict | None:
     """The task's standing as a page reads it: the moves a person is offered now, best first, the one marked as
     recommended, and what went wrong (explain.diagnose). The console draws these and decides nothing.
 

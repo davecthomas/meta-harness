@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
 import { IconArrowBackUp, IconExternalLink, IconGitMerge, IconRefresh, IconX } from "@tabler/icons-react";
-import { api, type Task, type TaskStanding } from "../../api";
+import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { afterFailedChange } from "../../client";
 import { VoicePanel } from "../../components/Voice";
@@ -20,22 +20,6 @@ import { errorText } from "../../components/ReadFailed";
 
 
 // What the Task Manager says first, by who has the task.
-const OPENING: Record<TaskStanding["owner"], string> = {
-  operator: "I need you on this one.",
-  supervisor: "I have this one.",
-  workflow: "Nothing for you to do: the task is running.",
-  scheduler: "Nothing for you to do: the task is waiting its turn.",
-  planner: "Nothing for you to do: the Goal Planner has it.",
-  // Said with the system's name, by WaitsOnOutside.
-  outside: "",
-};
-
-// A task nobody has: it was canceled, or its goal was. Its record names the planner, whose sweep closes what
-// is left of a goal, and saying the Goal Planner "has it" would read as work still going on.
-const OVER = "Nothing for you to do: this task is over.";
-// A task its goal goes on without (the supervisor's rules.SET_ASIDE). It keeps its moves.
-const SET_ASIDE = "I set this one aside. The goal goes on without it.";
-
 interface Move {
   label: string;
   icon?: ReactNode;
@@ -204,29 +188,30 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
 }) {
   const standing = task.standing;
   if (!standing || status === "closed") return children ? <>{children}</> : null;
+  // The panel's words come within one budget from the server (said.py `panel`). A record with none is drawn
+  // from its own sentence.
+  const running = standing.owner === "workflow" && !!task.status_reason;
+  const says = standing.panel?.said ?? (running ? task.said : standing.said);
+  const written = running ? task.status_reason : standing.reason;
   // An outside system has it: said calmly, with the reason as served, and no button.
   const system = heldBy(task);
   if (system) {
     return (
       <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
         <WaitsOnOutside system={system} size="lg" />
-        <Text size="sm" mt={2} data-owner={stepOwner(task)}><Said served={standing.said} raw={standing.reason} inline /></Text>
-        <SaidDetails served={standing.said} raw={standing.reason} />
+        <Text size="sm" mt={2} data-owner={stepOwner(task)}><Said served={says} raw={written} inline /></Text>
+        <SaidDetails served={says} raw={written} />
       </VoicePanel>
     );
   }
   const mine = standing.owner === "supervisor";
   const yours = standing.owner === "operator";
-  const aside = standing.situation === "set_aside";
   const moves = offeredMoves(task);
   return (
     <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
-      <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3} data-owner={stepOwner(task)}>{standing.over ? OVER : aside ? SET_ASIDE : OPENING[standing.owner] ?? ""}</Text>
-      <Text size="sm" mt={2}>
-        {standing.owner === "workflow" && task.status_reason ? <Said served={task.said} raw={task.status_reason} inline /> : <Said served={standing.said} raw={standing.reason} inline />}
-        {mine && standing.attempts > 0 && ` I have acted on it ${standing.attempts} ${standing.attempts === 1 ? "time" : "times"}.`}
-      </Text>
-      {standing.owner === "workflow" && task.status_reason ? <SaidDetails served={task.said} raw={task.status_reason} /> : <SaidDetails served={standing.said} raw={standing.reason} />}
+      <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3} data-owner={stepOwner(task)}>{standing.panel?.opening ?? ""}</Text>
+      <Text size="sm" mt={2}><Said served={says} raw={written} inline /></Text>
+      <SaidDetails served={says} raw={written} />
       {moves.length > 0 && <TaskMoves task={task} moves={moves} onChanged={onChanged} />}
       {(yours || mine) && <Text size="xs" c="dimmed" mt={6}>It has been this way since {when(standing.since)}. <Anchor component={Link} to="/help#stuck-tasks" size="xs">How I decide</Anchor></Text>}
       {children && <div style={{ marginTop: 12 }}>{children}</div>}

@@ -1,0 +1,12 @@
+{
+  "opens": {
+    "operator": "I need you on this one.",
+    "supervisor": "I have this one.",
+    "workflow": "Nothing for you to do: the task is running.",
+    "scheduler": "Nothing for you to do: the task is waiting its turn.",
+    "planner": "Nothing for you to do: the Goal Planner has it.",
+    "outside": ""
+  },
+  "over": "Nothing for you to do: this task is over.",
+  "set_aside": "I set this one aside. The goal goes on without it."
+}

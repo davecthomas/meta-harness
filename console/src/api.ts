@@ -285,6 +285,9 @@ export interface TaskStanding {
   // The step the task is at and who owns it, as the supervisor serves them (moves.step_of). A closed task's
   // step is in the past tense, with no owner.
   step?: { name: string; owner: string } | null;
+  // The Task Manager's panel within one voice budget (said.py `panel`): how it opens, then its sentence with
+  // how many times Muxxy has acted. The page draws both and trims nothing.
+  panel?: { opening: string; said: Served } | null;
 }
 
 // What the reader can open or do from a failure's message, where it covers more than one task. One task's own

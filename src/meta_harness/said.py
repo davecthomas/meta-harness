@@ -1205,6 +1205,48 @@ def updates_served(facts: dict[str, Any] | None = None) -> dict[str, dict[str, A
     }
 
 
+# How the Task Manager's panel on a task opens, by who has the task: said before the standing's own sentence.
+PANEL_OPENS = {
+    "operator": "I need you on this one.",
+    "supervisor": "I have this one.",
+    "workflow": "Nothing for you to do: the task is running.",
+    "scheduler": "Nothing for you to do: the task is waiting its turn.",
+    "planner": "Nothing for you to do: the Goal Planner has it.",
+    # Said with the system's name by the page.
+    "outside": "",
+}
+PANEL_OVER = "Nothing for you to do: this task is over."
+PANEL_SET_ASIDE = "I set this one aside. The goal goes on without it."
+# The fewest words the standing's own sentence keeps before the count of tries gives way to it.
+_PANEL_LEAST = 12
+
+
+def panel(
+    body: dict[str, Any] | None, owner: str, attempts: int = 0, over: bool = False, set_aside: bool = False
+) -> dict[str, Any]:
+    """The Task Manager's panel on a task, within one voice budget: its opening, the standing's sentence (`body`,
+    as `served` gave it) and how many times Muxxy has acted, together no more words than the reader's detail
+    allows (`WORDS`), whatever the panel joins. The sentence is cut to what the opening leaves, and the count of tries
+    ends it only where the sentence keeps `_PANEL_LEAST` words beside it. The page draws these and trims nothing."""
+    opening = PANEL_OVER if over else PANEL_SET_ASIDE if set_aside else PANEL_OPENS.get(owner, "")
+    acted = ""
+    if owner == "supervisor" and attempts > 0 and not over and not set_aside:
+        acted = f"I have acted on it {attempts} {'time' if attempts == 1 else 'times'}."
+    body = body or {}
+    used = len(opening.split())
+    tries = len(acted.split())
+
+    def fits(text: str, detail: str) -> str:
+        left = max(WORDS[detail] - used, 1)
+        if acted and min(len(text.split()), _PANEL_LEAST) + tries <= left:
+            return f"{_words(text, left - tries)} {acted}".strip()
+        return _words(text, left)
+
+    wordings = {key: fits(str(text), key.rsplit(".", 1)[-1]) for key, text in (body.get("wordings") or {}).items()}
+    text = fits(str(body.get("text") or ""), voice_settings.of({"voice": {}})["detail"])
+    return {"opening": opening, "said": {**body, "text": text, "wordings": wordings}}
+
+
 def sentences(text: str) -> int:
     """How many sentences a text runs to: a stop followed by a space or the end ends one."""
     return len([part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part])
