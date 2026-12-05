@@ -574,7 +574,9 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
     return {"goals": goals, "issues": issues}
 
 
-async def _structured(body: dict[str, Any], transport: httpx.AsyncBaseTransport | None) -> dict[str, Any]:
+async def _structured(
+    body: dict[str, Any], transport: httpx.AsyncBaseTransport | None, purpose: str | None = None
+) -> dict[str, Any]:
     """One model call for the Overview (meta_harness/ai.py), and its answer when the model finished."""
     try:
         answer = await ai.ask(
@@ -586,6 +588,7 @@ async def _structured(body: dict[str, Any], transport: httpx.AsyncBaseTransport 
             body["response_schema"],
             max_tokens=body["max_response_tokens"],
             transport=transport,
+            purpose=purpose,
         )
     except errors.MuxxyError as err:
         raise OverviewError(str(err)) from err
