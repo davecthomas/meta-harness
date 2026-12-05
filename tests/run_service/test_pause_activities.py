@@ -8,6 +8,7 @@ from temporalio.testing import ActivityEnvironment
 
 from meta_harness.run_service import pause_activities, sandbox
 from meta_harness.tasks.client import TaskClient
+from meta_harness import remote
 
 WORKFLOW = "run-task-t-pause"
 RUN = f"{WORKFLOW}:run-1"
@@ -63,7 +64,9 @@ def test_the_task_client_sends_a_goals_pause_as_a_message():
         return httpx.Response(202, json={"id": 1})
 
     tasks = TaskClient(base_url="http://tasks.test", api_key="k")
-    tasks.http = httpx.Client(base_url="http://tasks.test", transport=httpx.MockTransport(answer))
+    tasks.http = remote.SyncRemote(
+        "tasks", httpx.Client(base_url="http://tasks.test", transport=httpx.MockTransport(answer))
+    )
     assert tasks.message("t-1", "pause") == {"id": 1}
     assert sent == [{"path": "/v1/tasks/t-1/messages", "text": "", "when": "pause"}]
 

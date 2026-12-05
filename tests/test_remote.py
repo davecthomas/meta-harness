@@ -19,13 +19,11 @@ NOT_MOVED = {
     "events/client.py",
     "github_app.py",
     "github_user.py",
-    "planner/client.py",
     "planner/user_keys_api.py",
     "run_service/code_host.py",
     "run_service/harness_client.py",
     "run_service/owner_route.py",
     "run_service/sandbox.py",
-    "tasks/client.py",
     "trackers/jira.py",
     "user_keys.py",
 }

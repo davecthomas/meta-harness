@@ -8,6 +8,7 @@ from meta_harness.events import pages
 from meta_harness.planner import planning_spend
 from meta_harness.tasks import client as task_client
 from meta_harness.tasks.client import TaskClient
+from meta_harness import remote
 
 
 def _client(held: list[dict]) -> tuple[TaskClient, list[dict]]:
@@ -23,7 +24,9 @@ def _client(held: list[dict]) -> tuple[TaskClient, list[dict]]:
         return httpx.Response(200, json={"tasks": held[offset : offset + limit], "total": len(held)})
 
     tasks = TaskClient(base_url="http://tasks.test", api_key="k")
-    tasks.http = httpx.Client(base_url="http://tasks.test", transport=httpx.MockTransport(answer))
+    tasks.http = remote.SyncRemote(
+        "tasks", httpx.Client(base_url="http://tasks.test", transport=httpx.MockTransport(answer))
+    )
     return tasks, asked
 
 

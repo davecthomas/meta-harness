@@ -6,6 +6,7 @@ from click.testing import CliRunner
 from meta_harness.cli import main
 from meta_harness.planner import client as planner_client
 from meta_harness.tasks.client import TaskApiError
+from meta_harness import remote
 
 NEW = {
     "number": 2,
@@ -93,6 +94,8 @@ def test_client_requests_updates_route():
         return httpx.Response(200, json={"updates": [], "enabled": True, "error": None})
 
     client = planner_client.GoalsClient(base_url="http://planner.test", api_key="k")
-    client.http = httpx.Client(base_url="http://planner.test", transport=httpx.MockTransport(handler))
+    client.http = remote.SyncRemote(
+        "planner", httpx.Client(base_url="http://planner.test", transport=httpx.MockTransport(handler))
+    )
     assert client.updates("g-1")["enabled"] is True
     assert seen == [("GET", "/v1/goals/g-1/updates")]

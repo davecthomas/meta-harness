@@ -26,8 +26,8 @@ def test_a_service_with_no_key_is_refused_by_name_where_the_call_is_needed(monke
 
 def test_a_client_signs_with_the_service_key(monkeypatch):
     monkeypatch.setenv("MH_SERVICE_KEY", "svc")
-    assert clients.planner(strict=True).http.headers["Authorization"] == "Bearer svc"
-    assert clients.tasks(strict=True).http.headers["Authorization"] == "Bearer svc"
+    assert clients.planner(strict=True).http.http.headers["Authorization"] == "Bearer svc"
+    assert clients.tasks(strict=True).http.http.headers["Authorization"] == "Bearer svc"
     assert clients.events("planner").auth == {"Authorization": "Bearer svc"}
 
 
