@@ -2367,6 +2367,9 @@ def create_app(
             "last_pass": app.state.supervised,
             "sweeps_failing": failing,
             "late": supervisor_late(app.state.supervised, supervise_seconds),
+            # Each background pass of this service: when it last ran and why it last failed (passes.py). The
+            # deployment's own, so an admin reads them.
+            "passes": passes.statuses() if owners.asking() is None or owners.asking_admin() else [],
             # The words for a failed pass, with `until` the next pass's time (said.py).
             "said": plain_words.supervisor_failed(
                 (app.state.supervised or {}).get("error"),
