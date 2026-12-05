@@ -155,3 +155,49 @@ async def ask(
         finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"
         raise AiError(f"The model did not finish ({finish}).", finish=str(finish or ""))
     return Answer(data=data, model=model, usd=cost, raw=result)
+
+
+# The most texts one call embeds: the gateway refuses more.
+EMBED_MOST = 256
+
+
+async def embed(
+    work: Work, job: str, model: str, texts: list[str], *, transport: httpx.AsyncBaseTransport | None = None
+) -> list[list[float]]:
+    """One vector for each text, in the texts' order. Embedding the same texts again is harmless, so a call
+    whose answer was lost is sent again.
+
+    Raises:
+        NoPayer, spend.OverLimit, NoModel: As `ask`.
+        AiError: The gateway could not be reached or refused, or gave another number of vectors than texts.
+    """
+    engine, _, name = model.partition(":")
+    if not texts:
+        return []
+    if not name or engine == "none":
+        raise NoModel(f"The {job} job has no model, so nothing can be embedded.", "Pick one under Settings, AI models.")
+    _checked(work, job)
+    url, key = _gateway()
+    found: list[list[float]] = []
+    try:
+        with work.run():
+            async with remote.connect("gateway", url, transport=transport, repeat=retrying.always) as gateway:
+                for start in range(0, len(texts), EMBED_MOST):
+                    batch = texts[start : start + EMBED_MOST]
+                    result = await gateway.post(
+                        "/v1/embeddings",
+                        json={"engine": engine, "model": name, "inputs": batch},
+                        headers=remote.bearer(key),
+                    )
+                    result = result if isinstance(result, dict) else {}
+                    spend.record(work, job, str(result.get("usd_cost") or "0"), model)
+                    vectors = sorted(result.get("vectors") or [], key=lambda v: v["index"])
+                    if len(vectors) != len(batch):
+                        raise AiError(f"The HTTP Gateway returned {len(vectors)} vectors for {len(batch)} texts.")
+                    found += [list(v["embedding"]) for v in vectors]
+    except remote.Unreachable as err:
+        raise AiError("The HTTP Gateway did not answer, so nothing was embedded.") from err
+    except remote.Refused as err:
+        told = f": {err.detail.rstrip('. ')}" if err.detail else ""
+        raise AiError(f"The HTTP Gateway answered {err.status}{told}.") from err
+    return found

@@ -108,7 +108,7 @@ def test_a_short_description_is_not_compared_and_a_failed_check_says_why(world):
     assert len(gateway.asked) == asked
     gateway.down = True
     failed = client.post("/v1/goals/similar", json={"description": COMPACTION}, headers=OPERATOR)
-    assert failed.status_code == 502 and "the HTTP Gateway answered 400" in failed.json()["detail"]
+    assert failed.status_code == 502 and "The HTTP Gateway answered 400" in failed.json()["detail"]
 
 
 @pytest.mark.db
