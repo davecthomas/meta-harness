@@ -340,7 +340,10 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         </Group>
         {/* The planner's few plain sentences on it, first, when it wrote them: model text, drawn through Said. */}
         {problem.summary && (
-          <Text size="sm" component="div" data-testid="health-summary" style={BREAKS}><Said raw={problem.summary} inline /></Text>
+          <Box data-testid="health-summary">
+            <Text size="sm" component="div" style={BREAKS}><Said raw={problem.summary} inline /></Text>
+            {problem.next_step && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{problem.next_step}</Text>}
+          </Box>
         )}
         <Group gap={6} wrap="wrap">
           <Text size="xs" c="dimmed">{`${problem.service} · ${problem.level.toLowerCase()}`}</Text>

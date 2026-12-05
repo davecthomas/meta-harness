@@ -3,6 +3,7 @@ import { Anchor, Button, Group, Stack, Text, Title } from "@mantine/core";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { errorText } from "../../components/ReadFailed";
+import { Said } from "../../components/Said";
 import { Empty, ErrorAlert, PageHeader } from "../../components/ui";
 import { reloadNeeds } from "../overview/needsYou";
 import type { HealthList, HealthProblem } from "./api";
@@ -87,6 +88,15 @@ export function HealthPage() {
           {/* The planner's one short sentence for this banner (settings.stopped), drawn whole. */}
           <Text size="sm">{list.filing.off_because}</Text>
           <Button size="xs" variant="default" component={Link} to="/config?kind=system_health">Fix the settings</Button>
+        </Group>
+      )}
+      {list?.summaries_wait?.why && (
+        <Group gap="sm" mb="sm" data-testid="health-summaries-wait">
+          {/* The planner's sentence for why summaries wait (health/summary.py), drawn whole. */}
+          <Text size="sm" component="div" style={{ overflowWrap: "anywhere" }}>Summaries wait: <Said raw={list.summaries_wait.why} inline /></Text>
+          {list.summaries_wait.config && (
+            <Button size="xs" variant="default" component={Link} to={`/config?kind=${list.summaries_wait.config}`}>Open the settings</Button>
+          )}
         </Group>
       )}
       {list && list.problems.length === 0 && list.quiet.length === 0 && <Empty>No problems in the last week.</Empty>}

@@ -613,7 +613,7 @@ def final(problem: dict[str, Any], filing_off: bool, fixing_off: str, auto: str)
     """The problem as the Health page shows it now: the buttons and automatic start the settings leave it, and
     whether it needs the sysadmin, which only those decide. filing_off: nothing is filed now. fixing_off: why
     nothing is started now, or "". auto: the auto_start setting, off while nothing may start. Every problem the page
-    serves goes through here, and so does each the summaries are picked from (health/summary.py)."""
+    serves goes through here. next_step: what happens next, beside a summary (health/summary.py)."""
     if filing_off:
         # Nothing is filed while filing is off: the page says why, and offers no File issue.
         problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
@@ -624,6 +624,7 @@ def final(problem: dict[str, Any], filing_off: bool, fixing_off: str, auto: str)
         # Nothing is started either, for the same reasons.
         problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
     problem["attention"] = attention(problem)
+    problem["next_step"] = next_step(problem) if problem["summary"] else ""
 
 
 def search(message: str) -> str:
@@ -681,9 +682,9 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
         "search": search(problem["message"]),
-        # A few plain sentences on what broke, whom it touches and what happens next, for a defect or an outage
-        # that needs a sysadmin (health/summary.py); "" until one is written.
-        "summary": problem.get("summary") or "",
+        # A few plain sentences on what broke and what it affects, for a defect or an outage that needs Muxxy
+        # (health/summary.py); "" until one is written, and while the problem does not qualify. Set below.
+        "summary": "",
         "buttons": buttons(problem),
         # The issue it is filed as, once it is; kept while a later dismissal holds, since the issue is still there.
         "issue": (
@@ -731,7 +732,51 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
     }
+    if problem.get("summary") and needs_muxxy(shown):
+        shown["summary"] = problem["summary"]
     return shown
+
+
+# The kinds of problem that get a summary (health/summary.py).
+SUMMARIZED = (rules.DEFECT, rules.OUTAGE)
+
+
+def needs_muxxy(problem: dict[str, Any]) -> bool:
+    """Whether a problem gets a summary: a defect or an outage, not dismissed, that needs Muxxy to act. Read from
+    its kind, priority, state, return after a fix and errors alone, never from the buttons the settings leave it,
+    so a summary holds while filing or fixing is off. problem: as the Health page shows it."""
+    from meta_harness import outside
+
+    if problem["state"] == rules.DISMISSED or problem["kind"] not in SUMMARIZED:
+        return False
+    failed = bool(problem.get("filing_error") or problem.get("fix_error"))
+    if problem["state"] in UNDER_WAY:
+        return failed
+    system = outside.classify(str(problem.get("message") or ""))
+    ours = system is not None and system.ours
+    back = int((problem.get("regressed") or {}).get("count") or 0) > 0 or bool(problem.get("refiled"))
+    waiting = problem["state"] in (rules.SUGGESTED, rules.REGRESSED) or back
+    waiting = waiting or (problem["state"] == rules.FILED and not problem.get("goal_id"))
+    loud = problem["kind"] == rules.DEFECT and problem["priority"] == rules.HIGH and waiting
+    return failed or ours or loud or back
+
+
+def next_step(problem: dict[str, Any]) -> str:
+    """What happens next to a summarized problem, written by code from where it stands now: shown beside its
+    summary, which says only what broke and what it affects. problem: as the Health page shows it, after final."""
+    if problem["kind"] == rules.OUTAGE:
+        return "It clears once the system it depends on is back. A sysadmin may need to check that system."
+    if (problem.get("auto_start") or {}).get("state") == "starts":
+        return "Muxxy starts a fix on its own at its next pass."
+    if problem.get("filing_error"):
+        return "Filing its issue failed. A sysadmin can file it again here."
+    if "file_issue" in problem["buttons"]:
+        return "A sysadmin can file an issue for it here, so a fix can start."
+    if "fix_it" in problem["buttons"]:
+        return "Its issue is filed. A sysadmin can start a fix here."
+    if problem.get("fix_error"):
+        return "A step of its fix failed. A sysadmin needs to look at it here."
+    return "A sysadmin decides what to do about it here."
 
 
 def _fix(problem: dict[str, Any]) -> dict[str, Any] | None:

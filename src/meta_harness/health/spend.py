@@ -2,8 +2,9 @@
 
 Each issue draft is recorded when it is paid for, whether or not its issue is ever filed; a draft that failed is
 recorded as FAILED_DRAFT_USD, since the gateway gives no cost for it; and the writing pass over a drafted title and
-body is recorded once it ran. So is each summary (health/summary.py) and the writing pass over it, and a summary that
-failed as FAILED_SUMMARY_USD; each summary tried has a row, even at no cost, so the day's tries are counted here. The month's sum counts against `monthly_budget` (health/starting.py).
+body is recorded once it ran. So is each summary (health/summary.py) whose model call answered, and the writing pass over it;
+a call sent that failed is recorded as FAILED_SUMMARY_USD. Each summary call has a row, even at no cost, so the
+day's tries are counted here. The month's sum counts against `monthly_budget` (health/starting.py).
 """
 
 import logging
@@ -22,7 +23,7 @@ FAILED_DRAFT_USD = Decimal("0.50")
 # What a failed summary is counted as: more than a summary costs.
 FAILED_SUMMARY_USD = Decimal("0.05")
 DRAFT, FAILED, WRITING = "draft", "draft_failed", "writing"
-SUMMARY, SUMMARY_FAILED = "summary", "summary_failed"
+SUMMARY, SUMMARY_FAILED, SUMMARY_WRITING = "summary", "summary_failed", "summary_writing"
 
 
 def amount(value: Any) -> Decimal:
@@ -85,6 +86,14 @@ def tries_since(conn: psycopg.Connection, whats: tuple[str, ...], at: datetime) 
         "SELECT count(*) FROM planner.health_spend WHERE what = ANY(%s) AND at >= %s", (list(whats), at)
     ).fetchone()
     return int(row[0]) if row else 0
+
+
+def average(conn: psycopg.Connection, what: str, since: datetime) -> Decimal:
+    """The average cost of the calls of one kind recorded since a time; 0 when there are none."""
+    row = conn.execute(
+        "SELECT COALESCE(avg(usd), 0) FROM planner.health_spend WHERE what = %s AND at >= %s", (what, since)
+    ).fetchone()
+    return Decimal(str(row[0] if row else 0))
 
 
 def recorded_from(conn: psycopg.Connection) -> datetime | None:
