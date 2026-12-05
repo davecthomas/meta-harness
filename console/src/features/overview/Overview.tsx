@@ -117,7 +117,7 @@ export function Overview() {
   );
 }
 
-const PLAN_NEEDS = ["approve_plan", "fix_plan", "accept_fix"];
+const PLAN_NEEDS = ["approve_plan", "fix_plan", "answer_plan", "accept_fix"];
 
 // One thing that needs the operator: what it asks for, what it is about, why, and the action where there is one
 // to take from here.

@@ -14,7 +14,7 @@ export type { GoalTab, GoalTabProps } from "./types";
 // in Plan, a failed, held or stuck task or issue in Work, and the budget in Spend.
 export const GOAL_TABS: GoalTab[] = [
   { id: "overview", label: "Overview", component: OverviewTab },
-  { id: "plan", label: "Plan", component: PlanTab, needs: ["approve_plan", "fix_plan", "accept_fix"], needAt: "goal-plan" },
+  { id: "plan", label: "Plan", component: PlanTab, needs: ["approve_plan", "fix_plan", "answer_plan", "accept_fix"], needAt: "goal-plan" },
   {
     id: "work",
     label: "Work",

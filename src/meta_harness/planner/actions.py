@@ -31,6 +31,7 @@ STATE_ACTIONS = (
     "retry",
     "split_or_run",
     "fix_plan",
+    "answer_plan",
     "edit_issue",
     "read_then_run",
     "remove_or_run",
@@ -146,7 +147,11 @@ def actionable(
     by_id = {task["id"]: task for task in tasks}
     planning = goal["status"] == "planning"
     replanning = planning and bool(goal.get("plan_task_id"))
-    of_plan = "fix_plan" if planning and (plan or {}).get("invalid") else "approve_plan"
+    of_plan = (
+        "fix_plan"
+        if planning and (plan or {}).get("invalid")
+        else ("answer_plan" if planning and plans.guard_gaps(plan) else "approve_plan")
+    )
     out = []
     for need in needs:
         link = by_ref.get(need.get("ref") or "")
@@ -196,7 +201,7 @@ def actionable(
         # Nor while a second model is checking this version: its findings may change the plan. Nor while an
         # approval is creating the plan's tasks: it was asked for already.
         busy = (plan or {}).get("reviewing") or (plan or {}).get("approving")
-        if (replanning or busy) and action in ("approve_plan", "fix_plan"):
+        if (replanning or busy) and action in ("approve_plan", "fix_plan", "answer_plan"):
             continue
         out.append(
             {
@@ -431,6 +436,19 @@ def _decision(
                 {"action": "accept_fix", "label": "Accept the fix"},
                 {"action": "dismiss_fix", "label": "Keep the plan as it is"},
             ],
+        }
+    if (
+        goal["status"] == "planning"
+        and not plan.get("invalid")
+        and not plan.get("stopped_at")
+        and plans.guard_gaps(plan)
+    ):
+        # Asked at every autonomy, YOLO too: Muxxy takes no step on the plan until a person answers.
+        return {
+            "state": "asks",
+            "says": "A planned task would remove or loosen a check, a limit or a review. Answer its question "
+            "below: no task starts until you do.",
+            "buttons": [],
         }
     if yolo_stop and goal.get("autonomy") == "yolo" and (plan.get("invalid") or plan.get("stopped_at")):
         return {
@@ -982,6 +1000,7 @@ def _fix_facts(suggestion: dict) -> dict:
 ASKS = {
     "approve_plan": "Approve the plan",
     "fix_plan": "Fix the plan",
+    "answer_plan": "Answer the plan's question",
     "accept_fix": "Update the plan",
     "merge": "Merge",
     "settle_review": "Decide on the review",
@@ -1114,6 +1133,11 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         count = len((plan or {}).get("drafts") or [])
         tasks_said = f", with {count} new task{'s' if count != 1 else ''}" if count else ""
         return f"The plan is ready{tasks_said}. None of its tasks start until you approve it."
+    if action == "answer_plan":
+        return (
+            "A planned task would remove or loosen a check, a limit or a review. No task starts until you answer "
+            "the plan's question about it."
+        )
     if action == "fix_plan":
         reasons = invalid_said(goal, plan)
         more = f" And {_count(len(reasons) - 1, 'more problem')}." if len(reasons) > 1 else ""
@@ -1168,7 +1192,7 @@ SUGGESTABLE = (*ACTIONS, *LOOKS)
 # The actions a goal's records may answer each suggested one with. A suggestion to approve becomes the plan's
 # fix when the plan cannot be approved; one to merge becomes the review's settling when the review is unsettled.
 _ANSWERS = {
-    "approve_plan": ("approve_plan", "fix_plan", "accept_fix"),
+    "approve_plan": ("approve_plan", "fix_plan", "accept_fix", "answer_plan"),
     "accept_fix": ("accept_fix",),
     "merge": ("merge", "settle_review"),
     "review": ("merge", "settle_review", "review"),

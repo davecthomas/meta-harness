@@ -465,6 +465,20 @@ def register(
         track = body.track if body else True
         if goal.get("plan_task_id"):
             raise HTTPException(status_code=409, detail="the planning task is still drafting: wait for its plan")
+
+        def latest() -> dict | None:
+            with db.connect(autocommit=True) as conn:
+                return plans.latest(conn, goal_id)
+
+        if open_guard := plans.guard_gaps(await asyncio.to_thread(latest)):
+            # A task that loosens a check, a limit or a guard runs only once a person has answered for it.
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "a planned task would remove or loosen a check, a limit or a review. Answer the plan's question "
+                    f"about it on the Plan tab first: {open_guard[0]}"
+                ),
+            )
         if not goal["label"]:
             # The plan's issues carry the goal's own label, so its sweep and the operator both find them.
             def label() -> None:

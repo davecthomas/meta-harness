@@ -290,6 +290,17 @@ def latest_drafts(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(drafts.values())
 
 
+# How a plan's question about a task that removes or loosens a check, a limit or a guard starts (planning.py).
+# Such a question holds the plan at every autonomy: no task starts until a person answers it (guard_gaps).
+GUARD_GAP = "Loosens a guard:"
+
+
+def guard_gaps(plan: dict[str, Any] | None) -> list[str]:
+    """The plan's open questions about a task that loosens a guard. A person answers each: Fine as planned
+    (do it as asked), or one of its choices, which plans again with that answer. Both are on the record."""
+    return [g for g in (plan or {}).get("gaps") or [] if str(g).startswith(GUARD_GAP)]
+
+
 def broad_paths(body: str) -> list[str]:
     """The paths a body names that are a whole top-level directory (one part, no file extension): `tests`,
     `src`. A task that names one locks everything under it."""
