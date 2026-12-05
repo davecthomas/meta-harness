@@ -42,6 +42,7 @@ import httpx
 
 from meta_harness import fallback
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness import errors
 
 IMAGE = os.environ.get("HARNESS_IMAGE", "harness-pi:dev")
 # The HTTP Gateway as the egress proxy reaches it. host.docker.internal is this machine.
@@ -60,7 +61,7 @@ CONTROL_PORT = 8091
 log = logging.getLogger("meta_harness.run_service")
 
 
-class SandboxError(Exception):
+class SandboxError(errors.OutsideError):
     """The per-run sandbox could not start, or its harness server is gone."""
 
 

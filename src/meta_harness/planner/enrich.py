@@ -45,6 +45,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import store
 from meta_harness.run_service import writing
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -108,7 +109,7 @@ SYSTEM_PROMPT = (
 )
 
 
-class EnrichError(RuntimeError):
+class EnrichError(errors.OutsideError, RuntimeError):
     """A proposal could not be made. The message says why and what to do."""
 
 

@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import owners
 from meta_harness.events import types
+from meta_harness import errors
 
 NOTIFY_CHANNEL = "mh_event_committed"
 COLUMNS = (
@@ -27,7 +28,7 @@ COLUMNS = (
 FILTER_COLUMNS = ("run_id", "task_id", "event_type", "source")
 
 
-class RejectedEvent(ValueError):
+class RejectedEvent(errors.YoursToFix, ValueError):
     """An event the schema registry does not accept. The producer has a bug; retrying cannot help."""
 
 

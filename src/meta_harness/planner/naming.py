@@ -24,6 +24,7 @@ from meta_harness import owners, retrying, said, user_keys
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import updates
 from meta_harness.tasks import store as task_store
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -62,7 +63,7 @@ PROMPT = (
 )
 
 
-class NamingError(RuntimeError):
+class NamingError(errors.OutsideError, RuntimeError):
     """The names could not be written. The message says why and what to do."""
 
 

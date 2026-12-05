@@ -29,6 +29,7 @@ from pathlib import Path
 
 from meta_harness import fallback, retrying
 from meta_harness.config import images
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.config.programs")
 
@@ -54,7 +55,7 @@ _sleep = time.sleep
 _by_id: dict[str, list[str]] = {}
 
 
-class ProgramsUnreadable(Exception):
+class ProgramsUnreadable(errors.OutsideError):
     """The image's programs cannot be listed: it is not one the deployment builds, it is not built on this
     machine, or docker cannot run it."""
 

@@ -19,6 +19,7 @@ from meta_harness import retrying, said
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.supervisor.failures import PERMANENT, TRANSIENT
+from meta_harness import errors
 
 SCHEMA = {
     "type": "object",
@@ -42,7 +43,7 @@ PROMPT = (
 )
 
 
-class DiagnoseError(RuntimeError):
+class DiagnoseError(errors.OutsideError, RuntimeError):
     """The failure could not be read. The message says why."""
 
 

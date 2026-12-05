@@ -13,6 +13,7 @@
  "src/meta_harness/edge/directory.py: could not read the console's users: %s",
  "src/meta_harness/edge/directory.py: could not record %s's sign-in: %s",
  "src/meta_harness/edge/directory.py: handed the planner the console's first %d users",
+ "src/meta_harness/errors.py: %s %s answered %s: %s",
  "src/meta_harness/events/client.py: event outbox full (%d events); dropped %s",
  "src/meta_harness/events/client.py: event service refused %d events with %d and they are dropped",
  "src/meta_harness/events/client.py: event service rejected %s: %s",

@@ -33,6 +33,7 @@ from meta_harness.trackers import registry as tracker_registry
 from meta_harness.run_service.routing import replaced_engine_reason
 
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness import errors
 
 KNOWN_TOOLS = {
     "read",
@@ -53,7 +54,7 @@ THINKING_LEVELS = {"off", "minimal", "low", "medium", "high", "max"}
 TRACKERS = {"github"}
 
 
-class ConfigError(ValueError):
+class ConfigError(errors.YoursToFix, ValueError):
     """A document the owning service would refuse. `reasons` lists every problem found."""
 
     def __init__(self, reasons: list[str]) -> None:

@@ -8,15 +8,16 @@ key can repeat part of it.
 import httpx
 
 from meta_harness import retrying, user_keys
+from meta_harness import errors
 
 TIMEOUT_SECONDS = 15.0
 
 
-class Refused(RuntimeError):
+class Refused(errors.SettingError, RuntimeError):
     """The provider says the key does not work. The message says what to do."""
 
 
-class Unchecked(RuntimeError):
+class Unchecked(errors.OutsideError, RuntimeError):
     """The provider could not say whether the key works. The message says what to do."""
 
 

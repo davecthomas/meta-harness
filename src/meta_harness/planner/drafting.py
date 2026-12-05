@@ -25,6 +25,7 @@ from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness import errors
 
 PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
 MODALITIES = ("fix", "feature")
@@ -72,7 +73,7 @@ TITLE_SYSTEM_PROMPT = (
 )
 
 
-class DraftError(RuntimeError):
+class DraftError(errors.OutsideError, RuntimeError):
     pass
 
 

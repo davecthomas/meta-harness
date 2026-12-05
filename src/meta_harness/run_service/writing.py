@@ -39,6 +39,7 @@ import httpx
 from meta_harness import retrying, said
 from meta_harness.config import store as config_store
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.run_service")
 CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
@@ -67,7 +68,7 @@ REWRITE_SCHEMA = {
 }
 
 
-class WritingError(RuntimeError):
+class WritingError(errors.OutsideError, RuntimeError):
     """The pass could not check or rewrite a text. The text is posted as it was."""
 
 

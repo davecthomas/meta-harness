@@ -69,6 +69,11 @@ is. Its Classes section lists the main classes.
   the operator lists it until it is fixed. A bad one whose default could cost
   money, widen access, run another model or hide a mistake, and one with no
   default, stops the service with its name. When unsure, stop.
+- Every error class derives from a kind in `src/meta_harness/errors.py`: `YoursToFix` (the person changes the
+  request), `SettingError` (an admin or the user fixes a setting), `OutsideError` (another system failed) or
+  `Fault` (Muxxy is wrong). The kind sets the API's status, whether an activity is retried and the mark for
+  Muxxy Health, so no route, activity or log call decides those again. `tests/test_errors.py` fails a class
+  outside the family.
 - Every text written for people to a tracker or the code host goes through
   `outbound.prepare` (`src/meta_harness/outbound/`): it redacts credentials
   when the task policy turns that on, runs

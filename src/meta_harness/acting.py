@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 
 from meta_harness import db, github_app, github_user, retrying
+from meta_harness import errors
 
 _acting: contextvars.ContextVar[str] = contextvars.ContextVar("mh_acting_as", default="")
 # How long a goal's operator is remembered, so a loop over many tasks does not ask the database for each.
@@ -26,7 +27,7 @@ HELD_SECONDS = 30.0
 _held: dict[str, tuple[float, str]] = {}
 
 
-class ActingError(RuntimeError):
+class ActingError(errors.OutsideError, RuntimeError):
     """GitHub could not be used as the operator. The message says what to do."""
 
     def __init__(self, message: str, retryable: bool = False, status: int | None = None) -> None:

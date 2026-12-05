@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import owners, said
 from meta_harness.money import usd
+from meta_harness import errors
 
 TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs", "plan", "review", "fix", "smoke"}
 # A deploy's own check that tasks still run (smoke.py): only a service creates one, and the lists a person
@@ -69,11 +70,11 @@ MAX_RESTART_RETRIES = 5
 MAX_RECOVERIES = 3
 
 
-class TaskError(ValueError):
+class TaskError(errors.YoursToFix, ValueError):
     """A request the task service refuses. The message says why."""
 
 
-class NotFound(LookupError):
+class NotFound(errors.NotThere, LookupError):
     pass
 
 

@@ -7,12 +7,13 @@ import os
 import httpx
 
 from meta_harness import retrying, said
+from meta_harness import errors
 
 # The most texts one call embeds: the gateway refuses more.
 MAX_INPUTS = 256
 
 
-class EmbeddingError(RuntimeError):
+class EmbeddingError(errors.OutsideError, RuntimeError):
     """The texts could not be embedded. The message says why."""
 
 

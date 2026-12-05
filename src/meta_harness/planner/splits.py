@@ -28,6 +28,7 @@ from meta_harness.run_service.code_host import acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import DONE, Issue, Tracker, TrackerError
 from meta_harness.said import capped
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -87,7 +88,7 @@ def draft_prompt() -> str:
     return " ".join([DRAFT_PROMPT, *split_rule.prompt_lines(split_rule.max_parts())])
 
 
-class SplitError(RuntimeError):
+class SplitError(errors.OutsideError, RuntimeError):
     """A split's parts could not be drafted. The message says why and what to do."""
 
 

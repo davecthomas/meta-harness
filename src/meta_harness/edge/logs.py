@@ -16,6 +16,7 @@ import httpx
 
 from meta_harness import retrying
 from meta_harness.said import capped
+from meta_harness import errors
 
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ENTRIES_LIST = "https://logging.googleapis.com/v2/entries:list"
@@ -38,7 +39,7 @@ EDGE = "edge"
 SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
 
 
-class LogsError(RuntimeError):
+class LogsError(errors.OutsideError, RuntimeError):
     pass
 
 

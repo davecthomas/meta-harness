@@ -11,13 +11,14 @@ from typing import Any
 import httpx
 
 from meta_harness import owners, retrying
+from meta_harness import errors
 
 DEFAULT_URL = "http://127.0.0.1:8302"
 # The most tasks one page of the Task API lists.
 PAGE = 1000
 
 
-class TaskApiError(RuntimeError):
+class TaskApiError(errors.OutsideError, RuntimeError):
     def __init__(self, status: int, detail: str) -> None:
         super().__init__(f"Task API {status}: {detail}")
         self.status = status

@@ -25,6 +25,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from meta_harness import auth, owners
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
+from meta_harness import errors
 
 ROLES = ("admin", "user")
 log = logging.getLogger("meta_harness.planner")
@@ -33,11 +34,11 @@ COLUMNS = "email, role, status, invited_by, invited_at, last_sign_in_at, updated
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
 
-class UserError(ValueError):
+class UserError(errors.YoursToFix, ValueError):
     """A change to the users the planner refuses. The message says why."""
 
 
-class NotFound(LookupError):
+class NotFound(errors.NotThere, LookupError):
     pass
 
 

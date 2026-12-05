@@ -26,13 +26,14 @@ import httpx
 from meta_harness import retrying
 from meta_harness.said import capped
 import jwt
+from meta_harness import errors
 
 API = "https://api.github.com"
 # Refresh a cached token this long before GitHub expires it.
 TOKEN_MARGIN_SECONDS = 300
 
 
-class GitHubAppError(RuntimeError):
+class GitHubAppError(errors.OutsideError, RuntimeError):
     """A GitHub App call failed. `retryable` is False when repeating it would fail the same way."""
 
     def __init__(self, message: str, retryable: bool = True, status: int | None = None) -> None:

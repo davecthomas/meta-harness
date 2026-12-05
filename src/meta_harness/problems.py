@@ -37,6 +37,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from meta_harness import errors
+
 EVENT = "service_problem"
 # How long the same problem is held back after it is sent.
 HOLD_SECONDS = 3600.0
@@ -63,8 +65,9 @@ def where(record: logging.LogRecord) -> str:
 
 
 def mark(record: logging.LogRecord) -> str | None:
-    """The kind the log call marked its problem with, or None when it marked none."""
-    found = getattr(record, "problem", None)
+    """The kind the log call marked its problem with, or the kind of the error it carries (meta_harness.errors),
+    or None when it has neither."""
+    found = getattr(record, "problem", None) or errors.problem_of(record)
     return found if found in MARKS else None
 
 

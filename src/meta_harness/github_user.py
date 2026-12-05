@@ -22,6 +22,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from meta_harness import retrying
 from meta_harness.said import capped
+from meta_harness import errors
 
 API = "https://api.github.com"
 AUTHORIZE = "https://github.com/login/oauth/authorize"
@@ -37,7 +38,7 @@ SCOPE_SAYS = {"repo": "to read and push to your repos", WORKFLOW_SCOPE: "to chan
 ENV = ("MH_GITHUB_OAUTH_CLIENT_ID", "MH_GITHUB_OAUTH_CLIENT_SECRET", "MH_GITHUB_TOKEN_KEY")
 
 
-class GitHubUserError(RuntimeError):
+class GitHubUserError(errors.OutsideError, RuntimeError):
     """A call to GitHub as an operator failed. The message says what to do. `reconnect`: GitHub refused the
     token, so the operator must connect again."""
 

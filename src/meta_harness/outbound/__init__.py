@@ -31,6 +31,7 @@ deslop stage's rewrite rarely has to run.
 import logging
 from dataclasses import dataclass, field
 from typing import Any
+from meta_harness import errors
 
 # Where a text is going, which decides its limits.
 GITHUB, JIRA, OWN = "github", "jira", "own"
@@ -97,7 +98,7 @@ class Checked(str):
         return made
 
 
-class Blocked(RuntimeError):
+class Blocked(errors.Fault, RuntimeError):
     """A stage stopped the text from being posted. The message names the stage and what to do."""
 
 

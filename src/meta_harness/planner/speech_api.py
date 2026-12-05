@@ -19,6 +19,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 
 from meta_harness import retrying, said, user_keys
+from meta_harness import errors
 
 # The longest recording the console takes, and the most sound one call may carry: two minutes of speech is well
 # under a megabyte as browsers record it.
@@ -27,7 +28,7 @@ MAX_BYTES = 8 * 1024 * 1024
 ENGINES_PATH, HEARD_PATH = "/v1/transcriptions/engines", "/v1/transcriptions"
 
 
-class SpeechError(RuntimeError):
+class SpeechError(errors.OutsideError, RuntimeError):
     """Speech could not be turned into text. The message says why and what to do."""
 
 

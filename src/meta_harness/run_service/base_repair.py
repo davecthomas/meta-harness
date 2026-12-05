@@ -26,6 +26,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, outside
 from meta_harness.run_service import code_host
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.run_service")
 
@@ -37,7 +38,7 @@ HEALTHY_CONCLUSIONS = (*code_host.PASSING_CONCLUSIONS, "cancelled")
 RERUN_SHOWS_SECONDS = 180
 
 
-class RepairError(RuntimeError):
+class RepairError(errors.OutsideError, RuntimeError):
     """A rerun an operator asked for could not be started. The message says what to do."""
 
 

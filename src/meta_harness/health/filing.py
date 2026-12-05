@@ -56,6 +56,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.provenance import ISSUE, Provenance
 from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Source, TrackerError, scheme_of
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.health")
 
@@ -141,7 +142,7 @@ SYSTEM_PROMPT = (
 )
 
 
-class FilingError(RuntimeError):
+class FilingError(errors.OutsideError, RuntimeError):
     """The issue could not be drafted or filed. The message says why and what to do. sent: whether a model call
     went out, so it may have been paid for."""
 

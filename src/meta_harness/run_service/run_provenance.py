@@ -21,13 +21,14 @@ Pure functions only: the workflow calls `build` inside the SDK's sandbox.
 import re
 from dataclasses import asdict, dataclass
 from typing import Any
+from meta_harness import errors
 
 EVENT_TYPE = "run_provenance"
 KINDS = ("task", "review", "fix")
 _RUN = re.compile(r"^(?P<workflow>.+):run-(?P<attempt>\d+)$")
 
 
-class ProvenanceError(ValueError):
+class ProvenanceError(errors.Fault, ValueError):
     """A provenance record that does not hold together. The message says why."""
 
 
