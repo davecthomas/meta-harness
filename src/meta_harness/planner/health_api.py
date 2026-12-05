@@ -6,7 +6,8 @@
     POST /v1/sysadmin/health/{signature}/undismiss    undo its dismissal
     POST /v1/sysadmin/health/{signature}/file         file it as an issue, or link it to the open issue that
                                                       already holds its signature (health/filing.py)
-    POST /v1/sysadmin/health/{signature}/fix          start a sysadmin goal on its filed issue (health/fixing.py)
+    POST /v1/sysadmin/health/{signature}/fix          file it first when it has no open issue, then start a sysadmin goal on
+                                                      its issue (health/fixing.py)
     PUT  /v1/sysadmin/health/{signature}/kind         set its kind, which every sweep keeps for the signature, or
                                                       give it back to the rules with none
 
@@ -167,11 +168,16 @@ def register(
         moves the problem to fixing."""
         try:
             signature = await asyncio.to_thread(_current, signature)
+            await _filed_first(signature, who)
             goal = await asyncio.to_thread(fixing.start, signature, events, who)
         except store.NotFound:
             raise HTTPException(status_code=404, detail=_gone(signature)) from None
         except store.Refused as err:
             raise HTTPException(status_code=409, detail=str(err)) from None
+        except outbound.Blocked as err:
+            raise HTTPException(status_code=422, detail=f"{err}. Nothing was filed") from None
+        except filing.FilingError as err:
+            raise HTTPException(status_code=502, detail=str(err)) from None
         except Exception as err:  # noqa: BLE001 - every failure answers with what to do
             log.error(
                 "Fix it failed for problem %s: %s: %s", signature, type(err).__name__, err, extra={"problem": "defect"}
@@ -189,6 +195,16 @@ def register(
                     extra={"problem": "defect"},
                 )  # fmt: skip
         return {"signature": signature, "state": rules.FIXING, "goal_id": goal["id"]}
+
+    async def _filed_first(signature: str, who: str) -> None:
+        """Files the problem when Fix it is pressed on one with no open issue, so one press files it and starts
+        its goal. A problem already filed with an open issue goes straight to its goal."""
+        with db.connect(autocommit=True) as conn:
+            problem = store.one(conn, signature)
+        if "file_issue" in store.buttons(problem):
+            if why := await asyncio.to_thread(fixing.slots_refusal):
+                raise store.Refused(why)  # before filing: no issue is left with no goal to fix it
+            await filing.file(signature, tracker, events, who)
 
     @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])
     def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:

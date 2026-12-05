@@ -264,6 +264,9 @@ def test_with_filing_off_the_page_says_why_and_offers_no_file_issue(client: Test
     assert found["filing"]["mode"] == "off"
     assert found["filing"]["off_because"] == "Muxxy files no issues until a repo and an assignee are set."
     assert "file_issue" not in found["problems"][0]["buttons"]
+    # Fix it is off too, and the row says why, so the card shows it disabled.
+    assert "fix_it" not in found["problems"][0]["buttons"]
+    assert found["problems"][0]["fix_off"]
     # With File issue taken off, a normal suggested defect is no call to act: it waits in All open. A setup
     # problem is the sysadmin's alone to fix, so it needs them.
     attention = {p["signature"]: p["attention"] for p in found["problems"]}
@@ -278,7 +281,7 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
         conn.execute("UPDATE planner.health_sighting SET count = 30 WHERE signature = 'sig-err'")
         store.refresh(conn)
     row = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"][0]
-    assert row["buttons"] == ["file_issue", "dismiss", "open_logs"] and row["issue"] is None
+    assert row["buttons"] == ["file_issue", "fix_it", "dismiss", "open_logs"] and row["issue"] is None
     # The high defect is asked of the sysadmin alone, with a button that files it.
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
     [need] = [n for n in needs if n["action"] == "file_health_issue"]

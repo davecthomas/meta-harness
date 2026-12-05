@@ -166,6 +166,9 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
       {problem.buttons.includes("fix_it") && (
         <ActionButton size="xs" doing="Starting…" run={run(() => api.fixProblem(problem.signature))}>Fix it</ActionButton>
       )}
+      {problem.fix_off && (
+        <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">Fix it</Button>
+      )}
       {problem.buttons.includes("dismiss") && <Dismiss problem={problem} choices={list.dismiss_for} onDone={onDone} />}
       {problem.buttons.includes("undismiss") && (
         <ActionButton size="xs" variant="default" doing="Undoing…" run={run(() => api.undismissProblem(problem.signature))}>Undo dismissal</ActionButton>
@@ -331,6 +334,12 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           </Group>
           <Stack gap={4} align="flex-end">
             <Actions problem={problem} list={list} onDone={onDone} onError={onError} />
+            {problem.fix_off && (
+              <Group gap={6} justify="flex-end" wrap="wrap" data-testid="health-fix-off-why">
+                <Text size="xs" c="dimmed" component="div" style={BREAKS}><Said raw={problem.fix_off} inline /></Text>
+                <Anchor component={Link} to={`/config?kind=${/task polic/i.test(problem.fix_off) ? "task_policy" : "system_health"}`} size="xs">Open the settings</Anchor>
+              </Group>
+            )}
             {failed && (
               <Text size="xs" c="red" role="alert" ta="right" component="div" data-testid="health-card-failed" style={BREAKS}>
                 {failed.text} {failed.after === "Nothing changed." ? "Nothing changed. Fix what it names, then try again." : failed.after}

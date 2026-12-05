@@ -614,15 +614,25 @@ def final(problem: dict[str, Any], filing_off: bool, fixing_off: str, auto: str)
     whether it needs the sysadmin, which only those decide. filing_off: nothing is filed now. fixing_off: why
     nothing is started now, or "". auto: the auto_start setting, off while nothing may start. Every problem the page
     serves goes through here. next_step: what happens next, beside a summary (health/summary.py)."""
+    # A defect the sysadmin may file offers Fix it too: one press files it, then starts its goal. A filed one offers
+    # it by its own rule (buttons).
+    fixable = "fix_it" in problem["buttons"] or (
+        "file_issue" in problem["buttons"] and problem["kind"] == rules.DEFECT and not own(problem)
+    )
+    problem["fix_off"] = None
     if filing_off:
         # Nothing is filed while filing is off: the page says why, and offers no File issue.
         problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
     if auto != "high":
         # Nothing starts on its own: no row says it does, or why it waits.
         problem["auto_start"] = {"state": "none", "why": ""}
-    if fixing_off:
-        # Nothing is started either, for the same reasons.
-        problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
+    problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
+    if fixable and fixing_off:
+        # Nothing is started either, for the same reasons: the card shows Fix it off, with why.
+        problem["fix_off"] = fixing_off
+    elif fixable:
+        at = problem["buttons"].index("file_issue") + 1 if "file_issue" in problem["buttons"] else 0
+        problem["buttons"].insert(at, "fix_it")
     problem["attention"] = attention(problem)
     problem["next_step"] = next_step(problem) if problem["summary"] else ""
 
