@@ -50,3 +50,12 @@ def test_a_hold_for_the_goals_budget_names_the_goal_and_leaves_the_amount_to_its
 def test_any_other_reason_is_no_request():
     assert budget_request.parse(None) is None
     assert budget_request.parse("the budget was raised; carrying on with fix run 2") is None
+
+
+def test_a_hold_that_names_what_the_run_is_for_reads_back():
+    reason = budget_request.hold_reason(
+        "a fix for what the security review found (fix run 3)",
+        "1.65",
+        "the task has $0.40 left of its $3.00 spend limit",
+    )
+    assert budget_request.parse(reason)["what"] == "a fix for what the security review found (fix run 3)"

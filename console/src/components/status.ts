@@ -17,6 +17,7 @@ export const STATUSES: Record<string, StatusWords> = {
   taken_over: { label: "Taken over", color: "grape", meaning: "The work was taken over from the agent." },
   paused_with_goal: { label: "Paused", color: "yellow", meaning: "Its goal is paused. Its work is kept, and it goes on from where it stopped when the goal resumes." },
   pausing: { label: "Pausing", color: "yellow", meaning: "Its goal is paused. Its run stops after its current step and keeps its work." },
+  waiting: { label: "Waiting", color: "yellow", meaning: "It waits for more budget or for a person's answer. Its page says which, and what happens next." },
   merged: { label: "Merged", color: "teal", meaning: "Its pull request merged. Muxxy waits for the checks on the merge before the task ends." },
   // A system outside Muxxy is down and the task or goal waits for it (components/Outside.tsx).
   waits_outside: { label: "Waiting on a service", color: "gray", meaning: "A service outside Muxxy is down, and this waits for it. It goes on when the service is back." },

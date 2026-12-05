@@ -465,7 +465,15 @@ def decide(facts: Facts) -> Decision:
         and facts.autonomy in ASKS_NOBODY
         and facts.goal == "active"
     ):
-        decision = replace(decision, owner="planner", situation=SET_ASIDE, ask="", kind=SET_ASIDE)
+        decision = replace(
+            decision,
+            owner="planner",
+            situation=SET_ASIDE,
+            ask="",
+            kind=SET_ASIDE,
+            # The situation it stopped in, which System health groups stops by (stops.py).
+            facts={**decision.facts, "cause": decision.situation},
+        )
     return replace(decision, moves=offered, saw=moves.account(facts))
 
 

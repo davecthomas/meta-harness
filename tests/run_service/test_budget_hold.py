@@ -108,10 +108,13 @@ async def test_a_task_short_of_its_limit_holds_and_carries_on_when_the_limit_is_
 
     assert result.outcome == "clean", "it went on to the review it was held before"
     held, resumed = world.holds
-    assert held.waiting and "review run 4 needs about $1.00" in held.reason
+    assert held.waiting and "a review of the pull request (review run 4) needs about $1.00" in held.reason
     assert "the task has $-0.50 left of its $2.50 spend limit" in held.reason
     assert "Raise the task's spend limit, or end the task" in held.reason
-    assert not resumed.waiting and "the budget was raised; carrying on with review run 4" in resumed.reason
+    assert (
+        not resumed.waiting
+        and "the budget was raised; carrying on with a review of the pull request (review run 4)" in resumed.reason
+    )
     assert Decimal(world.script.runs[-1].spend_limit_usd) == Decimal("3.00"), "the raised limit less what is spent"
 
 
@@ -138,9 +141,9 @@ async def test_a_raise_that_is_not_enough_holds_the_task_again_with_what_is_shor
     assert result.outcome == "clean"
     first, again, resumed = world.holds
     assert first.waiting and "the task has $-0.50 left of its $2.50 spend limit" in first.reason
-    assert again.waiting and "review run 4 needs about $1.00" in again.reason
+    assert again.waiting and "(review run 4) needs about $1.00" in again.reason
     assert "the task has $0.50 left of its $3.50 spend limit" in again.reason, "the reason as the raise left it"
-    assert not resumed.waiting and "carrying on with review run 4" in resumed.reason
+    assert not resumed.waiting and "carrying on with a review of the pull request (review run 4)" in resumed.reason
     # The path behind the budget-hold-again patch, recorded for the replay test (its docstring says how).
     path = HISTORIES / "patched-budget-hold-again.json"
     if os.environ.get("MH_RECORD_HISTORIES") and not path.exists():
@@ -174,7 +177,10 @@ async def test_a_run_cut_short_by_its_limit_is_run_again_once_the_limit_is_raise
 
     assert result.outcome == "clean"
     assert [r.prompt for r in world.script.runs].count("fix") == 2, "the cut-off fix ran again"
-    assert world.holds[0].waiting and "fix run 4 needs about $1.00" in world.holds[0].reason
+    assert (
+        world.holds[0].waiting
+        and "a fix for what the checks and the review found (fix run 4) needs about $1.00" in world.holds[0].reason
+    )
 
 
 async def test_a_goals_running_tasks_share_what_the_goal_has_left(env):  # noqa: F811
