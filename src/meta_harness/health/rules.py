@@ -72,6 +72,18 @@ def kind(mark: str | None, sightings: list[Sighting], outage: bool) -> str:
     return DEFECT
 
 
+def shared(mark: str | None, sightings: list[Sighting]) -> bool:
+    """Whether `kind` calls the problem a defect only for how many tasks or goals it named: a line its log call
+    marked work that named WORK_SPREAD of them, or an unmarked warning, naming some in every sighting, that named
+    SPREAD_WEEK. Either is a task's own failure that many tasks shared: unresolved reviews, a merge conflict."""
+    named = {n for s in sightings for n in s.named}
+    if mark == WORK:
+        return len(named) >= WORK_SPREAD
+    if mark is not None or any(s.level in ERRORS for s in sightings):
+        return False
+    return bool(sightings) and all(s.named for s in sightings) and len(named) >= SPREAD_WEEK
+
+
 def hours_on_end(sightings: list[Sighting], now: datetime) -> float:
     """How many hours the problem has gone on up to now with no hour free of it: 0 when it last happened more than
     a gap ago."""

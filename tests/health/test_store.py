@@ -416,3 +416,18 @@ def test_a_preview_says_which_defects_other_lines_would_make_high_and_saves_noth
     assert conn.execute("SELECT priority FROM planner.health_problem WHERE signature = 'sig-five'").fetchone() == (
         rules.NORMAL,
     )
+
+
+def test_a_warning_three_tasks_shared_is_kept_as_a_pattern_and_offers_no_filing(conn):
+    events = Events(
+        [problem(n, n, "sig-shared", named=[f"t-{n}"], message=f"task t-{n} is review_unresolved") for n in (1, 2, 3)]
+        + [problem(4, 1, "sig-own", level="ERROR", named=[], message="the planner could not read its settings")]
+    )
+    store.ingest(conn, events)
+    found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
+    shared, own = found["sig-shared"], found["sig-own"]
+    assert (shared["kind"], shared["shared_work"], store.pattern(shared)) == (rules.DEFECT, True, True)
+    assert "file_issue" not in store.buttons(shared)
+    assert (own["shared_work"], store.pattern(own)) == (False, False) and "file_issue" in store.buttons(own)
+    kept = conn.execute("SELECT shared_work FROM planner.health_problem WHERE signature = 'sig-shared'").fetchone()
+    assert kept[0] is True

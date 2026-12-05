@@ -618,7 +618,7 @@ def _claim(signature: str, now: datetime) -> None:
     with db.connect(autocommit=True) as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             found = cur.execute(
-                "SELECT mark, kind, kind_chosen FROM planner.health_problem WHERE signature = %s", (signature,)
+                "SELECT shared_work, kind, kind_chosen FROM planner.health_problem WHERE signature = %s", (signature,)
             ).fetchone()
         if found and store.pattern(found):
             raise store.Refused(store.PATTERN)
@@ -857,8 +857,8 @@ def _due(now: datetime) -> list[str]:
             "SELECT signature FROM planner.health_problem WHERE state = %s AND kind = %s AND priority = %s "
             "AND (filing_tried_at IS NULL OR filing_tried_at < %s) "
             # A pattern across tasks (store.pattern) is never filed.
-            "AND (mark IS DISTINCT FROM %s OR kind_chosen IS NOT NULL) ORDER BY last_seen DESC LIMIT %s",
-            (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER, rules.WORK, MOST_PER_PASS),
+            "AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) ORDER BY last_seen DESC LIMIT %s",
+            (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER, MOST_PER_PASS),
         ).fetchall()
     return [row[0] for row in rows]
 
@@ -868,8 +868,8 @@ def _left(now: datetime) -> None:
     with db.connect(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
-            "AND auto_seen_at IS NULL AND (mark IS DISTINCT FROM %s OR kind_chosen IS NOT NULL)",
-            (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH, rules.WORK),
+            "AND auto_seen_at IS NULL AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL)",
+            (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH),
         )
 
 

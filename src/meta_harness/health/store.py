@@ -374,6 +374,13 @@ def _worked(
     state = rules.state(
         problem["state"], of_kind, suggestions, rose, now - problem["last_seen"] <= WEEK, now, dismissal
     )
+    # A defect only for how many tasks shared it, unless a sysadmin chose its kind or an outage is behind it.
+    is_shared = of_kind == rules.DEFECT and not problem.get("kind_chosen") and rules.shared(problem["mark"], seen)
+    if is_shared != problem.get("shared_work"):
+        conn.execute(
+            "UPDATE planner.health_problem SET shared_work = %s WHERE signature = %s", (is_shared, problem["signature"])
+        )
+        problem["shared_work"] = is_shared
     if (of_kind, now_is, state) != (problem["kind"], was, problem["state"]):
         # A problem that leaves dismissed forgets the dismissal: its next one is the sysadmin's new choice.
         left = problem["state"] == rules.DISMISSED and state != rules.DISMISSED
@@ -586,12 +593,12 @@ PATTERN = (
 
 
 def pattern(problem: dict[str, Any]) -> bool:
-    """Whether the problem is a pattern across tasks: a task's own failure (its log call marks it work) that
-    became a defect only because it named many tasks or goals in a week (rules.WORK_SPREAD), with no kind a
-    sysadmin chose. On 2026-12-05 four of production's six high defects were these: unresolved reviews, a merge
-    conflict. A sysadmin reads one; no issue is filed and no fix starts from it, since the easy fix for "many
-    reviews failed" is a weaker review."""
-    return problem.get("mark") == rules.WORK and problem.get("kind") == rules.DEFECT and not problem.get("kind_chosen")
+    """Whether the problem is a pattern across tasks: a task's own failure that became a defect only because it
+    named many tasks or goals in a week (rules.shared, kept as shared_work), with no kind a sysadmin chose. On
+    2026-12-05 four of production's six high defects were these: unresolved reviews, a merge conflict. A sysadmin
+    reads one; no issue is filed and no fix starts from it, since the easy fix for "many reviews failed" is a
+    weaker review."""
+    return bool(problem.get("shared_work")) and problem.get("kind") == rules.DEFECT and not problem.get("kind_chosen")
 
 
 def buttons(problem: dict[str, Any]) -> list[str]:

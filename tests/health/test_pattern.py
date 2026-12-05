@@ -6,7 +6,7 @@ from meta_harness.health import rules, store
 def _row(**more) -> dict:
     return {
         "signature": "sig-a", "state": rules.SUGGESTED, "kind": rules.DEFECT, "priority": rules.HIGH,
-        "mark": rules.WORK, "kind_chosen": None, "summary": "Reviews ended unresolved.", **more,
+        "shared_work": True, "kind_chosen": None, "summary": "Reviews ended unresolved.", **more,
     }  # fmt: skip
 
 
@@ -22,8 +22,29 @@ def test_a_work_line_many_tasks_shared_offers_no_filing_and_no_fix():
 
 
 def test_a_defect_by_its_own_mark_or_a_sysadmins_choice_is_filed_and_fixed_as_before():
-    for row in (_row(mark=rules.DEFECT), _row(mark=None), _row(kind_chosen=rules.DEFECT)):
+    for row in (_row(shared_work=False), _row(shared_work=None), _row(kind_chosen=rules.DEFECT)):
         assert not store.pattern(row)
         assert store.buttons(row) == ["file_issue", "dismiss", "open_logs"]
     # A work line that stayed its task's own is no defect, so no pattern.
     assert not store.pattern(_row(kind=rules.WORK))
+
+
+def _seen(level: str, *named: str) -> rules.Sighting:
+    from datetime import UTC, datetime
+
+    return rules.Sighting(datetime(2026, 12, 5, tzinfo=UTC), "tasks", level, 1, tuple(named))
+
+
+def test_a_defect_only_for_how_many_tasks_shared_it_is_told_apart():
+    """Production's four, 2026-12-05: unmarked warnings, each naming a task, that named three or more in a week."""
+    three = [_seen("WARNING", "t-1"), _seen("WARNING", "t-2"), _seen("WARNING", "t-3")]
+    assert rules.kind(None, three, False) == rules.DEFECT and rules.shared(None, three)
+    # Two tasks: still their own work, so nothing is shared.
+    assert rules.kind(None, three[:2], False) == rules.WORK and not rules.shared(None, three[:2])
+    # An error, a line that names nothing, and a line its call marked a defect are Muxxy's own faults.
+    assert not rules.shared(None, [*three, _seen("ERROR", "t-4")])
+    assert not rules.shared(None, [*three, _seen("WARNING")])
+    assert not rules.shared(rules.DEFECT, three)
+    # A line marked work is shared from ten names up, as `kind` makes it a defect.
+    ten = [_seen("WARNING", f"t-{n}") for n in range(rules.WORK_SPREAD)]
+    assert rules.shared(rules.WORK, ten) and not rules.shared(rules.WORK, ten[:9])
