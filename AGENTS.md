@@ -94,7 +94,7 @@ is. Its Classes section lists the main classes.
   Each is named, runs as the deployment's own work or the request's, and a failure is recorded and logged under
   its name. No service writes its own loop or calls `asyncio.create_task`; `tests/test_passes.py` lists the files
   still to move, and the list only shrinks.
-- `db.connect` lends a connection from the process's pool, and leaving its `with` block gives it back. Code opens
+- `db.connect` reuses the connections given back to it, and leaving its `with` block gives one back. Code opens
   no connection another way: a block that opened its own ran the host out of ports.
 - Every text written for people to a tracker or the code host goes through
   `outbound.prepare` (`src/meta_harness/outbound/`): it redacts credentials
