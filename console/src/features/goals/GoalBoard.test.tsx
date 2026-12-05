@@ -254,3 +254,14 @@ test("a paused goal's board names its Running column Paused", () => {
   expect(container.textContent).toContain("Paused");
   expect(container.textContent).not.toContain("Running");
 });
+
+test("in a paused goal every unfinished card is labeled Paused, or Pausing while its run finishes its step", async () => {
+  const { cardStatus } = await import("./GoalBoard");
+  const card = (more: Partial<IssueProgress>) => ({ task_status: null, task_reason_kind: null, column: "queued" as const, split_in_place: false, ...more });
+  expect(cardStatus(card({ split_in_place: true, column: "running" }), true)).toBe("paused_with_goal");
+  expect(cardStatus(card({ column: "queued" }), true)).toBe("paused_with_goal");
+  expect(cardStatus(card({ task_status: "queued" }), true)).toBe("paused_with_goal");
+  expect(cardStatus(card({ task_status: "running", column: "running" }), true)).toBe("pausing");
+  expect(cardStatus(card({ split_in_place: true, column: "done" }), true)).toBe("closed");
+  expect(cardStatus(card({ split_in_place: true, column: "running" }), false)).toBe("running");
+});
