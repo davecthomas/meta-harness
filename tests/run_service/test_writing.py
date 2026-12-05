@@ -391,8 +391,12 @@ async def test_under_the_daily_limit_the_rewrite_is_called(monkeypatch):
     assert len(asked) == 1 and outcome.kept
 
 
-def test_the_limit_is_spent_only_when_one_is_set_and_the_day_has_reached_it(monkeypatch):
-    monkeypatch.setattr(writing, "spent_today", lambda: __import__("decimal").Decimal("1.50"))
+def test_the_limit_is_spent_only_when_one_is_set_and_the_day_has_reached_it(monkeypatch, spend_in_memory):
+    from meta_harness import spend, work
+
+    # The limit is a rule of the one spend module, which counts what each rewrite cost.
+    spend.record(work.current(), writing.SPEND, "1.50")
+    spend.record(work.current(), "report", "40.00")
     base = writing._filed()
     for limit, spent in ((None, False), ("2.00", False), ("1.50", True)):
         monkeypatch.setattr(writing, "settings", lambda limit=limit: {**base, "daily_max_usd": limit})

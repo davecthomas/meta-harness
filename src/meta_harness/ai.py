@@ -107,6 +107,7 @@ async def ask(
     repeat: bool = False,
     policy: retrying.Policy | None = None,
     extra: dict[str, Any] | None = None,
+    purpose: str | None = None,
 ) -> Answer:
     """One structured answer from a model.
 
@@ -114,6 +115,7 @@ async def ask(
     payer's profile for it and the limit it counts against. model: engine:model. policy: how it retries, when
     not as the gateway's row in remote.SYSTEMS says. repeat: the call is harmless to
     send again after an answer that may have been acted on. extra: more fields of the gateway's request.
+    purpose: what the spend limits count the call as, when a feature has a limit of its own; the job otherwise.
 
     Raises:
         NoPayer: The work named nobody to pay.
@@ -124,7 +126,7 @@ async def ask(
     engine, _, name = model.partition(":")
     if not name or engine == "none":
         raise NoModel(f"The {job} job has no model, so nothing can be asked.", "Pick one under Settings, AI models.")
-    _checked(work, job)
+    _checked(work, purpose or job)
     url, key = _gateway()
     body = {
         "engine": engine,
@@ -153,7 +155,7 @@ async def ask(
         told = f": {err.detail.rstrip('. ')}" if err.detail else ""
         raise AiError(f"The HTTP Gateway answered {err.status}{told}.") from err
     cost = str(result.get("usd_cost") or "0") if isinstance(result, dict) else "0"
-    spend.record(work, job, cost, model)
+    spend.record(work, purpose or job, cost, model)
     data = result.get("data") if isinstance(result, dict) else None
     if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
         finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"

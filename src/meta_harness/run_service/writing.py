@@ -40,6 +40,7 @@ from meta_harness.config import store as config_store
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import ai, work
+from meta_harness import spend
 
 log = logging.getLogger("meta_harness.run_service")
 CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
@@ -352,6 +353,7 @@ async def rewrite(
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
             timeout=REWRITE_SECONDS,
+            purpose=SPEND,
         )
     except errors.MuxxyError as err:
         raise WritingError(str(err)) from err
@@ -375,24 +377,34 @@ def _checked(outcome: Outcome) -> Outcome:
     return outcome
 
 
-def spent_today() -> Decimal:
-    """What the writing pass's rewrites cost today (UTC), from the cost records."""
-    from meta_harness import db
+# What the spend limits count a rewrite as (meta_harness/spend.py).
+SPEND = "writing"
 
-    with db.connect(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT coalesce(sum(usd), 0) FROM costs.daily_cost WHERE source = 'model' AND item = 'writing' "
-            "AND day = (now() AT TIME ZONE 'utc')::date"
-        ).fetchone()
-    return Decimal(row[0]) if row else Decimal(0)
+
+def _daily_most() -> Decimal | None:
+    limit = settings().get("daily_max_usd")
+    return Decimal(str(limit)) if limit is not None else None
+
+
+# The day's limit on rewrites: `writing_pass.daily_max_usd`, when it is set.
+spend.limit(
+    spend.Limit(
+        name="writing pass",
+        says="the writing pass",
+        window_says="today (UTC)",
+        raise_it="Raise daily_max_usd under Configuration, Writing pass.",
+        purposes=(SPEND,),
+        since=spend.day,
+        most=_daily_most,
+    )
+)
 
 
 def limit_spent() -> bool:
-    """Whether the day's limit on rewrites is spent: `writing_pass.daily_max_usd`, when it is set. No limit
-    set, or costs that cannot be read, leave the rewrite on, since the pass never stops a post."""
+    """Whether the day's limit on rewrites is spent. No limit set, or costs that cannot be read, leave the
+    rewrite on, since the pass never stops a post."""
     try:
-        limit = settings().get("daily_max_usd")
-        return limit is not None and spent_today() >= Decimal(str(limit))
+        return spend.over(work.current(), SPEND) is not None
     except Exception:  # noqa: BLE001 - an unreadable limit must not fail a post
         return False
 
