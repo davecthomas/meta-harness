@@ -6,6 +6,7 @@ import httpx
 import pytest
 from temporalio.testing import ActivityEnvironment
 
+from meta_harness import said
 from meta_harness.config import skills
 from meta_harness.config import store as config_store
 from meta_harness.run_service import activities, code_host, writing
@@ -270,6 +271,38 @@ async def test_a_posted_review_carries_the_checked_summary_and_findings_and_reco
     [(kind, payload, fields)] = [e for e in passed if e[0] == "writing_checked"]
     assert (payload["kind"], payload["texts"], payload["kept"], payload["round"]) == ("review", 3, 2, 1)
     assert fields["task_id"] == "t-1" and fields["event_id"]
+
+
+async def test_a_review_whose_summary_is_withheld_is_still_posted_and_says_so(monkeypatch, passed):
+    """A summary with no sentence left once stopped the review loop: 26 tasks ended unresolved in a week."""
+    posted = []
+
+    async def github(repo, permissions, method, path, **kwargs):
+        posted.append(kwargs["json"])
+        return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-1"}
+
+    monkeypatch.setattr(code_host, "_github", github)
+    withheld = "Muxxy retries it shortly. It will merge soon."
+    assert said.checked(withheld).strip() == ""
+    request = PostReviewRequest(
+        repo="owner/repo",
+        pr_url="https://github.com/owner/repo/pull/7",
+        head_sha="abc",
+        round_no=1,
+        reviewer="harness:pi-review/x:y",
+        review={
+            "verdict": "changes",
+            "summary": withheld,
+            "findings": [{"path": "a.py", "line": 3, "body": "Off by one."}],
+        },
+        task_id="t-1",
+    )
+
+    await ActivityEnvironment().run(activities.post_review, request)
+
+    assert activities.WITHHELD in posted[0]["body"] and "merge soon" not in posted[0]["body"]
+    assert posted[0]["comments"][0]["body"].startswith("Off by one.")
+    assert [e for e in passed if e[0] == "post_withheld"], "the text as written is kept for a sysadmin"
 
 
 async def test_a_comment_goes_through_the_pass_before_it_is_posted(monkeypatch, passed):
