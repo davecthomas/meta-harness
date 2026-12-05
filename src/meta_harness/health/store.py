@@ -12,6 +12,7 @@ import logging
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -496,6 +497,7 @@ def _counts(conn: psycopg.Connection, now: datetime, only: str | None = None) ->
             (now - WEEK, only, only),
         ).fetchall()
     )
+    spent = _spent(conn, sorted({n for names in named.values() for n in names or [] if n.startswith("t-")}))
     return {
         signature: {
             "hour": int(hour),
@@ -503,9 +505,29 @@ def _counts(conn: psycopg.Connection, now: datetime, only: str | None = None) ->
             "week": int(week),
             "named": list(named.get(signature) or []),
             "newest_task": newest.get(signature) or "",
+            # What the tasks it named have spent, in dollars: what a stuck task's cause has cost.
+            "tasks_usd": str(sum((spent.get(n, Decimal(0)) for n in named.get(signature) or []), Decimal(0))),
         }
         for signature, hour, day, week in counted
     }
+
+
+def _spent(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, Decimal]:
+    """What each task has spent on its runs. Nothing when the runs cannot be read: a problem then shows no cost,
+    and its counts still stand."""
+    if not task_ids:
+        return {}
+    try:
+        with conn.transaction():
+            rows = conn.execute(
+                "SELECT task_id, COALESCE(sum(spent_usd), 0) FROM run_service.run WHERE task_id = ANY(%s) "
+                "GROUP BY task_id",
+                (task_ids,),
+            ).fetchall()
+    except psycopg.Error as err:
+        log.warning("what the named tasks spent could not be read: %s", err, extra={"problem": "work"})
+        return {}
+    return {task_id: Decimal(str(usd)) for task_id, usd in rows}
 
 
 def own(problem: dict[str, Any]) -> bool:
@@ -678,6 +700,7 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "first_seen": _iso(problem["first_seen"]),
         "last_seen": _iso(problem["last_seen"]),
         "counts": {k: counted[k] for k in ("hour", "day", "week")},
+        "tasks_usd": counted.get("tasks_usd") or "0",
         "tasks": [n for n in named if n.startswith("t-")],
         "goals": [n for n in named if n.startswith("g-")],
         "under": _under(problem, counted),
@@ -848,7 +871,7 @@ def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = 
         ).fetchall()
     counts = _counts(conn, now)
     held(conn, found)
-    empty = {"hour": 0, "day": 0, "week": 0, "named": [], "newest_task": ""}
+    empty = {"hour": 0, "day": 0, "week": 0, "named": [], "newest_task": "", "tasks_usd": "0"}
     rows = [_shown(problem, counts.get(problem["signature"], empty)) for problem in found]
     rows.sort(
         key=lambda r: (
@@ -873,7 +896,7 @@ def one(conn: psycopg.Connection, signature: str, now: datetime | None = None) -
     if found is None:
         raise NotFound(signature)
     held(conn, [found])
-    empty = {"hour": 0, "day": 0, "week": 0, "named": [], "newest_task": ""}
+    empty = {"hour": 0, "day": 0, "week": 0, "named": [], "newest_task": "", "tasks_usd": "0"}
     return {**_shown(found, _counts(conn, now, signature).get(signature, empty)), "row": found}
 
 

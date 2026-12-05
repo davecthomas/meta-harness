@@ -372,3 +372,22 @@ def test_a_failed_move_is_logged_and_the_ingest_goes_on(conn, monkeypatch, caplo
         assert store.ingest(conn, Events([problem(1, 1)]), now=NOW) == 1
     [record] = [r for r in caplog.records if r.levelname == "ERROR"]
     assert "could not move the problems" in record.getMessage() and record.problem == "defect"
+
+
+def test_a_problem_says_what_the_tasks_it_named_spent(conn, monkeypatch):
+    """Stuck tasks with one cause are one problem, with what they cost together (supervisor/stops.py)."""
+    from decimal import Decimal
+
+    one, two = "t-0123456789ab", "t-ba9876543210"
+    events = Events([problem(1, 2, named=[one]), problem(2, 1, named=[two])])
+    store.ingest(conn, events, now=NOW)
+    asked = []
+
+    def spent(conn, task_ids):
+        asked.append(task_ids)
+        return {one: Decimal("1.25"), two: Decimal("2.50")}
+
+    monkeypatch.setattr(store, "_spent", spent)
+    [shown] = store.listed(conn, now=NOW)
+    assert shown["tasks"] == [one, two] and shown["tasks_usd"] == "3.75"
+    assert asked == [[one, two]]

@@ -51,6 +51,8 @@ export interface HealthProblem {
   last_seen: string;
   counts: { hour: number; day: number; week: number };
   tasks: string[];
+  // What the tasks it named have spent, in dollars, as a decimal string: a stuck task's cause, by its cost.
+  tasks_usd?: string;
   goals: string[];
   // For a work problem, the task or goal it is listed under.
   under: string;

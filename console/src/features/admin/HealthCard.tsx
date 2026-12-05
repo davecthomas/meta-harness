@@ -361,6 +361,11 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         <Message problem={problem} dimmed={!!problem.summary} />
         <Seen problem={problem} />
         {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} />}
+        {problem.tasks.length > 0 && Number(problem.tasks_usd ?? 0) > 0 && (
+          <Text size="xs" c="dimmed" data-testid="health-tasks-usd">
+            {`${problem.tasks.length} ${problem.tasks.length === 1 ? "task" : "tasks"} named here spent $${Number(problem.tasks_usd).toFixed(2)}`}
+          </Text>
+        )}
         <Names ids={[...problem.tasks, ...problem.goals]} />
         <Notes problem={problem} />
         {problem.filing_error && (
