@@ -40,6 +40,7 @@ calls cleanup_run, which revokes the grant and removes the per-run sandbox.
 """
 
 import asyncio
+import json
 import contextlib
 import hashlib
 import os
@@ -60,6 +61,7 @@ from meta_harness import charter, db, outbound, outside, said
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
+    earlier_rounds,
     owner_route,
     base_repair,
     code_host,
@@ -113,7 +115,7 @@ from meta_harness.run_service.shared import (
 )
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
-REPO_TEMPLATE = "repo-task-v3"
+REPO_TEMPLATE = "repo-task-v4"
 # A goal's planning task: the planner wrote what it asks; this wraps it with where the run is and what it may do.
 PLAN_TEMPLATE = "plan-v1"
 # A plan's adversarial review (planner/plan_review.py): a planning task whose pinned profile cannot draft issues.
@@ -148,6 +150,28 @@ async def prepare(request: RunTaskInput) -> PreparedRun:
     prompt = path.read_text(encoding="utf-8").strip()
     activity.logger.info("prepare attempt %d: read the prompt from prompts/%s", info.attempt, path.name)
     return PreparedRun(template=request.template, prompt=prompt, pinned=pinned, pinned_more=more)
+
+
+async def _refused_files(task_id: str) -> list[str]:
+    """The files the security reviews of the task refused, from what each found. Empty when none did, and when
+    they cannot be read."""
+    if not task_id:
+        return []
+
+    def read() -> list[str]:
+        with db.connect(autocommit=True) as conn:
+            rows = conn.execute(
+                "SELECT findings FROM tasks.security_review WHERE task_id = %s AND NOT passed", (task_id,)
+            ).fetchall()
+        return [str(f.get("path")) for (found,) in rows for f in found or [] if isinstance(f, dict) and f.get("path")]
+
+    try:
+        return await asyncio.to_thread(read)
+    except Exception as err:  # noqa: BLE001 - a first run without them is the old first run
+        activity.logger.warning(
+            "the refused files of %s could not be read: %s", task_id, err, extra={"problem": "work"}
+        )
+        return []
 
 
 async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
@@ -201,6 +225,9 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         description=description,
         checks=listed,
         paths=code_host.paths_rule(description, "task"),
+        last_try=await asyncio.to_thread(
+            earlier_rounds.read_last_try, events.client(), request.task_id, await _refused_files(request.task_id)
+        ),
         writing_rules=_closing(),
     )
     activity.logger.info(
@@ -1287,6 +1314,13 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
         # the one re-run a check gets. The failure stands for now, and is judged once Actions is back.
         activity.logger.warning("wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again")
         return []
+    # A check gets one re-run for a task, until a person retries it: one that failed again after its re-run fails
+    # for a reason, and goes straight to the fix run on later commits too. On 2026-12-05 one task re-ran the same
+    # failing checks on each of its 13 runs.
+    before, retries = await asyncio.to_thread(_rerun_before, request.task_id)
+    failed = [r for r in failed if r.name not in before]
+    if not failed:
+        return []
     rerun: list[str] = []
     for run_id in sorted({r.actions_run for r in failed if r.actions_run}):
         try:
@@ -1302,11 +1336,44 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
         rerun += [r.name for r in failed if r.actions_run == run_id]
     if rerun:
         next_step = "if they fail again, a fix run takes them on"
-        await _record_rerun(request.task_id, request.head_sha, rerun, most, "checks_failed", next_step)
+        await _record_rerun(request.task_id, request.head_sha, rerun, most, "checks_failed", next_step, retries=retries)
     return rerun
 
 
-async def _record_rerun(task_id: str, sha: str, names: list[str], most: int, situation: str, next_step: str) -> None:
+def _rerun_before(task_id: str) -> tuple[set[str], int]:
+    """The checks already re-run for the task since a person last retried it, and how often a person has (the
+    task's person_retries: the Task Manager's drives and recoveries do not count). Nothing for a run outside the Task API, and when they cannot be read: the re-run is then
+    made, as it was before the count."""
+    if not task_id:
+        return set(), 0
+    try:
+        with db.connect(autocommit=True) as conn:
+            row = conn.execute("SELECT person_retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+            retries = int(row[0]) if row else 0
+            rows = conn.execute(
+                "SELECT finding FROM supervisor.remedy WHERE task_id = %s AND remedy = 'rerun_checks' "
+                "AND finding IS NOT NULL",
+                (task_id,),
+            ).fetchall()
+    except Exception as err:  # noqa: BLE001 - an unread count re-runs, as before
+        activity.logger.warning(
+            "the checks re-run for %s could not be read: %s", task_id, err, extra={"problem": "work"}
+        )
+        return set(), 0
+    names: set[str] = set()
+    for (finding,) in rows:
+        try:
+            said = json.loads(finding)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(said, dict) and said.get("retries") == retries:
+            names.update(str(n) for n in said.get("checks") or [])
+    return names, retries
+
+
+async def _record_rerun(
+    task_id: str, sha: str, names: list[str], most: int, situation: str, next_step: str, retries: int | None = None
+) -> None:
     """One rerun of failed checks in the ledger and on the task's timeline. A record that cannot be written is
     logged: the rerun stands."""
     if not task_id:
@@ -1324,6 +1391,8 @@ async def _record_rerun(task_id: str, sha: str, names: list[str], most: int, sit
         "did": f"re-ran the failed jobs of {said}, in case they failed by chance",
         "next": next_step,
         "error": None,
+        # The checks re-run, and the person's retries they count against (_rerun_before).
+        "finding": json.dumps({"checks": names, "retries": retries}) if retries is not None else None,
     }
     try:
         from meta_harness.supervisor import ledger
@@ -1618,6 +1687,35 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_host.CheckRun]:
     return judged
 
 
+def _committers(task_id: str) -> set[str]:
+    """The models that committed to the task's current branch: the last finished run that wrote it (not a
+    review or a fix), and the fix runs after it. A start over's earlier runs are left out: their commits are
+    gone. None when they cannot be read: the author alone is then left out, as before."""
+    if not task_id:
+        return set()
+    try:
+        with db.connect(autocommit=True) as conn:
+            found = conn.execute(
+                "SELECT candidate, route_tier FROM run_service.run WHERE task_id = %s AND decision = 'finished' "
+                "AND route_tier IS DISTINCT FROM 'review' ORDER BY attempt_no",
+                (task_id,),
+            ).fetchall()
+            wrote = [i for i, (_, tier) in enumerate(found) if tier != "fix"]
+            rows = [(label,) for label, _ in found[wrote[-1] if wrote else 0 :]]
+    except Exception as err:  # noqa: BLE001 - the author alone is left out, as before
+        activity.logger.warning(
+            "the models that committed to %s could not be read: %s", task_id, err, extra={"problem": "work"}
+        )
+        return set()
+    models: set[str] = set()
+    for (label,) in rows:
+        try:
+            models.add(routing.pinned(routing.replace_engine(str(label))).model)
+        except routing.CandidateError:
+            continue  # a pair no longer configured cannot be a reviewer either
+    return models
+
+
 @activity.defn
 async def review_policy(author_model: str) -> ReviewPolicy:
     """The task policy's reviewer pairs, resolved against the active harness profiles, without any pair
@@ -1625,8 +1723,13 @@ async def review_policy(author_model: str) -> ReviewPolicy:
     their own keys, a pair whose provider they have no key for is left out too: its run could not start."""
     policy = routing.task_policy()["review"]
     # The workflow's id is its task's, as goal_parallel_budget reads it.
-    providers = (await _who_pays(activity.info().workflow_id or "") or {}).get("providers")
-    reviewers, unresolved = [], []
+    task_id = activity.info().workflow_id or ""
+    providers = (await _who_pays(task_id) or {}).get("providers")
+    # Every model that committed to the task's branch wrote part of what is reviewed: after a fix run on the
+    # complex tier (fix_again), that is more than the first author.
+    author = author_model.partition(":")[2]
+    authors = {author, *await asyncio.to_thread(_committers, task_id)}
+    reviewers, unresolved, by_others = [], [], []
     for pair in policy["reviewers"]:
         try:
             candidate = routing.pinned(routing.replace_engine(pair))
@@ -1634,13 +1737,17 @@ async def review_policy(author_model: str) -> ReviewPolicy:
             unresolved.append(f"{pair}: {err}")
             continue
         # By model, not engine: one model reached through two engines is still the author.
-        if candidate.model == author_model.partition(":")[2]:
+        if candidate.model == author:
             continue
         if providers is not None and routing.provider_of(candidate.engine) not in (None, *providers):
             continue
         reviewers.append(candidate)
+        if candidate.model not in authors:
+            by_others.append(candidate)
     return ReviewPolicy(
-        reviewers=reviewers,
+        # A model whose fix is on the branch reviews it only when no other model can: a review by a fix's
+        # author is better than none.
+        reviewers=by_others or reviewers,
         max_rounds=int(policy["max_rounds"]),
         unresolved=unresolved,
         merge_wait_minutes=merge_wait_minutes(),
@@ -1731,7 +1838,8 @@ def _closing() -> str:
 
 @activity.defn
 async def loop_prompt(request: LoopPromptRequest) -> str:
-    """A review or fix run's prompt, from prompts/review-v6.txt or prompts/fix-v2.txt. It closes with the
+    """A review or fix run's prompt, from prompts/review-v6.txt or prompts/fix-v3.txt. A fix run is told what
+    the pull request's earlier rounds asked for and what their fix runs changed (earlier_rounds.py). It closes with the
     charter (charter.py), so the reviewer and the fix are held to the same bar, then the writing rules. A review's shows the pull
     request's description as it stands, since the reviewer judges what it explains (why a file outside the
     task's paths changed) and has no other way to read it."""
@@ -1755,6 +1863,9 @@ async def loop_prompt(request: LoopPromptRequest) -> str:
         "answer": request.answer.replace("--- end of the run's answer ---", "")[:ANSWER_CHARS].strip()
         or "(the run said nothing)",
         "writing_rules": _closing(),
+        "earlier": await asyncio.to_thread(earlier_rounds.read, events.client(), request.task_id, request.round_no)
+        if request.kind == "fix"
+        else "",
     }
     name = loop_template(request.kind)
     template = (PROMPTS_DIR / f"{name}.txt").read_text(encoding="utf-8")

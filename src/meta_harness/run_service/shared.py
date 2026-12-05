@@ -442,6 +442,9 @@ class LoopPromptRequest:
     pr_url: str = ""
     # A review: the repo's standing checks that fail on the base branch too (run_service/base_checks.py).
     base_failing: list[str] = field(default_factory=list)
+    # The task, whose earlier rounds a fix run is told of (run_service/earlier_rounds.py). Empty from a workflow
+    # from before it, and for a run outside the Task API.
+    task_id: str = ""
 
 
 @dataclass
