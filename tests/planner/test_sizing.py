@@ -176,10 +176,7 @@ async def test_sizing_is_one_structured_call_with_the_configured_model(monkeypat
     assert "--- issue ---" in seen[0]["prompt"] and "Do it all." in seen[0]["prompt"]
 
 
-async def test_sizing_says_why_it_could_not_size(monkeypatch):
-    monkeypatch.delenv("GATEWAY_URL", raising=False)
-    with pytest.raises(sizing.SizingError, match="GATEWAY_URL"):
-        await size_issue(_issue())
+async def test_engine_none_turns_sizing_off(monkeypatch):
     monkeypatch.setattr(sizing, "settings", lambda: {"engine": "none"})
     assert await size_issue(_issue()) is None, "engine none turns sizing off"
 

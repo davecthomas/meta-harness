@@ -94,27 +94,17 @@ async def test_only_max_issues_go_to_the_model(monkeypatch):
     assert "#2:" in prompt and "#3:" not in prompt
 
 
-@pytest.mark.parametrize(
-    ("answer", "status", "message"),
-    [
-        ({"data": None, "finish_reason": "max_tokens"}, 200, "did not finish"),
-        ({"data": {**DRAFTED, "modality": "rewrite"}, "finish_reason": "complete"}, 200, "modality"),
-        ({"detail": "no"}, 503, "answered 503"),
-    ],
-)
-async def test_a_draft_the_model_did_not_finish_or_got_wrong_is_refused(monkeypatch, answer, status, message):
-    transport, _ = _gateway(monkeypatch, answer, status)
+async def test_a_draft_the_model_got_wrong_is_refused(monkeypatch):
+    # A call that fails or does not finish is ai.ask's to refuse (tests/test_ai.py).
+    transport, _ = _gateway(monkeypatch, {"data": {**DRAFTED, "modality": "rewrite"}, "finish_reason": "complete"}, 200)
 
-    with pytest.raises(drafting.DraftError, match=message):
+    with pytest.raises(drafting.DraftError, match="modality"):
         await drafting.draft_goal("bug", [_issue("o/a", 1, ["bug"])], transport=transport)
 
 
-async def test_no_issues_or_no_gateway_settings_is_refused_before_any_call(monkeypatch):
+async def test_no_issues_is_refused_before_any_call():
     with pytest.raises(drafting.DraftError, match="no open issues"):
         await drafting.draft_goal("bug", [])
-    monkeypatch.delenv("GATEWAY_URL", raising=False)
-    with pytest.raises(drafting.DraftError, match="GATEWAY_URL"):
-        await drafting.draft_goal("bug", [_issue("o/a", 1, ["bug"])])
 
 
 def test_malformed_drafting_settings_stop_the_planner(monkeypatch):
