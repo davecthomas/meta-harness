@@ -276,6 +276,9 @@ class Read:
     unreviewed: bool = False
     # The merge was held for an operator, for files that run with Muxxy's own access (`held_for_operator`).
     held_for_operator: bool = False
+    # A security review refused the pull request after the one fix run a refusal gets (`security_refused`): a
+    # person decides, and nothing sends the task back.
+    security_refused: bool = False
     # The default branch already had the work (`already_done`).
     already_done: bool = False
     # What held an issue (HOLDS), read from a link's held reason; empty for none.
@@ -307,6 +310,7 @@ def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, An
             found,
             unreviewed=reason_kind == _SAID["unreviewed"][0],
             held_for_operator=reason_kind == _SAID["held_for_operator"][0],
+            security_refused=reason_kind == "security_refused",
             already_done=reason_kind == _SAID["already_done"][0],
         )
     cause = CAUSES[name]

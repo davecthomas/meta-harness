@@ -255,6 +255,24 @@ REGISTRY: list[EventType] = [
             ["subject", "passed", "reviewer", "run_id"],
         ),
     ),
+    # template: the prompt that gave the verdict (security_review.TEMPLATE). A verdict belongs to its prompt.
+    EventType(
+        "security_reviewed",
+        2,
+        _object(
+            {
+                "subject": {"type": "string"},
+                "passed": {"type": "boolean"},
+                "summary": {"type": "string"},
+                "findings": {"type": "integer"},
+                "goal_id": {"type": "string"},
+                "reviewer": {"type": "string"},
+                "run_id": {"type": "string"},
+                "template": {"type": "string"},
+            },
+            ["subject", "passed", "reviewer", "run_id", "template"],
+        ),
+    ),
     EventType("workflow_change_held", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     EventType(
         "workflow_change_approved",

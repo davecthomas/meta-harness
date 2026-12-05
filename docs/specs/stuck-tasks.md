@@ -94,15 +94,17 @@ health. A person hears of a task only when the decision is theirs.
 - **The held list grows.** `HELD_PATHS` gains the code that decides merging, approval, autonomy and spend:
   `run_service/workflows.py`, `tasks/service.py`, `owners.py`, `auth.py`, `supervisor/rules.py`,
   `supervisor/remedies/raise_limit.py` and `planner/store.py`.
-- **A verdict belongs to its prompt.** `tasks.security_review` gets a nullable `template` column, unique with
-  the task and the change. The `security_reviewed` event gets version 2 with the template, and its id
-  includes the template. A change `security-v1` refused gets one reading under `security-v2`: the Task Manager
-  sends each open task whose last stop was a `security-v1` refusal back once, uncounted.
+- **A verdict belongs to its prompt.** `tasks.security_review` gets a nullable `template` column, and the
+  `security_reviewed` event gets version 2 with the template in its payload and its id. The review reads a
+  change `security-v1` refused once more under `security-v2`, the next time its task reaches the review, and the
+  new verdict takes the old one's place.
 - **One fix run for a refusal.** A refused change gets one fix run, told to take the refused part out when the
-  task can do without it. The task service keeps the count, so a resumed workflow reads it. A second refusal
-  under `security-v2` since a person last acted is the safety case below, on the push of a workflow change
-  and on the merge. Its three stop kinds join `failures.py` as known and lasting, so no rule sends the task
-  back, fixes it again, starts it over or sets it aside.
+  task can do without it. The task service keeps the count, so a workflow started later reads it, and a
+  person's retry, start over or merge resets it.
+- **A second refusal is a person's.** On the push of a workflow change, the task waits for a person's approval
+  of that exact change. On the merge, the task is ready with the kind `security_refused`, and the Task Manager
+  asks for a person's Merge at every level. No rule sends the task back, fixes it again, starts it over or sets
+  it aside, and Unstick leaves it.
 
 ### The Task Manager's calls and limits
 
@@ -221,7 +223,7 @@ earlier keep their limit.
   over. Text that holds a marker cannot close the block.
 - A start-over prompt holds the last try's blocking findings.
 - `security-v2` holds every control on `HELD_PATHS`. A verdict kept under `security-v1` does not answer for
-  `security-v2`, Muxxy keeps the new verdict beside it, and the merge gate reads the new one.
+  `security-v2`: the new verdict takes its place, and the merge gate reads the new one.
 - A task refused twice under `security-v2` has the safety decision at YOLO, on the push path and the merge
   path, after a resume too. No rule sends it back. Unstick leaves it. Its merge refuses a change other than
   the one shown. A recorded history of the old path still replays.

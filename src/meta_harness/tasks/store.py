@@ -570,7 +570,7 @@ def requeue(
             "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = 'operator', "
             "retries = retries + 1, stopped_by_switch = false, "
             "cancel_requested = false, waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
-            "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, complexity = coalesce(%s, complexity) "
+            "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, security_fixes = 0, security_fix_subject = NULL, complexity = coalesce(%s, complexity) "
             f"WHERE id = %s RETURNING {COLUMNS}",
             (f"{actor} {what}", resume, max_usd, complexity, task_id),
         )

@@ -1080,8 +1080,9 @@ class RunTask:
         `workflow-approval` is refused such a push, and one from before `security-review` asks a person."""
         request.can_wait = bool(self._task_id) and workflow.patched("workflow-approval")
         started, held = workflow.now(), False
-        # The change a review passed, and how many fix runs a review's findings have had.
-        passed, rounds = "", 0
+        # The change a review passed, how many fix runs a review's findings have had, and what the review said
+        # of a change it refused with no fix run left: a person's to approve, at every level.
+        passed, rounds, refused = "", 0, ""
         while True:
             self._workflow_approved = False
             published = await workflow.execute_activity(
@@ -1109,21 +1110,36 @@ class RunTask:
                     ended = f"its security review gave no verdict: {checked.why}"
                     if not checked.why:
                         ended = f"a security review did not pass it: {checked.summary}"
-                        if rounds < await self._fix_rounds(fixer):
+                        # A result that says whether a fix run was left carries the task's own count, which a
+                        # send-back does not start again. One from before that counts rounds within this push.
+                        if checked.fix is False:
+                            refused = checked.summary.rstrip(".")
+                        elif checked.fix or rounds < await self._fix_rounds(fixer):
                             rounds += 1
                             fixed = await self._security_fix(fixer, request.run_id, published, checked, rounds)
                             if fixed:
                                 request.run_id, request.provenance = fixed, self._provenance.get(fixed)
                                 continue
                             ended += ". Its fix run did not finish"
-                    self._because(
-                        "workflow_change_no_verdict" if checked.why else "workflow_change_insecure",
-                        files=list(published.files),
-                    )
-                    raise ApplicationError(
-                        f"it changed {names}, and {ended}. Nothing was pushed", type="NotApproved", non_retryable=True
-                    )
+                    if not refused:
+                        self._because(
+                            "workflow_change_no_verdict" if checked.why else "workflow_change_insecure",
+                            files=list(published.files),
+                        )
+                        raise ApplicationError(
+                            f"it changed {names}, and {ended}. Nothing was pushed",
+                            type="NotApproved",
+                            non_retryable=True,
+                        )
             waiting = f"it changed {names}, and nothing is pushed until you approve that change"
+            if refused and not held:
+                # The person gets the whole day: the review and the fix run before it count for nothing.
+                started = workflow.now()
+            if refused:
+                waiting = (
+                    f"a security review did not pass its change to {names}, after the one fix run it gets: "
+                    f"{refused}. Nothing is pushed until you approve that change"
+                )
             await self._hold(True, waiting, "workflow_change")
             held = True
             workflow.logger.info("%s: waits for %s to be approved", self._where(), names)
@@ -1783,7 +1799,9 @@ class RunTask:
             if outcome != "merged" or not loop.merge_sha:
                 if outcome == "merged":
                     outcome = "merge_checks_failed"
-                self._because("merge_fix_unresolved", checks=failed, **_pr_facts(merged_pr))
+                # A refusal of the security review keeps its kind: a person merges such a task, at every level.
+                if not (self._why and self._why[0] == "security_refused"):
+                    self._because("merge_fix_unresolved", checks=failed, **_pr_facts(merged_pr))
                 return outcome, f"the fix for {names} after {merged_pr}: {reason}"
 
     async def _review_hold(self, loop: "_Loop", round_no: int, findings: list[dict], minutes: int) -> list[dict]:
@@ -2094,6 +2112,19 @@ class RunTask:
         by_operator = asked_for and loop.request.resume_by == "operator"
         if self._task_id and not by_operator and workflow.patched("security-review"):
             checked = await self._security(loop, pr_url=loop.published.pr_url)
+            if checked.asked and not checked.passed and not checked.why and checked.fix is False:
+                # The task had its one fix run for a refused change. Sent back again it would be refused again,
+                # so the merge is a person's, at every level.
+                self._because("security_refused", found=checked.summary.rstrip("."))
+                return MergeResult(
+                    state="blocked",
+                    head_sha=loop.head,
+                    detail=(
+                        f"{said} A security review did not pass {pr}, after the one fix run it gets: "
+                        f"{checked.summary.rstrip('.')}. Read the change, then use Merge on the task's page."
+                    ),
+                    findings=list(checked.findings),
+                )
             if checked.asked and not checked.passed and not checked.why:
                 return MergeResult(
                     state="insecure",

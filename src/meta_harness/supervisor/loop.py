@@ -374,6 +374,7 @@ class Supervisor:
                 waiting_on=task.get("waiting_on") or "",
                 cancel_requested=bool(task.get("cancel_requested")),
                 held_for_operator=failures.of(task).held_for_operator,
+                security_refused=failures.of(task).security_refused,
                 unreviewed=failures.of(task).unreviewed,
                 # A planning task is taken up with Plan again, from its goal.
                 stopped_by_switch=bool(task.get("stopped_by_switch")) and task.get("task_type") != "plan",

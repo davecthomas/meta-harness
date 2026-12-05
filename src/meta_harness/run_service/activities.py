@@ -2132,6 +2132,17 @@ def _reviewed(task_id: str, subject: str) -> security_review.Verdict | None:
         return security_review.kept(conn, task_id, subject)
 
 
+def _fix_taken(task_id: str, subject: str) -> bool:
+    with db.connect(autocommit=True) as conn:
+        return security_review.take_fix(conn, task_id, subject)
+
+
+async def _as_result(verdict: security_review.Verdict, task_id: str, subject: str) -> SecurityResult:
+    """A kept verdict as the workflow reads it. One that did not pass takes the task's fix run when one is left."""
+    fix = None if verdict.passed else await asyncio.to_thread(_fix_taken, task_id, subject)
+    return SecurityResult(True, verdict.passed, verdict.summary, verdict.findings, subject=subject, fix=fix)
+
+
 async def review_passed(task_id: str, goal_id: str, subject: str) -> bool:
     """Whether a security review passed exactly this subject, for a task whose goal's level leaves it to one
     now. The push and the merge ask this themselves, so nothing the workflow is told lets either through."""
@@ -2178,8 +2189,8 @@ async def security_prompt(request: SecurityRequest) -> SecurityResult:
 
             change = await asyncio.to_thread(read)
         if verdict := await asyncio.to_thread(_reviewed, request.task_id, subject):
-            return SecurityResult(True, verdict.passed, verdict.summary, verdict.findings, subject=subject)
-        text = security_review.prompt(PROMPTS_DIR, request.repo, request.title, request.description, change)
+            return await _as_result(verdict, request.task_id, subject)
+        text = security_review.prompt(PROMPTS_DIR, request.repo, request.title, request.description, change, HELD_PATHS)
     except code_host.CodeHostError as err:
         if err.retryable:
             raise ApplicationError(str(err), type="CodeHostError") from err
@@ -2212,11 +2223,14 @@ async def keep_security_review(request: SecurityVerdict) -> SecurityResult:
             "goal_id": request.goal_id,
             "reviewer": stands.reviewer,
             "run_id": request.run_id,
+            "template": security_review.TEMPLATE,
         },
         task_id=request.task_id,
-        event_id=events.stable_id(request.task_id, "security_reviewed", request.subject),
+        # The version that names the prompt. Its id does too: a change read under two prompts is two events.
+        schema_version=2,
+        event_id=events.stable_id(request.task_id, "security_reviewed", request.subject, security_review.TEMPLATE),
     )
-    return SecurityResult(True, stands.passed, stands.summary, stands.findings, subject=request.subject)
+    return await _as_result(stands, request.task_id, request.subject)
 
 
 @activity.defn
@@ -2253,6 +2267,13 @@ HELD_PATHS: dict[str, str] = {
     "src/meta_harness/run_service/prompts/security-": "the security review's prompt",
     "src/meta_harness/tasks/workflow_changes.py": "a person's approval of a workflow change",
     "src/meta_harness/run_service/sandbox.py": "the sandbox a run is kept in",
+    "src/meta_harness/run_service/workflows.py": "when a task's change is reviewed, held, pushed and merged",
+    "src/meta_harness/tasks/service.py": "who may retry, merge, approve or raise the spend limit of a task",
+    "src/meta_harness/owners.py": "whose tasks and goals a request may read and change",
+    "src/meta_harness/auth.py": "sign-in and the roles a person has",
+    "src/meta_harness/supervisor/rules.py": "what the Task Manager does by itself and what it asks a person",
+    "src/meta_harness/supervisor/remedies/raise_limit.py": "how far a task's spend limit is raised with nobody asked",
+    "src/meta_harness/planner/store.py": "a goal's autonomy, its budget and whether it merges by itself",
     "images/": "the harness image every run starts from",
     "samples/temporal-run-task/Makefile": "the egress allow list, which production builds its proxy from",
     "samples/temporal-run-task/egress-proxy/": "the egress proxy production runs",
