@@ -759,6 +759,10 @@ def for_task(task: dict) -> list[dict]:
     return for_goal(alone, [link], [task])
 
 
+# What a setting that turns System health off reports as its default (health/settings.py _turned_off).
+OFF_DEFAULT = "System health off"
+
+
 def for_settings(reports: list[dict]) -> list[dict]:
     """What a service's bad settings need: one action for each setting that fell back to its default
     (fallback.py), from each service's newest `settings_checked` report. An empty report clears its service's."""
@@ -767,12 +771,20 @@ def for_settings(reports: list[dict]) -> list[dict]:
         service = str(report.get("service") or "a service")
         for item in report.get("defaulted") or []:
             setting = str(item.get("setting") or "a setting")
+            fix = str(item.get("fix") or "").rstrip(".")
+            value = str(item.get("value") or "")
+            if item.get("default") == OFF_DEFAULT:
+                # A setting that turns a feature off says that, then its fix: its value and a default read as noise.
+                what = f"System health is off: {fix}."
+            else:
+                shown = "empty" if value in ("", '""', "null") else f"set to {value!r}"
+                what = (
+                    f"{setting} is {shown}, which the {service} cannot use, so it uses the default, "
+                    f"{item.get('default')}. {fix}."
+                )
             found.append(
                 {
-                    "what": (
-                        f"{setting} is set to {item.get('value')!r}, which the {service} cannot use, so it "
-                        f"uses the default, {item.get('default')}. {item.get('fix')}."
-                    ),
+                    "what": what,
                     "ref": "",
                     "action": "fix_setting",
                     "task_id": "",
