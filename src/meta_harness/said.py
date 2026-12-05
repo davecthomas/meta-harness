@@ -1209,21 +1209,25 @@ def updates_served(facts: dict[str, Any] | None = None) -> dict[str, dict[str, A
 NOT_PLAIN = "What I wrote here did not come out in plain words, so I left it out."
 
 
-def not_plain(as_written: str | None = "") -> dict[str, Any]:
-    """The served sentence for a page's text that the rule left nothing of: it says so, at every tone, with the
-    text as written in `raw`, which a page shows under Details."""
+def fixed(text: str, raw: str | None = "", kind: str | None = None) -> dict[str, Any]:
+    """A sentence this code wrote whole, in the shape `served` gives: the same words at every detail, each tone's
+    contractions, and what the record holds in `raw` for a page to show under Details."""
     return {
-        "text": NOT_PLAIN,
-        "raw": (as_written or "").strip(),
-        "kind": "not_plain",
+        "text": text,
+        "raw": (raw or "").strip(),
+        "kind": kind,
         "wordings": {
-            f"{tone}.{detail}": _tone(NOT_PLAIN, tone)
-            for tone in voice_settings.TONES
-            for detail in voice_settings.DETAILS
+            f"{tone}.{detail}": _tone(text, tone) for tone in voice_settings.TONES for detail in voice_settings.DETAILS
         },
         "until": None,
         "refs": [],
     }
+
+
+def not_plain(as_written: str | None = "") -> dict[str, Any]:
+    """The served sentence for a page's text that the rule left nothing of: it says so, at every tone, with the
+    text as written in `raw`, which a page shows under Details."""
+    return fixed(NOT_PLAIN, as_written, "not_plain")
 
 
 # How the Task Manager's panel on a task opens, by who has the task: said before the standing's own sentence.

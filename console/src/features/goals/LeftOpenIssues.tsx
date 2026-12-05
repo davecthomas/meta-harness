@@ -4,6 +4,8 @@ import { Alert, Group, List, Stack, Text } from "@mantine/core";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { api } from "../../api";
+import { Said } from "../../components/Said";
+import type { LeftOpen } from "./api";
 
 const SHOWN = 8;
 
@@ -11,7 +13,7 @@ const SHOWN = 8;
 // that closes them as not planned. A goal canceled without closing them, or met with duplicates left over,
 // otherwise keeps them open for nobody. Nothing shows when it left none.
 export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; tracker: string; onClosed: () => void }) {
-  const [issues, setIssues] = useState<{ ref: string; title: string }[] | null>(null);
+  const [issues, setIssues] = useState<LeftOpen[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [kept, setKept] = useState<string[]>([]);
   const load = useCallback(() => {
@@ -37,6 +39,7 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
           {issues.slice(0, SHOWN).map((issue) => (
             <List.Item key={issue.ref}>
               {issue.title} <IssueLink issueRef={issue.ref} mono />
+              {issue.why && <Text size="xs" c="dimmed" data-testid="left-open-why"><Said served={issue.why} inline />{issue.suggested === "close" && " Closing it fits."}</Text>}
             </List.Item>
           ))}
         </List>

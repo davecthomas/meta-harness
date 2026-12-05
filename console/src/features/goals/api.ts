@@ -5,6 +5,15 @@ import type { Diagnosis, Goal, IssueLink, Page } from "../../api";
 import type { Served } from "../../said";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 
+// An issue an ended goal created and left open: why the goal did not finish it, served for Said, and the choice
+// that fits it, where one does (planner/cancel_issues.py left_why).
+export interface LeftOpen {
+  ref: string;
+  title: string;
+  why?: Served | null;
+  suggested?: "close" | null;
+}
+
 export interface LabelCount {
   label: string;
   total: number;
@@ -440,7 +449,7 @@ export const goalsApi = {
   // What canceling the goal would do to its tasks, by the rule the cancel applies.
   cancelEffects: (id: string) => call<CancelEffects>(`/v1/goals/${id}/cancel-effects`),
   // What an ended goal left open: the open issues it created, and closing them as not planned.
-  leftOpen: (id: string) => call<{ issues: { ref: string; title: string }[] }>(`/v1/goals/${id}/left-open`),
+  leftOpen: (id: string) => call<{ issues: LeftOpen[] }>(`/v1/goals/${id}/left-open`),
   closeLeftOpen: (id: string) => call<{ closed: string[]; errors: string[] }>(`/v1/goals/${id}/close-left-open`, { method: "POST" }),
   goalAction: (id: string, action: "pause" | "resume" | "cancel" | "complete" | "reopen" | "sweep") =>
     call<unknown>(`/v1/goals/${id}/${action}`, { method: "POST" }),

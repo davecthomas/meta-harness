@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { LeftOpen } from "./api";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { LeftOpenIssues } from "./LeftOpenIssues";
@@ -20,8 +21,9 @@ function show(onClosed = vi.fn()) {
 }
 
 test("an ended goal says what it left open and closes it after asking", async () => {
-  let left = [
-    { ref: "jira:VL-1", title: "Build button" },
+  const text = "Muxxy set it aside before any task took it, and the goal went on without it.";
+  let left: LeftOpen[] = [
+    { ref: "jira:VL-1", title: "Build button", why: { text, raw: "", kind: null, wordings: { "casual.low": text } } as unknown as LeftOpen["why"], suggested: "close" },
     { ref: "jira:VL-2", title: "Build csv" },
   ];
   const posted: string[] = [];
@@ -39,6 +41,10 @@ test("an ended goal says what it left open and closes it after asking", async ()
   const notice = await screen.findByTestId("left-open");
   expect(notice.textContent).toContain("2 issues this goal created are still open in Jira");
   expect(notice.textContent).toContain("Build button");
+  // The issue set aside says why, and that closing it fits; the other says neither.
+  const whys = screen.getAllByTestId("left-open-why");
+  expect(whys).toHaveLength(1);
+  expect(whys[0].textContent).toBe(`${text} Closing it fits.`);
 
   // One click sends nothing: closing issues in the tracker asks first.
   fireEvent.click(screen.getByRole("button", { name: "Close all 2 as not planned" }));

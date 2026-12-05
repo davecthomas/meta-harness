@@ -326,6 +326,12 @@ def test_an_ended_goal_lists_what_it_left_open_and_closes_it_on_request(world):
     listed = client.get(f"/v1/goals/{goal['id']}/left-open", headers=OPERATOR).json()["issues"]
     assert sorted(i["ref"] for i in listed) == sorted([*made, part]) and closed == []
     assert {i["title"] for i in listed} >= {"Build button", "Build csv"}
+    # Each says why the goal did not finish it, in words that pass the text rule, and the choice that fits.
+    from meta_harness import said
+
+    for issue in listed:
+        assert issue["why"]["text"] and not said.breaks(issue["why"]["text"]), issue
+        assert issue["suggested"] in (None, "close")
 
     done = client.post(f"/v1/goals/{goal['id']}/close-left-open", headers=OPERATOR)
 
@@ -396,3 +402,19 @@ def test_an_issue_the_goal_signed_counts_as_its_own_though_no_plan_recorded_it(w
     assert sorted(i["ref"] for i in listed) == sorted([made, unrecorded]), (
         "what the goal signed, and never an issue a person or another goal wrote"
     )
+
+
+def test_an_issue_left_open_says_why_and_closing_fits_work_that_will_not_be_done():
+    from meta_harness.planner import cancel_issues
+
+    link = {"ref": "jira:VL-1", "state": "open", "content_hash": "same"}
+    kept = {"ref": "jira:VL-2", "state": "closed", "content_hash": "same"}
+    why, suggested = cancel_issues.left_why(link, [link, kept])
+    assert why["text"] == "It is the same work as jira:VL-2, which the goal kept." and suggested == "close"
+    aside = {"ref": "jira:VL-3", "state": "open", "set_aside": "no code change can do it: a person checks the page"}
+    why, suggested = cancel_issues.left_why(aside, [aside])
+    assert suggested == "close" and why["raw"] == aside["set_aside"]
+    assert why["text"] == "Muxxy set it aside before any task took it, and the goal went on without it."
+    # Work another goal could still take suggests nothing.
+    for other in ({"task_id": "t-1"}, {"held_reason": "sized large"}, {}, {"task_id": "t-1", "set_aside": "review"}):
+        assert cancel_issues.left_why({"ref": "jira:VL-4", "state": "open", **other}, [])[1] is None
