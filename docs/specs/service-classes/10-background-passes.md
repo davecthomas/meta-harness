@@ -1,26 +1,27 @@
 # 10. Background passes
 
 ## Problem
-45 hand-written loops run Muxxy's background work. 205 places catch every error and go on, and each decides by
-itself whether to log it, mark it or show it. A pass that fails every time looks the same as one with nothing to
-do, which hid the missing Muxxy Health summaries for a day.
+About seven repeating passes are started by hand in service lifespans, and 11 one-shot tasks are started in routes
+with nobody watching them. Each catches its own failures. A pass that fails every time looks the same as one with
+nothing to do, which hid the missing Muxxy Health summaries for a day.
 
 ## Scope
-Every repeating piece of work in the planner, the task service, the scheduler and the Task Manager. Out of scope:
-Temporal workflows, which have their own runner.
+Repeating passes and one-shot background tasks in the planner, the task service, the scheduler, the event service
+and costs. Out of scope: Temporal workflows and activities; loops that page, retry or heartbeat.
 
 ## Pattern
 A registered job runner. Every pass has the same life (start, time, catch, record, wait) and only its body differs.
 
 ## Interface
-- `passes.register(name, every, work, body)`.
-- The runner records each run: when, how long, what it did, and its error if it failed.
-- `passes.status(name)` gives the page that shows a pass's results when it last ran and why it last failed.
-- A pass that fails repeatedly is one problem in Muxxy Health, named for the pass.
+- `passes.register(name, every, body)` and `passes.once(name, body)`.
+- The runner runs as `Work.for_deployment(name)`. A body that works for a goal makes `Work.for_goal` per item.
+- Each run is recorded: when, how long, and its error if it failed.
+- `passes.status(name)` gives a page when the pass last ran and why it last failed. A pass that keeps failing is
+  one problem in Muxxy Health.
 
 ## Depends on
 Errors, settings, work context, database.
 
 ## Done when
-No `while True` loop or catch-all `except Exception` remains outside the runner in service code, and a check fails
-a new one.
+Every background task a service starts goes through the runner. A check fails `asyncio.create_task` in service
+code outside it.

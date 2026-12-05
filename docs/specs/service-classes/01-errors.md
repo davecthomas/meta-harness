@@ -1,28 +1,29 @@
 # 1. Errors
 
 ## Problem
-Muxxy has 50 error classes and 305 `HTTPException` raises in 36 files. Each picks its own status code and wording.
-226 log calls decide one by one whether to mark a problem for Muxxy Health. A person reads whatever that one author
-wrote.
+63 error classes and 305 `HTTPException` raises in 36 files each pick their own status and wording. Activities
+raise `ApplicationError` with a type string at about 70 sites. Each log call decides by itself whether to mark a
+problem for Muxxy Health.
 
 ## Scope
-Every error raised in `src/meta_harness`, how it becomes an API answer, how it is logged, and how the console shows
-it. Out of scope: the wording rules of `said.py`, which stay.
+The error classes in `src/meta_harness`, and how one becomes an API answer, an activity failure and a log line. Out
+of scope: the wording rules of `said.py`; moving routes off `HTTPException`, which is spec 11.
 
 ## Pattern
-A small class hierarchy with one translator at the API edge. The kinds differ by who can fix the error, which is
-what subclasses express.
+A small class hierarchy with a translator at each edge. The kinds differ by who can fix the error.
 
 ## Interface
-- `MuxxyError(what, do)` as the base, with four kinds: `YoursToFix` (the user's input), `SettingError` (an admin's
-  setting), `OutsideError` (another system, with its name and whether a retry may work), `Fault` (Muxxy's own).
-- One exception handler maps kind to status and body. Routes raise errors and never an `HTTPException`.
+- `MuxxyError(what, do)`, with kinds `YoursToFix`, `SettingError`, `OutsideError` (names the system, says whether
+  a retry may work) and `Fault`. Features subclass a kind; each class carries its status.
+- The API translator replaces `said.install_scrubber`. The body keeps `detail` and adds fields, so old and new
+  code read it during a deploy.
+- The activity translator maps a class to `ApplicationError`. Existing type strings are kept: recorded histories
+  and retry policies read them.
 - Logging an error marks its problem kind from its class.
-- The console draws every error body through `ErrorAlert`.
 
 ## Depends on
 Nothing.
 
 ## Done when
-No file outside the errors module raises `HTTPException` or defines an error class that is not one of the four
-kinds, and a check fails one that does.
+Every error class derives from a kind and both translators are installed in every service. The ratchet's list of
+classes not yet moved is empty.

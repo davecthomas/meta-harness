@@ -1,24 +1,25 @@
 # 6. Calls between Muxxy's services
 
 ## Problem
-`TaskClient`, `GoalsClient` and `EventClient` exist, yet the planner's address is read in 26 places and the task
-service's in 7. Callers build requests to sibling services by hand and pass identity in headers they set
-themselves. `Events` is declared again as a small interface in 4 files.
+`TaskClient`, `GoalsClient` and `EventClient` exist. Other callers still build requests to a sibling service by
+hand with `MH_SERVICE_KEY` (four in `run_service/activities.py`), and `Events` is declared again as a small
+interface in 4 files.
 
 ## Scope
-Every call from one Muxxy service to another, and the edge's calls to them. Out of scope: the services' own routes.
+Every call from one Muxxy service to another. Out of scope: the edge's route table, a proxy that must name sibling
+paths.
 
 ## Pattern
-Thin typed clients, one per service, built by the HTTP factory. One client per service is the whole design; the
-work is moving callers onto them.
+Thin typed clients, one per service, built by the HTTP factory.
 
 ## Interface
-- `clients.tasks(work)`, `clients.planner(work)`, `clients.events(work)`, `clients.scheduler(work)`.
-- Each method is one route, typed in and out. The client sends `Work` in the headers the receiving service reads.
+- `clients.tasks(work)`, `clients.planner(work)`, `clients.events(work)`.
+- Each method is one route, typed in and out. The client sends `Work` in the headers the receiver reads.
 - One `Events` interface, in `events/client.py`.
 
 ## Depends on
 Errors, settings, work context, outbound HTTP.
 
 ## Done when
-No file outside the clients names a sibling service's address or path, and a check fails one that does.
+No file outside the clients and the edge's route table uses the service key or a sibling's path. The ratchet's
+list is empty.

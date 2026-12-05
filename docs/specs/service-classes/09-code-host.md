@@ -1,26 +1,27 @@
 # 9. Code host
 
 ## Problem
-`run_service/code_host.py` does most GitHub work, and 3 other files call GitHub's API as well. `CodeHost` and
-`Host` are separate interfaces in 2 files. Whose access a write uses is a hidden value that defaults to the GitHub
-App.
+`run_service/code_host.py` is a module of functions imported by 17 files across four services. Whose access a call
+uses is a hidden value that defaults to the GitHub App, and the GitHub tracker reads it too.
 
 ## Scope
-Every read and write to a code host: repos, branches, pull requests, checks, merges, workflow files. Out of scope:
-issue trackers, which have their interface.
+Reads and writes to a code host: repos, branches, pull requests, checks, merges, workflow files; and identity in
+the trackers. Out of scope: the token modules (`github_app.py`, `github_user.py`), GitHub's status page, the
+tracker's issue calls.
 
 ## Pattern
-An interface with an adapter, as `trackers/base.py` has. That design is proven here and leaves room for a second
-host.
+An interface with an adapter, as `trackers/base.py` has.
 
 ## Interface
-- `CodeHost`, with methods grouped as repos, pull requests, checks and merges, each taking `Work`.
-- `GitHub` as its one adapter, built on the HTTP factory, choosing the App's or a person's access from
-  `work.acts_as`.
-- The rule that only the control plane writes to a code host is held here.
+- `CodeHost`, grouped as repos, pull requests, checks and merges, each method taking `Work`.
+- `GitHub` as its adapter, outside `run_service`, built on the HTTP factory, choosing the App's or a person's
+  access from `work.acts_as`.
+- `Tracker.bound` takes `Work`.
+- Text helpers that call no host (`acceptance_checks`, `issue_paths`) move out.
 
 ## Depends on
 Errors, settings, work context, outbound HTTP.
 
 ## Done when
-No file outside the adapter calls GitHub's API, one `CodeHost` interface remains, and a check fails a second.
+GitHub's API is called only from the adapter, the GitHub tracker and the two token modules, and `acting._acting`
+has no reader. The ratchet's list is empty.

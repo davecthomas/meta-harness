@@ -2,23 +2,23 @@
 
 ## Problem
 The environment is read 120 times in 56 files. A setting's name, type and default are repeated where it is read, so
-startup cannot check them all, and two readers can disagree on a default.
+startup cannot check them all and two readers can disagree on a default.
 
 ## Scope
-Every environment variable and every config kind a service reads. Out of scope: the config kinds' own documents and
-their console pages.
+Muxxy's own environment variables. Out of scope: config kinds and per-user overrides, which change at runtime and
+keep their stores; passing the environment to a child process.
 
 ## Pattern
-One typed settings object for each service, built once at startup. A setting is data with a name, a type and a
-default, so one declaration serves every reader.
+One typed, declared settings object per service. A setting is data, so one declaration serves every reader.
 
 ## Interface
-- `settings.load(service)` returns a frozen object with one typed field per setting.
+- `settings.load(service)` returns an object with one typed field per setting. Tests call it again after changing
+  the environment.
 - Each field declares what a bad value does: fall back and report (`fallback.py`), or stop the service.
-- Code receives the object, or the one field it needs, as an argument.
+- Code receives the object or the field it needs.
 
 ## Depends on
-Errors (a bad setting is a `SettingError`).
+Errors.
 
 ## Done when
-`os.environ` is read in one module, and a check fails a read anywhere else.
+No file outside the settings module reads a Muxxy setting from the environment. The ratchet's list is empty.
