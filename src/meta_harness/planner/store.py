@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import owners
 from meta_harness.config import store as config_store
 from meta_harness.planner import budget
+from meta_harness import errors
 
 MODALITIES = {"fix", "feature", "new-system"}
 # The modalities the planner runs today. new-system needs phases, which are not built.
@@ -72,11 +73,11 @@ LINK_COLUMNS = (
 )
 
 
-class GoalError(ValueError):
+class GoalError(errors.YoursToFix, ValueError):
     """A request the planner refuses. The message says why."""
 
 
-class NotFound(LookupError):
+class NotFound(errors.NotThere, LookupError):
     pass
 
 

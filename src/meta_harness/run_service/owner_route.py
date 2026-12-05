@@ -19,13 +19,14 @@ from typing import Any
 import httpx
 
 from meta_harness import retrying, user_keys
+from meta_harness import errors
 
 ROUTE_SECONDS = 30.0
 # How hard a route is tried: a task waits on it, and the activity's own retries follow.
 POLICY = retrying.DEFAULT
 
 
-class RouteError(RuntimeError):
+class RouteError(errors.OutsideError, RuntimeError):
     """The gateway could not route the task. `retryable` is False when asking again gets the same answer."""
 
     def __init__(self, message: str, retryable: bool) -> None:

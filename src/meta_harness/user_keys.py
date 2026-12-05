@@ -35,6 +35,7 @@ from typing import Any
 import httpx
 
 from meta_harness import owners
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.user_keys")
 
@@ -51,16 +52,16 @@ SECRETS = "https://secretmanager.googleapis.com/v1"
 KEY = re.compile(r"^[\x21-\x7e]{16,400}$")
 
 
-class KeyError_(RuntimeError):
+class KeyError_(errors.OutsideError, RuntimeError):
     """A user's key could not be stored, read or removed. The message says what to do."""
 
 
-class NoPayer(RuntimeError):
+class NoPayer(errors.Fault, RuntimeError):
     """A model call named nobody to pay for it while users' own keys are on. It is not made, since the
     deployment's keys would pay for a user's work. The message says what to do."""
 
 
-class NoKeys(RuntimeError):
+class NoKeys(errors.SettingError, RuntimeError):
     """The user a model call is for has set no model key, and is not an admin whose work the deployment's keys
     pay for. The message says what to do."""
 

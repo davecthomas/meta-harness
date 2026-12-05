@@ -1,0 +1,131 @@
+"""The one family every error in Muxxy belongs to (docs/specs/service-classes/01-errors.md).
+
+An error is one of four kinds, by who can fix it: the person who asked, an admin's setting, another system, or
+Muxxy. A feature's own error class derives from a kind, and the kind decides the rest the same way everywhere: the
+status an API answers with, whether an activity's failure is retried, and how a log line that carries the error is
+marked for Muxxy Health. No route, activity or log call decides those again.
+
+`answer` is the API edge's translator (said.install_scrubber installs it on every service). The activity edge's
+is run_service/errors_interceptor.py. This module imports nothing heavy: every service and the workflow's own
+imports reach it.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Any, ClassVar
+
+if TYPE_CHECKING:
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+
+_log = logging.getLogger(__name__)
+
+YOURS = "yours"
+SETTING = "setting"
+OUTSIDE = "outside"
+FAULT = "fault"
+# What an error raised with no text answers with.
+NO_TEXT = "Muxxy could not do that. Try again, and tell a sysadmin if it happens twice."
+
+
+class MuxxyError(Exception):
+    """An error a person may read: what happened, then what to do. Raise a kind below, or a subclass of one."""
+
+    kind: ClassVar[str] = FAULT
+    # The status an API answers with when this error reaches the edge.
+    answers_with: ClassVar[int] = 500
+    # How a log line carrying this error is marked for Muxxy Health (problems.MARKS), or None for no mark.
+    marks: ClassVar[str | None] = "defect"
+    # Whether an activity that ends with this error is tried again. None leaves it to the activity's policy.
+    retried: ClassVar[bool | None] = None
+    # The type an activity's failure carries. Recorded histories and retry policies read it, so a class that
+    # had one keeps it. Defaults to the class's name, as Temporal does for any exception.
+    activity_type: ClassVar[str | None] = None
+
+    def __init__(self, what: object = "", do: str = "", *rest: Any) -> None:
+        text = f"{what} {do}".strip() if do else str(what)
+        super().__init__(text, *rest)
+        self.what = str(what)
+        self.do = do
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
+
+    @classmethod
+    def code(cls) -> str:
+        """The error's name for code to read: a caller's branch, an activity failure's type. Never text for a
+        person."""
+        return cls.activity_type or cls.__name__
+
+
+class YoursToFix(MuxxyError):
+    """What the person asked for cannot be done as asked: they change the request."""
+
+    kind = YOURS
+    answers_with = 422
+    marks = None
+    retried = False
+
+
+class NotThere(YoursToFix):
+    """What the person named does not exist, or is not theirs to see."""
+
+    answers_with = 404
+
+
+class NotNow(YoursToFix):
+    """What the person asked for is refused in the state things are in."""
+
+    answers_with = 409
+
+
+class SettingError(MuxxyError):
+    """A setting, a key or a connection is missing or wrong: an admin or the user fixes it in Settings."""
+
+    kind = SETTING
+    answers_with = 409
+    marks = "setup"
+    retried = False
+
+
+class OutsideError(MuxxyError):
+    """Another system failed or refused: a model provider, the code host, a tracker, a sibling service."""
+
+    kind = OUTSIDE
+    answers_with = 502
+    # Muxxy Health sorts another system's failure itself, from outages and how far it spread (health/rules.py).
+    marks = None
+
+
+class Fault(MuxxyError):
+    """Muxxy itself is wrong: a state its code should not reach."""
+
+
+def body(err: MuxxyError, detail: str) -> dict[str, Any]:
+    """What an API answers for an error. `detail` stays the text a caller reads, as before this family, so old
+    and new code read the same body while a deploy runs both."""
+    return {"detail": detail, "kind": err.kind, "error": err.code()}
+
+
+async def answer(request: Request, err: Exception) -> JSONResponse:
+    """The API edge's translator: an error of the family that reached the edge answers with its kind's status
+    and its text with the internals taken out."""
+    from fastapi.responses import JSONResponse
+
+    from meta_harness import said
+
+    assert isinstance(err, MuxxyError)
+    text = str(err)
+    level = logging.ERROR if err.kind == FAULT else logging.WARNING
+    _log.log(level, "%s %s answered %s: %s", request.method, request.url.path, err.answers_with, text, exc_info=err)
+    return JSONResponse(body(err, said.scrub_detail(text) if text else NO_TEXT), status_code=err.answers_with)
+
+
+def problem_of(record: logging.LogRecord) -> str | None:
+    """The mark of the family's error a log record carries, as its exception or as one of its values."""
+    found = record.exc_info[1] if isinstance(record.exc_info, tuple) else None
+    if not isinstance(found, MuxxyError):
+        args = record.args if isinstance(record.args, tuple) else ()
+        found = next((a for a in args if isinstance(a, MuxxyError)), None)
+    return found.marks if found is not None else None

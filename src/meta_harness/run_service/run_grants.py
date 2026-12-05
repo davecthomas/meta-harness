@@ -17,12 +17,13 @@ from typing import Any
 import httpx
 
 from meta_harness import retrying
+from meta_harness import errors
 
 GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://localhost:8080")
 REQUEST_TIMEOUT_SECONDS = 10.0
 
 
-class RunGrantError(RuntimeError):
+class RunGrantError(errors.OutsideError, RuntimeError):
     """The HTTP Gateway refused or could not serve a run-grant request."""
 
     def __init__(self, message: str, status: int | None) -> None:

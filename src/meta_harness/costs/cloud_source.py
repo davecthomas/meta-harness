@@ -28,6 +28,7 @@ import psycopg
 
 from meta_harness.costs import store
 from meta_harness.costs.store import Cost
+from meta_harness import errors
 
 SOURCE = "cloud"
 SETTING = "MH_BILLING_EXPORT_TABLE"
@@ -52,7 +53,7 @@ QUERY_URL = "https://bigquery.googleapis.com/bigquery/v2/projects/{project}/quer
 TABLES_URL = "https://bigquery.googleapis.com/bigquery/v2/projects/{project}/datasets/{dataset}/tables"
 
 
-class CloudCostError(RuntimeError):
+class CloudCostError(errors.OutsideError, RuntimeError):
     pass
 
 

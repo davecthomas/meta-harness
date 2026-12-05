@@ -67,6 +67,7 @@ from meta_harness import __version__, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.logs import EDGE, UNITS, LogsError, read_logs
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.edge")
 
@@ -218,7 +219,7 @@ STREAM_PATH = "/v1/events/tail"
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
-class SignInError(ValueError):
+class SignInError(errors.YoursToFix, ValueError):
     pass
 
 

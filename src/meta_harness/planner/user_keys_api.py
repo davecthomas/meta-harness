@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from meta_harness import db, overrides, owners, retrying, user_keys
 from meta_harness.planner import key_check
 from meta_harness.said import capped
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -34,7 +35,7 @@ class KeyIn(BaseModel):
     key: str = Field(min_length=1, max_length=500)
 
 
-class ProfileError(RuntimeError):
+class ProfileError(errors.OutsideError, RuntimeError):
     """A user's model profile could not be registered with the gateway. The message says what to do."""
 
 

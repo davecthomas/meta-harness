@@ -43,6 +43,7 @@ from meta_harness.supervisor import failures
 from meta_harness.planner.tracker import Issue, ref_for, task_text
 from meta_harness.run_service import provenance, writing
 from meta_harness.tasks.client import TaskApiError, TaskClient
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -80,7 +81,7 @@ WITHHELD = (
 REFUSED = "the issue tracker refused"
 
 
-class PlanError(RuntimeError):
+class PlanError(errors.OutsideError, RuntimeError):
     """The plan cannot be used as asked. The message says why, for the operator."""
 
 

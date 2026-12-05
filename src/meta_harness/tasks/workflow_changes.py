@@ -12,12 +12,13 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from meta_harness import errors
 
 # The longest change a person is asked to approve. A longer one would be approved unread.
 MAX_DIFF_CHARS = 100_000
 
 
-class ChangeError(RuntimeError):
+class ChangeError(errors.OutsideError, RuntimeError):
     """An approval that cannot be given. The message says what to do."""
 
 

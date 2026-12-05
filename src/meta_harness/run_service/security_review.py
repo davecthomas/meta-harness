@@ -26,6 +26,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from meta_harness.tasks.workflow_changes import MAX_DIFF_CHARS, plainly
+from meta_harness import errors
 
 TEMPLATE = "security-v2"
 # How many fix runs a task gets for what a security review refused, until a person acts on the task. A second
@@ -36,7 +37,7 @@ MAX_FINDINGS = 10
 MAX_FILES = 3000
 
 
-class ReviewError(RuntimeError):
+class ReviewError(errors.OutsideError, RuntimeError):
     """The change cannot be reviewed, so it has not passed. The message says why."""
 
 

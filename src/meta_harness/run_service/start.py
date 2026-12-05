@@ -22,6 +22,7 @@ from meta_harness.run_service.shared import (
     RunTaskResult,
 )
 from meta_harness.run_service.workflows import RunTask
+from meta_harness import errors
 
 # The longest one RunTask workflow lives: longer than any wait inside it. A workflow holds for budget for
 # up to a day and waits on an operator's review with no limit of its own, so a six-hour limit, as this was,
@@ -31,7 +32,7 @@ from meta_harness.run_service.workflows import RunTask
 EXECUTION_TIMEOUT = timedelta(hours=72)
 
 
-class AlreadyStarted(RuntimeError):
+class AlreadyStarted(errors.NotNow, RuntimeError):
     pass
 
 

@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, problems
 from meta_harness.health import rules
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.health")
 
@@ -463,11 +464,11 @@ def sweep(
         log.error("system health could not be worked out this pass: %s. It is tried again at the next", err)
 
 
-class NotFound(LookupError):
+class NotFound(errors.NotThere, LookupError):
     """No problem has that signature this week."""
 
 
-class Refused(ValueError):
+class Refused(errors.NotNow, ValueError):
     """What the sysadmin asked cannot be done to the problem as it stands: the message says why and what to do."""
 
 

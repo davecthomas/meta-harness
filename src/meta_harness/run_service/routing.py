@@ -38,6 +38,7 @@ from ai_api_unified.routing.router_config import load_router_config
 
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.shared import Candidate
+from meta_harness import errors
 
 PROFILES_PATH = Path(os.environ.get("HARNESS_PROFILES") or REPO_ROOT / "config" / "harness_profiles.json")
 DEFAULT_IMAGE = os.environ.get("HARNESS_IMAGE", "harness-pi:dev")
@@ -67,7 +68,7 @@ def replace_engine(pair: str) -> str:
     return f"{head}/{REPLACED_ENGINES[engine]}:{model}"
 
 
-class CandidateError(ValueError):
+class CandidateError(errors.SettingError, ValueError):
     """A tier candidate or pin that names no harness profile, or is not a harness pair."""
 
 

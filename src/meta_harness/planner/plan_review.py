@@ -37,6 +37,7 @@ from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.planner import planning, plans, specs
 from meta_harness.planner.tracker import task_text
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -54,7 +55,7 @@ _KIND = re.compile(r"^\s*\[(\w+)\]\s*")
 _CHANGE = re.compile(r"\n?\s*Change:\s*", re.IGNORECASE)
 
 
-class ReviewError(RuntimeError):
+class ReviewError(errors.OutsideError, RuntimeError):
     """The review cannot be done as asked. The message says why and what to do, for the operator."""
 
 

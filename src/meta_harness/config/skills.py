@@ -37,6 +37,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness import errors
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 # What one skill may hold. A skill is instructions and small scripts; anything bigger is not one.
@@ -52,7 +53,7 @@ SKIPPED = {".git", "__pycache__", "node_modules", ".venv"}
 LOCKED_FILE = "locked.json"
 
 
-class SkillError(ValueError):
+class SkillError(errors.YoursToFix, ValueError):
     """A skill that cannot be read or imported. The message says why."""
 
 

@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+from meta_harness import errors
 
 # Where an issue stands, in the words every tracker's adapter maps to its own: an issue no one has started,
 # one whose task is running, one whose pull request is open for review, and one that is done.
@@ -42,7 +43,7 @@ class Marked:
         self.refs: set[tuple[str, str]] = set()
 
 
-class TrackerError(RuntimeError):
+class TrackerError(errors.OutsideError, RuntimeError):
     """A tracker call failed. `retryable` is False when repeating it would fail the same way; `status` is the
     tracker's HTTP status when it answered with one."""
 

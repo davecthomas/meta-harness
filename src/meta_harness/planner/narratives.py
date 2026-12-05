@@ -38,6 +38,7 @@ from meta_harness.events.client import stable_event_id
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import assignees, drafting, overview, planning, plans, store, updates, voice
 from meta_harness.supervisor import ledger
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -84,7 +85,7 @@ OVERVIEW_PROMPT = (
 )
 
 
-class NarrativeError(RuntimeError):
+class NarrativeError(errors.OutsideError, RuntimeError):
     """A narrative could not be written, and none is stored to serve in its place."""
 
 

@@ -48,6 +48,7 @@ from typing import Any
 from meta_harness import acting, local_repos, outbound, retrying
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.run_service")
 
@@ -90,7 +91,7 @@ PR_URL_PATTERN = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.
 CHECK_SUMMARY_CHARS = 2000
 
 
-class CodeHostError(RuntimeError):
+class CodeHostError(errors.OutsideError, RuntimeError):
     """A git command or code-host call failed. `retryable` is False when repeating it would fail the same way."""
 
     def __init__(self, message: str, retryable: bool = True, status: int | None = None) -> None:
@@ -216,7 +217,7 @@ class WorkflowChange:
     diff: str
 
 
-class ApprovalNeeded(Exception):
+class ApprovalNeeded(errors.NotNow):
     """A push changes workflow files, and nobody has approved that change. Nothing was pushed."""
 
     def __init__(self, change: WorkflowChange, branch: str = "", base: str = "") -> None:

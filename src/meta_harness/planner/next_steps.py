@@ -44,6 +44,7 @@ from meta_harness import db, outbound
 from meta_harness.events.client import stable_event_id
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import narratives, overview, specs, updates
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -111,7 +112,7 @@ PROMPT = (
 )
 
 
-class NextStepsError(RuntimeError):
+class NextStepsError(errors.OutsideError, RuntimeError):
     """The next steps could not be written, and none are stored to serve in their place."""
 
 

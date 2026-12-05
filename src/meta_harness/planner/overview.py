@@ -54,6 +54,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import actions, drafting, planning, store, updates, voice
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -220,7 +221,7 @@ MAX_DETAIL = 300
 MAX_QUESTION = 2000
 
 
-class OverviewError(RuntimeError):
+class OverviewError(errors.OutsideError, RuntimeError):
     """A report could not be written. The message says why."""
 
 

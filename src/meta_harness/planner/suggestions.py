@@ -33,6 +33,7 @@ from meta_harness.said import capped
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import planning, plans, split_rule, updates, voice
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -75,7 +76,7 @@ ASSESS_PROMPT = (
 )
 
 
-class SuggestionError(RuntimeError):
+class SuggestionError(errors.OutsideError, RuntimeError):
     """A suggestion could not be made, accepted or dismissed. The message says why and what to do."""
 
 

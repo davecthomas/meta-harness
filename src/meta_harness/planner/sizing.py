@@ -57,6 +57,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import split_rule
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness import errors
 
 PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
 log = logging.getLogger("meta_harness.planner")
@@ -141,7 +142,7 @@ def system_prompt() -> str:
     return " ".join([SYSTEM_PROMPT, *split_rule.prompt_lines(split_rule.max_parts())])
 
 
-class SizingError(RuntimeError):
+class SizingError(errors.OutsideError, RuntimeError):
     pass
 
 

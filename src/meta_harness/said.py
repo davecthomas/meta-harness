@@ -22,6 +22,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI, Request
+
+from meta_harness import errors
 from fastapi.exception_handlers import http_exception_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -615,6 +617,8 @@ def install_scrubber(app: FastAPI) -> None:
             err = StarletteHTTPException(err.status_code, scrub_detail(err.detail), headers=err.headers)
         return await http_exception_handler(request, err)
 
+    # An error of the one family (meta_harness.errors) that reaches the edge answers by its kind.
+    app.add_exception_handler(errors.MuxxyError, errors.answer)
     app.state.scrubs_details = True
 
 

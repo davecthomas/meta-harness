@@ -18,9 +18,10 @@ from meta_harness.planner import assignees, ready, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import provenance, writing
 from meta_harness.trackers.base import TrackerError
+from meta_harness import errors
 
 
-class SplitRefused(Exception):
+class SplitRefused(errors.NotNow):
     """A split that did not happen, or happened only partly. status is the HTTP status for an API to answer
     with; the message says why and what to do."""
 

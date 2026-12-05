@@ -1,0 +1,124 @@
+"""The one error family (meta_harness.errors): each kind's answer at the API edge, its failure at the activity
+edge and its mark for Muxxy Health, and the ratchet that keeps every error class in the family."""
+
+import ast
+import logging
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from meta_harness import errors, problems, said
+from meta_harness.run_service import errors_interceptor
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
+BUILTIN = {"Exception", "RuntimeError", "ValueError", "LookupError", "KeyError", "PermissionError", "OSError"}
+# Error classes outside the family. The list only shrinks: a new error class derives from a kind.
+NOT_MOVED: set[str] = set()
+
+
+class Full(errors.NotNow):
+    """A feature's own error, as a feature writes one."""
+
+
+def _client() -> TestClient:
+    app = FastAPI()
+    said.install_scrubber(app)
+
+    @app.get("/{which}")
+    def raises(which: str) -> None:
+        raise {
+            "yours": errors.YoursToFix("The name is taken.", "Choose another name."),
+            "gone": errors.NotThere("No goal has that id. Open Goals to find it."),
+            "full": Full("The queue is full. Try again when a task ends."),
+            "setting": errors.SettingError("No model key is saved.", "Add one in Settings, Model keys."),
+            "outside": errors.OutsideError("GitHub did not answer. Try again in a minute."),
+            "fault": errors.Fault("A task has two owners. Tell a sysadmin."),
+        }[which]
+
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.mark.parametrize(
+    ("which", "status", "kind"),
+    [
+        ("yours", 422, "yours"),
+        ("gone", 404, "yours"),
+        ("full", 409, "yours"),
+        ("setting", 409, "setting"),
+        ("outside", 502, "outside"),
+        ("fault", 500, "fault"),
+    ],
+)
+def test_an_error_answers_with_its_kinds_status_and_keeps_detail(which, status, kind):
+    answer = _client().get(f"/{which}")
+    assert answer.status_code == status
+    body = answer.json()
+    assert body["kind"] == kind
+    assert isinstance(body["detail"], str) and body["detail"]
+
+
+def test_what_and_do_make_one_text_with_the_remedy_last():
+    err = errors.SettingError("No model key is saved.", "Add one in Settings, Model keys.")
+    assert str(err) == "No model key is saved. Add one in Settings, Model keys."
+    assert _client().get("/setting").json()["detail"].endswith("Add one in Settings, Model keys.")
+    assert _client().get("/full").json()["error"] == "Full"
+
+
+def test_an_activity_fails_with_the_class_name_and_retries_only_what_a_retry_can_help():
+    setting = errors_interceptor.as_activity(errors.SettingError("No key."))
+    outside = errors_interceptor.as_activity(errors.OutsideError("No answer."))
+    assert (setting.type, setting.non_retryable) == ("SettingError", True)
+    assert (outside.type, outside.non_retryable) == ("OutsideError", False)
+
+    class Known(errors.OutsideError):
+        activity_type = "GatewayUnavailable"
+
+    assert errors_interceptor.as_activity(Known("x")).type == "GatewayUnavailable"
+
+
+def _record(*args: object, extra: dict | None = None) -> logging.LogRecord:
+    record = logging.LogRecord("meta_harness.x", logging.ERROR, "x.py", 1, "failed: %s", args, None)
+    for key, value in (extra or {}).items():
+        setattr(record, key, value)
+    return record
+
+
+def test_a_log_line_takes_its_mark_from_the_error_it_carries():
+    assert problems.mark(_record(errors.SettingError("No key."))) == "setup"
+    assert problems.mark(_record(errors.Fault("Two owners."))) == "defect"
+    assert problems.mark(_record(errors.OutsideError("No answer."))) is None
+    assert problems.mark(_record(errors.SettingError("No key."), extra={"problem": "work"})) == "work"
+    assert problems.mark(_record("plain text")) is None
+
+
+def _outside_the_family() -> set[str]:
+    found = set()
+    for path in sorted(SRC.rglob("*.py")):
+        if path.name == "errors.py" and path.parent == SRC:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            # A private class is a signal inside its module, never an error a person meets.
+            if not isinstance(node, ast.ClassDef) or node.name.startswith("_"):
+                continue
+            names = {getattr(b, "id", getattr(b, "attr", "")) for b in node.bases}
+            family = any(isinstance(b, ast.Attribute) and getattr(b.value, "id", "") == "errors" for b in node.bases)
+            if names & BUILTIN and not family:
+                found.add(f"{path.relative_to(SRC)}: {node.name}")
+    return found
+
+
+def test_every_error_class_derives_from_a_kind():
+    found = _outside_the_family()
+    added = sorted(found - NOT_MOVED)
+    assert not added, (
+        f"derive each from a kind in meta_harness.errors (YoursToFix, SettingError, OutsideError, Fault): {added}"
+    )
+    assert not sorted(NOT_MOVED - found), "take what has moved out of NOT_MOVED"
+
+
+def test_every_service_installs_both_translators():
+    assert errors.MuxxyError in _client().app.exception_handlers
+    worker = (SRC / "run_service" / "worker.py").read_text(encoding="utf-8")
+    assert "ErrorsInterceptor()" in worker

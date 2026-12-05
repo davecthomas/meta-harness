@@ -39,6 +39,7 @@ from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
 from meta_harness.supervisor import failures
 from meta_harness.said import capped
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -161,7 +162,7 @@ def written_true(written: "Written", found: dict[str, Any]) -> None:
         )
 
 
-class UpdateError(RuntimeError):
+class UpdateError(errors.OutsideError, RuntimeError):
     """An update could not be written. The message says why."""
 
 

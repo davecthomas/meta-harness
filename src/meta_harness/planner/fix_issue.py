@@ -47,6 +47,7 @@ from meta_harness.run_service.provenance import ISSUE, Provenance
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError, check_section
 from meta_harness.said import capped
+from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -96,7 +97,7 @@ SYSTEM_PROMPT = (
 )
 
 
-class FixError(RuntimeError):
+class FixError(errors.OutsideError, RuntimeError):
     """A fix could not be drafted. The message says why and what to do."""
 
 

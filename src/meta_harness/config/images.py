@@ -17,12 +17,13 @@ from typing import Any
 
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.routing import DEFAULT_IMAGE
+from meta_harness import errors
 
 # What samples/temporal-run-task/Makefile builds the harness image from when HARNESS_DIR is not set.
 DEFAULT_DIR = REPO_ROOT / "images" / "harness-pi"
 
 
-class ImagesUnreadable(Exception):
+class ImagesUnreadable(errors.OutsideError):
     """The harness image's build directory cannot be read, so the built images cannot be listed."""
 
 

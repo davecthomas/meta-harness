@@ -49,6 +49,7 @@ from meta_harness.run_service.activities import (
     wait_merge_checks,
 )
 from meta_harness.run_service.acting_interceptor import ActingInterceptor
+from meta_harness.run_service.errors_interceptor import ErrorsInterceptor
 from meta_harness.run_service.base_activities import bring_base
 from meta_harness.run_service.base_checks import known_base_checks, run_base_checks
 from meta_harness.run_service.budget_activities import budget_hold, goal_budget, goal_parallel_budget
@@ -135,7 +136,7 @@ async def main() -> None:
         client,
         task_queue=TASK_QUEUE,
         workflows=[RunTask],
-        interceptors=[ActingInterceptor()],
+        interceptors=[ActingInterceptor(), ErrorsInterceptor()],
         activities=[
             prepare,
             route,
