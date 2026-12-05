@@ -338,6 +338,9 @@ KINDS: dict[str, Kind] = {
         "The merge of {pr} has waited a day on {on}.", "Press Restart checks to start its checks again, or Merge."
     ),
     "merge_waiting": Kind("The merge of {pr} waits on {on}.", "Muxxy merges it once they are done."),
+    "merge_off_hours": Kind(
+        "{pr} merges at {opens}.", "System health fixes merge in off hours, so their deploy lands outside work hours."
+    ),
     "merge_refused": Kind(
         "GitHub says {pr} can merge, and refused the merge when Muxxy asked.",
         "Press Merge to try again: if GitHub refuses, the task's page says why.",

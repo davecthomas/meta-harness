@@ -148,6 +148,13 @@ export const adminApi = {
     call<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "PATCH", body: JSON.stringify({ role }) }),
   deprovisionUser: (email: string) => call<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "DELETE" }),
   health: () => call<HealthList>("/v1/sysadmin/health"),
+  // Which of the week's defects these lines for a high defect would make high, saving nothing.
+  healthPreview: (lines: { per_day: number; spread: number; hours: number }) =>
+    call<{ high: { signature: string; service: string; says: string; high_now: boolean }[]; defects: number }>(
+      `/v1/sysadmin/health-preview?per_day=${lines.per_day}&spread=${lines.spread}&hours=${lines.hours}`,
+    ),
+  // Who System health's issues go to: the account picked, or the sysadmin's own, matched by email.
+  healthAssignee: () => call<{ account: string; matched: boolean }>("/v1/sysadmin/health-assignee"),
   dismissProblem: (signature: string, holdFor: string, reason: string) =>
     call<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason }) }),
   undismissProblem: (signature: string) =>

@@ -27,7 +27,7 @@ ROOT = _as("root@example.com", "admin")
 HEALTH = Settings(
     suggestions=True, file_issues="ask", auto_start="off", tracker="jira", project="VL", issue_type="Bug",
     label="muxxy-sysadmin-system-health", assignee="acct-1", repo="o/muxxy", lines=rules.Lines(),
-    monthly_budget=Decimal("200"), starts_per_day=3, level="standard",
+    monthly_budget=Decimal("200"), level="standard",
 )  # fmt: skip
 
 

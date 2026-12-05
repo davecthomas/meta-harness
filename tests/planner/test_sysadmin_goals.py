@@ -56,7 +56,7 @@ def _settings(**changed) -> Settings:
     chosen = {
         "suggestions": True, "file_issues": "ask", "auto_start": "off", "tracker": "", "project": "",
         "issue_type": "Bug", "label": "muxxy-sysadmin-system-health", "assignee": "", "repo": REPO,
-        "lines": rules.Lines(), "monthly_budget": Decimal("200"), "starts_per_day": 3, "level": "standard",
+        "lines": rules.Lines(), "monthly_budget": Decimal("200"), "level": "standard",
     }  # fmt: skip
     return Settings(**{**chosen, **changed})
 

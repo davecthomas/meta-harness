@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Group, Stack, Text } from "@mantine/core";
+import { Said } from "../../components/Said";
+import { Anchor, Badge, Group, Stack, Text } from "@mantine/core";
+import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
@@ -30,6 +32,50 @@ type Choice = { value: string; label: string };
 type List = { choices: Choice[] | null; error: string | null; none?: boolean };
 
 // Reads a list when what it depends on changes; key "" reads nothing: there is no list.
+// The schedule as shipped (config/system_health.json), which a document that names none uses.
+const SCHEDULE = { timezone: "America/Chicago", off_hours: { from: 19, to: 5 }, quiet: { from: 0, to: 4 } };
+type Schedule = typeof SCHEDULE;
+// Each hour of the day as people say it, as health/schedule.py's `clock` does.
+const hourName = (hour: number) => (hour === 0 ? "midnight" : hour === 12 ? "noon" : `${hour % 12} ${hour < 12 ? "AM" : "PM"}`);
+const HOURS = Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: hourName(hour) }));
+// Every time zone the browser knows, with the shipped one first for a browser that lists none.
+const ZONES: string[] = Array.from(new Set([SCHEDULE.timezone, ...((Intl as any).supportedValuesOf?.("timeZone") ?? [])]));
+
+// What the lines being edited would make high among this week's defects, before they are saved.
+function HighPreview({ high }: { high?: Record<string, unknown> }) {
+  const [per_day, spread, hours] = ["per_day", "spread", "hours"].map((line) => Number(high?.[line]));
+  const valid = [per_day, spread, hours].every((n) => Number.isInteger(n) && n >= 1);
+  const [found, setFound] = useState<Awaited<ReturnType<typeof adminApi.healthPreview>> | null>(null);
+  useEffect(() => {
+    if (!valid) {
+      setFound(null);
+      return;
+    }
+    let stale = false;
+    adminApi.healthPreview({ per_day, spread, hours }).then((r) => !stale && setFound(r), () => !stale && setFound(null));
+    return () => {
+      stale = true;
+    };
+  }, [valid, per_day, spread, hours]);
+  if (!found) return null;
+  const n = found.high.length;
+  return (
+    <Stack gap={2} data-testid="high-preview">
+      <Text size="sm" c="dimmed">
+        {found.defects === 0
+          ? "No defects this week to try these values on."
+          : `With these values, ${n} of this week's ${found.defects} ${found.defects === 1 ? "defect is" : "defects are"} high${n ? ":" : "."}`}
+      </Text>
+      {found.high.slice(0, 5).map((p) => (
+        <Anchor key={p.signature} component={Link} to="/sysadmin/health" size="sm" lineClamp={1}>
+          {p.service}: <Said raw={p.says} inline />
+        </Anchor>
+      ))}
+      {n > 5 && <Text size="sm" c="dimmed">and {n - 5} more</Text>}
+    </Stack>
+  );
+}
+
 function useList(key: string, read: () => Promise<Choice[]>): List {
   const [list, setList] = useState<List>({ choices: null, error: null });
   useEffect(() => {
@@ -164,9 +210,19 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
     ),
   );
   const where = project || tracker;
+  // While no one is picked: the sysadmin's own account, which the planner matches by email.
+  const [matched, setMatched] = useState<{ account: string; matched: boolean } | null>(null);
+  useEffect(() => {
+    let stale = false;
+    adminApi.healthAssignee().then((found) => !stale && setMatched(found), () => !stale && setMatched(null));
+    return () => {
+      stale = true;
+    };
+  }, [tracker, project]);
   // Another tracker or project has its own issue types and people: the old ones are cleared with the change.
   const elsewhere = { project: "", issue_type: "", assignee: "" };
   const suggesting = doc.suggestions !== false;
+  const schedule: Schedule = { ...SCHEDULE, ...(doc.schedule ?? {}), off_hours: { ...SCHEDULE.off_hours, ...(doc.schedule?.off_hours ?? {}) }, quiet: { ...SCHEDULE.quiet, ...(doc.schedule?.quiet ?? {}) } };
 
   return (
     <Facts
@@ -261,7 +317,16 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
           "Assignee",
           <Stack gap={4}>
             <ListField label="Assignee" what="person" where={where} path={["assignee"]} staging={s} list={people} empty="No one yet" optional />
-            {!doc.assignee && <Text size="sm" c="orange">Filing and starting fixes wait until you pick someone.</Text>}
+            {!doc.assignee && matched?.account && (
+              <Text size="sm" c="dimmed" data-testid="assignee-matched">
+                Goes to {people.choices?.find((p) => p.value === matched.account)?.label ?? "your account"}, matched by your email.
+              </Text>
+            )}
+            {!doc.assignee && matched && !matched.account && (
+              <Text size="sm" c="orange" data-testid="assignee-unmatched">
+                No account on {where} matches your email. Filing and starting fixes wait until you pick someone.
+              </Text>
+            )}
           </Stack>,
           "Who System health issues are assigned to.",
         ],
@@ -304,6 +369,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
               <Text size="sm">•</Text>
               <Text size="sm">The scheduler or run service logged it as an error in the last 24 hours</Text>
             </Group>
+            <HighPreview high={doc.high} />
           </Stack>,
         ],
         [
@@ -324,20 +390,46 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
           "The most System health may spend by itself in a month. Each goal's budget is the task policy's max_goal_usd.",
         ],
         [
-          "Fixes started in a day",
+          "Time zone",
           <InlineField
-            kind="number"
-            label="Fixes started in a day"
-            value={doc.starts_per_day ?? null}
-            min={0}
-            decimalScale={0}
-            changed={changed(s, ["starts_per_day"])}
-            reasons={s.reasons("starts_per_day")}
+            kind="select"
+            label="Time zone"
+            value={schedule.timezone}
+            data={ZONES.map((zone) => ({ value: zone, label: zone }))}
+            searchable
+            changed={changed(s, ["schedule", "timezone"])}
+            reasons={s.reasons("schedule.timezone")}
             readOnly={s.readOnly}
-            onCommit={(v) => s.stage(["starts_per_day"], v ?? undefined)}
+            onCommit={(v) => s.stage(["schedule"], { ...schedule, timezone: v ?? SCHEDULE.timezone })}
           />,
-          "The most fixes that start on their own in a day.",
+          "The zone the two windows' hours are in.",
         ],
+        ...(
+          [
+            ["off_hours", "Off hours", "Fix goals may also use task slots users leave free, and a fix's pull request merges only then."],
+            ["quiet", "Quiet hours", "While no user's task runs, fix goals may use every task slot."],
+          ] as const
+        ).map(([name, label, help]): [string, ReactNode, string] => [
+          label,
+          <Group gap={6} wrap="nowrap" align="center" data-testid={`schedule-${name}`}>
+            {(["from", "to"] as const).map((end) => (
+              <Group key={end} gap={6} wrap="nowrap" align="center">
+                <Text size="sm">{end === "from" ? "From" : "to"}</Text>
+                <InlineField
+                  kind="select"
+                  label={`${label} ${end}`}
+                  value={String(schedule[name][end])}
+                  data={HOURS}
+                  changed={changed(s, ["schedule", name, end])}
+                  reasons={end === "from" ? s.reasons(`schedule.${name}`) : []}
+                  readOnly={s.readOnly}
+                  onCommit={(v) => s.stage(["schedule"], { ...schedule, [name]: { ...schedule[name], [end]: Number(v ?? schedule[name][end]) } })}
+                />
+              </Group>
+            ))}
+          </Group>,
+          help,
+        ]),
         [
           "Level",
           <Stack gap={4}>

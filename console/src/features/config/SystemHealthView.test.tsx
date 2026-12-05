@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
@@ -24,7 +25,6 @@ const DOC = {
   assignee: "",
   high: { per_day: 20, spread: 3, hours: 6 },
   monthly_budget: "200.00",
-  starts_per_day: 3,
   level: "standard",
 };
 
@@ -41,10 +41,11 @@ function respond(body: unknown, status = 200) {
 
 const GITHUB = { scheme: "github", title: "GitHub Issues", configured: true, goal_settings: [] };
 
-function show(document: Record<string, any> = DOC, reasons: string[] = [], labels: "ok" | "down" = "ok", staged: [unknown[], unknown][] = [], ownRepo = "o/r") {
+function show(document: Record<string, any> = DOC, reasons: string[] = [], labels: "ok" | "down" = "ok", staged: [unknown[], unknown][] = [], ownRepo = "o/r", matched = "") {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
+    if (url === "/v1/sysadmin/health-assignee") return respond({ account: document.assignee || matched, matched: !document.assignee && !!matched });
     if (url === "/v1/sysadmin/health") return respond({ repo: ownRepo, problems: [], quiet: [] });
     if (url === "/v1/me/defaults") return respond({ autonomy_modes: ["ask", "standard", "full", "yolo"] });
     if (url === "/v1/trackers") return respond({ default: "jira", trackers: [JIRA, GITHUB] });
@@ -57,10 +58,15 @@ function show(document: Record<string, any> = DOC, reasons: string[] = [], label
       return respond({ repos: [], labels: [{ label: "ops", total: 1, repos: {}, held: 0, held_by: [] }] });
     }
     if (url === "/v1/repos") return respond({ repos: [{ name: "o/r" }] });
+    if (url.startsWith("/v1/sysadmin/health-preview")) {
+      const high = url.includes("per_day=20") ? [] : [{ signature: "s-1", service: "planner", says: "could not write its update", high_now: false }];
+      return respond({ high, defects: 4 });
+    }
     return respond({});
   });
   render(
     <MantineProvider theme={theme}>
+      <MemoryRouter>
       <SystemHealthView
         staging={{
           document,
@@ -69,6 +75,7 @@ function show(document: Record<string, any> = DOC, reasons: string[] = [], label
           reasons: (target) => reasons.filter((r) => reasonTarget("system_health", document, r) === target),
         }}
       />
+      </MemoryRouter>
     </MantineProvider>,
   );
   return asked;
@@ -80,11 +87,17 @@ test("the settings show the tracker, project and person by name, and say filing 
   expect(await screen.findByText("Voltron (VL)")).toBeTruthy();
   expect(screen.getByText("Bug")).toBeTruthy();
   expect(screen.getByText(SHIPPED_LABEL)).toBeTruthy();
-  expect(screen.getByText("Filing and starting fixes wait until you pick someone.")).toBeTruthy();
+  expect((await screen.findByTestId("assignee-unmatched")).textContent).toBe("No account on VL matches your email. Filing and starting fixes wait until you pick someone.");
   // The lists are asked of the tracker for the project picked.
   await waitFor(() => expect(asked).toContain("/v1/trackers/jira/choices/issue_type?project=VL"));
   expect(asked).toContain("/v1/trackers/jira/choices/assignee?project=VL");
   expect(asked.some((url) => url.startsWith("/v1/labels") && url.includes("tracker=jira"))).toBe(true);
+});
+
+test("with no one picked, the settings say the issues go to the sysadmin's own account", async () => {
+  show(DOC, [], "ok", [], "o/r", "acc-ana");
+  expect((await screen.findByTestId("assignee-matched")).textContent).toBe("Goes to Ana, matched by your email.");
+  expect(screen.queryByTestId("assignee-unmatched")).toBeNull();
 });
 
 test("a saved person or issue type the tracker no longer lists is marked", async () => {
@@ -187,4 +200,24 @@ test("when a defect is high reads as one sentence, each line with its number, un
   expect(text).toContain("It hit at least 3 different tasks or goals in the last 24 hours");
   expect(text).toContain("It has gone on for 6 hours straight (a break under 2 hours still counts)");
   expect(text).toContain("The scheduler or run service logged it as an error in the last 24 hours");
+});
+
+test("the lines for a high defect show what they would make high this week, before a save", async () => {
+  show();
+  expect((await screen.findByTestId("high-preview")).textContent).toBe("With these values, 0 of this week's 4 defects are high.");
+  cleanup();
+  show({ ...DOC, high: { per_day: 5, spread: 3, hours: 6 } });
+  const preview = await screen.findByTestId("high-preview");
+  expect(preview.textContent).toContain("With these values, 1 of this week's 4 defects are high:");
+  expect(preview.textContent).toContain("planner: Could not write its update.");
+});
+
+test("the schedule shows its two windows by the clock, and a changed hour is staged with the rest of it", async () => {
+  const staged: [unknown[], unknown][] = [];
+  show(DOC, [], "ok", staged);
+  const off = await screen.findByTestId("schedule-off_hours");
+  expect(off.textContent).toContain("From7 PM");
+  expect(off.textContent).toContain("to5 AM");
+  expect(screen.getByTestId("schedule-quiet").textContent).toContain("Frommidnight");
+  expect(screen.queryByText("Fixes started in a day")).toBeNull();
 });

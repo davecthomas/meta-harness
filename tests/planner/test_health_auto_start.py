@@ -140,22 +140,6 @@ def test_open_sysadmin_goals_at_system_parallel_hold_the_start_and_say_so(monkey
     assert "system_parallel" in _row(second)["auto_held"]
 
 
-def test_starts_per_day_holds_the_start_and_says_so() -> None:
-    first, _ = _filed(filed_at=datetime.now(UTC) - timedelta(hours=2))
-    second, _ = _filed(filed_at=datetime.now(UTC) - timedelta(hours=1))
-    assert len(starting.run(Events(), replace(AUTO, starts_per_day=1))) == 1
-    assert _row(first)["state"] == rules.FIXING
-    assert (
-        "1 fix started on their own in the last 24 hours, the most starts_per_day (1) allows"
-        in _row(second)["auto_held"]
-    )
-    # A start older than 24 hours no longer counts.
-    with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.health_auto_start SET started_at = now() - interval '25 hours'")
-    assert len(starting.run(Events(), replace(AUTO, starts_per_day=1))) == 1
-    assert _row(second)["state"] == rules.FIXING
-
-
 def test_the_months_spend_holds_a_start_that_could_pass_monthly_budget() -> None:
     signature, _ = _filed()
     events = Events()
@@ -233,7 +217,10 @@ def test_the_health_codes_own_problem_never_starts_and_asks_nothing() -> None:
     assert _needs() == []
 
 
-def test_concurrent_sweeps_start_one_goal_per_problem_and_respect_the_limits() -> None:
+def test_concurrent_sweeps_start_one_goal_per_problem_and_respect_the_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    from meta_harness.config import store as config_store
+
+    monkeypatch.setattr(config_store, "system_parallel", lambda: 1)
     _filed(filed_at=datetime.now(UTC) - timedelta(hours=2))
     _filed(filed_at=datetime.now(UTC) - timedelta(hours=1))
     started: list[str] = []
@@ -241,7 +228,7 @@ def test_concurrent_sweeps_start_one_goal_per_problem_and_respect_the_limits() -
 
     def sweep() -> None:
         barrier.wait()
-        started.extend(starting.run(Events(), replace(AUTO, starts_per_day=1)))
+        started.extend(starting.run(Events(), AUTO))
 
     threads = [threading.Thread(target=sweep) for _ in range(4)]
     for thread in threads:
@@ -291,10 +278,13 @@ def test_a_late_or_failed_cost_harvest_holds_every_start() -> None:
     assert len(starting.run(Events(), AUTO)) == 1
 
 
-def test_a_goal_counts_what_the_planner_recorded_when_the_harvest_lags_behind() -> None:
+def test_a_goal_counts_what_the_planner_recorded_when_the_harvest_lags_behind(monkeypatch: pytest.MonkeyPatch) -> None:
+    from meta_harness.config import store as config_store
+
+    monkeypatch.setattr(config_store, "system_parallel", lambda: 1)
     first, _ = _filed(filed_at=datetime.now(UTC) - timedelta(hours=2))
     second, _ = _filed(filed_at=datetime.now(UTC) - timedelta(hours=1))
-    [goal_id] = starting.run(Events(), replace(AUTO, starts_per_day=1))
+    [goal_id] = starting.run(Events(), AUTO)
     with db.connect(autocommit=True) as conn:
         # It spent its whole budget, and no harvest has counted it yet.
         conn.execute("UPDATE planner.goal SET spent_usd = 27.5, status = 'canceled' WHERE id = %s", (goal_id,))

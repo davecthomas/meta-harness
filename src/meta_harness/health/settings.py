@@ -28,6 +28,7 @@ import json
 import logging
 import re
 import subprocess
+import time
 from dataclasses import dataclass
 from functools import cache
 from decimal import Decimal, InvalidOperation
@@ -35,6 +36,7 @@ from typing import Any, Callable
 
 from meta_harness import fallback
 from meta_harness.health import rules
+from meta_harness.health import schedule as fix_schedule
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.trackers.base import TrackerError
@@ -52,7 +54,8 @@ LEVEL_NAMES = {"ask": "Chill", "standard": "Standard", "full": "Assertive", "yol
 # Settings this kind no longer has, since the system holds them already: a document that names one still loads,
 # and the key is ignored. The repo is the deployment's own, the budget the task policy's, and the level replaced
 # autonomy and auto_merge.
-REMOVED = frozenset({"repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode"})
+# starts_per_day went with the schedule: the slots kept for fix goals run them at all times.
+REMOVED = frozenset({"repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day"})
 SHIPPED_LABEL = "muxxy-sysadmin-system-health"
 # The most a month of System health may spend: a hard cap, as every spend limit is.
 MAX_MONTHLY_USD = Decimal("1000")
@@ -98,6 +101,11 @@ def off_saying(reasons: tuple[str, ...] | list[str]) -> str:
 # What the tracker's lists turned off, by setting, as the name checked and why: written by check_lists, read by
 # current while the setting still holds that name.
 _LISTED: dict[str, tuple[str, str]] = {}
+# The sysadmin's own tracker account while no assignee is picked, by (tracker, project): the account, "" when no
+# account matched, and when it was looked for. Written by match_assignee, read by current.
+_MATCHED: dict[tuple[str, str], tuple[str, float]] = {}
+# How long a search that matched no account stands before the tracker is asked again.
+MATCH_SECONDS = 600.0
 # Sends this process's settings report again (fallback.checked), so Needs you follows a change; None until installed.
 _report: Callable[[], object] | None = None
 
@@ -119,7 +127,8 @@ class Settings:
     project: str
     issue_type: str
     label: str
-    # Empty until a sysadmin picks their own tracker account: filing and automatic start wait for it.
+    # The account picked, or while none is picked the sysadmin's own, matched by email (match_assignee). Empty
+    # while none is picked and none matched: filing and automatic start wait for it.
     assignee: str
     # The repo the deployment runs from, as the registry spells it (own_repo): where a fix goes, and where GitHub
     # issues are filed. Not a setting. Empty while it is not registered: filing and automatic start wait for it.
@@ -127,7 +136,6 @@ class Settings:
     lines: rules.Lines
     # The hard cap on what System health spends by itself in a month, read through starting.over_monthly_budget.
     monthly_budget: Decimal
-    starts_per_day: int
     # The level a fix goal works at, one of LEVELS.
     level: str
     # False while a setting that is not safe to default is bad or unset: nothing is filed or started.
@@ -140,6 +148,10 @@ class Settings:
     wrong: tuple[str, ...] = ()
     # Why Muxxy's own repo keeps it off, saying what to do; empty when the registry holds it.
     repo_missing: str = ""
+    # Whether the assignee is the sysadmin's matched account, with none picked.
+    assignee_matched: bool = False
+    # When fix goals may use more task slots, and when their fixes merge (health/schedule.py).
+    schedule: fix_schedule.Schedule = fix_schedule.SHIPPED
 
 
 def shipped() -> dict[str, Any]:
@@ -276,7 +288,7 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
         "assignee",
         "high",
         "monthly_budget",
-        "starts_per_day",
+        "schedule",
         "level",
         *REMOVED,
     }
@@ -328,10 +340,7 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
             f'monthly_budget must be an amount above 0 and at most {MAX_MONTHLY_USD}, such as "200.00": the most '
             "System health may spend by itself in a month"
         )
-    if not _whole(document.get("starts_per_day"), 0):
-        found["starts_per_day"] = (
-            "starts_per_day must be a whole number, 0 or more: how many fixes may start on their own in a day"
-        )
+    found.update(fix_schedule.problems(document.get("schedule")))
     level = document.get("level", "standard")
     if level not in LEVELS:
         named = ", ".join(f"{value} ({LEVEL_NAMES[value]})" for value in LEVELS)
@@ -391,11 +400,13 @@ def read(
     defaulted: Callable[..., Any] = _fell_back,
     off: Callable[[str, Any, str], None] = _turned_off,
     listed: dict[str, str] | None = None,
+    matched: str = "",
 ) -> Settings:
     """The settings from a document, never refused: a bad safe setting as its default (defaulted records it), and
     any other bad one, or a name the tracker's list lacks (listed), as System health off (off records it). A
     setting it turns off reads as the shipped value, which nothing uses while it is off. The repo is Muxxy's own,
-    from others' repos document (own_repo); one the registry lacks turns System health off too."""
+    from others' repos document (own_repo); one the registry lacks turns System health off too. matched: the
+    sysadmin's own tracker account, which is the assignee while the document picks none."""
     found = problems(document, others)
     if not isinstance(document, dict):
         document = {}
@@ -411,10 +422,11 @@ def read(
         for name in PICKED
         if name not in stopping
         and not document.get(name)
+        and not (name == "assignee" and matched)
         and (name not in ("project", "issue_type") or _takes_project(document))
     ]
     for name in unset:
-        off(name, _value(document, name), f"{name} is not set yet")
+        off(name, _value(document, name), _unset_why(name))
     repo, repo_missing = own_repo(others.get("repos"))
     if repo_missing:
         off(OWN_REPO, origin(), repo_missing)
@@ -444,24 +456,39 @@ def read(
         project=str(kept("project") or ""),
         issue_type=str(kept("issue_type") or ""),
         label=str(kept("label") or ""),
-        assignee=str(kept("assignee") or ""),
+        assignee=str(kept("assignee") or "") or ("" if "assignee" in stopping else matched),
         repo=repo,
         lines=lines,
         monthly_budget=Decimal(str(kept("monthly_budget"))),
-        starts_per_day=kept("starts_per_day"),
         level=str(kept("level")),
         enabled=not stopping and not unset and not repo_missing,
         off_because=tuple(
             [
                 *stopping.values(),
-                *(f"{name} is not set yet" for name in unset),
+                *(_unset_why(name) for name in unset),
                 *([repo_missing] if repo_missing else []),
             ]
         ),
         unset=tuple(unset),
         wrong=tuple(stopping),
         repo_missing=repo_missing,
+        assignee_matched=bool(matched) and not document.get("assignee") and "assignee" not in stopping,
+        schedule=fix_schedule.read(document.get("schedule")),
     )
+
+
+def _unset_why(name: str) -> str:
+    """Why an empty setting keeps System health off. The assignee's says what was tried first."""
+    if name == "assignee":
+        return "assignee is not set yet: no account on the tracker matches a sysadmin's email"
+    return f"{name} is not set yet"
+
+
+def _match_key(document: Any) -> tuple[str, str]:
+    """What a matched account holds for: the document's tracker and project."""
+    if not isinstance(document, dict):
+        return "", ""
+    return str(document.get("tracker") or ""), str(document.get("project") or "")
 
 
 def _takes_project(document: dict[str, Any]) -> bool:
@@ -494,7 +521,8 @@ def current() -> Settings:
         for name, (given, why) in _LISTED.items()
         if isinstance(document, dict) and document.get(name) == given
     }
-    settings = read(document, _others(), defaulted, off, listed)
+    matched = _MATCHED.get(_match_key(document), ("", 0.0))[0]
+    settings = read(document, _others(), defaulted, off, listed, matched)
     # A setting fixed since it was recorded leaves Needs you.
     for key in set(before) - marked:
         fallback.DEFAULTED.pop(key, None)
@@ -598,3 +626,55 @@ async def check_lists(trackers: Any, settings: Settings | None = None) -> None:
         await asyncio.to_thread(current)
     except Exception as err:  # noqa: BLE001 - the check is a notice; the names are checked again at first use
         log.warning("System health could not check the tracker's lists: %s", err, extra={"problem": "setup"})
+
+
+async def _account(adapter: Any, email: str, scope: dict[str, str]) -> str:
+    """The tracker account with this email, as `assign` takes it: the adapter's own search when it has one
+    (Jira's finds an address it hides), else the person `choices("assignee")` lists by that email."""
+    search = getattr(adapter, "account_for", None)
+    if search is not None:
+        return str(await asyncio.wait_for(search(email, scope), LIST_SECONDS) or "")
+    people = await asyncio.wait_for(adapter.choices("assignee", scope), LIST_SECONDS) or []
+    wanted = email.lower()
+    for person in people:
+        value, label = str(person.get("value") or ""), str(person.get("label") or "")
+        if value.lower() == wanted or f"({wanted})" in label.lower():
+            return value
+    return ""
+
+
+async def match_assignee(trackers: Any, sysadmins: Callable[[], list[str]]) -> None:
+    """While no assignee is picked, finds the sysadmin's own account on the tracker by email, so issues go to
+    them with nothing to set. sysadmins: reads the sysadmins' emails, the first that has an account wins. A match
+    stands until the tracker or project changes; no match is looked for again after MATCH_SECONDS. A tracker
+    that cannot answer is asked again at the next pass. Never raises."""
+    from meta_harness.config import store
+
+    try:
+        document = await asyncio.to_thread(store.current_document, KIND)
+        if not isinstance(document, dict) or document.get("assignee"):
+            return
+        key = _match_key(document)
+        account, at = _MATCHED.get(key, ("", 0.0))
+        if account or (at and time.monotonic() - at < MATCH_SECONDS):
+            return
+        adapter = trackers.adapter(key[0]) if hasattr(trackers, "adapter") else None
+        if adapter is None or not hasattr(adapter, "choices"):
+            return
+        repo, _ = own_repo(None)
+        scope = {"project": key[1]} if key[1] else {"repo": repo}
+        found = ""
+        for email in await asyncio.to_thread(sysadmins):
+            found = await _account(adapter, email, scope)
+            if found:
+                break
+        _MATCHED[key] = (found, time.monotonic())
+        await asyncio.to_thread(current)
+    except Exception as err:  # noqa: BLE001 - the match is a convenience; the next pass looks again
+        log.warning(
+            "System health could not look for the sysadmin's tracker account, so it looks again at its next "
+            "pass: %s: %s",
+            type(err).__name__,
+            err,
+            extra={"problem": "work"},
+        )

@@ -20,7 +20,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, outbound, outside
@@ -100,6 +100,31 @@ def register(
     """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too.
     tracker and events: what File issue writes to and records on. started: what sets a goal Fix it started going,
     as a goal a person creates is (its first sweep); None leaves it to the next timed sweep."""
+
+    @app.get("/v1/sysadmin/health-assignee", dependencies=[Depends(auth.admin_only)])
+    def assignee(who: str = Depends(operator)) -> dict:
+        """Who System health's issues go to now, for the settings page: the account, and whether it is the
+        sysadmin's own, matched by email while none is picked. An empty account means none is picked and none
+        matched."""
+        try:
+            settings = health_settings.current()
+        except Exception as err:  # noqa: BLE001 - the page then shows the saved setting alone
+            raise HTTPException(
+                status_code=503, detail=f"the System health settings could not be read: {err}. Reload the page"
+            ) from err
+        return {"account": settings.assignee, "matched": settings.assignee_matched}
+
+    @app.get("/v1/sysadmin/health-preview", dependencies=[Depends(auth.admin_only)])
+    def preview(
+        per_day: int = Query(ge=1, le=1_000_000),
+        spread: int = Query(ge=1, le=1_000_000),
+        hours: int = Query(ge=1, le=1_000_000),
+        who: str = Depends(operator),
+    ) -> dict:
+        """Which of the week's defects these lines for a high defect would make high, saving nothing: the
+        settings page shows it while the lines are edited."""
+        with app.state.pool.connection() as conn:
+            return store.preview(conn, rules.Lines(per_day=per_day, spread=spread, hours=hours))
 
     @app.get("/v1/sysadmin/health", dependencies=[Depends(auth.admin_only)])
     def health(who: str = Depends(operator)) -> dict:

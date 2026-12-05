@@ -391,3 +391,23 @@ def test_a_problem_says_what_the_tasks_it_named_spent(conn, monkeypatch):
     [shown] = store.listed(conn, now=NOW)
     assert shown["tasks"] == [one, two] and shown["tasks_usd"] == "3.75"
     assert asked == [[one, two]]
+
+
+def test_a_preview_says_which_defects_other_lines_would_make_high_and_saves_nothing(conn):
+    events = Events(
+        [
+            problem(1, 1, "sig-five", count=5, named=[], logger="l", path="p", line=1),
+            problem(2, 1, "sig-one", named=[], logger="l", path="p", line=2),
+            problem(3, 1, "sig-work", count=50, named=["t-61885281a206"], logger="l", path="p", line=3),
+        ]
+    )
+    store.ingest(conn, events)
+    store.refresh(conn, now=NOW)
+    shipped = store.preview(conn, rules.Lines(), NOW)
+    assert shipped == {"high": [], "defects": 2}
+    lower = store.preview(conn, rules.Lines(per_day=5), NOW)
+    assert [(p["signature"], p["high_now"]) for p in lower["high"]] == [("sig-five", False)]
+    # Nothing was saved: the problem is as the sweep left it.
+    assert conn.execute("SELECT priority FROM planner.health_problem WHERE signature = 'sig-five'").fetchone() == (
+        rules.NORMAL,
+    )

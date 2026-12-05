@@ -267,7 +267,7 @@ def start(
             (rules.FIXING, goal["id"], now, by, signature),
         )
         if by == AUTO_START:
-            # Counted against starts_per_day whatever becomes of the problem later.
+            # The record of each goal that started on its own.
             conn.execute(
                 "INSERT INTO planner.health_auto_start (goal_id, signature, started_at) VALUES (%s, %s, %s)",
                 (goal["id"], signature, now),

@@ -1351,3 +1351,16 @@ def test_a_task_shows_its_goals_pause_on_the_next_read_and_the_resume_too(api):
     with db.connect(autocommit=True) as conn:
         conn.execute("UPDATE planner.goal SET status = 'active' WHERE id = %s", (goal_id,))
     assert shown() == ("running",) * 3
+
+
+def test_a_system_health_fixs_merge_is_refused_outside_off_hours_and_says_when_it_merges(api, monkeypatch):
+    from meta_harness.health import schedule
+
+    ready = _ended(api, "ready")
+    monkeypatch.setattr(schedule, "merge_opens", lambda goal: "7 PM Chicago time")
+    refused = api.post(f"/v1/tasks/{ready['id']}/merge", headers=_as(CALLER_KEY))
+    assert refused.status_code == 409
+    assert "Muxxy merges this one at 7 PM Chicago time" in refused.json()["detail"]
+    assert "change the schedule under Configuration, System health" in refused.json()["detail"]
+    monkeypatch.setattr(schedule, "merge_opens", lambda goal: "")
+    assert api.post(f"/v1/tasks/{ready['id']}/merge", headers=_as(CALLER_KEY)).status_code == 202

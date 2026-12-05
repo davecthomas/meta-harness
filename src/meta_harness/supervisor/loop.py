@@ -40,6 +40,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from meta_harness import acting, db, fallback, outside, owners, said, user_keys
+from meta_harness.health import schedule as health_schedule
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness.run_service import code_host
 from meta_harness.run_service.shared import WAITS_FOR_BASE
@@ -384,6 +385,7 @@ class Supervisor:
                 # A planning task is taken up with Plan again, from its goal.
                 stopped_by_switch=bool(task.get("stopped_by_switch")) and task.get("task_type") != "plan",
                 head=pull.head_sha if pull is not None else "",
+                merge_opens=await asyncio.to_thread(health_schedule.merge_opens, goal),
                 merge_refused_at_head=how == "clean"
                 and await asyncio.to_thread(_merge_refused_at, task, pull.head_sha if pull is not None else ""),
                 admitted=admitted,

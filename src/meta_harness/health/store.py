@@ -883,6 +883,33 @@ def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = 
     return rows
 
 
+def preview(conn: psycopg.Connection, lines: rules.Lines, now: datetime | None = None) -> dict[str, Any]:
+    """What these lines would make high, among the week's defects that are not dismissed, saving nothing: the
+    settings page shows it while a sysadmin edits the lines. A defect is judged from its sightings alone, with
+    no memory of having been high, so the answer is the lines' and not the last sweep's. `high`: each defect
+    they make high, the newest first, with whether it is high now. `defects`: how many were judged."""
+    now = now or datetime.now(UTC)
+    with conn.cursor(row_factory=dict_row) as cur:
+        found = cur.execute(
+            f"SELECT signature, service, message, summary, priority FROM planner.health_problem WHERE {CURRENT} "
+            "AND kind = %s AND state <> %s ORDER BY last_seen DESC",
+            (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK, rules.DEFECT, rules.DISMISSED),
+        ).fetchall()
+    week = _sightings(conn, now - WEEK)
+    high = [
+        {
+            "signature": p["signature"],
+            "service": p["service"],
+            # Its plain-language summary when one is written (health/summary.py), else its log line.
+            "says": p.get("summary") or p["message"],
+            "high_now": p["priority"] == rules.HIGH,
+        }
+        for p in found
+        if rules.priority(rules.DEFECT, week.get(p["signature"], []), lines, now).priority == rules.HIGH
+    ]
+    return {"high": high, "defects": len(found)}
+
+
 def one(conn: psycopg.Connection, signature: str, now: datetime | None = None) -> dict[str, Any]:
     """One problem as the Health page shows it, with its row as kept (`row`): what filing its issue reads.
 
