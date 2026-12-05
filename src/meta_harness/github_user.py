@@ -12,7 +12,6 @@ as before. A token is encrypted before it is stored and decrypted only to make a
 in an event, or passed into a sandbox.
 """
 
-import os
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
@@ -23,6 +22,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from meta_harness import retrying
 from meta_harness.said import capped
 from meta_harness import errors
+from meta_harness import environment
 
 API = "https://api.github.com"
 AUTHORIZE = "https://github.com/login/oauth/authorize"
@@ -69,7 +69,7 @@ def missing_scopes(scopes: str) -> list[str]:
 
 def settings() -> Settings | None:
     """The OAuth app and the token key, or None when the deployment has none."""
-    found = [os.environ.get(name, "").strip() for name in ENV]
+    found = [environment.by_name(name, "").strip() for name in ENV]
     return Settings(*found) if all(found) else None
 
 
@@ -78,7 +78,7 @@ def check_settings() -> None:
 
     All three settings or none: a client id with no secret signs nobody in, and tokens with no key cannot be
     stored. None at all is a deployment without the feature, which is fine."""
-    found = {name: os.environ.get(name, "").strip() for name in ENV}
+    found = {name: environment.by_name(name, "").strip() for name in ENV}
     missing = [name for name, value in found.items() if not value]
     if missing and len(missing) < len(ENV):
         raise RuntimeError(

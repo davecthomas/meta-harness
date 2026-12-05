@@ -5,12 +5,13 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import overrides, owners, user_keys
+from meta_harness import overrides
 from meta_harness.config import store as config_store
 from meta_harness.planner import planning, voice
 from meta_harness.planner.service import create_app
 
 from .test_planner import Events, FakeTasks, FakeTracker, _no_title, migrated, registry  # noqa: F401
+from meta_harness import work
 
 SYSADMINS = {"voice": {"tone": "casual", "detail": "low"}, "max_usd": "4.00", "max_unasked_usd": "12.00"}
 
@@ -96,7 +97,7 @@ def console():
     )  # fmt: skip
     with TestClient(app) as client:
         yield client
-    owners.ask_as(None)
+    work.Work.from_request(None).begin()
     overrides.forget()
 
 
@@ -126,12 +127,12 @@ def test_a_user_saves_their_overrides_and_work_for_them_reads_their_values(conso
     assert saved.status_code == 200, saved.text
     assert saved.json()["overrides"]["voice"] == {"tone": "formal", "detail": "high"}
     # Work done for her reads her values: her own request, and a sweep of a goal she owns.
-    with user_keys.paying_for(ana):
+    with work.current().paid_by(ana).run():
         assert voice.of(planning.settings()) == {"tone": "formal", "detail": "high"}
         assert planning.settings()["max_usd"] == "1.00"
         assert config_store.max_usd_for_size("small") == "1.25"
         assert config_store.max_usd_for_size("medium") == defaults["budgets"]["medium"]
-    with user_keys.paying_for(bo):
+    with work.current().paid_by(bo).run():
         assert voice.of(planning.settings()) == {"tone": "casual", "detail": "low"}, "another user: the defaults"
         assert config_store.max_usd_for_size("small") == defaults["budgets"]["small"]
     assert voice.of(planning.settings()) == {"tone": "casual", "detail": "low"}, "the deployment's own work"

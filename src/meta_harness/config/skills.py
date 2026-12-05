@@ -28,7 +28,6 @@ here saves.
 
 import ipaddress
 import json
-import os
 import re
 import socket
 import subprocess
@@ -38,6 +37,7 @@ from typing import Any
 
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
+from meta_harness import environment
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 # What one skill may hold. A skill is instructions and small scripts; anything bigger is not one.
@@ -59,7 +59,7 @@ class SkillError(errors.YoursToFix, ValueError):
 
 def skills_dir() -> Path:
     """The shipped skills, config/skills/<name>/, which seed the kind's first version."""
-    return Path(os.environ.get("MH_SKILLS_DIR") or REPO_ROOT / "config" / "skills")
+    return Path(environment.MH_SKILLS_DIR() or REPO_ROOT / "config" / "skills")
 
 
 def locked() -> set[str]:
@@ -292,7 +292,7 @@ def _git(command: list[str], url: str, ref: str | None) -> str:
     Raises:
         SkillError: git failed or took too long; the message says which, with git's last line.
     """
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
+    env = environment.for_child({"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"})
     env |= {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.followRedirects", "GIT_CONFIG_VALUE_0": "false"}
     try:
         return subprocess.run(

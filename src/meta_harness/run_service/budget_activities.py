@@ -14,7 +14,6 @@ neither does any goal while the deployment's budget policy is `track`.
 """
 
 import asyncio
-import os
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -24,6 +23,7 @@ from temporalio.exceptions import ApplicationError
 from meta_harness.run_service import goal_grants
 from meta_harness.run_service.task_activities import _spend_limit, _task_api_error, _tasks
 from meta_harness.tasks.client import TaskApiError
+from meta_harness import environment
 
 
 @dataclass
@@ -81,7 +81,7 @@ def _goal_budget(goal_id: str, task_id: str = "", runs: int = 0, run_usd: Decima
     from meta_harness.events.client import EventClient
     from meta_harness.planner.client import GoalsClient
 
-    key = os.environ.get("MH_SERVICE_KEY", "")
+    key = environment.MH_SERVICE_KEY()
     goal = GoalsClient(api_key=key).get(goal_id)
     # No blocking line: the goal only warns at its budget, or the budget policy only tracks spend.
     if goal.get("max_usd") is None or ("budget_block_at" in goal and goal["budget_block_at"] is None):

@@ -1,0 +1,100 @@
+"""Work (meta_harness.work): the one thing that says who work is for, who pays and who it acts as."""
+
+import re
+from pathlib import Path
+
+from meta_harness import acting, owners, user_keys, work
+from meta_harness.work import Work
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
+SETS = re.compile(r"\b_(asking|admin|named|payer|acting)\.(set|reset)\(")
+
+
+def _state() -> tuple:
+    return (
+        owners.asking(),
+        owners.asking_admin(),
+        owners.named(),
+        user_keys.payer(),
+        user_keys.named(),
+        acting.current(),
+    )
+
+
+# Work that never said who it is for: what a loop a service starts runs as. Another test in this process may have
+# begun a request's work, so each test here starts from it by name.
+UNNAMED = Work(named=False, payer_named=False)
+
+
+def test_work_that_named_nothing_reads_as_unnamed():
+    with UNNAMED.run():
+        assert _state() == (None, False, False, None, False, "")
+        assert work.current().named is False and work.current().payer_named is False
+
+
+def test_a_request_from_the_edge_is_for_the_user_it_names_who_pays():
+    with Work.from_request("Ana@Example.com", "admin").run():
+        assert _state() == ("ana@example.com", True, True, "ana@example.com", True, "")
+    with Work.from_request("ana@example.com", "user", "bo@example.com", "1").run():
+        assert owners.asking() == "ana@example.com" and not owners.asking_admin()
+
+
+def test_a_services_request_is_for_the_user_it_calls_for_and_else_reads_everything():
+    with Work.from_request(None, None, "bo@example.com", "1").run():
+        assert (owners.asking(), owners.asking_admin()) == ("bo@example.com", True)
+    with Work.from_request("supervisor", None).run():
+        assert _state() == (None, False, True, None, True, "")
+    with Work.from_request("bo@example.com", None).run():
+        assert owners.asking() == "bo@example.com"
+    with Work.from_request(None).run():
+        assert owners.asking() is None and owners.named()
+
+
+def test_work_for_a_goal_reads_everything_on_its_owners_keys_as_its_operator():
+    goal = {"id": "g-1", "owner": "Ana@Example.com", "acts_as": "ana-gh"}
+    with UNNAMED.run():
+        with Work.for_goal(goal).run():
+            assert _state() == (None, False, True, "ana@example.com", True, "ana-gh")
+        assert _state() == (None, False, False, None, False, "")
+
+
+def test_the_deployments_own_work_names_itself_and_pays_with_its_keys():
+    with Work.for_deployment("security alerts").run() as mine:
+        assert mine.reason == "security alerts"
+        assert _state() == (None, False, True, None, True, "")
+
+
+def test_work_for_one_user_reads_what_they_may_see():
+    with Work.as_user("bo@example.com", admin=True).run():
+        assert _state()[:4] == ("bo@example.com", True, True, "bo@example.com")
+
+
+def test_a_step_changes_one_fact_and_keeps_the_rest():
+    with Work.from_request("ana@example.com", "user").run():
+        with work.current().paid_by(None).run():
+            assert (owners.asking(), user_keys.payer(), user_keys.named()) == ("ana@example.com", None, True)
+        with work.current().acting("ana-gh").run():
+            assert (owners.asking(), user_keys.payer(), acting.current()) == (
+                "ana@example.com",
+                "ana@example.com",
+                "ana-gh",
+            )
+        with work.current().seen_by(None).run():
+            assert owners.asking() is None and user_keys.payer() is None
+        assert _state() == ("ana@example.com", False, True, "ana@example.com", True, "")
+
+
+def test_begin_holds_until_the_work_around_it_ends():
+    with Work.for_deployment("a loop").run():
+        work.current().acting("bo-gh").begin()
+        assert acting.current() == "bo-gh"
+    assert acting.current() == ""
+
+
+def test_only_work_sets_the_hidden_values():
+    found = sorted(
+        str(path.relative_to(SRC))
+        for path in SRC.rglob("*.py")
+        if path.name != "work.py" and SETS.search(path.read_text(encoding="utf-8"))
+    )
+    assert not found, f"say who the work is with meta_harness.work.Work, which alone sets these: {found}"

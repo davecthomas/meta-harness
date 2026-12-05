@@ -26,6 +26,7 @@ from meta_harness import auth, owners
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 from meta_harness import errors
+from meta_harness import work
 
 ROLES = ("admin", "user")
 log = logging.getLogger("meta_harness.planner")
@@ -156,13 +157,13 @@ def end_work(email: str) -> dict:
     """Stops what a deprovisioned user's account was still doing: pauses their goals that plan or run, and
     removes their model keys and their GitHub connection. Tasks already running finish their run; no new one
     starts for a paused goal. Returns what was ended: {paused, keys, github}."""
-    from meta_harness import db, owners, user_keys
+    from meta_harness import db, user_keys
     from meta_harness.planner import store
 
     email = email.strip().lower()
     paused: list[str] = []
     # The sysadmin asked for this, and the goals are another user's: it is the deployment's own work.
-    with owners.acting_as(None), db.connect(autocommit=True) as conn:
+    with work.current().seen_by(None).run(), db.connect(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT id FROM planner.goal WHERE lower(COALESCE(owner, created_by)) = %s AND status IN ('planning', 'active')",
             (email,),

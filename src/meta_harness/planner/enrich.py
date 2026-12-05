@@ -27,7 +27,6 @@ Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness 
 import asyncio
 import json
 import logging
-import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -46,6 +45,7 @@ from meta_harness.planner import store
 from meta_harness.run_service import writing
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -206,8 +206,8 @@ def fitted(statement: str) -> str:
 async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tuple[dict, dict]:
     """One /v1/structured call on goal_enrich's model. Returns (the data, the whole result)."""
     config = settings()
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise EnrichError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     body = {

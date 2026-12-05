@@ -59,12 +59,13 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from meta_harness import environment
 
 EXPECTED_FILE = "hello.txt"
 EXPECTED_TEXT = "Hello from the fake HTTP Gateway."
 TURN_USD = Decimal("0.002")
-TURN_SECONDS = float(os.environ.get("FAKE_TURN_SECONDS", "2"))
-FIRST_REVIEW = os.environ.get("FAKE_FIRST_REVIEW", "clean")
+TURN_SECONDS = float(environment.FAKE_TURN_SECONDS())
+FIRST_REVIEW = environment.FAKE_FIRST_REVIEW()
 FIX_MARKER = "You are fixing a pull request"
 # A checks run: the command after this marker goes to pi's bash tool, and its result into CHECKS_FILE.
 CHECKS_MARKER = "Run this command with the bash tool, and nothing else:"
@@ -72,7 +73,7 @@ CHECKS_FILE = "image-checks.txt"
 # The command ends by printing this, so a pass is told from the output, whatever the tool calls an error.
 CHECKS_OK = "MH_CHECKS_OK"
 FIXED_TEXT = EXPECTED_TEXT + "\nFixed after review.\n"
-API_KEY = os.environ.get("GATEWAY_API_KEY", "local-dev-key")
+API_KEY = environment.GATEWAY_API_KEY() or "local-dev-key"
 GRANT_PATH = re.compile(r"^/v1/run-grants/([^/]+)$")
 
 
@@ -164,7 +165,7 @@ class Grants:
         return {k: grant[k] for k in ("run_id", "engine", "model", "spend_limit_usd", "spent_usd", "expires_at")}
 
 
-GRANTS = Grants(os.environ.get("FAKE_GATEWAY_GRANTS") or None)
+GRANTS = Grants(environment.FAKE_GATEWAY_GRANTS() or None)
 
 
 def tool_result_problem(messages: list[Any]) -> str | None:

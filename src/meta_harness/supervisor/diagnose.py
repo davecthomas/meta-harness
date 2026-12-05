@@ -9,7 +9,6 @@ the task's own, as before. Each call is a `failure_diagnosed` event, whose cost 
 """
 
 import json
-import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -20,6 +19,7 @@ from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.supervisor.failures import PERMANENT, TRANSIENT
 from meta_harness import errors
+from meta_harness import environment
 
 SCHEMA = {
     "type": "object",
@@ -56,8 +56,8 @@ async def diagnose(reason: str, transport: httpx.AsyncBaseTransport | None = Non
 
     model = updates.settings()["model"]
     engine, _, name = model.partition(":")
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise DiagnoseError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     body = {

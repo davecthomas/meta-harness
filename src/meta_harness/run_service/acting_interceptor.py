@@ -13,13 +13,14 @@ from typing import Any
 from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, Interceptor
 
 from meta_harness import acting
+from meta_harness import work
 
 
 class _Inbound(ActivityInboundInterceptor):
     async def execute_activity(self, input: ExecuteActivityInput) -> Any:
         request = input.args[0] if input.args else None
         who = await asyncio.to_thread(acting.of_request, request)
-        with acting.as_operator(who):
+        with work.current().acting(who).run():
             return await super().execute_activity(input)
 
 

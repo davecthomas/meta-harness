@@ -51,8 +51,9 @@ from meta_harness.run_service.shared import (
     workflow_id_for,
 )
 from meta_harness.run_service.workflows import RunTask
+from meta_harness import environment
 
-UI_URL = os.environ.get("TEMPORAL_UI_URL", "http://localhost:8233")
+UI_URL = environment.TEMPORAL_UI_URL()
 EXIT_CANCELED = 3
 
 

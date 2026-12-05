@@ -13,7 +13,6 @@ from its last position after any disconnect.
 
 import json
 import logging
-import os
 import queue
 import threading
 import time
@@ -25,6 +24,7 @@ from typing import Any
 import httpx
 
 from meta_harness import owners, retrying
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.events.client")
 
@@ -36,7 +36,7 @@ MAX_BACKOFF_SECONDS = 30.0
 
 
 def events_url() -> str:
-    return os.environ.get("MH_EVENTS_URL", DEFAULT_URL)
+    return environment.MH_EVENTS_URL() or DEFAULT_URL
 
 
 # Fixed, so the same parts give the same event id in every process.
@@ -72,7 +72,10 @@ def check_service_key() -> None:
     """Raises RuntimeError when the services take keys and this one has none to send. A service that records
     events calls it at startup: without the key every event is refused, and that is a bad setting to stop on,
     by name. A local stack that sets no service keys at all takes calls without one, and is left alone."""
-    if os.environ.get(SERVICE_KEYS_SETTING, "").strip() and not os.environ.get(SERVICE_KEY_SETTING, "").strip():
+    if (
+        environment.by_name(SERVICE_KEYS_SETTING, "").strip()
+        and not environment.by_name(SERVICE_KEY_SETTING, "").strip()
+    ):
         raise RuntimeError(
             f"{SERVICE_KEY_SETTING} is not set while {SERVICE_KEYS_SETTING} is, so the event service would refuse "
             f"every event this service records. Set {SERVICE_KEY_SETTING} to one of the keys in "
@@ -85,7 +88,7 @@ class EventClient:
         self.base_url = (base_url or events_url()).rstrip("/")
         self.source = source
         # The event service takes a control-plane service key on every call.
-        self.auth = {"Authorization": f"Bearer {key}"} if (key := os.environ.get("MH_SERVICE_KEY", "")) else {}
+        self.auth = {"Authorization": f"Bearer {key}"} if (key := environment.MH_SERVICE_KEY()) else {}
         # An event carries its own id, so one sent twice is stored once.
         self.http = httpx.Client(
             base_url=self.base_url,

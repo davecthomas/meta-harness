@@ -5,12 +5,13 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, owners
+from meta_harness import db
 from meta_harness.events import store
 from meta_harness.events.client import new_event
 from meta_harness.events.service import create_app
 
 from .test_event_service import AUTH, KEYS, _service_key, migrated  # noqa: F401
+from meta_harness import work
 
 pytestmark = pytest.mark.db
 
@@ -27,7 +28,7 @@ def _for(user: str) -> dict:
 @pytest.fixture(autouse=True)
 def nobody_asking():
     yield
-    owners.ask_as(None)
+    work.Work.from_request(None).begin()
 
 
 @pytest.fixture
@@ -82,9 +83,9 @@ def test_a_user_reads_the_events_of_their_own_goal_and_another_user_reads_none_o
 def test_the_live_stream_reads_for_the_user_it_was_opened_by(anas):
     ana, run, _ = anas
     with db.connect(autocommit=True) as conn:
-        with owners.acting_as(ana):
+        with work.current().seen_by(ana).run():
             hers = store.read(conn, {"run_id": run}, 0, 100)
-        with owners.acting_as(_user("bo")):
+        with work.current().seen_by(_user("bo")).run():
             his = store.read(conn, {"run_id": run}, 0, 100)
     assert len(hers) == 3 and his == []
 

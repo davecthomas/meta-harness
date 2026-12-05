@@ -8,8 +8,8 @@ under systemd (JOURNAL_STREAM is set) each line carries its prefix; elsewhere li
 """
 
 import logging
-import os
 import sys
+from meta_harness import environment
 
 # The journal's priorities: debug 7, info 6, warning 4, error 3, critical 2.
 PRIORITIES = ((logging.CRITICAL, 2), (logging.ERROR, 3), (logging.WARNING, 4), (logging.INFO, 6))
@@ -28,7 +28,7 @@ class JournalFormatter(logging.Formatter):
 
     def __init__(self, fmt: str = "%(message)s", journal: bool | None = None) -> None:
         super().__init__(fmt)
-        self.journal = bool(os.environ.get("JOURNAL_STREAM")) if journal is None else journal
+        self.journal = bool(environment.JOURNAL_STREAM()) if journal is None else journal
 
     def format(self, record: logging.LogRecord) -> str:
         text = super().format(record)

@@ -7,6 +7,7 @@ import time
 import click
 
 from meta_harness import __version__, db, migrations
+from meta_harness import environment
 
 # How every service is served. On a stop, open requests get this many seconds to finish and are then closed:
 # without it a restart waits on any connection a client keeps open, such as the console's live event stream,
@@ -251,13 +252,12 @@ def planner() -> None:
 
 
 def _planner_parts():
-    import os
 
     from meta_harness.events.client import EventClient
     from meta_harness import trackers
     from meta_harness.tasks.client import TaskClient
 
-    return EventClient(source="planner"), trackers.connected(), TaskClient(api_key=os.environ.get("MH_SERVICE_KEY"))
+    return EventClient(source="planner"), trackers.connected(), TaskClient(api_key=environment.MH_SERVICE_KEY())
 
 
 def _report_settings(events_client, service: str) -> None:
@@ -510,7 +510,6 @@ def scheduler() -> None:
 
 
 def _admission():
-    import os
 
     from meta_harness.events.client import EventClient
     from meta_harness.planner.client import GoalsClient
@@ -528,7 +527,7 @@ def _admission():
         store.system_parallel()
     except ConfigError as err:
         raise click.ClickException(str(err)) from err
-    service_key = os.environ.get("MH_SERVICE_KEY")
+    service_key = environment.MH_SERVICE_KEY()
     return Admission(
         TaskClient(api_key=service_key),
         GoalsClient(api_key=service_key),
@@ -644,9 +643,7 @@ def run_start(task_id: str, wait: bool) -> None:
         click.echo(f"run: spent ${result.spent_usd}")
     from meta_harness.tasks.client import TaskClient
 
-    import os
-
-    t = _task_call(TaskClient(api_key=os.environ.get("MH_SERVICE_KEY")).get, task_id)
+    t = _task_call(TaskClient(api_key=environment.MH_SERVICE_KEY()).get, task_id)
     click.echo(f"run: task {task_id} is {t['status']}" + (f", pull request {t['pr_url']}" if t["pr_url"] else ""))
     if result is None:
         raise SystemExit(1)

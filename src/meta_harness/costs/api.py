@@ -21,7 +21,6 @@ does, until the cost service has a process of its own.
 
 import asyncio
 import logging
-import os
 import threading
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -31,6 +30,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 
 from meta_harness import db, fallback
 from meta_harness.costs import cloud_source, model_source, series, store
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.costs")
 HARVEST_SETTING = "MH_COSTS_HARVEST_SECONDS"
@@ -135,7 +135,7 @@ def harvest_all(
 def sources(conn: Any) -> dict[str, dict]:
     """Each cost source, for the page to say what it is showing and what it is not."""
     harvested = store.harvests(conn)
-    configured = bool(os.environ.get(cloud_source.SETTING, "").strip())
+    configured = bool(environment.by_name(cloud_source.SETTING, "").strip())
     return {
         "model": {
             "configured": True,

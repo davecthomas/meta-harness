@@ -28,13 +28,14 @@ from fastapi import Depends, FastAPI, HTTPException
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import acting, db, outbound, outside
+from meta_harness import db, outbound, outside
 from meta_harness.planner import aside, store
 from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
 from meta_harness.run_service.code_host import CheckRun, CodeHostError, check_runs
 from meta_harness.trackers.base import TrackerError
+from meta_harness import work
 
 log = logging.getLogger("meta_harness.planner")
 # How many of the newest base check results are read: enough to hold each repo's newest for every check.
@@ -502,7 +503,7 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
                 "pass again. Reload the page",
             )
         try:
-            with acting.as_operator(goal.get("acts_as")):
+            with work.current().acting(goal.get("acts_as")).run():
                 names = {row["repo"]: await base_repair.rerun(row["repo"]) for row in rows}
         except base_repair.RepairError as err:
             raise HTTPException(status_code=409, detail=str(err)) from err

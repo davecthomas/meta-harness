@@ -21,7 +21,6 @@ VM holds.
 """
 
 import json
-import os
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
@@ -34,6 +33,7 @@ from meta_harness.run_service.routing import replaced_engine_reason
 
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
+from meta_harness import environment
 
 KNOWN_TOOLS = {
     "read",
@@ -75,7 +75,7 @@ class Kind:
 
 
 def _models_path() -> str:
-    return os.environ.get("AI_MODELS_CONFIG") or str(REPO_ROOT / "config" / "models.json")
+    return environment.AI_MODELS_CONFIG() or str(REPO_ROOT / "config" / "models.json")
 
 
 def seed_tiers() -> dict[str, Any]:
@@ -204,7 +204,7 @@ def sandbox_ceiling() -> int | None:
     Raises:
         ConfigError: MH_MAX_SANDBOXES is set but is not a positive whole number.
     """
-    raw = os.environ.get(SANDBOXES_ENV, "").strip()
+    raw = environment.by_name(SANDBOXES_ENV, "").strip()
     if not raw:
         return None
     if not raw.isdigit() or int(raw) < 1:

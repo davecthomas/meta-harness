@@ -13,7 +13,6 @@ whose cost counts as planning.
 import asyncio
 import json
 import logging
-import os
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -25,6 +24,8 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import updates
 from meta_harness.tasks import store as task_store
 from meta_harness import errors
+from meta_harness import environment
+from meta_harness import work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -80,8 +81,8 @@ async def write(
     """One model call that names a batch of tasks."""
     model = updates.settings()["model"]
     engine, _, name = model.partition(":")
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise NamingError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     shown = {"tasks": [{"id": t["id"], "title": t["title"]} for t in batch], "names_taken": taken}
@@ -138,7 +139,7 @@ async def name_unnamed(tasks: Any, events: Any, namer: Namer | None = None) -> i
         try:
             # The goal's owner's keys pay for naming its tasks. A task of no goal is the deployment's own.
             owner = await asyncio.to_thread(owners.owner_of_goal, goal_id)
-            with user_keys.paying_for(owner or None):
+            with work.current().paid_by(owner or None).run():
                 names, model, cost = await (namer or write)(batch, found["taken"].get(goal_id, []))
         except (NamingError, user_keys.NoKeys) as err:
             for task in batch:

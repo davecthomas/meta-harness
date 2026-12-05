@@ -34,7 +34,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -55,6 +54,8 @@ from meta_harness.planner import actions, drafting, planning, store, updates, vo
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
 from meta_harness import errors
+from meta_harness import environment
+from meta_harness import work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -576,8 +577,8 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
 
 async def _structured(body: dict[str, Any], transport: httpx.AsyncBaseTransport | None) -> dict[str, Any]:
     """One call to the HTTP Gateway's /v1/structured, and its answer when the model finished."""
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise OverviewError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
@@ -1064,7 +1065,7 @@ class Overviews:
         for owner, overview in list(self.each.items()):
             # Read as the owner stands now: a sysadmin's report holds the sysadmin goals, and one who is no longer
             # an admin gets none of them in a report written after the change.
-            with owners.acting_as(owner, await asyncio.to_thread(_is_admin, owner)):
+            with work.Work.as_user(owner, await asyncio.to_thread(_is_admin, owner)).run():
                 try:
                     await overview.refresh()
                 except OverviewError as err:

@@ -49,6 +49,7 @@ from meta_harness import acting, local_repos, outbound, retrying
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.run_service")
 
@@ -1591,7 +1592,7 @@ async def _run(*args: str, check: bool = True, env: dict[str, str] | None = None
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env={**os.environ, **env} if env else None,
+            env=environment.for_child(env) if env else None,
             cwd=cwd,
         )
     except FileNotFoundError as err:

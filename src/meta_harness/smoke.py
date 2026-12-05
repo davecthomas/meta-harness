@@ -18,13 +18,13 @@ Nothing is tested while the kill switch is on or the scheduler drains: no task m
 operator's choice, and that is not the deploy's failure.
 """
 
-import os
 import subprocess
 import time
 import uuid
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
+from meta_harness import environment
 
 PROMPT = "Create a file named smoke.txt containing exactly one line: ok. Then stop."
 # Enough for a few turns on the cheapest model, and no more.
@@ -134,7 +134,7 @@ def main(say: Callable[[str], None] = print) -> int:
 
     engaged, draining = kill_switch_state()
     held = "the kill switch is on" if engaged else "the scheduler is draining" if draining else ""
-    commit = os.environ.get("MH_DEPLOYED_COMMIT") or "unknown"
+    commit = environment.MH_DEPLOYED_COMMIT() or "unknown"
     repo_path = local_repos.smoke_repo()
-    tasks = TaskClient(api_key=os.environ.get("MH_SERVICE_KEY", ""))
+    tasks = TaskClient(api_key=environment.MH_SERVICE_KEY())
     return run(tasks, store.current_document("tiers"), repo_path, commit, say, held)

@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from meta_harness import user_keys
+from meta_harness import work
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +24,7 @@ def _stamped(monkeypatch, payer: str | None) -> str | None:
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
     request = httpx.Request("POST", "http://gateway.test/v1/structured", headers={"Authorization": "Bearer gw"})
-    with user_keys.paying_for(payer):
+    with work.current().paid_by(payer).run():
         user_keys.stamp(request)
     return request.headers.get(user_keys.PROFILE_HEADER)
 
@@ -55,7 +56,7 @@ def _job_stamped(monkeypatch, payer: str | None, job: str) -> httpx.Request:
         "http://gateway.test/v1/structured",
         headers={"Authorization": "Bearer gw", user_keys.JOB_HEADER: job},
     )
-    with user_keys.paying_for(payer):
+    with work.current().paid_by(payer).run():
         user_keys.stamp(request)
     return request
 

@@ -9,8 +9,8 @@ whose default could cost money, widen access or hide a mistake still stops its s
 
 import logging
 import math
-import os
 from typing import Any
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.settings")
 
@@ -30,7 +30,7 @@ def defaulted(name: str, raw: str, default: Any, rule: str) -> Any:
 def seconds(name: str, default: float) -> float:
     """A number of seconds from the environment, 0 or more: the default when it is left out, and when it is not
     such a number (with the fallback recorded)."""
-    raw = os.environ.get(name, "").strip()
+    raw = environment.by_name(name, "").strip()
     if not raw:
         return default
     try:
@@ -45,7 +45,7 @@ def seconds(name: str, default: float) -> float:
 def count(name: str, default: int, least: int = 1) -> int:
     """A whole number from the environment, `least` or more: the default when it is left out, and when it is not
     such a number (with the fallback recorded)."""
-    raw = os.environ.get(name, "").strip()
+    raw = environment.by_name(name, "").strip()
     if not raw:
         return default
     try:

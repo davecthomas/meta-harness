@@ -10,6 +10,7 @@ from meta_harness.events.client import new_event
 from meta_harness.events.service import create_app
 
 from .test_event_service import AUTH, KEYS, _service_key, migrated  # noqa: F401
+from meta_harness import work
 
 pytestmark = pytest.mark.db
 
@@ -22,7 +23,7 @@ def _for(user: str, role: str = "user") -> dict:
 @pytest.fixture(autouse=True)
 def nobody_asking():
     yield
-    owners.ask_as(None)
+    work.Work.from_request(None).begin()
 
 
 def test_a_sysadmin_goals_events_reach_a_sysadmin_and_no_other_user():

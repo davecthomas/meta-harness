@@ -41,7 +41,6 @@ Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness 
 import asyncio
 import json
 import logging
-import os
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -58,6 +57,7 @@ from meta_harness.planner import split_rule
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
+from meta_harness import environment
 
 PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
 log = logging.getLogger("meta_harness.planner")
@@ -277,8 +277,8 @@ async def size_issue(
     if not enabled():
         return None
     config = settings()
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise SizingError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     body = {

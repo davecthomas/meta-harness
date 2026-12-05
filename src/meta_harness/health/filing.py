@@ -34,7 +34,6 @@ issue was filed rides on the next comment; the first one an issue gets is posted
 import asyncio
 import json
 import logging
-import os
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -48,7 +47,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from psycopg.rows import dict_row
-from meta_harness import charter, db, outbound, retrying, user_keys
+from meta_harness import charter, db, outbound, retrying
 from meta_harness.health import rules, spend, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
@@ -57,6 +56,8 @@ from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.provenance import ISSUE, Provenance
 from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Source, TrackerError, scheme_of
 from meta_harness import errors
+from meta_harness import environment
+from meta_harness import work
 
 log = logging.getLogger("meta_harness.health")
 
@@ -390,8 +391,8 @@ async def structured(
         raise FilingError(
             "the health_issue job has no model, so nothing can be written. Pick one under AI models", sent=False
         )
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise FilingError(f"set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment. {again}", sent=False)
     body = {
@@ -1070,7 +1071,7 @@ async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
     """System health's filing pass (`_sweep`), as the deployment's own work: its keys pay for the drafts and the
     summaries the pass writes. With no payer named, each of those model calls was refused (user_keys.NoPayer), so
     production wrote no summary at all (2026-12-05)."""
-    with user_keys.paying_for(None):
+    with work.Work.for_deployment("Muxxy Health").run():
         await _sweep(tracker, events, host)
 
 

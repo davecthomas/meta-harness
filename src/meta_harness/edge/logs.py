@@ -7,7 +7,6 @@ through the metadata server's token, so it needs no key and no new library.
 """
 
 import json
-import os
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -17,6 +16,7 @@ import httpx
 from meta_harness import retrying
 from meta_harness.said import capped
 from meta_harness import errors
+from meta_harness import environment
 
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ENTRIES_LIST = "https://logging.googleapis.com/v2/entries:list"
@@ -153,7 +153,7 @@ async def read_logs(
         raise LogsError(f"no unit {unit}: the units are {', '.join(UNITS)} and {EDGE}")
     if severity and severity not in SEVERITIES:
         raise LogsError(f"no severity {severity}: use one of {', '.join(SEVERITIES)}")
-    project = project or os.environ.get("MH_PROJECT", "")
+    project = project or environment.MH_PROJECT()
     if not project:
         raise LogsError("MH_PROJECT is not set here, so there is no project to read logs from")
     since = datetime.now(timezone.utc) - timedelta(minutes=minutes)

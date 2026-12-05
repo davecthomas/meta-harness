@@ -1115,8 +1115,8 @@ accept a new key before it replaces an old one.
   the writing pass.
 - Embeddings and the deployment's own work use the deployment's keys. If a user's key is missing, the call fails and
   never uses the deployment's instead.
-- Every model call to the gateway names who pays: a goal's owner (`user_keys.paying_for`), the console user asking,
-  or the deployment (`paying_for(None)`, or a service's own request). `user_keys.stamp` refuses a call that names
+- Every model call to the gateway names who pays: a goal's owner (`work.Work.for_goal`), the console user asking,
+  or the deployment (`work.Work.for_deployment`, or a service's own request). `user_keys.stamp` refuses a call that names
   nobody (`NoPayer`), so a path that forgets the owner fails instead of billing the deployment.
 
 ### Needs and reports

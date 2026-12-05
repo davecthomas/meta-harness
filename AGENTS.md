@@ -63,6 +63,9 @@ is. Its Classes section lists the main classes.
   failure as an error. A request that may have been acted on is repeated only
   when that is harmless. The console's `call` does the same. A test fails a
   client built without it. Never report a transient failure after one try.
+- The environment is read in one module, `src/meta_harness/environment.py`, where each setting is declared once
+  with its default. Code calls the declaration (`environment.GATEWAY_URL()`). `tests/test_environment.py` fails
+  another module that reads `os.environ`.
 - Every new or changed setting is checked at service startup. A bad one whose
   default is safe (how often a loop runs, a timeout) falls back to the default
   through `fallback.py`: the service logs an error naming it, and what needs
@@ -74,6 +77,9 @@ is. Its Classes section lists the main classes.
   `Fault` (Muxxy is wrong). The kind sets the API's status, whether an activity is retried and the mark for
   Muxxy Health, so no route, activity or log call decides those again. `tests/test_errors.py` fails a class
   outside the family.
+- Who a piece of work is for, who pays for it and who it acts as on the code host are said with a `Work`
+  (`src/meta_harness/work.py`): `Work.from_request`, `Work.for_goal`, `Work.for_task`, `Work.as_user` or
+  `Work.for_deployment`, then `run()`. Nothing else sets those values; `tests/test_work.py` fails code that does.
 - Every text written for people to a tracker or the code host goes through
   `outbound.prepare` (`src/meta_harness/outbound/`): it redacts credentials
   when the task policy turns that on, runs

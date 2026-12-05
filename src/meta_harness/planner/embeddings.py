@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import os
 
 import httpx
 
 from meta_harness import retrying, said
 from meta_harness import errors
+from meta_harness import environment
 
 # The most texts one call embeds: the gateway refuses more.
 MAX_INPUTS = 256
@@ -27,8 +27,8 @@ async def embed(
     """
     if not texts:
         return []
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise EmbeddingError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     found: list[list[float]] = []

@@ -83,7 +83,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from meta_harness import acting, db, outside
+from meta_harness import db, outside
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers.base import TrackerError
@@ -106,6 +106,7 @@ from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_te
 from meta_harness.run_service import code_host
 from meta_harness.run_service.code_host import CheckRun, CodeHostError, PullRequest
 from meta_harness.tasks.client import TaskApiError, TaskClient
+from meta_harness import work
 
 TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs"}
 # A goal's task in one of these still has work to do, or waits for it: the goal is not met.
@@ -185,7 +186,7 @@ async def sweep_goal(
 ) -> SweepResult:
     """One sweep of a goal, as the module says. sizer sizes each issue before it becomes a task; None: none is
     sized, and every issue runs as it did before sizing."""
-    acting.use(goal.get("acts_as"))
+    work.current().acting(goal.get("acts_as")).begin()
     # The goal's tracker, for its repos and what it told the tracker (its Jira project): every call below is its.
     tracker = goal_tracker(tracker, goal)
     result = SweepResult(goal["id"])
@@ -240,7 +241,7 @@ async def follow_up_goal(
     task, record each open one that has closed, and record the end of each pull request its canceled tasks
     left open. A tracker that is told how tasks go is told what changed. Nothing is taken in, and no task or
     goal changes status."""
-    acting.use(goal.get("acts_as"))
+    work.current().acting(goal.get("acts_as")).begin()
     tracker = goal_tracker(tracker, goal)
     result = SweepResult(goal["id"])
     for link in await asyncio.to_thread(_links, goal["id"]):
@@ -975,7 +976,7 @@ async def _watch_pull_requests(goal: dict, tasks: TaskClient, events: Events, ho
 async def follow_up_goalless(tasks: TaskClient, events: Events, host: CodeHost | None = None) -> SweepResult:
     """Record the end of each pull request a canceled task of no goal left open. A task can be made without a
     goal, and no goal's sweep or follow-up lists it, so this watches those, as often as goals are followed up."""
-    acting.use("")
+    work.current().acting("").begin()
     result = SweepResult("")
     await _watch_canceled_pull_requests(None, tasks, events, host or code_host, result)
     return result

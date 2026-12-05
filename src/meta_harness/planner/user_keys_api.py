@@ -13,7 +13,6 @@ made for their work uses the keys they have now.
 import asyncio
 import json
 import logging
-import os
 import time
 from collections.abc import Callable
 from typing import Any
@@ -27,6 +26,7 @@ from meta_harness import db, overrides, owners, retrying, user_keys
 from meta_harness.planner import key_check
 from meta_harness.said import capped
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -176,7 +176,7 @@ def job_profile(email: str, job: str) -> str | None:
     sent = json.dumps(document, sort_keys=True)
     if _registered.get(found) == sent:
         return found
-    url, key = os.environ.get("GATEWAY_URL", "").rstrip("/"), os.environ.get("GATEWAY_API_KEY", "")
+    url, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
     try:
         with httpx.Client(timeout=30.0, transport=retrying.transport(job_transport)) as client:
             answer = client.put(
@@ -207,7 +207,7 @@ async def register(email: str, transport: httpx.AsyncBaseTransport | None = None
     providers = sorted(held(email))
     if not providers:
         return None
-    url, key = os.environ.get("GATEWAY_URL", "").rstrip("/"), os.environ.get("GATEWAY_API_KEY", "")
+    url, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
     if not url or not key:
         raise ProfileError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     document = user_keys.profile(email, providers)

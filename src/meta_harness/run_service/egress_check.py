@@ -19,7 +19,6 @@ at the end. Exits 0 when every check passes.
 """
 
 import asyncio
-import os
 import secrets
 import sys
 import urllib.error
@@ -27,6 +26,7 @@ import urllib.parse
 import urllib.request
 
 from meta_harness.run_service import sandbox
+from meta_harness import environment
 
 
 # What of the harness server's /proc entry must be closed to the sandbox's other processes.
@@ -56,7 +56,7 @@ def guarded_ports(spec: str | None = None) -> list[int]:
     """The ports deploy/vm/host-firewall.sh keeps sandboxes off, from the same setting, as iptables writes them:
     "8080,8301:8304" is 8080, 8301, 8302, 8303 and 8304."""
     ports: list[int] = []
-    for part in (spec or os.environ.get("MH_GUARDED_PORTS") or "8080,8301:8304").split(","):
+    for part in (spec or environment.MH_GUARDED_PORTS() or "8080,8301:8304").split(","):
         first, _, last = part.strip().partition(":")
         ports.extend(range(int(first), int(last or first) + 1))
     return ports

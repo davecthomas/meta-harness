@@ -13,7 +13,6 @@ tracker has no state to move it to (`replaced_done`).
 
 import json
 import logging
-import os
 import re
 from typing import Any
 
@@ -29,6 +28,7 @@ from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import DONE, Issue, Tracker, TrackerError
 from meta_harness.said import capped
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -256,8 +256,8 @@ async def draft(
     # deployment that reads files uses the status update model.
     model = ai_models.first_model("write") or updates.settings()["model"]
     engine, _, name = model.partition(":")
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise SplitError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     shown = {

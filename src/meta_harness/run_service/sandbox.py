@@ -43,17 +43,18 @@ import httpx
 from meta_harness import fallback
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
+from meta_harness import environment
 
-IMAGE = os.environ.get("HARNESS_IMAGE", "harness-pi:dev")
+IMAGE = environment.HARNESS_IMAGE()
 # The HTTP Gateway as the egress proxy reaches it. host.docker.internal is this machine.
-SANDBOX_GATEWAY_URL = os.environ.get("SANDBOX_GATEWAY_URL", "http://host.docker.internal:8080")
-RUNS_DIR = Path(os.environ.get("RUNS_DIR") or REPO_ROOT / "runs").resolve()
-HEARTBEAT_SECONDS = os.environ.get("SANDBOX_HEARTBEAT_SECONDS", "2")
+SANDBOX_GATEWAY_URL = environment.SANDBOX_GATEWAY_URL()
+RUNS_DIR = Path(environment.RUNS_DIR() or REPO_ROOT / "runs").resolve()
+HEARTBEAT_SECONDS = environment.SANDBOX_HEARTBEAT_SECONDS()
 READY_SECONDS = fallback.seconds("SANDBOX_READY_SECONDS", 60.0)
 # Every container and network this sample starts carries this label, so `make down` can find leftovers.
 SAMPLE_LABEL = "meta-harness.sample"
 CONTAINER_PORT = 8090
-EGRESS_PROXY = os.environ.get("EGRESS_PROXY_CONTAINER", "mh-egress-proxy")
+EGRESS_PROXY = environment.EGRESS_PROXY_CONTAINER()
 EGRESS_PORT = 3128
 CONTROL_PORT = 8091
 
@@ -140,7 +141,7 @@ PIDS_LIMIT = 4096
 
 # A run's database: a Postgres container beside its sandbox, on the run's own network, for the task's tests.
 # Its data is in memory and goes with the run. The image is pulled when the machine does not have it.
-DATABASE_IMAGE = os.environ.get("MH_SANDBOX_POSTGRES_IMAGE", "postgres:16-alpine")
+DATABASE_IMAGE = environment.MH_SANDBOX_POSTGRES_IMAGE()
 DATABASE_USER = "mh"
 # What a run's database may use. Its data is in memory, so this is its disk too.
 DATABASE_CPUS, DATABASE_MEMORY = "2", "2g"
@@ -157,14 +158,14 @@ def services_for(profile: dict) -> tuple[str, ...]:
     """
     named = profile.get("services")
     if named is None:
-        named = [s.strip() for s in os.environ.get("MH_SANDBOX_SERVICES", "").split(",") if s.strip()]
+        named = [s.strip() for s in environment.MH_SANDBOX_SERVICES().split(",") if s.strip()]
     return tuple(s for s in named if s in SERVICES)
 
 
 def database_env() -> tuple[str, ...]:
     """The environment variables that name the run's database inside its sandbox: MH_SANDBOX_DATABASE_ENV, or
     DATABASE_URL and MH_DATABASE_URL, which this repo's own tests read."""
-    names = os.environ.get("MH_SANDBOX_DATABASE_ENV", "DATABASE_URL,MH_DATABASE_URL")
+    names = environment.MH_SANDBOX_DATABASE_ENV()
     return tuple(n.strip() for n in names.split(",") if n.strip())
 
 
@@ -558,7 +559,7 @@ async def _docker(*args: str, env: dict[str, str] | None = None) -> tuple[int, s
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env={**os.environ, **env} if env else None,
+            env=environment.for_child(env) if env else None,
         )
     except FileNotFoundError as err:
         raise SandboxError("the docker command is not installed") from err

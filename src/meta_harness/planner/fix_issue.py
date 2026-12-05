@@ -30,7 +30,6 @@ Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness 
 import asyncio
 import json
 import logging
-import os
 from functools import cache
 from typing import Any, Callable
 
@@ -48,6 +47,7 @@ from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError, check_section
 from meta_harness.said import capped
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -208,8 +208,8 @@ async def draft_fix(
             marked part empty.
     """
     config = settings()
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise FixError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     body = {

@@ -13,7 +13,6 @@ MH_SERVICE_KEYS), MH_DATABASE_URL, MH_EVENTS_URL.
 """
 
 import asyncio
-import os
 import re
 from decimal import Decimal
 
@@ -32,6 +31,7 @@ from meta_harness.run_service.shared import (
     TaskStatusRequest,
 )
 from meta_harness.tasks.client import TaskApiError, TaskClient
+from meta_harness import environment
 
 # complexity on a task becomes the router's floor.
 FLOOR_FOR_COMPLEXITY = {"high": "complex"}
@@ -61,7 +61,7 @@ GITHUB_REF = re.compile(r"^github:(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 
 
 def _tasks() -> TaskClient:
-    key = os.environ.get("MH_SERVICE_KEY")
+    key = environment.MH_SERVICE_KEY()
     if not key:
         raise ApplicationError(
             "set MH_SERVICE_KEY in the worker's environment", type="HarnessConfigError", non_retryable=True

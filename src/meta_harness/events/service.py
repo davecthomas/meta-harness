@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from meta_harness import said
 from meta_harness import auth, db, owners
 from meta_harness.events import store
+from meta_harness import work
 
 POLL_SECONDS = 5.0
 # How far behind its cursor a tail handler re-reads, in positions.
@@ -121,7 +122,7 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         if label := auth.label_for(key, keys):
             auth.not_system(actor)
             auth.not_system(for_user)
-            owners.ask_for(actor, role, for_user, for_admin)
+            work.Work.from_request(actor, role, for_user, for_admin).begin()
             return label
         raise HTTPException(status_code=401, detail="unknown API key: send a control-plane service key")
 
@@ -224,7 +225,7 @@ async def _tail(
     user the stream is for, who gets the events of their own goals; None for a service's own."""
 
     def fetch(after: int, limit: int) -> list[dict[str, Any]]:
-        with owners.acting_as(user, admin), app.state.pool.connection() as conn:
+        with work.current().seen_by(user, admin).run(), app.state.pool.connection() as conn:
             return store.read(conn, filters, after, limit)
 
     sent: dict[str, int] = {}

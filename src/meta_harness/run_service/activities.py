@@ -43,7 +43,6 @@ import asyncio
 import json
 import contextlib
 import hashlib
-import os
 import re
 from dataclasses import replace
 from decimal import Decimal
@@ -81,6 +80,8 @@ from meta_harness.run_service import (
 from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import workflow_changes
+from meta_harness import environment
+from meta_harness import work
 from meta_harness.run_service.shared import (
     DeliverRequest,
     INLINE_TEMPLATE,
@@ -641,7 +642,7 @@ async def _goal_provenance(goal_id: str) -> bool | None:
         return None
     from meta_harness.planner.client import GoalsClient
 
-    key = os.environ.get("MH_SERVICE_KEY", "")
+    key = environment.MH_SERVICE_KEY()
     if not key:
         activity.logger.warning(
             "publish: MH_SERVICE_KEY is not set, so goal %s's provenance setting is not read; the configuration "
@@ -724,7 +725,7 @@ async def _written(kind: str, texts: list[str], task_id: str, **extra: Any) -> l
             activity.logger.warning("a %s text was left out of its post: %s", kind, err, extra={"problem": "work"})
             return await outbound.prepare(WITHHELD, outbound.Context(where.destination, where.kind, outbound.FIXED))
 
-    with user_keys.paying_for(owner or None):
+    with work.current().paid_by(owner or None).run():
         checked = list(await asyncio.gather(*(one(text) for text in texts)))
     payload = writing.record(kind, outbound.writing_outcomes(checked), **extra)
     if payload and task_id:
@@ -936,7 +937,7 @@ async def _who_pays(task_id: str) -> dict | None:
 
     from meta_harness import user_keys
 
-    key = os.environ.get("MH_SERVICE_KEY", "")
+    key = environment.MH_SERVICE_KEY()
     if not user_keys.enabled() or not task_id or not key:
         return None
     try:
@@ -1578,9 +1579,8 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
         waited += CHECKS_POLL_SECONDS
     if request.task_id:
         # The repo's deploy check as the task's goal's owner set it, else the registry's.
-        from meta_harness import user_keys
 
-        with user_keys.paying_for(((await _who_pays(request.task_id)) or {}).get("owner")):
+        with work.current().paid_by(((await _who_pays(request.task_id)) or {}).get("owner")).run():
             skipped = {run.name for run in runs if run.conclusion == "skipped"}
             live = await asyncio.to_thread(_live, request.repo, result, skipped)
         if inherited:
@@ -2240,7 +2240,7 @@ async def leaves_it_to_review(goal_id: str) -> bool:
 
     if not goal_id:
         return False
-    key = os.environ.get("MH_SERVICE_KEY", "")
+    key = environment.MH_SERVICE_KEY()
     if not key:
         raise ApplicationError("set MH_SERVICE_KEY in the worker's environment", type="HarnessConfigError")
     try:
@@ -2369,7 +2369,7 @@ async def goal_auto_merge(goal_id: str) -> bool:
     """Whether the goal merges its clean pull requests, read when the merge is due, so a change applies at once."""
     from meta_harness.planner.client import GoalsClient
 
-    key = os.environ.get("MH_SERVICE_KEY", "")
+    key = environment.MH_SERVICE_KEY()
     if not key:
         raise ApplicationError("set MH_SERVICE_KEY in the worker's environment", type="HarnessConfigError")
     try:

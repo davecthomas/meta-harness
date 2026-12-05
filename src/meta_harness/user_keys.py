@@ -24,10 +24,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
-import os
 import re
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -36,6 +34,7 @@ import httpx
 
 from meta_harness import owners
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.user_keys")
 
@@ -67,8 +66,8 @@ class NoKeys(errors.SettingError, RuntimeError):
 
 
 # Whose keys pay for the model calls made now: the owner of the goal being worked on. A service names them
-# around its own work for a goal (paying_for). A console user's own request needs no naming: they pay.
-# paying_for(None) names the deployment; work that never names a payer reads UNNAMED.
+# around its own work for a goal (work.Work.for_goal). A console user's own request needs no naming: they pay.
+# Work.for_deployment names the deployment; work that never names a payer reads UNNAMED.
 UNNAMED = object()
 _payer: ContextVar[Any] = ContextVar("mh_payer", default=UNNAMED)
 # Set by a service that can read the database: a user's profile id, None when the deployment's keys pay for
@@ -92,17 +91,6 @@ JOB_HEADER = "X-MH-Job"
 _job_profile: Callable[[str, str], str | None] | None = None
 # Set the same way: the providers a payer has a key for, or None when the deployment's keys pay for them.
 _providers: Callable[[str], list[str] | None] | None = None
-
-
-@contextmanager
-def paying_for(email: str | None) -> Iterator[None]:
-    """A service's own work for one goal: inside it, model calls are paid for with that goal's owner's keys.
-    None: the deployment's own work, which its keys pay for."""
-    token = _payer.set(email.strip().lower() if email and email.strip() else None)
-    try:
-        yield
-    finally:
-        _payer.reset(token)
 
 
 def payer() -> str | None:
@@ -177,7 +165,7 @@ def stamp(request: httpx.Request) -> None:
         del request.headers[JOB_HEADER]
     if _resolve is None or PROFILE_HEADER in request.headers:
         return
-    gateway, key = os.environ.get("GATEWAY_URL", "").rstrip("/"), os.environ.get("GATEWAY_API_KEY", "")
+    gateway, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
     if not gateway or not key or not str(request.url).startswith(gateway):
         return
     if request.url.path not in PROFILE_PATHS or request.headers.get("Authorization") != f"Bearer {key}":
@@ -200,7 +188,7 @@ def backend() -> tuple[str, str]:
     Raises:
         RuntimeError: MH_USER_KEYS is set to something else. The service stops.
     """
-    raw = os.environ.get(SETTING, "off").strip()
+    raw = environment.by_name(SETTING, "off").strip()
     if raw in ("", "off"):
         return "off", ""
     kind, _, where = raw.partition(":")
@@ -216,7 +204,7 @@ def enabled() -> bool:
 
 
 def label() -> str:
-    return os.environ.get(LABEL_SETTING, "meta-harness").strip() or "meta-harness"
+    return environment.by_name(LABEL_SETTING, "meta-harness").strip() or "meta-harness"
 
 
 def user_id(email: str) -> str:

@@ -9,6 +9,7 @@ import pytest
 from meta_harness import db, owners
 
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401
+from meta_harness import work
 
 pytestmark = pytest.mark.db
 
@@ -21,7 +22,7 @@ def _for(user: str, role: str = "user") -> dict:
 @pytest.fixture(autouse=True)
 def nobody_asking():
     yield
-    owners.ask_as(None)
+    work.Work.from_request(None).begin()
 
 
 def _sysadmin_task(api, title: str) -> dict:  # noqa: F811
