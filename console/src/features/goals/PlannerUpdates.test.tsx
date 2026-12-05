@@ -239,4 +239,5 @@ test("a paused goal's panel says its latest update is from before the pause", as
   show([{ updates: [LATEST], stale: false, paused: true, needs: [] }]);
   expect((await screen.findByTestId("planner-paused")).textContent).toBe(SAYS.paused.wordings["casual.low"]);
   expect(screen.getByTestId("planner-headline").textContent).toBe(LATEST.headline);
+  expect(screen.queryByTestId("planner-notes")).toBeNull();
 });

@@ -267,7 +267,8 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
             </Group>
           ) : open ? (
             <>
-              {!replaced && notes.length > 0 && (
+              {/* Notes written before a pause ask about work that has stopped. */}
+              {!replaced && !read.paused && notes.length > 0 && (
                 <Stack gap={2} data-testid="planner-notes">
                   <SubTitle>Notes from the planner</SubTitle>
                   {notes.map((note) => <Text key={note} size="sm">{note}</Text>)}
