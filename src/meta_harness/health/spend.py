@@ -2,7 +2,8 @@
 
 Each issue draft is recorded when it is paid for, whether or not its issue is ever filed; a draft that failed is
 recorded as FAILED_DRAFT_USD, since the gateway gives no cost for it; and the writing pass over a drafted title and
-body is recorded once it ran. The month's sum counts against `monthly_budget` (health/starting.py).
+body is recorded once it ran. So is each summary (health/summary.py) and the writing pass over it, and a summary that
+failed as FAILED_SUMMARY_USD; each summary tried has a row, even at no cost, so the day's tries are counted here. The month's sum counts against `monthly_budget` (health/starting.py).
 """
 
 import logging
@@ -18,7 +19,10 @@ log = logging.getLogger("meta_harness.health")
 
 # What a failed draft is counted as: more than a health_issue draft costs, so the cap errs toward holding a start.
 FAILED_DRAFT_USD = Decimal("0.50")
+# What a failed summary is counted as: more than a summary costs.
+FAILED_SUMMARY_USD = Decimal("0.05")
 DRAFT, FAILED, WRITING = "draft", "draft_failed", "writing"
+SUMMARY, SUMMARY_FAILED = "summary", "summary_failed"
 
 
 def amount(value: Any) -> Decimal:
@@ -36,11 +40,12 @@ def amount(value: Any) -> Decimal:
     return found
 
 
-def record(signature: str, what: str, usd: Any, now: datetime | None = None) -> None:
-    """Records one cost. One that cannot be recorded is logged: the call it was for already happened."""
+def record(signature: str, what: str, usd: Any, now: datetime | None = None, keep_zero: bool = False) -> None:
+    """Records one cost. One that cannot be recorded is logged: the call it was for already happened. keep_zero:
+    a call that cost nothing is recorded too, for a count of the calls."""
     try:
         cost = amount(usd)
-        if cost <= 0:
+        if cost < 0 or (cost == 0 and not keep_zero):
             return
         with db.connect(autocommit=True) as conn:
             conn.execute(
@@ -72,6 +77,14 @@ def since(conn: psycopg.Connection, at: datetime) -> Decimal:
     """What System health's own calls cost since a time."""
     row = conn.execute("SELECT COALESCE(sum(usd), 0) FROM planner.health_spend WHERE at >= %s", (at,)).fetchone()
     return Decimal(str(row[0] if row else 0))
+
+
+def tries_since(conn: psycopg.Connection, whats: tuple[str, ...], at: datetime) -> int:
+    """How many calls of these kinds were recorded since a time."""
+    row = conn.execute(
+        "SELECT count(*) FROM planner.health_spend WHERE what = ANY(%s) AND at >= %s", (list(whats), at)
+    ).fetchone()
+    return int(row[0]) if row else 0
 
 
 def recorded_from(conn: psycopg.Connection) -> datetime | None:

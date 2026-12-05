@@ -26,6 +26,9 @@ quiet. An issue closed as work that will not be done, by a person and with no go
 problem for good; reopened, the problem is filed again. Any other close keeps the problem filed with its issue
 marked closed, and the problem coming back reopens the issue with a comment. An issue that cannot be read is
 read once a day after that, and one that is gone is offered to be filed again.
+
+A problem's summary (health/summary.py) opens its issue's body under "In short". One written or rewritten after the
+issue was filed rides on the next comment; the first one an issue gets is posted by itself when no comment is due.
 """
 
 import asyncio
@@ -86,6 +89,9 @@ CLOSED_REASON = "closed in the tracker"
 ASK, OFF = "ask", "off"
 # What a comment on a filed issue says: linked to it, risen or changed, gone quiet, or back after its close.
 LINKED, ROSE, QUIET, BACK = "linked", "rose", "quiet", "back"
+# What opens an issue's body when the problem has a summary, and a comment that carries a new one.
+SUMMARY_HEADING = "## In short"
+IN_SHORT = "In short:"
 
 # Where code may link to: the code host's own pages. Every other address in a message is taken out.
 CODE_HOST = ("https://github.com/",)
@@ -309,39 +315,13 @@ async def draft(
             answered what is not JSON, or the model left a part empty.
     """
     config = settings()
-    if config.get("engine") == "none":
-        raise FilingError("the health_issue job has no model, so no issue can be drafted. Pick one under AI models")
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
-    if not (url and key):
-        raise FilingError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment, then file it again")
-    body = {
-        "engine": config["engine"],
-        "model": config["model"],
-        "system_prompt": writing_rules.after(charter.after(SYSTEM_PROMPT)),
-        "prompt": prompt(problem, code, int(config["body_chars"]), named),
-        "response_schema": SCHEMA,
-        "max_response_tokens": int(config["max_response_tokens"]),
-    }
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured",
-                json=body,
-                headers={"Authorization": f"Bearer {key}", "X-MH-Job": "health_issue"},
-            )
-        except httpx.HTTPError as err:
-            raise FilingError(f"the HTTP Gateway is unreachable: {err}. File the issue again") from err
-    if response.status_code != 200:
-        raise FilingError(f"the HTTP Gateway answered {response.status_code}: {response.text}. File it again")
-    try:
-        result = response.json()
-    except ValueError as err:
-        raise FilingError(f"the HTTP Gateway answered with what is not JSON: {err}. File the issue again") from err
-    data = result.get("data") if isinstance(result, dict) else None
-    if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        finish = result.get("finish_reason") if isinstance(result, dict) else None
-        raise FilingError(f"the model did not finish ({finish}). File the issue again")
+    data, model, usd_cost = await structured(
+        SYSTEM_PROMPT,
+        prompt(problem, code, int(config["body_chars"]), named),
+        SCHEMA,
+        transport,
+        "File the issue again",
+    )
     parts = {name: " ".join(str(data.get(name) or "").split()) if name == "title" else str(data.get(name) or "").strip()
              for name in SCHEMA["required"]}  # fmt: skip
     if empty := [name for name, text in parts.items() if not text]:
@@ -351,16 +331,71 @@ async def draft(
         problem=parts["problem"],
         fix=parts["fix"],
         tests=parts["tests"],
-        model=f"{config['engine']}:{config['model']}",
-        usd_cost=str(result.get("usd_cost") or "0"),
+        model=model,
+        usd_cost=usd_cost,
     )
 
 
+async def structured(
+    system: str,
+    shown: str,
+    schema: dict[str, Any],
+    transport: httpx.AsyncBaseTransport | None,
+    again: str,
+) -> tuple[dict[str, Any], str, str]:
+    """One call of the health_issue job through the HTTP Gateway, with the charter and the writing rules after its
+    system prompt: what the issue draft and the summary (health/summary.py) both ask. Returns the model's data, the
+    model as engine:model, and what the call cost. again: what to do after a failure, ending each message.
+
+    Raises:
+        FilingError: The job has no model, the gateway is not set, cannot be reached after its retries, refused,
+            answered what is not JSON, or the model did not finish.
+    """
+    config = settings()
+    if config.get("engine") == "none":
+        raise FilingError("the health_issue job has no model, so nothing can be written. Pick one under AI models")
+    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
+    key = os.environ.get("GATEWAY_API_KEY", "")
+    if not (url and key):
+        raise FilingError(f"set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment. {again}")
+    body = {
+        "engine": config["engine"],
+        "model": config["model"],
+        "system_prompt": writing_rules.after(charter.after(system)),
+        "prompt": shown,
+        "response_schema": schema,
+        "max_response_tokens": int(config["max_response_tokens"]),
+    }
+    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
+        try:
+            response = await http.post(
+                f"{url}/v1/structured",
+                json=body,
+                headers={"Authorization": f"Bearer {key}", "X-MH-Job": JOB},
+            )
+        except httpx.HTTPError as err:
+            raise FilingError(f"the HTTP Gateway is unreachable: {err}. {again}") from err
+    if response.status_code != 200:
+        raise FilingError(f"the HTTP Gateway answered {response.status_code}: {response.text}. {again}")
+    try:
+        result = response.json()
+    except ValueError as err:
+        raise FilingError(f"the HTTP Gateway answered with what is not JSON: {err}. {again}") from err
+    data = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
+        finish = result.get("finish_reason") if isinstance(result, dict) else None
+        raise FilingError(f"the model did not finish ({finish}). {again}")
+    return data, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0")
+
+
 def body(problem: dict[str, Any], drafted: Draft, named: dict[str, str] | None = None) -> str:
-    """The issue's description: the model's Problem, Fix and Tests, then the facts and the newest message as its
-    template, which code writes, and the `Paths:` line, the logging file's directory."""
+    """The issue's description: the problem's summary when it has one (health/summary.py), the model's Problem, Fix
+    and Tests, then the facts and the newest message as its template, which code writes, and the `Paths:` line, the
+    logging file's directory."""
     directory = str(PurePosixPath(problem["path"]).parent) if problem["path"] else ""
+    summary = str(problem.get("summary") or "")
     lines = [
+        *([SUMMARY_HEADING, "", summary, ""] if summary else []),
         "## Problem",
         "",
         drafted.problem,
@@ -404,8 +439,9 @@ def news(then: dict[str, Any] | None, now: dict[str, Any]) -> str | None:
     return None
 
 
-def update_text(problem: dict[str, Any], then: dict[str, Any] | None, what: str = ROSE) -> str:
-    """A comment on the issue with the problem's counts now, and what they were when the issue was last told."""
+def update_text(problem: dict[str, Any], then: dict[str, Any] | None, what: str = ROSE, summary: str = "") -> str:
+    """A comment on the issue with the problem's counts now, and what they were when the issue was last told.
+    summary: the problem's summary the issue was not yet given, which the comment opens with."""
     counts = problem["counts"]
     opening = {
         LINKED: "System health saw this problem again and linked it to this issue, which already names its signature.",
@@ -414,6 +450,7 @@ def update_text(problem: dict[str, Any], then: dict[str, Any] | None, what: str 
         BACK: "This problem came back after this issue was closed, so System health opened it again.",
     }[what]
     lines = [
+        *([f"{IN_SHORT} {summary}", ""] if summary else []),
         opening,
         "",
         f"- Counts: {counts['hour']} in the last hour, {counts['day']} in the last day, {counts['week']} in the last "
@@ -457,10 +494,15 @@ def _url(tracker: Any, ref: str) -> str:
         return ""
 
 
-async def _comment(tracker: Any, ref: str, text: str) -> None:
+async def _comment(tracker: Any, ref: str, text: str, signature: str = "", generated: bool = False) -> None:
+    """Posts a comment on the issue, redacted. generated: it carries a model's words (a summary), so it goes
+    through the writing pass, whose cost is recorded against the problem."""
+    source = outbound.GENERATED if generated else outbound.FIXED
     said = await outbound.prepare(
-        text, outbound.Context(outbound.destination_of(ref), outbound.COMMENT, outbound.FIXED, redact=True)
+        text, outbound.Context(outbound.destination_of(ref), outbound.COMMENT, source, redact=True)
     )
+    if generated:
+        await asyncio.to_thread(spend.record, signature, spend.WRITING, spend.writing([said]))
     await tracker.comment(ref, said)
 
 
@@ -570,16 +612,19 @@ def _release(signature: str, claimed: datetime, failed: str) -> None:
         )
 
 
-def _record(signature: str, ref: str, url: str, by: str, noted: dict[str, Any], now: datetime) -> None:
-    """Keeps the issue on the problem, which is filed now, unless a sysadmin dismissed it meanwhile."""
+def _record(
+    signature: str, ref: str, url: str, by: str, noted: dict[str, Any], now: datetime, told: str | None = None
+) -> None:
+    """Keeps the issue on the problem, which is filed now, unless a sysadmin dismissed it meanwhile. told: the
+    summary the issue was given, if any."""
     with db.connect(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET state = CASE WHEN state = %s THEN %s ELSE state END, issue_ref = %s, "
             "issue_url = %s, filed_at = %s, filed_by = %s, noted = %s, noted_at = %s, issue_read_at = %s, "
             "filing_since = NULL, filing_tried_at = NULL, filing_error = NULL, draft = NULL, draft_failed_at = NULL, "
             "auto_seen_at = NULL, issue_closed_at = NULL, issue_closed_as = NULL, issue_missing_at = NULL, "
-            "issue_read_error = NULL, updated_at = now() WHERE signature = %s",
-            (rules.SUGGESTED, rules.FILED, ref, url, now, by, Jsonb(noted), now, now, signature),
+            "issue_read_error = NULL, summary_told = %s, updated_at = now() WHERE signature = %s",
+            (rules.SUGGESTED, rules.FILED, ref, url, now, by, Jsonb(noted), now, now, told, signature),
         )
 
 
@@ -713,14 +758,18 @@ async def _file(
 
     problem = await asyncio.to_thread(read)
     writer = _writer(tracker, health)
+    summary = str(problem.get("summary") or "") or None
     if found := await _existing(writer, health, problem):
+        told = None
         try:
-            await _comment(writer, found, update_text(problem, problem["row"].get("noted"), LINKED))
+            text = update_text(problem, problem["row"].get("noted"), LINKED, summary or "")
+            await _comment(writer, found, scrub(text), signature, generated=summary is not None)
+            told = summary
         except (TrackerError, ValueError) as err:
             # Linked all the same: the issue holds the signature, and the next comment carries the counts.
             log.warning("system health linked %s to %s but could not comment on it: %s", signature, found, err)
         url = _url(writer, found)
-        await asyncio.to_thread(_record, signature, found, url, by, _noted(problem), now)
+        await asyncio.to_thread(_record, signature, found, url, by, _noted(problem), now, told)
         return {"ref": found, "url": url, "linked": True, "model": "", "usd_cost": "0"}
     await _check_tracker(writer, health)
     named = await asyncio.to_thread(titles, [*problem["tasks"], *problem["goals"]])
@@ -743,7 +792,7 @@ async def _file(
         raise FilingError(f"the tracker refused the issue: {err}.{cost}") from err
     await _settle(writer, made.ref, health)
     url = _url(writer, made.ref)
-    await asyncio.to_thread(_record, signature, made.ref, url, by, _noted(problem), now)
+    await asyncio.to_thread(_record, signature, made.ref, url, by, _noted(problem), now, summary)
     # The draft's cost is recorded once, with the filing it was paid for, whichever try that was.
     return {"ref": made.ref, "url": url, "linked": False, "model": drafted.model, "usd_cost": drafted.usd_cost}
 
@@ -888,9 +937,17 @@ async def _read(writer: Any, problem: dict[str, Any], now: datetime) -> str | No
     return None
 
 
+async def _told(writer: Any, problem: dict[str, Any], text: str, summary: str) -> None:
+    """Posts a comment on the problem's issue, and keeps the summary it carried as the one the issue was given."""
+    signature, ref = problem["signature"], str(problem["row"]["issue_ref"])
+    await _comment(writer, ref, scrub(text) if summary else text, signature, generated=bool(summary))
+    if summary:
+        await asyncio.to_thread(_set, signature, summary_told=summary)
+
+
 async def follow(tracker: Any, now: datetime | None = None) -> int:
-    """For each filed problem: reads its issue (hourly, or daily once a read failed), and tells it what changed.
-    Returns how many comments it posted. One that fails is logged and tried at the next sweep."""
+    """For each filed problem: reads its issue (hourly, or daily once a read failed), and tells it what changed,
+    with a summary it was not yet given. Returns how many comments it posted. One that fails is logged and tried at the next sweep."""
     now = now or datetime.now(UTC)
     posted = 0
     for signature in await asyncio.to_thread(_followed):
@@ -911,25 +968,30 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
                 # A fixing problem's issue is read, so a close or a deletion is seen, and told nothing: its goal
                 # is working it.
                 continue
+            # A summary the issue was not given yet rides on the next comment; the first one it is given is posted
+            # by itself when no comment is due (IN_SHORT).
+            summary = str(row.get("summary") or "")
+            untold = summary if summary and summary != row.get("summary_told") else ""
             closed = row.get("issue_closed_at")
             if closed is not None:
                 if problem["row"]["last_seen"] <= closed:
                     continue
                 # It came back after its issue closed: the issue opens again and says so.
                 await writer.set_status(ref, TODO)
-                await _comment(writer, ref, update_text(problem, row.get("noted"), BACK))
+                await _told(writer, problem, update_text(problem, row.get("noted"), BACK, untold), untold)
                 await asyncio.to_thread(
                     _set, signature, issue_closed_at=None, issue_closed_as=None, noted=_noted(problem), noted_at=now
                 )
                 posted += 1
                 continue
             told = row.get("noted_at")
-            if told is not None and now - told < COMMENT_EVERY:
-                continue
-            what = news(row.get("noted"), _noted(problem))
+            what = None if told is not None and now - told < COMMENT_EVERY else news(row.get("noted"), _noted(problem))
             if what is None:
+                if untold and not row.get("summary_told"):
+                    await _told(writer, problem, f"{IN_SHORT} {untold}", untold)
+                    posted += 1
                 continue
-            await _comment(writer, ref, update_text(problem, row.get("noted"), what))
+            await _told(writer, problem, update_text(problem, row.get("noted"), what, untold), untold)
             await asyncio.to_thread(_set, signature, noted=_noted(problem, quiet=what == QUIET), noted_at=now)
             posted += 1
         except (TrackerError, ValueError, outbound.Blocked) as err:
@@ -942,7 +1004,8 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
 async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
     """System health's filing pass, after the problems are worked out: moves each problem a sysadmin goal ended on,
     and each merged fix toward verified or regressed (health/verifying.py), files what `file_issues` automatic
-    files, starts what `auto_start` starts (health/starting.py), then tells each filed issue what changed, whatever
+    files, starts what `auto_start` starts (health/starting.py), writes the summaries due (health/summary.py), then
+    tells each filed issue what changed, whatever
     the settings say now. host: the code host the deploys are read from. Never raises: a failure is logged and tried at the next pass."""
     from meta_harness.health import fixing, verifying
 
@@ -984,6 +1047,19 @@ async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         log.error(
             "system health could not start its fixes on its own this pass: %s. It tries at the next",
+            err,
+            extra={"problem": "defect"},
+        )
+    try:
+        # Then the summaries due (health/summary.py), before the issues are told what changed, so a new one rides
+        # on the comment.
+        from meta_harness.health import summary
+
+        health = await asyncio.to_thread(health_settings.current)
+        await summary.run(events, health)
+    except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
+        log.error(
+            "system health could not write its summaries this pass: %s. It tries at the next",
             err,
             extra={"problem": "defect"},
         )

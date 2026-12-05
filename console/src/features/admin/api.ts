@@ -57,6 +57,9 @@ export interface HealthProblem {
   dismissed: { for: string; until: string | null; reason: string; by: string } | null;
   // What the Logs page searches for to show it.
   search: string;
+  // A few plain sentences on what broke, whom it touches and what happens next, for a defect or an outage that
+  // needs the sysadmin; empty until the planner writes one.
+  summary: string;
   // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.
   attention: boolean;
   // The buttons its row offers, decided by the planner from its state and whether filing is on.

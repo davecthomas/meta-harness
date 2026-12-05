@@ -1954,6 +1954,14 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   problem for good, and reopened brings it back; any other close keeps the problem filed, and its return reopens
   the issue. An issue that is gone is offered to be filed again. `health_issue_filed` records each filing.
   Suggestions or System health off files nothing.
+  Summaries (`health/summary.py`): each sweep, the `health_issue` job writes two or three plain sentences on each
+  defect or outage that needs the sysadmin and is not dismissed: what broke, what it affects, what happens next. Its
+  input is the same scrubbed, fenced facts as a draft. The text goes through `outbound.prepare`, and the card shows it
+  above the log line. A pass writes at most 5, with at most 30 tries a day, only while System health is on and the month's
+  spend has room under `monthly_budget`. Each cost goes in `planner.health_spend`. A summary is rewritten only when the
+  priority rose, the kind changed, the problem came back after a fix, or its newest message's template changed. A
+  failed one waits a day. A filed issue's body opens with the summary. One written after filing rides on the next
+  comment; when no comment is due, the planner posts an issue's first summary by itself (`summary_told`).
   Fix it (`health/fixing.py`, `POST /v1/sysadmin/health/{signature}/fix`) on a filed problem whose issue is open
   starts a sysadmin goal on that issue, with `goal_budget` in mode `block`, and the planner sweeps it at once, as a
   goal a person creates. In one transaction that holds the problem's row, it makes the goal and moves the problem to
@@ -1987,8 +1995,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   the scheduler not draining. The month's spend is, for each sysadmin goal open or changed this UTC month, the larger
   of its harvested costs and what the planner recorded it spent; the System line's other costs; what open goals may
   still spend; and System health's own model calls in `planner.health_spend` (each draft when paid, filed or not, a
-  $0.50 margin for a failed draft, whose cost the gateway does not give, and the writing pass over a drafted title
-  and body). These limits bind automatic starts alone; every start, a sysadmin's Fix it too, holds one advisory lock
+  $0.50 margin for a failed draft, whose cost the gateway does not give, the writing pass over a drafted title
+  and body, and each summary, a failed one at $0.05). These limits bind automatic starts alone; every start, a sysadmin's Fix it too, holds one advisory lock
   while it counts the open sysadmin goals (one waiting on its plan counts) against `system_parallel`, and an
   automatic start reads its other limits under that lock. A problem that regressed or was filed again after a merged fix that never deployed, was ever dismissed
   (`first_dismissed_at`), whose automatic goal ended with no merged fix (`auto_failed_at`), or that the health code

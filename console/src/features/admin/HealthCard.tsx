@@ -183,10 +183,12 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
 // What was logged, folded to two lines with a Show all when it runs past them. It is shown as it was logged, ids
 // and all, for a sysadmin finding the task, goal or run it names: never cleaned into a sentence, which drops the
 // ids, and never cut, since the card folds it (saidRules.test.ts PERMANENT).
-function Message({ problem }: { problem: HealthProblem }) {
+function Message({ problem, dimmed }: { problem: HealthProblem; dimmed: boolean }) {
   const [open, setOpen] = useState(false);
   const [folds, setFolds] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  // Below a summary, the log line is the detail, so it is dimmed.
+  const tone = dimmed ? "dimmed" : undefined;
   useLayoutEffect(() => {
     const el = box.current;
     // Before layout (a test's page) nothing has a height: a message that cannot fit two lines folds all the same.
@@ -195,9 +197,9 @@ function Message({ problem }: { problem: HealthProblem }) {
   return (
     <Box>
       {open ? (
-        <Text size="sm" component="div" style={{ ...BREAKS, whiteSpace: "pre-wrap" }}>{problem.message}</Text>
+        <Text size="sm" c={tone} component="div" style={{ ...BREAKS, whiteSpace: "pre-wrap" }}>{problem.message}</Text>
       ) : (
-        <Text ref={box} size="sm" component="div" lineClamp={2} style={BREAKS}>{problem.message}</Text>
+        <Text ref={box} size="sm" c={tone} component="div" lineClamp={2} style={BREAKS}>{problem.message}</Text>
       )}
       {(folds || open) && (
         <Anchor component="button" type="button" size="xs" onClick={() => setOpen((o) => !o)}>{open ? "Show less" : "Show all"}</Anchor>
@@ -336,11 +338,15 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             )}
           </Stack>
         </Group>
+        {/* The planner's few plain sentences on it, first, when it wrote them: model text, drawn through Said. */}
+        {problem.summary && (
+          <Text size="sm" component="div" data-testid="health-summary" style={BREAKS}><Said raw={problem.summary} inline /></Text>
+        )}
         <Group gap={6} wrap="wrap">
           <Text size="xs" c="dimmed">{`${problem.service} · ${problem.level.toLowerCase()}`}</Text>
           <Location problem={problem} repo={list.repo} commit={commit} />
         </Group>
-        <Message problem={problem} />
+        <Message problem={problem} dimmed={!!problem.summary} />
         <Seen problem={problem} />
         {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} />}
         <Names ids={[...problem.tasks, ...problem.goals]} />

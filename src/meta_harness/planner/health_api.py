@@ -230,18 +230,8 @@ def register(
 
 
 def _final(problem: dict, how: str, fixing_off: str, auto: str) -> None:
-    """The problem as the page shows it now: the buttons and automatic start the settings leave it, and whether it
-    needs the sysadmin, which only those decide. Every problem the page serves goes through here."""
-    if how == filing.OFF:
-        # Nothing is filed while filing is off: the page says why, and offers no File issue.
-        problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
-    if auto != "high":
-        # Nothing starts on its own: no row says it does, or why it waits.
-        problem["auto_start"] = {"state": "none", "why": ""}
-    if fixing_off:
-        # Nothing is started either, for the same reasons.
-        problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
-    problem["attention"] = store.attention(problem)
+    """The problem as the page shows it now (store.final). Every problem the page serves goes through here."""
+    store.final(problem, how == filing.OFF, fixing_off, auto)
 
 
 def _current(signature: str) -> str:

@@ -609,6 +609,23 @@ def attention(problem: dict[str, Any]) -> bool:
     return failed or problem["kind"] == rules.SETUP or ours or loud or offers
 
 
+def final(problem: dict[str, Any], filing_off: bool, fixing_off: str, auto: str) -> None:
+    """The problem as the Health page shows it now: the buttons and automatic start the settings leave it, and
+    whether it needs the sysadmin, which only those decide. filing_off: nothing is filed now. fixing_off: why
+    nothing is started now, or "". auto: the auto_start setting, off while nothing may start. Every problem the page
+    serves goes through here, and so does each the summaries are picked from (health/summary.py)."""
+    if filing_off:
+        # Nothing is filed while filing is off: the page says why, and offers no File issue.
+        problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
+    if auto != "high":
+        # Nothing starts on its own: no row says it does, or why it waits.
+        problem["auto_start"] = {"state": "none", "why": ""}
+    if fixing_off:
+        # Nothing is started either, for the same reasons.
+        problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
+    problem["attention"] = attention(problem)
+
+
 def search(message: str) -> str:
     """What the Logs page searches for to find every time a problem was logged. The event carries the message as
     written, with its values filled in, not the log call's template, and the Logs page searches the text as
@@ -664,6 +681,9 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
         "search": search(problem["message"]),
+        # A few plain sentences on what broke, whom it touches and what happens next, for a defect or an outage
+        # that needs a sysadmin (health/summary.py); "" until one is written.
+        "summary": problem.get("summary") or "",
         "buttons": buttons(problem),
         # The issue it is filed as, once it is; kept while a later dismissal holds, since the issue is still there.
         "issue": (
