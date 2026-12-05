@@ -5,7 +5,7 @@ description = "The meta-harness control plane: task service, planner, run servic
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "ai-api-unified[openai,anthropic,typesafe]==3.45.0",
+    "ai-api-unified[openai,anthropic,typesafe]==4.2.1",
     "click==8.5.1",
     "fastapi==0.165.0",
     "httpx==0.29.0",
