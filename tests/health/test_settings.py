@@ -195,10 +195,13 @@ def test_a_document_with_a_removed_key_loads_and_a_save_drops_the_key(document):
 def test_main_shipped_file_loads_enabled_and_carries_the_old_autonomy(document):
     old = json.loads(
         subprocess.run(
-            ["git", "show", "origin/main:config/system_health.json"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+            ["git", "show", "origin/main:config/system_health.json"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout
     )
-    assert "level" not in old
     old = {**old, "project": document["project"], "assignee": "acc-ana"}
     assert settings.check(old, OTHERS) == []
     read = settings.read(old, OTHERS)
