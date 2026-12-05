@@ -9,7 +9,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { Alert, Badge, Button, Group, Modal, Stack, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
-import { ApiError, api, issueUrl, type Goal, type HeldButton, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
+import { ApiError, api, issueUrl, refLabel, type Goal, type HeldButton, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
 import { RemoveIssue } from "./RemoveIssue";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
@@ -63,14 +63,11 @@ export function SizeBadge({ issue }: { issue: IssueProgress }) {
   return reasons.length ? <Tooltip label={reasons.join("; ")} multiline maw={320}>{badge}</Tooltip> : badge;
 }
 
-function shortRef(ref: string): string {
-  return ref.replace(/^[a-z]+:/, "");
-}
 
 // The drafts a Split starts from: one per suggested title, each saying where it came from, with the held issue's
 // paths on a Paths: line and its checks, for the operator to edit.
 export function splitDrafts(issue: IssueProgress): SplitDraft[] {
-  const titles = issue.split?.length ? issue.split : [issue.title ?? shortRef(issue.ref)];
+  const titles = issue.split?.length ? issue.split : [issue.title ?? refLabel(issue.ref)];
   const paths = issue.paths?.length ? issue.paths.join(", ") : "";
   const checks = issue.checks_named?.length ? `\n\n## Acceptance checks\n\n${issue.checks_named.map((c) => `- ${c}`).join("\n")}` : "";
   const checkList = checks || "\n\n## Acceptance checks\n\n- ";
@@ -135,7 +132,7 @@ export function SplitModal(props: {
   }
 
   return (
-    <Modal opened={props.opened} onClose={props.onClose} title={`Split ${shortRef(props.issue.ref)}`} size="xl">
+    <Modal opened={props.opened} onClose={props.onClose} title={`Split ${refLabel(props.issue.ref)}`} size="xl">
       <Stack gap="md">
         <Text size="sm" c="dimmed">
           Each issue is created in {props.issue.repo}

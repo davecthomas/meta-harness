@@ -1,3 +1,4 @@
+import { HoldLine } from "./HoldLine";
 import { useEffect, useState } from "react";
 import { Alert, Anchor, Group, Stack, Text } from "@mantine/core";
 import { IconHourglass } from "@tabler/icons-react";
@@ -25,7 +26,7 @@ export function waitReason(task: Pick<Task, "status" | "held" | "depends_on">): 
     return n ? `waiting for ${n} ${n === 1 ? "issue" : "issues"} to close` : "waiting for other issues to close";
   }
   if (task.status !== "queued") return null;
-  return task.held ? holdWords(task.held).short : "starts in a moment";
+  return task.held ? holdWords(task.held).short : "next to start";
 }
 
 function Blocked({ task }: { task: Task }) {
@@ -91,12 +92,12 @@ export function WaitingToStart({ task, onChanged }: { task: Task; onChanged?: ()
         <Blocked task={task} />
       ) : words ? (
         <Stack gap="xs" align="flex-start">
-          <Text size="sm">{words.line}</Text>
+          <Text size="sm"><HoldLine held={task.held!} /></Text>
           <Action task={task} onChanged={onChanged} />
           <Text size="sm" c="dimmed">{task.held?.yours ? "" : "Nothing for you to do. "}Waiting since {when(task.held!.since)}.</Text>
         </Stack>
       ) : (
-        <Text size="sm">It starts in a moment. Nothing for you to do.</Text>
+        <Text size="sm">It is next to start. Nothing for you to do.</Text>
       )}
     </Alert>
   );

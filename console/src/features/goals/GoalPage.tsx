@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { ActionIcon, Button, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
@@ -174,7 +175,7 @@ export function GoalPage() {
         setWaiting(null);
       }
     } catch (err) {
-      setError(`${REFRESH_FAILED}: ${err instanceof Error ? err.message : String(err)}`);
+      setError(`${REFRESH_FAILED}: ${errorText(err)}`);
     }
   }, [goalId]);
 
@@ -210,7 +211,7 @@ export function GoalPage() {
       setRefreshError(null);
     } catch (err) {
       // The board keeps what it shows; the header says the reload failed and why.
-      setRefreshError(err instanceof Error ? err.message : String(err));
+      setRefreshError(errorText(err));
     }
   }, [goalId]);
 
@@ -286,7 +287,7 @@ export function GoalPage() {
       // What was pressed did not happen: say so, since reloading would not do it either.
       const after = afterFailedChange(err);
       setError(
-        `${after === "Nothing changed." ? "That did not happen" : "No answer came back"}: ${err instanceof Error ? err.message : String(err)}. ` +
+        `${after === "Nothing changed." ? "That did not happen" : "No answer came back"}: ${errorText(err)}. ` +
           (after === "Nothing changed." ? "Nothing changed; press it again, or fix what the message names first" : after),
       );
     }

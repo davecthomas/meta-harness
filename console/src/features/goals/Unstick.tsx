@@ -1,3 +1,4 @@
+import { Said } from "../../components/Said";
 import { useEffect, useState } from "react";
 import { Anchor, Group, List, Stack, Text } from "@mantine/core";
 import { IconPlayerPlay } from "@tabler/icons-react";
@@ -63,7 +64,7 @@ export function UnstickGoal({ goalId, watch, onChanged }: {
                   <>
                     <Text size="sm">{many(left.length, "task needs", "tasks need")} you, and stay as they are:</Text>
                     <List size="sm" data-testid="unstick-left">
-                      {left.map((l) => <List.Item key={l.task_id}>{l.name}: {l.why}</List.Item>)}
+                      {left.map((l) => <List.Item key={l.task_id}>{l.name}: <Said raw={l.why} inline /></List.Item>)}
                     </List>
                   </>
                 )}
@@ -79,8 +80,8 @@ export function UnstickGoal({ goalId, watch, onChanged }: {
           <Text size="sm">
             {result.done.length ? `${many(result.done.length, "task is", "tasks are")} moving again.` : "No task could be moved."}
           </Text>
-          {result.failed.map((f) => <Text key={f.task_id} size="sm" c="red">{task(f.task_id, f.name)}: {f.why}</Text>)}
-          {result.left.map((l) => <Text key={l.task_id} size="sm">Needs you: {task(l.task_id, l.name)}: {l.why}</Text>)}
+          {result.failed.map((f) => <Text key={f.task_id} size="sm" c="red">{task(f.task_id, f.name)}: <Said raw={f.why} inline /></Text>)}
+          {result.left.map((l) => <Text key={l.task_id} size="sm">Needs you: {task(l.task_id, l.name)}: <Said raw={l.why} inline /></Text>)}
         </Stack>
       )}
     </Stack>

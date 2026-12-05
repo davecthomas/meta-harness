@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
 import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core";
 import { IconInfoCircle } from "@tabler/icons-react";
-import { issueUrl } from "../api";
+import { issueUrl, refLabel } from "../api";
 import { ApiError, SIGNED_OUT } from "../client";
 import { statusWords } from "./status";
 import { useAdmin } from "./Role";
@@ -121,9 +121,13 @@ export function Id({ children }: { children: ReactNode }) {
   return <Text ff="monospace" size="xs" c="dimmed">{children}</Text>;
 }
 
-export function IssueLink({ issueRef }: { issueRef: string }) {
+// An issue by its name, as a link to where a person reads it. One whose tracker gives no address, and a task
+// kept in Muxxy alone, is its name with no link. mono: beside a title, as the small print under it.
+export function IssueLink({ issueRef, mono = false, size }: { issueRef: string; mono?: boolean; size?: "xs" | "sm" }) {
   const url = issueUrl(issueRef);
-  return url ? <Anchor href={url} target="_blank" size="sm">{issueRef.replace(/^[a-z]+:/, "")}</Anchor> : <Code>{issueRef}</Code>;
+  const look = { size: size ?? (mono ? "xs" : "sm"), ff: mono ? "monospace" : undefined } as const;
+  if (url) return <Anchor href={url} target="_blank" rel="noreferrer" {...look}>{refLabel(issueRef)}</Anchor>;
+  return mono ? <Text span c="dimmed" {...look}>{refLabel(issueRef)}</Text> : <Code>{refLabel(issueRef)}</Code>;
 }
 
 // A row's link to a goal or task. A task with a short name is called by it, over its title; anything else is

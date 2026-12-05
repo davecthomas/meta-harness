@@ -1,3 +1,5 @@
+import { Details } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Timeline } from "@mantine/core";
 import { IconRefresh } from "@tabler/icons-react";
@@ -147,7 +149,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
       await api.askForGoalUpdate(goalId);
       await load();
     } catch (err) {
-      setRefused(err instanceof Error ? err.message : String(err));
+      setRefused(errorText(err));
     } finally {
       setAsking(false);
     }
@@ -272,8 +274,9 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
       )}
       {refused && <Alert color="red" variant="light" mt="sm" p="xs" data-testid="planner-update-refused">{refused}</Alert>}
       {read.error && !refused && (
-        <Text size="sm" c="dimmed" mt="sm" pl={50}>
-          The planner could not write its latest update ({read.error}). It tries again every minute; Ask for an update tries now.
+        <Text size="sm" c="dimmed" mt="sm" pl={50} component="div">
+          The planner could not write its latest update. It tries again every minute; Ask for an update tries now.
+          <Details>{read.error}</Details>
         </Text>
       )}
       {before.length > 0 && (

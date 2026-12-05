@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { Alert, Button, Code, Group, ScrollArea, Stack, Text } from "@mantine/core";
 import { IconShieldCheck } from "@tabler/icons-react";
@@ -23,7 +24,7 @@ export function WorkflowApproval({ task, onChanged }: { task: Task; onChanged: (
     setChange(null);
     api.workflowChange(task.id).then(
       (found) => live && (setChange(found), setError(null)),
-      (err) => live && setError(`The change could not be read: ${err instanceof Error ? err.message : String(err)}.`),
+      (err) => live && setError(`The change could not be read: ${errorText(err)}.`),
     );
     return () => {
       live = false;
@@ -43,7 +44,7 @@ export function WorkflowApproval({ task, onChanged }: { task: Task; onChanged: (
       setApproved(digest);
       onChanged(changed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       setReads((n) => n + 1);
     } finally {
       setBusy(false);

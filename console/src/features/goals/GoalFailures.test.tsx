@@ -64,7 +64,7 @@ test("issues that failed the same way are one message: what happened, why, and w
   const alert = screen.getByRole("alert");
   expect(alert.textContent).toContain("4 issues need you");
   const grant = within(screen.getByTestId("failure-grant_spend_limit"));
-  expect(grant.getByText("The task's run could not start: the HTTP Gateway refused its spend limit (2 tasks)")).toBeTruthy();
+  expect(screen.getByTestId("failure-grant_spend_limit").textContent).toContain("The task's run could not start: the HTTP Gateway refused its spend limit. (2 tasks)");
   expect(grant.getByText(/asked for a \$1,000,000.00 spend limit/)).toBeTruthy();
   expect(grant.getByText(/Retry the task\./)).toBeTruthy();
   expect(grant.getByRole("link", { name: "Record prompts" }).getAttribute("href")).toBe("/tasks/t-1");
@@ -74,7 +74,7 @@ test("issues that failed the same way are one message: what happened, why, and w
   fireEvent.click(grant.getByRole("button", { name: "Show the recorded error" }));
   expect(grant.getByText(/^the HTTP Gateway refused the run grant \(422\)/)).toBeTruthy();
 
-  expect(within(screen.getByTestId("failure-fix_rounds")).getByText("The review still asked for changes after 3 fix rounds")).toBeTruthy();
+  expect(within(screen.getByTestId("failure-fix_rounds")).getByText("The review still asked for changes after 3 fix rounds.")).toBeTruthy();
   const refused = within(screen.getByTestId("failure-refused_no_checks"));
   expect(refused.getByText(/Add an "## Acceptance checks" section/)).toBeTruthy();
   expect(refused.getByRole("link", { name: "Edit the issue in GitHub" }).getAttribute("href")).toBe("https://github.com/o/r/issues/3");

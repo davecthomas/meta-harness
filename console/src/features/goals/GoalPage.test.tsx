@@ -288,7 +288,7 @@ test("each issue a row waits on is a link to it in its tracker, and opens there,
   expect(waits.getByRole("link", { name: "VL-10" }).getAttribute("href")).toBe("https://example.atlassian.net/browse/VL-10");
   expect(waits.getByRole("link", { name: "o/r#4" }).getAttribute("href")).toBe("https://github.com/o/r/issues/4");
   // A task kept here has no page in any tracker: it stays text.
-  expect(waits.getByText("mh:i-0123456789ab").tagName).not.toBe("A");
+  expect(waits.getByText("Muxxy task · 6789ab").tagName).not.toBe("A");
   fireEvent.click(waits.getByRole("link", { name: "VL-10" }));
   expect(screen.queryByText("task page")).toBeNull();
   setTrackers(null);

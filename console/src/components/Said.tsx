@@ -73,3 +73,9 @@ export function Details({ children, label = "Details" }: { children: ReactNode; 
     </details>
   );
 }
+
+// Words shown as their author wrote them: a reviewer's own summary, a person's reason for dismissing a finding,
+// an error as it was recorded, behind a control that opens it. Muxxy's own sentences go through Said.
+export function AsWritten({ children }: { children: ReactNode }) {
+  return <>{children}</>;
+}

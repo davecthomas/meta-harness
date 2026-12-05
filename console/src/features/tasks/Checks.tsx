@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Anchor, Badge, Group, Stack, Table, Text } from "@mantine/core";
 import { api, type PullCheck, type PullChecks } from "../../api";
-import { ReadFailed } from "../../components/ReadFailed";
+import { ReadFailed, errorText } from "../../components/ReadFailed";
 import { DataTable, Empty } from "../../components/ui";
 import { span } from "./path";
 import { WaitsOnOutside } from "../../components/Outside";
@@ -61,7 +61,7 @@ export function useChecks(taskId: string, active: boolean, again?: unknown): { c
           setChecks(found);
           setError(null);
         },
-        (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
+        (err) => !stale && setError(errorText(err)),
       );
     };
     read(true);

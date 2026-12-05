@@ -1,9 +1,9 @@
+import { IssueLink } from "../../components/ui";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Group, List, Stack, Text } from "@mantine/core";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { api } from "../../api";
-import { refLabel } from "../../api";
 
 const SHOWN = 8;
 
@@ -36,7 +36,7 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
         <List size="sm" spacing={2}>
           {issues.slice(0, SHOWN).map((issue) => (
             <List.Item key={issue.ref}>
-              {issue.title} <Text span size="xs" c="dimmed" ff="monospace">{refLabel(issue.ref)}</Text>
+              {issue.title} <IssueLink issueRef={issue.ref} mono />
             </List.Item>
           ))}
         </List>

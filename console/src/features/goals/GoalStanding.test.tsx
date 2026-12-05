@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
 import type { GoalStanding as Standing } from "../../api";
 import { theme } from "../../theme";
-import { GoalStanding, standingNote } from "./GoalStanding";
+import { GoalStanding } from "./GoalStanding";
 
 const waiting: Standing = {
   state: "needs_you",
@@ -55,14 +55,12 @@ test("a goal with nothing moving says it waits on you, and what each task needs"
   expect(shown).toContain("Nothing in it is moving: 2 tasks wait on you.");
   expect(shown).toContain("Record prompts: Read why it failed, then retry it.");
   expect(screen.getByRole("link", { name: "Size issues" }).getAttribute("href")).toBe("/tasks/t-2");
-  expect(standingNote(waiting)).toBe("Needs you: nothing in it is moving: 2 tasks wait on you");
 });
 
 test("a goal that is moving, held or done shows nothing", () => {
   for (const state of ["moving", "held", "idle", "done"] as const) {
     const { unmount } = show({ ...waiting, state });
     expect(screen.queryByTestId("goal-standing")).toBeNull();
-    expect(standingNote({ ...waiting, state })).toBe("");
     unmount();
   }
   show(null);

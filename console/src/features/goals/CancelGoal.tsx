@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useState } from "react";
 import { TaskName } from "../../components/TaskName";
 import { Button, Checkbox, Group, Loader, Modal, Stack, Text } from "@mantine/core";
@@ -31,7 +32,7 @@ export function CancelGoal({ goalId, createdIssues = false, tracker = "its track
     setEffect(null);
     setUnread(null);
     api.cancelEffects(goalId).then(setEffect, (err) =>
-      setUnread(`What canceling stops could not be read: ${err instanceof Error ? err.message : String(err)}. The cancel still works; open this again to see it.`),
+      setUnread(`What canceling stops could not be read: ${errorText(err)}. The cancel still works; open this again to see it.`),
     );
   }
   async function confirm() {

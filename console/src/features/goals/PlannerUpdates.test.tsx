@@ -95,7 +95,7 @@ test("an update that could not be written says why and what to do, and keeps the
     respond({ detail: "the update could not be written: the HTTP Gateway answered 503. Ask again in a moment" }, 502),
   );
 
-  expect(await screen.findByText(/could not write its latest update \(UpdateError: the HTTP Gateway answered 503\)/)).toBeTruthy();
+  expect(await screen.findByText(/could not write its latest update\. It tries again every minute/)).toBeTruthy();
   expect(screen.getByTestId("planner-headline")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Ask for an update" }));
   expect((await screen.findByTestId("planner-update-refused", {}, { timeout: 60000 })).textContent).toContain("Ask again in a moment");

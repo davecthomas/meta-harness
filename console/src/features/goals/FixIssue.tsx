@@ -8,6 +8,8 @@
 // draft for the next run, and Draft again asks the model anew (fresh).
 // The routes are src/meta_harness/planner/fix_issue.py.
 
+import { refLabel } from "../trackers/refs";
+import { errorText } from "../../components/ReadFailed";
 import { aiWriting } from "../../components/AiWriting";
 import { useRef, useState } from "react";
 import { Alert, Button, Group, Modal, SimpleGrid, Stack, Text, Textarea } from "@mantine/core";
@@ -64,12 +66,9 @@ function busyNow(err: unknown): err is ApiError {
 
 function message(err: unknown): string {
   if (err instanceof ApiError) return err.detail;
-  return err instanceof Error ? err.message : String(err);
+  return errorText(err);
 }
 
-function shortRef(ref: string): string {
-  return ref.replace(/^[a-z]+:/, "");
-}
 
 // The Fix with AI button and its draft. onAccepted gets the issue's new sizing, or null when it was not sized again.
 export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepted?: (sizing: SizingRecord | null) => void }) {
@@ -163,7 +162,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
         {done && <Text size="xs" c="teal" data-testid="fix-done">{done}</Text>}
       </Stack>
       {drafts && (
-        <Modal opened onClose={discard} title={`Fix ${shortRef(issue.ref)} with AI`} size="xl">
+        <Modal opened onClose={discard} title={`Fix ${refLabel(issue.ref)} with AI`} size="xl">
           <Stack gap="md" data-testid="fix-draft">
             {issue.title && <Text size="sm" fw={500}>{issue.title}</Text>}
             {kept && (

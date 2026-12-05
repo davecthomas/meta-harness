@@ -44,7 +44,7 @@ test("one button names every stuck task's step before anything runs, and the one
   const steps = (await screen.findByTestId("unstick-steps")).textContent;
   expect(steps).toContain("Split child parent: merges its pull request");
   expect(steps).toContain("Planner goals report: starts it over on the current base");
-  expect(screen.getByTestId("unstick-left").textContent).toContain("Deploy check: its pull request needs something only a person gives");
+  expect(screen.getByTestId("unstick-left").textContent).toContain("Deploy check: Its pull request needs something only a person gives");
 });
 
 test("confirming takes the steps, says how many tasks moved, and links the ones left or refused", async () => {
@@ -58,7 +58,7 @@ test("confirming takes the steps, says how many tasks moved, and links the ones 
   const result = await screen.findByTestId("unstick-result");
   await waitFor(() => expect(asked.filter((a) => a.method === "POST").map((a) => a.url)).toEqual(["/v1/goals/g-1/unstick"]));
   expect(result.textContent).toContain("1 task is moving again.");
-  expect(result.textContent).toContain("Planner goals report: the Task API refused it: the task is running");
+  expect(result.textContent).toContain("Planner goals report: The Task API refused it: the task is running");
   expect(result.textContent).toContain("Needs you: Deploy check");
   expect(screen.getByText("Deploy check").getAttribute("href")).toBe("/tasks/t-3");
   expect(changed).toHaveBeenCalled();

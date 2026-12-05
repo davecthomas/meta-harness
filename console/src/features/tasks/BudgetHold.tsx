@@ -1,3 +1,5 @@
+import { Said } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { Alert, Anchor, Button, Group, NumberInput, Stack, Text } from "@mantine/core";
 import { IconCoin } from "@tabler/icons-react";
@@ -6,7 +8,6 @@ import { api, type Task } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { RaiseGoalBudget } from "../goals/budget";
 import type { BudgetResume } from "../goals/api";
-import { moneyText } from "../../money";
 import { useBudgetAnswer } from "./budgetAnswer";
 import { offers } from "./TaskManagerPanel";
 
@@ -77,7 +78,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
         answered.updated_at,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -100,7 +101,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
       onAnswered(answered);
       send(says, answered.updated_at);
     } catch (err) {
-      setError(`The goal's budget was raised to ${usd(resumed.to)}, but the task could not be told to check it again: ${err instanceof Error ? err.message : String(err)}. Press Check the budget again.`);
+      setError(`The goal's budget was raised to ${usd(resumed.to)}, but the task could not be told to check it again: ${errorText(err)}. Press Check the budget again.`);
     } finally {
       setBusy(false);
     }
@@ -115,7 +116,7 @@ export function BudgetHold({ task, onAnswered }: { task: Task; onAnswered: (task
       role="alert"
     >
       <Stack gap="sm">
-        <Text size="sm">{moneyText(task.status_reason)}</Text>
+        <Text size="sm"><Said served={task.said} raw={task.status_reason} inline /></Text>
         {forGoal ? (
           <Stack gap="sm">
             {/* Raises the goal's budget here, which tells this task to look again. */}

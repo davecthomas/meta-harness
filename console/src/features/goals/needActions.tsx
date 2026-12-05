@@ -60,7 +60,7 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
       setError(null);
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     }
   };
   const merge = (label: string) => (

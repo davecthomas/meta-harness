@@ -1,8 +1,9 @@
+import { Said } from "../../components/Said";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Code, Collapse, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconFile, IconRobot, IconSettings } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
-import { moneyText, usd } from "../../money";
+import { usd } from "../../money";
 import { heldLine } from "./hold";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
@@ -11,7 +12,8 @@ import { summaryLine } from "./summaries";
 // One entry on the timeline: a turn with what happened in it, or an event between turns.
 export type Entry =
   | { kind: "turn"; turn: number; position: number; text: string; models: MhEvent[]; tools: Tool[]; files: string[]; compacted: boolean; planned: boolean }
-  | { kind: "status"; position: number; text: string; error: boolean }
+  // raw: what the event recorded for the log, drawn after the line through Said.
+  | { kind: "status"; position: number; text: string; error: boolean; raw?: string }
   | { kind: "prompt"; position: number; template: string; prompt: string; runKind: string };
 
 export interface Tool {
@@ -21,6 +23,11 @@ export interface Tool {
   output: unknown;
   ok: boolean | null;
   duration_ms: number | null;
+}
+
+// What an event recorded for the log under these names, joined: a page draws it through Said.
+function recorded(payload: Record<string, unknown>, ...names: string[]): string {
+  return names.map((name) => payload[name]).filter(Boolean).map(String).join(": ");
 }
 
 function short(value: unknown, n: number): string {
@@ -84,11 +91,11 @@ export function entries(events: MhEvent[]): Entry[] {
         out.push({ kind: "status", position: e.position, text: `Routed to tier ${p.tier}: ${(p.candidates ?? []).join(", ")}`, error: false });
         break;
       case "attempt_finished":
-        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt} on ${p.candidate}: ${p.decision}, ${usd(p.spent_usd)}${p.detail ? ` (${moneyText(String(p.detail))})` : ""}`, error: p.decision !== "finished" });
+        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt} on ${p.candidate}: ${p.decision}, ${usd(p.spent_usd)}`, raw: recorded(p, "detail"), error: p.decision !== "finished" });
         turn = null;
         break;
       case "run_finished":
-        out.push({ kind: "status", position: e.position, text: `Run ${p.status}${p.end_reason ? ` (${p.end_reason})` : ""}${p.error ? `: ${p.error}` : ""}`, error: p.status !== "FINISHED" });
+        out.push({ kind: "status", position: e.position, text: `Run ${p.status}`, raw: recorded(p, "end_reason", "error"), error: p.status !== "FINISHED" });
         turn = null;
         break;
       case "pull_request_opened":
@@ -113,7 +120,7 @@ export function entries(events: MhEvent[]): Entry[] {
         out.push({ kind: "status", position: e.position, text: summaryLine(p), error: false });
         break;
       case "task_status_changed":
-        out.push({ kind: "status", position: e.position, text: `Status ${p.from} → ${p.to}${p.reason ? `: ${moneyText(String(p.reason))}` : ""}`, error: p.to === "failed" });
+        out.push({ kind: "status", position: e.position, text: `Status ${p.from} → ${p.to}`, raw: recorded(p, "reason"), error: p.to === "failed" });
         break;
     }
   }
@@ -165,7 +172,7 @@ function PromptRow({ entry }: { entry: Extract<Entry, { kind: "prompt" }> }) {
 
 function ModelLine({ e }: { e: MhEvent }) {
   const p = e.payload ?? {};
-  if (!p.model) return <Text size="xs" c="red">Model call failed after {p.latency_ms ?? "?"}ms: {short(p.error ?? p.error_code, 200)}</Text>;
+  if (!p.model) return <Text size="xs" c="red">Model call failed after {p.latency_ms ?? "?"}ms: <Said raw={short(recorded(p, "error") || p.error_code, 200)} inline /></Text>;
   return (
     <Group gap={8}>
       <IconRobot size={14} />
@@ -202,7 +209,7 @@ export function Timeline({ events }: { events: MhEvent[] }) {
           ) : entry.kind === "status" ? (
             <Group key={entry.position} gap={6}>
               <IconSettings size={14} />
-              <Text size="xs" c={entry.error ? "red" : "dimmed"}>{entry.text}</Text>
+              <Text size="xs" c={entry.error ? "red" : "dimmed"}>{entry.text}{entry.raw ? <>: <Said raw={entry.raw} inline /></> : null}</Text>
             </Group>
           ) : (
             <Paper key={entry.position} p="sm" withBorder data-testid={`turn-${entry.turn}`}>

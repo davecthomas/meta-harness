@@ -1,3 +1,4 @@
+import { IssueLink } from "../../components/ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -36,7 +37,7 @@ import {
 import { errorText } from "../../components/ReadFailed";
 import { IssuesPicker } from "./IssuesPicker";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
-import { api, refLabel, type IssueSource, type LabelIssue, type Tracker, type UserSettings } from "../../api";
+import { api, type IssueSource, type LabelIssue, type Tracker, type UserSettings } from "../../api";
 import { GoalTrackerFields } from "../trackers/GoalTrackerFields";
 import { LabelField } from "./LabelField";
 import { NeedButton, type Need } from "./needActions";
@@ -82,7 +83,7 @@ export function LabelIssues({ label, issues }: { label: string; issues: LabeledI
       </Text>
       {free.slice(0, SHOWN).map((i) => (
         <Text key={i.ref} size="sm">
-          {i.title} <Text span size="xs" c="dimmed" ff="monospace">{refLabel(i.ref)}</Text>
+          {i.title} <IssueLink issueRef={i.ref} mono />
         </Text>
       ))}
       {free.length > SHOWN && <Text size="xs" c="dimmed">and {free.length - SHOWN} more</Text>}

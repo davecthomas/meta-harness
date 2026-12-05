@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { Anchor, Center, Group, Loader, Modal, Progress, Stack, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
@@ -16,7 +17,7 @@ export function GoalSpend({ goalId, goalName, opened, onClose }: { goalId: strin
   useEffect(() => {
     if (!opened) return;
     setSpend(null);
-    api.goalSpend(goalId).then(setSpend, (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.goalSpend(goalId).then(setSpend, (err) => setError(errorText(err)));
   }, [goalId, opened]);
   const total = spend ? Number(spend.usd) : 0;
   const sum = (pick: (task: Spent["tasks"][number]) => number) => (spend?.tasks ?? []).reduce((all, task) => all + pick(task), 0);

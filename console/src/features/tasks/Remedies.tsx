@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Text } from "@mantine/core";
@@ -58,7 +59,7 @@ export function RetryAll({ plan, onChanged }: { plan: { id: string; limit: numbe
       }
       setDone(true);
     } catch (err) {
-      setError(`${retried} of ${plan.length} retried, then: ${err instanceof Error ? err.message : String(err)}`);
+      setError(`${retried} of ${plan.length} retried, then: ${errorText(err)}`);
     } finally {
       setBusy(false);
       onChanged?.();
@@ -110,7 +111,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
         retried += 1;
       }
     } catch (err) {
-      setError(`${retried} of ${tasks.length} retried, then: ${err instanceof Error ? err.message : String(err)}`);
+      setError(`${retried} of ${tasks.length} retried, then: ${errorText(err)}`);
     } finally {
       setDone(retried);
       setBusy(false);

@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Anchor, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { IconExternalLink } from "@tabler/icons-react";
@@ -32,7 +33,7 @@ export const similarApi = {
 };
 
 const percent = (score: number) => `${Math.round(score * 100)}% similar`;
-const say = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const say = (err: unknown) => errorText(err);
 
 export interface Similar {
   // The panel, for under the description. Null when there is nothing to show.

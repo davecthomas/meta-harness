@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { type ReactNode, useEffect, useState } from "react";
 import { useWorkChanged } from "../goals/goalSync";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -117,7 +118,7 @@ export function TasksPage() {
       try {
         await api.clearTask(id);
       } catch (err) {
-        failed.push(`${id}: ${err instanceof Error ? err.message : String(err)}`);
+        failed.push(`${id}: ${errorText(err)}`);
       }
     }
     setUnclear(failed);
@@ -152,7 +153,7 @@ export function TasksPage() {
           {!waiting && <WaitLine task={t} />}
         </>
       ),
-      why: <Text size="sm">{waitReason(t)}</Text>,
+      waits: <Text size="sm">{waitReason(t)}</Text>,
       repo: <Text ff="monospace" size="xs">{t.repo}</Text>,
       issue: <IssueLink issueRef={t.external_ref} />,
       pr: t.pr_url ? <PrLink url={t.pr_url} /> : null,
@@ -240,7 +241,7 @@ export function TasksPage() {
                       {clearable && <Table.Td w={36}>{clearBox(t)}</Table.Td>}
                       <Table.Td maw={420}>{c.name}</Table.Td>
                       <Table.Td maw={320}>{c.status}</Table.Td>
-                      {waiting && <Table.Td maw={360}>{c.why}</Table.Td>}
+                      {waiting && <Table.Td maw={360}>{c.waits}</Table.Td>}
                       <Table.Td>{c.repo}</Table.Td>
                       <Table.Td>{c.issue}</Table.Td>
                       <Table.Td>{c.pr}</Table.Td>
@@ -258,7 +259,7 @@ export function TasksPage() {
                 picked: row === i,
                 fields: [
                   ["Status", c.status],
-                  ...(waiting ? ([["Why it is waiting", c.why]] as [string, ReactNode][]) : []),
+                  ...(waiting ? ([["Why it is waiting", c.waits]] as [string, ReactNode][]) : []),
                   ["Repo", c.repo],
                   ["Issue", c.issue],
                   ["Pull request", c.pr],

@@ -1,3 +1,5 @@
+import { AsWritten } from "../../components/Said";
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { Anchor, Badge, Center, Group, Loader, Progress, Stack, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
@@ -27,7 +29,7 @@ export function SpendReport({ taskId, status }: { taskId: string; status: string
   const [spend, setSpend] = useState<TaskSpend | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    api.taskSpend(taskId).then(setSpend, (err) => setError(err instanceof Error ? err.message : String(err)));
+    api.taskSpend(taskId).then(setSpend, (err) => setError(errorText(err)));
   }, [taskId, status]);
 
   if (error) return <ErrorAlert error={error} />;
@@ -81,7 +83,7 @@ export function SpendReport({ taskId, status }: { taskId: string; status: string
                 </Group>
                 <Progress value={costliest ? (100 * usd) / costliest : 0} size="xs" mt={4} />
               </Table.Td>
-              <Table.Td><Text size="xs" c={run.status === "FINISHED" ? "dimmed" : "red"}>{run.status === "FINISHED" ? "finished" : `${run.status ?? "did not start"}${run.end_reason ? ` (${run.end_reason})` : ""}`}</Text></Table.Td>
+              <Table.Td><Text size="xs" c={run.status === "FINISHED" ? "dimmed" : "red"}>{run.status === "FINISHED" ? "finished" : <>{run.status ?? "did not start"}{run.end_reason ? <> (<AsWritten>{run.end_reason}</AsWritten>)</> : null}</>}</Text></Table.Td>
             </Table.Tr>
           );
         })}

@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useState } from "react";
 import { Alert, Button, Checkbox, Group, NumberInput, Stack, Text, Textarea } from "@mantine/core";
 import { IconUserCheck } from "@tabler/icons-react";
@@ -32,7 +33,7 @@ export function TakeOverReview(props: { task: Task; onChanged: (task: Task) => v
     try {
       props.onChanged(await api.claimReview(props.task.id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -70,7 +71,7 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
         setChanged(diff.files.map((f) => f.path));
         setUnreadable(null);
       },
-      (err) => live && setUnreadable(err instanceof Error ? err.message : String(err)),
+      (err) => live && setUnreadable(errorText(err)),
     );
     return () => {
       live = false;
@@ -90,7 +91,7 @@ export function OperatorReview({ task, rounds, onChanged }: { task: Task; rounds
     try {
       onChanged(await action());
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }

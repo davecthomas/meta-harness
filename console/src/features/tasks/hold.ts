@@ -29,7 +29,7 @@ export function holdWords(held: Pick<TaskHold, "kind" | "reason" | "detail" | "r
       return { line: "Its goal is out of budget. Raise the budget to carry on.", short: "goal is out of budget" };
     case "goal_status":
       return held.restarting
-        ? { line: "Its goal is starting again. This one starts in a moment.", short: "goal is restarting" }
+        ? { line: "Its goal is starting again. This one starts once it has.", short: "goal is restarting" }
         : { line: `Its goal is ${goal}. Resume the goal to start it.`, short: `goal is ${goal}` };
     case "kill_switch":
       return { line: "All work is stopped. The banner at the top says why.", short: "all work is stopped" };
@@ -38,7 +38,8 @@ export function holdWords(held: Pick<TaskHold, "kind" | "reason" | "detail" | "r
     case "start_failed":
       return { line: "It failed to start. Muxxy tries again on its own.", short: "failed to start, trying again" };
     default:
-      return { line: `${moneyText(held.reason)}.`, short: moneyText(held.reason) };
+      // A kind this table lacks: the page draws the scheduler's reason through Said (HoldLine).
+      return { line: "", short: "waiting" };
   }
 }
 

@@ -64,9 +64,9 @@ test("a task whose goal is paused links to the goal, and one stopped by the kill
   expect(screen.getByText("All work is stopped. The banner at the top says why.")).toBeTruthy();
 });
 
-test("a queued task nothing holds starts in a moment, and a running task shows no notice", () => {
-  expect(show({ ...QUEUED, held: null })?.textContent).toContain("It starts in a moment. Nothing for you to do.");
-  expect(waitReason({ status: "queued", held: null })).toBe("starts in a moment");
+test("a queued task nothing holds is next to start, and a running task shows no notice", () => {
+  expect(show({ ...QUEUED, held: null })?.textContent).toContain("It is next to start. Nothing for you to do.");
+  expect(waitReason({ status: "queued", held: null })).toBe("next to start");
   expect(waitReason({ status: "queued", held: hold("repo_area", "x", {}) })).toBe("waiting for a task that changes the same files");
   expect(waitReason({ status: "running", held: null })).toBeNull();
 });
