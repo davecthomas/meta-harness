@@ -1,4 +1,5 @@
-"""db.connect lends connections from one pool for the process, and gives each back as a closed one left things."""
+"""db.connect reuses the connections given back to it, each as a closed one left things, and opens a new one at
+once when none is idle."""
 
 import pytest
 
@@ -41,3 +42,14 @@ def test_a_closed_connection_holds_no_session_lock_for_the_next_caller(conn):
             break
         conn.execute("SELECT pg_sleep(0.01)")
     assert left[0] == 0
+
+
+def test_a_database_that_is_not_there_is_said_at_once():
+    import time
+
+    import psycopg
+
+    started = time.monotonic()
+    with pytest.raises(psycopg.OperationalError):
+        db.connect("postgresql://mh:mh@127.0.0.1:1/none")
+    assert time.monotonic() - started < 5
