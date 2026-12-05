@@ -39,6 +39,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import assignees, drafting, overview, planning, plans, store, updates, voice
 from meta_harness.supervisor import ledger
 from meta_harness import errors
+from meta_harness import passes
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -305,7 +306,7 @@ class Narratives:
         else:
             under_way = self._writing.get(key)
             if under_way is None or under_way.done():
-                self._writing[key] = asyncio.create_task(self._write(key, digest, system, prompt))
+                self._writing[key] = passes.once("writing of a narrative", self._write(key, digest, system, prompt))
             none_yet = {"digest": "", "text": "", "model": "", "written_at": None}
             return shown | (kept or none_yet) | {"stale": bool(kept), "why": "", "writing": True}
         if kept:

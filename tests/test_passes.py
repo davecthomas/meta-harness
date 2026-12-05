@@ -15,8 +15,6 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 NOT_MOVED = {
     "events/service.py",
     "planner/issue_finder.py",
-    "planner/narratives.py",
-    "planner/next_steps.py",
     "planner/plan_api.py",
     "planner/reach.py",
     "run_service/activities.py",
