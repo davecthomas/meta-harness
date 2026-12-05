@@ -39,11 +39,6 @@
    "str(err)[:500]"
   ]
  },
- "planner/base_fix.py": {
-  "slice": [
-   "why[:500]"
-  ]
- },
  "planner/board.py": {
   "words": [
    "reason.startswith(_FIXING_CHECKS)",
@@ -58,21 +53,6 @@
  "planner/fix_issue.py": {
   "slice": [
    "response.text[:300]"
-  ]
- },
- "planner/goal_costs.py": {
-  "slice": [
-   "f'the goal costs could not be read: {err}'[:300]"
-  ]
- },
- "planner/overview.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
- "planner/plan_api.py": {
-  "slice": [
-   "str(err)[:500]"
   ]
  },
  "planner/planning.py": {
@@ -92,11 +72,6 @@
    "'pick one' in (task.get('status_reason') or '')"
   ]
  },
- "planner/sizing.py": {
-  "slice": [
-   "response.text[:300]"
-  ]
- },
  "planner/splits.py": {
   "slice": [
    "response.text[:300]"
@@ -109,11 +84,6 @@
   ],
   "words": [
    "str(task.get('status_reason') or '').startswith(NO_REVIEWER)"
-  ]
- },
- "planner/user_keys_api.py": {
-  "slice": [
-   "str(said.get('detail') or said.get('error') or answer.text)[:300]"
   ]
  },
  "retrying.py": {

@@ -52,6 +52,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from meta_harness import charter, outbound, retrying
+from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import split_rule
 from meta_harness.planner.tracker import Issue
@@ -302,7 +303,7 @@ async def size_issue(
             except httpx.HTTPError as err:
                 raise SizingError(f"the HTTP Gateway is unreachable: {err}") from err
             if response.status_code != 200:
-                raise SizingError(f"the HTTP Gateway answered {response.status_code}: {response.text[:300]}")
+                raise SizingError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}")
             result = response.json()
             if result.get("finish_reason") != "length":
                 break

@@ -20,6 +20,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from meta_harness import db, overrides, owners
+from meta_harness.said import capped
 from meta_harness.config import store as config_store
 from meta_harness.planner import (
     actions,
@@ -546,7 +547,7 @@ def register(
             await asyncio.to_thread(end, str(err))
             events.emit(
                 "plan_approval_stopped",
-                {"goal_id": goal_id, "reason": str(err)[:500]},
+                {"goal_id": goal_id, "reason": capped(str(err))},
                 actor=who,
                 tags={"goal_id": goal_id},
             )
