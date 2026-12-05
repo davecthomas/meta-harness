@@ -19,7 +19,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -40,6 +39,7 @@ from meta_harness.supervisor import ledger
 from meta_harness.supervisor import failures
 from meta_harness.said import capped
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -405,8 +405,8 @@ async def write_update(
     """One model call that writes the update, through the HTTP Gateway's /v1/structured."""
     config = settings()
     engine, _, model = str(config["model"]).partition(":")
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise UpdateError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     last = {k: before[k] for k in ("headline", "body", "needs_you", "next")} if before else None

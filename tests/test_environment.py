@@ -1,0 +1,40 @@
+"""The environment is read in one module (meta_harness.environment), where each setting is declared once."""
+
+import re
+from pathlib import Path
+
+from meta_harness import environment
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
+# The package's own version line, which a pull request leaves as main has it (AGENTS.md).
+ALLOWED = {"environment.py", "__init__.py"}
+READS = re.compile(r"\bos\.(environ|getenv|putenv)\b")
+
+
+def test_no_module_but_environment_reads_the_environment():
+    found = sorted(
+        str(path.relative_to(SRC))
+        for path in SRC.rglob("*.py")
+        if str(path.relative_to(SRC)) not in ALLOWED and READS.search(path.read_text(encoding="utf-8"))
+    )
+    assert not found, f"declare the setting in meta_harness/environment.py and read it there: {found}"
+
+
+def test_a_setting_is_declared_once_under_its_own_name():
+    declared = {name: value for name, value in vars(environment).items() if isinstance(value, environment.Setting)}
+    assert declared
+    for name, setting in declared.items():
+        assert setting.name == name
+
+
+def test_a_setting_is_read_when_called_and_falls_back_to_its_default(monkeypatch):
+    monkeypatch.delenv("TEMPORAL_NAMESPACE", raising=False)
+    assert environment.TEMPORAL_NAMESPACE() == "default"
+    monkeypatch.setenv("TEMPORAL_NAMESPACE", "other")
+    assert environment.TEMPORAL_NAMESPACE() == "other"
+
+
+def test_a_child_process_gets_this_environment_with_its_own_values_over_it(monkeypatch):
+    monkeypatch.setenv("MH_PROJECT", "here")
+    child = environment.for_child({"GIT_TERMINAL_PROMPT": "0"})
+    assert child["MH_PROJECT"] == "here" and child["GIT_TERMINAL_PROMPT"] == "0"

@@ -49,7 +49,6 @@ VM's services' and the edge's logs from Cloud Logging (meta_harness.edge.logs).
 
 import asyncio
 import logging
-import os
 import subprocess
 import time
 from collections.abc import Callable
@@ -68,6 +67,7 @@ from meta_harness.edge.directory import Directory
 from meta_harness.edge.logs import EDGE, UNITS, LogsError, read_logs
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.edge")
 
@@ -126,12 +126,12 @@ USERS_PATH = "/v1/admin/users"
 
 
 def operators_from_env() -> set[str]:
-    return {o.strip().lower() for o in os.environ.get("MH_CONSOLE_OPERATORS", "").split(",") if o.strip()}
+    return {o.strip().lower() for o in environment.MH_CONSOLE_OPERATORS().split(",") if o.strip()}
 
 
 def deployed_commit() -> str | None:
     """MH_COMMIT, which the release stack sets to the deployed commit, else the local checkout's HEAD."""
-    if commit := os.environ.get("MH_COMMIT"):
+    if commit := environment.MH_COMMIT():
         return commit
     try:
         out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, timeout=5)
@@ -141,13 +141,13 @@ def deployed_commit() -> str | None:
 
 
 def admins_from_env() -> set[str]:
-    return {a.strip().lower() for a in os.environ.get("MH_CONSOLE_ADMINS", "").split(",") if a.strip()}
+    return {a.strip().lower() for a in environment.MH_CONSOLE_ADMINS().split(",") if a.strip()}
 
 
 def sysadmins_from_env() -> set[str]:
     """MH_SYSADMINS: the only accounts that may be an admin, whatever role a user's record holds. The
     deployment sets it, so nobody becomes a sysadmin from inside the console. Empty: the users' roles decide."""
-    return {a.strip().lower() for a in os.environ.get("MH_SYSADMINS", "").split(",") if a.strip()}
+    return {a.strip().lower() for a in environment.MH_SYSADMINS().split(",") if a.strip()}
 
 
 # Writes only an admin may make, by path prefix. Every /v1/admin path is an admin's, whatever the method.
@@ -199,10 +199,10 @@ PLANNER_TASK_CALLS = ("restart-checks",)
 def target_for(path: str) -> str | None:
     parts = path.split("?")[0].split("/")
     if len(parts) == 5 and parts[1:3] == ["v1", "tasks"] and parts[4] in PLANNER_TASK_CALLS:
-        return os.environ.get("MH_PLANNER_URL", "http://127.0.0.1:8303").rstrip("/")
+        return (environment.MH_PLANNER_URL() or "http://127.0.0.1:8303").rstrip("/")
     for prefix, env, default in ROUTES:
         if path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?"):
-            return os.environ.get(env, default).rstrip("/")
+            return environment.by_name(env, default).rstrip("/")
     return None
 
 
@@ -361,15 +361,13 @@ def create_app(
     if strangers:
         raise RuntimeError(f"MH_CONSOLE_ADMINS names {', '.join(strangers)}, who MH_CONSOLE_OPERATORS does not")
 
-    local_identity = (identity if identity is not None else os.environ.get("MH_CONSOLE_DEV_IDENTITY", "")).lower()
-    key = service_key if service_key is not None else os.environ.get("MH_SERVICE_KEY", "")
-    client_id = google_client_id if google_client_id is not None else os.environ.get("MH_GOOGLE_CLIENT_ID", "")
-    signing_key = session_key if session_key is not None else os.environ.get("MH_SESSION_KEY", "")
+    local_identity = (identity if identity is not None else environment.MH_CONSOLE_DEV_IDENTITY()).lower()
+    key = service_key if service_key is not None else environment.MH_SERVICE_KEY()
+    client_id = google_client_id if google_client_id is not None else environment.MH_GOOGLE_CLIENT_ID()
+    signing_key = session_key if session_key is not None else environment.MH_SESSION_KEY()
     origins = tuple(
         part.strip().rstrip("/")
-        for part in (console_origin if console_origin is not None else os.environ.get("MH_CONSOLE_ORIGIN", "")).split(
-            ","
-        )
+        for part in (console_origin if console_origin is not None else environment.MH_CONSOLE_ORIGIN()).split(",")
         if part.strip()
     )
     bad = [o for o in origins if not o.startswith("https://") and not o.startswith("http://localhost")]
@@ -380,7 +378,7 @@ def create_app(
         )
     # The address people are given: named in a refusal, so the operator knows where to go.
     origin = origins[0] if origins else ""
-    stream_base = (stream_origin if stream_origin is not None else os.environ.get("MH_STREAM_ORIGIN", "")).rstrip("/")
+    stream_base = (stream_origin if stream_origin is not None else environment.MH_STREAM_ORIGIN()).rstrip("/")
     if client_id and not signing_key:
         raise RuntimeError("MH_GOOGLE_CLIENT_ID is set without MH_SESSION_KEY: sessions could not be signed")
     if client_id and not origin:
@@ -395,7 +393,7 @@ def create_app(
     # The planner's users decide who may sign in and who is an admin. With a stand-in transport (a test) and no
     # directory given, there is no planner to ask and the first access list decides.
     users = directory or Directory(
-        None if transport is not None else os.environ.get("MH_PLANNER_URL", "http://127.0.0.1:8303"),
+        None if transport is not None else (environment.MH_PLANNER_URL() or "http://127.0.0.1:8303"),
         key,
         allowed,
         admin_list,
@@ -643,10 +641,10 @@ def create_app(
                 {
                     "version": __version__,
                     "commit": deployed_commit(),
-                    "revision": os.environ.get("K_REVISION") or None,
-                    "project": os.environ.get("MH_PROJECT") or None,
-                    "region": os.environ.get("MH_REGION") or None,
-                    "zone": os.environ.get("MH_ZONE") or None,
+                    "revision": environment.K_REVISION() or None,
+                    "project": environment.MH_PROJECT() or None,
+                    "region": environment.MH_REGION() or None,
+                    "zone": environment.MH_ZONE() or None,
                 }
             )
         )

@@ -34,7 +34,6 @@ issue was filed rides on the next comment; the first one an issue gets is posted
 import asyncio
 import json
 import logging
-import os
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -57,6 +56,7 @@ from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.provenance import ISSUE, Provenance
 from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Source, TrackerError, scheme_of
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.health")
 
@@ -390,8 +390,8 @@ async def structured(
         raise FilingError(
             "the health_issue job has no model, so nothing can be written. Pick one under AI models", sent=False
         )
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise FilingError(f"set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment. {again}", sent=False)
     body = {

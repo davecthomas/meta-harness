@@ -13,7 +13,6 @@ whose cost counts as planning.
 import asyncio
 import json
 import logging
-import os
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -25,6 +24,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import updates
 from meta_harness.tasks import store as task_store
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -80,8 +80,8 @@ async def write(
     """One model call that names a batch of tasks."""
     model = updates.settings()["model"]
     engine, _, name = model.partition(":")
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise NamingError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     shown = {"tasks": [{"id": t["id"], "title": t["title"]} for t in batch], "names_taken": taken}

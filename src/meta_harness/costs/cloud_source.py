@@ -16,7 +16,6 @@ them in place of what it had.
 Temporal has no bill of its own here: it runs on the VM, so its cost is inside Compute Engine's.
 """
 
-import os
 import re
 from datetime import date, timedelta
 from decimal import Decimal
@@ -29,6 +28,7 @@ import psycopg
 from meta_harness.costs import store
 from meta_harness.costs.store import Cost
 from meta_harness import errors
+from meta_harness import environment
 
 SOURCE = "cloud"
 SETTING = "MH_BILLING_EXPORT_TABLE"
@@ -67,7 +67,7 @@ def table() -> str | None:
     Raises:
         CloudCostError: The setting is set to something that is not <project>.<dataset>[.<table>].
     """
-    name = os.environ.get(SETTING, "").strip()
+    name = environment.by_name(SETTING, "").strip()
     if not name:
         return None
     if not TABLE.match(name):

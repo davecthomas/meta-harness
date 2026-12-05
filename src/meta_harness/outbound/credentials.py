@@ -19,11 +19,11 @@ logged as a warning naming what kind was found, never the value: the credential 
 """
 
 import logging
-import os
 import re
 from collections import Counter
 
 from meta_harness.config import store as config_store
+from meta_harness import environment
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ def own_values() -> list[str]:
     """The secret values this process holds, longest first: each environment variable named as a secret, and
     the password in each one that is a URL. A path to a file is not a secret, and neither is a short value."""
     found: set[str] = set()
-    for name, value in os.environ.items():
+    for name, value in environment.everything().items():
         found.update(URL_PASSWORD.findall(value))
         if SECRET_NAME.search(name) and not value.startswith(("/", "~", ".")):
             found.add(value.strip())

@@ -8,7 +8,6 @@ an operator edits in the console, seeded from that file.
 """
 
 import json
-import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -16,6 +15,7 @@ from functools import cache
 from pathlib import Path
 
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness import environment
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ class Repo:
 
 
 def registry_path() -> Path:
-    configured = os.environ.get("MH_REPOS_CONFIG")
+    configured = environment.MH_REPOS_CONFIG()
     if configured:
         return Path(configured)
     local = REPO_ROOT / "config" / "repos.local.json"

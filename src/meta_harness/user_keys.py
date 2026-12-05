@@ -24,7 +24,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
-import os
 import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -36,6 +35,7 @@ import httpx
 
 from meta_harness import owners
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.user_keys")
 
@@ -177,7 +177,7 @@ def stamp(request: httpx.Request) -> None:
         del request.headers[JOB_HEADER]
     if _resolve is None or PROFILE_HEADER in request.headers:
         return
-    gateway, key = os.environ.get("GATEWAY_URL", "").rstrip("/"), os.environ.get("GATEWAY_API_KEY", "")
+    gateway, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
     if not gateway or not key or not str(request.url).startswith(gateway):
         return
     if request.url.path not in PROFILE_PATHS or request.headers.get("Authorization") != f"Bearer {key}":
@@ -200,7 +200,7 @@ def backend() -> tuple[str, str]:
     Raises:
         RuntimeError: MH_USER_KEYS is set to something else. The service stops.
     """
-    raw = os.environ.get(SETTING, "off").strip()
+    raw = environment.by_name(SETTING, "off").strip()
     if raw in ("", "off"):
         return "off", ""
     kind, _, where = raw.partition(":")
@@ -216,7 +216,7 @@ def enabled() -> bool:
 
 
 def label() -> str:
-    return os.environ.get(LABEL_SETTING, "meta-harness").strip() or "meta-harness"
+    return environment.by_name(LABEL_SETTING, "meta-harness").strip() or "meta-harness"
 
 
 def user_id(email: str) -> str:

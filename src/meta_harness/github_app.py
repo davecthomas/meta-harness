@@ -14,7 +14,6 @@ No token is ever written to disk.
 
 import asyncio
 import base64
-import os
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,6 +26,7 @@ from meta_harness import retrying
 from meta_harness.said import capped
 import jwt
 from meta_harness import errors
+from meta_harness import environment
 
 API = "https://api.github.com"
 # Refresh a cached token this long before GitHub expires it.
@@ -62,7 +62,7 @@ def parse_apps(value: str) -> dict[str, AppConfig]:
 
 
 def apps_from_env() -> dict[str, AppConfig]:
-    return parse_apps(os.environ.get("MH_GITHUB_APPS", ""))
+    return parse_apps(environment.MH_GITHUB_APPS())
 
 
 class GitHubApps:

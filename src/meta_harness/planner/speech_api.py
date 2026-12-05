@@ -11,7 +11,6 @@ transcription, and no dollar cost.
 """
 
 import base64
-import os
 from collections.abc import Callable
 from typing import Any
 
@@ -20,6 +19,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 
 from meta_harness import retrying, said, user_keys
 from meta_harness import errors
+from meta_harness import environment
 
 # The longest recording the console takes, and the most sound one call may carry: two minutes of speech is well
 # under a megabyte as browsers record it.
@@ -33,7 +33,7 @@ class SpeechError(errors.OutsideError, RuntimeError):
 
 
 def _gateway() -> tuple[str, str]:
-    url, key = os.environ.get("GATEWAY_URL", "").rstrip("/"), os.environ.get("GATEWAY_API_KEY", "")
+    url, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
     if not (url and key):
         raise SpeechError(
             "speech to text is not set up: an admin sets GATEWAY_URL and GATEWAY_API_KEY in the planner's "

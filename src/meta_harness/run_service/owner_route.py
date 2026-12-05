@@ -11,7 +11,6 @@ The deployment's own work, and a user whose work the deployment's keys pay for, 
 (routing.router).
 """
 
-import os
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -20,6 +19,7 @@ import httpx
 
 from meta_harness import retrying, user_keys
 from meta_harness import errors
+from meta_harness import environment
 
 ROUTE_SECONDS = 30.0
 # How hard a route is tried: a task waits on it, and the activity's own retries follow.
@@ -72,8 +72,8 @@ async def classify(
     Raises:
         RouteError: The gateway is not set, cannot be reached, or refused the request.
     """
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise RouteError("set GATEWAY_URL and GATEWAY_API_KEY in the worker's environment, then restart it", False)
     body: dict[str, Any] = {"router": router, "prompt": prompt}

@@ -11,15 +11,15 @@ service run activity, asks for each run's grant and revokes it.
 Environment: GATEWAY_URL (default http://localhost:8080), GATEWAY_API_KEY.
 """
 
-import os
 from typing import Any
 
 import httpx
 
 from meta_harness import retrying
 from meta_harness import errors
+from meta_harness import environment
 
-GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://localhost:8080")
+GATEWAY_URL = environment.GATEWAY_URL() or "http://localhost:8080"
 REQUEST_TIMEOUT_SECONDS = 10.0
 
 
@@ -32,7 +32,7 @@ class RunGrantError(errors.OutsideError, RuntimeError):
 
 
 def gateway_key() -> str | None:
-    return os.environ.get("GATEWAY_API_KEY")
+    return environment.GATEWAY_API_KEY()
 
 
 def _client() -> httpx.AsyncClient:

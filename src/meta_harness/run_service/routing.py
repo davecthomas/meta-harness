@@ -28,7 +28,6 @@ MH_CONFIG_SOURCE (file, the default, or db).
 """
 
 import json
-import os
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
@@ -39,9 +38,10 @@ from ai_api_unified.routing.router_config import load_router_config
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.shared import Candidate
 from meta_harness import errors
+from meta_harness import environment
 
-PROFILES_PATH = Path(os.environ.get("HARNESS_PROFILES") or REPO_ROOT / "config" / "harness_profiles.json")
-DEFAULT_IMAGE = os.environ.get("HARNESS_IMAGE", "harness-pi:dev")
+PROFILES_PATH = Path(environment.HARNESS_PROFILES() or REPO_ROOT / "config" / "harness_profiles.json")
+DEFAULT_IMAGE = environment.HARNESS_IMAGE()
 HARNESS_ENGINE = "harness"
 # Engines a harness pair may not name, each with the engine that replaces it. Every harness turn sends
 # tools with a reasoning level, and OpenAI's Chat Completions (the `openai` engine) refuses that pair for

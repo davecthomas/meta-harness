@@ -11,13 +11,13 @@ image a profile with no image runs. Another directory under `images/` is not lis
 tags it.
 """
 
-import os
 from pathlib import Path
 from typing import Any
 
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.routing import DEFAULT_IMAGE
 from meta_harness import errors
+from meta_harness import environment
 
 # What samples/temporal-run-task/Makefile builds the harness image from when HARNESS_DIR is not set.
 DEFAULT_DIR = REPO_ROOT / "images" / "harness-pi"
@@ -29,7 +29,7 @@ class ImagesUnreadable(errors.OutsideError):
 
 def harness_dir() -> Path:
     """The directory the deployment builds the harness image from: HARNESS_DIR, else `images/harness-pi`."""
-    return Path(os.environ.get("HARNESS_DIR") or DEFAULT_DIR)
+    return Path(environment.HARNESS_DIR() or DEFAULT_DIR)
 
 
 def _shown(directory: Path) -> str:

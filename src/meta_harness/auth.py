@@ -6,11 +6,11 @@ and event. In the cloud the values come from Secret Manager.
 """
 
 import hmac
-import os
 
 from fastapi import Header, HTTPException
 
 from meta_harness import owners
+from meta_harness import environment
 
 
 def parse_keys(value: str) -> dict[str, str]:
@@ -30,7 +30,7 @@ def parse_keys(value: str) -> dict[str, str]:
 
 
 def keys_from_env(name: str) -> dict[str, str]:
-    return parse_keys(os.environ.get(name, ""))
+    return parse_keys(environment.by_name(name, ""))
 
 
 def bearer(authorization: str | None = Header(default=None)) -> str:

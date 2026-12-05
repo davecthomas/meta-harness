@@ -22,7 +22,6 @@ turns the pass off. Only future text goes through it; nothing posted is changed.
 import asyncio
 import json
 import logging
-import os
 import re
 import subprocess
 import sys
@@ -40,6 +39,7 @@ from meta_harness import retrying, said
 from meta_harness.config import store as config_store
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.run_service")
 CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
@@ -341,8 +341,8 @@ async def rewrite(
     from meta_harness.outbound import rules as writing_rules
 
     config = settings()
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise WritingError("GATEWAY_URL and GATEWAY_API_KEY are not set")
     body = {

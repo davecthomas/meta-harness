@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import builtins
-import os
 from collections.abc import Callable
 from typing import Any
 
@@ -12,6 +11,7 @@ import httpx
 
 from meta_harness import owners, retrying
 from meta_harness import errors
+from meta_harness import environment
 
 DEFAULT_URL = "http://127.0.0.1:8302"
 # The most tasks one page of the Task API lists.
@@ -27,8 +27,8 @@ class TaskApiError(errors.OutsideError, RuntimeError):
 
 class TaskClient:
     def __init__(self, base_url: str | None = None, api_key: str | None = None, timeout: float = 30.0) -> None:
-        self.base_url = (base_url or os.environ.get("MH_TASKS_URL", DEFAULT_URL)).rstrip("/")
-        key = api_key or os.environ.get("MH_TASK_API_KEY", "")
+        self.base_url = (base_url or (environment.MH_TASKS_URL() or DEFAULT_URL)).rstrip("/")
+        key = api_key or environment.MH_TASK_API_KEY()
         self.http = httpx.Client(
             base_url=self.base_url,
             timeout=timeout,

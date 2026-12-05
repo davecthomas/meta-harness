@@ -6,7 +6,6 @@ anything reads it, so a fresh deployment starts from what it shipped with.
 
 import json
 import logging
-import os
 import time
 from decimal import Decimal
 from typing import Any
@@ -18,6 +17,7 @@ from meta_harness import db
 from meta_harness.config.kinds import KINDS, ConfigError, check_size_limits, check_task_policy
 from meta_harness.config.kinds import DEFAULT_SYSTEM_PARALLEL, SANDBOXES_ENV
 from meta_harness.config.kinds import system_parallel as kinds_system_parallel
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.settings")
 
@@ -26,7 +26,7 @@ SOURCE_ENV = "MH_CONFIG_SOURCE"
 
 def from_database() -> bool:
     """True when this deployment's services read configuration from here rather than from files."""
-    return os.environ.get(SOURCE_ENV, "file") == "db"
+    return environment.by_name(SOURCE_ENV, "file") == "db"
 
 
 def _row(row: tuple | None) -> dict[str, Any] | None:

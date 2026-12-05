@@ -12,7 +12,6 @@ Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness 
 """
 
 import json
-import os
 from collections import Counter
 from dataclasses import dataclass
 from functools import cache
@@ -26,6 +25,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
+from meta_harness import environment
 
 PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
 MODALITIES = ("fix", "feature")
@@ -181,8 +181,8 @@ async def _structured(
 ) -> tuple[dict, dict]:
     """One /v1/structured call on goal_drafting's model. Returns (the data, the whole result)."""
     config = settings()
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise DraftError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     body = {

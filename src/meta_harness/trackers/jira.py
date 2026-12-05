@@ -35,7 +35,6 @@ why. A check that cannot reach Jira says nothing and is tried again at the next 
 
 import asyncio
 import logging
-import os
 import re
 import time
 import weakref
@@ -73,6 +72,7 @@ from meta_harness.trackers.base import (
     with_section,
 )
 from meta_harness.said import capped
+from meta_harness import environment
 
 log = logging.getLogger(__name__)
 
@@ -216,7 +216,7 @@ def site_allowed(site: str) -> bool:
     if not match:
         return False
     host = match[1]
-    extra = {h.strip().lower() for h in os.environ.get("MH_JIRA_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    extra = {h.strip().lower() for h in environment.MH_JIRA_ALLOWED_HOSTS().split(",") if h.strip()}
     return (host.endswith(".atlassian.net") and len(host) > len(".atlassian.net")) or host in extra
 
 
@@ -285,8 +285,8 @@ class JiraTracker:
         marked: Marked | None = None,
         connections: Connections | None = None,
     ) -> None:
-        self.email = email if email is not None else os.environ.get("MH_JIRA_EMAIL", "")
-        self.token = token if token is not None else os.environ.get("MH_JIRA_TOKEN", "")
+        self.email = email if email is not None else environment.MH_JIRA_EMAIL()
+        self.token = token if token is not None else environment.MH_JIRA_TOKEN()
         self.site = site
         self.transport = transport
         # The goal this adapter reads for: its project and repos. None: no goal, so only calls that name an

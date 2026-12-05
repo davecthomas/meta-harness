@@ -1,0 +1,87 @@
+"""Every setting Muxxy reads from its environment, declared once (docs/specs/service-classes/02-settings.md).
+
+A setting has one name and one default, here. Code reads it by calling its declaration, `environment.GATEWAY_URL()`,
+at the moment it needs the value, so a test that changes the environment sees the change. No other module reads
+the environment: `tests/test_environment.py` fails one that does. A number with a safe default is read through
+`fallback.py`, which records a bad value and uses the default.
+"""
+
+import os
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Setting:
+    """One setting: its name in the environment and the value it has when it is left out."""
+
+    name: str
+    default: str = ""
+
+    def __call__(self) -> str:
+        return os.environ.get(self.name, self.default)
+
+
+def by_name(name: str, default: str = "") -> str:
+    """A setting whose name comes from data: a tracker's credential, a key list a caller names."""
+    return os.environ.get(name, default)
+
+
+def for_child(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment a child process is started with: this process's, with `extra` over it."""
+    return {**os.environ, **(extra or {})}
+
+
+def everything() -> dict[str, str]:
+    """Every variable of this process's environment, for the one reader that scans them all for credentials."""
+    return dict(os.environ)
+
+
+AI_MODELS_CONFIG = Setting("AI_MODELS_CONFIG")
+EGRESS_PROXY_CONTAINER = Setting("EGRESS_PROXY_CONTAINER", "mh-egress-proxy")
+FAKE_FIRST_REVIEW = Setting("FAKE_FIRST_REVIEW", "clean")
+FAKE_GATEWAY_GRANTS = Setting("FAKE_GATEWAY_GRANTS")
+FAKE_TURN_SECONDS = Setting("FAKE_TURN_SECONDS", "2")
+GATEWAY_API_KEY = Setting("GATEWAY_API_KEY")
+GATEWAY_URL = Setting("GATEWAY_URL")
+HARNESS_DIR = Setting("HARNESS_DIR")
+HARNESS_IMAGE = Setting("HARNESS_IMAGE", "harness-pi:dev")
+HARNESS_PROFILES = Setting("HARNESS_PROFILES")
+JOURNAL_STREAM = Setting("JOURNAL_STREAM")
+K_REVISION = Setting("K_REVISION")
+MH_COMMIT = Setting("MH_COMMIT")
+MH_CONSOLE_ADMINS = Setting("MH_CONSOLE_ADMINS")
+MH_CONSOLE_DEV_IDENTITY = Setting("MH_CONSOLE_DEV_IDENTITY")
+MH_CONSOLE_OPERATORS = Setting("MH_CONSOLE_OPERATORS")
+MH_CONSOLE_ORIGIN = Setting("MH_CONSOLE_ORIGIN")
+MH_DATABASE_URL = Setting("MH_DATABASE_URL")
+MH_DEPLOYED_COMMIT = Setting("MH_DEPLOYED_COMMIT")
+MH_EVENTS_URL = Setting("MH_EVENTS_URL")
+MH_GITHUB_APPS = Setting("MH_GITHUB_APPS")
+MH_GOOGLE_CLIENT_ID = Setting("MH_GOOGLE_CLIENT_ID")
+MH_GUARDED_PORTS = Setting("MH_GUARDED_PORTS")
+MH_JIRA_ALLOWED_HOSTS = Setting("MH_JIRA_ALLOWED_HOSTS")
+MH_JIRA_EMAIL = Setting("MH_JIRA_EMAIL")
+MH_JIRA_TOKEN = Setting("MH_JIRA_TOKEN")
+MH_OPERATOR_KEY = Setting("MH_OPERATOR_KEY")
+MH_PLANNER_URL = Setting("MH_PLANNER_URL")
+MH_PROJECT = Setting("MH_PROJECT")
+MH_REGION = Setting("MH_REGION")
+MH_REPOS_CONFIG = Setting("MH_REPOS_CONFIG")
+MH_SANDBOX_DATABASE_ENV = Setting("MH_SANDBOX_DATABASE_ENV", "DATABASE_URL,MH_DATABASE_URL")
+MH_SANDBOX_POSTGRES_IMAGE = Setting("MH_SANDBOX_POSTGRES_IMAGE", "postgres:16-alpine")
+MH_SANDBOX_SERVICES = Setting("MH_SANDBOX_SERVICES")
+MH_SERVICE_KEY = Setting("MH_SERVICE_KEY")
+MH_SESSION_KEY = Setting("MH_SESSION_KEY")
+MH_SKILLS_DIR = Setting("MH_SKILLS_DIR")
+MH_STREAM_ORIGIN = Setting("MH_STREAM_ORIGIN")
+MH_SYSADMINS = Setting("MH_SYSADMINS")
+MH_TASKS_URL = Setting("MH_TASKS_URL")
+MH_TASK_API_KEY = Setting("MH_TASK_API_KEY")
+MH_VERSION = Setting("MH_VERSION")
+MH_ZONE = Setting("MH_ZONE")
+RUNS_DIR = Setting("RUNS_DIR")
+SANDBOX_GATEWAY_URL = Setting("SANDBOX_GATEWAY_URL", "http://host.docker.internal:8080")
+SANDBOX_HEARTBEAT_SECONDS = Setting("SANDBOX_HEARTBEAT_SECONDS", "2")
+TEMPORAL_ADDRESS = Setting("TEMPORAL_ADDRESS", "localhost:7233")
+TEMPORAL_NAMESPACE = Setting("TEMPORAL_NAMESPACE", "default")
+TEMPORAL_UI_URL = Setting("TEMPORAL_UI_URL", "http://localhost:8233")

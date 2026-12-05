@@ -33,7 +33,6 @@ tight about them just the same, and the sysadmin's Health page still lists the p
 
 import asyncio
 import logging
-import os
 import re
 import threading
 import time
@@ -46,6 +45,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from meta_harness import fallback
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.outside")
 
@@ -340,7 +340,7 @@ def of_url(url: str) -> str | None:
         return "tracker_jira"
     where = f"{host}:{parts.port}" if parts.port else host
     for setting, system in (("MH_EVENTS_URL", "event_service"), ("GATEWAY_URL", "model_gateway")):
-        mine = urlsplit(os.environ.get(setting, ""))
+        mine = urlsplit(environment.by_name(setting, ""))
         if mine.hostname and where == (f"{mine.hostname}:{mine.port}" if mine.port else mine.hostname):
             return system
     return None

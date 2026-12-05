@@ -30,6 +30,7 @@ from pathlib import Path
 from meta_harness import fallback, retrying
 from meta_harness.config import images
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.config.programs")
 
@@ -113,7 +114,7 @@ def directory() -> Path | None:
     """Where the image builder writes each image's programs, from MH_IMAGE_PROGRAMS_DIR: None when it is not
     set, and the image is then read through Docker. A value that is not an absolute path counts as not set,
     with the fallback recorded (meta_harness.fallback): the planner calls this at startup."""
-    raw = os.environ.get(SETTING, "").strip()
+    raw = environment.by_name(SETTING, "").strip()
     if not raw:
         return None
     if not Path(raw).is_absolute():

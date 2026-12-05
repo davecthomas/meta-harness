@@ -20,7 +20,6 @@ the planning spend limit; the model call is a `plan_fixes_assessed` event, whose
 import asyncio
 import json
 import logging
-import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -34,6 +33,7 @@ from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import planning, plans, split_rule, updates, voice
 from meta_harness import errors
+from meta_harness import environment
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -101,8 +101,8 @@ async def assess(
     # deployment that reads files uses the status update model.
     model = ai_models.first_model("write") or updates.settings()["model"]
     engine, _, name = model.partition(":")
-    url = os.environ.get("GATEWAY_URL", "").rstrip("/")
-    key = os.environ.get("GATEWAY_API_KEY", "")
+    url = environment.GATEWAY_URL().rstrip("/")
+    key = environment.GATEWAY_API_KEY()
     if not (url and key):
         raise SuggestionError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     shown = {

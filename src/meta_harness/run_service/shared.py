@@ -4,13 +4,13 @@ Payloads are dataclasses. The SDK's default data converter turns them into JSON
 and back, using the type hints on the workflow and activity signatures.
 """
 
-import os
 from dataclasses import dataclass, field
 from typing import Any
+from meta_harness import environment
 
 TASK_QUEUE = "run-task"
-TEMPORAL_ADDRESS = os.environ.get("TEMPORAL_ADDRESS", "localhost:7233")
-TEMPORAL_NAMESPACE = os.environ.get("TEMPORAL_NAMESPACE", "default")
+TEMPORAL_ADDRESS = environment.TEMPORAL_ADDRESS()
+TEMPORAL_NAMESPACE = environment.TEMPORAL_NAMESPACE()
 DEFAULT_TEMPLATE = "hello-v1"
 # The template name a run reports when the caller gave the task text itself.
 INLINE_TEMPLATE = "inline"

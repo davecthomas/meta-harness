@@ -12,6 +12,7 @@ cannot name a repo that an earlier run's agent built in its workspace.
 
 import os
 from pathlib import Path
+from meta_harness import environment
 
 ROOTS_ENV = "MH_LOCAL_REPO_ROOTS"
 SMOKE_ENV = "MH_SMOKE_REPO"
@@ -25,14 +26,14 @@ def is_local(repo: str) -> bool:
 
 def smoke_repo() -> Path:
     """The bare repo the deploy's smoke task works in."""
-    return Path(os.environ.get(SMOKE_ENV) or SMOKE_DEFAULT)
+    return Path(environment.by_name(SMOKE_ENV) or SMOKE_DEFAULT)
 
 
 def roots() -> list[Path]:
     """The directories whose repos a task may name, from MH_LOCAL_REPO_ROOTS. Raises RuntimeError naming a
     bad entry."""
     found = []
-    for entry in (os.environ.get(ROOTS_ENV) or "").split(os.pathsep):
+    for entry in (environment.by_name(ROOTS_ENV) or "").split(os.pathsep):
         if not entry.strip():
             continue
         path = Path(entry.strip())

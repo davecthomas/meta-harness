@@ -40,7 +40,6 @@ import dataclasses
 import functools
 import logging
 import json
-import os
 import time
 from contextlib import asynccontextmanager
 from collections.abc import Callable
@@ -68,6 +67,7 @@ from meta_harness.config.kinds import ConfigError, sandbox_ceiling
 from meta_harness.github_app import GitHubApps
 from meta_harness.run_service import code_host
 from meta_harness.run_service.provenance import COMMENT, Provenance, payload
+from meta_harness import environment
 from meta_harness.planner import (
     outside_api,
     restart_checks_api,
@@ -1579,7 +1579,7 @@ def create_app(
         own = tracker_registry.OWN
         for scheme, spec in [*tracker_registry.SUPPORTED.items(), (own.scheme, own)]:
             adapter = tracker.adapter(scheme) if hasattr(tracker, "adapter") else None
-            missing = [name for name in spec.credentials if not os.environ.get(name)]
+            missing = [name for name in spec.credentials if not environment.by_name(name)]
             found.append(
                 {
                     "scheme": scheme,
