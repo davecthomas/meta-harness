@@ -160,7 +160,8 @@ export function TileGrid(props: { tasks: Task[]; size: TileSize; needed?: Readon
         const f = facts[t.id] ?? EMPTY;
         // The status every page shows (shownStatus.ts). The tile's stream can be a moment ahead of the list's
         // read: until the list reads again, the tile shows the new status as it is.
-        const status = f.status && f.status !== t.status ? (heldBy(t) ? "waits_outside" : f.status) : statusOf(t, props.needed);
+        const live = f.status;
+        const status = !live || live === t.status ? statusOf(t, props.needed) : heldBy(t) ? "waits_outside" : live;
         return (
           <Paper component="section" className="tile" p={0} key={t.id} data-task-id={t.id} ref={watch}>
             <header>
