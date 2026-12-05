@@ -31,7 +31,7 @@ from meta_harness import said
 from meta_harness import auth, fallback
 from meta_harness.scheduler import admission as admission_module
 from meta_harness.scheduler.admission import Admission
-from meta_harness import environment
+from meta_harness import clients
 
 log = logging.getLogger("meta_harness.scheduler")
 
@@ -127,9 +127,8 @@ async def start_run_task(task_id: str) -> None:
     """Starts the task's RunTask workflow. One that already exists counts as started. A task an operator sent
     back to the queue (retries above 0) may start another after its earlier one ended."""
     from meta_harness.run_service import start
-    from meta_harness.tasks.client import TaskClient
 
-    task = await asyncio.to_thread(lambda: TaskClient(api_key=environment.MH_SERVICE_KEY()).get(task_id))
+    task = await asyncio.to_thread(lambda: clients.tasks().get(task_id))
     try:
         await start.start(task_id, again=int(task.get("retries") or 0) > 0)
     except start.AlreadyStarted:

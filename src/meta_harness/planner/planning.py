@@ -44,6 +44,7 @@ from meta_harness.planner.tracker import Issue, ref_for, task_text
 from meta_harness.run_service import provenance, writing
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import errors
+from meta_harness.events.client import Events
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -83,12 +84,6 @@ REFUSED = "the issue tracker refused"
 
 class PlanError(errors.OutsideError, RuntimeError):
     """The plan cannot be used as asked. The message says why, for the operator."""
-
-
-class Events(Protocol):
-    def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str: ...
-
-    def read(self, from_position: int = 0, limit: int = 500, **filters: str) -> dict[str, Any]: ...
 
 
 class IssueWriter(Protocol):

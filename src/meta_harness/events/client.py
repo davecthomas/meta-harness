@@ -19,7 +19,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -81,6 +81,17 @@ def check_service_key() -> None:
             f"every event this service records. Set {SERVICE_KEY_SETTING} to one of the keys in "
             f"{SERVICE_KEYS_SETTING} and start the service again"
         )
+
+
+class Events(Protocol):
+    """What a service needs of the event service: record an event, and read events back. `EventClient` is one,
+    and a test passes its own. The one such interface: no module declares another."""
+
+    def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str: ...
+
+    def read(
+        self, from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str
+    ) -> dict[str, Any]: ...
 
 
 class EventClient:

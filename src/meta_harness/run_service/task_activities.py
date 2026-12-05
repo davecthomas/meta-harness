@@ -31,7 +31,7 @@ from meta_harness.run_service.shared import (
     TaskStatusRequest,
 )
 from meta_harness.tasks.client import TaskApiError, TaskClient
-from meta_harness import environment
+from meta_harness import clients
 
 # complexity on a task becomes the router's floor.
 FLOOR_FOR_COMPLEXITY = {"high": "complex"}
@@ -61,12 +61,7 @@ GITHUB_REF = re.compile(r"^github:(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 
 
 def _tasks() -> TaskClient:
-    key = environment.MH_SERVICE_KEY()
-    if not key:
-        raise ApplicationError(
-            "set MH_SERVICE_KEY in the worker's environment", type="HarnessConfigError", non_retryable=True
-        )
-    return TaskClient(api_key=key)
+    return clients.tasks(strict=True)
 
 
 def _task_api_error(err: TaskApiError) -> ApplicationError:

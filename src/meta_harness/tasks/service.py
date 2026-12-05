@@ -22,7 +22,7 @@ import psycopg
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
@@ -36,14 +36,7 @@ from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
 from meta_harness.said import capped
 from meta_harness import work
-
-
-class Events(Protocol):
-    def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str: ...
-
-    def read(
-        self, from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str
-    ) -> dict[str, Any]: ...
+from meta_harness.events.client import Events
 
 
 @dataclass
