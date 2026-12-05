@@ -65,7 +65,6 @@ function busyNow(err: unknown): err is ApiError {
 }
 
 function message(err: unknown): string {
-  if (err instanceof ApiError) return err.detail;
   return errorText(err);
 }
 

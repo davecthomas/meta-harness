@@ -1,3 +1,4 @@
+import { errorText } from "../../components/ReadFailed";
 import { useEffect, useRef, useState } from "react";
 import { ActionIcon, Badge, Button, Group, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
@@ -40,7 +41,7 @@ function useImages() {
         setKnown(r.images.map((i) => i.name));
         setFallback(r.default);
       },
-      (err) => !stale && setError(err instanceof Error ? err.message : String(err)),
+      (err) => !stale && setError(errorText(err)),
     );
     return () => {
       stale = true;
@@ -65,7 +66,7 @@ function usePrograms(wanted: string[]) {
       const set = (list: ProgramList) => setLists((all) => ({ ...all, [image]: list }));
       api.configImagePrograms(image || undefined).then(
         (r) => set({ image: r.image, known: r.programs, error: null }),
-        (err) => set({ image: image || null, known: null, error: err instanceof Error ? err.message : String(err) }),
+        (err) => set({ image: image || null, known: null, error: errorText(err) }),
       );
     }
   }, [key]);
