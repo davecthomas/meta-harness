@@ -244,6 +244,14 @@ def _goal_audience(conn: psycopg.Connection, goal_id: str | None) -> dict | None
     return {"audience": found["audience"] if isinstance(found, dict) else found[0]}
 
 
+def _at_level(task: dict, autonomy: str | None) -> None:
+    """The task's own status sentence as its goal's level asks: one sentence at Assertive and YOLO, whose owner
+    asked not to be asked, with the full ones under Details (said.served)."""
+    if autonomy in said.BRIEF_AT and "status_reason" in task:
+        task["said"] = said.served(task["status_reason"], task.get("reason_kind"), task.get("reason_facts"), autonomy)
+        said.link_pull(task["said"], task.get("pr_url"))
+
+
 def _starts(task: dict) -> dict | None:
     """What a queued task nothing holds waits for, as a person reads it (said.py WAITS `next`); None for a held
     task, whose hold says it, and for a task in any other status."""
@@ -480,11 +488,16 @@ def create_app(
                 conn, owner, statuses, goal_id, limit, offset, pr, q, waiting, smoke, has_it
             )
             held = holds.for_tasks(conn, [t["id"] for t in tasks if t["status"] == "queued"])
-            standings = standing.for_tasks(conn, [t["id"] for t in tasks if t["status"] != "closed"])
+            levels = shown.goal_autonomies(conn, [str(t.get("goal_id") or "") for t in tasks])
+            level = {t["id"]: levels.get(str(t.get("goal_id") or "")) for t in tasks}
+            standings = standing.for_tasks(
+                conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
+            )
             for task in tasks:
                 task["held"] = held.get(task["id"])
                 task["starts"] = _starts(task)
-                task["standing"] = moves.served(standings.get(task["id"]), task)
+                _at_level(task, level[task["id"]])
+                task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
                 task["budget_request"] = requested(task)
             # The one status each shows on every page (shown.py), from the fields above and its goal's status.
             shown.mark(conn, tasks)
@@ -506,7 +519,11 @@ def create_app(
                 task["held"] = holds.get(conn, task_id) if task["status"] == "queued" else None
                 task["starts"] = _starts(task)
                 # Who has the task, from the supervisor's own record of it.
-                task["standing"] = moves.served(standing.get(conn, task_id), task)
+                level = shown.goal_autonomies(conn, [str(task.get("goal_id") or "")]).get(
+                    str(task.get("goal_id") or "")
+                )
+                _at_level(task, level)
+                task["standing"] = moves.served(standing.get(conn, task_id, level), task, level)
                 task["budget_request"] = requested(task)
                 shown.mark(conn, [task])
             task["retry"] = retry_coming(task)

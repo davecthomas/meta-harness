@@ -43,7 +43,8 @@ def capped(reason: str, cap: int = REASON_CAP) -> str:
     if len(reason) <= cap:
         return reason
     head = reason[:cap]
-    ends = [m.end() for m in _SENTENCE_END.finditer(head)]
+    # Read one character past the cap, so a period at the cap that the reason goes on from (1.25) is no end.
+    ends = [m.end() for m in _SENTENCE_END.finditer(reason[: cap + 1]) if m.end() <= cap]
     return head[: ends[-1]] if ends else head.rstrip()
 
 
@@ -912,6 +913,15 @@ def refs(kind: str | None, facts: dict[str, Any] | None, text: str) -> list[dict
     return [ref for ref in found if ref["label"] in text]
 
 
+def link_pull(served_as: dict[str, Any] | None, pr_url: str | None) -> None:
+    """Give each pull request the served sentence names the task's own address, in place: a record's facts hold
+    the pull request's number and not its URL, which the task does."""
+    for part in (served_as or {}, (served_as or {}).get("details") or {}):
+        for ref in part.get("refs") or []:
+            if ref.get("type") == "pull_request" and not ref.get("address"):
+                ref["address"] = str(pr_url or "")
+
+
 # The levels of autonomy whose owner asked not to be asked: Assertive and YOLO (supervisor/rules.py ASKS_NOBODY).
 # At these a served sentence is one sentence.
 BRIEF_AT = ("full", "yolo")
@@ -1008,20 +1018,22 @@ def served(
         # When what the sentence says happens next is due, for a page to show in the reader's own time.
         "until": str((facts or {}).get("until") or "") or None,
         # Each issue, task, pull request or goal the sentence names, for the console to draw as a link.
-        "refs": refs(kind, facts, text),
+        # A label only some voices write is still a ref: the page draws the reader's voice.
+        "refs": refs(kind, facts, " ".join((text, *every.values()))),
     }
     if autonomy not in BRIEF_AT:
         return out
     short = brief(raw, None, kind, facts)
+    briefs = {
+        f"{tone}.{detail}": brief(raw, {"tone": tone, "detail": detail}, kind, facts)
+        for tone in voice_settings.TONES
+        for detail in voice_settings.DETAILS
+    }
     return {
         **out,
         "text": short,
-        "wordings": {
-            f"{tone}.{detail}": brief(raw, {"tone": tone, "detail": detail}, kind, facts)
-            for tone in voice_settings.TONES
-            for detail in voice_settings.DETAILS
-        },
-        "refs": refs(kind, facts, short),
+        "wordings": briefs,
+        "refs": refs(kind, facts, " ".join((short, *briefs.values()))),
         "autonomy": autonomy,
         "details": {"text": text, "wordings": every, "refs": out["refs"]},
     }

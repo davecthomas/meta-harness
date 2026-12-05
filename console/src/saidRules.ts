@@ -26,7 +26,8 @@ export const RAW = new Set([
 const DRAWS_TEXT = new Set(["Said", "Details", "AsWritten", "ErrorAlert", "ReadFailed"]);
 // title and text are a drawing's own: an SVG shape's tooltip and label, where a link cannot go.
 const DRAWS_NAME = new Set(["IssueLink", "TaskName", "PrLink", "Details", "title", "text"]);
-const READS_ERRORS = new Set(["errorText", "ErrorAlert"]);
+// errorMore: what such an error says of itself, which a page shows only under Details.
+const READS_ERRORS = new Set(["errorText", "errorMore", "ErrorAlert"]);
 const CLEANS = new Set(["say", "sayInline"]);
 const NAMES = new Set(["refLabel", "shortRef"]);
 

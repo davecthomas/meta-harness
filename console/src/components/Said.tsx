@@ -16,12 +16,26 @@ export function Said({ served, raw, inline = false }: { served?: Partial<Served>
   // Inside a sentence the page draws the fold once, after its paragraph (SaidDetails).
   const drawn = withRefs(text, served?.refs);
   if (inline) return <>{drawn}</>;
-  const body = written && written !== text ? <Details>{written}</Details> : null;
   return (
     <>
       <Text size="sm" span>{drawn}</Text>
-      {body}
+      <Fold served={served} written={written} text={text} />
     </>
+  );
+}
+
+// What sits under Details for a sentence: the full sentences where the page drew one (Assertive and YOLO), at the
+// reader's voice, then the text as written, each only when it says more than what is already drawn.
+function Fold({ served, written, text }: { served?: Partial<Served> | null; written: string; text: string }) {
+  const full = served?.details ? local(sayServed(served.details), served?.until) : "";
+  const cause = full && full !== text ? full : "";
+  const raw = written && written !== text && written !== cause ? written : "";
+  if (!cause && !raw) return null;
+  return (
+    <Details>
+      {cause && <Text size="sm" component="div" data-testid="said-full">{withRefs(cause, served?.details?.refs)}</Text>}
+      {raw}
+    </Details>
   );
 }
 
@@ -33,6 +47,17 @@ function RefLink({ r }: { r: Ref }) {
   return <Anchor component={Link} to={r.address} size="sm">{r.label}</Anchor>;
 }
 
+// Where the label stands in the text as a name of its own, never inside a longer word: -1 when it does not.
+function whole(text: string, label: string): number {
+  const wordy = /[\p{L}\p{N}_]/u;
+  for (let at = text.indexOf(label); at >= 0; at = text.indexOf(label, at + 1)) {
+    const before = text[at - 1] ?? "";
+    const after = text[at + label.length] ?? "";
+    if (!(wordy.test(label[0]) && wordy.test(before)) && !(wordy.test(label[label.length - 1]) && wordy.test(after))) return at;
+  }
+  return -1;
+}
+
 // The sentence with each ref it names drawn as a link, in place of the words that name it.
 function withRefs(text: string, refs?: Ref[]): ReactNode {
   let parts: (string | ReactElement)[] = [text];
@@ -40,7 +65,7 @@ function withRefs(text: string, refs?: Ref[]): ReactNode {
     if (!r.label) continue;
     parts = parts.flatMap((part, i) => {
       if (typeof part !== "string") return [part];
-      const at = part.indexOf(r.label);
+      const at = whole(part, r.label);
       if (at < 0) return [part];
       return [part.slice(0, at), <RefLink key={`${r.type}-${r.label}-${i}`} r={r} />, part.slice(at + r.label.length)];
     });
@@ -61,7 +86,7 @@ function local(text: string, until?: string | null): string {
 export function SaidDetails({ served, raw }: { served?: Partial<Served> | null; raw?: string | null }) {
   const written = (served?.raw ?? raw ?? "").trim();
   const text = local(served?.wordings || served?.voices ? sayServed(served) : say(written), served?.until);
-  return written && written !== text ? <Details>{written}</Details> : null;
+  return <Fold served={served} written={written} text={text} />;
 }
 
 // The one fold for text as written: a recorded reason, a model's id, an error's message. Closed until opened.

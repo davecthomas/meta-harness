@@ -320,3 +320,17 @@ def test_text_left_with_no_plain_sentence_serves_a_sentence_that_says_so():
     assert served["kind"] == "not_plain" and served["raw"] == written
     assert served["text"] == said.NOT_PLAIN and not said.breaks(served["text"])
     assert all(not said.breaks(text) for text in served["wordings"].values())
+
+
+def test_a_cap_never_ends_on_a_period_the_reason_goes_on_from():
+    assert said.capped("It stopped. Version 1.25 failed", 22) == "It stopped."
+    assert said.capped("It stopped. It failed. More", 22) == "It stopped. It failed."
+
+
+def test_a_pull_request_a_sentence_names_links_to_the_tasks_own():
+    kind = next(k for k, known in said.KINDS.items() if "{pr}" in f"{known.what} {known.next}".lower())
+    served = said.served(None, kind, {"number": 7})
+    pulls = [r for r in served["refs"] if r["type"] == "pull_request"]
+    assert pulls and pulls[0]["address"] == ""
+    said.link_pull(served, "https://github.com/o/r/pull/7")
+    assert pulls[0]["address"] == "https://github.com/o/r/pull/7"

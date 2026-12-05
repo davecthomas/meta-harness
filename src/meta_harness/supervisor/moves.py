@@ -200,6 +200,9 @@ def served(standing: dict | None, task: dict, autonomy: str | None = None) -> di
         return out
     owner = str(out.get("owner") or "")
     body = task.get("said") if owner == "workflow" and task.get("status_reason") and task.get("said") else out["said"]
+    # A pull request the sentence names links to the task's own, which the record's facts do not hold.
+    for part in (out["said"], body or {}):
+        said.link_pull(part, task.get("pr_url"))
     out["panel"] = said.panel(
         body, owner, int(out.get("attempts") or 0), bool(out.get("over")), out.get("situation") == "set_aside"
     )

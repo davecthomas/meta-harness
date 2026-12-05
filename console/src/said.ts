@@ -136,6 +136,8 @@ export interface Served {
   until?: string | null;
   // Each issue, task, pull request or goal the sentence names. `label` is as the sentence writes it.
   refs?: Ref[];
+  // At Assertive and YOLO the sentence is one sentence: the full ones, which a page shows under Details.
+  details?: { text: string; wordings: Record<string, string>; refs?: Ref[] } | null;
 }
 
 export interface Ref {

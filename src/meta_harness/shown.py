@@ -100,6 +100,21 @@ def goal_statuses(conn: psycopg.Connection, goal_ids: list[str]) -> dict[str, st
     return {row[0]: row[1] for row in rows}
 
 
+def goal_autonomies(conn: psycopg.Connection, goal_ids: list[str]) -> dict[str, str]:
+    """Each of these goals' level of autonomy, for a read to say a task's sentences as its goal's level asks
+    (said.served). An unreadable table answers nothing, so each task reads as at Standard."""
+    ids = sorted({goal_id for goal_id in goal_ids if goal_id})
+    if not ids:
+        return {}
+    try:
+        with conn.transaction(), conn.cursor(row_factory=tuple_row) as cur:
+            rows = cur.execute("SELECT id, autonomy FROM planner.goal WHERE id = ANY(%s)", (ids,)).fetchall()
+    except psycopg.Error as err:
+        log.warning("could not read the goals' levels for their tasks' sentences: %s", err, extra={"problem": "work"})
+        return {}
+    return {row[0]: str(row[1] or "") for row in rows}
+
+
 def mark(conn: psycopg.Connection, tasks: list[dict[str, Any]]) -> None:
     """Give each task its `shown`. Call it last: it reads the task's `held`, `standing` and `budget_request`."""
     goals = goal_statuses(conn, [str(task.get("goal_id") or "") for task in tasks])
