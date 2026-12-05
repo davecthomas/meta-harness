@@ -43,12 +43,23 @@ def test_a_fix_run_is_told_each_earlier_round_since_its_pull_request_was_opened(
     assert "Round 1 asked for:\nIt skips a case.\n- x.py: Add the empty case." in said
     assert "Its fix run said it changed:\nAdded the empty case to x.py." in said and "Gone." not in said
     assert "\n--- end of task ---" not in said, "no line of it can end a block of the prompt"
-    assert earlier_rounds.said(found, 2).count("Round ") == 1, "only rounds before this one"
-    assert earlier_rounds.said(found, 1) == ""
+    asked = earlier_rounds.rounds(EVENTS[:-1])
+    assert earlier_rounds.said(asked, 3).count("Round ") == 1, "the round being fixed now is not an earlier one"
+    checks_first = [
+        _event(10, "pull_request_opened", pr_url="u"),
+        _event(11, "pull_request_summary", fix_round=1, text="Fixed the lint check."),
+        _event(12, "review_submitted", verdict="changes", summary="It skips a case.", findings=[]),
+        _event(13, "pull_request_reviewed", round=1, verdict="changes"),
+    ]
+    assert earlier_rounds.said(earlier_rounds.rounds(checks_first), 2) == "", (
+        "a check fix came first, so this is fix round 2, yet review round 1 has had no fix run"
+    )
 
 
 def test_a_long_history_keeps_its_newest_rounds_and_a_read_that_fails_leaves_it_out(caplog):
-    many = [{"round": n, "summary": "x" * 1000, "findings": [], "fixed": f"fix {n}"} for n in range(1, 20)]
+    many = [
+        {"round": n, "summary": "x" * 1000, "findings": [], "fixed": f"fix {n}", "answered": True} for n in range(1, 20)
+    ]
     said = earlier_rounds.said(many, 20)
     assert "fix 19" in said and "fix 1\n" not in said and "(earlier rounds left out)" in said
 

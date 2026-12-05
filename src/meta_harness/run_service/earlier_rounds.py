@@ -24,7 +24,8 @@ EVENTS = 500
 
 def rounds(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Each review round that asked for changes since the task's last pull request was opened, oldest first, with
-    its findings and what the fix run after it said: {"round", "summary", "findings", "fixed"}."""
+    its findings and what the fix run after it said: {"round", "summary", "findings", "fixed", "answered"}.
+    answered: whether a fix run reported after it; the newest round has none while its own fix run is asked."""
     ordered = sorted(events, key=lambda e: e["position"])
     opened = [e["position"] for e in ordered if e["event_type"] == "pull_request_opened"]
     since = opened[-1] if opened else -1
@@ -38,28 +39,27 @@ def rounds(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if said.get("verdict") != "changes":
             continue
         body = (own or {}).get("payload") or {}
-        fixed = next(
-            (
-                (s.get("payload") or {}).get("text") or ""
-                for s in summaries
-                if s["position"] > review["position"] and (s.get("payload") or {}).get("fix_round")
-            ),
-            "",
-        )
+        after = [
+            s for s in summaries if s["position"] > review["position"] and (s.get("payload") or {}).get("fix_round")
+        ]
+        fixed = ((after[0].get("payload") or {}).get("text") or "") if after else ""
         found.append(
             {
                 "round": said.get("round"),
                 "summary": str(body.get("summary") or ""),
                 "findings": [f for f in body.get("findings") or [] if isinstance(f, dict)],
                 "fixed": str(fixed),
+                "answered": bool(after),
             }
         )
     return found
 
 
 def said(found: list[dict[str, Any]], current: int) -> str:
-    """The block a fix run's prompt holds of the rounds before round `current`; empty when there were none."""
-    earlier = [r for r in found if r["round"] is not None and r["round"] < current]
+    """The block a fix run's prompt holds of the rounds a fix run already answered; empty when there were none.
+    current: the fix round being asked, which counts check and conflict fixes too, so it does not pick the
+    rounds: a review round is earlier once a fix run has reported on it."""
+    earlier = [r for r in found if r.get("answered")]
     if not earlier:
         return ""
     parts = []

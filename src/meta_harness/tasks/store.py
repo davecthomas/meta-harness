@@ -248,7 +248,7 @@ def renew(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) -> 
             return None
         cur.execute(
             "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = NULL, "
-            "retries = retries + 1, "
+            "retries = retries + 1, person_retries = person_retries + 1, "
             "cancel_requested = false, stopped_by_switch = false, waiting_on = NULL, updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, title = %s, description = %s, acceptance_checks = %s, paths = %s, "
             "goal_id = %s, repo = %s, task_type = %s, priority = %s, complexity = coalesce(%s, complexity), "
@@ -568,7 +568,7 @@ def requeue(
             what += " with a stronger model"
         cur.execute(
             "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, resume = %s, resume_by = 'operator', "
-            "retries = retries + 1, stopped_by_switch = false, "
+            "retries = retries + 1, person_retries = person_retries + 1, stopped_by_switch = false, "
             "cancel_requested = false, waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, security_fixes = 0, security_fix_subject = NULL, complexity = coalesce(%s, complexity) "
             f"WHERE id = %s RETURNING {COLUMNS}",

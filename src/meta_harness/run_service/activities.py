@@ -1342,13 +1342,13 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
 
 def _rerun_before(task_id: str) -> tuple[set[str], int]:
     """The checks already re-run for the task since a person last retried it, and how often a person has (the
-    task's retries). Nothing for a run outside the Task API, and when they cannot be read: the re-run is then
+    task's person_retries: the Task Manager's drives and recoveries do not count). Nothing for a run outside the Task API, and when they cannot be read: the re-run is then
     made, as it was before the count."""
     if not task_id:
         return set(), 0
     try:
         with db.connect(autocommit=True) as conn:
-            row = conn.execute("SELECT retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+            row = conn.execute("SELECT person_retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
             retries = int(row[0]) if row else 0
             rows = conn.execute(
                 "SELECT finding FROM supervisor.remedy WHERE task_id = %s AND remedy = 'rerun_checks' "
@@ -1688,17 +1688,20 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_host.CheckRun]:
 
 
 def _committers(task_id: str) -> set[str]:
-    """The models of the task's finished runs that could commit: every run but a review. None when they cannot
-    be read: the author alone is then left out, as before."""
+    """The models that committed to the task's current branch: the last finished run that wrote it (not a
+    review or a fix), and the fix runs after it. A start over's earlier runs are left out: their commits are
+    gone. None when they cannot be read: the author alone is then left out, as before."""
     if not task_id:
         return set()
     try:
         with db.connect(autocommit=True) as conn:
-            rows = conn.execute(
-                "SELECT DISTINCT candidate FROM run_service.run WHERE task_id = %s AND decision = 'finished' "
-                "AND route_tier IS DISTINCT FROM 'review'",
+            found = conn.execute(
+                "SELECT candidate, route_tier FROM run_service.run WHERE task_id = %s AND decision = 'finished' "
+                "AND route_tier IS DISTINCT FROM 'review' ORDER BY attempt_no",
                 (task_id,),
             ).fetchall()
+            wrote = [i for i, (_, tier) in enumerate(found) if tier != "fix"]
+            rows = [(label,) for label, _ in found[wrote[-1] if wrote else 0 :]]
     except Exception as err:  # noqa: BLE001 - the author alone is left out, as before
         activity.logger.warning(
             "the models that committed to %s could not be read: %s", task_id, err, extra={"problem": "work"}
@@ -1724,8 +1727,9 @@ async def review_policy(author_model: str) -> ReviewPolicy:
     providers = (await _who_pays(task_id) or {}).get("providers")
     # Every model that committed to the task's branch wrote part of what is reviewed: after a fix run on the
     # complex tier (fix_again), that is more than the first author.
-    authors = {author_model.partition(":")[2], *await asyncio.to_thread(_committers, task_id)}
-    reviewers, unresolved = [], []
+    author = author_model.partition(":")[2]
+    authors = {author, *await asyncio.to_thread(_committers, task_id)}
+    reviewers, unresolved, by_others = [], [], []
     for pair in policy["reviewers"]:
         try:
             candidate = routing.pinned(routing.replace_engine(pair))
@@ -1733,13 +1737,17 @@ async def review_policy(author_model: str) -> ReviewPolicy:
             unresolved.append(f"{pair}: {err}")
             continue
         # By model, not engine: one model reached through two engines is still the author.
-        if candidate.model in authors:
+        if candidate.model == author:
             continue
         if providers is not None and routing.provider_of(candidate.engine) not in (None, *providers):
             continue
         reviewers.append(candidate)
+        if candidate.model not in authors:
+            by_others.append(candidate)
     return ReviewPolicy(
-        reviewers=reviewers,
+        # A model whose fix is on the branch reviews it only when no other model can: a review by a fix's
+        # author is better than none.
+        reviewers=by_others or reviewers,
         max_rounds=int(policy["max_rounds"]),
         unresolved=unresolved,
         merge_wait_minutes=merge_wait_minutes(),

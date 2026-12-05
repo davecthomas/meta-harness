@@ -54,8 +54,21 @@ async def test_a_model_that_committed_a_fix_reviews_nothing_of_the_task(tmp_path
     monkeypatch.setattr(activities, "_committers", lambda task_id: {"gpt-6-sol"})
 
     policy = await ActivityEnvironment().run(activities.review_policy, "claude:claude-opus-5-5")
+    assert [r.label for r in policy.reviewers] == ["harness:pi-review/openai-responses:gpt-6-sol"], (
+        "with no other model left, a fix's author reviews rather than nobody"
+    )
 
-    assert policy.reviewers == []
+    _policy(
+        tmp_path,
+        monkeypatch,
+        [
+            "harness:pi-review/claude:claude-opus-5-5",
+            "harness:pi-review/openai-responses:gpt-6-sol",
+            "harness:pi-review/claude:claude-sonnet-5",
+        ],
+    )
+    policy = await ActivityEnvironment().run(activities.review_policy, "claude:claude-opus-5-5")
+    assert [r.label for r in policy.reviewers] == ["harness:pi-review/claude:claude-sonnet-5"]
 
 
 async def test_a_reviewer_pair_with_no_active_profile_is_skipped_and_named(tmp_path, monkeypatch):
