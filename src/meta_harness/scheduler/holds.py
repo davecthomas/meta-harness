@@ -30,7 +30,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db
+from meta_harness import db, said
 
 KINDS = (
     "goal_budget",
@@ -109,6 +109,10 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
             "last_checked": row["last_checked"].isoformat(),
             "detail": row["detail"],
             **whose(row["kind"], row["detail"] or {}),
+            # The hold as a person reads it, at every voice, with the reason above as its raw (said.py WAITS).
+            "said": said.waits_served(
+                row["reason"], row["kind"], row["detail"] or {}, whose(row["kind"], row["detail"] or {})["restarting"]
+            ),
         }
         for row in rows
     }

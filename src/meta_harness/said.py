@@ -1079,6 +1079,83 @@ def held_served(raw: str | None, hold: str) -> dict[str, Any] | None:
     return {"text": held_text(hold), "raw": raw, "kind": f"held_{hold}", "wordings": every, "until": None, "refs": []}
 
 
+# Why the scheduler holds a queued task (scheduler/holds.py kinds), and what a queued task nothing holds waits
+# for (`next`): what it waits for, then what lifts it. `WAITS_SHORT` is each in a few words, for a list's row.
+WAITS: dict[str, Kind] = {
+    "next": Kind("This task is next to start.", "Nothing is needed from you."),
+    "repo_area": Kind("Another task is changing the same files.", "This one starts when that task finishes."),
+    "goal_parallel": Kind(
+        "Its goal already has as many tasks running as it allows.", "This one starts when one finishes."
+    ),
+    "system_parallel": Kind(
+        "Muxxy is running as many users' tasks as it allows.", "This one starts when one finishes."
+    ),
+    "system_lane": Kind("The task slots kept for system health are all in use.", "This one starts when one finishes."),
+    "system_lane_none": Kind(
+        "No task slots are kept for system health.", "Set System health tasks in the task policy to start it."
+    ),
+    "goal_unread": Kind("Muxxy could not read its goal, so it waits.", "Muxxy reads the goal again by itself."),
+    "goal_budget": Kind("Its goal is out of budget.", "Raise the budget to carry on."),
+    "goal_status": Kind("Its goal is {status}.", "Resume the goal to start it."),
+    "goal_restarting": Kind("Its goal is starting again.", "This one starts once the goal has."),
+    "kill_switch": Kind("All work is stopped.", "The banner at the top says why."),
+    "draining": Kind("A deploy is in progress.", "This one starts when it ends."),
+    "start_failed": Kind("It failed to start.", "Muxxy starts it again by itself."),
+}
+WAITS_SHORT: dict[str, str] = {
+    "next": "next to start",
+    "repo_area": "waiting for a task that changes the same files",
+    "goal_parallel": "waiting for a running task to finish",
+    "system_parallel": "waiting for a running task to finish",
+    "system_lane": "waiting for a system health slot",
+    "system_lane_none": "no system health slots",
+    "goal_unread": "waiting to read its goal",
+    "goal_budget": "goal is out of budget",
+    "goal_status": "goal is {status}",
+    "goal_restarting": "goal is restarting",
+    "kill_switch": "all work is stopped",
+    "draining": "waiting for a deploy to finish",
+    "start_failed": "failed to start, starting again",
+}
+
+
+def waits_kind(kind: str, detail: dict[str, Any] | None = None, restarting: bool = False) -> str:
+    """The sentence a scheduler hold reads by (`WAITS`): its kind, with the two that say more than their kind."""
+    if kind == "goal_status" and restarting:
+        return "goal_restarting"
+    if kind == "system_lane" and (detail or {}).get("slots") == 0:
+        return "system_lane_none"
+    return kind
+
+
+def waits_served(
+    raw: str | None, kind: str, detail: dict[str, Any] | None = None, restarting: bool = False
+) -> dict[str, Any]:
+    """What a page draws for a queued task's wait, in `served`'s shape with `short` beside it: the sentence for its
+    kind at every voice, and the scheduler's reason whole as `raw`. A kind `WAITS` lacks is the reason cleaned."""
+    raw = (raw or "").strip()
+    name = waits_kind(kind, detail, restarting)
+    known = WAITS.get(name)
+    if known is None:
+        return {**served(raw), "kind": None, "short": "waiting"}
+    status = str((detail or {}).get("status") or "not active")
+
+    def text(tone: str) -> str:
+        parts = (known.what.format(status=status), known.next.format(status=status))
+        return _tone(" ".join(_sentence(part) for part in parts if part), tone)
+
+    every = {f"{tone}.{detail_}": text(tone) for tone in voice_settings.TONES for detail_ in voice_settings.DETAILS}
+    return {
+        "text": text(voice_settings.of({"voice": {}})["tone"]),
+        "raw": raw,
+        "kind": f"waits_{name}",
+        "wordings": every,
+        "until": None,
+        "refs": [],
+        "short": WAITS_SHORT[name].format(status=status),
+    }
+
+
 def sentences(text: str) -> int:
     """How many sentences a text runs to: a stop followed by a space or the end ends one."""
     return len([part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part])

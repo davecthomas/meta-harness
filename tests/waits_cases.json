@@ -1,0 +1,249 @@
+{
+ "draining": {
+  "kind": "waits_draining",
+  "raw": "",
+  "refs": [],
+  "short": "waiting for a deploy to finish",
+  "text": "A deploy is in progress. This one starts when it ends.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "A deploy is in progress. This one starts when it ends.",
+   "balanced.low": "A deploy is in progress. This one starts when it ends.",
+   "balanced.medium": "A deploy is in progress. This one starts when it ends.",
+   "casual.high": "A deploy is in progress. This one starts when it ends.",
+   "casual.low": "A deploy is in progress. This one starts when it ends.",
+   "casual.medium": "A deploy is in progress. This one starts when it ends.",
+   "formal.high": "A deploy is in progress. This one starts when it ends.",
+   "formal.low": "A deploy is in progress. This one starts when it ends.",
+   "formal.medium": "A deploy is in progress. This one starts when it ends."
+  }
+ },
+ "goal_budget": {
+  "kind": "waits_goal_budget",
+  "raw": "",
+  "refs": [],
+  "short": "goal is out of budget",
+  "text": "Its goal is out of budget. Raise the budget to carry on.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Its goal is out of budget. Raise the budget to carry on.",
+   "balanced.low": "Its goal is out of budget. Raise the budget to carry on.",
+   "balanced.medium": "Its goal is out of budget. Raise the budget to carry on.",
+   "casual.high": "Its goal is out of budget. Raise the budget to carry on.",
+   "casual.low": "Its goal is out of budget. Raise the budget to carry on.",
+   "casual.medium": "Its goal is out of budget. Raise the budget to carry on.",
+   "formal.high": "Its goal is out of budget. Raise the budget to carry on.",
+   "formal.low": "Its goal is out of budget. Raise the budget to carry on.",
+   "formal.medium": "Its goal is out of budget. Raise the budget to carry on."
+  }
+ },
+ "goal_parallel": {
+  "kind": "waits_goal_parallel",
+  "raw": "",
+  "refs": [],
+  "short": "waiting for a running task to finish",
+  "text": "Its goal already has as many tasks running as it allows. This one starts when one finishes.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Its goal already has as many tasks running as it allows. This one starts when one finishes.",
+   "balanced.low": "Its goal already has as many tasks running as it allows. This one starts when one finishes.",
+   "balanced.medium": "Its goal already has as many tasks running as it allows. This one starts when one finishes.",
+   "casual.high": "Its goal already has as many tasks running as it allows. This one starts when one finishes.",
+   "casual.low": "Its goal already has as many tasks running as it allows. This one starts when one finishes.",
+   "casual.medium": "Its goal already has as many tasks running as it allows. This one starts when one finishes.",
+   "formal.high": "Its goal already has as many tasks running as it allows. This one starts when one finishes.",
+   "formal.low": "Its goal already has as many tasks running as it allows. This one starts when one finishes.",
+   "formal.medium": "Its goal already has as many tasks running as it allows. This one starts when one finishes."
+  }
+ },
+ "goal_restarting": {
+  "kind": "waits_goal_restarting",
+  "raw": "",
+  "refs": [],
+  "short": "goal is restarting",
+  "text": "Its goal is starting again. This one starts once the goal has.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Its goal is starting again. This one starts once the goal has.",
+   "balanced.low": "Its goal is starting again. This one starts once the goal has.",
+   "balanced.medium": "Its goal is starting again. This one starts once the goal has.",
+   "casual.high": "Its goal is starting again. This one starts once the goal has.",
+   "casual.low": "Its goal is starting again. This one starts once the goal has.",
+   "casual.medium": "Its goal is starting again. This one starts once the goal has.",
+   "formal.high": "Its goal is starting again. This one starts once the goal has.",
+   "formal.low": "Its goal is starting again. This one starts once the goal has.",
+   "formal.medium": "Its goal is starting again. This one starts once the goal has."
+  }
+ },
+ "goal_status": {
+  "kind": "waits_goal_status",
+  "raw": "",
+  "refs": [],
+  "short": "goal is paused",
+  "text": "Its goal is paused. Resume the goal to start it.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Its goal is paused. Resume the goal to start it.",
+   "balanced.low": "Its goal is paused. Resume the goal to start it.",
+   "balanced.medium": "Its goal is paused. Resume the goal to start it.",
+   "casual.high": "Its goal is paused. Resume the goal to start it.",
+   "casual.low": "Its goal is paused. Resume the goal to start it.",
+   "casual.medium": "Its goal is paused. Resume the goal to start it.",
+   "formal.high": "Its goal is paused. Resume the goal to start it.",
+   "formal.low": "Its goal is paused. Resume the goal to start it.",
+   "formal.medium": "Its goal is paused. Resume the goal to start it."
+  }
+ },
+ "goal_unread": {
+  "kind": "waits_goal_unread",
+  "raw": "",
+  "refs": [],
+  "short": "waiting to read its goal",
+  "text": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself.",
+   "balanced.low": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself.",
+   "balanced.medium": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself.",
+   "casual.high": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself.",
+   "casual.low": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself.",
+   "casual.medium": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself.",
+   "formal.high": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself.",
+   "formal.low": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself.",
+   "formal.medium": "Muxxy could not read its goal, so it waits. Muxxy reads the goal again by itself."
+  }
+ },
+ "kill_switch": {
+  "kind": "waits_kill_switch",
+  "raw": "",
+  "refs": [],
+  "short": "all work is stopped",
+  "text": "All work is stopped. The banner at the top says why.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "All work is stopped. The banner at the top says why.",
+   "balanced.low": "All work is stopped. The banner at the top says why.",
+   "balanced.medium": "All work is stopped. The banner at the top says why.",
+   "casual.high": "All work is stopped. The banner at the top says why.",
+   "casual.low": "All work is stopped. The banner at the top says why.",
+   "casual.medium": "All work is stopped. The banner at the top says why.",
+   "formal.high": "All work is stopped. The banner at the top says why.",
+   "formal.low": "All work is stopped. The banner at the top says why.",
+   "formal.medium": "All work is stopped. The banner at the top says why."
+  }
+ },
+ "next": {
+  "kind": "waits_next",
+  "raw": "",
+  "refs": [],
+  "short": "next to start",
+  "text": "This task is next to start. Nothing is needed from you.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "This task is next to start. Nothing is needed from you.",
+   "balanced.low": "This task is next to start. Nothing is needed from you.",
+   "balanced.medium": "This task is next to start. Nothing is needed from you.",
+   "casual.high": "This task is next to start. Nothing is needed from you.",
+   "casual.low": "This task is next to start. Nothing is needed from you.",
+   "casual.medium": "This task is next to start. Nothing is needed from you.",
+   "formal.high": "This task is next to start. Nothing is needed from you.",
+   "formal.low": "This task is next to start. Nothing is needed from you.",
+   "formal.medium": "This task is next to start. Nothing is needed from you."
+  }
+ },
+ "repo_area": {
+  "kind": "waits_repo_area",
+  "raw": "",
+  "refs": [],
+  "short": "waiting for a task that changes the same files",
+  "text": "Another task is changing the same files. This one starts when that task finishes.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Another task is changing the same files. This one starts when that task finishes.",
+   "balanced.low": "Another task is changing the same files. This one starts when that task finishes.",
+   "balanced.medium": "Another task is changing the same files. This one starts when that task finishes.",
+   "casual.high": "Another task is changing the same files. This one starts when that task finishes.",
+   "casual.low": "Another task is changing the same files. This one starts when that task finishes.",
+   "casual.medium": "Another task is changing the same files. This one starts when that task finishes.",
+   "formal.high": "Another task is changing the same files. This one starts when that task finishes.",
+   "formal.low": "Another task is changing the same files. This one starts when that task finishes.",
+   "formal.medium": "Another task is changing the same files. This one starts when that task finishes."
+  }
+ },
+ "start_failed": {
+  "kind": "waits_start_failed",
+  "raw": "",
+  "refs": [],
+  "short": "failed to start, starting again",
+  "text": "It failed to start. Muxxy starts it again by itself.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "It failed to start. Muxxy starts it again by itself.",
+   "balanced.low": "It failed to start. Muxxy starts it again by itself.",
+   "balanced.medium": "It failed to start. Muxxy starts it again by itself.",
+   "casual.high": "It failed to start. Muxxy starts it again by itself.",
+   "casual.low": "It failed to start. Muxxy starts it again by itself.",
+   "casual.medium": "It failed to start. Muxxy starts it again by itself.",
+   "formal.high": "It failed to start. Muxxy starts it again by itself.",
+   "formal.low": "It failed to start. Muxxy starts it again by itself.",
+   "formal.medium": "It failed to start. Muxxy starts it again by itself."
+  }
+ },
+ "system_lane": {
+  "kind": "waits_system_lane",
+  "raw": "",
+  "refs": [],
+  "short": "waiting for a system health slot",
+  "text": "The task slots kept for system health are all in use. This one starts when one finishes.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "The task slots kept for system health are all in use. This one starts when one finishes.",
+   "balanced.low": "The task slots kept for system health are all in use. This one starts when one finishes.",
+   "balanced.medium": "The task slots kept for system health are all in use. This one starts when one finishes.",
+   "casual.high": "The task slots kept for system health are all in use. This one starts when one finishes.",
+   "casual.low": "The task slots kept for system health are all in use. This one starts when one finishes.",
+   "casual.medium": "The task slots kept for system health are all in use. This one starts when one finishes.",
+   "formal.high": "The task slots kept for system health are all in use. This one starts when one finishes.",
+   "formal.low": "The task slots kept for system health are all in use. This one starts when one finishes.",
+   "formal.medium": "The task slots kept for system health are all in use. This one starts when one finishes."
+  }
+ },
+ "system_lane_none": {
+  "kind": "waits_system_lane_none",
+  "raw": "",
+  "refs": [],
+  "short": "no system health slots",
+  "text": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
+   "balanced.low": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
+   "balanced.medium": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
+   "casual.high": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
+   "casual.low": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
+   "casual.medium": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
+   "formal.high": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
+   "formal.low": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
+   "formal.medium": "No task slots are kept for system health. Set System health tasks in the task policy to start it."
+  }
+ },
+ "system_parallel": {
+  "kind": "waits_system_parallel",
+  "raw": "",
+  "refs": [],
+  "short": "waiting for a running task to finish",
+  "text": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+   "balanced.low": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+   "balanced.medium": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+   "casual.high": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+   "casual.low": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+   "casual.medium": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+   "formal.high": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+   "formal.low": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+   "formal.medium": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes."
+  }
+ }
+}

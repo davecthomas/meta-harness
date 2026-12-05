@@ -215,6 +215,8 @@ export interface Task {
   depends_on?: string[];
   // Why the scheduler holds a queued task; null for one it does not hold, and for a task in any other status.
   held?: TaskHold | null;
+  // What a queued task nothing holds waits for, as the server says it; null for any other task.
+  starts?: (Served & { short?: string }) | null;
   // Who has the task, from the supervisor: null for a closed task, or one it has not looked at yet.
   standing?: TaskStanding | null;
   // What a person reads for the task's last status change, at every tone and detail (said.py `served`).
@@ -236,6 +238,8 @@ export interface TaskHold {
   yours?: boolean;
   move?: "raise_goal_budget" | "open_goal" | "open_task_policy" | null;
   restarting?: boolean;
+  // The hold as a person reads it, at every voice, and in a few words for a list's row (said.py WAITS).
+  said?: (Served & { short?: string }) | null;
 }
 
 // Where a goal stands: moving (a task is being worked), needs_you (work is left, none is moving, and an

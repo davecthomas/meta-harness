@@ -1,10 +1,9 @@
-import { Said } from "../../components/Said";
+import { Details, Said } from "../../components/Said";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Code, Collapse, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconFile, IconRobot, IconSettings } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
 import { usd } from "../../money";
-import { heldLine } from "./hold";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
@@ -13,7 +12,8 @@ import { summaryLine } from "./summaries";
 export type Entry =
   | { kind: "turn"; turn: number; position: number; text: string; models: MhEvent[]; tools: Tool[]; files: string[]; compacted: boolean; planned: boolean }
   // raw: what the event recorded for the log, drawn after the line through Said.
-  | { kind: "status"; position: number; text: string; error: boolean; raw?: string }
+  // hidden: what the event recorded that names paths and ids, drawn only under Details.
+  | { kind: "status"; position: number; text: string; error: boolean; raw?: string; hidden?: string }
   | { kind: "prompt"; position: number; template: string; prompt: string; runKind: string };
 
 export interface Tool {
@@ -105,7 +105,7 @@ export function entries(events: MhEvent[]): Entry[] {
         out.push({ kind: "status", position: e.position, text: `${e.actor ?? "Operator"}: ${p.when === "stop" ? "stop after this turn" : `${p.text} (${p.when === "after_stop" ? "after it stops" : "next turn"})`}`, error: false });
         break;
       case "task_held":
-        out.push({ kind: "status", position: e.position, text: `Waiting: ${heldLine(p)}`, error: false });
+        out.push({ kind: "status", position: e.position, text: "Waiting its turn", hidden: recorded(p, "reason"), error: false });
         break;
       case "task_admitted":
         out.push({ kind: "status", position: e.position, text: "The task's turn came, so its run starts", error: false });
@@ -210,6 +210,7 @@ export function Timeline({ events }: { events: MhEvent[] }) {
             <Group key={entry.position} gap={6}>
               <IconSettings size={14} />
               <Text size="xs" c={entry.error ? "red" : "dimmed"}>{entry.text}{entry.raw ? <>: <Said raw={entry.raw} inline /></> : null}</Text>
+              {entry.hidden && <Details>{entry.hidden}</Details>}
             </Group>
           ) : (
             <Paper key={entry.position} p="sm" withBorder data-testid={`turn-${entry.turn}`}>

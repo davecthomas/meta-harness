@@ -1,10 +1,8 @@
 import type { TaskHold } from "../../api";
 import { Said } from "../../components/Said";
-import { holdWords } from "./hold";
 
-// Why the scheduler holds a task, as a sentence: the words for its kind, and for a kind this table lacks the
-// scheduler's reason through Said.
-export function HoldLine({ held }: { held: Pick<TaskHold, "kind" | "reason" | "detail" | "restarting"> }) {
-  const line = holdWords(held).line;
-  return line ? <>{line}</> : <Said raw={held.reason} inline />;
+// Why the scheduler holds a task, as the server says it (said.py WAITS), with the scheduler's own reason under
+// Details. inline: inside a sentence or a card, with no fold.
+export function HoldLine({ held, inline = true }: { held: Pick<TaskHold, "reason" | "said">; inline?: boolean }) {
+  return <Said served={held.said} raw={held.reason} inline={inline} />;
 }

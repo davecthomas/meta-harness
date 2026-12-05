@@ -198,3 +198,42 @@ def test_a_goal_with_no_sweep_time_promises_no_time() -> None:
     for waits in (s.awaited(None, 60), s.awaited("not a time", 60), s.awaited("2020-01-01T00:00:00+00:00", 60)):
         assert waits["tasks"]["until"] is None
         assert "its next sweep" in waits["tasks"]["text"]
+
+
+def _waits_cases() -> dict:
+    """Every wait as the Task API serves it, with no reason: the console's tests draw these (holdFixture.ts)."""
+    details = {
+        "goal_status": {"status": "paused"},
+        "goal_restarting": {"status": "active"},
+        "system_lane_none": {"slots": 0},
+    }
+    kinds = {"goal_restarting": "goal_status", "system_lane_none": "system_lane"}
+    return {
+        name: said.waits_served("", kinds.get(name, name), details.get(name, {}), name == "goal_restarting")
+        for name in said.WAITS
+    }
+
+
+def test_every_wait_has_its_sentence_and_its_few_words_and_the_consoles_cases_are_the_servers():
+    """tests/waits_cases.json is what the server serves for each wait, so the console's tests draw the server's
+    words. Rewrite it when a sentence changes: the assertion's message says how."""
+    assert set(said.WAITS) == set(said.WAITS_SHORT)
+    served = _waits_cases()
+    for name, one in served.items():
+        assert said.breaks(one["text"]) == [], name
+        assert said.sentences(one["text"]) <= 2, name
+        assert one["kind"] == f"waits_{name}" and one["short"]
+    listed = json.loads((Path(__file__).parent / "waits_cases.json").read_text())
+    assert listed == served, "rewrite tests/waits_cases.json from said.waits_served (tests/test_said.py _waits_cases)"
+
+
+def test_a_hold_is_served_by_its_kind_with_the_schedulers_reason_as_its_raw():
+    paused = said.waits_served("goal g-1 is paused", "goal_status", {"status": "paused"})
+    assert paused["text"] == "Its goal is paused. Resume the goal to start it."
+    assert paused["raw"] == "goal g-1 is paused" and paused["short"] == "goal is paused"
+    again = said.waits_served("goal g-1 is active", "goal_status", {"status": "active"}, restarting=True)
+    assert again["kind"] == "waits_goal_restarting" and said.refused(again["text"]) == []
+    assert said.waits_served("r", "system_lane", {"slots": 0})["kind"] == "waits_system_lane_none"
+    # A kind the table lacks is the scheduler's reason, cleaned.
+    unknown = said.waits_served("the lane is closed", "some_new_kind")
+    assert unknown["kind"] is None and unknown["text"] == "The lane is closed." and unknown["short"] == "waiting"

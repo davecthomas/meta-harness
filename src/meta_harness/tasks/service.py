@@ -244,6 +244,14 @@ def _goal_audience(conn: psycopg.Connection, goal_id: str | None) -> dict | None
     return {"audience": found["audience"] if isinstance(found, dict) else found[0]}
 
 
+def _starts(task: dict) -> dict | None:
+    """What a queued task nothing holds waits for, as a person reads it (said.py WAITS `next`); None for a held
+    task, whose hold says it, and for a task in any other status."""
+    if task.get("status") != "queued" or task.get("held"):
+        return None
+    return said.waits_served("", "next")
+
+
 def _manager_raise(task: dict) -> dict | None:
     """Whether the Task Manager is about to raise this task's limit, for the budget hold to say so
     (raise_limit.for_page). None when it will not, or the rule cannot be read: the hold then asks as before."""
@@ -475,6 +483,7 @@ def create_app(
             standings = standing.for_tasks(conn, [t["id"] for t in tasks if t["status"] != "closed"])
             for task in tasks:
                 task["held"] = held.get(task["id"])
+                task["starts"] = _starts(task)
                 task["standing"] = moves.served(standings.get(task["id"]), task)
                 task["budget_request"] = requested(task)
             # The one status each shows on every page (shown.py), from the fields above and its goal's status.
@@ -495,6 +504,7 @@ def create_app(
                 task = visible(store.get(conn, task_id), who)
                 # Why the scheduler holds a queued task, from the scheduler's own record of it.
                 task["held"] = holds.get(conn, task_id) if task["status"] == "queued" else None
+                task["starts"] = _starts(task)
                 # Who has the task, from the supervisor's own record of it.
                 task["standing"] = moves.served(standing.get(conn, task_id), task)
                 task["budget_request"] = requested(task)
