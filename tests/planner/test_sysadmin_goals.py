@@ -111,7 +111,7 @@ def test_a_sysadmin_goal_is_systems_holds_the_problems_issue_and_names_its_signa
 
 
 def test_a_sysadmin_goal_takes_the_level_and_merges_as_any_goal_does_and_a_bad_level_is_refused():
-    for level, merges in (("ask", False), ("standard", False), ("full", True), ("yolo", True)):
+    for level, merges in (("ask", False), ("standard", False), ("full", True)):
         signature = _problem(f"level {level}")
         with db.connect(autocommit=True) as conn:
             goal = health_goals.create(

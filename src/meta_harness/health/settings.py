@@ -294,13 +294,12 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
             "starts_per_day must be a whole number, 0 or more: how many fixes may start on their own in a day"
         )
     from meta_harness.config.kinds import autonomy_modes
-    from meta_harness.planner.store import SYSADMIN_AUTONOMY
+    from meta_harness.planner.store import AUTONOMY
 
     level = document.get("level")
-    if level not in SYSADMIN_AUTONOMY:
+    if level not in AUTONOMY:
         found["level"] = (
-            f"level must be ask or standard, not {level!r}: full and yolo would let a model approve a change "
-            "to the repo's workflows and deploy files, which run with the control plane's own access"
+            f"level must be one of {', '.join(AUTONOMY)}, not {level!r}: the levels goals use"
         )
     elif level not in autonomy_modes(others.get("task_policy") or {}):
         found["level"] = (

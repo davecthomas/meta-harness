@@ -49,9 +49,6 @@ MERGES_ITSELF = ("full", "yolo")
 # What a sysadmin goal takes from the task policy and the deployment, which no change to the goal sets: its budget,
 # a hard cap, and its repo (docs/specs/system-health.md).
 SYSADMIN_SET = frozenset({"max_usd", "budget_mode", "budget_overage_percent", "repos"})
-# The levels a sysadmin goal may take: full and yolo let a model approve a workflow change, and its repo's
-# workflows and deploy files run with the control plane's own access.
-SYSADMIN_AUTONOMY = ("ask", "standard")
 # picked: an operator picked the issue for the goal by ref; false for one its label's sweep took in.
 LINK_COLUMNS = (
     "ref, goal_id, repo, task_id, state, depends_on, refused_reason, picked, first_seen_at, last_seen_at, title, "
@@ -284,12 +281,6 @@ def update(
             raise NotFound(goal_id)
         if only_if is not None and row["status"] != only_if:
             return _goal(row), {}
-        if owners.for_sysadmin(row) and (
-            fields.get("autonomy", "standard") not in SYSADMIN_AUTONOMY or fields.get("auto_merge") is True
-        ):
-            raise GoalError(
-                f"a sysadmin goal's level is {' or '.join(SYSADMIN_AUTONOMY)}, and it does not merge by itself"
-            )
         # autonomy and auto_merge say one thing between them: full is auto_merge on. Whichever is sent sets
         # the other, so an older caller that only knows auto_merge still moves the goal between the levels.
         row["autonomy"] = autonomy_of(row)

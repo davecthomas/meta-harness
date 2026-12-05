@@ -62,10 +62,10 @@ def create(
             "the repo this deployment runs from is not registered, so System health has no repo for its fixes. "
             "Register it under Repos"
         )
-    if settings.level not in store.SYSADMIN_AUTONOMY:
+    if settings.level not in store.AUTONOMY:
         raise store.GoalError(
-            f"a sysadmin goal's level is one of {', '.join(store.SYSADMIN_AUTONOMY)}, not {settings.level!r}: full "
-            "and yolo let a model approve a workflow change. Set the level under Configuration, System health"
+            f"a sysadmin goal's level is one of {', '.join(store.AUTONOMY)}, not {settings.level!r}. "
+            "Set the level under Configuration, System health"
         )
     if settings.level not in kinds.autonomy_modes(config_store.current_document("task_policy")):
         raise store.GoalError(
