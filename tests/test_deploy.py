@@ -1122,3 +1122,20 @@ def test_the_edge_image_runs_as_a_non_root_user():
     last_copy = max(i for i, ln in enumerate(stage) if ln.startswith("COPY "))
     cmd = next(i for i, ln in enumerate(stage) if ln.startswith("CMD "))
     assert last_copy < users[-1] < cmd
+
+
+def test_the_edge_image_copies_every_fixture_the_console_imports_from_the_python_tests() -> None:
+    """The console's build type-checks its tests, so a fixture they import from tests/ must be in the image:
+    three new ones were left out, and the deploy of 3e452803 failed at the build (2026-12-05)."""
+    import fnmatch
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    copied = re.findall(r"^COPY tests/(\S+) /tests/", (root / "deploy" / "edge.Dockerfile").read_text(), re.M)
+    imported = set()
+    for source in (root / "console" / "src").rglob("*.ts*"):
+        imported.update(re.findall(r'from "(?:\.\./)+tests/([\w.-]+\.json)"', source.read_text()))
+    assert imported, "the console imports shared fixtures"
+    left_out = sorted(name for name in imported if not any(fnmatch.fnmatch(name, pattern) for pattern in copied))
+    assert not left_out, f"deploy/edge.Dockerfile copies none of these into /tests: {left_out}"
