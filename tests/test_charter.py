@@ -1,7 +1,7 @@
 """The charter: one text, read from config/charter.txt, that ends every deciding prompt."""
 
+import ast
 import asyncio
-import re
 from pathlib import Path
 
 import pytest
@@ -46,8 +46,13 @@ DECIDERS = ("drafting.py", "sizing.py", "splits.py", "suggestions.py", "diagnose
 
 def test_each_model_call_that_decides_something_carries_the_charter_before_the_writing_rules():
     for name in DECIDERS:
-        (path,) = [p for p in SRC.rglob(name) if "/v1/structured" in p.read_text(encoding="utf-8")]
-        sent = re.findall(r'"system_prompt": (.*),\n', path.read_text(encoding="utf-8"))
+        (path,) = [p for p in SRC.rglob(name) if "ai.ask(" in p.read_text(encoding="utf-8")]
+        calls = [
+            node
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "ai.ask"
+        ]
+        sent = [ast.unparse(node.args[3]) for node in calls]
         assert sent and all(v.startswith("writing_rules.after(charter.after(") for v in sent), (
             f"{name} decides something without the charter: wrap its system prompt in `charter.after(...)`"
         )
