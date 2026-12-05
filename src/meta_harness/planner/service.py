@@ -1258,11 +1258,8 @@ def create_app(
         """The files the task's pull request changes against its base, with their patches, and its head commit.
         Served here with run service code, as the configuration API is, until the run service has an HTTP API."""
         _, repo, number = await task_pull(task_id)
-        try:
-            pull = await code_host.read_pull_request(repo, number)
-            files = await code_host.pull_request_files(repo, number)
-        except code_host.CodeHostError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        pull = await code_host.read_pull_request(repo, number)
+        files = await code_host.pull_request_files(repo, number)
         return {"repo": repo, "number": number, "head_sha": pull.head_sha, "state": pull.state, "files": files}
 
     # How long each of a repo's checks took on its default branch's newest commit, kept a while: what a wait for
@@ -1324,16 +1321,13 @@ def create_app(
         `usual_seconds` how long the wait usually is: the slowest of these checks'. 404 for a task with no pull request,
         502 when the code host cannot be read."""
         _, repo, number = await task_pull(task_id)
-        try:
-            pull = await code_host.read_pull_request(repo, number)
-            sha = pull.merge_sha or pull.head_sha
-            checks = await code_host.check_details(repo, sha) if sha else []
-            # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
-            # own wait counts it.
-            if pull.merge_sha and checks:
-                checks = await merge_checks.judged(repo, pull.merge_sha, checks)
-        except code_host.CodeHostError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        pull = await code_host.read_pull_request(repo, number)
+        sha = pull.merge_sha or pull.head_sha
+        checks = await code_host.check_details(repo, sha) if sha else []
+        # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
+        # own wait counts it.
+        if pull.merge_sha and checks:
+            checks = await merge_checks.judged(repo, pull.merge_sha, checks)
         usual = await usual_seconds(repo)
         for check in checks:
             check["usual_seconds"] = usual.get(check["name"])
@@ -1760,10 +1754,7 @@ def create_app(
         if body.refs:
             wanted = set(body.refs)
             issues = [i for i in issues if i.ref in wanted]
-        try:
-            drafted = await draft(said, issues)
-        except drafting.DraftError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        drafted = await draft(said, issues)
         events.emit(
             "goal_drafted",
             {
@@ -1914,18 +1905,15 @@ def create_app(
         }
         # Only a goal that is planned can stop at its plan: one that takes its issues as they are has none.
         fields["plan_only"] = bool(body.plan_only and fields["planned"])
-        try:
-            with app.state.pool.connection() as conn:
-                goal = store.create(conn, who, store.NewGoal(**{**fields, "repos": names}))
-                if body.autonomy in ("ask", "yolo"):
-                    goal, _ = store.update(conn, goal["id"], autonomy=body.autonomy)
-                held = store.add_refs(conn, goal["id"], pairs)
-                if loaded is not None:
-                    specs.save(conn, goal["id"], loaded[0], loaded[1], who)
-                if planned and not goal["label"]:
-                    goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
-        except store.GoalError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            goal = store.create(conn, who, store.NewGoal(**{**fields, "repos": names}))
+            if body.autonomy in ("ask", "yolo"):
+                goal, _ = store.update(conn, goal["id"], autonomy=body.autonomy)
+            held = store.add_refs(conn, goal["id"], pairs)
+            if loaded is not None:
+                specs.save(conn, goal["id"], loaded[0], loaded[1], who)
+            if planned and not goal["label"]:
+                goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
         # A goal acts as the operator who created it, once they have connected GitHub: its work on GitHub then
         # uses their access. With no connection it uses the GitHub App, as before.
         if await asyncio.to_thread(acting.connected, who):
@@ -2360,11 +2348,8 @@ def create_app(
             raise HTTPException(status_code=422, detail=why)
         # Turning merging on without naming a level moves the goal to full, so that is checked too.
         mode_allowed(fields.get("autonomy") or ("full" if fields.get("auto_merge") else None))
-        try:
-            # A bad budget is the request's fault (422), not a clash with the goal's state.
-            store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
-        except store.GoalError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        # A bad budget is the request's fault (422), not a clash with the goal's state.
+        store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
         if "repos" in fields:
             fields["repos"] = await goal_repos(fields["repos"], who)
         goal = await asyncio.to_thread(lambda: change(goal_id, who, **fields))

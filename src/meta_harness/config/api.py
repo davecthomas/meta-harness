@@ -156,21 +156,18 @@ def router(
     def read_skill(body: SkillIn, who: str = Depends(operator)) -> dict:
         """A skill as an import would take it, for an admin to read before saving: its name, description,
         source and every file. Saving is a new version of the skills kind (PUT /v1/config/skills)."""
-        try:
-            if body.files is not None:
-                name, skill = skills.from_files(body.files, {"kind": "upload", "by": who})
-            elif body.url:
-                name, skill = skills.from_git(body.url.strip(), (body.ref or "").strip() or None, body.path)
-            else:
-                raise skills.SkillError("give a git url, or the skill's files")
-            if name in skills.locked():
-                raise skills.SkillError(
-                    f"{name} is locked: it ships with Muxxy and nothing imported may take its name. "
-                    f"Give the imported skill another name, or change {name} with a pull request to "
-                    f"config/skills/{name}/"
-                )
-        except skills.SkillError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        if body.files is not None:
+            name, skill = skills.from_files(body.files, {"kind": "upload", "by": who})
+        elif body.url:
+            name, skill = skills.from_git(body.url.strip(), (body.ref or "").strip() or None, body.path)
+        else:
+            raise skills.SkillError("give a git url, or the skill's files")
+        if name in skills.locked():
+            raise skills.SkillError(
+                f"{name} is locked: it ships with Muxxy and nothing imported may take its name. "
+                f"Give the imported skill another name, or change {name} with a pull request to "
+                f"config/skills/{name}/"
+            )
         return {"name": name, "skill": skill}
 
     @api.get("/v1/config/skills/source", dependencies=[Depends(auth.admin_only)])
@@ -181,10 +178,7 @@ def router(
     ) -> dict:
         """A git repository's branches, tags and default branch, and its directories that hold a SKILL.md at ref
         (the default branch when empty), for the import form to offer. Reads the repository as it is now."""
-        try:
-            return skills.git_source(url.strip(), (ref or "").strip() or None)
-        except skills.SkillError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        return skills.git_source(url.strip(), (ref or "").strip() or None)
 
     @api.get("/v1/config/{kind}", dependencies=[Depends(auth.admin_only)])
     def read(kind: str, who: str = Depends(operator)) -> dict:

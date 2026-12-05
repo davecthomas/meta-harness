@@ -361,10 +361,7 @@ def register(
             }
         paths = await asyncio.to_thread(known_paths, goal_id, issue.repo or link["repo"], body.ref)
         checks = repos.settings(issue.repo or link["repo"]).default_checks
-        try:
-            drafts, model, cost = await draft_fix(issue, parts, paths, checks)
-        except FixError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        drafts, model, cost = await draft_fix(issue, parts, paths, checks)
         events.emit(
             "issue_fix_drafted",
             {"goal_id": goal_id, "ref": body.ref, "parts": list(drafts), "model": model, "usd_cost": cost},

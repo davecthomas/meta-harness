@@ -369,10 +369,7 @@ def register_routes(
         """Remove the caller's key for a provider. Removing one that is not set changes nothing."""
         known(provider)
         on()
-        try:
-            user_keys.remove(who, provider, store_transport)
-        except user_keys.KeyError_ as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        user_keys.remove(who, provider, store_transport)
         if _forget(who, provider):
             events.emit("user_key_removed", {"provider": provider}, actor=who)
         try:

@@ -409,16 +409,13 @@ def create_app(
                     ),
                 )
         renewed = None
-        try:
-            with app.state.pool.connection() as conn:
-                new = store.NewTask(**body.model_dump())
-                task, created = store.create(conn, who.label, new, internal=who.service)
-                # The issue has a task already. One that ended with no pull request is made over from what
-                # is submitted now, for a control-plane service (the planner taking the issue in again).
-                if not created and who.service:
-                    renewed = store.renew(conn, task["id"], new, who.actor)
-        except store.TaskError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            new = store.NewTask(**body.model_dump())
+            task, created = store.create(conn, who.label, new, internal=who.service)
+            # The issue has a task already. One that ended with no pull request is made over from what
+            # is submitted now, for a control-plane service (the planner taking the issue in again).
+            if not created and who.service:
+                renewed = store.renew(conn, task["id"], new, who.actor)
         if renewed:
             task, previous = renewed
             emit_status(task, previous, who.actor)

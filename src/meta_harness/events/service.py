@@ -157,11 +157,8 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
     @app.post("/v1/events")
     def append(body: AppendRequest, who: str = Depends(service)) -> dict[str, list[int]]:
         events = [store.NewEvent(**e.model_dump()) for e in body.events]
-        try:
-            with app.state.pool.connection() as conn:
-                return {"positions": store.append(conn, events)}
-        except store.RejectedEvent as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            return {"positions": store.append(conn, events)}
 
     @app.get("/v1/events")
     def read(

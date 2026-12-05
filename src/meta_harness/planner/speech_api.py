@@ -130,10 +130,7 @@ def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncB
     @app.get("/v1/me/speech")
     async def my_speech(who: str = Depends(operator)) -> dict:
         """Whether the caller can speak into a field, and the providers whose key turns that on."""
-        try:
-            return await engines(transport)
-        except SpeechError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        return await engines(transport)
 
     @app.post("/v1/me/speech")
     async def write_speech(request: Request, who: str = Depends(operator)) -> dict:
@@ -154,7 +151,4 @@ def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncB
                 status_code=413,
                 detail=f"the recording is too long: at most {MAX_SECONDS // 60} minutes. Record a shorter one",
             )
-        try:
-            return {"text": await heard(audio, mime_type, transport)}
-        except SpeechError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        return {"text": await heard(audio, mime_type, transport)}
