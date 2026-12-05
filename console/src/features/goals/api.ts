@@ -73,7 +73,7 @@ export interface PlanItem {
 
 // What a plan asks of the operator now: its state, a sentence or two, and its buttons.
 export interface PlanAsk {
-  state: "none" | "waiting" | "choosing" | "drafting" | "improving" | "fix_waiting" | "incomplete" | "cannot_approve" | "ready" | "approved";
+  state: "none" | "waiting" | "choosing" | "drafting" | "improving" | "fix_waiting" | "incomplete" | "cannot_approve" | "asks" | "ready" | "approved";
   says: string;
   buttons: { action: "approve_plan" | "replan" | "accept_fix" | "dismiss_fix" | "raise_budget" | "fix_findings" | "review_plan"; label: string }[];
   // A second way to act beside a running review: approve the plan as it is now.

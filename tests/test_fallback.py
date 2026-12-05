@@ -54,3 +54,24 @@ def test_each_services_newest_report_decides_what_needs_the_operator():
         found[0]["what"]
         == "MH_ADMISSION_SECONDS is set to 'x', which the scheduler cannot use, so it uses the default, 3.0. Set it."
     )
+
+
+def test_a_setting_that_turns_system_health_off_says_so_plainly():
+    """2026-12-05 the Overview said: System health.assignee is set to '""', which the planner can't use, so it
+    uses the default, System health off. assignee isn't set yet."""
+    report = {
+        "service": "planner",
+        "defaulted": [
+            {
+                "setting": "system_health.assignee",
+                "value": '""',
+                "default": actions.OFF_DEFAULT,
+                "fix": "assignee isn't set yet. Fix it under Configuration, System health",
+            }
+        ],
+    }
+    [need] = actions.for_settings([report])
+    assert need["what"] == ("System health is off: assignee isn't set yet. Fix it under Configuration, System health.")
+    empty = {**report["defaulted"][0], "default": "3.0", "fix": "Set it"}
+    [plain] = actions.for_settings([{"service": "planner", "defaulted": [empty]}])
+    assert plain["what"].startswith("system_health.assignee is empty, which the planner cannot use")

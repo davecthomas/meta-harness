@@ -100,7 +100,7 @@ def by_id(goal_id: str, tasks: Any, most: int = ALL) -> tuple[dict, list[dict]]:
 
 def plan_waits(found: list[dict]) -> bool:
     """Whether a goal's plan is what waits on the operator: its approval, its fix, or the planner's fix to it."""
-    return any(need["action"] in ("approve_plan", "fix_plan", "accept_fix") for need in found)
+    return any(need["action"] in ("approve_plan", "fix_plan", "accept_fix", "answer_plan") for need in found)
 
 
 # How many of the newest settings reports are read: each service starts often enough that its newest is among them.

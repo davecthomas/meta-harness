@@ -19,7 +19,7 @@ export function standingNote(standing: Standing | null | undefined): string {
 
 // The needs another part of the page says in full: the plan's, in the planner's panel, and the budget's, in
 // the budget alert.
-const SAID_ELSEWHERE = ["approve_plan", "fix_plan", "accept_fix", "raise_budget"];
+const SAID_ELSEWHERE = ["approve_plan", "fix_plan", "answer_plan", "accept_fix", "raise_budget"];
 
 // One alert per cause, by the goal's needs as the one list has them (needsYou.ts). A task the alert above the
 // board already explains (explained: the tasks the list asks about) is not listed here again, and a goal whose

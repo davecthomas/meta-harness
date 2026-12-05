@@ -274,30 +274,37 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
         ],
         [
           "When a defect is high",
-          <Group gap="lg">
+          // One sentence the lines finish, each with its unit and its time span, as health/rules.py checks them.
+          <Stack gap={4} data-testid="high-lines">
+            <Text size="sm">A System health defect becomes high priority when any of these is true:</Text>
             {(
               [
-                ["per_day", "Times in a day"],
-                ["spread", "Hours of a day it is seen in"],
-                ["hours", "Hours on end"],
+                ["per_day", "It happened at least", "times in the last 24 hours"],
+                ["spread", "It hit at least", "different tasks or goals in the last 24 hours"],
+                ["hours", "It has gone on for", "hours straight (a break under 2 hours still counts)"],
               ] as const
-            ).map(([line, label]) => (
-              <InlineField
-                key={line}
-                kind="number"
-                label={label}
-                value={doc.high?.[line] ?? null}
-                min={1}
-                decimalScale={0}
-                display={<Text size="sm">{label}: {doc.high?.[line] ?? "not set"}</Text>}
-                changed={changed(s, ["high", line])}
-                reasons={s.reasons(`high.${line}`)}
-                readOnly={s.readOnly}
-                onCommit={(v) => s.stage(["high", line], v ?? undefined)}
-              />
+            ).map(([line, before, after]) => (
+              <Group key={line} gap={6} wrap="nowrap" align="center">
+                <Text size="sm">•</Text>
+                <InlineField
+                  kind="number"
+                  label={`${before} … ${after}`}
+                  value={doc.high?.[line] ?? null}
+                  min={1}
+                  decimalScale={0}
+                  display={<Text size="sm">{before} <b>{doc.high?.[line] ?? "not set"}</b> {after}</Text>}
+                  changed={changed(s, ["high", line])}
+                  reasons={s.reasons(`high.${line}`)}
+                  readOnly={s.readOnly}
+                  onCommit={(v) => s.stage(["high", line], v ?? undefined)}
+                />
+              </Group>
             ))}
-          </Group>,
-          "A defect is high when any of these holds.",
+            <Group gap={6} wrap="nowrap">
+              <Text size="sm">•</Text>
+              <Text size="sm">The scheduler or run service logged it as an error in the last 24 hours</Text>
+            </Group>
+          </Stack>,
         ],
         [
           "Monthly budget",

@@ -145,9 +145,10 @@ def parts_of(row: dict, by_ref: dict[str, dict], needed: set[str]) -> dict[str, 
 
 
 def split_column(row: dict, by_ref: dict[str, dict], needed: set[str] | None = None) -> str:
-    """Where an open split issue stands, never Queued: it has no work of its own. Done once every part is done,
-    Needs attention while a part needs a person, Stopped when a part stopped and none is at work, else Running:
-    its work is under way in its parts, at work or waiting their turn."""
+    """Where an open split issue stands, from its parts. Done once every part is done, Needs attention while a
+    part needs a person, Stopped when a part stopped and none is at work, Running while a part (or its own task)
+    is at work, else Queued: its parts that are left wait their turn, and none of them runs. A split issue whose
+    parts only waited used to show as Running, in a paused goal too, where nothing could start."""
     states = parts_of(row, by_ref, needed or set())
     if not any(states.values()):
         return "running"
@@ -157,12 +158,22 @@ def split_column(row: dict, by_ref: dict[str, dict], needed: set[str] | None = N
         return "attention"
     if states["stopped"] and not states["at_work"]:
         return "stopped"
-    return "running"
+    if states["at_work"] or (row.get("task_status") or "") in AT_WORK:
+        return "running"
+    return "queued"
 
 
-def column(row: dict, by_ref: dict[str, dict], asked: bool, held: str | None, needed: set[str] | None = None) -> str:
+def column(
+    row: dict,
+    by_ref: dict[str, dict],
+    asked: bool,
+    held: str | None,
+    needed: set[str] | None = None,
+    paused: bool = False,
+) -> str:
     """The issue's column (COLUMNS). asked: the list of needs asks about it. held: the outside system holding it.
-    needed: the refs the list of needs asks about, for a split issue's parts."""
+    needed: the refs the list of needs asks about, for a split issue's parts. paused: the goal is, so a task that
+    holds for the pause is Queued, never Running."""
     if asked and not held:
         return "attention"
     if row.get("state") != "closed" and row.get("pr_state") != "merged" and replaced(row):
@@ -174,7 +185,7 @@ def column(row: dict, by_ref: dict[str, dict], asked: bool, held: str | None, ne
         return "stopped"
     if row.get("pr_url") and row.get("pr_state") not in ("closed", "merged"):
         return "review"
-    if status in AT_WORK:
+    if status in AT_WORK and not (paused and row.get("task_reason_kind") == PAUSED_KIND):
         return "running"
     return "queued"
 
@@ -261,13 +272,18 @@ def says(
     return "Queued: waiting for its turn"
 
 
-def split_says(states: dict[str, list[str]]) -> str:
-    """An open split issue's line: how many parts it has and how they stand, naming each that needs a person."""
+def split_says(states: dict[str, list[str]], paused: bool = False) -> str:
+    """An open split issue's line: how many parts it has and how they stand, naming each that needs a person.
+    paused: the goal is, so the parts that have not started are paused with it, not waiting to start."""
     total = sum(len(refs) for refs in states.values())
     said = [f"{len(states['done'])} done"] if states["done"] else []
     if states["needs"]:
         said.append(f"{len(states['needs'])} needs you ({', '.join(_short(r) for r in states['needs'])})")
-    for state, words in (("at_work", "at work"), ("stopped", "stopped"), ("waiting", "waiting to start")):
+    for state, words in (
+        ("at_work", "at work"),
+        ("stopped", "stopped"),
+        ("waiting", "paused with the goal" if paused else "waiting to start"),
+    ):
         if states[state]:
             said.append(f"{len(states[state])} {words}")
     return f"Split into {total} {'part' if total == 1 else 'parts'}: {', '.join(said)}" if said else "Split"
@@ -350,19 +366,19 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
     for row in rows:
         task = by_id.get(row.get("task_id") or "")
         system = held[row["ref"]]
-        where = column(row, by_ref, asked[row["ref"]] is not None, system, needed)
+        where = column(row, by_ref, asked[row["ref"]] is not None, system, needed, paused)
         open_split = row.get("state") != "closed" and row.get("pr_state") != "merged" and replaced(row)
         states = parts_of(row, by_ref, needed) if open_split else None
         fixable, note = fix_offer(row, system)
         row.update(
             {
                 "column": where,
-                "says": split_says(states)
+                "says": split_says(states, paused)
                 if states
                 else says(row, where, by_ref, asked[row["ref"]], system, ended, task, needed, paused),
                 # The ref whose need this card offers: a split issue offers its part's.
                 "need_ref": (states["needs"][0] if states and states["needs"] else None),
-                "at_work": (row.get("task_status") or "") in AT_WORK,
+                "at_work": where == "running" and (row.get("task_status") or "") in AT_WORK,
                 "split_in_place": replaced(row),
                 "held_by_system": system,
                 "fixable": fixable,

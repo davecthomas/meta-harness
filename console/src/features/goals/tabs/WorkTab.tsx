@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { withTasks } from "../issueTasks";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
@@ -44,8 +45,10 @@ function ListBox({ count, split, children }: { count: number; split: number; chi
 
 // The goal's work: what is stuck, failed or set aside, how far it has come, and its issues as a board, graph or table.
 export function WorkTab(props: GoalTabProps) {
-  const { goal, tasks, open, status, progress, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
+  const { goal, tasks, open, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
   const navigate = useNavigate();
+  // Every row with its task, so the board, the graph and the table open the task, not the tracker.
+  const progress = useMemo(() => withTasks(props.progress, tasks), [props.progress, tasks]);
   // The goal's needs, from the one list every page reads: what puts an issue in Needs attention.
   const { items: needItems, error: needsError } = useNeedsYou();
   const goalNeeds = useMemo(() => (needItems ?? []).filter((i) => i.need.goal_id === goal.id).map((i) => i.need), [needItems, goal.id]);
@@ -58,7 +61,7 @@ export function WorkTab(props: GoalTabProps) {
   const byRef = useMemo(() => new Map((progress ?? []).map((i) => [i.ref, i])), [progress]);
   const splitFrom = useMemo(() => originals(progress ?? []), [progress]);
   // A goal's issues are all in one response; the table reads ahead through them 50 at a time.
-  const issues = useMemo(() => goal.issues ?? [], [goal]);
+  const issues = useMemo(() => withTasks(goal.issues ?? [], tasks) ?? [], [goal, tasks]);
   const shown = useInfinite(
     async (offset, limit) => ({ items: issues.slice(offset, offset + limit), total: issues.length }),
     50,

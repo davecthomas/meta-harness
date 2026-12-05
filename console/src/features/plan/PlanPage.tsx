@@ -28,10 +28,11 @@ const STATE_NAMES: Record<PlanAsk["state"], string> = {
   fix_waiting: "A fix is waiting",
   incomplete: "Not finished",
   cannot_approve: "Cannot be approved",
+  asks: "Needs your answer",
   ready: "Ready to approve",
   approved: "Approved",
 };
-const STATE_COLORS: Partial<Record<PlanAsk["state"], string>> = { ready: "teal", approved: "teal", cannot_approve: "red", incomplete: "yellow", fix_waiting: "yellow", choosing: "yellow" };
+const STATE_COLORS: Partial<Record<PlanAsk["state"], string>> = { ready: "teal", approved: "teal", cannot_approve: "red", asks: "orange", incomplete: "yellow", fix_waiting: "yellow", choosing: "yellow" };
 
 // What a review's state is called beside its title.
 const REVIEW_STATES: Record<string, { label: string; color: string }> = {
@@ -55,7 +56,8 @@ const dollars = (amount: string | null | undefined): string => {
 // scrolls, so the decision is never more than a glance away.
 export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices, choose }: { decision: PlanAsk; choose?: ReactNode; onAct: (action: PlanAsk["buttons"][number]["action"]) => void; busy: boolean; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string) => void; onDismissGap?: (gap: string) => void; onDismissAllGaps?: (gaps: string[]) => void; planningUsd?: string | null; choices?: Record<string, string[]> }) {
   const working = decision.state === "drafting" || decision.state === "improving" || !!decision.acts;
-  const weigh = decision.buttons.length > 0 ? gaps : [];
+  // A plan that waits on a question shows it, with its answers, though it offers no button of its own.
+  const weigh = decision.buttons.length > 0 || decision.state === "asks" ? gaps : [];
   const weighFirst = weigh.length > 0 || !!extra;
   const buttons = (
     <Group gap="xs">

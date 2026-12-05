@@ -57,7 +57,7 @@ export function since(iso: string, now = Date.now()): string {
 }
 
 // The actions that are about the plan itself.
-const PLAN_ACTIONS: string[] = ["approve_plan", "fix_plan", "accept_fix"];
+const PLAN_ACTIONS: string[] = ["approve_plan", "fix_plan", "answer_plan", "accept_fix"];
 
 // The most reasons a fix shows before it counts the rest: a person deciding reads a few, never a page.
 export const FIX_REASONS_SHOWN = 5;

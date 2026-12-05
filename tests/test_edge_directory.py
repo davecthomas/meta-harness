@@ -235,3 +235,13 @@ def test_a_path_with_dot_segments_or_a_service_only_call_is_refused_before_it_is
     from meta_harness.edge.app import canonical
 
     assert canonical("/v1/goals/g-1") and not canonical("/v1/goals/../admin/users") and not canonical("/v1/a/./b")
+
+
+def test_the_edges_read_of_the_users_outlasts_a_planner_restart():
+    """A deploy restarts the planner, which refuses connections for a few seconds: the read waits that out, so
+    a restart is no error in System health (112 in a week by 2026-12-05)."""
+    from meta_harness import retrying
+    from meta_harness.edge import directory
+
+    assert retrying.THROUGH_RESTART.deadline_seconds >= 10 and retrying.THROUGH_RESTART.attempts >= 5
+    assert "THROUGH_RESTART" in open(directory.__file__).read()

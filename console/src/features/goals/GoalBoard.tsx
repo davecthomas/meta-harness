@@ -47,6 +47,19 @@ export function needOf(needs: readonly ServerNeed[]): NeedOf {
 export type HeldOf = (issue: IssueProgress) => string | null;
 export const NOT_HELD: HeldOf = () => null;
 
+// The status a card's badge shows: its task's, said for a paused goal, or for a card with no task its column's.
+const COLUMN_STATUS: Record<Column, string> = { queued: "queued", running: "running", review: "in_review", done: "closed", attention: "needs_you", stopped: "failed" };
+// An issue with neither a task nor a split, such as one held for its size, says its hold on its card instead.
+export function cardStatus(
+  issue: Pick<IssueProgress, "task_status" | "task_reason_kind" | "column" | "split_in_place">,
+  goalPaused: boolean,
+): string | null {
+  if (issue.task_status) return withGoalPaused(issue.task_status, issue.task_reason_kind, goalPaused);
+  const column = columnOf(issue);
+  if (goalPaused && column !== "done" && column !== "attention") return "paused_with_goal";
+  return issue.split_in_place ? COLUMN_STATUS[column] : null;
+}
+
 // Which column an issue is in: the planner decides (planner/board.py), from the same list of needs every page
 // reads, so an issue is in Needs attention exactly when that list asks about it.
 export function columnOf(issue: Pick<IssueProgress, "column">): Column {
@@ -156,7 +169,11 @@ function IssueCard(props: {
           {url ? <Anchor href={url} target="_blank" size="xs" ff="monospace">{shortRef(issue.ref)}</Anchor> : <Text size="xs" ff="monospace">{issue.ref}</Text>}
         </Group>
         <Group gap={6}>
-          {issue.task_status && <StatusBadge status={props.system ? "waits_outside" : withGoalPaused(issue.task_status, issue.task_reason_kind, Boolean(props.goalPaused))} />}
+          {/* Every card has a state. A split issue has no task of its own: it shows its column's, Paused in a
+              paused goal, so no card in a paused goal reads as if it were working. */}
+          {(props.system || cardStatus(issue, Boolean(props.goalPaused))) && (
+            <StatusBadge status={props.system ? "waits_outside" : cardStatus(issue, Boolean(props.goalPaused))!} />
+          )}
           <SizeBadge issue={issue} />
           {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">${props.usd.toFixed(2)}</Text>}
         </Group>
@@ -303,7 +320,10 @@ export function GoalBoard(props: {
           return (
             <Stack key={c.key} gap="xs" data-testid={`column-${c.key}`}>
               <Group gap={6}>
-                <Badge color={c.color} variant="light">{c.label}</Badge>
+                {/* In a paused goal nothing starts: its Running column is Paused, holding only runs finishing their step. */}
+                <Badge color={props.goalPaused && c.key === "running" ? "yellow" : c.color} variant="light">
+                  {props.goalPaused && c.key === "running" ? "Paused" : c.label}
+                </Badge>
                 <Text size="xs" c="dimmed">{cards.length}</Text>
               </Group>
               {cards.map((i) => (

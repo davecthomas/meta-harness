@@ -177,3 +177,14 @@ test("a stored document's removed settings are dropped by the next change", asyn
   expect(value).toEqual({ ...DOC, level: "ask" });
   for (const key of REMOVED) expect(key in value).toBe(false);
 });
+
+test("when a defect is high reads as one sentence, each line with its number, unit and time span", async () => {
+  show();
+  const lines = await screen.findByTestId("high-lines");
+  const text = lines.textContent ?? "";
+  expect(text).toContain("A System health defect becomes high priority when any of these is true:");
+  expect(text).toContain("It happened at least 20 times in the last 24 hours");
+  expect(text).toContain("It hit at least 3 different tasks or goals in the last 24 hours");
+  expect(text).toContain("It has gone on for 6 hours straight (a break under 2 hours still counts)");
+  expect(text).toContain("The scheduler or run service logged it as an error in the last 24 hours");
+});

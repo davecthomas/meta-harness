@@ -64,6 +64,10 @@ DEFAULT = Policy()
 PATIENT = Policy(attempts=5, base_seconds=1.0, cap_seconds=15.0, deadline_seconds=150.0)
 # For a call made while someone waits on something else, with a fallback when it fails.
 QUICK = Policy(attempts=3, base_seconds=0.2, cap_seconds=1.0, deadline_seconds=4.0)
+# For a read that keeps a last answer to fall back on, made while a person waits: long enough to outlast a service
+# restarting during a deploy, which refuses connections for a few seconds. QUICK gave up in 0.4s, and each deploy
+# logged the edge's read of the planner's users as an error (System health, 112 in a week by 2026-12-05).
+THROUGH_RESTART = Policy(attempts=6, base_seconds=0.5, cap_seconds=3.0, deadline_seconds=12.0)
 
 
 def _never(request: httpx.Request) -> bool:

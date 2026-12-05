@@ -298,8 +298,22 @@ def register(
                 status_code=409,
                 detail="a planning task is already drafting this goal's plan: wait for it, then look again",
             )
+        note = (body.note.strip() if body else "") or None
+
+        def answered() -> None:
+            # An answer to a question about a task that loosens a guard (the Plan page sends "About <gap>:
+            # <answer>") is the person's: it is recorded on the version it was asked on and leaves its gaps, so
+            # the next version does not ask it again.
+            with db.connect(autocommit=True) as conn:
+                latest = plans.latest(conn, goal_id)
+                if latest is None:
+                    return
+                for gap in plans.guard_gaps(latest):
+                    if note and note.startswith(f"About {gap}:"):
+                        plans.dismiss_gap(conn, goal_id, latest["version"], gap, who)
+
+        await asyncio.to_thread(answered)
         try:
-            note = (body.note.strip() if body else "") or None
             await planning.start(goal, tasks, events, who, note=note, issues=await issues_of(goal))
         except (planning.PlanError, TrackerError) as err:
             raise HTTPException(status_code=502, detail=str(err)) from err
@@ -465,6 +479,20 @@ def register(
         track = body.track if body else True
         if goal.get("plan_task_id"):
             raise HTTPException(status_code=409, detail="the planning task is still drafting: wait for its plan")
+
+        def latest() -> dict | None:
+            with db.connect(autocommit=True) as conn:
+                return plans.latest(conn, goal_id)
+
+        if open_guard := plans.guard_gaps(await asyncio.to_thread(latest)):
+            # A task that loosens a check, a limit or a guard runs only once a person has answered for it.
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "a planned task would remove or loosen a check, a limit or a review. Answer the plan's question "
+                    f"about it on the Plan tab first: {open_guard[0]}"
+                ),
+            )
         if not goal["label"]:
             # The plan's issues carry the goal's own label, so its sweep and the operator both find them.
             def label() -> None:

@@ -369,3 +369,36 @@ def test_issues_held_for_the_missing_permission_are_tried_again_at_the_next_swee
     access["why"] = ""
     assert _sweep(client, goal)["held"] == []
     assert all(_task(tasks, ref) is not None for ref in refs)
+
+
+def test_a_plan_with_a_task_that_loosens_a_guard_waits_for_a_persons_answer_at_every_level():
+    """No task starts before a person answers, at YOLO too: the plan offers no approval, and the need says why."""
+    from meta_harness.planner import plans, yolo
+
+    gap = f"{plans.GUARD_GAP} the issue says 'remove the spend limit check'. Do it as asked?"
+    plan = {"version": 1, "invalid": [], "gaps": [gap]}
+    planning = {"status": "planning", "plan_task_id": None}
+    assert _kinds(planning, [], [], plan=plan) == [("answer_plan", "")]
+    for autonomy in ("ask", "yolo"):
+        goal = {"id": "g-1", "label": "mh:x", "title": "g", **planning, "autonomy": autonomy}
+        decision = actions.plan_decision(goal, plan)
+        assert decision["state"] == "asks" and decision["buttons"] == []
+        assert yolo.stopped(goal, decision) == "", "YOLO takes no step on it"
+    said_now = actions.said({"action": "answer_plan"}, planning, None, None, plan)
+    assert "No task starts until you answer" in said_now
+    assert _kinds(planning, [], [], plan={**plan, "gaps": []}) == [("approve_plan", "")], "answered: it is approved"
+
+
+def test_a_guard_question_comes_before_the_planners_fix_and_the_review():
+    """YOLO presses a fix's first button: a fix that could drop the question must not be offered first, and
+    "Approve now" during a review would be refused while it is open."""
+    from meta_harness.planner import plans
+
+    gap = f"{plans.GUARD_GAP} the issue says 'skip the review'. Do it as asked?"
+    plan = {"version": 1, "invalid": [], "gaps": [gap], "review_due": True}
+    goal = {"id": "g-1", "label": "mh:x", "title": "g", "status": "planning", "plan_task_id": None, "autonomy": "yolo"}
+    fix = {"fixes": [{"gap": gap, "change": "drop it"}]}
+    assert actions.plan_decision(goal, plan, suggestion=fix)["state"] == "asks"
+    review = {"state": "running", "version": 1}
+    decision = actions.plan_decision(goal, {**plan, "review_due": False}, review=review)
+    assert decision["state"] == "asks" and "link" not in decision

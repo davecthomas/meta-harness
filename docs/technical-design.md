@@ -551,9 +551,12 @@ ref or its task. Its card and the Graph show that need's button (`needOf` in `Go
 was canceled, with no need, is in Stopped, which shows only when it has a card. An issue with no task is Done
 when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged.
 
-**A split issue** has no work of its own, so it is never in Queued (`split_column` in `planner/board.py`). It is Done
-once every part is done, in Needs attention while a part needs a person, Stopped when a part stopped and none is at
-work, and Running otherwise. Its card says how its parts stand and names each that needs you. It offers that part's
+**A split issue** stands where its parts do (`split_column` in `planner/board.py`). It is Done once every part is
+done, in Needs attention while a part needs a person, Stopped when a part stopped and none is at work, Running while a
+part is at work, and Queued while its parts that are left only wait. In a paused goal its line says those parts are
+paused with the goal, and a task that holds for the pause is Queued, never Running. A paused goal's Board names its
+Running column Paused: it holds only runs finishing their step. Every unfinished card in a paused goal is labeled
+Paused, or Pausing while its run finishes its step (`cardStatus` in `GoalBoard.tsx`). Its card says how its parts stand and names each that needs you. It offers that part's
 need (`need_ref`). The progress figure counts the parts and leaves the split issue out.
 
 ## Google Cloud
@@ -1822,12 +1825,23 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
 | `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
 
-**Stuck tasks in System health.** When a task's standing changes to a stuck situation, or to set aside, the
-Task Manager logs it once as a defect (`supervisor/stops.py`). The line's template holds the situation it stopped
-in, so System health keeps one problem for each cause, counts the tasks it named, and offers File issue and Fix it.
+**Stuck tasks in System health.** The Task Manager logs a stuck task once as a defect (`supervisor/stops.py`): one
+it sets aside, or one it hands to a person in a stuck situation. The line's template holds the situation it stopped
+in, so System health keeps one problem for each cause. Its card counts the tasks it named and what they spent, and
+offers File issue and Fix it. The next planning run for a repo gets that repo's stops of the last two weeks, as data
+between random markers (`planner/stuck_causes.py`).
+
+**A task that loosens a guard.** The planning run asks about a task that removes or loosens a check, a limit or a
+review: a gap that starts `Loosens a guard:` (`plans.GUARD_GAP`). While one is open the plan offers no approval at
+any autonomy, YOLO too, the approve route refuses it, and Needs you shows Answer the plan's question. Fine as
+planned is do it as asked; a choice plans again with that answer, and the replan route records it as that person's
+dismissal of the question. Both are on the plan's record. The question is checked before the planner's fix and the
+plan review, and `plans.save` carries an open one into each new version, so no fix or revision answers it.
 
 **What a budget hold names.** A budget hold's reason names what the next run is for, such as "a fix for what the
-security review found (fix run 3)". A running task with a hold shows the label Waiting.
+security review found (fix run 3)". A running task that holds shows what it waits for and who acts
+(`shownStatus.ts` `waitingStatus`): Muxxy is raising its budget, Waits for more budget, You can dismiss findings, A
+person is reviewing, or Waits for a person's approval. Whether it is yours comes from Needs you.
 
 **The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
 held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
