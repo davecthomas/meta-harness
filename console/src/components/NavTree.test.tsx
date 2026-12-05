@@ -3,7 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { IconUsers } from "@tabler/icons-react";
 import { afterEach, expect, test, vi } from "vitest";
-import { GoalHistory } from "../features/goals/GoalHistory";
+import { GoalHistory, SystemHealthGoals } from "../features/goals/GoalHistory";
+import { AdminProvider } from "./Role";
 import { TaskHistory } from "../features/tasks/TaskHistory";
 import { forgetNeeds } from "../features/overview/needsYou";
 import { AdminMenu } from "./AdminMenu";
@@ -173,4 +174,30 @@ test("a goal's tasks show what needs you first, then work going on, then waiting
   fireEvent.click(doneRow);
   expect((await screen.findByText("Dropped one")).style.textDecoration).toBe("line-through");
   expect(screen.getByText("Shipped one").style.textDecoration).not.toBe("line-through");
+});
+
+test("System health's goals and their tasks are in a section of their own, drawn as every goal is, for the sysadmin", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/goals")) {
+      return respond({ goals: [goal("g-1", "Console UX", "active"), { ...goal("g-fix", "Fix the sweep", "active"), audience: "sysadmin" }], total: 2 });
+    }
+    if (url.includes("goal_id=g-fix")) return respond({ tasks: [{ ...task("t-fix", "Mend it", "running"), goal_id: "g-fix" }], total: 1 });
+    return respond({ tasks: [{ ...task("t-fix", "Mend it", "running"), goal_id: "g-fix" }, { ...task("t-1", "Draw it", "running"), goal_id: "g-1" }], total: 2 });
+  });
+  const goals = show(<GoalHistory />);
+  expect(await screen.findByRole("link", { name: /Console UX/ })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /Fix the sweep/ })).toBeNull();
+  goals.unmount();
+
+  const system = show(<AdminProvider value><SystemHealthGoals /></AdminProvider>, "/goals/g-fix");
+  expect((await screen.findByRole("link", { name: /Fix the sweep/ })).getAttribute("href")).toBe("/goals/g-fix");
+  expect(screen.queryByRole("link", { name: /Console UX/ })).toBeNull();
+  // Its tasks are under it, as under any goal.
+  expect((await screen.findByRole("link", { name: /Mend it/ })).getAttribute("href")).toBe("/tasks/t-fix");
+  system.unmount();
+
+  // The Tasks list leaves a System health goal's tasks to that section.
+  show(<AdminProvider value><TaskHistory /></AdminProvider>);
+  expect(await screen.findByRole("link", { name: /Draw it/ })).toBeTruthy();
+  await vi.waitFor(() => expect(screen.queryByRole("link", { name: /Mend it/ })).toBeNull());
 });

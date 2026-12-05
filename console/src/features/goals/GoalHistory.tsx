@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useAdmin } from "../../components/Role";
 import { waitReason } from "../tasks/WaitingToStart";
 import { taskName } from "../../components/TaskName";
 import { useLocation } from "react-router-dom";
@@ -15,20 +16,40 @@ const SHOWN = 10;
 const PAST_SHOWN = 20;
 const ENDED = new Set(["met", "canceled"]);
 
-export function GoalHistory() {
-  const { rows, error } = useRows(() => api.goals([], 0, MOST).then((page) => page.items), "goals");
-  if (!rows) return <TreeNote error={!!error}>{error ? readFailed("the goals", error) : "Loading…"}</TreeNote>;
+// A goal System health started to fix one of Muxxy's own defects (the planner's sysadmin audience). The left
+// pane lists these apart, under System Health Goals, for the sysadmin, who alone is served them.
+export const SYSTEM_GOALS = "/sysadmin/health-goals";
+export const forSystemHealth = (goal: Pick<Goal, "audience">) => goal.audience === "sysadmin";
+
+// The ids of System health's goals, so the Tasks list can leave their tasks to that section. Empty for anyone
+// but the sysadmin, who is served none.
+export function useSystemGoalIds(): ReadonlySet<string> {
+  const admin = useAdmin();
+  const { rows } = useRows(() => (admin ? api.goals([], 0, MOST).then((page) => page.items) : Promise.resolve([])), `goals:system:${admin}`);
+  return useMemo(() => new Set((rows ?? []).filter(forSystemHealth).map((g) => g.id)), [rows]);
+}
+
+export const GoalHistory = () => <GoalList />;
+export const SystemHealthGoals = () => <GoalList system />;
+
+// One list for both sections, so a goal and its tasks look and act the same in each.
+function GoalList({ system = false }: { system?: boolean }) {
+  const { rows: all, error } = useRows(() => api.goals([], 0, MOST).then((page) => page.items), "goals");
+  if (!all) return <TreeNote error={!!error}>{error ? readFailed("the goals", error) : "Loading…"}</TreeNote>;
+  const rows = all.filter((g) => forSystemHealth(g) === system);
+  const base = system ? SYSTEM_GOALS : "/goals";
+  if (system && !rows.length) return <TreeNote>None yet</TreeNote>;
   const current = rows.filter((g) => !ENDED.has(g.status));
   const past = rows.filter((g) => ENDED.has(g.status));
   return (
     <>
       {error && <TreeNote error>{readFailed("the goals", error)}</TreeNote>}
       {current.slice(0, SHOWN).map((g) => <GoalItem key={g.id} goal={g} />)}
-      {current.length > SHOWN && <MoreLink to="/goals?show=open">All {current.length} open goals</MoreLink>}
+      {current.length > SHOWN && <MoreLink to={`${base}?show=open`}>All {current.length} open goals</MoreLink>}
       {past.length > 0 && (
         <PastGroup label={`Past goals (${past.length})`}>
           {past.slice(0, PAST_SHOWN).map((g) => <GoalItem key={g.id} goal={g} />)}
-          {past.length > PAST_SHOWN && <MoreLink to="/goals?show=ended">All {past.length} past goals</MoreLink>}
+          {past.length > PAST_SHOWN && <MoreLink to={`${base}?show=ended`}>All {past.length} past goals</MoreLink>}
         </PastGroup>
       )}
     </>

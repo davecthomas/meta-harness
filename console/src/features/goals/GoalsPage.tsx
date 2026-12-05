@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { forSystemHealth } from "./GoalHistory";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { Anchor, Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Table, Text, Tooltip } from "@mantine/core";
@@ -54,7 +55,9 @@ function goalCells(g: Goal) {
   };
 }
 
-export function GoalsPage() {
+// system: the goals System health started, which the sysadmin's own section of the left pane opens. The same
+// page as every goal's, so the two never differ.
+export function GoalsPage({ system = false }: { system?: boolean }) {
   const [params, setParams] = useSearchParams();
   const show = FILTERS[params.get("show") ?? "open"] ? (params.get("show") ?? "open") : "open";
   const goals = useInfinite((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit), 50, `goals:${show}`);
@@ -62,15 +65,15 @@ export function GoalsPage() {
   // j and k move through the goals, Enter opens the one picked.
   const navigate = useNavigate();
   const [sort, setSort] = useState<SortKey>("newest");
-  const shown = sortGoals(goals.items, sort);
+  const shown = sortGoals(goals.items.filter((g) => forSystemHealth(g) === system), sort);
   const picked = useRowKeys(shown.length, (i) => navigate(`/goals/${shown[i].id}`));
   const sum = totals(shown);
 
   return (
     <>
       <PageHeader
-        title="Goals"
-        actions={<Button component={Link} to="/goals/new" leftSection={<IconPlus size={16} />}>New goal</Button>}
+        title={system ? "System Health Goals" : "Goals"}
+        actions={system ? undefined : <Button component={Link} to="/goals/new" leftSection={<IconPlus size={16} />}>New goal</Button>}
       />
       <Group mb="md" justify="space-between">
         <SegmentedControl
@@ -92,7 +95,7 @@ export function GoalsPage() {
             ]}
             allowDeselect={false}
           />
-          {goals.total !== null && <Text size="sm" c="dimmed">{goals.items.length} of {goals.total}</Text>}
+          {goals.total !== null && !system && <Text size="sm" c="dimmed">{shown.length} of {goals.total - (goals.items.length - shown.length)}</Text>}
         </Group>
       </Group>
       <ErrorAlert error={goals.error} />
