@@ -52,6 +52,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from meta_harness import inbound
 from meta_harness import passes
 from meta_harness import said
 from meta_harness import fallback, outbound
@@ -851,22 +852,11 @@ def create_app(
     app.state.title_untitled = title_untitled
 
     async def operator_async(
-        key: str = Depends(auth.bearer),
-        actor: str | None = Header(default=None, alias="X-MH-Actor"),
-        role: str | None = Header(default=None, alias="X-MH-Role"),
+        who: inbound.Caller = Depends(inbound.identify(services, operators, always_a_user=True)),
     ) -> str:
-        """Who is acting: the operator key's label, or for a service key (the console) the operator it names.
-
-        A console user the edge names is held to their own goals from here on (owners.py). It is a coroutine so
-        that naming them holds for the handler: a plain function would run in a thread of its own."""
-        if label := auth.label_for(key, operators):
-            work.Work.from_request(None).begin()
-            return label
-        if label := auth.label_for(key, services):
-            auth.not_system(actor)
-            work.Work.from_request(actor, role if role is not None else "").begin()
-            return actor or label
-        raise HTTPException(status_code=401, detail="unknown API key")
+        """Who is acting: the operator key's label, or for a service key (the console) the operator it names. A
+        console user the edge names is held to their own goals from here on (meta_harness/inbound.py)."""
+        return who.actor
 
     operator = cast(Callable[..., str], operator_async)
 

@@ -22,11 +22,12 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from typing import Literal
 
 from pydantic import BaseModel
 
+from meta_harness import inbound
 from meta_harness import passes
 from meta_harness import said
 from meta_harness import auth, fallback
@@ -79,13 +80,8 @@ def create_app(
     app = FastAPI(title="meta-harness scheduler", lifespan=lifespan)
     said.install_scrubber(app)
 
-    def operator(key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")) -> str:
-        if label := auth.label_for(key, operators):
-            return label
-        if label := auth.label_for(key, services):
-            auth.not_system(actor)
-            return actor or label
-        raise HTTPException(status_code=401, detail="unknown API key")
+    async def operator(who: inbound.Caller = Depends(inbound.identify(services, operators))) -> str:
+        return who.actor
 
     @app.get("/health")
     def health() -> dict:

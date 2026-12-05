@@ -98,7 +98,7 @@ def _token(cloud: remote.SyncRemote) -> str:
     try:
         token = cloud.get(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
     except remote.Unreachable as err:
-        raise CloudCostError(f"no Google credentials here (the metadata server is unreachable: {err})") from err
+        raise CloudCostError("no Google credentials here: the metadata server did not answer") from err
     except remote.Refused as err:
         raise CloudCostError(f"the metadata server gave no token ({err.status})") from err
     return token["access_token"]

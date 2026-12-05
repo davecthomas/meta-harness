@@ -162,7 +162,7 @@ async def read_logs(
         try:
             token = await cloud.get(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
         except remote.Unreachable as err:
-            raise LogsError(f"no Google credentials here (the metadata server is unreachable: {err})") from err
+            raise LogsError("no Google credentials here: the metadata server did not answer") from err
         except remote.Refused as err:
             raise LogsError(f"the metadata server gave no token ({err.status})") from err
         body = {

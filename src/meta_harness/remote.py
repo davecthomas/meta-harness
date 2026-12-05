@@ -50,8 +50,9 @@ class Unreachable(errors.OutsideError):
     """The system gave no answer: the call could not connect, or timed out, after its retries."""
 
     def __init__(self, system: str, where: str) -> None:
-        self.system = system
-        super().__init__(f"{SYSTEMS[system].says} did not answer ({where}).", "Try again in a minute.")
+        # The call, for a log line. A person's text never carries a method or a path.
+        self.system, self.where = system, where
+        super().__init__(f"{SYSTEMS[system].says} did not answer.", "Try again in a minute.")
 
 
 class Refused(errors.OutsideError):
@@ -60,9 +61,9 @@ class Refused(errors.OutsideError):
     retried = False
 
     def __init__(self, system: str, where: str, status: int, detail: str) -> None:
-        self.system, self.status, self.detail = system, status, detail
+        self.system, self.where, self.status, self.detail = system, where, status, detail
         told = f": {said.capped(detail)}" if detail else ""
-        super().__init__(f"{SYSTEMS[system].says} answered {status} ({where}){told}")
+        super().__init__(f"{SYSTEMS[system].says} answered {status}{told}")
 
 
 def bearer(token: str) -> dict[str, str]:

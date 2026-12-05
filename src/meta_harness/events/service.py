@@ -21,11 +21,12 @@ from datetime import datetime
 from typing import Any
 
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from meta_harness import inbound
 from meta_harness import said
 from meta_harness import auth, db, owners
 from meta_harness.events import store
@@ -109,22 +110,12 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
             "Set it to label:key pairs, the same value the task service has."
         )
 
-    async def service(
-        key: str = Depends(auth.bearer),
-        actor: str | None = Header(default=None, alias="X-MH-Actor"),
-        role: str | None = Header(default=None, alias="X-MH-Role"),
-        for_user: str | None = Header(default=None, alias=owners.FOR_USER),
-        for_admin: str | None = Header(default=None, alias=owners.FOR_ADMIN),
-    ) -> str:
-        """A control-plane service. The edge is one, and names the console user it reads for: that user is
-        held to the events of their own goals from here on (owners.py). It is a coroutine so that naming them
-        holds for the handler."""
-        if label := auth.label_for(key, keys):
-            auth.not_system(actor)
-            auth.not_system(for_user)
-            work.Work.from_request(actor, role, for_user, for_admin).begin()
-            return label
-        raise HTTPException(status_code=401, detail="unknown API key: send a control-plane service key")
+    identified = inbound.identify(keys, unknown="unknown API key: send a control-plane service key")
+
+    async def service(who: inbound.Caller = Depends(identified)) -> str:
+        """A control-plane service. The edge is one, and names the console user it reads for: that user is held
+        to the events of their own goals from here on (meta_harness/inbound.py)."""
+        return who.label
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

@@ -20,7 +20,6 @@ import logging
 
 import psycopg
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal
 from datetime import date, datetime, timedelta, timezone
@@ -28,6 +27,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from meta_harness import inbound
 from meta_harness import said, shown
 from meta_harness.health import schedule as health_schedule
 from meta_harness import auth, budget_request, db, local_repos, owners
@@ -35,16 +35,10 @@ from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
 from meta_harness.said import capped
-from meta_harness import work
 from meta_harness.events.client import Events
 
 
-@dataclass
-class Caller:
-    label: str
-    service: bool
-    # Who the audit events name: the key's label, or for a service key (the console) the operator it acts for.
-    actor: str = ""
+Caller = inbound.Caller
 
 
 class TaskIn(BaseModel):
@@ -310,24 +304,9 @@ def create_app(
                 ),
             )
 
-    async def caller(
-        key: str = Depends(auth.bearer),
-        actor: str | None = Header(default=None, alias="X-MH-Actor"),
-        role: str | None = Header(default=None, alias="X-MH-Role"),
-        for_user: str | None = Header(default=None, alias=owners.FOR_USER),
-        for_admin: str | None = Header(default=None, alias=owners.FOR_ADMIN),
-    ) -> Caller:
-        """Who is calling. A console user the edge names, or one a service calls for, is held to the tasks of
-        their own goals from here on (owners.py). It is a coroutine so that naming them holds for the handler."""
-        if label := auth.label_for(key, services):
-            auth.not_system(actor)
-            auth.not_system(for_user)
-            work.Work.from_request(actor, role, for_user, for_admin).begin()
-            return Caller(label, service=True, actor=actor or label)
-        if label := auth.label_for(key, callers):
-            work.Work.from_request(None).begin()
-            return Caller(label, service=False, actor=label)
-        raise HTTPException(status_code=401, detail="unknown API key")
+    # Who is calling (meta_harness/inbound.py): a console user the edge names, or one a service calls for, is
+    # held to the tasks of their own goals from here on.
+    caller = inbound.identify(services, callers)
 
     def service_only(
         who: Caller = Depends(caller), role: str | None = Header(default=None, alias="X-MH-Role")
