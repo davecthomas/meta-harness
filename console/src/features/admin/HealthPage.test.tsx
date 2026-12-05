@@ -733,3 +733,17 @@ test("with filing off, Fix it is disabled and the card says why, with a link to 
   expect(within(row).getByTestId("health-fix-off-why").textContent).toContain("no assignee is set");
   expect(within(row).getByRole("link", { name: "Open the settings" }).getAttribute("href")).toBe("/config?kind=system_health");
 });
+
+test("with the page's banner saying filing is off, no card says it again", async () => {
+  const why = "System health is off: no assignee is set. Fix it under Configuration, System health";
+  serve([], () => ({
+    ...LIST,
+    filing: { mode: "off", off_because: "Muxxy files no issues until an assignee is set." },
+    problems: [problem({ buttons: ["dismiss", "open_logs"], fix_off: why })],
+  }));
+  draw();
+  const row = await screen.findByTestId("health-problem");
+  expect(await screen.findByTestId("health-filing-off")).toBeTruthy();
+  expect((within(row).getByRole("button", { name: "Fix it" }) as HTMLButtonElement).title).toContain("no assignee is set");
+  expect(within(row).queryByTestId("health-fix-off-why")).toBeNull();
+});

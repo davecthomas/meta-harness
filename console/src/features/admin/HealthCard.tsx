@@ -334,7 +334,8 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           </Group>
           <Stack gap={4} align="flex-end">
             <Actions problem={problem} list={list} onDone={onDone} onError={onError} />
-            {problem.fix_off && (
+            {/* Said once, in the page's banner, when the settings turn filing and fixing off for every card. */}
+            {problem.fix_off && !(list.suggestions && list.filing?.mode === "off" && !/task polic/i.test(problem.fix_off)) && (
               <Group gap={6} justify="flex-end" wrap="wrap" data-testid="health-fix-off-why">
                 <Text size="xs" c="dimmed" component="div" style={BREAKS}><Said raw={problem.fix_off} inline /></Text>
                 <Anchor component={Link} to={`/config?kind=${/task polic/i.test(problem.fix_off) ? "task_policy" : "system_health"}`} size="xs">Open the settings</Anchor>
