@@ -306,6 +306,8 @@ def register(
             # the next version does not ask it again.
             with db.connect(autocommit=True) as conn:
                 latest = plans.latest(conn, goal_id)
+                if latest is None:
+                    return
                 for gap in plans.guard_gaps(latest):
                     if note and note.startswith(f"About {gap}:"):
                         plans.dismiss_gap(conn, goal_id, latest["version"], gap, who)
