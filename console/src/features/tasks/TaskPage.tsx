@@ -35,6 +35,7 @@ import { Terminal } from "../../components/Terminal";
 import { SideScroll } from "../../components/SideScroll";
 import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusBadge } from "../../components/ui";
 import { statusLabel } from "../../components/status";
+import { sayServed } from "../../said";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { statusOf, useNeededTasks } from "./shownStatus";
 import { NoSuchRecord, isNotFound } from "../../components/NoSuchRecord";
@@ -451,6 +452,7 @@ export function TaskPage() {
         </>
       ) : tab === "timeline" ? (
         <TaskPath
+          waits={{ title: statusLabel(shown), detail: sayServed(task.held?.said ?? task.starts) }}
           standing={task.standing}
           events={events}
           checks={checks}
