@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActionIcon, Anchor, Popover, Stack, Text, Tooltip } from "@mantine/core";
 import { IconMicrophone, IconMicrophoneOff, IconPlayerStopFilled } from "@tabler/icons-react";
 import { call } from "../../client";
+import { errorOpen } from "../../components/ReadFailed";
 
 // A microphone beside a long text field: press it, speak, press it again, and what was said is added to the
 // field. The words are worked out by a model with speech to text, paid for with the user's own key. With no
@@ -98,7 +99,7 @@ export function SpeakButton({ onText, label = "Speak" }: { onText: (text: string
           setOpen(true);
         }
       } catch (err) {
-        setSaid(`${err instanceof Error ? err.message : "What you said could not be written"}. Press the microphone to try again.`);
+        setSaid(`${errorOpen(err)}. Press the microphone to try again.`);
         setOpen(true);
       } finally {
         setState("idle");
