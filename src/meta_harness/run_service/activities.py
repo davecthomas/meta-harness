@@ -1687,6 +1687,32 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_host.CheckRun]:
     return judged
 
 
+def _committers(task_id: str) -> set[str]:
+    """The models of the task's finished runs that could commit: every run but a review. None when they cannot
+    be read: the author alone is then left out, as before."""
+    if not task_id:
+        return set()
+    try:
+        with db.connect(autocommit=True) as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT candidate FROM run_service.run WHERE task_id = %s AND decision = 'finished' "
+                "AND route_tier IS DISTINCT FROM 'review'",
+                (task_id,),
+            ).fetchall()
+    except Exception as err:  # noqa: BLE001 - the author alone is left out, as before
+        activity.logger.warning(
+            "the models that committed to %s could not be read: %s", task_id, err, extra={"problem": "work"}
+        )
+        return set()
+    models: set[str] = set()
+    for (label,) in rows:
+        try:
+            models.add(routing.pinned(routing.replace_engine(str(label))).model)
+        except routing.CandidateError:
+            continue  # a pair no longer configured cannot be a reviewer either
+    return models
+
+
 @activity.defn
 async def review_policy(author_model: str) -> ReviewPolicy:
     """The task policy's reviewer pairs, resolved against the active harness profiles, without any pair
@@ -1694,7 +1720,11 @@ async def review_policy(author_model: str) -> ReviewPolicy:
     their own keys, a pair whose provider they have no key for is left out too: its run could not start."""
     policy = routing.task_policy()["review"]
     # The workflow's id is its task's, as goal_parallel_budget reads it.
-    providers = (await _who_pays(activity.info().workflow_id or "") or {}).get("providers")
+    task_id = activity.info().workflow_id or ""
+    providers = (await _who_pays(task_id) or {}).get("providers")
+    # Every model that committed to the task's branch wrote part of what is reviewed: after a fix run on the
+    # complex tier (fix_again), that is more than the first author.
+    authors = {author_model.partition(":")[2], *await asyncio.to_thread(_committers, task_id)}
     reviewers, unresolved = [], []
     for pair in policy["reviewers"]:
         try:
@@ -1703,7 +1733,7 @@ async def review_policy(author_model: str) -> ReviewPolicy:
             unresolved.append(f"{pair}: {err}")
             continue
         # By model, not engine: one model reached through two engines is still the author.
-        if candidate.model == author_model.partition(":")[2]:
+        if candidate.model in authors:
             continue
         if providers is not None and routing.provider_of(candidate.engine) not in (None, *providers):
             continue

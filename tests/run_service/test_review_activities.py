@@ -44,6 +44,20 @@ async def test_the_model_that_wrote_the_pull_request_never_reviews_it(tmp_path, 
     assert policy.max_rounds == 3 and policy.unresolved == []
 
 
+async def test_a_model_that_committed_a_fix_reviews_nothing_of_the_task(tmp_path, monkeypatch):
+    """After fix_again a stronger model's fix is on the branch: it may not review it either."""
+    _policy(
+        tmp_path,
+        monkeypatch,
+        ["harness:pi-review/claude:claude-opus-5-5", "harness:pi-review/openai-responses:gpt-6-sol"],
+    )
+    monkeypatch.setattr(activities, "_committers", lambda task_id: {"gpt-6-sol"})
+
+    policy = await ActivityEnvironment().run(activities.review_policy, "claude:claude-opus-5-5")
+
+    assert policy.reviewers == []
+
+
 async def test_a_reviewer_pair_with_no_active_profile_is_skipped_and_named(tmp_path, monkeypatch):
     _policy(
         tmp_path,

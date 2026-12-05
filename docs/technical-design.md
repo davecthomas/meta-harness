@@ -1423,7 +1423,8 @@ request makes the fix, in a new clone.
   refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found.
-- **Reviewers:** they're tried in order, leaving out the author's model on any provider and any missing profile. They
+- **Reviewers:** they're tried in order, leaving out any missing profile and the model of every run that committed
+  to the branch, on any provider: the author's, and a stronger model's fix after `fix_again`. They
   have no edit tools. If no code-host check passed, they run the acceptance checks.
 - **Findings:** one blocks only if main would be worse with the unfixed pull request than without it. Findings without
   `blocking: false` block. A new finding on unchanged code usually becomes a follow-up. `follow_ups` in
