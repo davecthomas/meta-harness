@@ -14,9 +14,14 @@
     "max_rounds": 3
   },
   "max_usd_by_size": {
-    "small": "3.00",
-    "medium": "8.00",
-    "large": "20.00"
+    "small": "10.00",
+    "medium": "25.00",
+    "large": "50.00"
+  },
+  "max_turns_by_size": {
+    "small": 100,
+    "medium": 200,
+    "large": 400
   },
   "remedies": {
     "retry_stronger": 1,

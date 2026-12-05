@@ -60,6 +60,36 @@ def tries(task_id: str, remedy: str) -> int:
     return int(found[0])
 
 
+# How many times in a row one of Muxxy's own services may refuse a remedy for a task before the remedy gives
+# way to the task's next step.
+REFUSALS = 3
+# How a refusal by the Task API reads in a failed try's error (tasks.client.TaskApiError): a 4xx answer. A 5xx
+# or an outside system's failure is an outage, which is waited out and never counted.
+REFUSED = "Task API 4"
+
+
+def refused_in_a_row(task_id: str, remedy: str) -> int:
+    """How many of the remedy's newest tries on the task, in a row, a Muxxy service refused. tries() leaves a
+    failed try out, so a remedy that could never be applied was tried each hour without end: on 2026-12-05 a
+    raise answered 404 twelve times."""
+    with db.connect(autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT outcome, error FROM supervisor.remedy WHERE task_id = %s AND remedy = %s ORDER BY id DESC LIMIT %s",
+            (task_id, remedy, REFUSALS),
+        ).fetchall()
+    count = 0
+    for outcome, error in rows:
+        if outcome != "failed" or not str(error or "").startswith(REFUSED):
+            break
+        count += 1
+    return count
+
+
+def gave_way(task_id: str, remedy: str) -> bool:
+    """Whether the remedy was refused REFUSALS times in a row for the task: its next step is taken instead."""
+    return refused_in_a_row(task_id, remedy) >= REFUSALS
+
+
 def tries_for_issue(ref: str, remedy: str) -> int:
     """How many times the remedy was tried on the issue, those that failed included: a remedy that keeps
     failing on an issue stops at its limit instead of trying each pass."""

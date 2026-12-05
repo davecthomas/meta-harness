@@ -316,6 +316,39 @@ def system_parallel(document: dict[str, Any]) -> int:
     return max(0, min(DEFAULT_SYSTEM_PARALLEL, ceiling - parallel))
 
 
+# The turns a task may use across all its runs, by its issue's size, before the Task Manager stops sending it
+# back by itself: a task that has used several times what its size should take is not converging
+# (docs/specs/stuck-tasks.md). A profile's max_turns covers one run; this covers the task.
+DEFAULT_MAX_TURNS = {"small": 100, "medium": 200, "large": 400}
+
+
+def check_turn_limits(limits: Any) -> list[str]:
+    """Problems with a task policy's max_turns_by_size: an object from issue size to a whole number of turns
+    above 0. Left out, or a size left out: that size has its default."""
+    if limits is None:
+        return []
+    if not isinstance(limits, dict):
+        return ["max_turns_by_size must be an object from issue size (small, medium, large) to a number of turns"]
+    reasons = []
+    for size, turns in limits.items():
+        if size not in ISSUE_SIZES:
+            reasons.append(f"max_turns_by_size: {size} is not an issue size; use {', '.join(ISSUE_SIZES)}")
+        elif isinstance(turns, bool) or not isinstance(turns, int) or turns < 1:
+            reasons.append(f"max_turns_by_size.{size} must be a whole number of turns, 1 or more, such as 200")
+    return reasons
+
+
+def max_turns_for(document: dict[str, Any], size: str | None) -> int | None:
+    """The turns the task policy lets a task of this issue size use across its runs: its own setting, else the
+    default. None for a task whose issue has no size: it has no turn limit. A stored value the save check
+    would refuse reads as the default, which is the lower risk: the limit only ends Muxxy's own retries."""
+    if size not in ISSUE_SIZES:
+        return None
+    found = (document.get("max_turns_by_size") or {}).get(size) if isinstance(document, dict) else None
+    good = isinstance(found, int) and not isinstance(found, bool) and found >= 1
+    return found if good else DEFAULT_MAX_TURNS[size]
+
+
 def remedy_tries(document: dict[str, Any], name: str) -> int:
     """How many tries the task policy gives a remedy: its own setting, else the default."""
     found = (document.get("remedies") or {}).get(name)
@@ -438,6 +471,7 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
             "merge_wait_minutes must be a whole number of minutes, 0 or more (0: the default branch is not repaired)"
         )
     reasons += check_size_limits(document.get("max_usd_by_size"), task_ceiling)
+    reasons += check_turn_limits(document.get("max_turns_by_size"))
     if others is not None:
         profiles = (others.get("profiles") or {}).get("profiles", {})
         for pair in reviewers:

@@ -77,6 +77,7 @@ FLIPS: dict[str, tuple] = {
             "clean_review",
             "raise_left",
             "over_ceiling",
+            "merged_elsewhere",
             "own_limit",
             "split_left",
             "actions_down",

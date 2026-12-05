@@ -171,3 +171,47 @@ def test_the_edges_word_comes_before_a_services_and_an_admin_is_one_only_when_sa
     assert (owners.asking(), owners.asking_admin()) == ("bo@example.com", True)
     owners.ask_for(None, None, None, "1")
     assert (owners.asking(), owners.asking_admin()) == (None, False), "nobody named: no admin either"
+    # A service that calls for a user names that user as the actor too: the user it calls for decides, with
+    # their admin flag, which the actor alone lost.
+    owners.ask_for("bo@example.com", None, "bo@example.com", "1")
+    assert (owners.asking(), owners.asking_admin()) == ("bo@example.com", True)
+    owners.ask_for("supervisor", None, "bo@example.com", None)
+    assert owners.asking() == "bo@example.com", "a service's name never widens what its user reads"
+    owners.ask_for("supervisor", "user", None, None)
+    assert owners.asking() == "supervisor", "with a role it came from the edge, and is a console user"
+
+
+def test_the_task_managers_own_calls_reach_any_users_task(api):  # noqa: F811
+    """On 2026-12-05 the Task Manager's raise of a held task's limit answered 404 twelve times in six hours.
+    It names itself `supervisor`, and any actor was read as a console user, who owned no goal."""
+    task = _made(api, _user("ana"))
+    own = {**_as(SERVICE_KEY), "X-MH-Actor": "supervisor"}
+
+    assert api.get(f"/v1/tasks/{task['id']}", headers=own).status_code == 200
+    raised = api.post(f"/v1/tasks/{task['id']}/budget", json={"action": "raise", "max_usd": "9"}, headers=own)
+    assert raised.status_code == 409, "it found the task, which is not held for budget"
+    ended = api.post(f"/v1/tasks/{task['id']}/budget", json={"action": "end"}, headers=own)
+    assert ended.status_code == 409
+    assert api.post(f"/v1/tasks/{task['id']}/cancel", json={"reason": "its goal ended"}, headers=own).status_code < 300
+
+
+def test_an_actor_with_no_role_that_is_no_service_is_held_to_their_own_goals(api):  # noqa: F811
+    ana, bo = _user("ana"), _user("bo")
+    task = _made(api, ana)
+
+    assert api.get(f"/v1/tasks/{task['id']}", headers={**_as(SERVICE_KEY), "X-MH-Actor": bo}).status_code == 404
+    named = {**_as(SERVICE_KEY), "X-MH-Actor": "supervisor", owners.FOR_USER: bo}
+    assert api.get(f"/v1/tasks/{task['id']}", headers=named).status_code == 404
+    as_user = {**_as(SERVICE_KEY), "X-MH-Actor": "supervisor", "X-MH-Role": "user"}
+    assert api.get(f"/v1/tasks/{task['id']}", headers=as_user).status_code == 404
+
+
+@pytest.mark.parametrize("move", ["merge", "retry", "restart"])
+def test_a_service_under_its_own_name_makes_no_move_that_is_a_persons(api, move):  # noqa: F811
+    """A person's retry, start over and merge begin a new count of what the task spent, and a person's merge
+    approves a held change. The Task Manager has /drive for its own."""
+    task = _made(api, _user("ana"))
+    own = {**_as(SERVICE_KEY), "X-MH-Actor": "supervisor"}
+
+    refused = api.post(f"/v1/tasks/{task['id']}/{move}", headers=own)
+    assert refused.status_code == 403 and "/drive" in refused.json()["detail"]

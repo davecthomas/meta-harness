@@ -308,6 +308,29 @@ def test_a_profile_shipped_after_the_first_seed_is_added_as_a_new_version(monkey
         assert store.add_shipped(conn) == [], "a second start adds nothing"
 
 
+def test_a_size_limit_still_at_the_earlier_shipped_one_is_raised_once_and_a_chosen_one_stays():
+    """A deployment's stored task policy keeps its limits when the shipped file changes. On 2026-12-05 a medium
+    task's $8.00 was the limit a task waited six hours at."""
+    with db.connect(autocommit=True) as conn:
+        policy = copy.deepcopy(store.active(conn, "task_policy")["document"])
+        policy["max_usd_by_size"] = {"small": "3.00", "medium": "8", "large": "12.00"}
+        store.save(conn, "task_policy", policy, "op@example.com", "as it shipped, with a large limit of our own")
+
+        [saved] = store.raise_shipped_size_limits(conn)
+
+        assert (saved["origin"], saved["edited_by"]) == ("shipped", "meta-harness")
+        assert saved["note"].endswith("medium to $25.00, small to $10.00")
+        now = store.active(conn, "task_policy")["document"]["max_usd_by_size"]
+        assert now == {"small": "10.00", "medium": "25.00", "large": "12.00"}
+
+        # A sysadmin who sets one back means it: the raise ran once.
+        back = copy.deepcopy(store.active(conn, "task_policy")["document"])
+        back["max_usd_by_size"]["medium"] = "8.00"
+        store.save(conn, "task_policy", back, "op@example.com", "medium tasks stay small here")
+        assert store.raise_shipped_size_limits(conn) == []
+        assert store.active(conn, "task_policy")["document"]["max_usd_by_size"]["medium"] == "8.00"
+
+
 def test_an_operator_change_is_kept_and_a_removed_profile_stays_removed(monkeypatch):
     with db.connect(autocommit=True) as conn:
         seeded = store.active(conn, "profiles")["document"]
@@ -808,3 +831,18 @@ def test_the_planner_starts_when_the_saved_planning_names_no_embedding_model(cli
     assert similar_goals.settings()["model"] == "openai:text-embedding-3-small"
     # And the document can be saved as it is.
     assert client.put("/v1/config/ai_models", json={"document": made}).status_code == 200
+
+
+def test_the_turns_a_task_may_use_by_size_are_checked_on_save_and_default_when_left_out():
+    from meta_harness.config import kinds
+
+    assert kinds.check_turn_limits(None) == [] and kinds.check_turn_limits({"medium": 150}) == []
+    reasons = kinds.check_turn_limits({"medium": 0, "huge": 5, "small": True})
+    assert len(reasons) == 3 and all(r.startswith("max_turns_by_size") for r in reasons)
+    assert kinds.check_turn_limits([1]) != []
+    assert kinds.max_turns_for({}, "medium") == 200, "a policy from before the setting reads the default"
+    assert kinds.max_turns_for({"max_turns_by_size": {"medium": 150}}, "medium") == 150
+    assert kinds.max_turns_for({"max_turns_by_size": {"medium": "lots"}}, "medium") == 200
+    assert kinds.max_turns_for({}, None) is None, "a task with no sized issue has no turn limit"
+    shipped = kinds.KINDS["task_policy"].seed()
+    assert shipped["max_turns_by_size"] == kinds.DEFAULT_MAX_TURNS and kinds.check_task_policy(shipped) == []

@@ -277,6 +277,8 @@ class Facts:
     over_ceiling: bool = False
     # Whether a task held for budget is held for its own spend limit, not its goal's budget.
     own_limit: bool = False
+    # For a task held for budget: its pull request was merged on the code host, and not by Muxxy.
+    merged_elsewhere: bool = False
     # For a task parked at its pull request: how many reviews it has had, how many of them passed, and how
     # many findings the last one left open (its pull_request_reviewed events).
     reviews: int = 0
@@ -702,6 +704,16 @@ def _running(facts: Facts) -> Decision:
             "its goal was canceled, so its run is stopped",
             action="cancel_for_goal",
             kind="goal_ended_running",
+        )
+    if facts.waiting_on == "budget" and facts.merged_elsewhere:
+        # A person merged it on the code host while it waited. The work is on the base: no run is coming, in
+        # any goal, a paused one included. Ending the wait parks the task, and it is closed as merged from there.
+        return Decision(
+            "supervisor",
+            "pull_request_ended",
+            "its pull request was merged on the code host while the task waited for budget, so the wait is over",
+            action="end_hold",
+            kind="held_pull_merged",
         )
     if facts.waiting_on == "budget" and facts.raise_left:
         return Decision(
@@ -1274,6 +1286,7 @@ RULES: dict[str, Rule] = {
     "stopping": Rule(("stopping",), _WF),
     "goal_ended_running": Rule(("goal_ended",), _SUP),
     "goal_ended_not_started": Rule(("goal_ended",), _SUP),
+    "held_pull_merged": Rule(("pull_request_ended",), _SUP),
     "budget_hold_raise": Rule(("budget_hold_raise",), _SUP, "", "raise_left"),
     "budget_hold_ceiling_ended": Rule(("budget_hold_ceiling",), _SUP),
     "budget_hold_ended": Rule(("budget_hold_ended",), _SUP),

@@ -475,6 +475,38 @@ async def test_an_unresolved_task_behind_a_conflict_is_started_over_once_then_se
     assert (stuck["owner"], stuck["situation"]) == ("planner", "set_aside")
 
 
+async def test_a_start_over_keeps_what_the_task_spent_and_needs_room_for_one_more_run(world):
+    """On 2026-12-05 a task that had spent $3.93 of its $8.00 was started over with nothing counted. Its fresh
+    run spent $7.12 more, and the task ended at $11.76."""
+    supervisor, tasks, events, _, host = world
+
+    def parked(number: int, runs: list[str]) -> dict:
+        task = tasks.add(
+            "review_unresolved",
+            pr_url=f"https://github.com/{REPO}/pull/{number}",
+            goal_id=_auto_merge_goal(),
+            drives=3,
+            max_usd="8.00",
+            status_reason="fix round 1 changed nothing",
+        )
+        host.pulls[number], host.raw[number] = "open", {"mergeable": False, "mergeable_state": "dirty"}
+        events.stored += [
+            {"task_id": task["id"], "event_type": "attempt_finished", "payload": {"spent_usd": cost}} for cost in runs
+        ]
+        return task
+
+    roomy, tight = parked(51, ["1.44", "2.49"]), parked(52, ["1.44", "5.00"])
+    # A person's own start over begins a new count: what ran before it is not this try's.
+    events.stored.insert(0, {"task_id": roomy["id"], "event_type": "attempt_finished", "payload": {"spent_usd": "6"}})
+    events.stored.insert(1, {"task_id": roomy["id"], "event_type": "task_restarted", "payload": {}})
+
+    await supervisor.pass_once()
+
+    # The other has $1.56 left and a last run of $5.00: it is not started over.
+    assert [(t, a, spent) for t, a, _, spent in tasks.driven] == [(roomy["id"], "restart", "3.93")]
+    assert _standing(tight["id"])["owner"] != "supervisor"
+
+
 async def test_checks_that_never_report_are_set_aside_after_a_day(world):
     supervisor, tasks, _, _, host = world
     task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/31", goal_id=_auto_merge_goal())
@@ -710,3 +742,75 @@ async def test_a_manual_retry_sent_as_the_remedy_runs_leaves_one_retry(world):
     assert result.driven == [] and result.errors == []
     assert [row for row in events.stored if row.get("event_type") == "remedy_applied"] == []
     assert not [e for e in events.emitted if e[0] == "remedy_applied"], "no second retry is recorded"
+
+
+async def test_a_held_tasks_wait_ends_when_a_person_merged_its_pull_request_and_not_when_muxxy_did(world):
+    from meta_harness import budget_request
+
+    supervisor, tasks, events, workflows, host = world
+    reason = budget_request.hold_reason("fix run 14", "0.22", budget_request.task_why("0.18", "8"))
+
+    def held(number: int) -> dict:
+        task = tasks.add(
+            "running",
+            waiting_on="budget",
+            status_reason=reason,
+            max_usd="8.00",
+            pr_url=f"https://github.com/{REPO}/pull/{number}",
+        )
+        workflows.states[task["id"]] = "running"
+        host.pulls[number] = "merged"
+        return task
+
+    theirs, ours = held(61), held(62)
+    events.stored.append({"task_id": ours["id"], "event_type": "pull_request_merged", "payload": {}})
+
+    await supervisor.pass_once()
+
+    by_task = {task_id: (action, limit) for task_id, action, limit in tasks.budgeted}
+    assert by_task[theirs["id"]] == ("end", None), "no raise for a run that is not coming"
+    assert by_task[ours["id"]][0] == "raise", "Muxxy's own merge goes on to the merge commit's checks"
+
+
+async def test_a_task_past_its_sizes_turns_is_sent_back_no_more_and_still_merges(world, monkeypatch):
+    """On 2026-12-05 a medium task used 282 turns over 13 runs. Each run kept to its own limit of turns, and
+    nothing counted the task's."""
+    from meta_harness.supervisor import loop
+
+    supervisor, tasks, events, _, host = world
+    monkeypatch.setattr(loop, "_size", lambda task: task.get("size"))
+
+    def parked(number: int, turns: list[int | None], **fields) -> dict:
+        task = tasks.add(
+            "review_unresolved",
+            pr_url=f"https://github.com/{REPO}/pull/{number}",
+            goal_id=_auto_merge_goal(),
+            status_reason="fix round 3 left 2 findings open",
+            **fields,
+        )
+        host.pulls[number], host.raw[number] = "open", {"mergeable": True, "mergeable_state": "clean"}
+        for index, used in enumerate(turns):
+            run = f"r-{task['id']}-{index}"
+            events.stored.append(
+                {"task_id": task["id"], "run_id": run, "event_type": "attempt_finished", "payload": {"spent_usd": "0"}}
+            )
+            if used is not None:
+                stored = {
+                    "task_id": task["id"],
+                    "run_id": run,
+                    "event_type": "run_finished",
+                    "payload": {"turns": used},
+                }
+                events.stored.append(stored)
+        return task
+
+    within = parked(71, [54, 60], size="medium")
+    past = parked(72, [118, 60, None], size="medium")
+    unsized = parked(73, [118, 118, 118])
+
+    assert loop.turns_so_far(events, past["id"]) == 118 + 60 + loop.UNREPORTED_TURNS
+    await supervisor.pass_once()
+
+    sent_back = {task_id for task_id, *_ in tasks.driven}
+    assert within["id"] in sent_back and unsized["id"] in sent_back, "a task with no size has no turn limit"
+    assert past["id"] not in sent_back and _standing(past["id"])["owner"] != "supervisor"

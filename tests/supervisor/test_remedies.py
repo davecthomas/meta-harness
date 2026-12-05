@@ -114,31 +114,34 @@ def test_a_spend_limit_is_raised_only_for_the_task_within_twice_it_and_the_goals
         reason = budget_request.hold_reason("Its next run", need, why or budget_request.task_why(left, limit))
         return {"status_reason": reason}
 
-    assert raise_to(held("0.40", "8", "3"), None) == Decimal("11")
+    assert raise_to(held("0.40", "8", "3"), None) == Decimal("16"), "to twice the limit, so the next run fits too"
     assert raise_to(held("0.40", "8", "12"), None) is None, "past twice the limit, an operator decides"
     assert raise_to(held("0.40", "8", "3"), {"max_usd": "40", "spent_usd": "38"}) is None, "the goal has no room"
-    assert raise_to(held("0.40", "8", "3"), {"max_usd": "40", "spent_usd": "20"}) == Decimal("11")
+    assert raise_to(held("0.40", "8", "3"), {"max_usd": "40", "spent_usd": "20"}) == Decimal("16")
+    assert raise_to(held("0.40", "8", "3"), {"max_usd": "40", "spent_usd": "35"}) == Decimal("13"), "the goal's room"
     goal_hold = held("0", "0", "3", why=budget_request.goal_why("g-1", "40", "40", "0", 2))
     assert raise_to(goal_hold, None) is None, "a goal's budget is never raised by a remedy"
 
 
-def test_where_nobody_is_asked_the_goals_budget_bounds_the_raise_and_the_ceiling_still_holds(monkeypatch):
+def test_twice_the_limit_bounds_a_raise_at_every_level_and_the_ceiling_still_holds(monkeypatch):
+    """Where a goal asks nobody, its budget once bounded the raise: more than twice, and made again. On 2026-12-05
+    that left the most one task may spend ($100) as the only limit on a task that was not converging."""
     from meta_harness import budget_request
     from meta_harness.config import store as config_store
     from meta_harness.supervisor.remedies.raise_limit import for_task, raise_to
 
     monkeypatch.setattr(config_store, "task_spend_ceiling", lambda: Decimal("30"))
     task = {"status_reason": budget_request.hold_reason("Its run", "12", budget_request.task_why("0.40", "8"))}
-    needs = raise_to(task, {"max_usd": "40", "spent_usd": "5", "autonomy": "yolo"})
-    assert needs is not None and needs > 16, "more than twice its $8 limit"
     for goal in (
+        {"max_usd": "40", "spent_usd": "5", "autonomy": "yolo"},
         {"max_usd": "40", "spent_usd": "5", "autonomy": "standard"},
         {"max_usd": None, "spent_usd": "5", "autonomy": "yolo"},
-        {"max_usd": "40", "spent_usd": "35", "autonomy": "yolo"},
     ):
         assert raise_to(task, goal) is None, goal
-    monkeypatch.setattr(config_store, "task_spend_ceiling", lambda: Decimal("15"))
-    assert raise_to(task, {"max_usd": "40", "spent_usd": "5", "autonomy": "yolo"}) is None, "a hard cap"
+    within = {"status_reason": budget_request.hold_reason("Its run", "3", budget_request.task_why("0.40", "8"))}
+    assert raise_to(within, {"max_usd": "40", "spent_usd": "5", "autonomy": "yolo"}) == Decimal("16")
+    monkeypatch.setattr(config_store, "task_spend_ceiling", lambda: Decimal("12"))
+    assert raise_to(within, {"max_usd": "40", "spent_usd": "5", "autonomy": "yolo"}) == Decimal("12"), "a hard cap"
     of_goal = {"status_reason": budget_request.hold_reason("x", "3", budget_request.goal_why("g", "4", "4", "0", 2))}
     assert for_task(task) and not for_task(of_goal)
 
@@ -156,7 +159,7 @@ def test_a_raise_is_worked_out_from_the_tasks_whole_limit_and_never_past_what_on
 
     monkeypatch.setattr(config_store, "task_spend_ceiling", lambda: Decimal("20"))
     assert asked(task) == (Decimal("8.0000"), Decimal("9.0000")), "a dollar more than the task's whole limit"
-    assert raise_to(task, None) == Decimal("9.0000") and not over_ceiling(task)
+    assert raise_to(task, None) == Decimal("16.0000") and not over_ceiling(task)
 
     # At the most one task may spend, no raise is asked for at all.
     monkeypatch.setattr(config_store, "task_spend_ceiling", lambda: Decimal("8"))
@@ -177,12 +180,50 @@ async def test_a_task_held_at_its_own_limit_is_raised_once_and_then_asks():
 
     await supervisor.pass_once(datetime.now(UTC))
 
-    assert tasks.budgeted == [(task["id"], "raise", "11.00")]
+    assert tasks.budgeted == [(task["id"], "raise", "16.00")]
     [row] = ledger.read(task_id=task["id"])
-    assert row["did"] == "raised its spend limit from $8.00 to $11.00, what its next run asked for"
+    assert row["did"] == "raised its spend limit from $8.00 to $16.00"
     task.update(waiting_on="budget", status_reason=reason)
     await supervisor.pass_once(datetime.now(UTC) + timedelta(minutes=5))
     assert len(tasks.budgeted) == 1, "its one raise is used: now an operator decides"
+
+
+async def test_a_raise_the_task_service_keeps_refusing_gives_way_and_is_logged_as_a_defect(caplog):
+    """On 2026-12-05 the Task API answered a raise with 404 twelve times in six hours. A failed try was never
+    counted, so the same raise was tried each hour, and nothing told anyone."""
+    import logging
+
+    from meta_harness import budget_request
+    from meta_harness.supervisor.loop import Supervisor
+    from meta_harness.tasks.client import TaskApiError
+
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE supervisor.standing, supervisor.remedy")
+
+    class Refusing(Tasks):
+        def budget(self, task_id, action, max_usd=None, actor=None):
+            self.asked = [*getattr(self, "asked", []), action]
+            raise TaskApiError(404, "no such task")
+
+    tasks, events, workflows = Refusing(), Events(), Workflows()
+    reason = budget_request.hold_reason("Its next run", "3", budget_request.task_why("0.40", "8"))
+    task = tasks.add("running", waiting_on="budget", status_reason=reason)
+    workflows.states[task["id"]] = "running"
+    supervisor = Supervisor(tasks, events, workflows, Host())
+    start = datetime.now(UTC)
+
+    with caplog.at_level(logging.ERROR, logger="meta_harness.supervisor.loop"):
+        for hours in range(6):
+            await supervisor.pass_once(start + timedelta(hours=2 * hours))
+
+    assert tasks.asked == ["raise"] * 3, "three refusals, and the raise gives way"
+    [defect] = [r for r in caplog.records if getattr(r, "problem", "") == "defect"]
+    assert "raise_limit was refused 3 times" in defect.getMessage() and task["id"] not in defect.getMessage()
+    with db.connect(autocommit=True) as conn:
+        owner, situation = conn.execute(
+            "SELECT owner, situation FROM supervisor.standing WHERE task_id = %s", (task["id"],)
+        ).fetchone()
+    assert (owner, situation) == ("operator", "budget_hold"), "with no goal that asks nobody, a person has the hold"
 
 
 async def test_a_failure_the_rules_cannot_read_is_read_once_by_a_model_and_the_rules_act_on_it():

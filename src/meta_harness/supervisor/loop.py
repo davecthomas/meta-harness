@@ -48,7 +48,7 @@ from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, 
 from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
-from meta_harness.config.kinds import remedy_tries
+from meta_harness.config.kinds import max_turns_for, remedy_tries
 from meta_harness.run_service import routing
 from meta_harness.supervisor.rules import (
     OPEN_STATUSES,
@@ -303,6 +303,14 @@ class Supervisor:
         pull_state, pull = "none", None
         if status in ("ready", "review_unresolved", "canceled") and task.get("pr_url"):
             pull_state, pull = await self._pull(task)
+        # A task held for budget is read too: a person may merge its pull request while it waits. Muxxy's own
+        # merge is not that: its task goes on to the merge commit's checks, and may be held there.
+        merged_elsewhere = False
+        if status == "running" and task.get("waiting_on") == "budget" and task.get("pr_url"):
+            held_pull, _ = await self._pull(task)
+            merged_elsewhere = held_pull == "merged" and not await asyncio.to_thread(
+                _merged_it, self.events, task["id"]
+            )
         auto_merge = bool(goal and goal.get("auto_merge"))
         how = "unknown"
         # A task the supervisor may merge has its pull request's mergeability read, and so does an unresolved
@@ -346,6 +354,10 @@ class Supervisor:
             hosts = self._health.first_down(("github_api", "github_pulls"))
             waits_on = waits_on or (hosts.id if hosts else "")
         needs = tuple(system for system in outside.RUN_NEEDS if self._health.is_down(system))
+        # A task that has used more turns than its size allows is not converging: the Task Manager's own
+        # send-backs and its raise stop, and the task's next step is a person's or it is set aside.
+        spends = stopped or status == "ready" or task.get("waiting_on") == "budget"
+        past_turns = spends and await asyncio.to_thread(over_turns, self.events, task)
         if missing.get("actions_down") and not waits_on:
             waits_on = "github_actions"
         return (
@@ -391,15 +403,19 @@ class Supervisor:
                 # Only a wait can go stale: any other situation is acted on, or is an operator's already.
                 stale=stale,
                 **(
-                    await asyncio.to_thread(self._remedies_left, task)
+                    await asyncio.to_thread(self._remedies_left, task, past_turns)
                     if status in ("failed", "review_unresolved")
                     else {}
                 ),
                 start_over_left=status in ("ready", "review_unresolved")
                 and pull_state == "open"
-                and await asyncio.to_thread(_start_over_left, task),
-                raise_left=task.get("waiting_on") == "budget" and await asyncio.to_thread(self._may_raise, task, goal),
+                and not past_turns
+                and await asyncio.to_thread(_start_over_left, task, self.events),
+                raise_left=task.get("waiting_on") == "budget"
+                and not past_turns
+                and await asyncio.to_thread(self._may_raise, task, goal),
                 own_limit=task.get("waiting_on") == "budget" and for_task(task),
+                merged_elsewhere=merged_elsewhere,
                 over_ceiling=task.get("waiting_on") == "budget" and await asyncio.to_thread(over_ceiling, task),
                 clean_review=status == "review_unresolved" and (failures.of(task).clean_blocked or passed_head),
                 reviews=seen.rounds,
@@ -489,15 +505,19 @@ class Supervisor:
         """Whether a task held for budget may have its spend limit raised by the supervisor (raise_limit)."""
         return will_raise(task, goal)
 
-    def _remedies_left(self, task: dict) -> dict[str, Any]:
+    def _remedies_left(self, task: dict, past_turns: bool = False) -> dict[str, Any]:
         """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
         less those the ledger counts. A task whose last route was already the complex tier has no stronger
-        model to try."""
+        model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
+        rounds: only a split is left to it."""
         policy = routing.task_policy()
         stronger = last_tier(self.events, task["id"]) != "complex" and ledger.tries(
             task["id"], "retry_stronger"
         ) < remedy_tries(policy, "retry_stronger")
+        stronger = stronger and not ledger.gave_way(task["id"], "retry_stronger")
         again = ledger.tries(task["id"], "fix_again") < remedy_tries(policy, "fix_again")
+        again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns
+        stronger = stronger and not past_turns
         # A run that ran out of turns or time on the strongest tier is the planner's to split, within its tries.
         ref = task.get("external_ref") or ""
         split = (
@@ -588,6 +608,19 @@ class Supervisor:
                     "error": said.capped(str(err)),
                 }
             )
+            refused = isinstance(err, TaskApiError) and 400 <= err.status < 500
+            if refused and await asyncio.to_thread(ledger.refused_in_a_row, task_id, remedy.id) == ledger.REFUSALS:
+                # Muxxy's own service refused its own remedy: a defect in Muxxy, whatever the task. It names no
+                # task, so System health keeps one problem for the remedy and files it.
+                log.error(
+                    "the Task Manager's %s was refused %d times in a row for one task (Task API %d). Where the "
+                    "remedy has a next step the Task Manager takes it; otherwise it tries again each hour. This "
+                    "is a defect in Muxxy: file it from the Health page",
+                    remedy.id,
+                    ledger.REFUSALS,
+                    err.status,
+                    extra={"problem": "defect"},
+                )
             return
         if outcome is None:
             return
@@ -717,9 +750,18 @@ def last_tier(events: Events, task_id: str) -> str:
     return str((found[-1].get("payload") or {}).get("tier") or "") if found else ""
 
 
-def _start_over_left(task: dict) -> bool:
-    """Whether the supervisor may still start the task over: the task policy's tries, less those in the ledger."""
-    return ledger.tries(task["id"], "start_over") < remedy_tries(routing.task_policy(), "start_over")
+def _start_over_left(task: dict, events: Events | None = None) -> bool:
+    """Whether the supervisor may still start the task over: the task policy's tries, less those in the ledger,
+    and room under the task's spend limit for a run that costs what its last one did. A start over keeps what
+    the task spent, so one with no room would only be held for budget at its first run."""
+    if ledger.tries(task["id"], "start_over") >= remedy_tries(routing.task_policy(), "start_over"):
+        return False
+    if ledger.gave_way(task["id"], "start_over"):
+        return False
+    if events is None or task.get("max_usd") is None:
+        return True
+    spent, last = spent_and_last(events, task["id"])
+    return Decimal(str(task["max_usd"])) - spent >= last
 
 
 # How often the merge is asked for at one commit when each refusal was only a check still running.
@@ -788,18 +830,71 @@ def _since_status(task: dict, now: datetime) -> timedelta:
     return now - datetime.fromisoformat(str(changed))
 
 
-def spent_so_far(events: Events, task_id: str) -> Decimal:
-    """What the task's runs have spent since an operator last sent it back to the queue, from the runs'
-    attempt_finished events. A recovered task's next workflow counts it against the task's spend limit, so a
-    recovery never gives a task its limit to spend again."""
-    page = events.read(0, 5000, task_id=task_id, event_type="attempt_finished,task_retried")
-    spent = Decimal(0)
+# What a run that ended without reporting its turns counts as: it died or timed out, and those are the runs
+# that used the most.
+UNREPORTED_TURNS = 80
+
+
+def turns_so_far(events: Events, task_id: str) -> int:
+    """The turns the task's runs have used since a person last sent it back or started it over: each run's
+    reported turns (run_finished), and UNREPORTED_TURNS for a run that finished with none reported."""
+    kinds = "attempt_finished,run_finished,task_retried,task_restarted"
+    page = events.read(0, 5000, task_id=task_id, event_type=kinds)
+    reported: dict[Any, int] = {}
+    attempts: list[Any] = []
     for event in page.get("events") or []:
-        if event["event_type"] == "task_retried":
-            spent = Decimal(0)
+        kind = event["event_type"]
+        if kind in ("task_retried", "task_restarted"):
+            reported, attempts = {}, []
+        elif kind == "run_finished":
+            reported[event.get("run_id")] = int((event.get("payload") or {}).get("turns") or 0)
         else:
-            spent += Decimal(str((event.get("payload") or {}).get("spent_usd") or 0))
-    return spent
+            attempts.append(event.get("run_id"))
+    return sum(reported.get(run, 0) or UNREPORTED_TURNS for run in attempts)
+
+
+def _size(task: dict) -> str | None:
+    """The size the planner gave the task's issue; None for a task with no issue or an issue never sized."""
+    ref = task.get("external_ref")
+    if not ref:
+        return None
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute("SELECT size FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()
+    return str(row[0]) if row and row[0] else None
+
+
+def over_turns(events: Events, task: dict) -> bool:
+    """Whether the task has used more turns than the task policy lets a task of its size use. Past it the Task
+    Manager sends the task back no more by itself: no stronger retry, further fix rounds, start over or raise.
+    A merge, a check restart and a retry after an outage are none of those."""
+    most = max_turns_for(routing.task_policy(), _size(task))
+    return most is not None and turns_so_far(events, task["id"]) > most
+
+
+def _merged_it(events: Events, task_id: str) -> bool:
+    """Whether Muxxy merged the task's pull request itself: its workflow records pull_request_merged."""
+    return bool(events.read(0, 1, task_id=task_id, event_type="pull_request_merged").get("events"))
+
+
+def spent_and_last(events: Events, task_id: str) -> tuple[Decimal, Decimal]:
+    """What the task's runs have spent since a person last sent it back to the queue or started it over, and
+    what the last of those runs cost, from the runs' attempt_finished events."""
+    page = events.read(0, 5000, task_id=task_id, event_type="attempt_finished,task_retried,task_restarted")
+    spent = last = Decimal(0)
+    for event in page.get("events") or []:
+        if event["event_type"] in ("task_retried", "task_restarted"):
+            spent = last = Decimal(0)
+        else:
+            last = Decimal(str((event.get("payload") or {}).get("spent_usd") or 0))
+            spent += last
+    return spent, last
+
+
+def spent_so_far(events: Events, task_id: str) -> Decimal:
+    """What the task's runs have spent since a person last sent it back to the queue or started it over. A
+    recovered task's next workflow counts it against the task's spend limit, so a recovery never gives a task
+    its limit to spend again. The Task Manager's own start over is a drive, so it keeps the count."""
+    return spent_and_last(events, task_id)[0]
 
 
 def _standings() -> dict[str, standing.Standing]:
