@@ -235,7 +235,7 @@ test("with filing off the page says why and links to the settings that fix it", 
   expect(within(off).getByRole("link", { name: "Fix the settings" }).getAttribute("href")).toBe("/config?kind=system_health");
 });
 
-test("Needs you's File the issue files the problem it names", async () => {
+test("Needs you's File an issue files the problem it names", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
   serve(sent, () => LIST);
   const done = vi.fn();
@@ -246,7 +246,7 @@ test("Needs you's File the issue files the problem it names", async () => {
       </MemoryRouter>
     </MantineProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "File the issue" }));
+  fireEvent.click(screen.getByRole("button", { name: "File an issue" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/file", method: "POST", body: null }]));
   await waitFor(() => expect(done).toHaveBeenCalled());
 });
@@ -263,7 +263,7 @@ test("a row says when its issue is gone or closed, and why its last filing faile
   expect(second.textContent).toContain("no such project");
 });
 
-test("Needs you's File the issue says why when the planner refuses, beside the button", async () => {
+test("Needs you's File an issue says why when the planner refuses, beside the button", async () => {
   serve([], () => LIST, true);
   render(
     <MantineProvider theme={theme}>
@@ -272,7 +272,7 @@ test("Needs you's File the issue says why when the planner refuses, beside the b
       </MemoryRouter>
     </MantineProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "File the issue" }));
+  fireEvent.click(screen.getByRole("button", { name: "File an issue" }));
   expect(await screen.findByText(/a dismissal needs a reason/)).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open System health" }).getAttribute("href")).toBe("/sysadmin/health");
 });

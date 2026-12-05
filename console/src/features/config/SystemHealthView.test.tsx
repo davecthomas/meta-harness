@@ -60,7 +60,7 @@ function show(document: Record<string, any> = DOC, reasons: string[] = [], label
     if (url === "/v1/repos") return respond({ repos: [{ name: "o/r" }] });
     if (url.startsWith("/v1/sysadmin/health-preview")) {
       const high = url.includes("per_day=20") ? [] : [{ signature: "s-1", service: "planner", says: "could not write its update", high_now: false }];
-      return respond({ high, defects: 4 });
+      return respond({ high, defects: 4, earlier: url.includes("per_day=20") ? 2 : 0 });
     }
     return respond({});
   });
@@ -205,7 +205,9 @@ test("when a defect is high reads as one sentence, each line with its number, un
 
 test("the lines for a high defect show what they would make high this week, before a save", async () => {
   show();
-  expect((await screen.findByTestId("high-preview")).textContent).toBe("With these values, 0 of this week's 4 defects are high.");
+  expect((await screen.findByTestId("high-preview")).textContent).toBe(
+    "With these values, 0 of this week's 4 defects are high.2 more are high now from earlier. A defect stays high for a day after it goes quiet.",
+  );
   cleanup();
   show({ ...DOC, high: { per_day: 5, spread: 3, hours: 6 } });
   const preview = await screen.findByTestId("high-preview");

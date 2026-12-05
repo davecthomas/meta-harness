@@ -75,7 +75,7 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
             <Group gap="lg">
               <InlineField
                 kind="select"
-                label="Planner's tone of voice"
+                label="Planner's tone"
                 value={doc.voice?.tone ?? "casual"}
                 data={TONES}
                 changed={changed(s, ["voice", "tone"])}

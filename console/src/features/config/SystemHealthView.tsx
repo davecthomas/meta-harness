@@ -66,6 +66,11 @@ function HighPreview({ high }: { high?: Record<string, unknown> }) {
           ? "No defects this week to try these values on."
           : `With these values, ${n} of this week's ${found.defects} ${found.defects === 1 ? "defect is" : "defects are"} high${n ? ":" : "."}`}
       </Text>
+      {!!found.earlier && (
+        <Text size="sm" c="dimmed" data-testid="high-earlier">
+          {found.earlier === 1 ? "1 more is" : `${found.earlier} more are`} high now from earlier. A defect stays high for a day after it goes quiet.
+        </Text>
+      )}
       {found.high.slice(0, 5).map((p) => (
         <Anchor key={p.signature} component={Link} to="/sysadmin/health" size="sm" lineClamp={1}>
           {p.service}: <Said raw={p.says} inline />

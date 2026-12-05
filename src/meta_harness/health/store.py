@@ -907,7 +907,11 @@ def preview(conn: psycopg.Connection, lines: rules.Lines, now: datetime | None =
         for p in found
         if rules.priority(rules.DEFECT, week.get(p["signature"], []), lines, now).priority == rules.HIGH
     ]
-    return {"high": high, "defects": len(found)}
+    made = {p["signature"] for p in high}
+    # The defects the Health page shows as high that these lines alone would not make high: one stays high for a
+    # day after its lines stop holding (rules.priority). Said beside the count, so the two pages agree.
+    earlier = sum(1 for p in found if p["priority"] == rules.HIGH and p["signature"] not in made)
+    return {"high": high, "defects": len(found), "earlier": earlier}
 
 
 def one(conn: psycopg.Connection, signature: str, now: datetime | None = None) -> dict[str, Any]:

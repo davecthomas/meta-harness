@@ -546,3 +546,55 @@ def test_a_health_needs_title_is_plain_words_and_never_a_cut_log_line() -> None:
         assert line in need["what"], "the sentence keeps the line, which the page cleans and folds under Details"
     told = {**problem, "summary": "The console could not read the list of users. Sign-ins still work."}
     assert actions.file_need(told)["title"] == "The console could not read the list of users"
+
+
+def test_a_health_need_says_the_plain_summary_and_counts_a_quiet_problem_by_the_week() -> None:
+    """On 2026-12-05 each need read "The tasks logged this 0 times in the last day:" and then a raw log line."""
+    line = "task t-4fc68a0b77cf is review_unresolved (was running): the review loop stopped: Blocked: the deslop stage"
+    quiet = {"service": "tasks", "message": line, "signature": "s-2", "counts": {"day": 0, "week": 28}}
+    for need in (actions.file_need(quiet), actions.fix_need(quiet)):
+        assert need["what"].startswith("The tasks logged this 28 times in the last week: ")
+    summary = "A review stopped because its summary could not be posted. The task waits for a person"
+    told = {**quiet, "summary": summary}
+    assert actions.file_need(told)["what"] == f"{summary}. File it as an issue so it can be fixed."
+    assert actions.fix_need(told)["what"] == f"{summary}. Its issue is filed. Start a goal to fix it."
+    back = actions.fix_need({**told, "refiled": "regressed", "regressed": {"seen": 2}})["what"]
+    assert back == (
+        f"{summary}. The tasks logged it 2 times after its fix was deployed. Its issue is open again. "
+        "Start a goal to fix it."
+    )
+    for need in (actions.file_need(told), actions.fix_need(told), actions.fix_need({**told, "held": "no slot"})):
+        assert line not in need["what"], "the log line stays on the Health page, under Details"
+
+
+def test_one_failure_several_services_logged_is_asked_about_once() -> None:
+    """On 2026-12-05 Needs you asked to file one task's unresolved review twice: the task service's line and the
+    run service's, each a problem of its own."""
+
+    def problem(signature: str, service: str, week: int, tasks: list[str], seen: str, **more) -> dict:
+        return {
+            "signature": signature,
+            "service": service,
+            "kind": "defect",
+            "priority": "high",
+            "state": "suggested",
+            "message": f"task {tasks[0]} is review_unresolved",
+            "counts": {"day": 0, "week": week},
+            "tasks": tasks,
+            "last_seen": seen,
+            "buttons": ["file_issue"],
+            **more,
+        }
+
+    by_tasks = problem("s-tasks", "tasks", 28, ["t-1", "t-2"], "2026-12-04T15:01:00+00:00")
+    by_runs = problem("s-runs", "run service", 15, ["t-1"], "2026-12-04T15:02:10+00:00")
+    other = problem("s-other", "planner", 3, ["t-9"], "2026-12-04T15:02:00+00:00")
+    later = problem("s-later", "run service", 2, ["t-1"], "2026-12-04T18:00:00+00:00")
+    asked = actions.for_health([by_tasks, by_runs, other, later], filing="ask")
+    assert [need["signature"] for need in asked] == ["s-tasks", "s-other", "s-later"]
+    # The one that stands for it keeps doing so once it is filed, so the other is not asked next.
+    filed = {**by_tasks, "state": "filed"}
+    assert [need["signature"] for need in actions.for_health([filed, by_runs], filing="ask")] == []
+    # A normal problem stands for no high one.
+    normal = {**by_tasks, "priority": "normal"}
+    assert [need["signature"] for need in actions.for_health([normal, by_runs], filing="ask")] == ["s-runs"]

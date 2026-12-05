@@ -29,7 +29,7 @@ import httpx
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, outbound
+from meta_harness import db, outbound, user_keys
 from meta_harness.health import filing, rules, spend, starting, store
 from meta_harness.health import settings as health_settings
 
@@ -245,7 +245,8 @@ async def _one(problem: dict[str, Any], transport: httpx.AsyncBaseTransport | No
         )
     except Exception as err:  # noqa: BLE001 - one problem's failure never ends the pass
         await asyncio.to_thread(_failed, signature, err, now)
-        if getattr(err, "sent", True):
+        # A call refused before it left (no payer named, no key) cost nothing.
+        if getattr(err, "sent", not isinstance(err, (user_keys.NoPayer, user_keys.NoKeys))):
             # The gateway gives no cost for a call that failed once sent: it is counted at a fixed margin.
             await asyncio.to_thread(spend.record, signature, spend.SUMMARY_FAILED, spend.FAILED_SUMMARY_USD, now)
         return False

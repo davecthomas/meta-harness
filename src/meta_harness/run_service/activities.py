@@ -182,10 +182,15 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         repo = request.repo or (ticket.repo if ticket else "")
         code_host.check_repo(repo)
     except code_host.CodeHostError as err:
-        # A code host that did not answer is named as the outside system it is, so the failure is not read as
-        # a wrong setting (outside.mark).
-        named = outside.mark(str(err), outside.classify(err))
-        raise ApplicationError(named, type="HarnessConfigError", non_retryable=not err.retryable) from err
+        # A code host that did not answer is an outage, raised as the code host's error and named as the outside
+        # system it is: raised as a wrong setting, its recorded cause read as a permanent configuration failure
+        # and the task asked a person (failures.CAUSES). A refusal for good (no such repo, no access) is a setting.
+        system = outside.classify(err)
+        raise ApplicationError(
+            outside.mark(str(err), system),
+            type="CodeHostError" if system is not None else "HarnessConfigError",
+            non_retryable=not err.retryable,
+        ) from err
     if request.title:
         title, description, checks = request.title, request.task.strip() or request.title, request.checks
     elif ticket:
