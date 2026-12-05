@@ -36,6 +36,7 @@ from meta_harness.planner import (
     split_rule,
     splits,
     store,
+    stuck_causes,
 )
 from meta_harness.planner.drafting import PLANNER_CONFIG_PATH
 from meta_harness.planner.tracker import Issue, ref_for, task_text
@@ -139,6 +140,7 @@ def prompt(
     previous: list[dict[str, Any]] | None,
     issues: list[Issue] | None = None,
     spec: dict[str, Any] | None = None,
+    stuck: list[tuple[str, str, str]] | None = None,
 ) -> str:
     """What the planning task is asked: the goal, its repos, the specification it was created with if it has
     one, the issues it already has, and the rules for the plan. A replan adds the operator's note and the plan
@@ -160,6 +162,7 @@ def prompt(
     ]
     if spec:
         lines += specs.prompt_lines(spec, int(settings().get("spec_chars", specs.PROMPT_CHARS)))
+    lines += stuck_causes.lines(stuck or [])
     if issues:
         config = settings()
         chars = int(config.get("issue_chars", ISSUE_CHARS))
@@ -385,7 +388,14 @@ async def start(
             task_type="plan",
             priority=goal["priority"],
             title=f"Plan: {goal.get('title') or goal['statement']}"[:300],
-            description=prompt(goal, note, before, issues, await asyncio.to_thread(specs.of, goal["id"])),
+            description=prompt(
+                goal,
+                note,
+                before,
+                issues,
+                await asyncio.to_thread(specs.of, goal["id"]),
+                await asyncio.to_thread(stuck_causes.recent, list(goal["repos"])),
+            ),
             acceptance_checks=[],
             goal_id=goal["id"],
             # Every planning model in order (AI models, Plan a goal): the next is tried when a run on the

@@ -1822,12 +1822,21 @@ Assertive and YOLO, it also ends a hold for a task's own limit that it can't rai
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
 | `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
 
-**Stuck tasks in System health.** When a task's standing changes to a stuck situation, or to set aside, the
-Task Manager logs it once as a defect (`supervisor/stops.py`). The line's template holds the situation it stopped
-in, so System health keeps one problem for each cause, counts the tasks it named, and offers File issue and Fix it.
+**Stuck tasks in System health.** The Task Manager logs a stuck task once as a defect (`supervisor/stops.py`): one
+it sets aside, or one it hands to a person in a stuck situation. The line's template holds the situation it stopped
+in, so System health keeps one problem for each cause. Its card counts the tasks it named and what they spent, and
+offers File issue and Fix it. The next planning run for a repo gets that repo's stops of the last two weeks, as data
+between random markers (`planner/stuck_causes.py`).
+
+**A task that loosens a guard.** The planning run asks about a task that removes or loosens a check, a limit or a
+review: a gap that starts `Loosens a guard:` (`plans.GUARD_GAP`). While one is open the plan offers no approval at
+any autonomy, YOLO too, the approve route refuses it, and Needs you shows Answer the plan's question. Fine as
+planned is do it as asked; a choice plans again with that answer. Both are on the plan's record.
 
 **What a budget hold names.** A budget hold's reason names what the next run is for, such as "a fix for what the
-security review found (fix run 3)". A running task with a hold shows the label Waiting.
+security review found (fix run 3)". A running task that holds shows what it waits for and who acts
+(`shownStatus.ts` `waitingStatus`): Muxxy is raising its budget, Needs more budget, You can dismiss findings, A
+person is reviewing, or Needs your approval.
 
 **The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
 held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
