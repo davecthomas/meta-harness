@@ -245,7 +245,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             readOnly={s.readOnly}
             onCommit={(on) => s.stage(["suggestions"], on)}
           />,
-          "Whether Muxxy offers to file and fix the defects its services log.",
+          "On: Muxxy offers to file and fix the defects its own services log.",
         ],
         [
           "Filing an issue",
@@ -259,7 +259,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             readOnly={s.readOnly}
             onCommit={(v) => v && s.stage(["file_issues"], v)}
           />,
-          "Whether Muxxy asks before it files an issue for a high defect.",
+          "Applies to high defects.",
         ],
         [
           "Starting a fix",
@@ -273,7 +273,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             readOnly={s.readOnly}
             onCommit={(v) => v && s.stage(["auto_start"], v)}
           />,
-          "Whether a goal to fix a filed high defect starts on its own.",
+          "Applies to a high defect once its issue is filed.",
         ],
         [
           "Issue tracker",
@@ -301,7 +301,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
               />
             )}
           </Group>,
-          "Where Muxxy files System health issues.",
+          "Muxxy files each System health issue here.",
         ],
         // A tracker with no projects has no issue types either.
         ...(takesProject
@@ -309,14 +309,14 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
               [
                 "Issue type",
                 <ListField label="Issue type" what="issue type" where={where} path={["issue_type"]} staging={s} list={issueTypes} empty="Not set" />,
-                "The type each System health issue gets.",
+                "Muxxy files each System health issue as this type.",
               ] as [string, ReactNode, string],
             ]
           : []),
         [
           "Label",
           <ListField label="Label" what="label" where={where} path={["label"]} staging={s} list={labels} empty="Not set" />,
-          `The one label each System health issue gets. Muxxy creates ${SHIPPED_LABEL} when the tracker lacks it.`,
+          `Each System health issue gets this one label. Muxxy creates ${SHIPPED_LABEL} when the tracker lacks it.`,
         ],
         [
           "Assignee",
@@ -333,12 +333,12 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
               </Text>
             )}
           </Stack>,
-          "Who System health issues are assigned to.",
+          "Muxxy assigns each System health issue to this person.",
         ],
         [
           "Repo",
           <Text size="sm" c={repo ? undefined : "dimmed"} data-testid="own-repo">
-            {repo || (ownRepo.error ? "Not known: the Health page could not be read" : ownRepo.choices === null ? "Loading…" : "Not registered yet")}
+            {repo || (ownRepo.error ? "Not known: the Muxxy Health page could not be read" : ownRepo.choices === null ? "Loading…" : "Not registered yet")}
           </Text>,
           "A System health goal changes the repo Muxxy runs from. Until it is registered under Repos, System health is off.",
         ],
@@ -392,7 +392,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["monthly_budget"], dollars(v))}
           />,
-          "The most System health may spend by itself in a month. Each goal's budget is the task policy's max_goal_usd.",
+          "The most System health may spend in a month on its summaries and on fixes it starts by itself. Each fix goal also has the task policy's limit for one goal.",
         ],
         [
           "Time zone",
@@ -407,12 +407,12 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             readOnly={s.readOnly}
             onCommit={(v) => s.stage(["schedule"], { ...schedule, timezone: v ?? SCHEDULE.timezone })}
           />,
-          "The zone the two windows' hours are in.",
+          "Off hours and Quiet hours are in this time zone.",
         ],
         ...(
           [
-            ["off_hours", "Off hours", "Fix goals may also use task slots users leave free, and a fix's pull request merges only then."],
-            ["quiet", "Quiet hours", "While no user's task runs, fix goals may use every task slot."],
+            ["off_hours", "Off hours", "Every day in these hours, fix goals may also use task slots no user is using, and their pull requests merge. At other times they use only the slots kept for System health, and nothing merges."],
+            ["quiet", "Quiet hours", "Every day in these hours, fix goals may use every task slot, as long as no user's task is running."],
           ] as const
         ).map(([name, label, help]): [string, ReactNode, string] => [
           label,
@@ -442,7 +442,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             {changed(s, ["level"]) && <Badge size="xs" color="yellow" variant="light" tt="none" w="fit-content">not saved</Badge>}
             {s.reasons("level").map((r) => <Text key={r} size="xs" c="red">{r}</Text>)}
           </Stack>,
-          "How much a System health goal does without asking, as for any goal. At Assertive and YOLO its pull requests merge on their own.",
+          "How much a fix goal does without asking. At Assertive and YOLO its pull requests merge on their own.",
         ],
       ]}
     />

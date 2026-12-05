@@ -959,7 +959,7 @@ def dismiss(
             raise Refused(
                 f"the problem is {problem['state']}, and only a suggested, filed or fixing one, or a fix that waits on "
                 f"its deploy or came back, is dismissed. "
-                "Read the Health page again for its state"
+                "Read the Muxxy Health page again for its state"
             )
         conn.execute(
             "UPDATE planner.health_problem SET state = 'dismissed', dismissed_for = %s, dismissed_until = %s, "
@@ -1001,7 +1001,7 @@ def undismiss(
         if problem["state"] != rules.DISMISSED:
             raise Refused(
                 f"the problem is {problem['state']}, not dismissed, so there is no dismissal to undo. "
-                "Read the Health page again for its state"
+                "Read the Muxxy Health page again for its state"
             )
         from meta_harness.planner.store import OPEN_GOAL_STATUSES
 

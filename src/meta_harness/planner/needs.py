@@ -250,7 +250,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read System health's problems: %s", err, extra={"problem": "defect"})
             # An empty list must not read as a clean one: the Health page itself says what it cannot read.
-            what = "The planner could not read System health's problems. The Health page says why."
+            what = "The planner could not read System health's problems. The Muxxy Health page says why."
             found.append({**actions.health_need(what, "Cannot read System health", "health:unread"), "goal": ""})
     # Held work is in no need, whatever listed it: the served list is the last word.
     waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}

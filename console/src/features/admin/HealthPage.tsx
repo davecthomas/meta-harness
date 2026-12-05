@@ -75,7 +75,7 @@ export function HealthPage() {
 
   return (
     <>
-      <PageHeader title="Health" />
+      <PageHeader title="Muxxy Health" />
       <ErrorAlert error={error} />
       {list && !list.suggestions && (
         <Group gap="sm" mb="sm" data-testid="health-suggestions-off">

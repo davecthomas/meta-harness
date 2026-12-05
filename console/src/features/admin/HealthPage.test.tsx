@@ -700,7 +700,7 @@ test("an address opens the page with its search and filters, and one that matche
   draw("/sysadmin/health?view=all&q=nothing-names-this");
   const none = await screen.findByTestId("health-no-match");
   expect(none.textContent).toContain("No problems match.");
-  expect(screen.getByRole("heading", { level: 2, name: "Health" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Muxxy Health" })).toBeTruthy();
   fireEvent.click(within(none).getByRole("button", { name: "Clear filters" }));
   await waitFor(() => expect(signatures()).toEqual(["sig-a"]));
   expect((screen.getByRole("textbox", { name: "Search problems" }) as HTMLInputElement).value).toBe("");
