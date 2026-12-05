@@ -56,113 +56,43 @@ Each class gets a module that is the only door to that service. The door:
    it.
 6. **Is enforced.** A check over the source fails a file outside the module that reaches the service directly.
 
-## The interfaces
+## Order, and why
 
-### AI services
+The order is by layer: a class comes after every class it calls. The foundations are built first, each once, and
+every later class reuses them. Where two classes sit on the same layer, the one whose missing rule does more harm
+goes first. Work context is third for that reason: it needs only errors, and its two fail-open defaults are closed
+before anything else moves onto it.
 
-One module, `meta_harness/ai`, for every way Muxxy reaches a model.
+Each class has a short spec in `docs/specs/service-classes/`. It gives the problem, the scope, the pattern and a
+hint at the interface. The design inside the interface is the implementer's.
 
-- `ai.ask(work, job, prompt, schema)` for a structured answer, `ai.write(work, job, prompt)` for prose,
-  `ai.hear(work, audio)` for speech, `ai.embed(work, texts)` for vectors.
-- The job (`config/ai_models.py`) decides the model and its fallbacks. `work` decides whose key is used.
-- Each call is checked against the spend limit before it is sent and recorded after.
-- Prose a person will read goes through the writing rules inside the call.
-- One `AiError`. The twelve per-feature error classes go.
-- The run sandbox's grants are issued by the same module, so one place knows every path to a model.
+| # | Class | Pattern | Built on |
+|---|---|---|---|
+| 1 | [Errors](service-classes/01-errors.md) | Small class hierarchy, one translator | nothing |
+| 2 | [Settings](service-classes/02-settings.md) | One typed object per service | 1 |
+| 3 | [Work context](service-classes/03-work-context.md) | Required value object, named constructors | 1 |
+| 4 | [Outbound HTTP](service-classes/04-outbound-http.md) | Client factory keyed by service | 1, 2 |
+| 5 | [Database access](service-classes/05-database.md) | Connection helper, scoped query helper | 1, 2, 3 |
+| 6 | [Calls between services](service-classes/06-service-clients.md) | Thin typed clients | 1 to 4 |
+| 7 | [Spend](service-classes/07-spend.md) | Append-only ledger, chain of limit rules | 1, 2, 3, 5 |
+| 8 | [AI services](service-classes/08-ai-services.md) | Facade | 1 to 4, 7 |
+| 9 | [Code host](service-classes/09-code-host.md) | Interface with an adapter | 1 to 4 |
+| 10 | [Background passes](service-classes/10-background-passes.md) | Registered job runner | 1, 2, 3, 5 |
+| 11 | [Inbound API](service-classes/11-inbound-api.md) | Injected dependencies, the error translator | 1, 3 |
+| 12 | [Console loading](service-classes/12-console-loading.md) | One data hook | 11 |
 
-### Spend
+Each class is finished, with every caller moved and its check on, before the next one starts.
 
-One ledger and one limit check, `meta_harness/spend`.
+## Tests
 
-- `spend.allow(work, purpose, expected)` answers yes or the reason no, from the limits that apply: the goal's, the
-  user's, the feature's, the month's.
-- `spend.record(work, purpose, usd)` writes one row. Costs by goal, by day and by feature are read from that ledger.
-- Only `ai` and the run service call it. A feature has no spend code.
+A rule is tested once, where it lives. Today each feature's tests prove again that its own copy retries, refuses a
+bad status, names a payer, holds a limit and words its failure. Once a class has its interface:
 
-### Work context
+- The interface has the full tests: every failure, every limit, every kind of caller.
+- A feature's tests cover what the feature decides, with the interface replaced by a fake that the class ships.
+- Tests that only proved a feature's copy of a shared rule are deleted with the copy.
 
-One value, `Work`, passed explicitly.
-
-- It holds who the work is for, who pays and who it acts as on the code host.
-- It is made three ways: from a signed-in request, from a goal, or as the deployment's own work, by name.
-- `ai`, the code host, the trackers and every query for users' rows take it. The five hidden values and the three
-  startup hooks go.
-
-### Outbound HTTP
-
-One client builder, `meta_harness/http`, on top of `retrying`.
-
-- A caller names the service it is calling and gets a client with that service's address, credentials, timeout and
-  retry policy.
-- An answer is returned as data or raised as one `Unreachable` or `Refused` error naming the service, with the
-  remedy. No caller reads a status code.
-- Outages are reported to `outside` from here.
-
-### Errors
-
-One error family and one path to a person.
-
-- `MuxxyError(what, do, kind)`: what happened, what to do, and whether it is the user's to fix, a setting, an
-  outside system or a fault in Muxxy.
-- One handler turns it into the API's answer, with its status from its kind. Routes raise the error and never an
-  `HTTPException`.
-- The same error, logged, carries its problem mark from its kind, so Muxxy Health needs no per-call marking.
-- The console draws it through one component.
-
-### Background passes
-
-One runner, `meta_harness/passes`.
-
-- A pass is registered with its name, how often it runs, and the `Work` it runs as.
-- The runner times it, catches its failure, records it once with its reason, and says on the page that shows the
-  pass's results when it last ran and why it last failed.
-- No feature writes a loop or a catch-all.
-
-### The rest
-
-- **Code host.** One `CodeHost` interface taking `Work`, with GitHub as its adapter, as trackers have.
-- **Calls between services.** The three clients become the only way one service calls another, built on `http`.
-- **Settings.** One typed read for each setting. The environment is read in one module.
-- **Database.** One way to open a connection, and one query helper that scopes users' rows from `Work`.
-- **Inbound API.** Routes declare what they need and return data. Sign-in, `Work` and errors are supplied.
-- **Console.** One hook for loading and refreshing data in place of each page's own effect and timer.
-
-## Priority and pattern
-
-Ranked by the harm a missed rule does and how many callers can miss it. The pattern is the one that fits the need,
-and it differs by class.
-
-| # | Class | Why this rank | Pattern | Why this pattern |
-|---|---|---|---|---|
-| 1 | Work context | Two defaults fail open: every user's rows, and writes as the GitHub App | A required value object, built only by three named constructors | The need is a fact that must travel with the work. An object passed as an argument cannot be forgotten; a hidden value can |
-| 2 | AI services | 12 copies, no shared limits, the fault that started this | A facade: one small module with four functions | The gateway already hides the providers, so adapters would add nothing. Callers need one simple front |
-| 3 | Spend | Money, and 9 of 12 AI callers have no limit | An append-only ledger and a chain of limit rules | Limits stack (goal, user, feature, month) and each can say no. One ledger makes every cost report agree |
-| 4 | Errors | 305 hand-written failure answers decide what a person reads | A small class hierarchy, a base and four kinds, with one translator at the API edge | The kinds differ in who fixes them, which is what subclasses are for. One translator keeps wording and status in one place |
-| 5 | Background passes | A failed pass is silent, which hid the summaries for a day | A registered job runner | Every pass has the same life: start, time, catch, record, wait. Only the body differs |
-| 6 | Outbound HTTP | 37 clients, each reading status and choosing timeouts | A client factory keyed by service name, wrapping the retry transport | The differences between services are data (address, key, timeout), so they belong in a table, not in code |
-| 7 | Code host | Identity is hidden, and two interfaces overlap | An interface with an adapter, as trackers have | A second host is plausible, and the tracker design is proven here |
-| 8 | Database rows by user | Each query adds its own filter | A query helper that takes `Work` | The filter is the same rule everywhere and should be written once |
-| 9 | Settings | 120 direct reads of the environment | One typed settings object per service, read at startup | A setting has a name, a type and a default. Reading it in one place lets startup check all of them |
-| 10 | Calls between services | Addresses read in 33 places | Thin typed clients built by the HTTP factory | Three clients exist. The work is moving callers onto them |
-| 11 | Inbound API | Per-route failure answers | Injected dependencies for sign-in and `Work`, plus the error translator | The framework already supports this. No new structure is needed |
-| 12 | Console loading | 290 effects and 25 timers | One data hook | Loading, refreshing and failing are the same on every page |
-
-Trackers, text for people and retries stay as they are. Events needs only its four duplicate interfaces replaced by
-the one in `events/client.py`.
-
-## Order of work
-
-Priority says what matters most. The build order differs where one class depends on another. Each step ends with
-every caller moved and the check turned on.
-
-1. Work context, starting with the two fail-open defaults.
-2. Errors, since every later interface raises them.
-3. Outbound HTTP.
-4. Spend.
-5. AI services, on top of 1 to 4.
-6. Background passes.
-7. Code host, then database rows by user.
-8. Settings, calls between services, inbound API, console loading.
+The suite is 3,707 tests on 2026-12-05. How many go is measured class by class as each one lands.
 
 ## Checks
 
