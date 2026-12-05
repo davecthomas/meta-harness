@@ -57,6 +57,11 @@ export interface HealthProblem {
   dismissed: { for: string; until: string | null; reason: string; by: string } | null;
   // What the Logs page searches for to show it.
   search: string;
+  // A few plain sentences on what broke and what it affects, for a defect or an outage that needs Muxxy; empty
+  // until the planner writes one, and while the problem does not qualify.
+  summary: string;
+  // What happens next, written by the planner from where the problem stands now; shown with a summary.
+  next_step: string;
   // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.
   attention: boolean;
   // The buttons its row offers, decided by the planner from its state and whether filing is on.
@@ -116,6 +121,8 @@ export interface HealthList {
   // The title of each task and goal a problem names, by its id, with a task's short name after its title: what the
   // page's search finds a problem by.
   titles: Record<string, string>;
+  // Why summaries wait, and the configuration kind that lifts it; empty when none waits.
+  summaries_wait: { why: string; config: string };
 }
 
 // The admin feature's calls; src/api.ts spreads them into `api`.

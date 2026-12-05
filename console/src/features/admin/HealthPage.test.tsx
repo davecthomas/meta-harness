@@ -15,7 +15,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", attention: false, buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
+  search: "goal g-073fb2a27c1c reached its cap", summary: "", next_step: "", attention: false, buttons: ["dismiss", "open_logs"], issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
 });
 
 const LIST: HealthList = {
@@ -27,6 +27,7 @@ const LIST: HealthList = {
   filing: { mode: "ask", off_because: "" },
   auto_start: "off",
   titles: {},
+  summaries_wait: { why: "", config: "" },
   problems: [
     problem({}),
     problem({ signature: "sig-setup", kind: "setup", priority: "normal", state: "seen", message: "the GitHub App lacks a permission", buttons: ["open_logs"], goals: [] }),
@@ -411,6 +412,32 @@ test("a card's top line says its priority, kind and state, its counts and dates 
   expect(within(seen).getByText(shortWhen(first)).getAttribute("title")).toContain("2026");
   fireEvent.click(within(card).getByRole("button", { name: "Show all" }));
   expect(within(card).getByRole("button", { name: "Show less" })).toBeTruthy();
+});
+
+test("a card opens with its summary above the log line, which is dimmed; one with none shows no gap", async () => {
+  const summary = "Goal updates stop once a goal hits its cap. A sysadmin can file an issue.";
+  const next = "A sysadmin can file an issue for it here, so a fix can start.";
+  serve([], () => ({ ...LIST, problems: [problem({ summary, next_step: next }), problem({ signature: "sig-b" })] }));
+  draw();
+  const [said, plain] = await screen.findAllByTestId("health-problem");
+  const shown = within(said).getByTestId("health-summary");
+  expect(shown.textContent).toBe(summary + next);
+  expect(within(said).getByTestId("health-next-step").textContent).toBe(next);
+  const message = within(said).getByText(/reached its cap/);
+  // The summary stands before the log line.
+  expect(shown.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(message.getAttribute("style") ?? "").toContain("dimmed");
+  expect(within(plain).queryByTestId("health-summary")).toBeNull();
+  expect(within(plain).getByText(/reached its cap/).getAttribute("style") ?? "").not.toContain("dimmed");
+});
+
+test("while summaries wait the page says why, with a button to the settings that lift it", async () => {
+  const why = "System health spent $9.99 of its $10.00 monthly_budget this month. Raise monthly_budget under Configuration, System health";
+  serve([], () => ({ ...LIST, summaries_wait: { why, config: "system_health" } }));
+  draw();
+  const line = await screen.findByTestId("health-summaries-wait");
+  expect(line.textContent).toContain("Summaries wait: System health spent $9.99");
+  expect(within(line).getByRole("link", { name: "Open the settings" }).getAttribute("href")).toBe("/config?kind=system_health");
 });
 
 test("a short message has no Show all", async () => {

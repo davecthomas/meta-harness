@@ -36,6 +36,7 @@ def _serve(tracker) -> Iterator[TestClient]:
     now = datetime.now(UTC)
     with db.connect(autocommit=True) as conn:
         conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
+        conn.execute("UPDATE planner.health_cursor SET summary_held = NULL, summary_held_config = NULL")
         for signature, level, mark in (("sig-err", "ERROR", None), ("sig-setup", "WARNING", "setup")):
             conn.execute(
                 "INSERT INTO planner.health_problem (signature, service, logger, level, path, line, message, mark, "
@@ -92,6 +93,8 @@ def test_the_sysadmin_reads_each_problem_with_its_buttons_and_what_its_choices_a
     assert found["kinds"] == list(rules.KINDS) and found["dismiss_for"] == ["day", "week", "good"]
     # The message is served as it was logged, ids and all: the sysadmin reads it on the card.
     assert err["message"] == "could not write the update" and found["titles"] == {}
+    # Why summaries wait, as the last sweep recorded it: nothing here.
+    assert found["summaries_wait"] == {"why": "", "config": ""}
 
 
 def test_the_page_finds_a_problem_by_the_titles_of_what_it_names(client: TestClient) -> None:

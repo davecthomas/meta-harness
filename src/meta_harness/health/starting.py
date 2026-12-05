@@ -179,6 +179,14 @@ def _spend(conn: psycopg.Connection, since: datetime) -> tuple[Decimal, Decimal]
     return goals_spent + Decimal(str(other[0] if other else 0)) + spend.since(conn, since), left
 
 
+def month_spend(conn: psycopg.Connection, drafting: Decimal, now: datetime) -> tuple[Decimal, Decimal]:
+    """What System health spent this calendar month (UTC), drafting included, and what its open goals may still
+    spend: what `monthly_budget` is held against, by an automatic start and by a summary (health/summary.py).
+    drafting: what the drafts filed this month before health/spend.py's record cost (month_drafting)."""
+    spent, left = _spend(conn, _month_start(now))
+    return spent + drafting, left
+
+
 def limit(conn: psycopg.Connection, health: health_settings.Settings, drafting: Decimal, now: datetime) -> str | None:
     """Which limit holds the next automatic start, besides system_parallel (fixing.start's), saying what to do; None
     when one may start. drafting: what the drafts filed this month before health/spend.py's record cost."""
@@ -199,8 +207,7 @@ def limit(conn: psycopg.Connection, health: health_settings.Settings, drafting: 
         )
     if late := harvest_holds(conn, now):
         return late
-    spent, left = _spend(conn, _month_start(now))
-    spent += drafting
+    spent, left = month_spend(conn, drafting, now)
     one = ceiling(health)
     if spent + left + one > health.monthly_budget:
         return (
@@ -246,7 +253,7 @@ def _still_filed(signature: str) -> bool:
     return row is not None
 
 
-def _drafting(events: Any, now: datetime) -> tuple[Decimal, str | None]:
+def month_drafting(events: Any, now: datetime) -> tuple[Decimal, str | None]:
     """What the drafts filed this month before health/spend.py's record cost, and why every start waits when that
     cannot be read."""
     since = _month_start(now)
@@ -278,7 +285,7 @@ def run(events: Any, health: health_settings.Settings, now: datetime | None = No
             candidates = _candidates(conn)
         if not candidates:
             return started
-        drafting, unread = _drafting(events, now)
+        drafting, unread = month_drafting(events, now)
         for problem in candidates:
             signature = str(problem["signature"])
             if why := store.auto_hold(problem) or unread:
