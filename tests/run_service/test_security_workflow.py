@@ -167,3 +167,32 @@ async def test_a_merge_with_no_verdict_merges_nothing_and_is_the_task_managers(e
     assert "gave no verdict, so it did not merge" in result.outcome_reason and task.holds == []
     assert REVIEWER_B.label not in result.outcome_reason, "no model in what a person reads"
     assert [r.candidate.label for r in script.runs if r.prompt == "security"] == [REVIEWER_A.label, REVIEWER_B.label]
+
+
+async def test_a_second_refusal_of_a_workflow_change_is_a_persons_to_approve(env):  # noqa: F811
+    """The task has one fix run for a refused change. Sent back with more, one task was refused through 13 runs."""
+    script = Script(verdicts=[CLEAN], auto_merge=True, approvals=["d1", "d2"], security=[FAIL, FAIL], security_fixes=1)
+    task = Task(env, script)
+
+    result = await _run(task, lambda handle: _approve(task, handle))
+
+    assert result.outcome == "merged" and len([r for r in script.runs if r.from_run]) == 1, "one fix run"
+    asked = task.holds[0]
+    assert asked.waiting and asked.on == "workflow_change"
+    assert "a security review did not pass its change" in asked.reason and "It leaks a secret" in asked.reason
+    assert asked.reason.endswith("Nothing is pushed until you approve that change")
+
+
+async def test_a_second_refusal_of_a_merge_is_a_persons_and_nothing_sends_it_back(env):  # noqa: F811
+    script = Script(
+        verdicts=[CLEAN, CLEAN], auto_merge=True, fix_commits=["c1"], security=[FAIL, FAIL], security_fixes=1
+    )
+    task = Task(env, script)
+
+    result = await _run(task)
+
+    assert result.outcome == "clean" and script.merge_requests == [], "nothing merged"
+    assert len([p for p in script.prompts if p.kind == "fix"]) == 1, "one fix run"
+    assert "A security review did not pass pull request #7, after the one fix run" in result.outcome_reason
+    last = task.statuses[-1]
+    assert last.reason_kind == "security_refused" and last.reason_facts["found"] == "It leaks a secret"

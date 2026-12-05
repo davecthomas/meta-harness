@@ -23,7 +23,7 @@ LEAKS = {"verdict": "changes", "summary": "It leaks.", "findings": [{"path": WOR
 
 
 def _prompt(change: str, description: str = "Why.") -> str:
-    return security_review.prompt(activities.PROMPTS_DIR, "o/r", "Add CI", description, change)
+    return security_review.prompt(activities.PROMPTS_DIR, "o/r", "Add CI", description, change, activities.HELD_PATHS)
 
 
 def _file(path: str, patch: str | None = "@@\n-a\n+b", sha: str = "s1", **fields) -> dict:
@@ -277,3 +277,62 @@ async def test_the_merge_works_out_what_was_reviewed_again_and_merges_only_that(
     # The base came in and changed none of these files: the same change at a new commit.
     world.heads = ["c3"]
     assert (await world.ask(task, head="c3")).passed and await world.merge(task, "c3") == "merged"
+
+
+def test_the_prompt_lists_the_held_paths_and_passes_a_product_limit_the_task_asks_to_change():
+    """`security-v1` read "weakens a guard" as any limit in the product, and refused one task's change 13 times."""
+    said = _prompt(CHANGE)
+    for path, what in activities.HELD_PATHS.items():
+        assert f"- {path}: {what}." in said
+    assert "is ordinary work when the task asks for the change" in said
+    assert "a ceiling on spending" in said and "whether or not the task asks for it" in said
+    held = ("workflows.py", "tasks/service.py", "owners.py", "auth.py", "supervisor/rules.py", "raise_limit.py")
+    assert all(any(path.endswith(name) for path in activities.HELD_PATHS) for name in held)
+    assert "src/meta_harness/planner/store.py" in activities.HELD_PATHS
+
+
+@pytest.fixture
+def stored(task):
+    """The task as the task service keeps it, which is where its fix runs for a refusal are counted."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, priority, title, description, "
+            "acceptance_checks, status) VALUES (%s, 'test', %s, 'o/r', 'bug', 0, 'Add CI', 'Why.', '[]', 'running')",
+            (task, task),
+        )
+    yield task
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM tasks.task WHERE id = %s", (task,))
+
+
+@pytest.mark.db
+async def test_a_verdict_belongs_to_its_prompt_so_an_earlier_prompts_refusal_is_read_once_more(stored, world):
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO tasks.security_review (task_id, subject, passed, summary, reviewer) "
+            "VALUES (%s, 'd1', false, 'It weakens a guard.', 'harness:pi/b:m')",
+            (stored,),
+        )
+    asked = await world.ask(stored, "d1")
+    assert asked.prompt and not asked.summary, "the earlier prompt's verdict is not this one's"
+
+    kept = await world.keep(stored, "d1", CLEAN)
+    assert kept.passed and await activities.review_passed(stored, "g-1", "d1")
+    assert (await world.keep(stored, "d1", LEAKS)).passed, "this prompt's first verdict stands"
+    kind, said = world.said[0]
+    assert kind == "security_reviewed" and said["template"] == "security-v2"
+
+
+@pytest.mark.db
+async def test_a_refused_change_gets_one_fix_run_until_a_person_acts_on_the_task(stored, world):
+    assert (await world.keep(stored, "d1", LEAKS)).fix is True
+    assert (await world.ask(stored, "d1")).fix is False, "read again, the same refusal has no fix run left"
+    assert (await world.keep(stored, "d2", LEAKS)).fix is False, "and neither has the next one"
+    assert (await world.keep(stored, "d3", CLEAN)).fix is None
+
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE tasks.task SET status = 'failed' WHERE id = %s", (stored,))
+        from meta_harness.tasks import store as task_store
+
+        task_store.requeue(conn, stored, "retry", None, "op@example.com")
+    assert (await world.keep(stored, "d4", LEAKS)).fix is True, "a person's retry gives it one more"

@@ -320,6 +320,10 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} passed, and it changes files that run with Muxxy's own access once merged.",
         "Press Merge if the change to those files is right.",
     ),
+    "security_refused": Kind(
+        "A security review did not pass {pr}, after the one fix run a refusal gets.",
+        "Press Merge if the change is right, or cancel the task.",
+    ),
     "merge_unreviewed": Kind(
         "No model could review {pr}, so you decide whether it merges.",
         "Press Merge if the change is what you want.",

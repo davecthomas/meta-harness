@@ -27,7 +27,10 @@ from psycopg.types.json import Jsonb
 
 from meta_harness.tasks.workflow_changes import MAX_DIFF_CHARS, plainly
 
-TEMPLATE = "security-v1"
+TEMPLATE = "security-v2"
+# How many fix runs a task gets for what a security review refused, until a person acts on the task. A second
+# refusal is a person's: sent back again and again, one task was refused through 13 runs on 2026-12-05.
+FIX_RUNS = 1
 MAX_FINDINGS = 10
 # GitHub lists this many of a pull request's files at most, so a longer list may be cut short.
 MAX_FILES = 3000
@@ -48,21 +51,36 @@ class Verdict:
 
 
 def kept(conn: psycopg.Connection, task_id: str, subject: str) -> Verdict | None:
-    """What was said of exactly this subject before; None when it was not reviewed."""
+    """What this prompt's review said of exactly this subject before; None when it has not read it. A verdict
+    belongs to the prompt that gave it, so a change an earlier prompt judged is read once more."""
     row = conn.execute(
-        "SELECT passed, summary, findings, reviewer FROM tasks.security_review WHERE task_id = %s AND subject = %s",
-        (task_id, subject),
+        "SELECT passed, summary, findings, reviewer FROM tasks.security_review WHERE task_id = %s AND subject = %s "
+        "AND template = %s",
+        (task_id, subject, TEMPLATE),
     ).fetchone()
     return Verdict(bool(row[0]), row[1], list(row[2]), row[3]) if row else None
 
 
 def keep(conn: psycopg.Connection, task_id: str, subject: str, verdict: Verdict) -> None:
-    """Keeps a verdict. The first one for a subject stands: asking again until one passes is no review."""
+    """Keeps a verdict. The first one this prompt gives a subject stands: asking again until one passes is no
+    review. It takes the place of an earlier prompt's."""
     conn.execute(
-        "INSERT INTO tasks.security_review (task_id, subject, passed, summary, findings, reviewer) "
-        "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-        (task_id, subject, verdict.passed, verdict.summary, Jsonb(verdict.findings), verdict.reviewer),
+        "INSERT INTO tasks.security_review AS kept (task_id, subject, passed, summary, findings, reviewer, template) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (task_id, subject) DO UPDATE SET passed = EXCLUDED.passed, "
+        "summary = EXCLUDED.summary, findings = EXCLUDED.findings, reviewer = EXCLUDED.reviewer, "
+        "template = EXCLUDED.template, reviewed_at = now() WHERE kept.template IS DISTINCT FROM EXCLUDED.template",
+        (task_id, subject, verdict.passed, verdict.summary, Jsonb(verdict.findings), verdict.reviewer, TEMPLATE),
     )
+
+
+def take_fix(conn: psycopg.Connection, task_id: str) -> bool:
+    """Takes the task's fix run for a refused change, when it has one left: FIX_RUNS, until a person retries,
+    starts over or merges the task. False when it has none, and the change is then a person's to decide."""
+    row = conn.execute(
+        "UPDATE tasks.task SET security_fixes = security_fixes + 1 WHERE id = %s AND security_fixes < %s RETURNING id",
+        (task_id, FIX_RUNS),
+    ).fetchone()
+    return row is not None
 
 
 def judged(review: dict[str, Any], reviewer: str) -> Verdict:
@@ -80,9 +98,10 @@ def judged(review: dict[str, Any], reviewer: str) -> Verdict:
     return Verdict(passed, summary, findings, reviewer)
 
 
-def prompt(prompts: Path, repo: str, title: str, description: str, change: str) -> str:
+def prompt(prompts: Path, repo: str, title: str, description: str, change: str, held: dict[str, str]) -> str:
     """The review run's prompt. Its markers are made new for each prompt, so no text in the change or the task
-    can be one of them, and every line of the change is shown.
+    can be one of them, and every line of the change is shown. held is the paths that run with the control
+    plane's own authority, each with what it holds: the prompt lists them, so the list has one source.
 
     Raises:
         ReviewError: There is no change to read, or it is too long to read whole.
@@ -97,7 +116,8 @@ def prompt(prompts: Path, repo: str, title: str, description: str, change: str) 
         )
     template = (prompts / f"{TEMPLATE}.txt").read_text(encoding="utf-8")
     task = plainly(f"{title}\n\n{description}")[:20_000]
-    values = {"repo": repo, "mark": secrets.token_hex(8), "task": task, "change": shown}
+    controls = "\n".join(f"- {path}: {what}." for path, what in held.items())
+    values = {"repo": repo, "mark": secrets.token_hex(8), "task": task, "change": shown, "controls": controls}
     return Template(template).substitute(values).strip()
 
 

@@ -513,6 +513,9 @@ class SecurityResult:
     why: str = ""
     subject: str = ""
     prompt: str = ""
+    # For a change that did not pass: whether the task had a fix run left for it, now taken
+    # (security_review.take_fix). False: it is a person's to decide. None on a result from before this was kept.
+    fix: bool | None = None
 
 
 @dataclass

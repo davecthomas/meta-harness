@@ -78,6 +78,7 @@ FLIPS: dict[str, tuple] = {
             "raise_left",
             "over_ceiling",
             "merged_elsewhere",
+            "security_refused",
             "own_limit",
             "split_left",
             "actions_down",
@@ -265,7 +266,7 @@ def test_p1_every_run_status_says_what_comes_next():
 def _obvious(facts: Facts) -> str:
     """The obvious step principle 4 names that these facts call for, with its tries left; empty for none."""
     parked = facts.status in ("ready", "review_unresolved") and facts.pull == "open"
-    clear = not (facts.permission or facts.held_for_operator or facts.unreviewed)
+    clear = not (facts.permission or facts.held_for_operator or facts.unreviewed or facts.security_refused)
     if parked and clear and facts.goal in rules.SWEPT and facts.drives_left:
         merges = facts.auto_merge or facts.status == "review_unresolved"
         if facts.mergeable == "conflict" and merges:

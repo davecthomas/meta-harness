@@ -114,6 +114,9 @@ class Script:
     # Each security review, in order: what is answered with no run, or the verdict its run ends with (a list
     # with the verdict, or None for a run with none). None left: the goal's level asks a person.
     security: list[SecurityResult | list] = field(default_factory=list)
+    # How many fix runs the task has for a change a security review refused (security_review.take_fix). None:
+    # the result says nothing of it, as one kept before the count did.
+    security_fixes: int | None = None
     security_verdict: dict | None = None
     security_asked: list[SecurityRequest] = field(default_factory=list)
     security_kept: list[SecurityVerdict] = field(default_factory=list)
@@ -372,7 +375,10 @@ class Script:
         async def keep_security_review(request: SecurityVerdict) -> SecurityResult:
             self.security_kept.append(request)
             found = judged(request.review, request.reviewer)
-            return SecurityResult(True, found.passed, found.summary, found.findings, subject=request.subject)
+            fix = None
+            if not found.passed and self.security_fixes is not None:
+                fix, self.security_fixes = self.security_fixes > 0, self.security_fixes - 1
+            return SecurityResult(True, found.passed, found.summary, found.findings, subject=request.subject, fix=fix)
 
         @activity.defn(name="bring_base")
         async def bring_base(request: BaseRequest) -> MergeResult:

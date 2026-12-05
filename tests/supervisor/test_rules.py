@@ -225,6 +225,22 @@ def test_a_ready_task_held_for_an_operator_is_a_persons_where_a_person_merges():
 
 
 @pytest.mark.parametrize("autonomy", ["ask", "standard", "full", "yolo"])
+def test_a_merge_a_security_review_refused_twice_is_a_persons_at_every_level(autonomy):
+    """Sent back, it is refused again: one task was, through 13 runs. Nothing retries it, starts it over or sets
+    it aside, and reading the change comes before Merge, so Unstick leaves it."""
+    from meta_harness.planner import unstick_api
+    from meta_harness.supervisor import moves
+
+    for how in ("clean", "conflict", "checks_failed"):
+        facts = _with(_ready(how, security_refused=True), auto_merge=True, autonomy=autonomy)
+        asked = decide(facts)
+        assert (asked.owner, asked.situation, asked.action) == ("operator", "security_refused", "")
+        assert asked.kind == "security_refused" and "press Merge" in asked.ask
+    first = moves.ranked("security_refused", facts)[0]
+    assert first == "open_pull_request" and first not in unstick_api.STEPS
+
+
+@pytest.mark.parametrize("autonomy", ["ask", "standard", "full", "yolo"])
 @pytest.mark.parametrize("how", MERGEABLE)
 def test_a_ready_task_no_model_reviewed_is_a_persons_to_merge_at_every_level(autonomy, how):
     """It once merged by itself: every ready task was taken to have passed its review."""

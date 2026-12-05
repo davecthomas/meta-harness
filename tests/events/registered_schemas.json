@@ -2633,6 +2633,43 @@
     ],
     "type": "object"
   },
+  "security_reviewed v2": {
+    "type": "object",
+    "properties": {
+      "subject": {
+        "type": "string"
+      },
+      "passed": {
+        "type": "boolean"
+      },
+      "summary": {
+        "type": "string"
+      },
+      "findings": {
+        "type": "integer"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "reviewer": {
+        "type": "string"
+      },
+      "run_id": {
+        "type": "string"
+      },
+      "template": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "subject",
+      "passed",
+      "reviewer",
+      "run_id",
+      "template"
+    ],
+    "additionalProperties": true
+  },
   "issue_set_aside v1": {
     "additionalProperties": true,
     "properties": {

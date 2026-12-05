@@ -111,6 +111,9 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("open_pull_request", "merge")
     if situation in ("merge_held", "merge_refused"):
         return ("merge", "open_pull_request")
+    if situation == "security_refused":
+        # Reading the change comes first, so no one press merges every such task of a goal (planner/unstick_api.py).
+        return ("open_pull_request", "merge", "cancel")
     if situation == "merge_wait_stale":
         return ("restart_checks", "merge", "start_over")
     if situation == "checks_missing_restarted":

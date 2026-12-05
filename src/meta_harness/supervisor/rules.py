@@ -59,6 +59,7 @@ NOT_OUTSIDE = (
     "parked_no_pull_request",
     "ready",
     "merge_held",
+    "security_refused",
     "merge_unreviewed",
     "merge_blocked",
     "needs_github_connection",
@@ -207,6 +208,8 @@ class Facts:
     # Whether the task's merge is held for an operator: its pull request changes a path that runs with the
     # control plane's own authority once merged, and no security review has passed it.
     held_for_operator: bool = False
+    # A security review refused the pull request after its one fix run (failures.Read.security_refused).
+    security_refused: bool = False
     # Whether no model could review the task's pull request: a task is ready then too, and nothing merges
     # unreviewed but by a person.
     unreviewed: bool = False
@@ -1045,6 +1048,17 @@ def _parked(facts: Facts) -> Decision:
             facts=_named(facts),
         )
     merges_itself = facts.auto_merge and facts.goal in SWEPT
+    if facts.security_refused:
+        # Sent back, it would be refused again: one task was, through 13 runs. A person decides, at every level.
+        return Decision(
+            "operator",
+            "security_refused",
+            "a security review did not pass its pull request, after the one fix run a refusal gets, so a person "
+            "decides whether it merges",
+            ask=f"If the change in {_pr(facts)} is right, press Merge on the task's page, or cancel the task.",
+            kind="security_refused",
+            facts=_named(facts),
+        )
     if facts.held_for_operator and (not merges_itself or facts.merge_refused_at_head):
         # A goal that merges by itself has another model review it for security, when its merge is asked for:
         # once per commit, and a person's when that merge is held all the same.
@@ -1322,6 +1336,7 @@ RULES: dict[str, Rule] = {
     "start_over_unresolved": Rule(("review_unresolved",), _SUP, "", "start_over_left"),
     "review_unresolved": Rule(("review_unresolved",), _OP),
     "merge_held": Rule(("merge_held",), _OP),
+    "security_refused": Rule(("security_refused",), _OP),
     "merge_unreviewed": Rule(("merge_unreviewed",), _OP),
     "ready": Rule(("ready",), _OP),
     "merge_blocked": Rule(("merge_blocked",), _OP),

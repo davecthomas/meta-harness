@@ -142,6 +142,31 @@ SCENARIOS = {
             [CLEAN],
         ],
     },
+    # A refused change gets one fix run, counted on the task: a workflow change refused again waits for a
+    # person's approval, and a pull request refused again is left for a person to merge.
+    "security-one-fix": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "approvals": ["d1", "d2"],
+        "approve": True,
+        "security_fixes": 1,
+        "security": [
+            [{"verdict": "changes", "summary": "It leaks.", "findings": [{"path": "ci.yml", "body": "A secret."}]}],
+            [{"verdict": "changes", "summary": "It leaks.", "findings": [{"path": "ci.yml", "body": "A secret."}]}],
+        ],
+    },
+    "security-one-fix-merge": {
+        "verdicts": [CLEAN, CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "fix_commits": ["c1"],
+        "security_fixes": 1,
+        "security": [
+            [{"verdict": "changes", "summary": "It leaks.", "findings": [{"path": "deploy/a", "body": "A secret."}]}],
+            [{"verdict": "changes", "summary": "It leaks.", "findings": [{"path": "deploy/a", "body": "A secret."}]}],
+        ],
+    },
     # After the base-repair patch: the merge waits through a rerun of the base's failed checks, then merges.
     "patched-base-repair": {
         "verdicts": [CLEAN],

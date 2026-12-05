@@ -1356,8 +1356,10 @@ or use those secrets after a merge. Renaming one counts as changing it (`OPERATO
 
 **Held paths.** `HELD_PATHS` in `run_service/activities.py` names each path and the control it holds: `.github/`,
 `deploy/`, `versioning.py`, the files that define the gate (`activities.py`, `code_host.py`, `security_review.py` and
-its prompt, `workflow_changes.py`), the sandbox, `images/`, the egress proxy and its allow list, and `config/`. A
-change to the gate's own files is held, so it cannot loosen the gate on its own merge. A pull request whose file list
+its prompt, `workflow_changes.py`), the sandbox, `images/`, the egress proxy and its allow list, and `config/`. It
+also names the code that decides merging, approval, autonomy and spending: `run_service/workflows.py`,
+`tasks/service.py`, `owners.py`, `auth.py`, `supervisor/rules.py`, `supervisor/remedies/raise_limit.py` and
+`planner/store.py`. A change to the gate's own files is held, so it cannot loosen the gate on its own merge. A pull request whose file list
 reaches GitHub's 3,000-file limit is held too, since a held file could be past the end of the list.
 
 An operator's Merge doesn't replace the approval before a push. A Task Manager request never counts as an operator's.
@@ -1379,15 +1381,24 @@ so they need no approval before a push.
 `AGENTS.md` can't instruct it. Its run uses the task's limit and goal's budget. `run_service/security_review.py` has
 the details.
 
-- Only a clean verdict with no findings passes. It applies to one task and one digest, and the first verdict stands.
+- The prompt is `security-v2`. It lists `HELD_PATHS` with what each holds. It refuses a weakened control, a raised
+  spending ceiling, and a change to who reviews, what an autonomy level allows or whose approval a change needs.
+  Any other limit or default in product code that the task asks to change is ordinary work.
+- Only a clean verdict with no findings passes. It applies to one task and one digest, and the first verdict a
+  prompt gives stands. A verdict belongs to its prompt (`tasks.security_review.template`), so the review reads a change
+  an earlier prompt judged once more.
 - A workflow review must show the whole change. A pull request review covers every changed file, because deploy files
   can run any of them. Files with authority must be shown whole. If one uses a changed file that isn't shown, the
   review can't pass.
 - A pull request's digest covers every changed file's name and contents. With 3,000 files or more, it can't pass. The
   verdict still applies if bringing in the base changes none of these files. The merge checks the digest at the exact
   commit, and GitHub merges only that commit.
-- Findings go to fixes, up to `max_rounds`. Fixes before each push have their own count. Rejected commits are never
-  pushed. If no fix is left or one doesn't finish, the task fails before the push.
+- A refused change gets one fix run (`security_review.FIX_RUNS`). The task keeps the count
+  (`tasks.task.security_fixes`), and only a person's retry, start over or merge resets it. Rejected commits are
+  never pushed. If the fix run doesn't finish, the task fails before the push.
+- A change refused again is a person's, at every level. Before a push, the task waits for a person's approval of
+  that exact change. Before a merge, the task is ready with the kind `security_refused`, and the Task Manager asks
+  for a person's Merge. No rule retries it, starts it over or sets it aside, and Unstick leaves it.
 - A review without a verdict never counts as a pass. Before a push, the task fails. Before a merge, it ends
   `review_unresolved` for the Task Manager. If the push still refuses a change that passed, a person decides.
 
