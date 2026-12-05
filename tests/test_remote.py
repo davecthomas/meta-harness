@@ -15,7 +15,6 @@ BUILDS = re.compile(r"\bhttpx\.(Async)?Client\(")
 # sibling service's with the service clients (docs/specs/service-classes.md).
 NOT_MOVED = {
     "acting.py",
-    "costs/cloud_source.py",
     "edge/app.py",
     "edge/directory.py",
     "events/client.py",
