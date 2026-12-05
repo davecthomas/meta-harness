@@ -554,7 +554,19 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
     monkeypatch.setattr(activities.code_host, "rerun_failed_jobs", rerun_failed_jobs)
     monkeypatch.setattr(activities.asyncio, "sleep", no_wait)
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: seen["emitted"].append((a, k)))
+    monkeypatch.setattr(activities, "_rerun_before", lambda task_id: (set(seen.get("before", ())), 0))
     return seen
+
+
+async def test_a_check_re_run_once_for_the_task_goes_to_its_fix_run_on_a_later_commit(monkeypatch):
+    """On 2026-12-05 one task re-ran the same failing checks on each of its 13 runs."""
+    failed = [CheckRun("tests", "completed", "failure", "real", actions_run=9)]
+    seen = _checks(monkeypatch, [failed], {9: 1})
+    seen["before"] = ["tests"]
+    later = await ActivityEnvironment().run(
+        activities.wait_checks, ChecksRequest(repo="o/r", head_sha="def", task_id="t-1")
+    )
+    assert later.state == "failed" and seen["rerun"] == []
 
 
 async def test_a_failed_actions_check_is_re_run_once_and_a_pass_on_the_re_run_counts(monkeypatch):

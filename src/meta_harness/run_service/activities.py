@@ -40,6 +40,7 @@ calls cleanup_run, which revokes the grant and removes the per-run sandbox.
 """
 
 import asyncio
+import json
 import contextlib
 import hashlib
 import os
@@ -1313,6 +1314,13 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
         # the one re-run a check gets. The failure stands for now, and is judged once Actions is back.
         activity.logger.warning("wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again")
         return []
+    # A check gets one re-run for a task, until a person retries it: one that failed again after its re-run fails
+    # for a reason, and goes straight to the fix run on later commits too. On 2026-12-05 one task re-ran the same
+    # failing checks on each of its 13 runs.
+    before, retries = await asyncio.to_thread(_rerun_before, request.task_id)
+    failed = [r for r in failed if r.name not in before]
+    if not failed:
+        return []
     rerun: list[str] = []
     for run_id in sorted({r.actions_run for r in failed if r.actions_run}):
         try:
@@ -1328,11 +1336,44 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
         rerun += [r.name for r in failed if r.actions_run == run_id]
     if rerun:
         next_step = "if they fail again, a fix run takes them on"
-        await _record_rerun(request.task_id, request.head_sha, rerun, most, "checks_failed", next_step)
+        await _record_rerun(request.task_id, request.head_sha, rerun, most, "checks_failed", next_step, retries=retries)
     return rerun
 
 
-async def _record_rerun(task_id: str, sha: str, names: list[str], most: int, situation: str, next_step: str) -> None:
+def _rerun_before(task_id: str) -> tuple[set[str], int]:
+    """The checks already re-run for the task since a person last retried it, and how often a person has (the
+    task's retries). Nothing for a run outside the Task API, and when they cannot be read: the re-run is then
+    made, as it was before the count."""
+    if not task_id:
+        return set(), 0
+    try:
+        with db.connect(autocommit=True) as conn:
+            row = conn.execute("SELECT retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+            retries = int(row[0]) if row else 0
+            rows = conn.execute(
+                "SELECT finding FROM supervisor.remedy WHERE task_id = %s AND remedy = 'rerun_checks' "
+                "AND finding IS NOT NULL",
+                (task_id,),
+            ).fetchall()
+    except Exception as err:  # noqa: BLE001 - an unread count re-runs, as before
+        activity.logger.warning(
+            "the checks re-run for %s could not be read: %s", task_id, err, extra={"problem": "work"}
+        )
+        return set(), 0
+    names: set[str] = set()
+    for (finding,) in rows:
+        try:
+            said = json.loads(finding)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(said, dict) and said.get("retries") == retries:
+            names.update(str(n) for n in said.get("checks") or [])
+    return names, retries
+
+
+async def _record_rerun(
+    task_id: str, sha: str, names: list[str], most: int, situation: str, next_step: str, retries: int | None = None
+) -> None:
     """One rerun of failed checks in the ledger and on the task's timeline. A record that cannot be written is
     logged: the rerun stands."""
     if not task_id:
@@ -1350,6 +1391,8 @@ async def _record_rerun(task_id: str, sha: str, names: list[str], most: int, sit
         "did": f"re-ran the failed jobs of {said}, in case they failed by chance",
         "next": next_step,
         "error": None,
+        # The checks re-run, and the person's retries they count against (_rerun_before).
+        "finding": json.dumps({"checks": names, "retries": retries}) if retries is not None else None,
     }
     try:
         from meta_harness.supervisor import ledger

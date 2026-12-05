@@ -67,3 +67,47 @@ def test_a_start_over_is_told_what_ended_the_last_try():
     assert "refused its change to: deploy/a.sh." in said and "unless the task cannot be done without them" in said
     assert earlier_rounds.last_try(EVENTS[:7], []).count("refused") == 0
     assert earlier_rounds.last_try([], ["deploy/a.sh"]) == "", "a new task has had no try"
+
+
+def test_the_checks_re_run_for_a_task_count_until_a_person_retries_it(monkeypatch):
+    import json
+
+    from meta_harness.run_service import activities
+
+    class Conn:
+        def __init__(self, retries):
+            self.retries = retries
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, sql, params):
+            class Rows:
+                def __init__(self, rows):
+                    self.rows = rows
+
+                def fetchone(self):
+                    return self.rows[0]
+
+                def fetchall(self):
+                    return self.rows
+
+            if "tasks.task" in sql:
+                return Rows([(self.retries,)])
+            return Rows(
+                [
+                    (json.dumps({"checks": ["tests"], "retries": 0}),),
+                    (json.dumps({"checks": ["lint"], "retries": 1}),),
+                    (None,),
+                    ("not json",),
+                ]
+            )
+
+    monkeypatch.setattr(activities.db, "connect", lambda **k: Conn(0))
+    assert activities._rerun_before("t-1") == ({"tests"}, 0)
+    monkeypatch.setattr(activities.db, "connect", lambda **k: Conn(1))
+    assert activities._rerun_before("t-1") == ({"lint"}, 1), "a person's retry starts a new count"
+    assert activities._rerun_before("") == (set(), 0)
