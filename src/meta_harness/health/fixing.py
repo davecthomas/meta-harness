@@ -5,7 +5,7 @@ for the problem's issue (health/goals.py) and moves the problem to fixing, with 
 transaction that holds the row, so two presses never start two goals. Once that commits it records the goal's making
 and `health_goal_started`, whose `by` is the sysadmin, or AUTO_START for a goal the sweep starts by itself.
 
-The goal's budget is System health's `goal_budget`, in the mode `block`: a hard cap. Every start holds one lock while
+The goal's budget is the task policy's `max_goal_usd`, in the mode `block`: a hard cap. Every start holds one lock while
 it counts the open sysadmin goals, so they never number more than `system_parallel`. The month's budget, a hard cap
 too, and the starts a day bind automatic starts alone (health/starting.py): Fix it is the sysadmin's own choice.
 """

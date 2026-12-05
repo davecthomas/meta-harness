@@ -175,17 +175,13 @@ def reserve(now: datetime) -> Decimal:
 def budget_holds(health: health_settings.Settings, drafting: Decimal, now: datetime) -> tuple[str, str] | None:
     """Why the budget leaves no room for another summary, and where to lift it; None when it has room. The one
     place the spend a summary is held against is read: the model costs harvested on time, and the month's
-    System health spend, with room for the next summary, under `monthly_budget` (health/starting.py)."""
+    System health spend, with room for the next summary, under `monthly_budget` (starting.over_monthly_budget)."""
     with db.connect(autocommit=True) as conn:
         if starting.harvest_holds(conn, now):
             return "the model costs are not harvested on time, so the month's spend is not known. They wait for it", ""
-        spent, left = starting.month_spend(conn, drafting, now)
-    if spent + left + reserve(now) > health.monthly_budget:
-        return (
-            f"System health spent ${spent:.2f} of its ${health.monthly_budget:.2f} monthly_budget this month and its "
-            f"open goals may spend ${left:.2f} more. Raise monthly_budget under Configuration, System health",
-            SYSTEM_HEALTH,
-        )
+        over = starting.over_monthly_budget(conn, health, drafting, now, reserve(now))
+    if over:
+        return f"{over}. Raise monthly_budget under Configuration, System health", SYSTEM_HEALTH
     return None
 
 

@@ -1,15 +1,28 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Group, Stack, Text } from "@mantine/core";
+import { Badge, Group, Stack, Text } from "@mantine/core";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { errorText } from "../../components/ReadFailed";
 import { Facts } from "../../components/ui";
-import { AUTONOMY } from "../goals/autonomy";
+import { adminApi } from "../admin/api";
+import { AUTONOMY, AutonomyPicker, type Autonomy } from "../goals/autonomy";
 import { changed, type Staging } from "./ConfigViews";
+import { setIn } from "./staging";
 
 // The label each System health issue gets unless the sysadmin picks another (config/system_health.json).
 export const SHIPPED_LABEL = "muxxy-sysadmin-system-health";
+
+// Settings the kind no longer has (health/settings.py's REMOVED). The planner ignores them in a stored document;
+// the next save here drops them.
+export const REMOVED = ["repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode"];
+
+// The staging with every change also dropping the removed settings, so the next save leaves them out.
+function droppingRemoved(s: Staging): Staging {
+  if (!REMOVED.some((key) => key in s.document)) return s;
+  const without = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc).filter(([key]) => !REMOVED.includes(key)));
+  return { ...s, stage: (path, value) => s.stage([], without(setIn(s.document, path, value))) };
+}
 
 type Choice = { value: string; label: string };
 // A list a service gives: null while it loads; error says why it could not be read. none: there is no list to
@@ -111,18 +124,24 @@ const AUTO_START = [
   { value: "off", label: "Wait for me" },
   { value: "high", label: "Start a fix for each high defect" },
 ];
-const SYSTEM_AUTONOMY = (["ask", "standard"] as const).map((value) => ({ value, label: `${AUTONOMY[value].label}. ${AUTONOMY[value].says}` }));
 
 // An amount as the document keeps it: dollars and cents, as text.
 const dollars = (v: number | null) => (v === null ? undefined : v.toFixed(2));
 
 // The sysadmin's System health settings: whether Muxxy files and fixes its own defects, where their issues go,
 // when a defect is high, and what a fix may spend and do. Each value that must match a list is picked from it.
-export function SystemHealthView({ staging: s }: { staging: Staging }) {
+// A fix goes to Muxxy's own repo, and its budget is the task policy's max_goal_usd: neither is set here.
+export function SystemHealthView({ staging }: { staging: Staging }) {
+  const s = droppingRemoved(staging);
   const doc = s.document;
   const tracker: string = doc.tracker ?? "";
   const project: string = doc.project ?? "";
-  const repo: string = doc.repo ?? "";
+  // A saved level the scale lacks shows as Standard, with the refusal that names it beside the picker.
+  const level: Autonomy = doc.level in AUTONOMY ? doc.level : "standard";
+
+  // The repo Muxxy runs from, as the planner reads it; empty while the registry lacks it.
+  const ownRepo = useList("own_repo", () => adminApi.health().then((r) => (r.repo ? [{ value: r.repo, label: r.repo }] : [])));
+  const repo = ownRepo.choices?.[0]?.value ?? "";
 
   // The trackers set up, each with whether a goal on it names a project (Jira does).
   const [projectTrackers, setProjectTrackers] = useState<string[] | null>(null);
@@ -144,7 +163,6 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
       [...new Set([SHIPPED_LABEL, ...r.labels.map((l) => l.label)])].map((label) => ({ value: label, label })),
     ),
   );
-  const repos = useList("repos", () => api.repos().then((r) => r.map(({ name }) => ({ value: name, label: name }))));
   const where = project || tracker;
   // Another tracker or project has its own issue types and people: the old ones are cleared with the change.
   const elsewhere = { project: "", issue_type: "", assignee: "" };
@@ -249,8 +267,10 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
         ],
         [
           "Repo",
-          <ListField label="Repo" what="repo" where="The registry" path={["repo"]} staging={s} list={repos} empty="Not set" />,
-          "The repo a System health goal changes.",
+          <Text size="sm" c={repo ? undefined : "dimmed"} data-testid="own-repo">
+            {repo || (ownRepo.error ? "Not known: the Health page could not be read" : ownRepo.choices === null ? "Loading…" : "Not registered yet")}
+          </Text>,
+          "A System health goal changes the repo Muxxy runs from. Until it is registered under Repos, System health is off.",
         ],
         [
           "When a defect is high",
@@ -280,36 +300,21 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
           "A defect is high when any of these holds.",
         ],
         [
-          "Budgets",
-          <Group gap="lg">
-            <InlineField
-              kind="number"
-              label="Each goal"
-              value={doc.goal_budget === undefined ? null : Number(doc.goal_budget)}
-              min={0.01}
-              decimalScale={2}
-              prefix="$"
-              display={<Text size="sm">Each goal: ${doc.goal_budget ?? "not set"}</Text>}
-              changed={changed(s, ["goal_budget"])}
-              reasons={[...s.reasons("goal_budget"), ...s.reasons("goal_budget_mode")]}
-              readOnly={s.readOnly}
-              onCommit={(v) => s.stage(["goal_budget"], dollars(v))}
-            />
-            <InlineField
-              kind="number"
-              label="Each month"
-              value={doc.monthly_budget === undefined ? null : Number(doc.monthly_budget)}
-              min={0.01}
-              decimalScale={2}
-              prefix="$"
-              display={<Text size="sm">Each month: ${doc.monthly_budget ?? "not set"}</Text>}
-              changed={changed(s, ["monthly_budget"])}
-              reasons={s.reasons("monthly_budget")}
-              readOnly={s.readOnly}
-              onCommit={(v) => s.stage(["monthly_budget"], dollars(v))}
-            />
-          </Group>,
-          "The most one System health goal, and all of them in a month, may spend.",
+          "Monthly budget",
+          <InlineField
+            kind="number"
+            label="Each month"
+            value={doc.monthly_budget === undefined ? null : Number(doc.monthly_budget)}
+            min={0.01}
+            decimalScale={2}
+            prefix="$"
+            display={<Text size="sm">Each month: ${doc.monthly_budget ?? "not set"}</Text>}
+            changed={changed(s, ["monthly_budget"])}
+            reasons={s.reasons("monthly_budget")}
+            readOnly={s.readOnly}
+            onCommit={(v) => s.stage(["monthly_budget"], dollars(v))}
+          />,
+          "The most System health may spend by itself in a month. Each goal's budget is the task policy's max_goal_usd.",
         ],
         [
           "Fixes started in a day",
@@ -327,33 +332,13 @@ export function SystemHealthView({ staging: s }: { staging: Staging }) {
           "The most fixes that start on their own in a day.",
         ],
         [
-          "Autonomy",
-          <InlineField
-            kind="select"
-            label="Autonomy"
-            value={doc.autonomy ?? null}
-            data={SYSTEM_AUTONOMY}
-            changed={changed(s, ["autonomy"])}
-            reasons={s.reasons("autonomy")}
-            readOnly={s.readOnly}
-            onCommit={(v) => v && s.stage(["autonomy"], v)}
-          />,
-          "How much a System health goal does without asking.",
-        ],
-        [
-          "Merging",
-          <InlineField
-            kind="switch"
-            label="Merge a fix on its own"
-            nameByLabel
-            value={doc.auto_merge === true}
-            switchLabel={doc.auto_merge === true ? "Merges once it passes its checks and review" : "You merge each fix"}
-            changed={changed(s, ["auto_merge"])}
-            reasons={s.reasons("auto_merge")}
-            readOnly={s.readOnly}
-            onCommit={(on) => s.stage(["auto_merge"], on)}
-          />,
-          "Whether a System health goal's pull request merges on its own.",
+          "Level",
+          <Stack gap={4}>
+            <AutonomyPicker label="Level" value={level} disabled={s.readOnly} onChange={(v) => s.stage(["level"], v)} />
+            {changed(s, ["level"]) && <Badge size="xs" color="yellow" variant="light" tt="none" w="fit-content">not saved</Badge>}
+            {s.reasons("level").map((r) => <Text key={r} size="xs" c="red">{r}</Text>)}
+          </Stack>,
+          "How much a System health goal does without asking, as for any goal. At Assertive and YOLO its pull requests merge on their own.",
         ],
       ]}
     />

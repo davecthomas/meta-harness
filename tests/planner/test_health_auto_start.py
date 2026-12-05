@@ -61,6 +61,14 @@ def harvested() -> None:
 
 
 @pytest.fixture(autouse=True)
+def goal_ceiling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The task policy's max_goal_usd at $25: what each sysadmin goal may spend, $27.50 with its overage."""
+    from meta_harness.config import store as config_store
+
+    monkeypatch.setattr(config_store, "goal_spend_ceiling", lambda: Decimal("25"))
+
+
+@pytest.fixture(autouse=True)
 def switch_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """The kill switch off, without touching the table other tests read."""
     monkeypatch.setattr(starting, "switch_holds", lambda: None)

@@ -1,9 +1,9 @@
 """The sysadmin's System health settings: the shipped file passes, a bad safe value falls back, and any other
-turns System health off with its reason, never stopping the planner (docs/specs/system-health.md, The settings)."""
+turns System health off with its reason, never stopping the planner, except a bad level, which stops it
+(docs/specs/system-health.md, The settings)."""
 
 import asyncio
 import json
-from decimal import Decimal
 
 import pytest
 
@@ -19,9 +19,10 @@ TRACKERS = {
         "jira": {"site": "https://example.atlassian.net", "default_project": "VL", "projects": {"VL": {}, "OPS": {}}},
     },
 }
-REPOS = {"repos": {"davecthomas/meta-harness": {}, "o/r": {}}}
-POLICY = {"max_goal_usd": "100.00"}
-OTHERS = {"trackers": TRACKERS, "repos": REPOS, "task_policy": POLICY}
+REPOS = {"repos": {"davecthomas/Meta-Harness": {}, "o/r": {}}}
+OTHERS = {"trackers": TRACKERS, "repos": REPOS}
+# The real read of the checkout's remote, which every other test replaces.
+ORIGIN = settings.origin
 
 
 @pytest.fixture
@@ -36,6 +37,12 @@ def no_fallbacks(monkeypatch):
     monkeypatch.setattr(settings, "_report", None)
 
 
+@pytest.fixture(autouse=True)
+def runs_from(monkeypatch):
+    """The deployment runs from a clone of Muxxy's own repo."""
+    monkeypatch.setattr(settings, "origin", lambda: "davecthomas/meta-harness")
+
+
 def served(monkeypatch, document: dict, others: dict = OTHERS) -> None:
     """The planner reads this document and these other kinds."""
     monkeypatch.setattr(store, "current_document", lambda kind: document if kind == "system_health" else others[kind])
@@ -46,46 +53,40 @@ def test_the_shipped_file_holds_the_specs_defaults_and_passes(document):
     assert shipped["suggestions"] is True and shipped["file_issues"] == "ask" and shipped["auto_start"] == "off"
     assert shipped["tracker"] == "jira" and shipped["issue_type"] == "Bug" and shipped["assignee"] == ""
     assert shipped["label"] == settings.SHIPPED_LABEL == "muxxy-sysadmin-system-health"
-    assert shipped["repo"] == "davecthomas/meta-harness"
     assert shipped["high"] == {"per_day": 20, "spread": 3, "hours": 6}
     assert rules.Lines() == rules.Lines(**shipped["high"])
-    assert (shipped["goal_budget"], shipped["goal_budget_mode"], shipped["monthly_budget"]) == (
-        "25.00",
-        "block",
-        "200.00",
-    )
-    assert (shipped["starts_per_day"], shipped["autonomy"], shipped["auto_merge"]) == (3, "standard", False)
+    assert (shipped["monthly_budget"], shipped["starts_per_day"], shipped["level"]) == ("200.00", 3, "standard")
+    # What the system already holds is not repeated: the repo, the goal's budget, and autonomy and auto_merge.
+    assert not set(shipped) & settings.REMOVED
     assert settings.check(document, OTHERS) == []
     read = settings.read(document, OTHERS)
-    assert read.lines == rules.Lines() and read.goal_budget == Decimal("25.00") and read.project == "VL"
+    assert read.lines == rules.Lines() and read.level == "standard" and read.project == "VL"
+    # The repo a fix goes to is the one the deployment runs from, as the registry spells it.
+    assert read.repo == "davecthomas/Meta-Harness"
 
 
-def test_the_first_version_takes_the_trackers_default_project_and_a_registered_repo(monkeypatch):
-    seen = {"trackers": TRACKERS, "repos": REPOS, "task_policy": POLICY}
+def test_the_first_version_takes_the_trackers_default_project(monkeypatch):
+    seen = {"trackers": TRACKERS, "repos": REPOS}
     monkeypatch.setattr(store, "settled_document", lambda kind: seen[kind])
     seeded = settings.seed()
-    assert (seeded["tracker"], seeded["project"], seeded["repo"]) == ("jira", "VL", "davecthomas/meta-harness")
+    assert (seeded["tracker"], seeded["project"]) == ("jira", "VL")
     assert settings.check(seeded, OTHERS) == []
 
 
-def test_without_jira_or_the_repo_the_first_version_uses_the_default_tracker_and_no_repo_yet(monkeypatch):
-    seen = {"trackers": {"default": "github", "trackers": {"github": {}}}, "repos": {"repos": {}}, "task_policy": {}}
+def test_without_jira_the_first_version_uses_the_default_tracker(monkeypatch):
+    seen = {"trackers": {"default": "github", "trackers": {"github": {}}}, "repos": {"repos": {}}}
     monkeypatch.setattr(store, "settled_document", lambda kind: seen[kind])
     seeded = settings.seed()
-    assert (seeded["tracker"], seeded["project"], seeded["repo"]) == ("github", "", "")
+    assert (seeded["tracker"], seeded["project"]) == ("github", "")
     assert settings.check(seeded, seen) == []
 
 
-def test_the_first_version_passes_with_a_low_goal_ceiling_and_no_default_project(monkeypatch):
+def test_the_first_version_passes_with_no_default_project(monkeypatch):
     jira = {"site": "https://example.atlassian.net", "projects": {"VL": {}}}
-    seen = {
-        "trackers": {"default": "jira", "trackers": {"jira": jira}},
-        "repos": REPOS,
-        "task_policy": {"max_goal_usd": "10.00"},
-    }
+    seen = {"trackers": {"default": "jira", "trackers": {"jira": jira}}, "repos": REPOS}
     monkeypatch.setattr(store, "settled_document", lambda kind: seen[kind])
     seeded = settings.seed()
-    assert (seeded["project"], seeded["goal_budget"], seeded["issue_type"]) == ("", "10.00", "Bug")
+    assert (seeded["project"], seeded["issue_type"]) == ("", "Bug")
     assert settings.check(seeded, seen) == []
     # Health stays off until a project is picked, and says so.
     read = settings.read(seeded, seen)
@@ -96,8 +97,12 @@ def test_the_deployments_files_make_settings_the_planner_starts_with(monkeypatch
     monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
     settings.check_settings()
     assert settings.current().suggestions is True
-    # Nothing in the shipped file is bad; what it leaves unset keeps System health off and says so on Needs you.
-    assert all("is not set yet" in fell["fix"] for fell in fallback.DEFAULTED.values()), fallback.DEFAULTED
+    # Nothing in the shipped file is bad; what it leaves unset keeps System health off and says so on Needs you, as
+    # does the shipped registry, which holds no repo, so not Muxxy's own.
+    assert all(
+        "is not set yet" in fell["fix"] or fell["setting"] == "system_health.own_repo"
+        for fell in fallback.DEFAULTED.values()
+    ), fallback.DEFAULTED
 
 
 @pytest.mark.parametrize(
@@ -139,15 +144,9 @@ def test_a_bad_value_is_logged_once_per_process(document, caplog):
         ("issue_type", {"issue_type": " Bug"}),
         ("label", {"label": "has space"}),
         ("assignee", {"assignee": "two\nlines"}),
-        ("repo", {"repo": "o/unregistered"}),
-        ("goal_budget", {"goal_budget": "150.00"}),
-        ("goal_budget", {"goal_budget": "0"}),
-        ("goal_budget_mode", {"goal_budget_mode": "warn"}),
         ("monthly_budget", {"monthly_budget": "lots"}),
+        ("monthly_budget", {"monthly_budget": "1000.01"}),
         ("starts_per_day", {"starts_per_day": -1}),
-        ("autonomy", {"autonomy": "full"}),
-        ("autonomy", {"autonomy": "yolo"}),
-        ("auto_merge", {"auto_merge": "on"}),
     ],
 )
 def test_any_other_bad_setting_turns_system_health_off_and_the_planner_starts(
@@ -172,29 +171,99 @@ def test_any_other_bad_setting_turns_system_health_off_and_the_planner_starts(
 def test_a_fixed_setting_leaves_needs_you_and_the_report_is_sent_again(monkeypatch, document):
     sent = []
     settings.install_report(lambda: sent.append(dict(fallback.DEFAULTED)))
-    served(monkeypatch, {**document, "assignee": "acc-ana", "autonomy": "yolo"})
-    assert not settings.current().enabled and "system_health.autonomy" in sent[-1]
+    served(monkeypatch, {**document, "assignee": "acc-ana", "auto_start": "all"})
+    assert not settings.current().enabled and "system_health.auto_start" in sent[-1]
     served(monkeypatch, {**document, "assignee": "acc-ana"})
-    assert settings.current().enabled and "system_health.autonomy" not in sent[-1]
+    assert settings.current().enabled and "system_health.auto_start" not in sent[-1]
 
 
-def test_the_goal_budget_is_held_to_the_task_policys_ceiling(document):
-    assert settings.check({**document, "goal_budget": "50.00"}, {**OTHERS, "task_policy": {"max_goal_usd": "40.00"}})
-    assert settings.check({**document, "goal_budget": "50.00"}, OTHERS) == []
+@pytest.mark.parametrize("level", ["ask", "standard", "full", "yolo"])
+def test_the_level_is_one_on_the_scale_every_goal_uses(document, level):
+    chosen = {**document, "assignee": "acc-ana", "level": level}
+    assert settings.check(chosen, OTHERS) == []
+    read = settings.read(chosen, OTHERS)
+    assert read.enabled and read.level == level
 
 
-def test_an_empty_project_issue_type_repo_or_assignee_is_saved_and_keeps_health_off_until_set(document):
-    empty = {**document, "project": "", "issue_type": "", "assignee": "", "repo": ""}
+def test_a_bad_level_is_refused_at_save_and_stops_the_planner_naming_it(monkeypatch, document):
+    bad = {**document, "assignee": "acc-ana", "level": "turbo"}
+    reasons = settings.check(bad, OTHERS)
+    assert len(reasons) == 1 and reasons[0].startswith("level ") and "full (Assertive)" in reasons[0], reasons
+    served(monkeypatch, bad)
+    with pytest.raises(RuntimeError, match=r"system_health\.level: level must be one of"):
+        settings.check_settings()
+    assert not settings.current().enabled
+
+
+def test_a_stored_document_with_a_removed_key_loads_and_ignores_it(monkeypatch, document):
+    old = {
+        **document,
+        "assignee": "acc-ana",
+        "repo": "o/gone",
+        "goal_budget": "500.00",
+        "goal_budget_mode": "warn",
+        "autonomy": "yolo",
+        "auto_merge": "on",
+    }
+    old.pop("level")
+    assert settings.check(old, OTHERS) == []
+    served(monkeypatch, old)
+    settings.check_settings()  # never raises
+    read = settings.current()
+    # The old keys say nothing: the repo is Muxxy's own and the level the shipped one.
+    assert read.enabled and read.repo == "davecthomas/Meta-Harness" and read.level == "standard"
+    assert fallback.DEFAULTED == {}
+    # A first version from a shipped file that still held them drops them.
+    monkeypatch.setattr(settings, "shipped", lambda: old)
+    monkeypatch.setattr(store, "settled_document", lambda kind: OTHERS[kind])
+    assert not set(settings.seed()) & settings.REMOVED
+
+
+def test_muxxys_own_repo_is_the_one_it_runs_from_and_one_not_registered_keeps_health_off(monkeypatch, document):
+    chosen = {**document, "assignee": "acc-ana"}
+    unregistered = {**OTHERS, "repos": {"repos": {"o/r": {}}}}
+    # Saving does not depend on it: no setting names it.
+    assert settings.check(chosen, unregistered) == []
+    read = settings.read(chosen, unregistered)
+    assert not read.enabled and read.repo == ""
+    assert read.off_because == (
+        "Muxxy's own repo davecthomas/meta-harness is not a registered repo, so a fix has no repo to go to. "
+        "Register it under Repos",
+    )
+    assert settings.stopped(read) == "Muxxy files no issues until Muxxy's own repo is registered."
+    assert fallback.DEFAULTED["system_health.own_repo"]["fix"].startswith("Muxxy's own repo")
+    monkeypatch.setattr(settings, "origin", lambda: "")
+    read = settings.read(chosen, OTHERS)
+    assert not read.enabled and "Run Muxxy from a clone of its repo" in read.off_because[0]
+
+
+@pytest.mark.parametrize(
+    ("url", "name"),
+    [
+        ("https://github.com/davecthomas/meta-harness.git", "davecthomas/meta-harness"),
+        ("https://github.com/davecthomas/meta-harness", "davecthomas/meta-harness"),
+        ("git@github.com:davecthomas/meta-harness.git", "davecthomas/meta-harness"),
+        ("ssh://git@github.com/davecthomas/meta-harness.git/", "davecthomas/meta-harness"),
+    ],
+)
+def test_the_repo_it_runs_from_is_read_from_the_checkouts_origin(monkeypatch, url, name):
+    import subprocess
+
+    ORIGIN.cache_clear()
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=f"{url}\n"))
+    try:
+        assert ORIGIN() == name
+    finally:
+        ORIGIN.cache_clear()
+
+
+def test_an_empty_project_issue_type_or_assignee_is_saved_and_keeps_health_off_until_set(document):
+    empty = {**document, "project": "", "issue_type": "", "assignee": ""}
     assert settings.check(empty, OTHERS) == []
     read = settings.read(empty, OTHERS)
-    assert not read.enabled and [r.split(" ")[0] for r in read.off_because] == [
-        "project",
-        "issue_type",
-        "repo",
-        "assignee",
-    ]
+    assert not read.enabled and [r.split(" ")[0] for r in read.off_because] == ["project", "issue_type", "assignee"]
     # A fresh deployment is never silently off: Needs you names each value to set.
-    assert sorted(fallback.DEFAULTED) == [f"system_health.{n}" for n in ("assignee", "issue_type", "project", "repo")]
+    assert sorted(fallback.DEFAULTED) == [f"system_health.{n}" for n in ("assignee", "issue_type", "project")]
     assert all(
         fell["fix"].endswith("Fix it under Configuration, System health") for fell in fallback.DEFAULTED.values()
     )
@@ -205,16 +274,14 @@ def test_the_health_page_says_why_health_is_off_in_one_short_sentence(document):
     # The page's sentence sits beside its button to the settings: what to set and what to fix, by name, no remedy.
     unset = settings.read({**document, "assignee": ""}, OTHERS)
     assert settings.stopped(unset) == "Muxxy files no issues until an assignee is set."
-    both = settings.read({**document, "assignee": "", "repo": ""}, OTHERS)
-    assert settings.stopped(both) == "Muxxy files no issues until a repo and an assignee are set."
-    one = settings.read({**document, "assignee": "acc-ana", "autonomy": "yolo"}, OTHERS)
-    assert settings.stopped(one) == "Muxxy files no issues until the autonomy setting is fixed."
-    two = settings.read({**document, "assignee": "acc-ana", "repo": "o/gone", "autonomy": "yolo"}, OTHERS)
-    assert settings.stopped(two) == "Muxxy files no issues until 2 settings are fixed: repo, autonomy."
-    mixed = settings.read({**document, "assignee": "", "autonomy": "yolo"}, OTHERS)
-    assert settings.stopped(mixed) == (
-        "Muxxy files no issues until an assignee is set and the autonomy setting is fixed."
-    )
+    both = settings.read({**document, "assignee": "", "issue_type": ""}, OTHERS)
+    assert settings.stopped(both) == "Muxxy files no issues until an issue type and an assignee are set."
+    one = settings.read({**document, "assignee": "acc-ana", "level": "turbo"}, OTHERS)
+    assert settings.stopped(one) == "Muxxy files no issues until the level setting is fixed."
+    two = settings.read({**document, "assignee": "acc-ana", "project": "NOPE", "level": "turbo"}, OTHERS)
+    assert settings.stopped(two) == "Muxxy files no issues until 2 settings are fixed: project, level."
+    mixed = settings.read({**document, "assignee": "", "level": "turbo"}, OTHERS)
+    assert settings.stopped(mixed) == ("Muxxy files no issues until an assignee is set and the level setting is fixed.")
     assert settings.stopped(settings.read({**document, "assignee": "acc-ana"}, OTHERS)) == ""
 
 
@@ -234,15 +301,15 @@ def test_each_reason_carries_one_remedy_its_own_or_where_the_settings_are(docume
     assert settings.off_saying(("assignee is not set yet", "repo o/gone is not registered. Pick one")) == (
         f"assignee is not set yet. {settings.FIX}; repo o/gone is not registered. Pick one"
     )
-    settings.read({**document, "assignee": "", "repo": "o/gone", "autonomy": "yolo"}, OTHERS)
-    assert len(fallback.DEFAULTED) == 3
+    settings.read({**document, "assignee": "", "project": "NOPE", "level": "turbo"}, {**OTHERS, "repos": {"repos": {}}})
+    assert len(fallback.DEFAULTED) == 4
     for fell in fallback.DEFAULTED.values():
         assert sum(fell["fix"].count(start) for start in settings.REMEDIES) == 1, fell["fix"]
 
 
 def test_the_log_line_that_turns_health_off_keeps_its_template(document, caplog):
     # A dismissal of the problem this line makes is kept by its signature, which its template is part of.
-    settings.read({**document, "assignee": "acc-ana", "repo": "o/gone"}, OTHERS)
+    settings.read({**document, "assignee": "acc-ana", "project": "NOPE"}, OTHERS)
     logged = [r for r in caplog.records if r.getMessage().startswith("System health is off")]
     assert [r.msg for r in logged] == ["System health is off: %s. %s"]
     assert logged[0].args[1].startswith("Pick one") and "Pick one" not in logged[0].args[0]
@@ -250,7 +317,7 @@ def test_the_log_line_that_turns_health_off_keeps_its_template(document, caplog)
 
 def test_a_setting_that_is_not_one_is_refused_at_save_and_ignored_at_startup(document):
     assert settings.check({**document, "colour": "red"}, OTHERS) == ["colour is not a System health setting. Remove it"]
-    assert settings.read({**document, "colour": "red"}, OTHERS).autonomy == "standard"
+    assert settings.read({**document, "colour": "red"}, OTHERS).level == "standard"
 
 
 def test_the_kind_is_registered_with_its_seed_and_check():

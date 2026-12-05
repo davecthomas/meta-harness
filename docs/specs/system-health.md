@@ -134,7 +134,7 @@ seen ──► suggested ──► filed ──► fixing ──► fix merged �
 - **fixing**: a sysadmin goal is working that issue. A goal that ends while the problem is still `fixing` sends it
   back to `filed`, and the row names that goal.
 - **fix merged**: the sysadmin goal met with a merged pull request, and the row keeps the newest merge in the
-  `repo` setting's repo. A goal met with nothing merged goes back to `filed`, and a met goal opened again sends the
+  repo Muxxy runs from. A goal met with nothing merged goes back to `filed`, and a met goal opened again sends the
   problem back to `fixing`, so its next merge replaces the one kept. Muxxy waits for the deploy that holds the
   merge: the repo's `deploy_check` ending in success (skipped and neutral deployed nothing) on the merge commit, or
   on the default branch's newest commit once that commit holds the merge. A repo whose settings name no deploy
@@ -163,8 +163,16 @@ A new configuration kind, **System health**, on the sysadmin's Configuration pag
 is checked at service startup (AGENTS.md). The table's last column says what a bad value does. Saving a bad value
 fails, with its reasons. A bad value that reaches the planner some other way never stops it, because
 the planner serves the page that fixes it. A value whose default is safe falls back. Any other turns System
-health off: Muxxy files and starts nothing, and Needs you names the setting and its fix. An empty project, issue
-type, repo or assignee also keeps System health off until a sysadmin picks one.
+health off: Muxxy files and starts nothing, and Needs you names the setting and its fix. A bad `level` stops the
+planner at startup instead, naming it, since a level could merge work nobody chose to merge (AGENTS.md). An empty
+project, issue type or assignee also keeps System health off until a sysadmin picks one.
+
+System health repeats nothing the system already holds. A fix goes to the repo the deployment runs from: its
+checkout's `origin` remote, as the repo registry spells it (`settings.own_repo`). While the registry lacks that repo,
+System health is off, and Needs you says to register it. A fix goal's budget is the task policy's `max_goal_usd`, in
+the mode `block`, under the task policy's `budget_policy` as any goal is. A stored document that still holds `repo`,
+`autonomy`, `auto_merge`, `goal_budget` or `goal_budget_mode` loads: the key is ignored, and the console drops it on
+the next save.
 
 | Setting | Values | Default | A bad value |
 |---|---|---|---|
@@ -175,13 +183,10 @@ type, repo or assignee also keeps System health off until a sysadmin picks one.
 | `issue_type` | Picked from the project's issue types | Bug | Turns System health off, as does a name the tracker does not list |
 | `label` | The tracker's labels, or the shipped name | `muxxy-sysadmin-system-health` | Turns System health off |
 | `assignee` | Picked from the tracker's users, or empty | Empty in the shipped configuration | A name the tracker does not list turns System health off. Empty keeps it off |
-| `repo` | Picked from the repo registry | Muxxy's own repo | Turns System health off. Empty keeps it off |
 | `high.per_day`, `high.spread`, `high.hours` | Whole numbers | 20, 3, 6 | Fall back to the defaults |
-| `goal_budget` | Dollars, at most the task policy's `max_goal_usd` ($100 as shipped), and the goal's budget mode `block`. The planner refuses `warn` | $25, `block` | Turns System health off |
-| `monthly_budget` | Dollars, at most $1,000 | $200 | Turns System health off |
+| `monthly_budget` | Dollars, at most $1,000: the hard cap on what System health spends by itself in a month | $200 | Turns System health off |
 | `starts_per_day` | Whole number | 3 | Turns System health off |
-| `autonomy` | `ask` or `standard`. `full` and `yolo` are refused | `standard` | Turns System health off |
-| `auto_merge` | on, off | off | Turns System health off |
+| `level` | The scale every goal uses: `ask` (Chill), `standard`, `full` (Assertive), `yolo` | `standard` | Stops the planner, naming it |
 
 The task policy gains `system_parallel` (see Capacity).
 
@@ -352,13 +357,15 @@ A sysadmin goal is a goal whose `audience` is `sysadmin`. It is new, and nullabl
 - **Owner.** Its owner is `system`, a name no console user can have. The deployment's own keys pay for it,
   as they do for an admin's work.
 - **What it holds.** One issue: the problem's. The goal is created with that issue picked by ref, the
-  `repo` setting, `goal_budget`, `autonomy` and `auto_merge`. Its provenance is `system_health` with the
+  repo Muxxy runs from, the task policy's `max_goal_usd` as its budget, and the `level`. Its pull requests merge by
+  themselves at the levels any goal's do (`store.MERGES_ITSELF`: `full` and `yolo`), and its level changes on its
+  page as any goal's does. Its budget and repo do not. Its provenance is `system_health` with the
   signature.
 - **Its page** shows the problem's row from the Health page above the board, so its reason is in view.
 - **Costs.** `daily_cost.operator` is `system`. The sysadmin's cost pages show System health as one line.
 - **Workflow files.** A fix that changes a workflow file waits for a person (`tasks/workflow_changes.py`).
-  `ask` and `standard` already work that way. `full` and `yolo` hand the same change to another model's
-  security review (`leaves_it_to_review`), which is why this setting refuses both.
+  `ask` and `standard` work that way. `full` and `yolo` hand the same change to another model's security review
+  (`leaves_it_to_review`), as they do for any goal. A sysadmin who picks either for System health picks that too.
 
 ## Automatic start
 
@@ -369,7 +376,8 @@ order, while all of these hold:
   while 0 or 1 are open. A goal still counts while it waits
   on a plan and has no task running. Capacity's scheduler caps how many of their tasks run.
 - Fewer than `starts_per_day` goals have started on their own in the last 24 hours.
-- The month's System health spend is under `monthly_budget`.
+- The month's System health spend is under `monthly_budget` (`starting.over_monthly_budget`, which summaries read
+  too).
 - The problem has never regressed and was never dismissed.
 - The problem was not logged by the health code itself (`meta_harness.health`), so a fault there cannot
   start goals to fix itself. Fix it refuses such a problem too, and its card offers no Fix it.
@@ -379,8 +387,8 @@ The month's spend is, for each sysadmin goal open or changed this calendar month
 harvested costs and what the planner last recorded it spent, with the System line's other costs, what the open goals
 may still spend, and System health's own model calls: each issue draft when it is paid for, filed or not, a fixed
 $0.50 for a draft that failed, since the gateway gives no cost for one, and the writing pass over a drafted title and
-body. A start waits when its goal's budget, with the overage a blocking goal may run past it, could take that spend
-past `monthly_budget`, and while the model costs' last harvest failed or is over two harvests old. These limits bind
+body. A start waits when its goal's budget, the task policy's `max_goal_usd`, with the overage a blocking goal may
+run past it, could take that spend past `monthly_budget`, and while the model costs' last harvest failed or is over two harvests old. These limits bind
 automatic starts alone: `monthly_budget` caps what System health spends by itself, and Fix it is the sysadmin's
 choice. Every start, Fix it included, counts the open sysadmin goals against `system_parallel` under one lock, so
 they never number more. The kill switch counts as on while the scheduler drains. A problem filed again after a merged fix whose deploy never passed
@@ -460,7 +468,7 @@ notification as a new need does.
 ## Out of scope
 
 - Email, Slack or paging. The Inbox and the tracker carry every notification for now.
-- Fixing a problem in a repo other than the `repo` setting.
+- Fixing a problem in a repo other than the one Muxxy runs from.
 - A problem from a sandbox's own logs. Only the services' logs feed this.
 - Watching the label with one standing goal (VL-14591). Each problem gets a goal of its own.
 

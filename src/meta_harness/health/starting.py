@@ -7,14 +7,15 @@ Fix it, the one filed longest ago first, while every limit holds:
 - the open sysadmin goals, a goal waiting on its plan among them, number fewer than the task policy's
   `system_parallel` (fixing.start holds this for a sysadmin's Fix it too);
 - fewer than `starts_per_day` goals started on their own in the last 24 hours;
-- the month's System health spend leaves room under `monthly_budget` for one more goal's whole budget, its overage
-  included. The spend is, for each sysadmin goal, the larger of its harvested costs this calendar month (UTC) and
+- the month's System health spend leaves room under `monthly_budget` for one more goal's whole budget, the task
+  policy's `max_goal_usd`, its overage included. The spend is, for each sysadmin goal, the larger of its harvested costs this calendar month (UTC) and
   what the planner last recorded it spent, less what was harvested before the month; the System line's other costs;
   what the open goals may still spend; and System health's own model calls (health/spend.py, and before that record
   began, the drafts' costs on `health_issue_filed`). While the cost harvest is failing or late, every start waits;
 - the kill switch is off, and the scheduler is not draining.
 
-These bind automatic starts alone: `monthly_budget` is a hard cap on what System health spends by itself, and a
+These bind automatic starts alone: `monthly_budget` is a hard cap on what System health spends by itself, read
+through over_monthly_budget, the one function an automatic start and a summary (health/summary.py) share, and a
 sysadmin's Fix it is their own choice. A problem the health code logged or is about, one that came back after a fix,
 one a sysadmin dismissed once, and one whose goal started on its own ended with no merged fix never starts on its
 own (store.auto_hold). A start a limit holds leaves the problem filed, with the limit and what to do on its row
@@ -76,11 +77,13 @@ def _outage(what: str, err: BaseException | None) -> None:
     _unread[what] = str(err)
 
 
-def ceiling(health: health_settings.Settings) -> Decimal:
-    """The most one sysadmin goal may spend: its budget and the overage a blocking goal may run past it."""
+def ceiling() -> Decimal:
+    """The most one sysadmin goal may spend: its budget, the task policy's max_goal_usd, and the overage a blocking
+    goal may run past it."""
+    from meta_harness.config import store as config_store
     from meta_harness.planner import budget
 
-    return health.goal_budget * (1 + Decimal(budget.DEFAULT_OVERAGE_PERCENT) / 100)
+    return config_store.goal_spend_ceiling() * (1 + Decimal(budget.DEFAULT_OVERAGE_PERCENT) / 100)
 
 
 def drafting_spend(events: Any, since: datetime, until: datetime | None) -> Decimal:
@@ -187,6 +190,23 @@ def month_spend(conn: psycopg.Connection, drafting: Decimal, now: datetime) -> t
     return spent + drafting, left
 
 
+def over_monthly_budget(
+    conn: psycopg.Connection, health: health_settings.Settings, drafting: Decimal, now: datetime, more: Decimal
+) -> str | None:
+    """Why spending `more` could take System health past its month's hard cap, `monthly_budget`; None when it fits.
+    The one place the cap is read and held against the month's spend, by an automatic start and by a summary
+    (health/summary.py), so the cap can move elsewhere with neither changing. drafting: what the drafts filed this
+    month before health/spend.py's record cost."""
+    spent, left = month_spend(conn, drafting, now)
+    cap = health.monthly_budget
+    if spent + left + more <= cap:
+        return None
+    return (
+        f"System health spent ${spent:.2f} of its ${cap:.2f} monthly_budget this month and its open goals may spend "
+        f"${left:.2f} more"
+    )
+
+
 def limit(conn: psycopg.Connection, health: health_settings.Settings, drafting: Decimal, now: datetime) -> str | None:
     """Which limit holds the next automatic start, besides system_parallel (fixing.start's), saying what to do; None
     when one may start. drafting: what the drafts filed this month before health/spend.py's record cost."""
@@ -207,13 +227,11 @@ def limit(conn: psycopg.Connection, health: health_settings.Settings, drafting: 
         )
     if late := harvest_holds(conn, now):
         return late
-    spent, left = month_spend(conn, drafting, now)
-    one = ceiling(health)
-    if spent + left + one > health.monthly_budget:
+    one = ceiling()
+    if over := over_monthly_budget(conn, health, drafting, now, one):
         return (
-            f"System health spent ${spent:.2f} of its ${health.monthly_budget:.2f} monthly_budget this month and its "
-            f"open goals may spend ${left:.2f} more, so another goal's ${one:.2f} could pass it. Raise monthly_budget "
-            "under Configuration, System health, or press Fix it"
+            f"{over}, so another goal's ${one:.2f} could pass it. Raise monthly_budget under Configuration, System "
+            "health, or press Fix it"
         )
     return None
 

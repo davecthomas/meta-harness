@@ -1,13 +1,17 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { SHIPPED_LABEL, SystemHealthView } from "./SystemHealthView";
+import { forgetOfferedModes } from "../goals/autonomy";
+import { REMOVED, SHIPPED_LABEL, SystemHealthView } from "./SystemHealthView";
 import { reasonTarget } from "./staging";
 
 // The System health settings on the Configuration page: each value that must match a list is picked from it.
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forgetOfferedModes();
+});
 
 const DOC = {
   suggestions: true,
@@ -18,14 +22,10 @@ const DOC = {
   issue_type: "Bug",
   label: SHIPPED_LABEL,
   assignee: "",
-  repo: "o/r",
   high: { per_day: 20, spread: 3, hours: 6 },
-  goal_budget: "25.00",
-  goal_budget_mode: "block",
   monthly_budget: "200.00",
   starts_per_day: 3,
-  autonomy: "standard",
-  auto_merge: false,
+  level: "standard",
 };
 
 const JIRA = {
@@ -41,10 +41,12 @@ function respond(body: unknown, status = 200) {
 
 const GITHUB = { scheme: "github", title: "GitHub Issues", configured: true, goal_settings: [] };
 
-function show(document: Record<string, any> = DOC, reasons: string[] = [], labels: "ok" | "down" = "ok", staged: [unknown[], unknown][] = []) {
+function show(document: Record<string, any> = DOC, reasons: string[] = [], labels: "ok" | "down" = "ok", staged: [unknown[], unknown][] = [], ownRepo = "o/r") {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
+    if (url === "/v1/sysadmin/health") return respond({ repo: ownRepo, problems: [], quiet: [] });
+    if (url === "/v1/me/defaults") return respond({ autonomy_modes: ["ask", "standard", "full", "yolo"] });
     if (url === "/v1/trackers") return respond({ default: "jira", trackers: [JIRA, GITHUB] });
     if (url.startsWith("/v1/trackers/github/choices/assignee")) return respond({ choices: [] });
     if (url === "/v1/trackers/jira/choices/project") return respond({ choices: [{ value: "VL", label: "Voltron (VL)" }, { value: "OPS", label: "Operations (OPS)" }] });
@@ -99,12 +101,12 @@ test("a list that cannot be read says why, and the value can still be typed", as
 test("a refused save's reasons show beside the setting each names", async () => {
   const reasons = [
     "high.per_day must be a whole number above 0: how many times a day a defect is seen before it is high",
-    "autonomy must be ask or standard, not 'yolo': full and yolo would let a System health goal approve its own plan",
-    "goal_budget must be an amount above 0 and at most 100.00",
+    "level must be one of ask (Chill), standard (Standard), full (Assertive), yolo (YOLO), not 'turbo'",
+    "monthly_budget must be an amount above 0 and at most 1000.00: what System health may spend by itself in a month",
   ];
   expect(reasonTarget("system_health", DOC, reasons[0])).toBe("high.per_day");
-  expect(reasonTarget("system_health", DOC, reasons[1])).toBe("autonomy");
-  expect(reasonTarget("system_health", DOC, reasons[2])).toBe("goal_budget");
+  expect(reasonTarget("system_health", DOC, reasons[1])).toBe("level");
+  expect(reasonTarget("system_health", DOC, reasons[2])).toBe("monthly_budget");
   show(DOC, reasons);
   for (const reason of reasons) expect(await screen.findByText(reason)).toBeTruthy();
 });
@@ -133,4 +135,45 @@ test("a tracker with no projects shows no issue type, and its person is typed wi
   await waitFor(() => expect(screen.queryByText("Issue type")).toBeNull());
   expect(screen.getByText("octocat")).toBeTruthy();
   expect(screen.queryByTestId("unlisted-assignee")).toBeNull();
+});
+
+test("the level is picked on the scale every goal uses, and Assertive says a fix merges on its own", async () => {
+  const staged: [unknown[], unknown][] = [];
+  show(DOC, [], "ok", staged);
+  expect(await screen.findByTestId("autonomy-yolo")).toBeTruthy();
+  expect(screen.getByTestId("autonomy-says").textContent).toMatch(/you merge each pull request/i);
+  fireEvent.click(screen.getByTestId("autonomy-full"));
+  expect(staged[staged.length - 1]).toEqual([["level"], "full"]);
+  cleanup();
+  vi.unstubAllGlobals();
+  show({ ...DOC, level: "full" });
+  expect((await screen.findByTestId("autonomy-says")).textContent).toMatch(/it merges each pull request/);
+});
+
+test("no field sets the repo or a goal's budget, and the repo shown is the one Muxxy runs from", async () => {
+  show();
+  expect(await screen.findByText("o/r")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit Repo" })).toBeNull();
+  expect(screen.queryByText("Each goal")).toBeNull();
+  expect(screen.queryByText("Merge a fix on its own")).toBeNull();
+  cleanup();
+  vi.unstubAllGlobals();
+  show(DOC, [], "ok", [], "");
+  expect(await screen.findByText("Not registered yet")).toBeTruthy();
+});
+
+test("a GitHub assignee is picked from Muxxy's own repo's people", async () => {
+  const asked = show({ ...DOC, tracker: "github", project: "", issue_type: "" });
+  await waitFor(() => expect(asked).toContain("/v1/trackers/github/choices/assignee?repo=o%2Fr"));
+});
+
+test("a stored document's removed settings are dropped by the next change", async () => {
+  const staged: [unknown[], unknown][] = [];
+  const old = { ...DOC, repo: "o/gone", goal_budget: "25.00", goal_budget_mode: "block", autonomy: "standard", auto_merge: false };
+  show(old, [], "ok", staged);
+  fireEvent.click(await screen.findByTestId("autonomy-ask"));
+  const [path, value] = staged[staged.length - 1] as [unknown[], Record<string, unknown>];
+  expect(path).toEqual([]);
+  expect(value).toEqual({ ...DOC, level: "ask" });
+  for (const key of REMOVED) expect(key in value).toBe(false);
 });

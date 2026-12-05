@@ -28,8 +28,7 @@ ANA = {"Authorization": "Bearer svc", "X-MH-Actor": "ana@example.com", "X-MH-Rol
 HEALTH = Settings(
     suggestions=True, file_issues="ask", auto_start="off", tracker="", project="", issue_type="Bug",
     label="muxxy-sysadmin-system-health", assignee="acct-1", repo=REPO, lines=rules.Lines(),
-    goal_budget=Decimal("25"), goal_budget_mode="block", monthly_budget=Decimal("200"), starts_per_day=3,
-    autonomy="standard", auto_merge=False,
+    monthly_budget=Decimal("200"), starts_per_day=3, level="standard",
 )  # fmt: skip
 
 
@@ -91,14 +90,22 @@ def _row(signature: str) -> dict[str, Any]:
         return store.one(conn, signature)["row"]
 
 
-def test_fix_it_starts_a_sysadmin_goal_on_the_issue_with_a_hard_capped_budget_and_records_it() -> None:
+def test_fix_it_starts_a_sysadmin_goal_on_the_issue_with_a_hard_capped_budget_and_records_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from meta_harness.config import store as config_store
+
+    # The goal's budget is the task policy's max_goal_usd, in block mode: a hard cap.
+    monkeypatch.setattr(config_store, "goal_spend_ceiling", lambda: Decimal("40"))
     events = Events()
     signature, ref = _filed()
     goal = fixing.start(signature, events, "root@example.com", HEALTH)
 
     assert goal["status"] == "active" and goal["owner"] == owners.SYSTEM and goal["audience"] == owners.SYSADMIN
     assert goal["source"] == [goals.SOURCE, signature]
-    assert Decimal(str(goal["max_usd"])) == Decimal("25") and goal["budget_mode"] == "block"
+    assert Decimal(str(goal["max_usd"])) == Decimal("40") and goal["budget_mode"] == "block"
+    # Standard: its pull requests wait for a person, as any Standard goal's do.
+    assert (goal["autonomy"], goal["auto_merge"]) == ("standard", False)
     with db.connect(autocommit=True) as conn:
         assert [link["ref"] for link in planner_store.links(conn, goal["id"])] == [ref]
     row = _row(signature)
@@ -384,19 +391,22 @@ def test_a_start_stands_when_its_records_fail(caplog: pytest.LogCaptureFixture) 
     assert fixing.start(other, None, "root@example.com", HEALTH)["status"] == "active"
 
 
-def test_a_sysadmin_goals_budget_and_repo_are_the_settings_and_no_change_sets_them(client: TestClient) -> None:
+def test_a_sysadmin_goals_budget_and_repo_come_from_the_system_and_no_change_sets_them(client: TestClient) -> None:
+    from meta_harness.config import store as config_store
+
     signature, _ = _filed()
     goal = fixing.start(signature, Events(), "root@example.com", HEALTH)
-    for change in ({"max_usd": "90"}, {"budget_overage_percent": 50}):
+    ceiling = config_store.goal_spend_ceiling()
+    for change in ({"max_usd": str(ceiling - 1)}, {"budget_overage_percent": 50}):
         refused = client.patch(f"/v1/goals/{goal['id']}", json=change, headers=ROOT)
         assert refused.status_code in (409, 422), refused.text
-        assert "Configuration, System health" in refused.json()["detail"], refused.text
+        assert "Configuration, Task policy" in refused.json()["detail"], refused.text
     with db.connect(autocommit=True) as conn:
-        with pytest.raises(planner_store.GoalError, match="max_usd come from the System health settings"):
-            planner_store.update(conn, goal["id"], max_usd=Decimal("90"))
-        with pytest.raises(planner_store.GoalError, match="repos come from the System health settings"):
+        with pytest.raises(planner_store.GoalError, match="max_usd come from the system"):
+            planner_store.update(conn, goal["id"], max_usd=ceiling - 1)
+        with pytest.raises(planner_store.GoalError, match="repos come from the system"):
             planner_store.update(conn, goal["id"], repos=["davecthomas/other"])
-        assert Decimal(str(planner_store.get(conn, goal["id"])["max_usd"])) == Decimal("25")
+        assert Decimal(str(planner_store.get(conn, goal["id"])["max_usd"])) == ceiling
 
 
 def _met(goal_id: str) -> None:
