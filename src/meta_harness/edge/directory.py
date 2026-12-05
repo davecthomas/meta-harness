@@ -61,7 +61,7 @@ class Directory:
             httpx.Client(
                 base_url=base_url,
                 timeout=TIMEOUT_SECONDS,
-                transport=retrying.transport(transport, retrying.QUICK),
+                transport=retrying.transport(transport, retrying.THROUGH_RESTART),
                 headers={"Authorization": f"Bearer {service_key}", "X-MH-Actor": "edge"},
             )
             if base_url
