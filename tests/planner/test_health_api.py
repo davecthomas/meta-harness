@@ -27,8 +27,7 @@ ROOT = _as("root@example.com", "admin")
 HEALTH = Settings(
     suggestions=True, file_issues="ask", auto_start="off", tracker="jira", project="VL", issue_type="Bug",
     label="muxxy-sysadmin-system-health", assignee="acct-1", repo="o/muxxy", lines=rules.Lines(),
-    goal_budget=Decimal("25"), goal_budget_mode="block", monthly_budget=Decimal("200"), starts_per_day=3,
-    autonomy="standard", auto_merge=False,
+    monthly_budget=Decimal("200"), starts_per_day=3, level="standard",
 )  # fmt: skip
 
 
@@ -257,12 +256,20 @@ def test_only_a_sysadmin_files_a_problem(client: TestClient) -> None:
     assert client.post("/v1/sysadmin/health/sig-err/file", headers=_as("ana@example.com")).status_code == 403
 
 
-def test_with_filing_off_the_page_says_why_and_offers_no_file_issue(client: TestClient) -> None:
-    # The shipped settings name no project or assignee, so System health is off.
+def test_with_filing_off_the_page_says_why_and_offers_no_file_issue(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from meta_harness.health import settings as health_settings
+
+    # The shipped settings name no project or assignee, and the registry lacks the repo Muxxy runs from, so
+    # System health is off.
+    monkeypatch.setattr(health_settings, "origin", lambda: "o/muxxy")
     found = client.get("/v1/sysadmin/health", headers=ROOT).json()
     # One sentence beside the page's button to the settings: each reason once, and no remedy of its own.
     assert found["filing"]["mode"] == "off"
-    assert found["filing"]["off_because"] == "Muxxy files no issues until a repo and an assignee are set."
+    assert found["filing"]["off_because"] == (
+        "Muxxy files no issues until an assignee is set and Muxxy's own repo is registered."
+    )
     assert "file_issue" not in found["problems"][0]["buttons"]
     # Fix it is off too, and the row says why, so the card shows it disabled.
     assert "fix_it" not in found["problems"][0]["buttons"]

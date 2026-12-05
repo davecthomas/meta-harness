@@ -46,12 +46,10 @@ GOAL_COLUMNS = (
 AUTONOMY = ("ask", "standard", "full", "yolo")
 # The levels at which a pull request that passed its checks and review is merged with nobody asked.
 MERGES_ITSELF = ("full", "yolo")
-# What a sysadmin goal takes from the System health settings, which no change to the goal sets: its budget, a hard
-# cap, and its repo (docs/specs/system-health.md).
+# What a sysadmin goal takes from the system, which no change to the goal sets: its budget, the task policy's
+# max_goal_usd and a hard cap, and its repo, the one the deployment runs from (docs/specs/system-health.md). Its
+# level, and so its merging, changes as any goal's does.
 SYSADMIN_SET = frozenset({"max_usd", "budget_mode", "budget_overage_percent", "repos"})
-# The levels a sysadmin goal may take: full and yolo let a model approve a workflow change. Its merging is System
-# health's auto_merge setting, read when its pull request is ready (docs/specs/system-health.md).
-SYSADMIN_AUTONOMY = ("ask", "standard")
 # picked: an operator picked the issue for the goal by ref; false for one its label's sweep took in.
 LINK_COLUMNS = (
     "ref, goal_id, repo, task_id, state, depends_on, refused_reason, picked, first_seen_at, last_seen_at, title, "
@@ -284,13 +282,6 @@ def update(
             raise NotFound(goal_id)
         if only_if is not None and row["status"] != only_if:
             return _goal(row), {}
-        if owners.for_sysadmin(row) and (
-            fields.get("autonomy", "standard") not in SYSADMIN_AUTONOMY or fields.get("auto_merge") is True
-        ):
-            raise GoalError(
-                f"a sysadmin goal's level is {' or '.join(SYSADMIN_AUTONOMY)}, and whether its pull requests merge "
-                "by themselves is set under Configuration, System health"
-            )
         # autonomy and auto_merge say one thing between them: full is auto_merge on. Whichever is sent sets
         # the other, so an older caller that only knows auto_merge still moves the goal between the levels.
         row["autonomy"] = autonomy_of(row)
@@ -308,8 +299,9 @@ def update(
         changed = {k: row[k] for k, v in fields.items() if row[k] != v}
         if owners.for_sysadmin(row) and (locked := sorted(set(changed) & SYSADMIN_SET)):
             raise GoalError(
-                f"a sysadmin goal's {', '.join(locked)} come from the System health settings. Change them under "
-                "Configuration, System health; a goal started after that takes them"
+                f"a sysadmin goal's {', '.join(locked)} come from the system: its budget from the task policy's "
+                "max_goal_usd, its repo from the one Muxxy runs from. Change max_goal_usd under Configuration, Task "
+                "policy; a goal started after that takes it"
             )
         if not changed:
             return _goal(row), {}

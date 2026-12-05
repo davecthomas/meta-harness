@@ -145,7 +145,7 @@ def test_a_document_the_service_would_refuse_is_refused_with_its_reasons(client,
 
 
 def test_the_system_health_settings_are_seeded_for_the_deployment_saved_and_checked(client, monkeypatch):
-    # Read from the database, as in production: the first version is fitted to the saved trackers and repos.
+    # Read from the database, as in production: the first version is fitted to the saved trackers.
     monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
     # A first save of another kind seeds every kind it is checked against, this one too, and does not wait on
     # its own seeds.
@@ -154,8 +154,9 @@ def test_the_system_health_settings_are_seeded_for_the_deployment_saved_and_chec
     seeded = client.get("/v1/config/system_health").json()
     assert seeded["version"] == 1 and seeded["edited_by"] == "seed"
     document = seeded["document"]
-    # The shipped trackers set up GitHub alone, and the registry holds Muxxy's own repo.
-    assert (document["tracker"], document["project"], document["repo"]) == ("github", "", "davecthomas/meta-harness")
+    # The shipped trackers set up GitHub alone. The repo is not a setting: a fix goes to Muxxy's own.
+    assert (document["tracker"], document["project"]) == ("github", "")
+    assert "repo" not in document and document["level"] == "standard"
 
     saved = client.put("/v1/config/system_health", json={"document": {**document, "assignee": "octocat"}})
     assert saved.status_code == 200, saved.text
@@ -163,12 +164,14 @@ def test_the_system_health_settings_are_seeded_for_the_deployment_saved_and_chec
 
     assert settings.current().assignee == "octocat"
 
+    # A key the kind no longer has is ignored; a bad level or monthly budget is refused.
+    old = {**document, "assignee": "octocat", "autonomy": "yolo", "goal_budget": "500.00", "repo": "o/gone"}
+    assert client.put("/v1/config/system_health", json={"document": old}).status_code == 200
     refused = client.put(
-        "/v1/config/system_health",
-        json={"document": {**document, "autonomy": "yolo", "goal_budget": "500.00", "repo": "o/gone"}},
+        "/v1/config/system_health", json={"document": {**document, "level": "turbo", "monthly_budget": "0"}}
     )
     assert refused.status_code == 422
-    assert [r.split(" ")[0] for r in refused.json()["detail"]["reasons"]] == ["repo", "goal_budget", "autonomy"]
+    assert [r.split(" ")[0] for r in refused.json()["detail"]["reasons"]] == ["monthly_budget", "level"]
 
 
 def test_rollback_makes_an_earlier_document_active_as_a_new_version(client):

@@ -12,9 +12,10 @@ import httpx
 import psycopg
 import pytest
 
-from meta_harness import outbound
+from meta_harness import outbound, owners
 from meta_harness.health import filing, fixing, spend, starting, store, summary
 from meta_harness.outbound import credentials
+from meta_harness.planner.store import OPEN_GOAL_STATUSES
 from meta_harness.run_service import writing
 
 from .test_filing import HEALTH, TITLE, TOKEN, Emitted, Tracker, _seed
@@ -55,7 +56,8 @@ class Model:
 @pytest.fixture(autouse=True)
 def offline(monkeypatch, conn):
     """No writing pass, the task policy's redaction off, a gateway address the fake answers at, the month's costs
-    harvested, and no spend recorded yet."""
+    harvested, and no spend recorded yet: no other test's sysadmin goal has spent this month or may spend the task
+    policy's max_goal_usd against it."""
     passed: list[str] = []
 
     async def check_all(texts, transport=None):
@@ -71,6 +73,12 @@ def offline(monkeypatch, conn):
     monkeypatch.setattr(starting, "month_drafting", lambda events, now: (Decimal(0), None))
     monkeypatch.setattr(fixing, "slots_refusal", lambda: None)
     conn.execute("TRUNCATE planner.health_spend")
+    conn.execute(
+        "UPDATE planner.goal SET status = 'canceled' WHERE audience = %s AND status = ANY(%s)",
+        (owners.SYSADMIN, list(OPEN_GOAL_STATUSES)),
+    )
+    conn.execute("UPDATE planner.goal SET spent_usd = 0 WHERE audience = %s", (owners.SYSADMIN,))
+    conn.execute("DELETE FROM costs.daily_cost WHERE operator = %s", (owners.SYSTEM,))
     yield passed
     conn.execute("UPDATE planner.health_cursor SET summary_held = NULL, summary_held_config = NULL")
 

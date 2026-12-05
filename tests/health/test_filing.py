@@ -37,12 +37,9 @@ HEALTH = Settings(
     assignee="acct-1",
     repo="o/muxxy",
     lines=rules.Lines(),
-    goal_budget=Decimal("25"),
-    goal_budget_mode="block",
     monthly_budget=Decimal("200"),
     starts_per_day=3,
-    autonomy="standard",
-    auto_merge=False,
+    level="standard",
 )
 
 

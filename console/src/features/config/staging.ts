@@ -112,9 +112,8 @@ const JOBS: [string, string][] = [
 
 // The System health settings a refused save's reason can name.
 const SYSTEM_HEALTH_FIELDS = [
-  "suggestions", "file_issues", "auto_start", "tracker", "project", "issue_type", "label", "assignee", "repo",
-  "high.per_day", "high.spread", "high.hours", "goal_budget_mode", "goal_budget", "monthly_budget", "starts_per_day",
-  "autonomy", "auto_merge",
+  "suggestions", "file_issues", "auto_start", "tracker", "project", "issue_type", "label", "assignee",
+  "high.per_day", "high.spread", "high.hours", "monthly_budget", "starts_per_day", "level",
 ];
 
 // The field a reason names after its "<name>: " prefix: "<name>: resources.memory_gb must be ..." is about
