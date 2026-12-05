@@ -323,3 +323,49 @@ test("the strict switch saves strict_issues", async () => {
 
   await waitFor(() => expect(saved).toEqual([{ strict_issues: true }]));
 });
+
+test("a held issue's card draws each button once, though its need and its own actions both lift the hold", async () => {
+  // The goal's issues as the need's button reads them: were it drawn, it would add a second Split and Run anyway.
+  answering({ issues: [LARGE] });
+  renderIn(<GoalBoard issues={[LARGE]} tasks={{}} spend={{}} needs={[HELD]} actions={(i) => <HeldActions goalId="g-1" label={LABEL} issue={i} onChanged={() => {}} />} />);
+
+  const card = within(screen.getByTestId("column-attention")).getByTestId("issue-card");
+  await new Promise((done) => setTimeout(done, 20));
+  for (const name of ["Run anyway", "Split"]) expect(within(card).getAllByRole("button", { name })).toHaveLength(1);
+});
+
+test("an issue held for the workflow permission offers no Split and no Run anyway, and says its hold once with the reason under Details", () => {
+  const reason = "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file: dave@example.com's GitHub connection was made without that permission";
+  const text = "This issue changes a workflow file, and Muxxy may not change one in its repo. It starts once Muxxy has the GitHub permission to change workflow files.";
+  const access = issue(4, {
+    task_id: null,
+    task_status: null,
+    title: "Tidy CI",
+    held_reason: reason,
+    held_kind: "access",
+    lifted_by: "grant_github",
+    held_buttons: [],
+    held_said: { text, raw: reason, kind: "held_access", wordings: { "casual.low": text }, refs: [] },
+    column: "queued",
+  });
+  renderIn(<GoalBoard issues={[access]} tasks={{}} spend={{}} needs={[]} actions={(i) => <HeldActions goalId="g-1" label={LABEL} issue={i} onChanged={() => {}} />} />);
+
+  const card = within(screen.getByTestId("column-queued")).getByTestId("issue-card");
+  expect(within(card).queryByRole("button", { name: "Split" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: "Run anyway" })).toBeNull();
+  const held = within(card).getByTestId("held-reason");
+  expect(held.textContent).toContain(text);
+  // The owner's email and the file list are only in the fold.
+  const details = within(held).getByTestId("said-details");
+  expect(details.textContent).toContain("dave@example.com");
+  expect(held.textContent!.replace(details.textContent!, "")).not.toContain("@");
+});
+
+test("each hold draws only the buttons the planner lists for it", () => {
+  const copy = issue(5, { task_id: null, task_status: null, held_reason: "it is the same work as #3", held_kind: "copy", lifted_by: "remove_or_run", held_buttons: ["remove_issue", "run_anyway"] });
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={copy} onChanged={() => {}} />);
+
+  expect(screen.getByRole("button", { name: "Run anyway" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Remove .* from the goal/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
+});

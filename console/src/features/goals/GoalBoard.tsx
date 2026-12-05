@@ -19,6 +19,7 @@ import type { ServerNeed } from "../overview/needsYou";
 import { originals } from "./splits";
 import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../../components/Outside";
 import { withGoalPaused } from "../tasks/shownStatus";
+import { Said, SaidDetails } from "../../components/Said";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -77,6 +78,9 @@ function shortRef(ref: string): string {
   return ref.replace(/^[a-z]+:/, "");
 }
 
+// The needs about an issue's hold that the card's own actions answer (planner/actions.py LIFTS).
+const HOLD_ACTIONS = new Set<string>(["split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "open_issue"]);
+
 // events: the steps the issue's task has recorded, for what it is doing now.
 // fix: Fix with AI on a card the sizing marks, for the goal named; onFixed gets the sizing an accept recorded.
 function IssueCard(props: {
@@ -113,6 +117,9 @@ function IssueCard(props: {
   const gap = held || split || issue.state === "closed" ? null : gapText(issue.missing);
   const colors = useBoxBorder();
   const [hovered, setHovered] = useState(false);
+  // A need about the card's own hold is lifted by the card's own actions (HeldActions, with the buttons the planner
+  // lists for it): its need's button would draw the same buttons a second time, so the card draws them once.
+  const ownHold = Boolean(props.actions) && Boolean(held) && props.need?.ref === issue.ref && HOLD_ACTIONS.has(props.need?.action ?? "") && (issue.held_buttons ?? ["split"]).length > 0;
   return (
     <Paper
       withBorder
@@ -175,7 +182,7 @@ function IssueCard(props: {
         ) : props.need ? (
           <Stack gap={4} data-testid="card-need">
             <Text size="xs" c="red" fw={600}>{props.said}</Text>
-            <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} />
+            {!ownHold && <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} />}
           </Stack>
         ) : props.said && /^(Checks failed|Waits on .* needs you)/.test(props.said) ? (
           <Text size="xs" data-testid="card-standing">{props.said}</Text>
@@ -203,7 +210,11 @@ function IssueCard(props: {
             </Text>
           </Stack>
         ) : held ? (
-          <Text size="xs" c="orange" data-testid="held-reason">Not started: {held}</Text>
+          // The hold in its one served sentence. The reason as recorded, with its author and its files, is under Details.
+          <div data-testid="held-reason">
+            <Text size="xs" c="orange"><Said served={issue.held_said} raw={held} inline /></Text>
+            <SaidDetails served={issue.held_said} raw={held} />
+          </div>
         ) : null}
         {gap && <Text size="xs" c="yellow.8" data-testid="issue-gap">{gap}</Text>}
         {!split && <SizingDoubts issue={issue} />}

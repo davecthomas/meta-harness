@@ -2,6 +2,7 @@ import type { Need } from "./needActions";
 import { call, query } from "../../client";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import type { Diagnosis, Goal, IssueLink, Page } from "../../api";
+import type { Served } from "../../said";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 
 export interface LabelCount {
@@ -236,8 +237,16 @@ export interface IssueProgress {
   split?: string[];
   paths?: string[];
   checks_named?: string[];
-  // Why the issue waits for an operator instead of becoming a task: Run anyway or Split answers it.
+  // Why the issue waits for an operator instead of becoming a task, as recorded for the log: drawn only under
+  // Details, through held_said.
   held_reason?: string | null;
+  // Decided by the planner (actions.held_view): what holds it, what lifts that, the buttons that does (split,
+  // run_anyway, open_issue, remove_issue, replan; none for a hold no person's answer lifts), and the hold in one
+  // served sentence with the recorded reason as its raw.
+  held_kind?: string | null;
+  lifted_by?: string | null;
+  held_buttons?: HeldButton[];
+  held_said?: Served | null;
   // The status it is in, the one its project needs, what the goal's owner chose for it, and whether it stays
   // where it is for that.
   tracker_status?: string | null;
@@ -274,6 +283,9 @@ export interface IssueProgress {
   set_aside_retry?: boolean;
   already_done?: string | null;
 }
+
+// A button a held issue's card may draw: the planner lists the ones its hold allows (actions.LIFT_BUTTONS).
+export type HeldButton = "split" | "run_anyway" | "open_issue" | "remove_issue" | "replan";
 
 export type BoardColumn = "queued" | "running" | "review" | "done" | "attention" | "stopped";
 

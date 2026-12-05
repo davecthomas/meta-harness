@@ -8,7 +8,9 @@ import { AiTyping, aiWriting } from "../../components/AiWriting";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { Alert, Badge, Button, Group, Modal, Stack, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons-react";
-import { ApiError, api, type Goal, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
+import { Link } from "react-router-dom";
+import { ApiError, api, issueUrl, type Goal, type HeldButton, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
+import { RemoveIssue } from "./RemoveIssue";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
@@ -217,10 +219,12 @@ export function SplitWindows(props: { issues: IssueProgress[]; children: ReactNo
   );
 }
 
-// What a held issue's card offers: make it a task anyway, or split it into the suggested issues. While Muxxy splits
-// the issue itself, it offers neither and says so; if that split is late, the buttons come back with why. The
-// planner decides both (muxxy_split): the card only draws them. A Split window already open stays open, with its
-// drafts, until the operator closes it, whatever a refresh of the page says about the issue.
+// What a held issue's card offers: only the buttons that lift its hold, as the planner lists them (held_buttons,
+// from actions.LIFTS): split it or run it as one for its size, open it to edit or read, remove a copy, plan again.
+// A hold no person's answer lifts, such as one for the GitHub permission, offers none. While Muxxy splits the issue
+// itself, it offers neither Split nor Run anyway and says so; if that split is late, the buttons come back with
+// why. The planner decides both (muxxy_split): the card only draws them. A Split window already open stays open,
+// with its drafts, until the operator closes it, whatever a refresh of the page says about the issue.
 export function HeldActions(props: { goalId: string; label: string | null; issue: IssueProgress; readOnly?: boolean; onChanged: () => void }) {
   const [splitting, setSplitting] = useState(false);
   const [running, setRunning] = useState(false);
@@ -242,8 +246,12 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   // Already split: its parts run in its place and it closes when they are done. It offers nothing, since a
   // task of its own beside its parts would do the same work twice.
   const offers = Boolean(props.issue.held_reason) && !props.issue.task_id && !props.readOnly && !props.issue.was_split;
-  if (!offers && !modal) return null;
-  const buttons = offers && !muxxy?.splitting;
+  // A server from before held_buttons offered Split and Run anyway on every held issue.
+  const allowed = new Set<HeldButton>(props.issue.held_buttons ?? ["split", "run_anyway"]);
+  const sizing = allowed.has("split") || allowed.has("run_anyway");
+  if ((!offers || !allowed.size) && !modal) return null;
+  const buttons = offers && !(sizing && muxxy?.splitting);
+  const url = issueUrl(props.issue.ref);
 
   async function runAnyway() {
     setRunning(true);
@@ -262,16 +270,31 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   // The window is portaled, but its clicks still bubble through React to the card: the Stack stops them.
   return (
     <Stack gap={4} onClick={(e) => e.stopPropagation()}>
-      {offers && muxxy?.splitting && <Text size="xs" c="dimmed" data-testid="muxxy-splitting">{muxxy.says}</Text>}
-      {buttons && muxxy && <Text size="xs" c="dimmed" data-testid="muxxy-split-late">{muxxy.says}</Text>}
-      {buttons && (
+      {offers && sizing && muxxy?.splitting && <Text size="xs" c="dimmed" data-testid="muxxy-splitting">{muxxy.says}</Text>}
+      {buttons && sizing && muxxy && <Text size="xs" c="dimmed" data-testid="muxxy-split-late">{muxxy.says}</Text>}
+      {buttons && allowed.size > 0 && (
         <Group gap={6}>
-          <Button size="compact-xs" variant="default" leftSection={<IconPlayerPlay size={12} />} loading={running} onClick={() => void runAnyway()}>
-            Run anyway
-          </Button>
-          <Button size="compact-xs" variant="default" color="orange" leftSection={<IconScissors size={12} />} onClick={() => (host ? host({ goalId: props.goalId, label: props.label, issue: props.issue, onChanged: props.onChanged }) : setSplitting(true))}>
-            Split
-          </Button>
+          {allowed.has("open_issue") && url && (
+            <Button size="compact-xs" variant="default" component="a" href={url} target="_blank" rel="noreferrer">
+              Open the issue
+            </Button>
+          )}
+          {allowed.has("run_anyway") && (
+            <Button size="compact-xs" variant="default" leftSection={<IconPlayerPlay size={12} />} loading={running} onClick={() => void runAnyway()}>
+              Run anyway
+            </Button>
+          )}
+          {allowed.has("split") && (
+            <Button size="compact-xs" variant="default" color="orange" leftSection={<IconScissors size={12} />} onClick={() => (host ? host({ goalId: props.goalId, label: props.label, issue: props.issue, onChanged: props.onChanged }) : setSplitting(true))}>
+              Split
+            </Button>
+          )}
+          {allowed.has("replan") && (
+            <Button size="compact-xs" variant="default" component={Link} to={`/goals/${props.goalId}/plan?do=replan`}>
+              Plan again
+            </Button>
+          )}
+          {allowed.has("remove_issue") && <RemoveIssue goalId={props.goalId} issueRef={props.issue.ref} effect={props.issue.remove_effect} onRemoved={props.onChanged} />}
         </Group>
       )}
       {buttons && error && <Text size="xs" c="red">{error}</Text>}

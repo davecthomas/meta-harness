@@ -351,7 +351,7 @@ def test_a_tasks_or_issues_own_state_picks_the_buttons_whatever_the_model_wrote(
     links = [
         {"ref": "mh:i-1", "task_id": "t-1"},
         {"ref": "mh:i-2", "task_id": "t-2"},
-        {"ref": "mh:i-3", "task_id": None, "held_reason": "it is large: 4 areas"},
+        {"ref": "mh:i-3", "task_id": None, "held_reason": "it is large: 4 areas", "held_kind": "size"},
         {
             "ref": "mh:i-4",
             "task_id": None,

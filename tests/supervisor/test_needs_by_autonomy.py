@@ -29,4 +29,4 @@ def test_an_issue_held_for_its_gaps_is_the_persons_only_where_the_goal_asks(auto
 def test_a_model_picked_need_on_an_issue_muxxy_runs_itself_is_dropped(autonomy):
     need = {"what": "Look.", "ref": "mh:i-1", "action": "open_issue"}
     assert actions.actionable([need], _goal(autonomy), [GAPS], []) == []
-    assert [n["action"] for n in actions.actionable([need], _goal("standard"), [GAPS], [])] == ["split_or_run"]
+    assert [n["action"] for n in actions.actionable([need], _goal("standard"), [GAPS], [])] == ["edit_issue"]

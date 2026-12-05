@@ -1020,6 +1020,58 @@ def served(
     }
 
 
+# What a person reads for each kind of hold on an issue (supervisor/failures.py HOLDS): why it has not started, and
+# what lifts it (planner/actions.py LIFTS). The hold's recorded reason names authors, paths and errors for the log,
+# and is served only as `raw`, which a page shows under Details. tests/planner/test_lifts.py fails a hold missing here.
+HELD: dict[str, Kind] = {
+    "size": Kind("Muxxy judged this issue too large for one pull request.", "Split it, or run it as one task."),
+    "gaps": Kind("This issue lacks parts its goal asks every issue to have.", "Edit the issue to add them."),
+    "access": Kind(
+        "This issue changes a workflow file, and Muxxy may not change one in its repo.",
+        "It starts once Muxxy has the GitHub permission to change workflow files.",
+    ),
+    "outside": Kind("This issue waits on a system outside Muxxy.", "It starts once that system answers."),
+    "reread": Kind(
+        "Its author, who has no write access, changed this issue after it was read.",
+        "Read it again, then press Run anyway.",
+    ),
+    "outsider": Kind("Someone without write access opened this issue.", "Read it, then press Run anyway."),
+    "no_repo": Kind("This issue does not say which of the goal's repos it is for.", "Edit the issue to name its repo."),
+    "copy": Kind("This issue is the same work as another issue in its goal.", "Remove the copy, or press Run anyway."),
+    "after_plan": Kind(
+        "This issue joined the goal after its plan was approved.",
+        "Press Run anyway to add it to the plan, or plan the goal again.",
+    ),
+    "split": Kind("This issue was split into smaller issues.", "Its parts do its work, so nothing is needed here."),
+    "by_plan": Kind("The plan split this issue into tasks.", "Its parts do its work, so nothing is needed here."),
+}
+
+
+def held_text(hold: str, voice: dict[str, Any] | None = None) -> str:
+    """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know."""
+    known = HELD.get(hold)
+    if known is None:
+        return ""
+    text = " ".join(_sentence(part) for part in (known.what, known.next) if part)
+    return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
+
+
+def held_served(raw: str | None, hold: str) -> dict[str, Any] | None:
+    """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
+    recorded reason whole as `raw`. A hold `HELD` does not know is the reason cleaned. None when nothing holds it."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    if hold not in HELD:
+        return {**served(raw), "kind": None}
+    every = {
+        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail})
+        for tone in voice_settings.TONES
+        for detail in voice_settings.DETAILS
+    }
+    return {"text": held_text(hold), "raw": raw, "kind": f"held_{hold}", "wordings": every, "until": None, "refs": []}
+
+
 def sentences(text: str) -> int:
     """How many sentences a text runs to: a stop followed by a space or the end ends one."""
     return len([part for part in re.split(r"(?<=[.?!…])\s+", text.strip()) if part])
