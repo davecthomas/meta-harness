@@ -37,6 +37,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from meta_harness import passes
 from meta_harness import charter, db, outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import copies, issue_fix, repos, sizing, store
@@ -435,7 +436,7 @@ def register(
         await asyncio.to_thread(issue_fix.clear, goal_id, body.ref)
         sized, error = await size_again(goal, link, body.ref)
         if goal["status"] == "active":
-            asyncio.create_task(swept(goal))
+            passes.once("sweep of one goal", swept(goal))
         return {"goal_id": goal_id, "ref": body.ref, "added": added, "sizing": sized, "sizing_error": error}
 
     def written(added: list[str]) -> str:

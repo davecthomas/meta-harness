@@ -1,0 +1,166 @@
+"""Every piece of background work a service starts (docs/specs/service-classes/10-background-passes.md).
+
+A service starts a pass that repeats with `every`, and a piece of work behind a request with `once`. A part of
+a turn that must not stop the parts after it runs in `part`. Each runs
+under this module's care: it is named, its failure is caught, logged as that pass's own problem and kept, and
+`status` says when it last ran and why it last failed, so the page that shows its results can say so. A pass that
+fails every time used to look the same as one with nothing to do, and a task started behind a request and never
+awaited lost its failure altogether.
+
+A repeating pass is the deployment's own work (`Work.for_deployment`), and its body names the goal it works for,
+turn by turn. Work behind a request keeps the request's `Work`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import dataclass, field
+from typing import Any
+
+from meta_harness import said
+from meta_harness.work import Work
+
+# How long a pass that died is left before it is started again.
+RESTART_SECONDS = 30.0
+
+
+@dataclass
+class Status:
+    """What is known of one pass in this process."""
+
+    name: str
+    runs: int = 0
+    failures: int = 0
+    # How many runs have failed since the last that worked.
+    failing: int = 0
+    last_started: float | None = None
+    last_ended: float | None = None
+    # The text of the last failure, as a person may read it; empty once a run works.
+    last_error: str = ""
+    seconds: float = 0.0
+
+    def shown(self) -> dict[str, Any]:
+        """As a page reads it."""
+        return {
+            "name": self.name,
+            "runs": self.runs,
+            "failures": self.failures,
+            "failing": self.failing,
+            "last_started": self.last_started,
+            "last_ended": self.last_ended,
+            "last_error": self.last_error,
+            "seconds": round(self.seconds, 3),
+        }
+
+
+_statuses: dict[str, Status] = {}
+# Tasks this module started, held so none is collected while it runs.
+_running: set[asyncio.Task[Any]] = set()
+
+
+@dataclass
+class _Run:
+    status: Status
+    started: float = field(default_factory=time.monotonic)
+
+    def __post_init__(self) -> None:
+        self.status.runs += 1
+        self.status.last_started = time.time()
+
+    def ended(self, err: BaseException | None) -> None:
+        self.status.seconds = time.monotonic() - self.started
+        self.status.last_ended = time.time()
+        if err is None:
+            self.status.failing, self.status.last_error = 0, ""
+            return
+        self.status.failures += 1
+        self.status.failing += 1
+        self.status.last_error = said.capped(str(err)) or "It failed and gave no reason."
+        # Each pass logs under its own name, so Muxxy Health holds each pass's failures as one problem.
+        logging.getLogger(f"meta_harness.passes.{self.status.name}").error(
+            "the %s pass failed (%d in a row): %s: %s",
+            self.status.name,
+            self.status.failing,
+            type(err).__name__,
+            err,
+            exc_info=err,
+        )
+
+
+def status(name: str) -> Status:
+    """What is known of a pass: when it last ran, how it went, and why it last failed."""
+    return _statuses.setdefault(name, Status(name))
+
+
+def statuses() -> list[dict[str, Any]]:
+    """Every pass this process has started, as a page reads them."""
+    return [s.shown() for s in sorted(_statuses.values(), key=lambda s: s.name)]
+
+
+async def run(name: str, body: Callable[[], Awaitable[Any]]) -> Any:
+    """Runs one turn of a pass now and returns what its body returns. A failure is recorded, logged and raised.
+
+    Raises:
+        Exception: Whatever the body raised.
+    """
+    turn = _Run(status(name))
+    try:
+        result = await body()
+    except asyncio.CancelledError:
+        raise
+    except BaseException as err:
+        turn.ended(err)
+        raise
+    turn.ended(None)
+    return result
+
+
+async def part(name: str, body: Callable[[], Awaitable[Any]]) -> Any:
+    """Runs one part of a larger turn, whose failure must not stop the parts after it: the failure is recorded
+    and logged under the part's own name, and None is returned."""
+    try:
+        return await run(name, body)
+    except Exception:  # noqa: BLE001 - recorded and logged by run; the turn goes on
+        return None
+
+
+def _keep(task: asyncio.Task[Any]) -> asyncio.Task[Any]:
+    _running.add(task)
+    task.add_done_callback(_running.discard)
+    return task
+
+
+def once(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+    """Starts a piece of work behind a request, or at startup, and returns its task. It keeps the `Work` in effect
+    where it is started. A failure is recorded and logged under the pass's name, never lost, and the task ends
+    without raising."""
+
+    async def body() -> Any:
+        return await work
+
+    return _keep(asyncio.create_task(part(name, body), name=name))
+
+
+def every(name: str, seconds: float, turn: Callable[[], Awaitable[Any]]) -> asyncio.Task[Any]:
+    """Starts a service's own repeating work and returns its task, which the service cancels as it stops. `turn`
+    runs, then the pass waits `seconds`, for as long as the service runs. Each turn is the deployment's own work
+    by this name, and the turn's body names the goal it works for. A turn that fails is recorded and logged, and
+    the next still runs: a pass never stops for good without anyone knowing."""
+
+    async def kept() -> None:
+        while True:
+            with Work.for_deployment(name).run():
+                await part(name, turn)
+            await asyncio.sleep(seconds)
+
+    return _keep(asyncio.create_task(kept(), name=name))
+
+
+def stop(*tasks: asyncio.Task[Any] | None) -> None:
+    """Cancels the passes a service started, as it stops."""
+    for task in tasks:
+        if task is not None:
+            task.cancel()

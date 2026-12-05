@@ -27,6 +27,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from meta_harness import passes
 from meta_harness import said
 from meta_harness import auth, fallback
 from meta_harness.scheduler import admission as admission_module
@@ -54,29 +55,26 @@ def create_app(
     services = service_keys if service_keys is not None else auth.keys_from_env("MH_SERVICE_KEYS")
     state = {"passes": 0, "last_error": None}
 
-    async def admit_forever() -> None:
-        while True:
-            try:
-                result = await admission.pass_once()
-                state["passes"] += 1
-                state["last_error"] = None
-                if result.started:
-                    log.info("admitted %s", ", ".join(result.started))
-                if result.canceled:
-                    log.info("canceled %s", ", ".join(result.canceled))
-            except Exception as err:  # noqa: BLE001 - one failed pass must not stop admission
-                state["last_error"] = str(err)
-                log.warning("admission pass failed: %s", err)
-            await asyncio.sleep(every)
+    async def admit_turn() -> None:
+        try:
+            result = await admission.pass_once()
+        except Exception as err:
+            state["last_error"] = str(err)
+            raise
+        state["passes"] += 1
+        state["last_error"] = None
+        if result.started:
+            log.info("admitted %s", ", ".join(result.started))
+        if result.canceled:
+            log.info("canceled %s", ", ".join(result.canceled))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        loop = asyncio.create_task(admit_forever()) if every > 0 else None
+        loop = passes.every("admission", every, admit_turn) if every > 0 else None
         try:
             yield
         finally:
-            if loop:
-                loop.cancel()
+            passes.stop(loop)
 
     app = FastAPI(title="meta-harness scheduler", lifespan=lifespan)
     said.install_scrubber(app)
