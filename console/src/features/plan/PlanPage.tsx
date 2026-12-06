@@ -718,14 +718,12 @@ export function PlanPage() {
     <Stack gap="lg" data-testid="plan-page">
       <PageHeader
         title={goal.title || goal.statement}
-        description={
+      />
           <Group gap="xs">
             <Anchor component={Link} to={`/goals/${goal.id}`} size="sm">Back to the goal</Anchor>
             {plan?.plan && <Text size="sm" c="dimmed">· Plan version {plan.plan.version}</Text>}
             {decision && <Badge variant="light" color={STATE_COLORS[decision.state] ?? "gray"} tt="none" radius="sm" data-testid="plan-state">{STATE_NAMES[decision.state]}</Badge>}
           </Group>
-        }
-      />
       <ErrorAlert error={error} />
       <PlanBody goal={goal} onShown={setPlan} onChanged={() => void load()} onApproved={() => navigate(`/goals/${goal.id}`)} />
       <History versions={versions} />
