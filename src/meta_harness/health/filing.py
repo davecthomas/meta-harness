@@ -719,7 +719,7 @@ async def _settle(writer: Any, ref: str, health: health_settings.Settings) -> No
     except (TrackerError, ValueError) as err:
         log.warning(
             "system health filed %s but could not move it to its project's pick-up status: %s", ref, err,
-            extra={"problem": "setup"},
+            extra={"problem": "setup", "fix_at": "config:system_health"},
         )  # fmt: skip
     if not health.assignee:
         return
@@ -732,7 +732,7 @@ async def _settle(writer: Any, ref: str, health: health_settings.Settings) -> No
             ref,
             health.assignee,
             err,
-            extra={"problem": "setup"},
+            extra={"problem": "setup", "fix_at": "config:system_health"},
         )
 
 
