@@ -83,7 +83,8 @@ function subscribe(found: Kept): (tell: () => void) => () => void {
     found.watching.add(tell);
     if (found.watching.size === 1) {
       void read(found);
-      if (found.every > 0) found.timer = setInterval(() => void read(found), found.every);
+      // A tab out of view is not kept current: it reads again the moment it is looked at (below).
+      if (found.every > 0) found.timer = setInterval(() => void (document.hidden || read(found)), found.every);
     }
     return () => {
       found.watching.delete(tell);
@@ -106,10 +107,15 @@ export function useData<T>(key: string, load: () => Promise<T>, every = 0): Data
 }
 
 // Everything shown reads again the moment anything in the work changes (goals/goalSync.ts), so every page moves
-// together and none waits for its own timer.
+// together and none waits for its own timer. A tab that comes back into view does the same.
+function readShown(): void {
+  for (const found of kept.values()) if (found.watching.size) void read(found);
+}
 if (typeof window !== "undefined") {
-  window.addEventListener("mh:work-changed", () => {
-    for (const found of kept.values()) if (found.watching.size) void read(found);
+  window.addEventListener("mh:work-changed", readShown);
+  // A tab that was out of view reads the latest as soon as it is looked at again.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) readShown();
   });
 }
 
