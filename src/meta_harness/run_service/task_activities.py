@@ -57,6 +57,21 @@ def _ceiling(task: dict) -> str:
     return ""
 
 
+def _floor(task: dict) -> str:
+    """The lowest tier a task may be routed to: complexity high sets complex. A medium task without its own
+    max_tier is floored at the router's default tier, so it never runs on a lower tier. A small task has none."""
+    floor = FLOOR_FOR_COMPLEXITY.get(task["complexity"] or "", "")
+    if floor or task["max_tier"] or task["complexity"] != "medium":
+        return floor
+    from meta_harness.run_service import routing
+
+    try:
+        return routing.default_tier()
+    except Exception as err:  # noqa: BLE001 - a router that cannot be read floors nothing; routing reports it
+        activity.logger.error("the router's default tier could not be read, so the task has no floor: %s", err)
+    return ""
+
+
 GITHUB_REF = re.compile(r"^github:(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 
 
@@ -111,7 +126,7 @@ async def load_task(task_id: str) -> TaskSpec:
         description=task["description"],
         checks=list(task["acceptance_checks"]),
         pin=task["pin"] or "",
-        floor=FLOOR_FOR_COMPLEXITY.get(task["complexity"] or "", ""),
+        floor=_floor(task),
         ceiling=_ceiling(task),
         spend_limit_usd=_less_carried(_spend_limit(task), task),
         closes=f"{match['repo']}#{match['number']}" if match else "",

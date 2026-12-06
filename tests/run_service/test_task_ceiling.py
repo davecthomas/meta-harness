@@ -44,3 +44,29 @@ def test_the_shipped_router_names_its_default_tier_and_no_confidence_floor(monke
 
     assert routing.default_tier() == "standard"
     assert "min_confidence" not in seed_tiers()["classifier"], "an unsure pick stands; it is not sent up a tier"
+
+
+def test_a_medium_issue_is_floored_at_the_default_tier():
+    assert task_activities._floor({"max_tier": None, "complexity": "medium"}) == "standard"
+
+
+@pytest.mark.parametrize("complexity", ["low", None, ""])
+def test_a_small_or_unsized_issue_has_no_floor(complexity):
+    assert task_activities._floor({"max_tier": None, "complexity": complexity}) == ""
+
+
+def test_a_high_issue_keeps_the_complex_floor():
+    assert task_activities._floor({"max_tier": None, "complexity": "high"}) == "complex"
+
+
+def test_a_medium_issue_with_its_own_max_tier_has_no_floor():
+    assert task_activities._floor({"max_tier": "complex", "complexity": "medium"}) == ""
+
+
+def test_a_router_that_cannot_be_read_floors_nothing(monkeypatch):
+    def broken() -> str:
+        raise RuntimeError("no router")
+
+    monkeypatch.setattr(routing, "default_tier", broken)
+    monkeypatch.setattr(task_activities.activity, "logger", __import__("logging").getLogger("test"))
+    assert task_activities._floor({"max_tier": None, "complexity": "medium"}) == ""
