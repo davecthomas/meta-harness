@@ -295,7 +295,7 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
     [need] = [n for n in needs if n["action"] == "start_health_goal"]
     assert (need["signature"], need["asks"]) == ("sig-err", "Fix it")
     assert "30 times in the last day" in need["what"]
-    assert "Fix it files its issue and starts a goal to fix it, which may spend up to $" in need["what"]
+    assert "File and fix it files its issue and starts a goal to fix it." in need["what"] and "$" not in need["what"]
     assert not any(n["action"] == "file_health_issue" for n in needs)
     assert not any(n["action"] == "check_health" and n["signature"] == "health:high" for n in needs)
     ana = client.get("/v1/needs", headers=_as("ana@example.com")).json()["needs"]

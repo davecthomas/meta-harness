@@ -70,11 +70,9 @@ export interface HealthProblem {
   attention: boolean;
   // The buttons its row offers, best first, as the planner ranks them (health/moves.py).
   buttons: ("file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
-  // The move the planner recommends, the facts it chose it from, and what a move may spend; empty when one move
-  // is offered alone.
+  // The move the planner recommends and the facts it chose it from; empty when one move is offered alone.
   recommended?: string;
   why_first?: string;
-  spends?: Record<string, string>;
   // The fix button's label: File and fix it while the problem has no issue (health/store.py, fix_label).
   fix_label?: string;
   // Why Fix it is off on a card that would offer it, with what to turn on; null when it is on or not offered.

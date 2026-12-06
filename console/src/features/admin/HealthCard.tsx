@@ -164,13 +164,12 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
   const look = (move: string) => (problem.recommended ? (problem.recommended === move ? "filled" : "default") : undefined);
   // File and fix it while the problem has no issue: the planner names it (health/store.py, fix_label).
   const fixLabel = problem.fix_label || "Fix it";
-  const spends = (move: string) => (problem.spends?.[move] ? ` · ${problem.spends[move]}` : "");
   const drawn: Record<string, () => ReactNode> = {
     file_issue: () => (
       <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={run(() => api.fileProblem(problem.signature))}>File issue</ActionButton>
     ),
     fix_it: () => (
-      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={run(() => api.fixProblem(problem.signature))}>{`${fixLabel}${spends("fix_it")}`}</ActionButton>
+      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={run(() => api.fixProblem(problem.signature))}>{fixLabel}</ActionButton>
     ),
     dismiss: () => <Dismiss key="dismiss" problem={problem} choices={list.dismiss_for} onDone={onDone} first={problem.recommended === "dismiss"} />,
     undismiss: () => (
@@ -181,7 +180,7 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
     <Group gap="xs" wrap="wrap" justify="flex-end">
       {problem.buttons.map((move) => drawn[move]?.())}
       {problem.fix_off && (
-        <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">{`${fixLabel}${spends("fix_it")}`}</Button>
+        <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">{fixLabel}</Button>
       )}
       <More problem={problem} kinds={list.kinds} onDone={onDone} onError={onError} />
     </Group>

@@ -1,10 +1,6 @@
 """A card's buttons come best first, from the problem's facts and how Muxxy's fixes ended (health/moves.py)."""
 
-from decimal import Decimal
-
 from meta_harness.health import moves, rules
-
-MOST = Decimal("110")
 
 
 def _problem(**over) -> dict:
@@ -19,16 +15,16 @@ def _problem(**over) -> dict:
 
 
 def _ranked(problem: dict, fixes: moves.Record = moves.Record()) -> dict:
-    moves.rank(problem, fixes, MOST)
+    moves.rank(problem, fixes)
     return problem
 
 
-def test_a_high_defect_is_fixed_first_and_the_card_says_why_and_what_a_fix_may_spend() -> None:
+def test_a_high_defect_is_fixed_first_and_the_card_says_why_with_no_amount() -> None:
     card = _ranked(_problem(), moves.Record(held=7, tried=9))
     assert card["buttons"] == ["fix_it", "file_issue", "dismiss", "open_logs"]
     assert card["recommended"] == "fix_it"
     assert card["why_first"] == "It happened 40 times in the last day. Muxxy's fixes held 7 of 9 times."
-    assert card["spends"] == {"fix_it": "up to $110"}
+    assert "spends" not in card, "what a fix may spend is a setting, shown where it is set"
 
 
 def test_a_normal_defect_that_went_quiet_is_dismissed_first() -> None:
@@ -63,7 +59,7 @@ def test_a_poor_record_of_fixes_lowers_a_fixs_chance_and_filing_alone_never_come
 def test_one_move_alone_needs_no_reason_and_reading_is_never_ranked() -> None:
     card = _ranked(_problem(buttons=["dismiss", "open_logs"]))
     assert card["buttons"] == ["dismiss", "open_logs"]
-    assert (card["recommended"], card["why_first"], card["spends"]) == ("", "", {})
+    assert (card["recommended"], card["why_first"]) == ("", "")
     assert "open_logs" not in moves.MOVES
 
 

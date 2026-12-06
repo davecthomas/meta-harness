@@ -1073,8 +1073,8 @@ def fix_need(problem: dict) -> dict:
             else f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}."
         )
         what = f"{unshipped} Its issue is open again. Start a goal to fix it, or dismiss it."
-    elif most := str(problem.get("fix_most") or ""):
-        what = f"{_what_broke(problem)} File and fix it files its issue and starts a goal to fix it, which may spend {most}."
+    elif problem.get("fix_most"):
+        what = f"{_what_broke(problem)} File and fix it files its issue and starts a goal to fix it."
     elif held := str(problem.get("held") or "").strip().rstrip("."):
         what = f"{_what_broke(problem)} Its issue is filed, and its fix did not start on its own: {held}."
     else:

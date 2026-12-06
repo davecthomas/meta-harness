@@ -6,7 +6,8 @@ seen twice last week. So the planner ranks them here, as the Task Manager ranks 
 how Muxxy's earlier fixes ended, and the card draws them in that order with the first as the recommended one.
 The same facts always give the same order, and the card says the facts the order came from (`why`).
 
-A move is something a button does in full, and says what it may spend. Reading is never a move: the logs stay
+A move is something a button does in full. Its button names no amount: what a fix may spend is the task
+policy's goal limit, a setting, shown where it is set. Reading is never a move: the logs stay
 on the card, beside what a service logged, and are never ranked.
 """
 
@@ -117,9 +118,9 @@ def why(first: str, problem: dict[str, Any], fixes: Record) -> str:
     return ""
 
 
-def rank(problem: dict[str, Any], fixes: Record, fix_most: Decimal) -> None:
-    """Orders the problem's buttons best first, and says which is recommended, why, and what each may spend.
-    problem: as the Health page shows it, after store.final. fix_most: the most one fix may spend."""
+def rank(problem: dict[str, Any], fixes: Record) -> None:
+    """Orders the problem's buttons best first, and says which is recommended and why.
+    problem: as the Health page shows it, after store.final."""
     scored = chances(problem, fixes)
     offered = [b for b in problem["buttons"] if b in MOVES]
     ordered = sorted(offered, key=lambda b: -scored[b])
@@ -128,7 +129,6 @@ def rank(problem: dict[str, Any], fixes: Record, fix_most: Decimal) -> None:
     # One move offered alone needs no reason for coming first.
     problem["recommended"] = first if len(ordered) > 1 else ""
     problem["why_first"] = why(first, problem, fixes) if len(ordered) > 1 else ""
-    problem["spends"] = {"fix_it": f"up to ${fix_most:,.0f}"} if "fix_it" in ordered or problem.get("fix_off") else {}
     from meta_harness.health import store
 
     problem["fix_label"] = store.fix_label(problem)
