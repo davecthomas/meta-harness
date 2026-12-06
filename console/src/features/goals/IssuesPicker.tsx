@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Anchor, Autocomplete, Badge, Button, Checkbox, Group, Loader, Modal, MultiSelect, Select, Stack, Table, Text, Tooltip, type ComboboxItem } from "@mantine/core";
-import { LabelOption, useLabelSuggestions } from "./LabelField";
+import { Alert, Anchor, Badge, Button, Checkbox, Group, Loader, Modal, MultiSelect, Stack, Table, Text, Tooltip, type ComboboxItem } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { api, issueUrl, type IssueProgress, type IssueSource, type SizingRecord } from "../../api";
 import { ErrorAlert } from "../../components/ui";
@@ -34,9 +33,10 @@ function MarkedRow(props: { goalId: string; issue: IssueProgress; onFixed: (sizi
 }
 
 // Open issues to add to a goal, found by key or text: the field suggests them as they are typed, and each one
-// picked is a chip in it. The table shows the same issues, to check one at a time or a page at a time. An issue
-// a goal already holds can't be picked. The list is read once and kept, so typing asks the service for nothing
-// but a search of descriptions, once it pauses.
+// picked is a chip in it. It lists only what the person asks for: a tracker holds thousands of issues that have
+// nothing to do with the goal. With nothing typed, the table holds the goal's own issues, what is picked and what
+// the goal's label takes; with text typed, what matches it. An issue a goal already holds can't be picked. The list is read once
+// and kept, so typing asks the service for nothing but a search of descriptions, once it pauses.
 export function IssuesPicker(props: {
   opened: boolean;
   onClose: () => void;
@@ -54,8 +54,6 @@ export function IssuesPicker(props: {
   source?: IssueSource;
 }) {
   const [available, setAvailable] = useState<string[]>([]);
-  const [repo, setRepo] = useState<string>("all");
-  const [label, setLabel] = useState("");
   const [text, setText] = useState("");
   // Issues read by key, which the kept list may not have yet, and why a typed or pasted key gave none.
   const [byKey, setByKey] = useState<Record<string, FoundIssue>>({});
@@ -132,28 +130,26 @@ export function IssuesPicker(props: {
     if (asked !== undefined) setLooked({ text: asked, found });
   }
 
-  const inFilters = (row: FoundIssue) =>
-    // An issue whose repo is known only from its description is never filtered out by repo.
-    (repo === "all" || !row.repo || row.repo.toLowerCase() === repo.toLowerCase()) &&
-    (!label.trim() || row.labels.includes(label.trim()));
+  const labeled = useMemo(() => new Set(props.viaLabel ?? []), [props.viaLabel]);
   const { rows, near } = useMemo(() => {
+    if (!typed) {
+      // Nothing asked for: only what the goal has, what is picked and what the label takes, as far as known.
+      const known = new Map([...indexed.map((x) => x.issue), ...Object.values(byKey)].map((i) => [i.ref, i]));
+      const held = props.goalId ? [...known.values()].filter((i) => i.held_by === props.goalId).map((i) => i.ref) : [];
+      const refs = [...new Set([...held, ...labeled, ...picked])];
+      return { rows: refs.flatMap((ref) => (known.has(ref) ? [known.get(ref)!] : [])), near: false };
+    }
     const seen = new Set(matched.map((i) => i.ref));
-    const found = [...matched, ...described.issues.filter((i) => !seen.has(i.ref))].filter(inFilters);
-    if (found.length || !typed || described.searching) return { rows: found, near: false };
-    return { rows: close(indexed, typed).filter(inFilters), near: true };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matched, described.issues, described.searching, indexed, typed, repo, label]);
+    const found = [...matched, ...described.issues.filter((i) => !seen.has(i.ref))];
+    if (found.length || described.searching) return { rows: found, near: false };
+    return { rows: close(indexed, typed), near: true };
+  }, [matched, described.issues, described.searching, indexed, byKey, typed, labeled, picked, props.goalId]);
   const total = rows.length;
-  useEffect(() => setPage(0), [text, repo, label]);
+  useEffect(() => setPage(0), [text]);
 
   const shown = useMemo(() => rows.slice(page * PAGE, page * PAGE + PAGE), [rows, page]);
-  const labeled = useMemo(() => new Set(props.viaLabel ?? []), [props.viaLabel]);
   const free = (row: FoundIssue) => !row.held_by || row.held_by === props.goalId;
   const pickable = shown.filter((row) => free(row) && !labeled.has(row.ref));
-  // The picker's Label filter suggests the labels of the repo it shows, as the goal's Label field does.
-  const filterRepos = useMemo(() => (repo === "all" ? available : [repo]), [repo, available]);
-  // From the tracker it browses, and only once it is open: the picker sits closed on every goal form.
-  const suggested = useLabelSuggestions(filterRepos, props.opened ? props.source : null);
   const allOnPage = pickable.length > 0 && pickable.every((r) => picked.has(r.ref));
 
   function toggle(ref: string, on: boolean) {
@@ -222,21 +218,6 @@ export function IssuesPicker(props: {
     <Modal opened={props.opened} onClose={props.onClose} title="Pick issues" size="xl">
       <Stack gap="sm">
         <ErrorAlert error={error} />
-        <Group grow align="flex-end">
-          <Select label="Repo" value={repo} onChange={(v) => setRepo(v ?? "all")} data={[{ value: "all", label: "Every repo" }, ...available.map((r) => ({ value: r, label: r }))]} />
-          <Autocomplete
-            label="Label"
-            placeholder="Any label"
-            value={label}
-            onChange={setLabel}
-            data={suggested.options.map((o) => o.label)}
-            maxDropdownHeight={280}
-            renderOption={({ option }) => {
-              const row = suggested.byName.get(option.value);
-              return row ? <LabelOption row={row} /> : option.value;
-            }}
-          />
-        </Group>
         <MultiSelect
           label="Find issues by key or text"
           data={[...choices.values()]}
@@ -291,6 +272,7 @@ export function IssuesPicker(props: {
           {[...refused, ...lookedWhy].map((why) => <Text key={why} size="sm">{why}</Text>)}
           {near && rows.length > 0 && <Text size="sm" fw={500}>Close matches</Text>}
         </div>
+        {shown.length > 0 && (
         <Table.ScrollContainer minWidth={520}>
         <Table striped highlightOnHover>
           <Table.Thead>
@@ -342,13 +324,16 @@ export function IssuesPicker(props: {
           </Table.Tbody>
         </Table>
         </Table.ScrollContainer>
-        {total === 0 && !busyFinding && !failed && <Text size="sm" c="dimmed">No open issue matches. Change the repo, label or search text.</Text>}
+        )}
+        {total === 0 && typed && !busyFinding && !failed && <Text size="sm" c="dimmed">No open issue matches.</Text>}
         <Group justify="space-between">
-          <Group gap="xs">
-            <Button size="xs" variant="default" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
-            <Text size="xs" c="dimmed">{total ? `${page * PAGE + 1}–${Math.min(total, (page + 1) * PAGE)} of ${total}` : ""}</Text>
-            <Button size="xs" variant="default" disabled={(page + 1) * PAGE >= total} onClick={() => setPage(page + 1)}>Next</Button>
-          </Group>
+          {total > PAGE ? (
+            <Group gap="xs">
+              <Button size="xs" variant="default" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
+              <Text size="xs" c="dimmed">{`${page * PAGE + 1}–${Math.min(total, (page + 1) * PAGE)} of ${total}`}</Text>
+              <Button size="xs" variant="default" disabled={(page + 1) * PAGE >= total} onClick={() => setPage(page + 1)}>Next</Button>
+            </Group>
+          ) : <span />}
           <Group gap="xs">
             <Text size="sm" c="dimmed">{picked.size} selected</Text>
             <Button leftSection={<IconPlus size={16} />} disabled={!picked.size} loading={busy} onClick={pick}>{props.action}</Button>
