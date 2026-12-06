@@ -1,4 +1,6 @@
+import { afterEach } from "vitest";
 import { retries } from "./client";
+import { forget as forgetData } from "./data";
 
 // Retries run in tests, without their backoff.
 retries.baseMs = 0;
@@ -41,3 +43,6 @@ globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   if (url.startsWith("/v1/outside")) return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
   return network(input, init);
 }) as typeof fetch;
+
+// What pages read through useData is kept between renders (data.ts): each test starts with none of it.
+afterEach(() => forgetData());
