@@ -99,6 +99,7 @@ from meta_harness.planner import (
     merge_checks,
     naming,
     narratives,
+    plan_pass,
     plan_review,
     reach,
     security_alerts,
@@ -545,12 +546,19 @@ def create_app(
         """Whether the goal's project asks for a status, so each issue Muxxy creates there must be complete."""
         return bool(await ready.asked_for(goal_tracker(tracker, goal)))
 
+    # Why each goal's first planning run last could not start, so the same failure is logged once.
+    start_failures: dict[str, str] = {}
+
     async def plan_one(goal: dict, who: str) -> bool:
-        """Start a planning goal's planning task, over the issues the goal already has. A failure is logged:
-        Replan on its page starts it again. While issues wait for a status and the goal's owner has chosen
+        """Start a planning goal's first planning run, over the issues the goal already has. It starts nothing
+        for a goal that has a plan or a planning task (plan_pass.first_run_missing): a plan is made again only
+        by Plan again, or by a bounded step of the planner's own. A failure is logged when it changes, and the
+        planner tries again on its next pass. While issues wait for a status and the goal's owner has chosen
         nothing for them, it waits for that choice: they are asked once, before the run is paid for. A yolo goal
         asks nobody, and plans the rest. A goal that plans over issues that exist, and has none open yet, is
         not planned: a planning run would spend on nothing. It goes back to not started, and False comes back."""
+        if not await asyncio.to_thread(plan_pass.first_run_missing, await asyncio.to_thread(load, goal["id"])):
+            return True
         try:
             issues, waiting = await issues_found(goal)
             undecided = await asyncio.to_thread(ready.record, goal, waiting)
@@ -561,13 +569,17 @@ def create_app(
                 await asyncio.to_thread(move_with, goal["id"], who, "paused", {"planning"})
                 log.info("goal %s: no open issue to plan over yet, so no planning task started", goal["id"])
                 return False
-            await planning.start(goal, tasks, events, who, issues=issues)
+            # The goal's first run, which the person who made or started the goal asked for.
+            await planning.start(goal, tasks, events, who, issues=issues, unasked=False)
+            start_failures.pop(goal["id"], None)
         except (planning.PlanError, TrackerError) as err:
-            log.error(
-                "goal %s: its planning task could not start: %s. The planner tries again on its next pass",
-                goal["id"],
-                err,
-            )
+            if start_failures.get(goal["id"]) != str(err):
+                log.error(
+                    "goal %s: its planning task could not start: %s. The planner tries again on its next pass",
+                    goal["id"],
+                    err,
+                )
+                start_failures[goal["id"]] = str(err)
         return True
 
     async def suggest(goal: dict) -> None:
@@ -595,20 +607,25 @@ def create_app(
         """A planning goal's adversarial review (plan_review.py): an ended review is read into the plan's
         record and the planner sent back for what blocks, and a settled plan that is due a review gets one.
         A failure is logged when it changes and leaves the plan as it is, still the operator's to approve."""
+
+        def latest() -> dict | None:
+            with db.connect(autocommit=True) as conn:
+                return plans.latest(conn, goal["id"])
+
+        fresh, plan = goal, None
         try:
             await plan_review.collect(goal, tasks, events, issues_to_plan)
             fresh = await asyncio.to_thread(load, goal["id"])
-
-            def latest() -> dict | None:
-                with db.connect(autocommit=True) as conn:
-                    return plans.latest(conn, goal["id"])
-
-            await plan_review.maybe_start(fresh, await asyncio.to_thread(latest), tasks, events)
+            plan = await asyncio.to_thread(latest)
+            await plan_review.maybe_start(fresh, plan, tasks, events)
             review_failures.pop(goal["id"], None)
         except (plan_review.ReviewError, TrackerError) as err:
             if review_failures.get(goal["id"]) != str(err):
                 log.error("goal %s: %s", goal["id"], err)
                 review_failures[goal["id"]] = str(err)
+            if isinstance(err, plan_review.ReviewError) and plan is not None:
+                # Kept on the plan, so its page says it was not reviewed and why, and offers the review again.
+                await asyncio.to_thread(plan_review.not_started, fresh, plan, str(err), events)
 
     async def update_goals(only: list[dict] | None = None) -> None:
         """The planner's update for each goal whose state has changed since its last. One that cannot be
@@ -646,6 +663,37 @@ def create_app(
     def planning_goals() -> list[dict]:
         with app.state.pool.connection() as conn:
             return store.list_goals(conn, ["planning"])
+
+    async def plan_turn(goal: dict) -> None:
+        """A planning goal's turn in the planner's pass: the one thing it waits on (plan_pass.waits_on) is
+        done, when it is the planner's to do. A goal with no plan gets its first planning run, once its owner
+        has chosen among issues that are not ready. Any other goal has each step in turn, and each step does
+        nothing for a goal that does not wait on it: an ended planning task becomes the plan, an ended review
+        is read, a review that is due starts, and a yolo goal takes its plan's recommended step
+        (planner/yolo.py). No step is skipped because an earlier one returned: a plan the page's read saved
+        used to miss its review that way."""
+        if await asyncio.to_thread(plan_pass.now, goal) in plan_pass.STARTS_FIRST_RUN:
+            # Its issues' statuses, or the goal's autonomy, may have changed since its owner was asked.
+            await plan_one(goal, owners.owner_of(goal) or "planner")
+            return
+        await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
+        await suggest(goal)
+        await review(goal)
+        if goal.get("autonomy") == yolo.YOLO:
+            fresh = await asyncio.to_thread(load, goal["id"])
+            seen = await asyncio.to_thread(app.state.plan_shown, fresh)
+            await yolo.step(
+                fresh,
+                seen["plan"],
+                seen["asks"],
+                app.state.press_plan,
+                events,
+                lambda plan: app.state.plan_has_sound(fresh["id"], plan),
+            )
+
+    async def plans_turn() -> None:
+        """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's."""
+        await each(await listed(planning_goals, "plans"), plan_turn, "turn of its plan")
 
     async def follow_up_one(goal: dict) -> SweepResult:
         async with locks.setdefault(goal["id"], asyncio.Lock()):
@@ -741,39 +789,7 @@ def create_app(
             # The deployment's own work: the GitHub App, never a user's token.
             await passes.part("security alerts", lambda: security_alerts.file_all(tracker, events))
 
-        # A planning goal's ended planning task becomes its plan.
-        async def collect(goal: dict) -> None:
-            # One that waits for its owner to choose issues is looked at again: their statuses, or the
-            # goal's autonomy, may have changed since.
-            waits_for_choice = await asyncio.to_thread(ready.waits_for_choice, goal["id"])
-            if waits_for_choice:
-                if await asyncio.to_thread(ready_api.waits_to_plan, goal):
-                    await plan_one(goal, owners.owner_of(goal) or "planner")
-                    return
-            # A planning task that never started is started again, so the goal never waits on a task that is not
-            # there (planning.start_missed).
-            if planning.start_missed(goal, waits_for_choice):
-                await plan_one(goal, owners.owner_of(goal) or "planner")
-                return
-            await planning.collect(
-                goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete
-            )
-            await suggest(goal)
-            await review(goal)
-            # A yolo goal takes its plan's recommended step itself (planner/yolo.py).
-            if goal.get("autonomy") == yolo.YOLO:
-                fresh = await asyncio.to_thread(load, goal["id"])
-                seen = await asyncio.to_thread(app.state.plan_shown, fresh)
-                await yolo.step(
-                    fresh,
-                    seen["plan"],
-                    seen["asks"],
-                    app.state.press_plan,
-                    events,
-                    lambda plan: app.state.plan_has_sound(fresh["id"], plan),
-                )
-
-        await each(await listed(planning_goals, "plans"), collect, "collecting of its plan")
+        await plans_turn()
         await update_goals()
         await refresh_overview()
         # Tasks with no short name yet get one. A failure leaves them showing their titles.
@@ -869,6 +885,9 @@ def create_app(
     app.state.updates_writing = set()
     app.state.update_tasks = set()
     app.state.each = each
+    # A planning goal's turn in the pass, and the goals that have one, for the pass and for its tests.
+    app.state.plan_turn = plan_turn
+    app.state.planning_goals = planning_goals
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 

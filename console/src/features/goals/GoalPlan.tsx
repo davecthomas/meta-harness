@@ -68,7 +68,7 @@ export const TASKS_SHOWN_UNFOLDED = 5;
 
 // The plan's tasks as stages, each folded to its count: a plan of sixty tasks reads as a handful of lines, and a
 // stage opens to its tasks. A plan of a few tasks shows them all.
-function Stages({ drafts, card }: { drafts: PlanDraft[]; card: (draft: PlanDraft, index: number) => React.ReactNode }) {
+function Stages({ drafts, card, first }: { drafts: PlanDraft[]; card: (draft: PlanDraft, index: number) => React.ReactNode; first?: string }) {
   const stages = useMemo(() => stagesOf(drafts), [drafts]);
   const few = drafts.length <= TASKS_SHOWN_UNFOLDED;
   const [open, setOpen] = useState<Set<number>>(new Set());
@@ -85,7 +85,7 @@ function Stages({ drafts, card }: { drafts: PlanDraft[]; card: (draft: PlanDraft
                 {!few && (shown ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />)}
                 <Text fw={600} size="sm">Stage {n + 1}</Text>
                 <Badge variant="light" tt="none" radius="sm">{stage.length} task{stage.length === 1 ? "" : "s"}</Badge>
-                <Text size="sm" c="dimmed">{n === 0 ? "can start as soon as you approve" : `after stage ${n}`}</Text>
+                <Text size="sm" c="dimmed">{n === 0 ? first || "can start as soon as you approve" : `after stage ${n}`}</Text>
               </Group>
             </UnstyledButton>
             <Collapse expanded={shown}>
@@ -604,6 +604,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <ScrollFold count={drafts.length} what={`the ${drafts.length} tasks`}>
             <Stages
               drafts={drafts}
+              first={shown.decision?.starts}
               card={(draft, index) => (
                 <DraftCard
                   key={draft.draft_id}
