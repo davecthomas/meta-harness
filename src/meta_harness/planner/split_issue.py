@@ -105,6 +105,9 @@ async def split_issue(
             await assignees.assign_new(goal, writer, made.ref, events, who)
             # Its parts are complete already: a split without checks and paths is refused (splits.py).
             await ready.make_ready(goal, writer, made.ref, events)
+        # The original's own task never starts, so it is assigned here, if it has no assignee.
+        if created:
+            await assignees.assign_original(goal, writer, ref, events, who)
     except TrackerError as err:
         # What was created is recorded as the split, so a retry never creates it twice; none: it may be split again.
         audit(created, await asyncio.to_thread(record, created))
