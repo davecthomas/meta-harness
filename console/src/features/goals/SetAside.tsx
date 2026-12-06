@@ -71,8 +71,8 @@ function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: Issu
 }
 
 // On the goal's page: what the goal goes on without, or ended without. Which issues those are is the planner's
-// to decide (planner/aside.py). It starts folded under its count, since the Board, Graph and Table above matter
-// more, and opens with a click.
+// to decide (planner/aside.py). It sits below the Board, Graph and Table, which matter more, folded
+// under its count, and opens with a click.
 export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: string; issues: IssueProgress[]; ended: boolean; onChanged: () => void }) {
   const aside = issues.filter((i) => i.set_aside);
   const [left, setLeft] = useState<LeftOut | null>(null);
@@ -92,7 +92,7 @@ export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: s
   const count = aside.length + plan.length + bases.length;
   if (!count) return failed ? <ReadFailed what="what this goal set aside" error={failed} /> : null;
   return (
-    <Paper withBorder p="md" radius="md" mb="md" data-testid="set-aside">
+    <Paper withBorder p="md" radius="md" mt="md" data-testid="set-aside">
       <UnstyledButton onClick={() => setOpen((now) => !now)} aria-expanded={open}>
         <Group gap={6} wrap="nowrap">
           {open ? <IconChevronDown size={16} aria-hidden /> : <IconChevronRight size={16} aria-hidden />}
