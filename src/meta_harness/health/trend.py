@@ -2,7 +2,7 @@
 
 A card's counts said how often a problem happened, never whether it was getting worse or whether its fix worked.
 So each card carries its week in six-hour steps, where its fix deployed in that week, and one word on its course
-with the rates behind it: Rising, Steady, Falling, Falling since the fix, or Back after the fix.
+with the rates behind it: New, Rising, Steady, Falling, Quiet, Falling since the fix, or Back after the fix.
 """
 
 from datetime import datetime, timedelta
@@ -45,12 +45,12 @@ def _rate(steps: list[int]) -> float:
 
 
 def _day(rate: float) -> str:
-    """A rate as the card says it."""
+    """A rate as the card says it, in words a person says: none, under 1 a day, 3 a day."""
     if rate == 0:
-        return "0/day"
+        return "none"
     if rate < 1:
-        return "under 1/day"
-    return f"{rate:.0f}/day"
+        return "under 1 a day"
+    return f"{rate:.0f} a day"
 
 
 def of(points: list[int] | None, now: datetime, fixed_at: datetime | None) -> dict[str, Any]:
@@ -67,12 +67,20 @@ def of(points: list[int] | None, now: datetime, fixed_at: datetime | None) -> di
             if last > 0 and last >= before * BACK:
                 return _said(line, at, "Back after the fix", "attention", f"{_day(before)} before, {_day(last)} now")
             return _said(line, at, "Falling since the fix", "good", f"{_day(before)} before, {_day(since)} since")
+    # A problem first seen in the last day is new, whatever its rate: Steady read as if it had run all week.
+    if last > 0 and not any(line[:-PER_DAY]):
+        return _said(line, at, "New", "attention", "none before the last day")
     first = _rate(line[:PER_DAY])
     if last >= first * CHANGE and last - first > LEAST:
         return _said(line, at, "Rising", "attention", f"{_day(first)} a week ago, {_day(last)} now")
     if first >= last * CHANGE and first - last > LEAST:
         return _said(line, at, "Falling", "good", f"{_day(first)} a week ago, {_day(last)} now")
-    return _said(line, at, "Steady", "plain", f"about {_day(_rate(line))} all week")
+    if not any(line):
+        return _said(line, at, "Quiet", "good", "none this week")
+    if last == 0:
+        return _said(line, at, "Quiet", "good", "none in the last day")
+    week = _rate(line)
+    return _said(line, at, "Steady", "plain", f"{'about ' if week >= 1 else ''}{_day(week)} all week")
 
 
 def _said(line: list[int], at: int | None, word: str, tone: str, rates: str) -> dict[str, Any]:

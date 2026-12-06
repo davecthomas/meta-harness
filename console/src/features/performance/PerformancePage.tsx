@@ -312,7 +312,7 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
               <Text fw={650}>
                 {category === "cloud" ? "Cloud" : "AI"} cost per {per}, by {breakdown.label.toLowerCase()}
               </Text>
-              <Group gap="md" wrap="wrap" className="cost-viz" data-testid="cost-legend">
+              <Group gap="md" wrap="wrap" data-testid="cost-legend">
                 {costs.series.map((s) => (
                   <Group key={s.key} gap={6} wrap="nowrap">
                     <span style={{ width: 10, height: 10, borderRadius: 2, background: seriesColor(s.key, order) }} />
@@ -333,7 +333,7 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg" mb="lg">
             <div>
               <SectionTitle>Where the money went</SectionTitle>
-              <Stack gap="xs" className="cost-viz" data-testid="cost-breakdown">
+              <Stack gap="xs" data-testid="cost-breakdown">
                 {costs.series.map((s) => (
                   <div key={s.key}>
                     <Group justify="space-between" gap="sm" wrap="nowrap">

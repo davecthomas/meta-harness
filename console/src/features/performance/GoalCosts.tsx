@@ -6,7 +6,7 @@ import { api } from "../../api";
 import { DataTable, ErrorAlert, SectionTitle } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { usd } from "../../money";
-import { CHART_CSS, seriesColor } from "./CostChart";
+import { seriesColor } from "./CostChart";
 import type { GoalCosts as Found } from "./api";
 
 // Goal Cost Composition: of what a goal costs, the share that goes to each stage of its work, averaged over the
@@ -63,9 +63,7 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
   const percent = (share: number) => `${Math.round(share * 100)}%`;
   const cell = (value: number | undefined) => (value ? usd(value) : <Text span c="dimmed">none</Text>);
   return (
-    // cost-viz: the series colors are defined for what carries that class (CHART_CSS), in both themes.
-    <Paper p="md" mb="lg" withBorder className="cost-viz" data-testid="goal-costs">
-      <style>{CHART_CSS}</style>
+    <Paper p="md" mb="lg" withBorder data-testid="goal-costs">
       <SectionTitle>Goal Cost Composition</SectionTitle>
       <Text size="sm" c="dimmed" mb="md" data-testid="composition-over">
         {done.length
