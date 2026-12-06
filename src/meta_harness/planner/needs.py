@@ -246,7 +246,13 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             from meta_harness.health import fixing as health_fixing
 
             slots = health_fixing.slots_refusal() or ""
-            found += [{**need, "goal": ""} for need in actions.for_health(rows, how, slots, auto)]
+            # What a fix may spend, said in the ask whose button starts one; none while the settings stop a start.
+            most = ""
+            if how != health_filing.OFF and not health_fixing.refusal(health_now):
+                from meta_harness.health import starting as health_starting
+
+                most = f"up to ${health_starting.ceiling():,.0f}"
+            found += [{**need, "goal": ""} for need in actions.for_health(rows, how, slots, auto, most)]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read System health's problems: %s", err, extra={"problem": "defect"})
             # An empty list must not read as a clean one: the Health page itself says what it cannot read.

@@ -266,8 +266,8 @@ technical details, and is never ranked. The same facts always give the same orde
 
 | Action | When | Label (`ASKS`) |
 |---|---|---|
-| `file_health_issue` | A high `defect` is `suggested` and `file_issues` is `ask`, or `automatic` and a pass failed to file it or left it unfiled | "File the issue" |
-| `start_health_goal` | A high `defect` is `filed`, and `auto_start` is `off` or a limit stopped the start; or a problem of any priority is `filed` again after it regressed, or after its fix's deploy never passed | "Fix it" |
+| `file_health_issue` | A high `defect` is `suggested`, and `file_issues` is `ask` while no fix may start for it (the settings or the task slots stop one, or it is a pattern or the health code's own), or `automatic` and a pass failed to file it or left it unfiled | "File an issue" |
+| `start_health_goal` | A high `defect` is `suggested`, `file_issues` is `ask` and a fix may start: the ask is the move most likely to end it (Ranked moves), one button that files it and starts its fix, saying what that may spend. Or a high `defect` is `filed`, and `auto_start` is `off` or a limit stopped the start; or a problem of any priority is `filed` again after it regressed, or after its fix's deploy never passed | "Fix it" |
 | `review_health_fix` | A sysadmin goal's plan or pull request waits for the sysadmin | As for any goal's plan or review |
 
 A `setup` problem is not a new action. When its remedy already has one (`grant_github`, `fix_setting`), Needs
