@@ -1,3 +1,4 @@
+import { OpenHealthButton } from "../admin/OpenHealthButton";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
@@ -133,7 +134,7 @@ function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () 
       {error && (
         <>
           <Text size="xs" c="red">{error}</Text>
-          <Button size="xs" variant="default" component={Link} to="/sysadmin/health">Open System health</Button>
+          <OpenHealthButton />
         </>
       )}
     </Group>
@@ -165,7 +166,7 @@ function StartHealthGoal({ signature, label, onDone }: { signature: string; labe
       {error && (
         <>
           <Text size="xs" c="red">{error}</Text>
-          <Button size="xs" variant="default" component={Link} to="/sysadmin/health">Open System health</Button>
+          <OpenHealthButton />
         </>
       )}
     </Group>
@@ -371,7 +372,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <Button size="xs" variant="default" component={Link} to="/sysadmin/logs">Open the logs</Button>;
     // System health's high problems, or a problem with Muxxy's own systems: decided on the Health page.
     case "check_health":
-      return <Button size="xs" variant="default" component={Link} to="/sysadmin/health">Open System health</Button>;
+      return <OpenHealthButton />;
     // A high defect System health suggests: filed as an issue in the System health settings' tracker.
     case "file_health_issue":
       return <FileHealthIssue signature={need.signature ?? ""} onDone={onDone} />;
