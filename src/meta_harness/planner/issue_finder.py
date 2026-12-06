@@ -14,6 +14,7 @@ before it. Only issues the caller may pick are read: a GitHub issue of a repo th
 the goal's project (the tracker's repo_of).
 """
 
+from meta_harness import errors
 import asyncio
 import logging
 import re
@@ -204,7 +205,7 @@ def register(
         source, names, told = await source_for(repos, tracker, settings, who)
         typed = list(dict.fromkeys(key for key in re.split(r"[\s,]+", keys) if key))
         if len(typed) > KEYS_MOST:
-            raise HTTPException(status_code=422, detail=f"Find at most {KEYS_MOST} issues at once, not {len(typed)}")
+            raise errors.YoursToFix(f"Find at most {KEYS_MOST} issues at once, not {len(typed)}")
         scheme = str(getattr(source, "scheme", "") or tracker or "github")
         project = str(told.get("project") or (tracker_registry.settings(scheme) or {}).get("default_project") or "")
         allowed = {name.lower(): name for name in names}

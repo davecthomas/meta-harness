@@ -121,14 +121,13 @@ def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncB
         caller has no model key, 413 for a recording too long, 422 for one that is no sound."""
         mime_type = (request.headers.get("content-type") or "").strip()
         if not mime_type.lower().startswith("audio/"):
-            raise HTTPException(
-                status_code=422,
-                detail=f"a recording is sent with an audio Content-Type, such as audio/webm, and this was "
-                f"{mime_type or 'none'}. Record it again",
+            raise errors.YoursToFix(
+                f"a recording is sent with an audio Content-Type, such as audio/webm, and this was "
+                f"{mime_type or 'none'}. Record it again"
             )
         audio = await request.body()
         if not audio:
-            raise HTTPException(status_code=422, detail="the recording was empty. Record it again")
+            raise errors.YoursToFix("the recording was empty. Record it again")
         if len(audio) > MAX_BYTES:
             raise HTTPException(
                 status_code=413,

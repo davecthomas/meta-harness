@@ -22,6 +22,7 @@ HTTP API of its own. Every save and rollback is a `config_changed` event with
 the operator as actor.
 """
 
+from meta_harness import errors
 from typing import Any, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -72,9 +73,8 @@ def router(
 
     def kind_or_404(kind: str) -> str:
         if kind not in KINDS:
-            raise HTTPException(
-                status_code=404,
-                detail=f"no configuration kind `{kind}`; the kinds are {', '.join(f'`{name}`' for name in KINDS)}",
+            raise errors.NotThere(
+                f"no configuration kind `{kind}`; the kinds are {', '.join(f'`{name}`' for name in KINDS)}"
             )
         return kind
 

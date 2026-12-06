@@ -20,6 +20,7 @@ needs its operator, with a button that starts the task. Any other goal starts it
 task is open for a repo at a time, whichever goal made it, and a commit is fixed once.
 """
 
+from meta_harness import errors
 import asyncio
 import logging
 from typing import Any
@@ -463,10 +464,9 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
         goal = load(goal_id)
         rows = await asyncio.to_thread(asked, goal_id)
         if not rows:
-            raise HTTPException(
-                status_code=409,
-                detail="no fix is waiting to start for this goal: the fix task was started already, or the default branch "
-                "passes its checks again. Reload the page",
+            raise errors.NotNow(
+                "no fix is waiting to start for this goal: the fix task was started already, or the default branch "
+                "passes its checks again. Reload the page"
             )
         try:
             refs = [await start(goal, row, tracker, events, who) for row in rows]
@@ -497,10 +497,9 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
         goal = load(goal_id)
         rows = [row for row in await asyncio.to_thread(asked, goal_id) if on_host(row)]
         if not rows:
-            raise HTTPException(
-                status_code=409,
-                detail="no failed check is waiting to be rerun for this goal: the checks are being rerun, or they "
-                "pass again. Reload the page",
+            raise errors.NotNow(
+                "no failed check is waiting to be rerun for this goal: the checks are being rerun, or they "
+                "pass again. Reload the page"
             )
         try:
             with work.current().acting(goal.get("acts_as")).run():

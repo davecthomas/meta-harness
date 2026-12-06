@@ -10,6 +10,7 @@ event. After a change the caller's model profile is registered with the HTTP Gat
 made for their work uses the keys they have now.
 """
 
+from meta_harness import inbound
 import asyncio
 import json
 import logging
@@ -239,7 +240,7 @@ def register_routes(
         or null when the deployment's keys pay (a task of no goal, an admin with no key of their own, or
         users' keys turned off). 409 when the goal's owner has set no key, with what to do."""
         if owners.asking() is not None:
-            raise HTTPException(status_code=403, detail="only a control-plane service may ask this")
+            raise inbound.NotAllowed("only a control-plane service may ask this")
         if tasks is None or load is None:
             return {"owner": None, "profile_id": None}
         try:
@@ -253,9 +254,8 @@ def register_routes(
         models = (await asyncio.to_thread(overrides.of, owner)).get("models") or {}
         found = await asyncio.to_thread(standing, owner)
         if found == NONE:
-            raise HTTPException(
-                status_code=409,
-                detail=f"the goal's owner, {owner}, has set no model key, so the run cannot call a model. {ADD_A_KEY}",
+            raise errors.NotNow(
+                f"the goal's owner, {owner}, has set no model key, so the run cannot call a model. {ADD_A_KEY}"
             )
         if found == DEPLOYMENT:
             return {"owner": owner, "profile_id": None, "models": models, "providers": None}
@@ -301,19 +301,14 @@ def register_routes(
 
     def known(provider: str) -> str:
         if provider not in user_keys.PROVIDERS:
-            raise HTTPException(
-                status_code=404, detail=f"{provider} is not a provider. Use one of {', '.join(user_keys.PROVIDERS)}"
-            )
+            raise errors.NotThere(f"{provider} is not a provider. Use one of {', '.join(user_keys.PROVIDERS)}")
         return provider
 
     def on() -> None:
         if not user_keys.enabled():
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "users' own model keys are not turned on in this deployment, and every run uses the "
-                    f"deployment's keys. An admin sets {user_keys.SETTING}, then deploys"
-                ),
+            raise errors.NotNow(
+                "users' own model keys are not turned on in this deployment, and every run uses the "
+                f"deployment's keys. An admin sets {user_keys.SETTING}, then deploys"
             )
 
     @app.get("/v1/me/keys")

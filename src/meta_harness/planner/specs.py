@@ -15,10 +15,11 @@ planning agent.
 Registered by the planner service's create_app.
 """
 
+from meta_harness import errors
 from typing import Any, Callable
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 
 from meta_harness import db
 from meta_harness.planner.tracker import task_text
@@ -96,5 +97,5 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         load(goal_id)
         spec = of(goal_id)
         if spec is None:
-            raise HTTPException(status_code=404, detail="this goal was created without a specification")
+            raise errors.NotThere("this goal was created without a specification")
         return spec

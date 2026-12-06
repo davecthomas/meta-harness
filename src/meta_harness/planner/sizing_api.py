@@ -23,6 +23,7 @@ the split ends.
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
+from meta_harness import errors
 import asyncio
 from typing import Any, Callable
 
@@ -72,24 +73,19 @@ def register(
         """The open goal and its held link for ref. 404 when the goal does not hold it, 409 when it is not held."""
         goal = load(goal_id)
         if goal["status"] in ("met", "canceled"):
-            raise HTTPException(status_code=409, detail=f"the goal is {goal['status']}: reopen it first")
+            raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         with db.connect(autocommit=True) as conn:
             link = store.link(conn, ref)
         # A removed issue is the goal's no longer, whatever its row still says.
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
-            raise HTTPException(
-                status_code=404,
-                detail=f"{ref} is not one of this goal's issues. Reload the page to see the issues it has",
-            )
+            raise errors.NotThere(f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
         if link["state"] != "open":
-            raise HTTPException(
-                status_code=409,
-                detail=f"{ref} is {link['state']}, and only an open issue becomes a task. Reopen it in its tracker first",
+            raise errors.NotNow(
+                f"{ref} is {link['state']}, and only an open issue becomes a task. Reopen it in its tracker first"
             )
         if not link["held_reason"] or link["task_id"]:
-            raise HTTPException(
-                status_code=409,
-                detail=f"{ref} is not waiting for your decision: it has a task already, or nothing keeps it from starting. Reload the page",
+            raise errors.NotNow(
+                f"{ref} is not waiting for your decision: it has a task already, or nothing keeps it from starting. Reload the page"
             )
         return goal, link
 
@@ -107,9 +103,8 @@ def register(
                     store.set_link_state(conn, ref, "closed")
 
             await asyncio.to_thread(closed)
-            raise HTTPException(
-                status_code=409,
-                detail=f"{ref} is closed, and only an open issue becomes a task. Reopen it in its tracker first",
+            raise errors.NotNow(
+                f"{ref} is closed, and only an open issue becomes a task. Reopen it in its tracker first"
             )
 
     async def held_open(goal_id: str, ref: str) -> tuple[dict, dict]:

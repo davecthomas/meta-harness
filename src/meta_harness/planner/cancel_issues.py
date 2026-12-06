@@ -20,6 +20,7 @@ A goal canceled before a cancel could close anything, or met with duplicates lef
 its issues open in the tracker with no way from the console to close them.
 """
 
+from meta_harness import errors
 import asyncio
 from typing import Any, Callable
 
@@ -209,10 +210,9 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         since its issues are its work until then."""
         goal = await asyncio.to_thread(load, goal_id)
         if goal["status"] not in ENDED:
-            raise HTTPException(
-                status_code=409,
-                detail=f"the goal is {goal['status']}, so its open issues are still its work. Cancel the goal "
-                "to close them, with the choice to close its issues turned on",
+            raise errors.NotNow(
+                f"the goal is {goal['status']}, so its open issues are still its work. Cancel the goal "
+                "to close them, with the choice to close its issues turned on"
             )
         try:
             parked = await asyncio.to_thread(tasks.list, PARKED, goal_id, None)

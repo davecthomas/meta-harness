@@ -18,11 +18,12 @@ MH_TASKS_URL with MH_SERVICE_KEY, MH_PLANNER_URL, MH_EVENTS_URL, and the
 Temporal address the run service uses.
 """
 
+from meta_harness import errors
 import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from typing import Literal
 
 from pydantic import BaseModel
@@ -94,7 +95,7 @@ def create_app(
     @app.post("/v1/kill-switch", dependencies=[Depends(auth.admin_only)])
     def change_kill_switch(body: KillSwitchIn, who: str = Depends(operator)) -> dict:
         if body.mode is None and body.engaged is None:
-            raise HTTPException(status_code=422, detail="give engaged, or a mode: stop, drain or off")
+            raise errors.YoursToFix("give engaged, or a mode: stop, drain or off")
         if body.mode == "drain":
             switch = admission_module.set_draining(True, who, body.reason)
         else:

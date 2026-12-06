@@ -75,7 +75,7 @@ ASSESS_PROMPT = (
 )
 
 
-class SuggestionError(errors.OutsideError, RuntimeError):
+class SuggestionError(errors.NotNow, RuntimeError):
     """A suggestion could not be made, accepted or dismissed. The message says why and what to do."""
 
 

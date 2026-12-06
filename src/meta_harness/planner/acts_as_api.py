@@ -7,6 +7,7 @@ be one they can push to.
 
 from __future__ import annotations
 
+from meta_harness import errors
 import asyncio
 from collections.abc import Callable
 from typing import Any
@@ -52,7 +53,7 @@ def register(
         cannot push to one of its repos."""
         goal = await asyncio.to_thread(load, goal_id)
         if not await asyncio.to_thread(acting.connected, who):
-            raise HTTPException(status_code=409, detail="you have not connected GitHub. Connect it in Settings")
+            raise errors.NotNow("you have not connected GitHub. Connect it in Settings")
         try:
             found = await reach.reachable(who, transport=transport)
         except github_user.GitHubUserError as err:
@@ -60,12 +61,9 @@ def register(
         pushable = {r["name"].lower() for r in found["repos"] if r["access"] == "write"}
         missing = [r for r in goal["repos"] if not local_repos.is_local(r) and r.lower() not in pushable]
         if missing:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"your GitHub connection cannot push to {', '.join(missing)}, which this goal changes. Get push "
-                    "access to it, or add the account that owns it under GitHub in Settings"
-                ),
+            raise errors.YoursToFix(
+                f"your GitHub connection cannot push to {', '.join(missing)}, which this goal changes. Get push "
+                "access to it, or add the account that owns it under GitHub in Settings"
             )
         was = goal.get("acts_as") or ""
         if was != who:

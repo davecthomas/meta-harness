@@ -96,3 +96,15 @@ def identify(
         raise UnknownKey(unknown)
 
     return caller
+
+
+class Missing(errors.NotThere):
+    """What a route was asked for is not there, or is not the caller's to see."""
+
+
+def found[T](row: T | None, what: str) -> T:
+    """The row, or the standard not-found for it: `found(store.find(conn, ref), "task")` answers 404 "no such
+    task". A route says what it looked for and nothing about statuses."""
+    if row is None:
+        raise Missing(f"no such {what}")
+    return row

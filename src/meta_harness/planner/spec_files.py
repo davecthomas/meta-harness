@@ -13,6 +13,7 @@ repo in the registry. A file is offered by its extension, and one too long to be
 with what to do. Folders of other people's code are left out of the list, since a specification is never there.
 """
 
+from meta_harness import errors
 import base64
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -55,9 +56,8 @@ def register(
     async def repo_of(owner: str, name: str, who: str) -> str:
         [repo] = await readable([f"{owner}/{name}"], who)
         if local_repos.is_local(repo):
-            raise HTTPException(
-                status_code=422,
-                detail=f"{repo} is a folder on this machine, not a repo on GitHub: load the specification as a file",
+            raise errors.YoursToFix(
+                f"{repo} is a folder on this machine, not a repo on GitHub: load the specification as a file"
             )
         return repo
 
@@ -105,21 +105,19 @@ def register(
         repo = await repo_of(owner, name, who)
         path = path.strip().lstrip("/")
         if ".." in path.split("/") or not path.lower().endswith(EXTENSIONS):
-            raise HTTPException(
-                status_code=422,
-                detail=f"a specification is a Markdown or text file ({', '.join(EXTENSIONS)}), by its path in the repo: {path!r} is not one",
+            raise errors.YoursToFix(
+                f"a specification is a Markdown or text file ({', '.join(EXTENSIONS)}), by its path in the repo: {path!r} is not one"
             )
         try:
             found = await acting.github(apps, repo, READ_CONTENTS, "GET", f"/repos/{repo}/contents/{quote(path)}")
         except GitHubAppError as err:
             raise failed(repo, path, err) from err
         if not isinstance(found, dict) or found.get("type") != "file":
-            raise HTTPException(status_code=422, detail=f"{path} in {repo} is a folder, not a file: pick a file in it")
+            raise errors.YoursToFix(f"{path} in {repo} is a folder, not a file: pick a file in it")
         if found.get("encoding") != "base64" or not found.get("content"):
             # GitHub leaves the content out of a file over a megabyte.
-            raise HTTPException(
-                status_code=422,
-                detail=f"{path} is too large to be a specification ({specs.MAX_CHARS:,} characters at most): split it into one file per goal",
+            raise errors.YoursToFix(
+                f"{path} is too large to be a specification ({specs.MAX_CHARS:,} characters at most): split it into one file per goal"
             )
         try:
             text = base64.b64decode(found["content"]).decode("utf-8")
@@ -129,10 +127,9 @@ def register(
                 detail=f"{path} is not a text file: pick the Markdown or text file that holds the specification",
             ) from err
         if not text.strip():
-            raise HTTPException(status_code=422, detail=f"{path} is empty: pick the file that holds the specification")
+            raise errors.YoursToFix(f"{path} is empty: pick the file that holds the specification")
         if len(text) > specs.MAX_CHARS:
-            raise HTTPException(
-                status_code=422,
-                detail=f"{path} is {len(text):,} characters, and a specification holds {specs.MAX_CHARS:,} at most: split it into one file per goal",
+            raise errors.YoursToFix(
+                f"{path} is {len(text):,} characters, and a specification holds {specs.MAX_CHARS:,} at most: split it into one file per goal"
             )
         return {"repo": repo, "path": path, "name": path.rsplit("/", 1)[-1], "text": text}

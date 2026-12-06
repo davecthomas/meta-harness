@@ -10,6 +10,7 @@ who removed it from which goal.
 Only an issue the goal removed can be closed here: one it still holds is its work, and is removed first.
 """
 
+from meta_harness import errors
 import asyncio
 from typing import Any, Callable
 
@@ -48,15 +49,11 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         goal = await asyncio.to_thread(load, goal_id)
         link = await asyncio.to_thread(_link, ref)
         if link is None or link["goal_id"] != goal_id:
-            raise HTTPException(
-                status_code=404,
-                detail=f"{ref} was never one of this goal's issues. Reload the page to see the issues it has",
+            raise errors.NotThere(
+                f"{ref} was never one of this goal's issues. Reload the page to see the issues it has"
             )
         if not link.get("dropped"):
-            raise HTTPException(
-                status_code=409,
-                detail=f"{ref} is still one of this goal's issues. Remove it from the goal, then close it",
-            )
+            raise errors.NotNow(f"{ref} is still one of this goal's issues. Remove it from the goal, then close it")
         found = goal_tracker(tracker, goal)
         try:
             text = await outbound.for_tracker(

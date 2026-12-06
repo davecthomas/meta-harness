@@ -9,6 +9,7 @@ between leaves the goal met and ends what was just started.
 Registered by the planner service's create_app.
 """
 
+from meta_harness import errors
 import asyncio
 from typing import Any, Callable
 
@@ -50,10 +51,8 @@ def restart(tasks: Any, task: dict[str, Any], who: str) -> str:
         tasks.merge(task["id"], actor=who)
         return "asked for its merge"
     if status == "blocked":
-        raise HTTPException(
-            status_code=409, detail="It waits on another issue. Try that issue again first, and this one follows"
-        )
-    raise HTTPException(status_code=409, detail=f"Its task is {status} already. Reload the page")
+        raise errors.NotNow("It waits on another issue. Try that issue again first, and this one follows")
+    raise errors.NotNow(f"Its task is {status} already. Reload the page")
 
 
 def register(
@@ -79,17 +78,11 @@ def register(
 
         link = await asyncio.to_thread(link_of)
         if link is None or link["goal_id"] != goal_id or link.get("dropped") or not link.get("set_aside"):
-            raise HTTPException(
-                status_code=409, detail=f"{body.ref} is not set aside in this goal. Reload the page to see its issues"
-            )
+            raise errors.NotNow(f"{body.ref} is not set aside in this goal. Reload the page to see its issues")
         if goal["status"] not in ("active", "met"):
-            raise HTTPException(
-                status_code=409, detail=f"The goal is {goal['status']}. Resume or reopen it, then try this again"
-            )
+            raise errors.NotNow(f"The goal is {goal['status']}. Resume or reopen it, then try this again")
         if link["state"] != "open":
-            raise HTTPException(
-                status_code=409, detail=f"{body.ref} is {link['state']}. Reopen it in its tracker first"
-            )
+            raise errors.NotNow(f"{body.ref} is {link['state']}. Reopen it in its tracker first")
         was_met = goal["status"] == "met"
         if was_met:
             goal = await asyncio.to_thread(move, goal_id, who, "active", {"met"})
@@ -114,12 +107,13 @@ def register(
                 did = "released it to run"
             else:
                 did = "looks at it again now"
-        except (TaskApiError, HTTPException, store.GoalError, store.NotFound) as err:
+        except (TaskApiError, HTTPException, errors.MuxxyError) as err:
             # Nothing was started, so everything is put back as it was.
             await asyncio.to_thread(_set, body.ref, goal_id, link["set_aside"])
             if was_met:
                 await asyncio.to_thread(move, goal_id, who, "met", {"active"})
-            if isinstance(err, HTTPException):
+            # The person's own refusal answers as itself; another system's failure is said as nothing started.
+            if isinstance(err, (HTTPException, errors.YoursToFix)):
                 raise
             raise HTTPException(status_code=409, detail=str(getattr(err, "detail", "") or err)) from err
         # A sweep that looked just before the work started may have set it aside again, and met the goal.

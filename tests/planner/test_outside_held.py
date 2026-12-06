@@ -144,7 +144,7 @@ def pressed(monkeypatch):
         if task_id not in tasks:
             raise HTTPException(status_code=404, detail="no such task")
         if not tasks[task_id].get("pr_url"):
-            raise HTTPException(status_code=404, detail="the task has no pull request")
+            raise restart_checks_api.NoPullRequest()
         return tasks[task_id], "o/r", 9
 
     events = SimpleNamespace(emit=lambda kind, payload, **fields: emitted.append((kind, payload, fields)))
