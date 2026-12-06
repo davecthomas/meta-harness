@@ -1526,6 +1526,11 @@ the base. A new digest needs a new approval. Changes over 100,000 characters are
 shows every file as text. `tasks/workflow_changes.py` makes hidden characters visible. Local repos run no workflows,
 so they need no approval before a push.
 
+The change also covers what the changed workflows run: local scripts a step names, and the files of each local
+action loaded with `uses: ./`. Each is shown with its diff from the base, to the approver and in the security
+review's prompt. The digest includes those files' modes and contents, so a later change to one holds the push until
+it is approved again. Only one level is read: a script that calls another script does not add that one.
+
 - The person must be able to see the task. Their approval names the digest they saw. An API key or service can't
   approve. After a day without approval, the task fails with nothing pushed. Runs outside the Task API can't wait, so
   their push is refused.
