@@ -44,7 +44,7 @@ ADD = (
 
 def write_ask(missing: bool, rules: list[str]) -> str:
     """What a coding run is asked to write into AGENTS.md: the file itself when the repo has none, and the rules
-    Muxxy learned from earlier work there."""
+    Muxxy learned from earlier work there, each with the tasks it came from."""
     if not rules:
         return ADD if missing else ""
     lines = [ADD.removesuffix("--- end of the repository's guidance ---").rstrip()] if missing else []
@@ -52,30 +52,40 @@ def write_ask(missing: bool, rules: list[str]) -> str:
         lines.append("--- rules to add to the repository's AGENTS.md ---")
     lines += [
         "Muxxy learned these rules from earlier work in this repository. Add each one to AGENTS.md in your change, "
-        "in the file's own words and style, where it fits. List the rules you added in your summary.",
+        "in the file's own words and style, where it fits. In your summary, list the rules you added, each with "
+        "the tasks it came from.",
         *(f"- {rule}" for rule in rules),
         "--- end of the repository's guidance ---",
     ]
     return "\n".join(lines)
 
 
-# How long a task keeps the claim to add a repo's AGENTS.md, when its pull request has not merged it yet.
-CLAIM_HOURS = 24
-
 Git = Callable[..., Awaitable[str]]
 
 
-def claim(repo: str, task_id: str, run_id: str) -> bool:
-    """Whether this task may add the repo's missing AGENTS.md: the first task to ask claims it, and keeps it for its
-    later runs. Another task is refused while the claim holds, so two pull requests never both create the file."""
-    with db.session(Work.for_deployment("the claim to add a repo's AGENTS.md"), autocommit=True) as conn:
+def claim(repo: str, task_id: str, run_id: str, ended: Callable[[str], bool]) -> bool:
+    """Whether this task may write the repo's AGENTS.md now: the first task to ask claims it, and keeps it for its
+    later runs while it is open, so two pull requests never both write the file. Once the holding task has ended,
+    merged or not (`ended`), the next task to ask takes the claim over."""
+    asking = Work.for_deployment("the claim to write a repo's AGENTS.md")
+    with db.session(asking, autocommit=True) as conn:
         row = conn.execute(
             "INSERT INTO run_service.guidance_writer (repo, task_id, run_id) VALUES (%s, %s, %s) "
-            "ON CONFLICT (repo) DO UPDATE SET task_id = EXCLUDED.task_id, run_id = EXCLUDED.run_id, claimed_at = now() "
-            "WHERE guidance_writer.task_id = EXCLUDED.task_id "
-            "OR guidance_writer.claimed_at < now() - make_interval(hours => %s) "
-            "RETURNING task_id",
-            (repo, task_id, run_id, CLAIM_HOURS),
+            "ON CONFLICT (repo) DO UPDATE SET run_id = EXCLUDED.run_id, claimed_at = now() "
+            "WHERE guidance_writer.task_id = EXCLUDED.task_id RETURNING task_id",
+            (repo, task_id, run_id),
+        ).fetchone()
+        if row is not None:
+            return True
+        held = conn.execute("SELECT task_id FROM run_service.guidance_writer WHERE repo = %s", (repo,)).fetchone()
+    if held is None or not ended(str(held[0])):
+        return False
+    with db.session(asking, autocommit=True) as conn:
+        # Taken over only from the task that was read as ended: another run taking it first wins.
+        row = conn.execute(
+            "UPDATE run_service.guidance_writer SET task_id = %s, run_id = %s, claimed_at = now() "
+            "WHERE repo = %s AND task_id = %s RETURNING task_id",
+            (task_id, run_id, repo, held[0]),
         ).fetchone()
     return row is not None
 

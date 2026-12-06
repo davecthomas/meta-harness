@@ -92,8 +92,8 @@ follow-up. `submit_review` keeps its current form.
 When a repo has neither `AGENTS.md` nor `CLAUDE.md` at its root, the coding run's prompt asks it to add a short
 `AGENTS.md` to its pull request. The file says how to install, build, test and lint, the layout, and any rule the
 README states, as the run found them. The pull request's summary names the new file, and it merges by the task's
-own rules. Later runs read it once it merges. Muxxy asks one task per repo: the first claims the repo, and the claim
-lapses after a day if its pull request never merges.
+own rules. Later runs read it once it merges. Muxxy asks one task per repo: the first claims the repo, and keeps the
+claim while it is open. Once that task ends, merged or not, the next task to ask takes the claim over.
 
 ## Learning rules
 

@@ -38,14 +38,49 @@ def goal_id(database, repo) -> str:
 
 
 class Events:
-    """The event service's read, holding the day's reviews and messages."""
+    """The event service's read: by type and by task, as the real one filters."""
 
     def __init__(self, events: list[dict[str, Any]]) -> None:
         self.events = events
 
     def read(self, position: int, limit: int, **filters: str) -> dict:
-        assert filters["event_type"] == lessons.EVIDENCE_TYPES
-        return {"events": [e for e in self.events if e["position"] > position][:limit]}
+        types = filters["event_type"].split(",")
+        found = [
+            e
+            for e in self.events
+            if e["position"] > position
+            and e["event_type"] in types
+            and filters.get("task_id", e["task_id"]) == e["task_id"]
+        ]
+        return {"events": found[:limit]}
+
+
+def _rounds(task_id: str, start: int, *bodies: str, outcome: str = "fixed") -> list[dict]:
+    """A task's review rounds, one finding each, every finding judged by the next round."""
+    made: list[dict] = []
+    for n, body in enumerate(bodies, 1):
+        at = start + 10 * n
+        made += [
+            {
+                "position": at,
+                "task_id": task_id,
+                "event_type": "review_submitted",
+                "payload": {"verdict": "changes", "findings": [{"path": "src/a.py", "body": body}]},
+            },
+            {
+                "position": at + 1,
+                "task_id": task_id,
+                "event_type": "pull_request_reviewed",
+                "payload": {"round": n, "verdict": "changes"},
+            },
+            {
+                "position": at + 2,
+                "task_id": task_id,
+                "event_type": "finding_resolved",
+                "payload": {"round": n, "finding": 1, "outcome": outcome, "judged_in": n + 1},
+            },
+        ]
+    return made
 
 
 class Tasks:
@@ -70,15 +105,6 @@ class Model:
         return self.answers.pop(0)
 
 
-def _finding(position: int, task_id: str, body: str) -> dict:
-    return {
-        "position": position,
-        "task_id": task_id,
-        "event_type": "review_submitted",
-        "payload": {"verdict": "changes", "findings": [{"path": "src/a.py", "body": body, "blocking": False}]},
-    }
-
-
 def _rules(repo: str) -> list[tuple]:
     with db.connect() as conn:
         return conn.execute(
@@ -98,7 +124,7 @@ def _set_status(repo: str, status: str, proposed_task: str | None = None) -> Non
 @pytest.mark.db
 async def test_a_rule_seen_in_three_events_across_two_tasks_waits_for_the_next_coding_run(repo, goal_id):
     lessons.seen(repo, "", "")
-    events = Events([_finding(1, "t-1", "unformatted"), _finding(2, "t-2", "run ruff"), _finding(3, "t-2", "format")])
+    events = Events(_rounds("t-1", 0, "unformatted") + _rounds("t-2", 100, "run ruff", "format"))
     tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
     model = Model({"supports": [], "new": [{"text": "Run `ruff format` before finishing.", "items": [1, 2, 3, 9]}]})
 
@@ -116,8 +142,8 @@ async def test_one_tasks_quirk_stays_a_candidate_and_new_evidence_counts_under_i
     lessons.seen(repo, "", "")
     tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
     first = Model({"supports": [], "new": [{"text": "Keep routes thin.", "items": [1]}]})
-    second_items = Events([_finding(1, "t-2", "fat route"), _finding(2, "t-2", "fat again"), _finding(3, "t-1", "x")])
-    await lessons.learn(Events([_finding(1, "t-1", "fat route"), _finding(2, "t-2", "y")]), tasks, first, now=NOW)
+    second_items = Events(_rounds("t-2", 0, "fat route", "fat again") + _rounds("t-1", 100, "x"))
+    await lessons.learn(Events(_rounds("t-1", 0, "fat route") + _rounds("t-2", 100, "y")), tasks, first, now=NOW)
     assert _rules(repo)[0][1:3] == ("candidate", 1)
 
     second = Model({"supports": [{"id": _ids(repo)[0], "items": [1, 2]}], "new": []})
@@ -138,10 +164,46 @@ async def test_a_removed_rule_is_never_learned_again(repo, goal_id):
         conn.execute("INSERT INTO planner.repo_rule (repo, text, status) VALUES (%s, 'Use tabs.', 'removed')", (repo,))
     tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
     model = Model({"supports": [], "new": [{"text": "use tabs.", "items": [1, 2]}]})
-    await lessons.learn(Events([_finding(1, "t-1", "tabs"), _finding(2, "t-2", "tabs")]), tasks, model, now=NOW)
+    await lessons.learn(Events(_rounds("t-1", 0, "tabs") + _rounds("t-2", 100, "tabs")), tasks, model, now=NOW)
 
     assert _rules(repo) == [("Use tabs.", "removed", 0, [], None)]
     assert "Use tabs." in model.prompts[0].split("Removed by a person")[1], "the model is told it was removed"
+
+
+def test_the_evidence_is_what_was_judged_fixed_dismissed_repaired_or_said():
+    history = (
+        _rounds("t-1", 0, "use the logger")
+        + _rounds("t-2", 100, "never mind", outcome="not_fixed")
+        + _rounds("t-3", 200, "rename it")
+        + [
+            {
+                "position": 250,
+                "task_id": "t-3",
+                "event_type": "finding_dismissed",
+                "payload": {"round": 1, "finding": 1, "reason": "we like the name"},
+            },
+            {
+                "position": 300,
+                "task_id": "t-4",
+                "event_type": "pull_request_checks",
+                "payload": {"state": "failed", "failed": ["lint"]},
+            },
+            {"position": 301, "task_id": "t-4", "event_type": "pull_request_checks", "payload": {"state": "passed"}},
+            {
+                "position": 400,
+                "task_id": "t-5",
+                "event_type": "operator_message",
+                "payload": {"text": "keep the old API"},
+            },
+        ]
+    )
+    found = lessons._evidence(Events(history), NOW)
+    assert [(i["task_id"], i["kind"].split(":")[0], i["text"]) for i in found] == [
+        ("t-1", "a review finding the next round judged fixed", "src/a.py: use the logger"),
+        ("t-3", "a review finding a person dismissed", "src/a.py: rename it (why: we like the name)"),
+        ("t-4", "checks that failed, then passed after a fix run", "lint"),
+        ("t-5", "a person's message to the running task", "keep the old API"),
+    ]
 
 
 @pytest.mark.db
@@ -223,13 +285,13 @@ def test_the_run_service_routes_see_and_take(repo):
     client = TestClient(app)
     waiting = client.post("/v1/repo-guidance/seen", json={"repo": repo, "blob": "b", "text": "t"}).json()["rules"]
     taken = client.post("/v1/repo-guidance/take", json={"repo": repo, "task_id": "t-1", "ids": [waiting[0]["id"]]})
-    assert taken.json()["rules"] == waiting
+    assert taken.json()["rules"] == [{**waiting[0], "tasks": []}]
 
 
 def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
     asked = guidance.write_ask(False, ["Run make check."])
     assert asked.startswith("--- rules to add to the repository's AGENTS.md ---")
-    assert "- Run make check." in asked and "List the rules you added in your summary." in asked
+    assert "- Run make check." in asked and "each with the tasks it came from" in asked
     both = guidance.write_ask(True, ["Run make check."])
     assert "Add a short AGENTS.md" in both and "- Run make check." in both
     assert both.count("--- end of the repository's guidance ---") == 1

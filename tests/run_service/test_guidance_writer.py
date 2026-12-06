@@ -26,25 +26,28 @@ def _repo() -> str:
 
 
 @pytest.mark.db
-def test_the_first_task_claims_the_repo_and_keeps_it_for_its_later_runs(store):
+def test_the_first_task_claims_the_repo_and_keeps_it_while_it_is_open(store):
     repo = _repo()
-    assert guidance.claim(repo, "t-1", "t-1:run-1")
-    assert not guidance.claim(repo, "t-2", "t-2:run-1"), "another task is not asked while the claim holds"
-    assert guidance.claim(repo, "t-1", "t-1:run-2"), "the claiming task's next run is asked again"
-    assert guidance.claim(_repo(), "t-2", "t-2:run-1"), "a claim is for one repo"
+    open_ = lambda task_id: False  # noqa: E731 - no task has ended
+    assert guidance.claim(repo, "t-1", "t-1:run-1", open_)
+    assert not guidance.claim(repo, "t-2", "t-2:run-1", open_), "another task is not asked while the claim holds"
+    assert guidance.claim(repo, "t-1", "t-1:run-2", open_), "the claiming task's next run is asked again"
+    assert guidance.claim(_repo(), "t-2", "t-2:run-1", open_), "a claim is for one repo"
 
 
 @pytest.mark.db
-def test_a_claim_lapses_after_a_day(store):
+def test_a_claim_passes_on_once_its_task_has_ended_and_never_on_a_timer(store):
     repo = _repo()
-    assert guidance.claim(repo, "t-1", "t-1:run-1")
+    assert guidance.claim(repo, "t-1", "t-1:run-1", lambda task_id: False)
     with db.connect(autocommit=True) as conn:
         conn.execute(
-            "UPDATE run_service.guidance_writer SET claimed_at = now() - make_interval(hours => %s) WHERE repo = %s",
-            (guidance.CLAIM_HOURS + 1, repo),
+            "UPDATE run_service.guidance_writer SET claimed_at = now() - interval '30 days' WHERE repo = %s", (repo,)
         )
-    assert guidance.claim(repo, "t-2", "t-2:run-1")
-    assert not guidance.claim(repo, "t-1", "t-1:run-3"), "the task that let it lapse has lost it"
+    assert not guidance.claim(repo, "t-2", "t-2:run-1", lambda task_id: False), "an old claim of an open task holds"
+    asked: list[str] = []
+    assert guidance.claim(repo, "t-2", "t-2:run-1", lambda task_id: asked.append(task_id) or True)
+    assert asked == ["t-1"], "the holder's status is what is read"
+    assert not guidance.claim(repo, "t-1", "t-1:run-3", lambda task_id: False), "the ended task has lost it"
 
 
 @pytest.mark.parametrize(
@@ -78,7 +81,7 @@ class Planner:
         return [{"id": 7, "text": "Run make check."}]
 
     def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
-        return [{"id": 7, "text": "Run make check."}] if ids == [7] else []
+        return [{"id": 7, "text": "Run make check.", "tasks": ["t-3", "t-4"]}] if ids == [7] else []
 
 
 def _coding_run(adds: bool = True) -> HarnessRequest:
@@ -93,13 +96,13 @@ async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(
     planner = Planner()
     monkeypatch.setattr(activities.clients, "has_key", lambda: True)
     monkeypatch.setattr(activities.clients, "planner", lambda: planner)
-    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id: claimed)
+    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: claimed)
     found = guidance.Guidance(base="b", files=[{"path": "AGENTS.md", "blob": "x"}], root_blob="x", root_text="# Rules")
 
     asked = await activities._ask_to_write("[t]", _coding_run(), found)
 
     assert planner.seen == [("o/r", "x", "# Rules")], "the planner is told the file the run read"
-    assert ("- Run make check." in asked) is claimed
+    assert ("- Run make check. (from t-3, t-4)" in asked) is claimed
 
 
 async def test_a_run_that_adds_nothing_does_not_tell_the_planner(monkeypatch):

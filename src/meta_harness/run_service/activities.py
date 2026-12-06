@@ -910,7 +910,7 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
     if found.files and not waiting:
         return ""
     try:
-        claimed = await asyncio.to_thread(guidance.claim, request.repo, request.task_id, request.run_id)
+        claimed = await asyncio.to_thread(guidance.claim, request.repo, request.task_id, request.run_id, _ended)
     except Exception as err:  # noqa: BLE001 - a later coding run asks again
         activity.logger.warning(
             "%s could not claim adding %s's AGENTS.md: %s", tag, request.repo, err, extra={"problem": "work"}
@@ -925,7 +925,7 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
             taken = await asyncio.to_thread(
                 lambda: clients.planner().repo_guidance_take(request.repo, request.task_id, [r["id"] for r in waiting])
             )
-            rules = [str(r["text"]) for r in taken]
+            rules = [f"{r['text']} (from {', '.join(r.get('tasks') or [])})" for r in taken]
         except Exception as err:  # noqa: BLE001 - a later coding run is given them
             activity.logger.warning(
                 "%s could not take %s's waiting rules: %s", tag, request.repo, err, extra={"problem": "work"}
@@ -938,6 +938,17 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
         flush=True,
     )
     return guidance.write_ask(not found.files, rules)
+
+
+def _ended(task_id: str) -> bool:
+    """Whether a task has ended, merged or not, so its claim on a repo's AGENTS.md passes on. A task that cannot be
+    read keeps it."""
+    from meta_harness.tasks.store import TERMINAL
+
+    try:
+        return str(clients.tasks().get(task_id).get("status") or "") in TERMINAL
+    except Exception:  # noqa: BLE001 - asked again on the next coding run
+        return False
 
 
 async def _waiting_rules(tag: str, repo: str, blob: str, text: str) -> list[dict]:

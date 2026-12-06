@@ -28,6 +28,7 @@ from typing import Any
 
 from meta_harness import ai, db, errors, work
 from meta_harness.planner import sizing, store
+from meta_harness.tasks import reviews
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -42,7 +43,8 @@ MAX_NEW = 3
 MAX_ITEMS = 60
 # How many events one read returns; the reads go on until one returns fewer.
 READ_PAGE = 1000
-EVIDENCE_TYPES = "review_submitted,operator_message"
+# What the day's work said: a finding judged or dismissed, a pull request's checks, and a person's message.
+EVIDENCE_TYPES = "finding_resolved,finding_dismissed,pull_request_checks,operator_message"
 # A task in one of these has ended without its pull request merging: the rules it proposed go back.
 UNMERGED = ("failed", "canceled")
 
@@ -51,7 +53,8 @@ LEARN_SYSTEM = (
     "repository wants that its AGENTS.md does not say yet. A rule is one short imperative sentence an agent can "
     "follow on its next change, such as 'Run `ruff format` before finishing'. Say a rule only when two or more "
     "evidence items from different tasks support it. Say none for one task's quirk, for a rule the AGENTS.md "
-    "already says, and for a rule like one listed as removed: a person took those out. When new evidence supports "
+    "already says, for a rule like one listed as removed (a person took those out), and for anything a dismissed "
+    "finding asks for: the repository does not want it. When new evidence supports "
     "a kept candidate, cite it under that candidate instead of writing it again. Cite evidence by item number."
 )
 LEARN_SCHEMA: dict[str, Any] = {
@@ -160,10 +163,10 @@ def take(repo: str, task_id: str, ids: list[int]) -> list[dict[str, Any]]:
     with _session() as conn:
         rows = conn.execute(
             "UPDATE planner.repo_rule SET status = 'proposed', proposed_task = %s, updated_at = now() "
-            "WHERE repo = %s AND id = ANY(%s) AND status = 'rule' RETURNING id, text",
+            "WHERE repo = %s AND id = ANY(%s) AND status = 'rule' RETURNING id, text, tasks",
             (task_id, repo, ids),
         ).fetchall()
-    return [{"id": row[0], "text": row[1]} for row in sorted(rows)]
+    return [{"id": row[0], "text": row[1], "tasks": list(row[2])} for row in sorted(rows)]
 
 
 def _rules(conn: Any, repo: str) -> list[dict[str, Any]]:
@@ -175,29 +178,79 @@ def _rules(conn: Any, repo: str) -> list[dict[str, Any]]:
     return [dict(zip(keys, row, strict=True)) for row in rows]
 
 
-def _evidence(events: Any, since: datetime) -> list[dict[str, Any]]:
-    """Each review finding and each message to a task since then: {task_id, kind, text}."""
+def _read(events: Any, **filters: str) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     position = 0
     while True:
-        page = events.read(position, READ_PAGE, event_type=EVIDENCE_TYPES, since=since.isoformat()).get("events") or []
-        for event in page:
-            position = max(position, int(event.get("position") or 0))
-            task_id = str(event.get("task_id") or "")
-            data = event.get("payload") or {}
-            if not task_id:
-                continue
-            if event.get("event_type") == "operator_message" and str(data.get("text") or "").strip():
-                found.append({"task_id": task_id, "kind": "a person's message to the task", "text": data["text"]})
-            for finding in data.get("findings") or [] if event.get("event_type") == "review_submitted" else []:
-                body = str((finding or {}).get("body") or "").strip()
-                if body:
-                    where = str(finding.get("path") or "")
-                    found.append(
-                        {"task_id": task_id, "kind": "a review finding", "text": f"{where}: {body}" if where else body}
-                    )
+        page = events.read(position, READ_PAGE, **filters).get("events") or []
+        found.extend(page)
         if len(page) < READ_PAGE:
             return found
+        position = int(page[-1]["position"])
+
+
+def _evidence(events: Any, since: datetime) -> list[dict[str, Any]]:
+    """What the work since then said about its repos, each item {task_id, kind, text}: a review finding the next
+    round judged fixed, a finding a person dismissed (which the repo does not want), checks that failed and then
+    passed after a fix, and a person's message to a running task. A finding unjudged, or judged not fixed, says
+    nothing yet."""
+    window = _read(events, event_type=EVIDENCE_TYPES, since=since.isoformat())
+    by_task: dict[str, list[dict[str, Any]]] = {}
+    for event in window:
+        if event.get("task_id"):
+            by_task.setdefault(str(event["task_id"]), []).append(event)
+    found: list[dict[str, Any]] = []
+    for task_id, mine in by_task.items():
+        mine.sort(key=lambda e: int(e.get("position") or 0))
+        for event in mine:
+            text = str((event.get("payload") or {}).get("text") or "").strip()
+            if event.get("event_type") == "operator_message" and text:
+                found.append({"task_id": task_id, "kind": "a person's message to the running task", "text": text})
+        found += _judged_findings(events, task_id, mine)
+        found += _repaired_checks(task_id, mine)
+    return found
+
+
+def _judged_findings(events: Any, task_id: str, mine: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The task's findings that were judged fixed or dismissed in the window, with their text."""
+    judged = {
+        (p.get("round"), p.get("finding"))
+        for e in mine
+        if (p := e.get("payload") or {}) and (e.get("event_type") == "finding_dismissed" or p.get("outcome") == "fixed")
+    }
+    if not judged:
+        return []
+    history = _read(events, task_id=task_id, event_type=",".join(reviews.REVIEW_EVENT_TYPES))
+    found: list[dict[str, Any]] = []
+    for shown in reviews.rounds({"status": ""}, history):
+        for finding in shown["findings"]:
+            if (shown["round"], finding["n"]) not in judged or not str(finding["body"]).strip():
+                continue
+            text = f"{finding['path']}: {finding['body']}" if finding.get("path") else str(finding["body"])
+            if finding["outcome"] == "dismissed":
+                why = str((finding.get("dismissed") or {}).get("reason") or "").strip()
+                kind = "a review finding a person dismissed: the repository does not want this"
+                found.append({"task_id": task_id, "kind": kind, "text": f"{text} (why: {why})" if why else text})
+            elif finding["outcome"] == "fixed":
+                found.append({"task_id": task_id, "kind": "a review finding the next round judged fixed", "text": text})
+    return found
+
+
+def _repaired_checks(task_id: str, mine: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Checks of the task's pull request that failed and then passed after a fix, in the window."""
+    found: list[dict[str, Any]] = []
+    failed: list[str] = []
+    for event in mine:
+        if event.get("event_type") != "pull_request_checks":
+            continue
+        payload = event.get("payload") or {}
+        if payload.get("state") == "failed":
+            failed += [str(name) for name in payload.get("failed") or [] if str(name) not in failed]
+        elif payload.get("state") == "passed" and failed:
+            kind = "checks that failed, then passed after a fix run"
+            found.append({"task_id": task_id, "kind": kind, "text": ", ".join(failed)})
+            failed = []
+    return found
 
 
 def _learn_prompt(guidance: str, rules: list[dict[str, Any]], items: list[dict[str, Any]], chars: int) -> str:

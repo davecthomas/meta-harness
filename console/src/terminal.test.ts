@@ -59,6 +59,14 @@ suite("terminal lines", () => {
     expect(describe(event("tool_call", { tool: "read", args: {} }))?.detail).toBeUndefined();
   });
 
+  it("names the AGENTS.md files a run follows, and any the limit cut or left out", () => {
+    const files = [{ path: "AGENTS.md", blob: "a" }, { path: "src/AGENTS.md", blob: "b" }];
+    expect(describe(event("run_guidance", { run_id: "t-1:run-1", base: "0123456789abcdef", files, left_out: [], cut: [] }))?.text)
+      .toBe("20:00:01 follows AGENTS.md, src/AGENTS.md at 0123456789ab");
+    expect(describe(event("run_guidance", { run_id: "r", base: "b", files: [files[0]], left_out: ["src/AGENTS.md"], cut: ["AGENTS.md"] }))?.text)
+      .toBe("20:00:01 follows AGENTS.md at b (AGENTS.md cut at 32 KB, src/AGENTS.md left out)");
+  });
+
   it("finds the task from a run id", () => {
     expect(taskOf(event("model_call", {}, { task_id: null, run_id: "t-9:run-2" }))).toBe("t-9");
   });
