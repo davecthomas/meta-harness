@@ -26,7 +26,7 @@ from meta_harness import errors
 import asyncio
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 
 from meta_harness import db, outbound
 from meta_harness.planner import plans, store
@@ -221,8 +221,8 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         try:
             kept = await with_open_pull_request(goal_id, tasks)
         except TaskApiError as err:
-            raise HTTPException(
-                status_code=502, detail=f"the goal's tasks could not be read ({err}). Reload the page to try again"
+            raise errors.OutsideError(
+                f"the goal's tasks could not be read ({err}).", "Reload the page to try again"
             ) from err
         found = [
             link for link in await open_created(goal, goal_tracker(tracker, goal)) if link.get("task_id") not in kept
@@ -251,7 +251,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         try:
             left = await with_open_pull_request(goal_id, tasks)
         except TaskApiError as err:
-            raise HTTPException(
-                status_code=502, detail=f"the goal's tasks could not be read ({err}), so nothing was closed. Try again"
+            raise errors.OutsideError(
+                f"the goal's tasks could not be read ({err}), so nothing was closed.", "Try again"
             ) from err
         return await close_created(goal, goal_tracker(tracker, goal), who, left)

@@ -20,7 +20,6 @@ NOT_MOVED = {
     "costs/api.py": 1,
     "planner/aside_api.py": 1,
     "planner/base_fix.py": 3,
-    "planner/cancel_issues.py": 1,
     "planner/close_removed.py": 1,
     "planner/enrich.py": 1,
     "planner/fix_issue.py": 6,
