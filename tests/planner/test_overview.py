@@ -624,3 +624,32 @@ def test_load_adds_up_the_whole_utc_day_past_one_page_and_leaves_out_the_day_bef
     monkeypatch.setattr(overview, "settings", lambda: {"max_usd": "1"})
     with pytest.raises(overview.OverLimit):
         asyncio.run(board.ask("What is moving?", "tester"))
+
+
+@pytest.mark.parametrize(
+    "line", ["No spend yet.", "Nothing is spent yet.", "Nothing has been spent.", "$0 spent so far."]
+)
+def test_a_spend_line_that_says_nothing_is_spent_is_not_shown_when_money_is_spent(line):
+    found = overview.facts([_goal(1)], [], None)
+    shown = overview.agreed_spend(line, found)
+    assert not overview.NO_SPEND.search(shown) and "$1" in shown and "$10" in shown
+
+
+def test_a_spend_line_that_agrees_stands_and_zero_spend_may_say_none():
+    found = overview.facts([_goal(1)], [], None)
+    assert overview.agreed_spend("$1 of $10 spent.", found) == "$1 of $10 spent."
+    zero = {"spend": {"spent_usd": "0", "budget_usd": None}}
+    assert overview.agreed_spend("No spend yet.", zero) == "No spend yet."
+
+
+def test_the_report_prompt_carries_the_spend_and_the_shown_line_agrees(world, monkeypatch):
+    client, events, tasks, gateway = world
+    goal = _feature(client, statement="Add exports")
+    gateway.goal_ids = [goal["id"]]
+    _only(monkeypatch, gateway.goal_ids)
+    real = overview.running_goals
+    monkeypatch.setattr(overview, "running_goals", lambda: [{**g, "spent_usd": "2.5"} for g in real()])
+    report = client.get("/v1/overview/report", params=SINCE, headers=OPERATOR).json()["report"]
+    assert '"spent_usd": "2.5"' in gateway.calls[0]["prompt"]
+    assert "spent_usd is above 0" in gateway.calls[0]["system_prompt"]
+    assert "$2.5" in report["spend"] and "nothing" not in report["spend"].lower()
