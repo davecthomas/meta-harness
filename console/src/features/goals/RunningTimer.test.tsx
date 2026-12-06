@@ -6,8 +6,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { RunningTimer, formatRunning } from "./RunningTimer";
 
-type Fields = { status: string; running_seconds: number | null; running_since: string | null; running_as_of: string | null };
-const base: Fields = { status: "active", running_seconds: 6128, running_since: "2026-01-01T00:00:00Z", running_as_of: "2026-01-01T00:01:00Z" };
+type Fields = { id: string; status: string; running_seconds: number | null; running_since: string | null; running_as_of: string | null };
+const base: Fields = { id: "g1", status: "active", running_seconds: 6128, running_since: "2026-01-01T00:00:00Z", running_as_of: "2026-01-01T00:01:00Z" };
 
 function show(goal: Partial<Fields>) {
   return render(<MantineProvider theme={theme}><RunningTimer goal={{ ...base, ...goal }} /></MantineProvider>);

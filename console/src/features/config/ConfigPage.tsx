@@ -60,7 +60,6 @@ export function ConfigPage() {
     <>
       <PageHeader
         title="Configuration"
-        description="A saved change applies to the next task. Running tasks keep what they started with."
       />
       {source === "file" && (
         <Alert color="yellow" icon={<IconInfoCircle />} mb="lg" title="This deployment reads its configuration from files">

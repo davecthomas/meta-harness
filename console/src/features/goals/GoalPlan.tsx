@@ -1,3 +1,4 @@
+import { planningElapsed, setPlanningStart, useClock } from "./planClock";
 import { speaking } from "../speech/SpeakButton";
 import { spanWords } from "../tasks/path";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
@@ -276,7 +277,7 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
 // is created or run before that.
 // How long the planner has been planning, said while it does: the wait is otherwise time with nothing shown.
 export function planningFor(asked: string | null | undefined, now: number): string {
-  return asked ? `Planning for ${spanWords(now - Date.parse(asked))}. ` : "";
+  return asked ? `Planning for ${spanWords(planningElapsed(asked, now))}. ` : "";
 }
 
 // How long the planner took over the plan shown, and how long that plan has waited for its approval. Only for
@@ -330,11 +331,11 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   // serves that as the decision's state, and the page looks again for the task.
   const waiting = shown?.decision?.state === "waiting";
   // The clock the planning times are told by: each second while the planner drafts, else each half minute.
-  const [now, setNow] = useState(() => Date.now());
+  const now = useClock();
+  const askedAt = shown?.planning_asked_at;
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), drafting ? 1000 : 30_000);
-    return () => clearInterval(timer);
-  }, [drafting]);
+    setPlanningStart(goal.id, askedAt);
+  }, [goal.id, askedAt]);
   useEffect(() => {
     if (!drafting && !waiting) return;
     const timer = setInterval(() => !document.hidden && void load(), REFRESH_MS);
