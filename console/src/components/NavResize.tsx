@@ -62,7 +62,7 @@ export function NavResizeHandle({ width, onChange }: { width: number; onChange: 
   }, [dragging]);
 
   function down(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0) return;
+    if (e.button > 0) return;
     e.preventDefault();
     drag.current = { x: e.clientX, width };
     e.currentTarget.setPointerCapture?.(e.pointerId);

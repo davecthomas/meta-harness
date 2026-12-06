@@ -1,10 +1,22 @@
 // Created by the meta-harness in run t-2c475e1bf0d8:run-3 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { NavResizeHandle, useNavWidth } from "./NavResize";
 import { theme } from "../theme";
+
+// jsdom may lack PointerEvent, which would drop clientX and button from the events.
+if (typeof window.PointerEvent === "undefined") {
+  class PointerEventPolyfill extends MouseEvent {
+    pointerId: number;
+    constructor(type: string, init: MouseEventInit & { pointerId?: number } = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+    }
+  }
+  Object.defineProperty(window, "PointerEvent", { value: PointerEventPolyfill, configurable: true });
+}
 
 function Harness() {
   const [width, setWidth] = useNavWidth();
@@ -98,10 +110,8 @@ test("the arrow keys move the width 16 px and the handle reports it", () => {
   fireEvent.keyDown(handle(), { key: "ArrowRight" });
   expect(width()).toBe("316");
   expect(handle().getAttribute("aria-valuenow")).toBe("316");
-  act(() => {
-    fireEvent.keyDown(handle(), { key: "ArrowLeft" });
-    fireEvent.keyDown(handle(), { key: "ArrowLeft" });
-  });
+  fireEvent.keyDown(handle(), { key: "ArrowLeft" });
+  fireEvent.keyDown(handle(), { key: "ArrowLeft" });
   expect(handle().getAttribute("aria-valuenow")).toBe("284");
 });
 
