@@ -431,3 +431,19 @@ def test_a_warning_three_tasks_shared_is_kept_as_a_pattern_and_offers_no_fix(con
     assert (own["shared_work"], store.pattern(own)) == (False, False) and "file_issue" in store.buttons(own)
     kept = conn.execute("SELECT shared_work FROM planner.health_problem WHERE signature = 'sig-shared'").fetchone()
     assert kept[0] is True
+
+
+def test_a_setup_problem_logged_with_a_destination_is_served_with_it_and_one_without_is_served_as_before(conn):
+    named = problem(1, 2, "sig-a", logger="l", path="p", line=1, mark="setup", named=[], fix_at="github_app")
+    plain = problem(2, 2, "sig-b", logger="l", path="q", line=1, mark="setup", named=[])
+    store.ingest(conn, Events([named, plain]), now=NOW)
+    store.refresh(conn, now=NOW)
+    served = {p["signature"]: p for p in store.listed(conn, now=NOW)}
+    assert served["sig-a"]["fix_at"] == "github_app"
+    assert served["sig-b"]["fix_at"] is None
+    # An event from an older service, mid-deploy, leaves the destination in place.
+    store.ingest(conn, Events([named, plain, problem(3, 1, "sig-a", logger="l", path="p", line=1, named=[])]), now=NOW)
+    assert (
+        conn.execute("SELECT fix_at FROM planner.health_problem WHERE signature = 'sig-a'").fetchone()[0]
+        == "github_app"
+    )
