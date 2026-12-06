@@ -161,7 +161,7 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
     for link in links:
         task = by_id.get(link["task_id"])
         told = told_for(task, link.get("progress")) if task else None
-        if told is None or told.key == link.get("progress") or not (progress or told.every_tracker):
+        if task is None or told is None or told.key == link.get("progress") or not (progress or told.every_tracker):
             continue
         ref = link["ref"]
         if task.get("pr_url") and run_provenance.jira_key({"issue": ref}):
