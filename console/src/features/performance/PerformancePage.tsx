@@ -197,6 +197,10 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
   const dimension = breakdown.group_by === "kind" ? "kind" : breakdown.group_by;
   const order = costs ? (costs.choices[dimension]?.length ? costs.choices[dimension] : costs.series.map((s) => s.key).sort()) : [];
   const trend = costs?.trend;
+  // The cloud bill that cannot be read: not connected, or every read has failed and nothing was ever read. The
+  // page then says why in place of the numbers, since $0.00 would say the cloud cost nothing.
+  const cloud = category === "cloud" ? costs?.sources.cloud : undefined;
+  const unread = cloud && (!cloud.configured ? cloud.note : cloud.error && (!cloud.harvested_at || Number(costs?.total ?? 0) === 0) ? cloud.error : "") || "";
   const per = bucket === "day" ? "day" : bucket;
 
   return (
@@ -267,7 +271,13 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
       {between?.(span, own)}
 
       {!costs && !error && <Center h={240}><Loader /></Center>}
-      {costs && (
+      {costs && unread && (
+        <Alert color="yellow" variant="light" title="The Google Cloud bill cannot be read yet" mb="lg" data-testid="cost-unread">
+          <Said raw={unread} />
+          <Button size="xs" variant="default" component={Link} to="/sysadmin/health" mt="xs">Open System health</Button>
+        </Alert>
+      )}
+      {costs && !unread && (
         <>
           <StatGrid data-testid="cost-stats">
             <StatTile label="Total" value={usd(costs.total)} note={`${costs.from} to ${costs.to}`} />

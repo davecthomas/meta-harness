@@ -191,7 +191,7 @@ test("AI costs are filtered and broken down by the issue's label and by what bec
 });
 
 test("the Google Cloud page breaks the cloud bill down by the service billed", async () => {
-  const cloud = { ...COSTS, group_by: "kind", series: [{ key: "Compute Engine", usd: [1, 1.2, 1.1], total: 3.3 }, { key: "Cloud Run", usd: [0.1, 0.1, 0.1], total: 0.3 }] };
+  const cloud = { ...COSTS, group_by: "kind", series: [{ key: "Compute Engine", usd: [1, 1.2, 1.1], total: 3.3 }, { key: "Cloud Run", usd: [0.1, 0.1, 0.1], total: 0.3 }], sources: { ...COSTS.sources, cloud: { configured: true, harvested_at: "2026-11-23T10:00:00Z", note: "The Google Cloud bill, by service. It comes from the billing export." } } };
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
@@ -298,4 +298,24 @@ test("at phone width the filters are hidden until Filters is pressed, then each 
   }
   expect(asked[asked.length - 1]).toContain("kind=review");
   expect(screen.getByRole("button", { name: "Filters (2)" })).toBeTruthy();
+});
+
+function showCloud(cloud: { configured: boolean; harvested_at?: string; error?: string | null; note: string }, total: number) {
+  vi.stubGlobal("fetch", (url: string) => {
+    const body = url === "/v1/outside" ? { down: [], checked_at: "" } : { ...COSTS, total, group_by: "kind", series: [], sources: { ...COSTS.sources, cloud } };
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><CostExplorer fixed="cloud" /></MemoryRouter></MantineProvider>);
+}
+
+test("a cloud bill that cannot be read says why in place of zeroed numbers", async () => {
+  showCloud({ configured: true, error: "the dataset has no billing export table yet. Turn on the export in Google Cloud Billing", note: "The Google Cloud bill, by service." }, 0);
+  expect((await screen.findByTestId("cost-unread")).textContent).toContain("no billing export table yet");
+  expect(screen.queryByTestId("cost-stats")).toBeNull();
+});
+
+test("a cloud bill read before, whose last read failed, keeps its numbers", async () => {
+  showCloud({ configured: true, harvested_at: "2026-11-23T10:00:00Z", error: "the billing query did not finish in time", note: "The Google Cloud bill, by service." }, 8.71);
+  expect(await screen.findByTestId("cost-stats")).toBeTruthy();
+  expect(screen.queryByTestId("cost-unread")).toBeNull();
 });
