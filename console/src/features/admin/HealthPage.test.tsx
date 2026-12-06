@@ -719,13 +719,14 @@ test("a card shows the message as it was logged, with the ids it names and no cu
   expect(work.textContent).not.toContain("…");
 });
 
-test("a suggested defect offers Fix it beside File issue, and one press asks the planner to file and fix", async () => {
+test("a suggested defect offers File and fix it beside File issue, and one press asks the planner to file and fix", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
-  serve(sent, () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "fix_it", "dismiss", "open_logs"] })] }));
+  serve(sent, () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "fix_it", "dismiss", "open_logs"], fix_label: "File and fix it" })] }));
   draw();
   const row = await screen.findByTestId("health-problem");
   expect(within(row).getByRole("button", { name: "File issue" })).toBeTruthy();
-  fireEvent.click(within(row).getByRole("button", { name: "Fix it" }));
+  expect(within(row).queryByRole("button", { name: "Fix it" })).toBeNull();
+  fireEvent.click(within(row).getByRole("button", { name: "File and fix it" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/fix", method: "POST", body: null }]));
 });
 
@@ -753,23 +754,51 @@ test("with the page's banner saying filing is off, no card says it again", async
   expect(within(row).queryByTestId("health-fix-off-why")).toBeNull();
 });
 
-test("a pattern across tasks says no fix starts from it and offers only Dismiss", async () => {
-  serve([], () => ({ ...LIST, problems: [problem({ pattern: true, buttons: ["dismiss", "open_logs"] })] }));
+test("a pattern across tasks is filed for a person and offers no fix", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({ pattern: true, buttons: ["file_issue", "dismiss", "open_logs"], recommended: "file_issue", standing: "Suggested for an issue" })] }));
   draw();
   const card = await screen.findByTestId("health-problem");
-  expect(within(card).getByTestId("health-pattern").textContent).toBe("Many tasks ended this way. Muxxy starts no fix from it: a sysadmin reads it and decides.");
-  expect(within(card).queryByRole("button", { name: /File an issue|Fix it/ })).toBeNull();
+  expect(within(card).getByTestId("health-pattern").textContent).toBe("Many tasks ended this way, so a person fixes it. File issue files it for them.");
+  expect(within(card).getByText("Suggested for an issue")).toBeTruthy();
+  expect(within(card).getByRole("button", { name: "File issue" }).getAttribute("data-variant")).toBe("filled");
+  expect(within(card).queryByRole("button", { name: /Fix it|fix it/ })).toBeNull();
 });
 
-test("a card's buttons come in the planner's order, the recommended one filled, with why and what a fix may spend", async () => {
-  const ranked = problem({ buttons: ["dismiss", "fix_it", "file_issue", "open_logs"], recommended: "dismiss", why_first: "It has not happened in the last day.", spends: { fix_it: "up to $110" } });
+test("the badge agrees with the filled button: Fix first, Watching", async () => {
+  serve([], () => ({ ...LIST, problems: [
+    problem({ signature: "sig-a", buttons: ["fix_it", "file_issue", "dismiss"], recommended: "fix_it", standing: "Fix first", fix_label: "File and fix it" }),
+    problem({ signature: "sig-b", buttons: ["fix_it", "file_issue", "dismiss"], recommended: "dismiss", standing: "Watching", fix_label: "File and fix it" }),
+  ] }));
+  draw();
+  const [first, second] = await screen.findAllByTestId("health-problem");
+  expect(within(first).getByText("Fix first")).toBeTruthy();
+  expect(within(second).getByText("Watching")).toBeTruthy();
+  expect(within(first).queryByText("Suggested for a fix")).toBeNull();
+  for (const card of [first, second]) {
+    const names = within(card).getAllByRole("button").map((b) => b.textContent).filter((t) => t && t !== "Show all");
+    expect(names.slice(0, 3)).toEqual(["File and fix it", "File issue", "Dismiss"]);
+  }
+});
+
+test("a card draws its week as a graph, with the fix marked and one word on its course", async () => {
+  const points = [...Array(16).fill(10), ...Array(12).fill(0)];
+  serve([], () => ({ ...LIST, problems: [problem({ trend: { points, fix_at: 16, word: "Falling since the fix", tone: "good", rates: "40/day before, 0/day since" } })] }));
+  draw();
+  const graph = await screen.findByTestId("health-trend");
+  expect(within(graph).getByTestId("health-trend-fix")).toBeTruthy();
+  expect(within(graph).getByTestId("health-trend-says").textContent).toBe("Falling since the fix 40/day before, 0/day since");
+  expect(within(graph).getByText("7 days ago")).toBeTruthy();
+});
+
+test("a card's buttons come in the planner's order, the recommended one filled, with why and no amount", async () => {
+  const ranked = problem({ buttons: ["fix_it", "file_issue", "dismiss", "open_logs"], recommended: "dismiss", why_first: "It has not happened in the last day." });
   serve([], () => ({ ...LIST, problems: [ranked] }));
   draw();
   const why = await screen.findByTestId("health-why-first");
   expect(why.textContent).toBe("It has not happened in the last day.");
   const card = why.closest("[data-testid='health-problem']") as HTMLElement;
   const names = within(card).getAllByRole("button").map((b) => b.textContent).filter((t) => t && t !== "Show all");
-  expect(names.slice(0, 3)).toEqual(["Dismiss", "Fix it · up to $110", "File issue"]);
+  expect(names.slice(0, 3)).toEqual(["Fix it", "File issue", "Dismiss"]);
   expect(within(card).getByRole("button", { name: "Dismiss" }).getAttribute("data-variant")).toBe("filled");
   expect(within(card).getByRole("button", { name: "File issue" }).getAttribute("data-variant")).toBe("default");
   // Reading the logs is no move: it is a link with the technical details, never a button beside the moves.

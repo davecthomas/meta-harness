@@ -46,7 +46,6 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from psycopg.rows import dict_row
 from meta_harness import charter, db, outbound
 from meta_harness.health import rules, spend, store
 from meta_harness.health import settings as health_settings
@@ -597,12 +596,7 @@ def _claim(signature: str, now: datetime) -> None:
         store.Refused: It is not suggested, or a filing of it is under way.
     """
     with db.connect(autocommit=True) as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            found = cur.execute(
-                "SELECT shared_work, kind, kind_chosen FROM planner.health_problem WHERE signature = %s", (signature,)
-            ).fetchone()
-        if found and store.pattern(found):
-            raise store.Refused(store.PATTERN)
+        # A pattern across tasks is filed only by a sysadmin's press, for a person to fix: no sweep files one.
         held = conn.execute(
             "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
             "AND (state = %s OR (state = %s AND issue_missing_at IS NOT NULL)) "

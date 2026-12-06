@@ -1073,8 +1073,8 @@ def fix_need(problem: dict) -> dict:
             else f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}."
         )
         what = f"{unshipped} Its issue is open again. Start a goal to fix it, or dismiss it."
-    elif most := str(problem.get("fix_most") or ""):
-        what = f"{_what_broke(problem)} Fix it files its issue and starts a goal to fix it, which may spend {most}."
+    elif problem.get("fix_most"):
+        what = f"{_what_broke(problem)} File and fix it files its issue and starts a goal to fix it."
     elif held := str(problem.get("held") or "").strip().rstrip("."):
         what = f"{_what_broke(problem)} Its issue is filed, and its fix did not start on its own: {held}."
     else:
@@ -1086,10 +1086,19 @@ def fix_need(problem: dict) -> dict:
         "task_id": "",
         "pr_url": "",
         "asks": ASKS["start_health_goal"],
+        # What its button says: File and fix it while the problem has no issue (health/store.py, fix_label).
+        "label": _fix_label(problem),
         "title": _problem_title(problem),
         "goal_id": "",
         "signature": str(problem.get("signature") or ""),
     }
+
+
+def _fix_label(problem: dict) -> str:
+    """The start_health_goal button's label, as the Health page's card says it."""
+    from meta_harness.health import store as health_store
+
+    return health_store.fix_label(problem)
 
 
 def health_need(what: str, title: str, signature: str) -> dict:

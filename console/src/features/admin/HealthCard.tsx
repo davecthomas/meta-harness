@@ -13,6 +13,7 @@ import { TaskName } from "../../components/TaskName";
 import { when } from "../../components/ui";
 import type { HealthList, HealthProblem } from "./api";
 import { shortWhen } from "./healthTime";
+import { HealthTrend } from "./HealthTrend";
 
 // One problem on the Health page, as a card: where it stands and its buttons on top, what was logged, how often
 // and when, and what it names.
@@ -63,10 +64,12 @@ export function Named({ id }: { id: string }) {
 function Standing({ problem }: { problem: HealthProblem }) {
   const issue = problem.issue;
   const until = problem.dismissed?.until;
-  const [state, words] = STATES[problem.state] ?? ["info", problem.state];
+  const [stateTone, words] = STATES[problem.state] ?? ["info", problem.state];
+  // The planner's badge for a suggested problem: Fix first is the loudest, Watching the quietest.
+  const state: State = problem.standing === "Fix first" ? "attention" : problem.standing === "Watching" ? "info" : stateTone;
   const label = problem.dismissed
     ? <span title={until ? when(until) : undefined}><StateLabel state="info">{until ? `Dismissed until ${shortWhen(until)}` : "Dismissed for good"}</StateLabel></span>
-    : <StateLabel state={state}>{issue && problem.state === "filed" ? "Filed as" : words}</StateLabel>;
+    : <StateLabel state={state}>{issue && problem.state === "filed" ? "Filed as" : problem.standing || words}</StateLabel>;
   const name = issue ? issue.ref.split(":").slice(1).join(":") || issue.ref : "";
   return (
     <Group gap={6} wrap="wrap" component="span" display="inline-flex">
@@ -159,16 +162,17 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
       onError(err);
     }
   };
-  // The planner's order, best first (health/moves.py): the one it recommends is the filled button, and where it
-  // recommends none the card keeps the look it had. Reading the logs is no move: it sits with the technical details.
+  // The planner's fixed order (health/moves.py), the same on every card: the one it recommends is the filled button.
+  // Reading the logs is no move: it sits with the technical details.
   const look = (move: string) => (problem.recommended ? (problem.recommended === move ? "filled" : "default") : undefined);
-  const spends = (move: string) => (problem.spends?.[move] ? ` · ${problem.spends[move]}` : "");
+  // File and fix it while the problem has no issue: the planner names it (health/store.py, fix_label).
+  const fixLabel = problem.fix_label || "Fix it";
   const drawn: Record<string, () => ReactNode> = {
     file_issue: () => (
       <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={run(() => api.fileProblem(problem.signature))}>File issue</ActionButton>
     ),
     fix_it: () => (
-      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={run(() => api.fixProblem(problem.signature))}>{`Fix it${spends("fix_it")}`}</ActionButton>
+      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={run(() => api.fixProblem(problem.signature))}>{fixLabel}</ActionButton>
     ),
     dismiss: () => <Dismiss key="dismiss" problem={problem} choices={list.dismiss_for} onDone={onDone} first={problem.recommended === "dismiss"} />,
     undismiss: () => (
@@ -179,7 +183,7 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
     <Group gap="xs" wrap="wrap" justify="flex-end">
       {problem.buttons.map((move) => drawn[move]?.())}
       {problem.fix_off && (
-        <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">{`Fix it${spends("fix_it")}`}</Button>
+        <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">{fixLabel}</Button>
       )}
       <More problem={problem} kinds={list.kinds} onDone={onDone} onError={onError} />
     </Group>
@@ -362,7 +366,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           </Box>
         )}
         {problem.pattern && !problem.summary && (
-          <Text size="sm" data-testid="health-pattern">Many tasks ended this way. Muxxy starts no fix from it: a sysadmin reads it and decides.</Text>
+          <Text size="sm" data-testid="health-pattern">Many tasks ended this way, so a person fixes it. File issue files it for them.</Text>
         )}
         {/* With a summary, what a service logged is the technical detail: closed until asked for. */}
         {problem.summary && (
@@ -382,6 +386,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             <Message problem={problem} dimmed={!!problem.summary} />
           </>
         )}
+        {problem.trend && <HealthTrend trend={problem.trend} />}
         <Seen problem={problem} />
         {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} />}
         {problem.tasks.length > 0 && Number(problem.tasks_usd ?? 0) > 0 && (

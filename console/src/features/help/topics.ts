@@ -750,7 +750,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["File issue", "Files the defect as an issue in the tracker and project the settings name."],
-          ["Fix it", "Starts a System Health Goal on the filed issue, in the repository Muxxy runs from. The button shows what the fix may spend."],
+          ["File and fix it", "Files the defect's issue when it has none, then starts a System Health Goal on it, in the repository Muxxy runs from. Once the issue is filed, the button says Fix it."],
           ["Dismiss", "Choose For a day, For a week or For good, and say why. Muxxy stops suggesting a fix. The problem comes back when that time ends, or sooner if it turns high priority. Press Undo dismissal to bring it back."],
           ["Change kind", "Press More, then pick a kind. As the rules decide undoes your choice."],
         ],
@@ -758,7 +758,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "The recommended button is filled, with the reason above it." },
       { kind: "text", text: "The card's state follows the fix: Suggested for a fix, Issue filed, Being fixed, Fix merged, then Fix verified. A fix is verified once 24 hours pass after its deploy with no new sighting. If the problem comes back, the card says Came back after its fix and its issue reopens." },
       { kind: "heading", text: "System Health Goals" },
-      { kind: "text", text: "Fix it, or Muxxy on its own, starts a goal for System health. Only a sysadmin sees these goals, under System Health Goals in the left menu. The deployment's keys pay for them. Their tasks run in their own slots, set by System health tasks in [Task policy](/config?kind=task_policy). Their pull requests merge only in off hours." },
+      { kind: "text", text: "File and fix it, or Muxxy on its own, starts a goal for System health. Only a sysadmin sees these goals, under System Health Goals in the left menu. The deployment's keys pay for them. Their tasks run in their own slots, set by System health tasks in [Task policy](/config?kind=task_policy). Their pull requests merge only in off hours." },
       { kind: "heading", text: "Settings" },
       { kind: "text", text: "Open [System health](/config?kind=system_health) in Configuration." },
       {

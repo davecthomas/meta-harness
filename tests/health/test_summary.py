@@ -131,7 +131,7 @@ def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_on
     assert shown["summary"] == SAID and shown["row"]["summary_at"] == NOW
     # The next step is code's, worked out from where the problem stands when it is shown.
     store.final(shown, False, "", "off")
-    assert shown["next_step"] == "Fix it here files its issue and starts a fix."
+    assert shown["next_step"] == "File and fix it here files its issue and starts a fix."
     # With no fix to start (here, why nothing starts), filing is the step.
     unfixable = store.one(conn, "sig-loud", NOW)
     store.final(unfixable, False, "no task slot is kept", "off")
@@ -362,3 +362,10 @@ def test_a_summary_written_to_other_rules_is_written_again(conn, monkeypatch) ->
     assert _run(Model()) == ["sig-loud"] and _run(Model()) == []
     monkeypatch.setattr(summary, "skill_text", lambda: "Use short words.")
     assert _run(Model()) == ["sig-loud"]
+
+
+def test_the_fix_button_says_it_files_while_the_problem_has_no_issue():
+    from meta_harness.health import store
+
+    assert store.fix_label({"issue_ref": None}) == "File and fix it"
+    assert store.fix_label({"issue_ref": "VL-1"}) == "Fix it"

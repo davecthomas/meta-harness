@@ -21,7 +21,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, problems
-from meta_harness.health import rules
+from meta_harness.health import rules, trend
 from meta_harness import errors
 
 log = logging.getLogger("meta_harness.health")
@@ -506,6 +506,7 @@ def _counts(conn: psycopg.Connection, now: datetime, only: str | None = None) ->
         ).fetchall()
     )
     spent = _spent(conn, sorted({n for names in named.values() for n in names or [] if n.startswith("t-")}))
+    points = trend.read(conn, now, only)
     return {
         signature: {
             "hour": int(hour),
@@ -515,6 +516,9 @@ def _counts(conn: psycopg.Connection, now: datetime, only: str | None = None) ->
             "newest_task": newest.get(signature) or "",
             # What the tasks it named have spent, in dollars: what a stuck task's cause has cost.
             "tasks_usd": str(sum((spent.get(n, Decimal(0)) for n in named.get(signature) or []), Decimal(0))),
+            # Its week in six-hour steps, for the card's graph (health/trend.py).
+            "points": points.get(signature),
+            "now": now,
         }
         for signature, hour, day, week in counted
     }
@@ -588,8 +592,8 @@ def auto_start(problem: dict[str, Any]) -> dict[str, str]:
 
 # What a press to file or fix a pattern across tasks is refused with.
 PATTERN = (
-    "many tasks ended this way, so this is a pattern to read, and Muxxy files and fixes no pattern. Dismiss it, "
-    "or choose its kind if it is a fault in Muxxy"
+    "many tasks ended this way, so a person fixes it and Muxxy starts no fix of it. Press File issue to file it "
+    "for them, or choose its kind if it is a fault in Muxxy's code"
 )
 
 
@@ -597,18 +601,29 @@ def pattern(problem: dict[str, Any]) -> bool:
     """Whether the problem is a pattern across tasks: a task's own failure that became a defect only because it
     named many tasks or goals in a week (rules.shared, kept as shared_work), with no kind a sysadmin chose. On
     2026-12-05 four of production's six high defects were these: unresolved reviews, a merge conflict. A sysadmin
-    reads one; no issue is filed and no fix starts from it, since the easy fix for "many reviews failed" is a
-    weaker review."""
+    files one for a person to fix, and no fix starts from it, since a model's easy fix for "many reviews failed" is a
+    weaker review. A sweep files none on its own (filing._due)."""
     return bool(problem.get("shared_work")) and problem.get("kind") == rules.DEFECT and not problem.get("kind_chosen")
+
+
+# What the fix button says. It files the issue first when the problem has none, and Muxxy does no work without an
+# issue, so a button that will file says so.
+FIX_AND_FILE = "File and fix it"
+FIX = "Fix it"
+
+
+def fix_label(problem: dict[str, Any]) -> str:
+    """The fix button's label: File and fix it while the problem has no issue, else Fix it."""
+    return FIX if problem.get("issue_ref") else FIX_AND_FILE
 
 
 def buttons(problem: dict[str, Any]) -> list[str]:
     """What the Health page offers on a problem's row, by its state: File issue for a suggested one, or a filed one
     whose issue is gone, Fix it for a filed one whose issue is open, Dismiss for
     the states the diagram sends to dismissed, its undoing for a dismissed one, and the logs on every row. A
-    pattern across tasks is never offered File issue or Fix it."""
+    pattern across tasks is never offered Fix it: a person fixes it from its issue."""
     offered = _buttons(problem)
-    return [b for b in offered if b not in ACTING] if pattern(problem) else offered
+    return [b for b in offered if b != "fix_it"] if pattern(problem) else offered
 
 
 def _buttons(problem: dict[str, Any]) -> list[str]:
@@ -668,8 +683,10 @@ def final(problem: dict[str, Any], filing_off: bool, fixing_off: str, auto: str)
     serves goes through here. next_step: what happens next, beside a summary (health/summary.py)."""
     # A defect the sysadmin may file offers Fix it too: one press files it, then starts its goal. A filed one offers
     # it by its own rule (buttons).
-    fixable = "fix_it" in problem["buttons"] or (
-        "file_issue" in problem["buttons"] and problem["kind"] == rules.DEFECT and not own(problem)
+    fixable = (
+        "fix_it" in problem["buttons"]
+        or ("file_issue" in problem["buttons"] and problem["kind"] == rules.DEFECT and not own(problem))
+        and not pattern(problem)
     )
     problem["fix_off"] = None
     if filing_off:
@@ -730,6 +747,12 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "first_seen": _iso(problem["first_seen"]),
         "last_seen": _iso(problem["last_seen"]),
         "counts": {k: counted[k] for k in ("hour", "day", "week")},
+        # Its week as a graph, where its fix deployed, and one word on its course (health/trend.py).
+        "trend": trend.of(
+            counted.get("points"),
+            counted.get("now") or datetime.now(UTC),
+            problem.get("deployed_at") or problem.get("fix_merged_at"),
+        ),
         "tasks_usd": counted.get("tasks_usd") or "0",
         "tasks": [n for n in named if n.startswith("t-")],
         "goals": [n for n in named if n.startswith("g-")],
@@ -822,13 +845,15 @@ def next_step(problem: dict[str, Any]) -> str:
     if problem["kind"] == rules.WORK:
         return "It belongs to the work it names, whose own page says what that work waits for."
     if pattern(problem):
-        return "Many tasks ended this way. Muxxy starts no fix from it: a sysadmin reads it and decides."
+        if "file_issue" in problem["buttons"]:
+            return "Many tasks ended this way, so a person fixes it. File issue files it for them."
+        return "Many tasks ended this way, so a person fixes it from its issue."
     if (problem.get("auto_start") or {}).get("state") == "starts":
         return "Muxxy starts a fix on its own at its next pass."
     if problem.get("filing_error"):
         return "Filing its issue failed. A sysadmin can file it again here."
     if "file_issue" in problem["buttons"] and "fix_it" in problem["buttons"]:
-        return "Fix it here files its issue and starts a fix."
+        return "File and fix it here files its issue and starts a fix."
     if "file_issue" in problem["buttons"]:
         return "A sysadmin can file an issue for it here, so a fix can start."
     if "fix_it" in problem["buttons"]:
