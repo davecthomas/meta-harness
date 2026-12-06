@@ -24,7 +24,7 @@ import httpx
 from meta_harness import outbound
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import split_rule
+from meta_harness.planner import assignees, split_rule
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import DONE, Issue, Tracker, TrackerError
@@ -311,15 +311,18 @@ async def announce(tracker: Any, original: str, parts: list[str], goal_id: str =
         log.warning("could not tell %s it was split into %s: %s. The parts name it", original, names, err)
 
 
-async def close_done(tracker: Tracker, links: list[dict]) -> list[str]:
+async def close_done(tracker: Tracker, links: list[dict], goal: dict | None = None, events: Any = None) -> list[str]:
     """Close each open split issue whose parts are all closed, with a comment saying so. The close
     reaches GitHub too, and so does the comment (it is not progress). Returns those the tracker closed and
-    commented on; one whose update was skipped or failed is not saved as closed. One the tracker has no done state for stays open there and still counts as done."""
+    commented on. With the goal and the events, an original with no assignee is assigned to the goal's person
+    first (`assignees.assign_original`); a refusal is reported and the close goes on. One whose update was skipped or failed is not saved as closed. One the tracker has no done state for stays open there and still counts as done."""
     by_ref = {link["ref"]: link for link in links}
     closed = []
     for link in links:
         if link["state"] != "open" or not replaced_done(link, by_ref):
             continue
+        if goal is not None and events is not None:
+            await assignees.assign_original(goal, tracker, link["ref"], events)
         try:
             if not await tracker.set_status(link["ref"], DONE):
                 continue
