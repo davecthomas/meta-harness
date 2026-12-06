@@ -165,7 +165,8 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
         await _comment(writer, ref, splits.undone(taken, [d["ref"] for d in done]), goal_id, who)
     except (TrackerError, ValueError) as err:
         # The undo stands: the goal's page shows it, and the comment is only for the tracker's readers.
-        log.warning("could not tell %s its split was undone: %s", ref, err)
+        # One goal's issue in its tracker: that goal's work, so Muxxy Health counts it as work, not a defect.
+        log.warning("could not tell %s its split was undone: %s", ref, err, extra={"problem": "work"})
     return {"ref": ref, "taken_back": taken, "done": [d["ref"] for d in done], "errors": refused}
 
 
