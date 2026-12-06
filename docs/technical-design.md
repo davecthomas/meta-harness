@@ -1784,7 +1784,8 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
   tasks it came from. The task's terminal names the files each run followed, from `run_guidance`.
 - An hourly pass, `repo lessons`, learns once a day per repo. It sends the `lessons` model the day's evidence:
   review findings the next round judged fixed, findings a person dismissed (which the repo does not want), checks
-  that failed and then passed after a fix, and a person's messages to running tasks. The model names candidate rules
+  that failed and then passed after a fix, with the end of the failed job's log, and a person's messages to running
+  tasks. The model names candidate rules
   and cites the evidence for each.
   A candidate cited in 3 events across 2 tasks becomes a rule (`planner.repo_rule`). The goal with most of the
   evidence pays.

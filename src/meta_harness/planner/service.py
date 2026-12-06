@@ -818,7 +818,9 @@ def create_app(
             started.append(
                 passes.every("shipped version", shipped.EVERY_SECONDS, lambda: shipped.record(events, tasks, code_host))
             )
-            started.append(passes.every("repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks)))
+            started.append(
+                passes.every("repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks, code_host))
+            )
         # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
         # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
         health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))

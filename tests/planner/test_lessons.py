@@ -4,6 +4,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -83,6 +85,16 @@ def _rounds(task_id: str, start: int, *bodies: str, outcome: str = "fixed") -> l
     return made
 
 
+class NoHost:
+    """A code host with no checks to read."""
+
+    async def check_runs(self, repo: str, sha: str) -> list:
+        return []
+
+    async def failed_job_log(self, repo: str, run_id: int, check: str) -> str:
+        return ""
+
+
 class Tasks:
     def __init__(self, tasks: dict[str, dict]) -> None:
         self.tasks = tasks
@@ -128,13 +140,13 @@ async def test_a_rule_seen_in_three_events_across_two_tasks_waits_for_the_next_c
     tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
     model = Model({"supports": [], "new": [{"text": "Run `ruff format` before finishing.", "items": [1, 2, 3, 9]}]})
 
-    await lessons.learn(events, tasks, model, now=NOW)
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW)
 
     assert _rules(repo) == [("Run `ruff format` before finishing.", "rule", 3, ["t-1", "t-2"], None)]
     assert "unformatted" in model.prompts[0], "the evidence is sent as data"
     assert [r["text"] for r in lessons.seen(repo, "b1", "# Rules")] == ["Run `ruff format` before finishing."]
     # Learned once a day: a second pass the same day reads nothing.
-    await lessons.learn(events, tasks, Model(), now=NOW + timedelta(hours=1))
+    await lessons.learn(events, tasks, NoHost(), Model(), now=NOW + timedelta(hours=1))
 
 
 @pytest.mark.db
@@ -143,11 +155,13 @@ async def test_one_tasks_quirk_stays_a_candidate_and_new_evidence_counts_under_i
     tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
     first = Model({"supports": [], "new": [{"text": "Keep routes thin.", "items": [1]}]})
     second_items = Events(_rounds("t-2", 0, "fat route", "fat again") + _rounds("t-1", 100, "x"))
-    await lessons.learn(Events(_rounds("t-1", 0, "fat route") + _rounds("t-2", 100, "y")), tasks, first, now=NOW)
+    await lessons.learn(
+        Events(_rounds("t-1", 0, "fat route") + _rounds("t-2", 100, "y")), tasks, NoHost(), first, now=NOW
+    )
     assert _rules(repo)[0][1:3] == ("candidate", 1)
 
     second = Model({"supports": [{"id": _ids(repo)[0], "items": [1, 2]}], "new": []})
-    await lessons.learn(second_items, tasks, second, now=NOW + timedelta(days=2))
+    await lessons.learn(second_items, tasks, NoHost(), second, now=NOW + timedelta(days=2))
 
     assert _rules(repo)[0][1:4] == ("rule", 3, ["t-1", "t-2"])
 
@@ -164,7 +178,9 @@ async def test_a_removed_rule_is_never_learned_again(repo, goal_id):
         conn.execute("INSERT INTO planner.repo_rule (repo, text, status) VALUES (%s, 'Use tabs.', 'removed')", (repo,))
     tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
     model = Model({"supports": [], "new": [{"text": "use tabs.", "items": [1, 2]}]})
-    await lessons.learn(Events(_rounds("t-1", 0, "tabs") + _rounds("t-2", 100, "tabs")), tasks, model, now=NOW)
+    await lessons.learn(
+        Events(_rounds("t-1", 0, "tabs") + _rounds("t-2", 100, "tabs")), tasks, NoHost(), model, now=NOW
+    )
 
     assert _rules(repo) == [("Use tabs.", "removed", 0, [], None)]
     assert "Use tabs." in model.prompts[0].split("Removed by a person")[1], "the model is told it was removed"
@@ -201,7 +217,7 @@ def test_the_evidence_is_what_was_judged_fixed_dismissed_repaired_or_said():
     assert [(i["task_id"], i["kind"].split(":")[0], i["text"]) for i in found] == [
         ("t-1", "a review finding the next round judged fixed", "src/a.py: use the logger"),
         ("t-3", "a review finding a person dismissed", "src/a.py: rename it (why: we like the name)"),
-        ("t-4", "checks that failed, then passed after a fix run", "lint"),
+        ("t-4", "a check that failed, then passed after a fix run", "lint"),
         ("t-5", "a person's message to the running task", "keep the old API"),
     ]
 
@@ -301,3 +317,31 @@ def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
 
 def test_the_settings_name_a_model():
     lessons.check_settings()
+
+
+async def test_a_repaired_check_carries_the_end_of_its_failed_job_log(monkeypatch):
+    class Host:
+        async def check_runs(self, repo: str, sha: str) -> list:
+            assert (repo, sha) == ("o/r", "abc")
+            return [SimpleNamespace(name="lint", actions_run=42, conclusion="failure")]
+
+        async def failed_job_log(self, repo: str, run_id: int, check: str) -> str:
+            assert (run_id, check) == (42, "lint")
+            return "setup\n" * 50 + "E501 line too long in src/a.py"
+
+    monkeypatch.setattr(lessons.acting, "of_goal", lambda goal_id: "app")
+    items = lessons._repaired_checks(
+        "t-4",
+        [
+            {
+                "event_type": "pull_request_checks",
+                "payload": {"state": "failed", "head_sha": "abc", "failed": ["lint"]},
+            },
+            {"event_type": "pull_request_checks", "payload": {"state": "passed", "head_sha": "def"}},
+        ],
+    )
+    with work.Work.for_deployment("a test").run():
+        await lessons._with_logs(Host(), "o/r", "g-1", items, 60)
+    assert "check" not in items[0]
+    assert items[0]["text"].startswith("lint, whose log ended:\n")
+    assert items[0]["text"].endswith("E501 line too long in src/a.py") and len(items[0]["text"]) < 100

@@ -24,9 +24,9 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from functools import cache
-from typing import Any
+from typing import Any, Protocol
 
-from meta_harness import ai, db, errors, work
+from meta_harness import acting, ai, db, errors, work
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import sizing, store
 from meta_harness.tasks import reviews
@@ -239,20 +239,56 @@ def _judged_findings(events: Any, task_id: str, mine: list[dict[str, Any]]) -> l
 
 
 def _repaired_checks(task_id: str, mine: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Checks of the task's pull request that failed and then passed after a fix, in the window."""
+    """Checks of the task's pull request that failed and then passed after a fix, in the window, each with the
+    commit it failed on, so its job's log can be read (`_with_logs`)."""
     found: list[dict[str, Any]] = []
-    failed: list[str] = []
+    failed: dict[str, str] = {}
     for event in mine:
         if event.get("event_type") != "pull_request_checks":
             continue
         payload = event.get("payload") or {}
         if payload.get("state") == "failed":
-            failed += [str(name) for name in payload.get("failed") or [] if str(name) not in failed]
+            failed |= {str(name): str(payload.get("head_sha") or "") for name in payload.get("failed") or []}
         elif payload.get("state") == "passed" and failed:
-            kind = "checks that failed, then passed after a fix run"
-            found.append({"task_id": task_id, "kind": kind, "text": ", ".join(failed)})
-            failed = []
+            kind = "a check that failed, then passed after a fix run"
+            found += [
+                {"task_id": task_id, "kind": kind, "text": name, "check": (name, sha)} for name, sha in failed.items()
+            ]
+            failed = {}
     return found
+
+
+class Host(Protocol):
+    """The code host reads this needs. The service passes the code_host module, so this module holds no import of
+    it (tests/test_code_host_callers.py); a test passes its own."""
+
+    async def check_runs(self, repo: str, sha: str) -> list[Any]: ...
+
+    async def failed_job_log(self, repo: str, run_id: int, check: str) -> str: ...
+
+
+async def _with_logs(host: Host, repo: str, goal_id: str, items: list[dict[str, Any]], chars: int) -> None:
+    """Adds each repaired check's failed job log to its item, so a rule can say what failed. The code host is read
+    as the goal's operator. A log that cannot be read leaves the check's name alone."""
+    for item in items:
+        if "check" not in item:
+            continue
+        name, sha = item.pop("check")
+        if not sha:
+            continue
+        try:
+            with work.current().acting(await asyncio.to_thread(acting.of_goal, goal_id or None)).run():
+                runs = await host.check_runs(repo, sha)
+                run = next((r for r in runs if r.name == name and r.actions_run and r.conclusion == "failure"), None)
+                log_text = await host.failed_job_log(repo, run.actions_run, name) if run else ""
+        except errors.MuxxyError as err:
+            log.warning(
+                "lessons: the log of %s in %s could not be read: %s", name, repo, err, extra={"problem": "work"}
+            )
+            continue
+        if log_text.strip():
+            # The log's end is where it says why it failed.
+            item["text"] = f"{name}, whose log ended:\n{log_text.strip()[-chars:]}"
 
 
 def _learn_prompt(guidance: str, rules: list[dict[str, Any]], items: list[dict[str, Any]], chars: int) -> str:
@@ -311,7 +347,7 @@ def _apply(conn: Any, repo: str, goal_id: str, answer: dict[str, Any], items: li
     )
 
 
-async def learn(events: Any, tasks: Any, ask: Ask = _ask, now: datetime | None = None) -> None:
+async def learn(events: Any, tasks: Any, host: Host, ask: Ask = _ask, now: datetime | None = None) -> None:
     """Learns from the day's work in each repo a coding run has read, once a day per repo. The goal whose tasks
     gave most of a repo's evidence pays for its call."""
     now = now or datetime.now(UTC)
@@ -339,6 +375,7 @@ async def learn(events: Any, tasks: Any, ask: Ask = _ask, now: datetime | None =
             goals = [str(owners[i["task_id"]].get("goal_id") or "") for i in mine]
             goal_id = max(set(goals), key=goals.count)
             try:
+                await _with_logs(host, repo, goal_id, mine, int(config["item_chars"]))
                 await _learn_repo(repo, guidance, goal_id, mine, ask, int(config["item_chars"]))
             except Exception as err:  # noqa: BLE001 - the repo is tried again next pass; the others go on
                 log.warning("lessons: could not learn from %s's work: %s", repo, err, extra={"problem": "work"})
@@ -435,10 +472,10 @@ def _goal_rows(repo: str) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
-async def turn(events: Any, tasks: Any) -> None:
+async def turn(events: Any, tasks: Any, host: Host) -> None:
     """One pass: learn from each repo's day of work, then check the rules Muxxy added."""
     try:
-        await learn(events, tasks)
+        await learn(events, tasks, host)
     except errors.MuxxyError as err:
         log.warning("lessons: the day's evidence could not be read: %s", err, extra={"problem": "work"})
     await check_kept(tasks)
