@@ -94,7 +94,14 @@ def chances(problem: dict[str, Any], fixes: Record) -> dict[str, Decimal]:
 def why(first: str, problem: dict[str, Any], fixes: Record) -> str:
     """The facts the first move was chosen from, in a sentence or two."""
     day = int((problem.get("counts") or {}).get("day") or 0)
-    seen = "It has not happened in the last day." if day == 0 else f"It happened {day} times in the last day."
+    week = int((problem.get("counts") or {}).get("week") or 0)
+    if day:
+        seen = f"It happened {day} times in the last day."
+    elif problem["priority"] == rules.HIGH and first != "dismiss":
+        # A high defect stays high for a day after it goes quiet: the week says why a fix still comes first.
+        seen = f"It is high priority: it happened {week} times in the last week."
+    else:
+        seen = "It has not happened in the last day."
     failed = failed_here(problem)
     held = (
         f"Muxxy's fixes held {fixes.held} of {fixes.tried} times."
