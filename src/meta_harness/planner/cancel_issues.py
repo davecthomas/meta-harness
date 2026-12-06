@@ -8,8 +8,10 @@ planned on GitHub. Each gets a comment that says why first.
 Only issues the goal itself created are closed: those its plans created, by the record each plan keeps of
 them; the parts it split one of its issues into; and any other that says so itself, in the provenance line
 the planner signs each issue with. That last covers an issue an approval created and failed to record. An issue that existed before the goal is never closed,
-nor one whose task has a pull request open, which the cancel leaves for the operator. One the tracker will
-not close stays open and is named in the answer, with the tracker's reason.
+nor one whose task has a pull request open: a parked task's, which the cancel leaves for the operator, and a
+running task's, which the cancel stops with its pull request still open. Such an issue stays open until the
+end of its pull request is recorded (sweep.py). One the tracker will not close stays open and is named in the
+answer, with the tracker's reason.
 
 A goal that has already ended can have them closed too:
 
@@ -51,8 +53,30 @@ def reason(who: str, status: str = "canceled", duplicate_of: str | None = None) 
 
 # A goal whose work is over: its issues are no longer waiting for a task of its own.
 ENDED = ("canceled", "met")
-# A task parked with its pull request open, which a cancel leaves for the operator.
-PARKED = ["ready", "review_unresolved"]
+
+
+def _ended_pull_requests(task_ids: list[str]) -> set[str]:
+    with db.connect(autocommit=True) as conn:
+        return store.ended_pull_requests(conn, task_ids)
+
+
+async def with_open_pull_request(goal_id: str, tasks: Any) -> list[str]:
+    """The ids of the goal's tasks whose pull request may still be open, whose issues stay open: a cancel
+    leaves a parked task's pull request for the operator and stops a running task with its pull request still
+    open. One counts until the end of its pull request is recorded: merged with its task closed, closed by a
+    person, or read by the sweep's watch of ended tasks. Raises TaskApiError when the tasks cannot be read."""
+    from meta_harness.planner.sweep import PULL_REQUEST_CLOSED_REASON
+
+    every = await asyncio.to_thread(tasks.list, None, goal_id, None)
+    with_pull = [
+        task["id"]
+        for task in every
+        if task.get("pr_url") and task["status"] != "closed" and task.get("status_reason") != PULL_REQUEST_CLOSED_REASON
+    ]
+    if not with_pull:
+        return []
+    ended = await asyncio.to_thread(_ended_pull_requests, with_pull)
+    return [task_id for task_id in with_pull if task_id not in ended]
 
 
 def _open_links(goal_id: str) -> tuple[list[dict], set[str]]:
@@ -145,8 +169,8 @@ def _closed(ref: str) -> None:
 
 
 async def close_created(goal: dict, tracker: Tracker, who: str, left: list[str]) -> dict[str, list[str]]:
-    """Close each open issue the goal's plans created. left: the ids of the tasks the cancel left with a pull
-    request open, whose issues stay open too. Returns the refs closed, and for each one that could not be
+    """Close each open issue the goal's plans created. left: the ids of the goal's tasks with a pull request
+    open (with_open_pull_request), whose issues stay open. Returns the refs closed, and for each one that could not be
     closed, the ref with why."""
     done: dict[str, list[str]] = {"closed": [], "errors": []}
     close = getattr(tracker, "close_unplanned", None)
@@ -191,9 +215,18 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     @app.get("/v1/goals/{goal_id}/left-open")
     async def left_open(goal_id: str, who: str = Depends(operator)) -> dict:
         """The open issues the goal created, each with its title, why the goal did not finish it and the
-        choice that fits (left_why): what a cancel with `close_issues`, or close-left-open, would close. 404 for an unknown goal."""
+        choice that fits (left_why): what a cancel with `close_issues`, or close-left-open, would close. So an
+        issue whose task's pull request is still open is not listed. 404 for an unknown goal."""
         goal = await asyncio.to_thread(load, goal_id)
-        found = await open_created(goal, goal_tracker(tracker, goal))
+        try:
+            kept = await with_open_pull_request(goal_id, tasks)
+        except TaskApiError as err:
+            raise HTTPException(
+                status_code=502, detail=f"the goal's tasks could not be read ({err}). Reload the page to try again"
+            ) from err
+        found = [
+            link for link in await open_created(goal, goal_tracker(tracker, goal)) if link.get("task_id") not in kept
+        ]
         links = await asyncio.to_thread(_links, goal_id)
         issues = []
         for link in found:
@@ -206,7 +239,8 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     @app.post("/v1/goals/{goal_id}/close-left-open")
     async def close_left_open(goal_id: str, who: str = Depends(operator)) -> dict:
         """Close, as not planned, each open issue the ended goal created. Answers the refs `closed` and the
-        `errors`, as a cancel with `close_issues` does. 409 for a goal that is still open: cancel it first,
+        `errors`, as a cancel with `close_issues` does, and keeps open the issue of each task whose pull
+        request is still open (with_open_pull_request). 409 for a goal that is still open: cancel it first,
         since its issues are its work until then."""
         goal = await asyncio.to_thread(load, goal_id)
         if goal["status"] not in ENDED:
@@ -215,10 +249,9 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
                 "to close them, with the choice to close its issues turned on"
             )
         try:
-            parked = await asyncio.to_thread(tasks.list, PARKED, goal_id, None)
+            left = await with_open_pull_request(goal_id, tasks)
         except TaskApiError as err:
             raise HTTPException(
                 status_code=502, detail=f"the goal's tasks could not be read ({err}), so nothing was closed. Try again"
             ) from err
-        left = [task["id"] for task in parked if task.get("pr_url")]
         return await close_created(goal, goal_tracker(tracker, goal), who, left)

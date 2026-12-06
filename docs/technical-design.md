@@ -1133,7 +1133,9 @@ nothing done isn't met automatically.
 
 Canceling takes the goal's sweep lock, so no later sweep makes a task. It asks running tasks to stop, and cancels
 `queued` and `blocked` tasks with no pull request. Pull requests stay open, and other tasks with one are left for the
-operator. With `close_issues`, Muxxy also closes issues the goal created, except those of tasks left for the operator.
+operator. With `close_issues`, Muxxy also closes issues the goal created, except those of tasks whose pull request is
+still open, a stopped running task's included. `POST /v1/goals/{id}/close-left-open` and the list beside it
+(`left-open`) keep to the same rule: such an issue stays open until the sweep records its pull request's end.
 
 A person can delete their canceled goals (`DELETE /v1/goals?status=canceled`, `planner/goal_cleanup.py`). Each one
 gets a `deleted_at`, and the goal lists a person reads leave it out (`store.page_goals`, `store.search_goals`). The

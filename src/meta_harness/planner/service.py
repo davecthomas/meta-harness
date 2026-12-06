@@ -2396,12 +2396,13 @@ def create_app(
 
     @app.post("/v1/goals/{goal_id}/cancel")
     async def cancel(goal_id: str, body: CancelIn | None = None, who: str = Depends(operator)) -> dict:
-        """Cancel the goal, and end what it has not started: its queued and blocked tasks are canceled, and
-        its running tasks with no pull request are asked to stop. A task with a pull request open is left for
-        the operator. The goal comes back with `tasks`: the task ids canceled, stopping, left, and any the
-        task service refused. With `close_issues`, the open issues the goal's plans created are closed in its
-        tracker as not planned, and the goal comes back with `issues` too: the refs closed, and each that
-        could not be with why (cancel_issues.py)."""
+        """Cancel the goal, and end its work: its queued and blocked tasks with no pull request are canceled,
+        and its running tasks are asked to stop, whether they have a pull request or not. A parked task with a
+        pull request open is left for the operator, and every pull request stays open. The goal comes back with
+        `tasks`: the task ids canceled, stopping, left, and any the task service refused. With `close_issues`,
+        the open issues the goal's plans created are closed in its tracker as not planned, except the issue of
+        each task whose pull request is still open, stopped or left. The goal then comes back with `issues`
+        too: the refs closed, and each that could not be with why (cancel_issues.py)."""
         # Under the goal's sweep lock, so a sweep in progress makes no task after these are ended.
         async with locks.setdefault(goal_id, asyncio.Lock()):
             goal = await asyncio.to_thread(change, goal_id, who, status="canceled")
@@ -2410,7 +2411,15 @@ def create_app(
             log.warning("goal %s: could not end a task on cancel: %s", goal_id, error)
         if body is None or not body.close_issues:
             return {**goal, "tasks": done}
-        closed = await cancel_issues.close_created(goal, goal_tracker(tracker, goal), who, done["left"])
+        try:
+            kept = await cancel_issues.with_open_pull_request(goal_id, tasks)
+        except TaskApiError as err:
+            log.warning(
+                "goal %s: could not read its tasks to close its issues: %s", goal_id, err, extra={"problem": "work"}
+            )
+            why = f"the goal's tasks could not be read ({err}), so no issue was closed. Close them from the goal's page"
+            return {**goal, "tasks": done, "issues": {"closed": [], "errors": [why]}}
+        closed = await cancel_issues.close_created(goal, goal_tracker(tracker, goal), who, kept)
         for error in closed["errors"]:
             log.warning("goal %s: could not close an issue its plan created: %s", goal_id, error)
         return {**goal, "tasks": done, "issues": closed}
