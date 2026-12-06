@@ -190,6 +190,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Save and plan", "Starts the planner. [The plan](#plans) then appears on the goal's page."],
+          ["Save, plan, and build", "At YOLO, starts the planner. Muxxy approves the plan and starts the tasks. If you choose to plan only, the button says Save and plan."],
           ["Save and start", "Starts work on existing issues without a plan. You see this button if the sysadmin has turned off planning for them."],
           ["Save", "Stores the goal. Press Start on its page when you are ready."],
         ],
