@@ -507,6 +507,11 @@ assigned the parent by hand. An issue a goal takes in is assigned when its task 
 (`assign_started`). An issue that already has one keeps it. That includes an issue assigned to Muxxy's own Jira account:
 Muxxy keeps that assignee and assigns no one else.
 
+A split issue's own task never starts, because its parts run in its place. So Muxxy assigns the original to the same
+person as its parts, if it has no assignee, right after the split creates the parts (`assign_original`). Before the
+sweep closes an original whose parts are all done, it assigns it the same way if it is still unassigned, which covers
+splits made earlier. An original that has an assignee keeps it.
+
 A person the tracker refuses never stops the work. The issue is still created, and an `issue_not_assigned` event names
 the issue, the person and what to do.
 

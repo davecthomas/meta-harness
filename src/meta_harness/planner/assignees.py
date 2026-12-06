@@ -9,7 +9,8 @@ the email they sign in with. `person_for` is the one place that works this out.
 
 When: an issue created from a plan or a split is assigned right after it is created (`assign_new`). An issue a
 goal takes in with no assignee is assigned when its task starts (`assign_started`); one that has an assignee
-keeps it.
+keeps it. A split issue with no assignee is assigned right after its parts are created, or, for a split made
+before that, just before it closes (`assign_original`).
 
 A person the tracker refuses never stops the work: the issue is still created, its task still runs, and an
 `issue_not_assigned` event names the issue, the person and what to do. The goal's page shows those among what
@@ -204,6 +205,21 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
 async def assign_new(goal: dict, tracker: Any, ref: str, events: Any, actor: str = "planner") -> bool:
     """Assigns an issue the meta-harness just created. Returns whether it was assigned. Never raises: a person
     the tracker refuses is reported (`report`), and the issue stays as created."""
+    return bool(await _assign(goal, tracker, ref, events, actor))
+
+
+async def assign_original(goal: dict, tracker: Any, ref: str, events: Any, actor: str = "planner") -> bool:
+    """Assigns a split issue that has no assignee to the goal's person, as each of its parts is. Its own task
+    never starts, so neither `assign_new` nor `assign_started` reaches it. One with an assignee keeps it.
+    Returns whether it was assigned. Never raises: a person the tracker refuses is reported (`report`)."""
+    try:
+        if await tracker.assignee(ref):
+            return False
+    except AttributeError:
+        return False
+    except Exception as err:  # noqa: BLE001 - the split and the close go on
+        log.warning("goal %s: could not read who %s is assigned to: %s", goal["id"], ref, err)
+        return False
     return bool(await _assign(goal, tracker, ref, events, actor))
 
 
