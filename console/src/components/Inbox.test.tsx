@@ -53,8 +53,8 @@ test("items that inform are listed below the needs, link to what they are about,
   expect(goal.getAttribute("href")).toBe("/goals/g-1");
   expect(screen.getByRole("link", { name: "could not write the update" }).getAttribute("href")).toBe("https://tracker.example/VL-1");
   expect(screen.getByText("System health filed an issue for this problem.")).toBeTruthy();
-  // No item has a button: the bell, and Mark all read under them.
-  expect(screen.getAllByRole("button").map((b) => b.textContent || b.getAttribute("aria-label"))).toEqual(["Needs you, 1 items", "Mark all read"]);
+  // The need carries the button that does it; an item that informs has none. Then Mark all read under them.
+  expect(screen.getAllByRole("button").map((b) => b.textContent || b.getAttribute("aria-label"))).toEqual(["Needs you, 1 items", "Merge", "Mark all read"]);
 
   fireEvent.click(goal);
   await waitFor(() => expect(screen.queryByTestId("inbox-informs-health_goal_started:8")).toBeNull());
@@ -183,4 +183,29 @@ test("a new item that informs shows a browser notification, as a new need does",
   await waitFor(() => expect(shown).toEqual(["could not write the update"]));
   // Still nothing counted.
   expect(screen.getByRole("button", { name: "Needs you, 0 items" })).toBeTruthy();
+});
+
+test("a need to fix a health problem carries Fix it, and a press starts the fix and reads the list again", async () => {
+  const fix = { ...need, key: "start_health_goal:sig-1", action: "start_health_goal", task_id: "", asks: "Fix it", title: "the sweep stopped", signature: "sig-1" };
+  const pressed: string[] = [];
+  let reads = 0;
+  serve((url, init) => {
+    if (url === "/v1/needs") {
+      reads += 1;
+      return respond({ needs: pressed.length ? [] : [fix], count: pressed.length ? 0 : 1, waiting: [], informs: [] });
+    }
+    if (init?.method === "POST" && url.includes("sig-1")) {
+      pressed.push(url);
+      return respond({ goal_id: "g-9" });
+    }
+    return undefined;
+  });
+  show();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Needs you, 1 items" }));
+  const before = reads;
+  fireEvent.click(await screen.findByRole("button", { name: "Fix it" }));
+
+  await waitFor(() => expect(pressed).toHaveLength(1));
+  await waitFor(() => expect(reads).toBeGreaterThan(before));
 });

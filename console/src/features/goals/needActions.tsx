@@ -230,6 +230,14 @@ export function needLink(goalId: string, action: string): string {
   return `/goals/${goalId}?${NEED_PARAM}=${encodeURIComponent(action)}`;
 }
 
+// The button for a need shown away from its goal's page: the Overview's Needs you list and the Inbox. Every need
+// with an action gets the button that does it, from the one switch below, so no list keeps its own idea of which
+// needs have one. Nothing for a need with no action, which its page settles.
+export function AwayNeedButton({ need, onDone }: { need: Need & { goal_id?: string; label?: string | null }; onDone: () => void }) {
+  if (!need.action) return null;
+  return <NeedButton need={need} planning={false} goalId={need.goal_id ?? ""} label={need.label || null} onDone={onDone} away />;
+}
+
 // The button that resolves one need, or takes the operator to where they do. Every place the planner asks or
 // suggests something shows this one, so a need has the same button wherever it is read.
 // planning: the goal is being planned, so a need written before needs had actions, about no issue, is the

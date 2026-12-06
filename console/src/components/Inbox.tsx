@@ -3,8 +3,9 @@ import { Link } from "react-router-dom";
 import { ActionIcon, Anchor, Button, Divider, Group, Indicator, Popover, Stack, Text, Tooltip } from "@mantine/core";
 import { IconInbox } from "@tabler/icons-react";
 import { api, type Task } from "../api";
-import { NEEDS_YOU_POLL_MS, readInforms, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
+import { NEEDS_YOU_POLL_MS, readInforms, reloadNeeds, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
 import { ActionButton } from "./ActionButton";
+import { AwayNeedButton } from "../features/goals/needActions";
 import { Said } from "./Said";
 import { reviewLink, reviewsInProgress, type ReviewRun } from "../features/tasks/reviewing";
 
@@ -145,6 +146,8 @@ function Item({ item }: { item: NeedsYouItem }) {
       </Anchor>
       <Text size="sm" c="dimmed"><Said raw={item.detail} /></Text>
       {item.href && <Anchor href={item.href} target="_blank" size="xs">{item.hrefLabel ?? "Open"}</Anchor>}
+      {/* The button that does what the need asks, as the Overview's row has it. */}
+      <Group gap="xs"><AwayNeedButton need={item.need} onDone={() => void reloadNeeds()} /></Group>
     </Stack>
   );
 }
