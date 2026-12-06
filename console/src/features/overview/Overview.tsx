@@ -12,7 +12,7 @@ import { useInfinite } from "../../hooks";
 import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, when } from "../../components/ui";
 import { FAILED_NEEDS, FailureGroups, groupFailures } from "../tasks/FailureGroups";
 import { RetryAll, retryAllPlan } from "../tasks/Remedies";
-import { NeedButton } from "../goals/needActions";
+import { AwayNeedButton } from "../goals/needActions";
 import { needsYouNote, useNeedsYou, type NeedsYouItem } from "./needsYou";
 import { useWorkChanged } from "../goals/goalSync";
 import { WorkReport } from "./WorkReport";
@@ -117,8 +117,6 @@ export function Overview() {
   );
 }
 
-const PLAN_NEEDS = ["approve_plan", "fix_plan", "answer_plan", "accept_fix"];
-
 // One thing that needs the operator: what it asks for, what it is about, why, and the action where there is one
 // to take from here.
 function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => void }) {
@@ -143,11 +141,8 @@ function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => voi
         </Stack>
         <Group gap="xs">
           {raisesGoal && <ResumeBudget goalId={(goal?.id ?? task?.goal_id)!} goal={goal} size="xs" variant="light" onResumed={onActed} />}
-          {/* A plan's own steps (approve it, update it with the planner's fix, plan again) are the same button
-              the report's row and the goal's page show for them. */}
-          {PLAN_NEEDS.includes(item.need.action ?? "") && (
-            <NeedButton need={item.need} planning={false} goalId={item.need.goal_id} label={item.need.label || null} onDone={onActed} away />
-          )}
+          {/* The button that does what the need asks: the same one the report's row and the goal's page show. */}
+          {!raisesGoal && <AwayNeedButton need={item.need} onDone={onActed} />}
           <Button component={Link} to={item.to} size="xs" variant="default">Open</Button>
         </Group>
       </Group>

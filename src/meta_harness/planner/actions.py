@@ -978,7 +978,9 @@ def _what_broke(problem: dict) -> str:
     a high defect stays high for a day after it goes quiet (health/rules.py), and "0 times in the last day" beside
     an ask to act said nothing."""
     if summary := _summary(problem):
-        return summary
+        # The need's title is the summary's first sentence (_problem_title): the sentence goes on from there, so
+        # no row says the same thing twice.
+        return " ".join(re.split(r"(?<=[.?!])\s+", summary)[1:])
     counts = problem.get("counts") or {}
     day, week = int(counts.get("day") or 0), int(counts.get("week") or 0)
     n, span = (day, "day") if day or not week else (week, "week")
@@ -1001,7 +1003,7 @@ def file_need(problem: dict) -> dict:
     error = str(problem.get("filing_error") or "").strip().rstrip(".")
     failed = f" Muxxy could not file it: {error}." if error else ""
     return {
-        "what": f"{_what_broke(problem)}{failed} File it as an issue so it can be fixed.",
+        "what": f"{_what_broke(problem)}{failed} File it as an issue so it can be fixed.".strip(),
         "ref": "",
         "action": "file_health_issue",
         "task_id": "",
@@ -1048,7 +1050,7 @@ def fix_need(problem: dict) -> dict:
     else:
         what = f"{_what_broke(problem)} Its issue is filed. Start a goal to fix it."
     return {
-        "what": what,
+        "what": what.strip(),
         "ref": "",
         "action": "start_health_goal",
         "task_id": "",

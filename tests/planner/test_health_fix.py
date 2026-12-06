@@ -556,8 +556,12 @@ def test_a_health_need_says_the_plain_summary_and_counts_a_quiet_problem_by_the_
         assert need["what"].startswith("The tasks logged this 28 times in the last week: ")
     summary = "A review stopped because its summary could not be posted. The task waits for a person"
     told = {**quiet, "summary": summary}
-    assert actions.file_need(told)["what"] == f"{summary}. File it as an issue so it can be fixed."
-    assert actions.fix_need(told)["what"] == f"{summary}. Its issue is filed. Start a goal to fix it."
+    # The title holds the summary's first sentence, and the sentence goes on from the second.
+    assert actions.file_need(told)["title"] == "A review stopped because its summary could not be posted"
+    assert actions.file_need(told)["what"] == "The task waits for a person. File it as an issue so it can be fixed."
+    assert actions.fix_need(told)["what"] == "The task waits for a person. Its issue is filed. Start a goal to fix it."
+    one = {**quiet, "summary": "A review stopped"}
+    assert actions.fix_need(one)["what"] == "Its issue is filed. Start a goal to fix it."
     back = actions.fix_need({**told, "refiled": "regressed", "regressed": {"seen": 2}})["what"]
     assert back == (
         f"{summary}. The tasks logged it 2 times after its fix was deployed. Its issue is open again. "
