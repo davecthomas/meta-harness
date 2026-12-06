@@ -97,7 +97,7 @@ const NOT_MOVED = new Set([
   "features/tasks/budgetAnswer.ts",
   "features/tasks/reviewing.tsx",
 ]);
-const CLOCKS = new Set(["features/goals/RunningTimer.tsx"]);
+const CLOCKS = new Set(["features/goals/RunningTimer.tsx", "features/goals/planClock.ts"]);
 
 const sources = import.meta.glob("/src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
