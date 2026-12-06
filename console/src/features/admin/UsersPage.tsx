@@ -114,7 +114,7 @@ export function UsersPage() {
   };
   return (
     <>
-      <PageHeader title="Users" description="An admin can change the configuration, use the kill switch and open the sysadmin pages." />
+      <PageHeader title="Users" />
       {/* The people, and the email an invite sends them: its words are the sysadmin's to write, here. */}
       <Tabs value={tab} onChange={(value) => setParams(value === "email" ? { tab: "email" } : {})} keepMounted={false} mb="md">
         <Tabs.List>

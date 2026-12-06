@@ -302,7 +302,29 @@ export function TaskPage() {
     <>
       <PageHeader
         title={planner ? planner : taskName(task)}
-        description={
+        actions={
+          <>
+            {cancellable && (
+              <ConfirmButton
+                label="Cancel task"
+                title="Cancel this task?"
+                says={cancelSays}
+                cancel="Keep the task"
+                color="red"
+                variant="light"
+                leftSection={<IconX size={16} />}
+                onConfirm={async () => setTask(await api.cancelTask(task!.id))}
+              />
+            )}
+            <TaskActions
+              task={task}
+              merged={events.some((e) => e.event_type === "pull_request_merged")}
+              onChanged={setTask}
+              onError={setError}
+            />
+          </>
+        }
+      />
           <Stack gap={6}>
             {/* A goal's planning run is a task like any other: said plainly, so it is not taken for the goal's work. */}
             {planner && <Text size="sm" data-testid="planner-task-says">{planner === PLANNER_TASK ? "This task writes the plan for its goal. When it finishes, Muxxy reads its drafts into the goal's plan." : "This task reviews its goal's plan, with a second model, before anyone approves it."}</Text>}
@@ -329,30 +351,6 @@ export function TaskPage() {
               <CopyId id={task.id} />
             </Group>
           </Stack>
-        }
-        actions={
-          <>
-            {cancellable && (
-              <ConfirmButton
-                label="Cancel task"
-                title="Cancel this task?"
-                says={cancelSays}
-                cancel="Keep the task"
-                color="red"
-                variant="light"
-                leftSection={<IconX size={16} />}
-                onConfirm={async () => setTask(await api.cancelTask(task!.id))}
-              />
-            )}
-            <TaskActions
-              task={task}
-              merged={events.some((e) => e.event_type === "pull_request_merged")}
-              onChanged={setTask}
-              onError={setError}
-            />
-          </>
-        }
-      />
       <ErrorAlert error={error} />
       <ReviewBanner task={{ ...task, status }} events={events} onChanged={setTask} />
       <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} onChanged={setTask} />

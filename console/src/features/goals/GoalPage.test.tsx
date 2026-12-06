@@ -850,3 +850,34 @@ test("a ?do=budget link still opens Settings", async () => {
   await waitFor(() => expect(seen.at).toBe("?tab=settings"), { timeout: 3000 });
   expect(selected()[0]).toBe("Settings");
 });
+
+test("while planning, the header timer and the Planning for line show the same time as the clock moves", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-11-22T10:01:05Z"));
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+      if (url.startsWith("/v1/goals/g-1/plan")) {
+        return respond({ goal_id: "g-1", status: "planning", plan: null, planning_task_id: "t-plan", planning_asked_at: "2026-11-22T10:00:00Z", decision: { state: "drafting", says: "Drafting.", buttons: [], planning: true } });
+      }
+      return respond({ ...goal("planning"), planned: true, issues: [], running_seconds: 500, running_since: "2026-11-22T09:00:00Z", running_as_of: "2026-11-22T10:01:00Z" });
+    });
+    render(
+      <MantineProvider theme={theme}>
+        <MemoryRouter initialEntries={["/goals/g-1"]}>
+          <Routes>
+            <Route path="/goals/:goalId" element={<GoalPage />} />
+          </Routes>
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    const drafting = await screen.findByTestId("plan-drafting");
+    await waitFor(() => expect(screen.getByTestId("running-timer").textContent).toBe("1m 05s"));
+    expect(drafting.textContent).toContain("Planning for 1 minute.");
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(screen.getByTestId("running-timer").textContent).toBe("2m 05s");
+    expect(screen.getByTestId("plan-drafting").textContent).toContain("Planning for 2 minutes.");
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Text } from "@mantine/core";
 import type { Goal } from "../../api";
+import { planningElapsed, useClock, usePlanningStart } from "./planClock";
 
-type Running = Pick<Goal, "status" | "running_seconds" | "running_since" | "running_as_of">;
+type Running = Pick<Goal, "id" | "status" | "running_seconds" | "running_since" | "running_as_of">;
 
 const two = (n: number) => String(n).padStart(2, "0");
 
@@ -35,10 +36,20 @@ export function RunningTimer({ goal }: { goal: Running }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [counting, readAt]);
+  // A goal being planned counts from the start and the tick that the "Planning for" line reads.
+  const asked = usePlanningStart(goal.id);
+  const tick = useClock();
+  if (status === "planning" && asked) {
+    return <TimerText label="Time the goal has been planning" text={formatRunning(planningElapsed(asked, tick) / 1000)} />;
+  }
   if (base == null) return null;
   const seconds = counting ? base + Math.max(0, now - readAt) / 1000 : base;
   const label = ended ? "Time the goal took" : status === "paused" ? "Time the goal ran before it paused" : "Time the goal has been running";
-  // The group's name says what is measured. The text inside is plain, so a reader gets it on request, not every second.
+  return <TimerText label={label} text={ended ? "Took " + formatRunning(seconds, true) : formatRunning(seconds)} />;
+}
+
+// The group's name says what is measured. The text inside is plain, so a reader gets it on request, not every second.
+function TimerText({ label, text }: { label: string; text: string }) {
   return (
     <Text
       component="div"
@@ -50,7 +61,7 @@ export function RunningTimer({ goal }: { goal: Running }) {
       ff="monospace"
       style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", flex: "0 1 auto", minWidth: 0 }}
     >
-      {ended ? "Took " + formatRunning(seconds, true) : formatRunning(seconds)}
+      {text}
     </Text>
   );
 }
