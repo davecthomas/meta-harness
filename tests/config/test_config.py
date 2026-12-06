@@ -878,3 +878,17 @@ def test_the_turns_a_task_may_use_by_size_are_checked_on_save_and_default_when_l
     assert kinds.max_turns_for({}, None) is None, "a task with no sized issue has no turn limit"
     shipped = kinds.KINDS["task_policy"].seed()
     assert shipped["max_turns_by_size"] == kinds.DEFAULT_MAX_TURNS and kinds.check_task_policy(shipped) == []
+
+
+def test_a_tiers_save_is_refused_while_services_read_the_tiers_from_ai_models(client):
+    """2026-12-06: the easy tier was saved to tiers v4, and production kept routing on two tiers, since services
+    read the AI models router. A save nobody reads is refused, with where to save instead."""
+    document = copy.deepcopy(client.get("/v1/config/tiers").json()["document"])
+    document["tiers"][0]["thinking"] = "high"
+
+    refused = client.put("/v1/config/tiers", json={"document": document})
+
+    assert refused.status_code == 409
+    assert "Configuration, AI models" in str(refused.json()["detail"])
+    assert client.get("/v1/config/tiers").json()["version"] == 1
+    assert client.post("/v1/config/tiers/rollback", json={"version": 1}).status_code == 409
