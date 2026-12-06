@@ -393,6 +393,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 else None,
             ),
         )
+    told = await _guidance(tag, request, ref) if request.repo and request.guidance else ""
     profile = request.candidate.profile
     box = await _beating(
         progress,
@@ -401,7 +402,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
     try:
         grant_key = await _issue_grant(tag, request, info.workflow_id)
         async with harness_client.client(box) as client:
-            reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url)
+            reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url, told)
             activity.heartbeat(progress)
             finished: dict[str, Any] | None = None
             heartbeats = 1
@@ -861,6 +862,42 @@ async def cleanup_run(run_id: str) -> CleanupResult:
     return CleanupResult(grant_spent_usd=spent)
 
 
+async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
+    """The repository's guidance for the run's system prompt, read from its clone at the task's base commit, and
+    recorded on the task as run_guidance. A clone that cannot be read gives none: the run can still do its task,
+    as runs did before they had it."""
+    from meta_harness.run_service import guidance
+
+    workspace, git_dir = sandbox.workspace_for(ref, request.run_id), sandbox.git_dir_for(ref, request.run_id)
+    try:
+        found = await guidance.read(code_host.reader(workspace, git_dir), request.prompt)
+    except Exception as err:  # noqa: BLE001 - the run goes on without it
+        activity.logger.warning("%s could not read the repository's guidance: %s", tag, err, extra={"problem": "work"})
+        return ""
+    if not found.files:
+        print(f"{tag} the repository has no AGENTS.md or CLAUDE.md at {found.base[:12]}", flush=True)
+        return ""
+    print(
+        f"{tag} the run follows {', '.join(f['path'] for f in found.files)} at {found.base[:12]}"
+        + (f", leaving out {', '.join(found.left_out)}" if found.left_out else "")
+        + (f", cutting {', '.join(found.cut)}" if found.cut else ""),
+        flush=True,
+    )
+    if request.task_id:
+        try:
+            await asyncio.to_thread(
+                events.append,
+                "run_guidance",
+                found.record(request.run_id),
+                task_id=request.task_id,
+                run_id=request.run_id,
+                event_id=events.stable_id(request.run_id, "run_guidance"),
+            )
+        except Exception as err:  # noqa: BLE001 - the run's guidance is still sent; only its record is missing
+            activity.logger.warning("%s could not record the run's guidance: %s", tag, err, extra={"problem": "work"})
+    return found.text
+
+
 async def _clone(
     tag: str,
     repo: str,
@@ -1121,9 +1158,9 @@ async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | Non
         return None
 
 
-def run_body(request: HarnessRequest, grant_key: str) -> dict[str, Any]:
+def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dict[str, Any]:
     """The POST /run body: the prompt, the harness profile's run limits and bash allowlist, the thinking level,
-    and the skills the profile names."""
+    the skills the profile names, and the repository's guidance for the system prompt."""
     profile = request.candidate.profile
     body: dict[str, Any] = {
         "run_id": request.run_id,
@@ -1143,6 +1180,8 @@ def run_body(request: HarnessRequest, grant_key: str) -> dict[str, Any]:
     if loaded:
         # The skills the profile names, with their files: the harness server loads these and no others.
         body["skills"] = loaded
+    if guidance:
+        body["guidance"] = guidance
     return body
 
 
@@ -1169,9 +1208,10 @@ async def _start_or_reattach(
     grant_key: str,
     progress: dict[str, Any],
     harness_url: str,
+    guidance: str = "",
 ) -> bool:
     """POST /run. Returns True when the run already existed, so this attempt re-attached to it."""
-    body = run_body(request, grant_key)
+    body = run_body(request, grant_key, guidance)
     try:
         response = await client.post("/run", json=body)
     except httpx.HTTPError as err:
@@ -1854,7 +1894,7 @@ def _closing() -> str:
 
 @activity.defn
 async def loop_prompt(request: LoopPromptRequest) -> str:
-    """A review or fix run's prompt, from prompts/review-v6.txt or prompts/fix-v3.txt. A fix run is told what
+    """A review or fix run's prompt, from prompts/review-v7.txt or prompts/fix-v3.txt. A fix run is told what
     the pull request's earlier rounds asked for and what their fix runs changed (earlier_rounds.py). It closes with the
     charter (charter.py), so the reviewer and the fix are held to the same bar, then the writing rules. A review's shows the pull
     request's description as it stands, since the reviewer judges what it explains (why a file outside the

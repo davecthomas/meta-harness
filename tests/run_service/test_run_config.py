@@ -64,6 +64,13 @@ def test_a_pinned_run_sends_no_thinking_level_and_a_profile_without_an_allowlist
     assert "bash_allow" not in body["profile"]
 
 
+def test_the_run_body_carries_the_repositorys_guidance_only_when_there_is_some():
+    request = HarnessRequest(run_id="r", prompt="p", candidate=_candidate())
+    assert run_body(request, "rg_key", "--- the repository's guidance: AGENTS.md ---")["guidance"].startswith("---")
+    assert "guidance" not in run_body(request, "rg_key")
+    assert "guidance" not in run_body(request, "rg_key", "")
+
+
 def test_a_run_may_take_its_profile_minutes_plus_the_grace():
     assert harness_timeout(_candidate(max_minutes=120)) == timedelta(minutes=120) + HARNESS_GRACE
     assert harness_timeout(_candidate(max_minutes=45)) == timedelta(minutes=45) + HARNESS_GRACE

@@ -216,7 +216,19 @@ function parseRun(body: Record<string, unknown>): RunRequest {
 		thinking: parseThinking(body.thinking),
 		grant_key: text(body, "grant_key"),
 		skills: parseSkills(body.skills),
+		guidance: parseGuidance(body.guidance),
 	};
+}
+
+// The control plane caps the guidance at 32 KB of files, and its framing adds a few lines.
+export const GUIDANCE_MAX_CHARS = 40_000;
+
+/** The repository's guidance, when the run is sent one. */
+function parseGuidance(value: unknown): string | undefined {
+	if (value === undefined || value === null || value === "") return undefined;
+	if (typeof value !== "string") throw new HttpError(400, `"guidance" must be text.`);
+	if (value.length > GUIDANCE_MAX_CHARS) throw new HttpError(400, `"guidance" is longer than ${GUIDANCE_MAX_CHARS} characters.`);
+	return value;
 }
 
 function parseFollowup(body: Record<string, unknown>): FollowupRequest {

@@ -154,6 +154,25 @@ REGISTRY: list[EventType] = [
             ["run_id", "kind", "template", "prompt"],
         ),
     ),
+    # The repository's guidance a run was given in its system prompt: its AGENTS.md files at the task's base
+    # commit, with their git blob ids, and those the 32 KB limit left out or cut (run_service/guidance.py).
+    EventType(
+        "run_guidance",
+        1,
+        _object(
+            {
+                "run_id": {"type": "string"},
+                "base": {"type": "string"},
+                "files": {
+                    "type": "array",
+                    "items": _object({"path": {"type": "string"}, "blob": {"type": "string"}}, ["path", "blob"]),
+                },
+                "left_out": {"type": "array", "items": {"type": "string"}},
+                "cut": {"type": "array", "items": {"type": "string"}},
+            },
+            ["run_id", "base", "files", "left_out", "cut"],
+        ),
+    ),
     # A run was stopped because a service it was given had stopped: its database, or the egress proxy.
     EventType("run_service_lost", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Where a run came from, as the control plane knows it (run_service/run_provenance.py), before the run starts.
@@ -1651,6 +1670,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "review_proceeded": ("task", "needs"),
     "review_submitted": (),
     "run_finished": (),
+    "run_guidance": (),
     "run_prompt": (),
     "run_provenance": (),
     "run_service_lost": ("task", "needs"),

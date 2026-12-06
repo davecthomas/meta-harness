@@ -1,6 +1,6 @@
 # Every run follows the repo's AGENTS.md
 
-Status: asked for by the owner on 2026-12-06 (VL-15294). Not built.
+Status: asked for by the owner on 2026-12-06 (VL-15294). Build step 1 is built.
 
 ## Requirements
 
@@ -53,7 +53,7 @@ The run activity already clones the repo into the worker (`code_host.clone`). It
 the base commit: one `git ls-tree` and one `git show` per file, with no call to the code host.
 
 The worker sends the text with the run. The harness appends it to the system prompt, after Muxxy's own
-instructions, between markers:
+instructions, between markers, with the lines that say whose rules win:
 
 ```
 --- the repository's guidance: AGENTS.md, src/api/AGENTS.md ---
@@ -132,8 +132,8 @@ again, and the `lessons` model sees it as removed, so it never returns as a cand
 
 ## Build order
 
-1. Guidance in every run: read at the base commit, appended to the system prompt, kept on the run's record, with the
-   precedence lines in `repo-task-v5`, `fix-v4` and `review-v7`.
+1. Guidance in every run: read at the base commit, appended to the system prompt with the lines that say whose rules
+   win, kept on the run's record as `run_guidance`, and `review-v7`'s rule on findings.
 2. A run in a repo with no `AGENTS.md` adds one.
 3. The `lessons` job, `planner.repo_rule`, rules passed to the next run, and removed rules kept out.
 
