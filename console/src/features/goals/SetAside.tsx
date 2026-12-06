@@ -5,6 +5,7 @@ import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, refLabel, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { Said } from "../../components/Said";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
 import type { LeftOut } from "./api";
@@ -40,7 +41,8 @@ function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: Issu
   }
   // What the button does, named by the planner from why the issue was set aside (planner/actions.py).
   const label = issue.set_aside_button || "Run it";
-  const button = { size: "xs", variant: "default", "aria-label": `${label}: ${name}` } as const;
+  // flexShrink 0: the row's text wraps and the button keeps its whole label.
+  const button = { size: "xs", variant: "default", "aria-label": `${label}: ${name}`, style: { flexShrink: 0 } } as const;
   return (
     <div>
       <Group justify="space-between" wrap="nowrap" align="flex-start">
@@ -49,7 +51,8 @@ function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: Issu
             {issue.task_id ? <Anchor component={Link} to={`/tasks/${issue.task_id}`} size="sm">{name}</Anchor> : name}{" "}
             <IssueLink issueRef={issue.ref} mono />
           </Text>
-          <Text size="sm">{sentence(issue.set_aside!)}</Text>
+          {/* The hold's sentence as the planner serves it, naming the button beside it; the recorded reason otherwise. */}
+          <Text size="sm" component="div">{issue.held_said ? <Said served={issue.held_said} raw={issue.set_aside!} inline /> : sentence(issue.set_aside!)}</Text>
         </div>
         {issue.set_aside_retry && (issue.task_id ? (
           <Button {...button} loading={busy} onClick={() => void press()}>{label}</Button>

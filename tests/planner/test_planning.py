@@ -908,7 +908,7 @@ def test_an_issue_that_joins_after_approval_waits_as_a_proposed_addition(planned
     card = next(
         i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"] if i["ref"] == late
     )
-    assert "joined the goal after its plan was approved" in card["held_reason"] and "Run anyway" in card["held_reason"]
+    assert "joined the goal after its plan was approved" in card["held_reason"] and "Press Add to plan" in card["held_reason"]
 
     # The operator adds it to the plan as it is.
     ran = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": late}, headers=OPERATOR)

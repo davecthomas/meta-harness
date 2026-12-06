@@ -499,7 +499,7 @@ async def _take_in_one(
     if existing and not await still_as_read(issue, existing):
         reason = (
             f"{issue.author or 'its author'}, who has no write access to {issue.repo}, changed it after an "
-            "operator read it. Read the issue again, including its raw text, then use Run anyway"
+            "operator read it. Read the issue again, including its raw text, then press Run as written"
         )
         if reason != existing.get("held_reason"):
             await asyncio.to_thread(_hold, issue.ref, reason, "reread")
@@ -532,7 +532,7 @@ async def _take_in_one(
     if outside_author(issue) and not (existing or {}).get("run_anyway") and not (existing or {}).get("picked"):
         reason = (
             f"opened by {issue.author or 'someone'}, who has no write access to {issue.repo}: read the issue, "
-            "including its raw text, then use Run anyway"
+            "including its raw text, then press Run as written"
         )
         if not existing:
             await asyncio.to_thread(
@@ -606,7 +606,7 @@ async def _take_in_one(
             )
         reason = (
             f"it is the same work as {splits.short(original)}, which this goal already has: the same title, from "
-            "the same plan or with the same text. Remove this copy from the goal, or use Run anyway if both are meant"
+            "the same plan or with the same text. Remove this copy from the goal, or press Run it too if both are meant"
         )
         if reason != (existing or {}).get("held_reason"):
             await asyncio.to_thread(_hold, issue.ref, reason, "copy")
@@ -623,8 +623,8 @@ async def _take_in_one(
         covered = await asyncio.to_thread(_split_part, goal["id"], issue.ref)
     if goal.get("planned") and goal.get("plan_approved_at") and not covered:
         reason = (
-            "it joined the goal after its plan was approved, so the plan does not cover it. Add it to the plan "
-            "as it is (Run anyway), or plan the goal again"
+            "it joined the goal after its plan was approved, so the plan does not cover it. Press Add to plan, or "
+            "plan the goal again"
         )
         if not existing:
             await asyncio.to_thread(

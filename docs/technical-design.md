@@ -1062,12 +1062,13 @@ Before making a task, a sweep holds an issue if:
 - It joined after the plan was approved. Issues an operator chose and parts of a split issue are exempt.
 - It's large, or has gaps and the goal sets `strict_issues`. Kept plan issues and split parts are exempt.
 
-Run anyway lets the next sweep make the task, but can't lift the first two holds. At `full` and `yolo`, issues with
+Run anyway (`POST /v1/goals/{id}/issues/run-anyway`) lets the next sweep make the task, but can't lift the first two holds. Its button
+is named by the hold (`actions.RUN_LABELS`): Add to plan, Run as one task, Run it too, or Run as written. At `full` and `yolo`, issues with
 gaps run, and so do large ones after their automatic split tries.
 
 **Outsiders' issues.** Anyone may open an issue, and its text becomes an agent's instructions. An outsider's issue is
 a GitHub issue whose `author_association` is given and isn't OWNER, MEMBER or COLLABORATOR. An operator must read it,
-raw text included, then pick it by ref or use Run anyway.
+raw text included, then pick it by ref or press Run as written.
 
 - Either choice approves only the text as it was then. The next check records a hash of the title and full body
   (`approved_hash`). If the text differs later, the issue is held again. Until an operator reads it and uses Run

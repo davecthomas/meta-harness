@@ -204,7 +204,7 @@ function IssueCard(props: {
               </Text>
             )}
             <Text size="xs">
-              {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}Run anyway does it as one task. That makes a larger pull request, which is more likely to need fixes after review.
+              {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}{issue.run_label || "Run as one task"} does it as one task. That makes a larger pull request, which is more likely to need fixes after review.
             </Text>
           </Stack>
         ) : held ? (

@@ -278,7 +278,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
           )}
           {allowed.has("run_anyway") && (
             <Button size="compact-xs" variant="default" leftSection={<IconPlayerPlay size={12} />} loading={running} onClick={() => void runAnyway()}>
-              Run anyway
+              {props.issue.run_label || "Run anyway"}
             </Button>
           )}
           {allowed.has("split") && (

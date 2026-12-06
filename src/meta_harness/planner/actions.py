@@ -47,13 +47,13 @@ LIFTS = {
     "gaps": "edit_issue",
     "access": "grant_github",
     "outside": "",
-    # Read the issue, then Run anyway.
+    # Read the issue, then Run as written.
     "reread": "read_then_run",
     "outsider": "read_then_run",
     # Edit the issue to name its repo.
     "no_repo": "edit_issue",
     "copy": "remove_or_run",
-    # Add it to the plan (Run anyway), or plan again.
+    # Add to plan, or plan again.
     "after_plan": "plan_or_run",
     "split": "",
     "by_plan": "",
@@ -103,16 +103,23 @@ def own_lift(link: dict, shared: Collection[str] | None = None) -> str:
 
 # What a set-aside issue's button says, by what set it aside: what pressing it does, never "Try again", since most
 # of them never ran. A task that ran and stopped runs again; any other hold runs the issue on its text as it is.
-SET_ASIDE_BUTTONS = {"after_plan": "Add to plan"}
+# What the button that runs a held issue as it is says, by why it is held: one name wherever it is drawn (the
+# Board's card, the Set aside box, the hold's sentence in said.HELD).
+RUN_LABELS = {"after_plan": "Add to plan", "size": "Run as one task", "copy": "Run it too"}
+RUN_AS_WRITTEN = "Run as written"
 SET_ASIDE_RAN = "Run again"
-SET_ASIDE_AS_WRITTEN = "Run as written"
+
+
+def run_label(kind: str | None) -> str:
+    """The label of the button that runs a held issue as it is, from its hold's kind (RUN_LABELS)."""
+    return RUN_LABELS.get(str(kind or ""), RUN_AS_WRITTEN)
 
 
 def set_aside_button(row: dict) -> str:
-    """The label of a set-aside issue's button, from why it was set aside (SET_ASIDE_BUTTONS)."""
+    """The label of a set-aside issue's button: Run again for a task that stopped, else its hold's run_label."""
     if row.get("task_id"):
         return SET_ASIDE_RAN
-    return SET_ASIDE_BUTTONS.get(str(row.get("held_kind") or ""), SET_ASIDE_AS_WRITTEN)
+    return run_label(row.get("held_kind"))
 
 
 def held_view(link: dict) -> dict:
@@ -125,6 +132,8 @@ def held_view(link: dict) -> dict:
         "held_kind": kind or None,
         "lifted_by": lift or None,
         "held_buttons": list(LIFT_BUTTONS.get(lift, ())),
+        # What its run_anyway button says (RUN_LABELS).
+        "run_label": run_label(kind) if held else None,
         "held_said": plain_words.held_served(link.get("held_reason"), kind) if held else None,
     }
 

@@ -121,4 +121,5 @@ def test_an_issue_nothing_holds_has_no_hold_view():
         "lifted_by": None,
         "held_buttons": [],
         "held_said": None,
+        "run_label": None,
     }

@@ -369,3 +369,10 @@ test("each hold draws only the buttons the planner lists for it", () => {
   expect(screen.getByRole("button", { name: /Remove .* from the goal/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
 });
+
+test("the run button says the label the planner names for the hold", () => {
+  answering({ goal_id: "g-1", ref: LARGE.ref, run_anyway: true });
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, run_label: "Run as one task" }} onChanged={() => {}} />);
+  expect(screen.getByRole("button", { name: "Run as one task" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
+});

@@ -109,3 +109,15 @@ test("the list starts folded under its count, and a click opens and closes it", 
 test("an issue set aside is not among the ones that need someone", () => {
   expect(leftUnfinished([STUCK, { ...STUCK, set_aside: null }])).toEqual([{ ...STUCK, set_aside: null }]);
 });
+
+test("a held issue's row says the planner's sentence, which names the button beside it, and the button keeps its whole label", () => {
+  serve();
+  const said = { text: "This issue joined the goal after its plan was approved. Press Add to plan, or plan the goal again.", raw: "", kind: "held_after_plan", wordings: {}, until: null, refs: [] };
+  const old = { ...LATE, set_aside: "it joined the goal after its plan was approved, so the plan does not cover it. Add it to the plan as it is (Run anyway), or plan the goal again", held_said: said };
+  show("active", [old]);
+  open();
+  expect(screen.getByText(/Press Add to plan, or plan the goal again\./)).toBeTruthy();
+  expect(screen.queryByText(/Run anyway/)).toBeNull();
+  const button = screen.getByRole("button", { name: "Add to plan: Late one" });
+  expect(button.style.flexShrink).toBe("0");
+});
