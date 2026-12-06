@@ -861,11 +861,8 @@ def create_app(
     operator = cast(Callable[..., str], operator_async)
 
     def load(goal_id: str) -> dict:
-        try:
-            with app.state.pool.connection() as conn:
-                return store.get(conn, goal_id)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such goal") from err
+        with app.state.pool.connection() as conn:
+            return store.get(conn, goal_id)
 
     def change(goal_id: str, who: str, **fields: Any) -> dict:
         goal, _ = change_with(goal_id, who, **fields)
@@ -876,13 +873,8 @@ def create_app(
         repos let go. Returns (goal, the fields that changed with their old values). event_extra is added to
         the goal_changed payload."""
         dropped: list[str] = []
-        try:
-            with app.state.pool.connection() as conn:
-                goal, changed = store.update(conn, goal_id, dropped=dropped, **fields)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such goal") from err
-        except store.GoalError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            goal, changed = store.update(conn, goal_id, dropped=dropped, **fields)
         if changed:
             events.emit(
                 "goal_changed",
@@ -1066,11 +1058,8 @@ def create_app(
     def add(goal: dict, who: str, refs: list[str]) -> list[str]:
         """Hold refs for the goal, and record each one held as issue_added. 409 for a ref another goal holds."""
         pairs = checked_refs(refs, goal["repos"], goal.get("tracker") or "github", goal.get("tracker_settings"))
-        try:
-            with app.state.pool.connection() as conn:
-                added = store.add_refs(conn, goal["id"], pairs)
-        except store.GoalError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            added = store.add_refs(conn, goal["id"], pairs)
         for ref in added:
             events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
         return added
@@ -2300,14 +2289,8 @@ def create_app(
                         status_code=502, detail=f"could not cancel the issue's task: {err}. Try again"
                     ) from err
                 ended = task["id"]
-        try:
-            with app.state.pool.connection() as conn:
-                store.drop_ref(conn, goal_id, ref)
-        except store.NotFound as err:
-            raise HTTPException(
-                status_code=404,
-                detail=f"{ref} is not one of this goal's issues. Reload the page to see the issues it has",
-            ) from err
+        with app.state.pool.connection() as conn:
+            store.drop_ref(conn, goal_id, ref)
         events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return {"goal_id": goal_id, "dropped": ref, "task_canceled": ended}
 

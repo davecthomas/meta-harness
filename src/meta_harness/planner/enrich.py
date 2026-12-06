@@ -405,13 +405,8 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
             raise HTTPException(
                 status_code=422, detail="the statement is empty. Write the goal's statement, then accept"
             )
-        try:
-            with db.connect(autocommit=True) as conn:
-                saved, changed = store.update(conn, goal_id, only_if=goal["status"], statement=statement)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such goal") from err
-        except store.GoalError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with db.connect(autocommit=True) as conn:
+            saved, changed = store.update(conn, goal_id, only_if=goal["status"], statement=statement)
         if not changed and saved.get("statement") != statement:
             raise HTTPException(
                 status_code=409, detail=f"the goal became {saved['status']} meanwhile: look at it, then accept again"

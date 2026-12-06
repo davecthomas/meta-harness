@@ -60,10 +60,7 @@ def register(
             with db.connect(autocommit=True) as conn:
                 store.choose_statuses(conn, goal_id, choices)
 
-        try:
-            await asyncio.to_thread(save)
-        except store.GoalError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        await asyncio.to_thread(save)
         events.emit(
             "issue_statuses_chosen",
             {"goal_id": goal_id, "included": body.include, "left_out": body.leave_out},

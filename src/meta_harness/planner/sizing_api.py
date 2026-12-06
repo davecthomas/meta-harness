@@ -131,15 +131,7 @@ def register(
             with db.connect(autocommit=True) as conn:
                 return store.run_anyway(conn, goal_id, body.ref)
 
-        try:
-            was = await asyncio.to_thread(release)
-        except store.NotFound as err:
-            raise HTTPException(
-                status_code=404,
-                detail=f"{body.ref} is not one of this goal's issues. Reload the page to see the issues it has",
-            ) from err
-        except store.GoalError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        was = await asyncio.to_thread(release)
         events.emit(
             "issue_released",
             {"ref": body.ref, "goal_id": goal_id, "held_reason": was["held_reason"]},
