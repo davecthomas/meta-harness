@@ -126,6 +126,52 @@ def test_canceling_a_goal_cancels_its_unstarted_tasks_and_leaves_one_with_a_pull
     assert {(reason, actor) for _, reason, actor in tasks.cancels} == {("its goal was canceled", "dave")}
 
 
+def test_a_running_task_with_a_pull_request_is_stopped_and_its_issue_stays_open(api, parts):
+    """The cancel stopped a running task with a pull request open and closed the issue the plan created for it,
+    though its pull request was still open. Close-left-open did the same once the stopped task had ended."""
+    from meta_harness import db
+    from meta_harness.planner import store
+
+    _, tracker, tasks = parts
+    closed: list[str] = []
+
+    async def close_unplanned(ref):
+        tracker.issues[ref].state = "closed"
+        closed.append(ref)
+        return True
+
+    tracker.close_unplanned = close_unplanned
+    label = _label()
+    goal = _goal(api, label)
+    signed = f"Provenance: meta-harness 0.138.0; kind issue; goal {goal['id']}; task t-1; by dave"
+    published = tracker.add(REPO, _number(), body=f"Do one thing.\n\n{signed}", labels=[label], title="One")
+    plain = tracker.add(REPO, _number(), body=f"Do another.\n\n{signed}", labels=[label], title="Another")
+    _sweep(api, goal)
+    by_ref = _tasks_by_ref(tasks)
+    by_ref[published].update(status="running", pr_url=f"https://github.com/{REPO}/pull/3")
+    by_ref[plain]["status"] = "running"
+
+    canceled = api.post(f"/v1/goals/{goal['id']}/cancel", json={"close_issues": True}, headers=OPERATOR).json()
+
+    assert by_ref[published]["cancel_requested"], "stopped: a canceled goal spends no more"
+    assert sorted(canceled["tasks"]["stopping"]) == sorted([by_ref[published]["id"], by_ref[plain]["id"]])
+    assert canceled["issues"] == {"closed": [plain], "errors": []}
+    assert closed == [plain] and tracker.issues[published].state == "open", "its pull request is still open"
+
+    # The stop ends the task, with its pull request still open: close-left-open keeps its issue open too.
+    by_ref[published]["status"] = "canceled"
+    kept = api.post(f"/v1/goals/{goal['id']}/close-left-open", headers=OPERATOR)
+    assert kept.status_code == 200 and kept.json() == {"closed": [], "errors": []}
+    assert tracker.issues[published].state == "open"
+    assert api.get(f"/v1/goals/{goal['id']}/left-open", headers=OPERATOR).json() == {"issues": []}
+
+    # Once the pull request's end is recorded, the issue is closed like the rest.
+    with db.connect(autocommit=True) as conn:
+        store.save_pull_request_end(conn, by_ref[published]["id"], "closed")
+    done = api.post(f"/v1/goals/{goal['id']}/close-left-open", headers=OPERATOR)
+    assert done.json() == {"closed": [published], "errors": []}
+
+
 def test_pausing_a_goal_cancels_nothing(api, parts):
     _, tracker, tasks = parts
     label = _label()

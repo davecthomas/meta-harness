@@ -366,7 +366,7 @@ export const TOPICS: Topic[] = [
           ["Add issues", "Lets you choose issues by hand for this goal."],
           ["Remove from goal", "In the Work tab's Table, and on a held issue's card. The issue leaves the goal, and the goal's label does not add it again. Turn on Close it as won't do to close it in the tracker too. To bring it back, use Add issues."],
           ["Pause", "Stops new tasks from starting. A coding or fix run stops after its current turn and keeps its work. Reviews, checks and merges go on. While the goal is paused, its Board names the Running column Paused. Press Resume to go on from where the work stopped."],
-          ["Cancel goal", "Cancels tasks that have not started and stops those that are running. Open pull requests stay open. If you approved a plan, this also closes the open issues it created, except those whose task is Ready to merge or Review unresolved. To keep them all open, clear Also close the open issues this goal's plan created before you confirm. To start the goal again, press Reopen goal."],
+          ["Cancel goal", "Cancels tasks that have not started and stops those that are running. Open pull requests stay open. If you approved a plan, this also closes the open issues it created. An issue whose task has a pull request open stays open, even when the cancel stops that task. To keep them all open, clear Also close the open issues this goal's plan created before you confirm. To start the goal again, press Reopen goal."],
         ],
       },
       { kind: "text", text: "When a goal ends, Next steps may suggest more work." },
