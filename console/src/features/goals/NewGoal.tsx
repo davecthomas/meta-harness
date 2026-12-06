@@ -51,7 +51,7 @@ import { SpecField, type GoalSpec } from "./SpecField";
 import { specName, useSpecDraft } from "./SpecDraft";
 import { PARALLEL_HELP } from "./parallel";
 import { ConnectButton } from "../github/GitHubConnect";
-import { AUTONOMY, AutonomyPicker, mergesItself, type Autonomy } from "./autonomy";
+import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy } from "./autonomy";
 
 // A new goal, one decision at a time (docs/specs/new-goal-progressive.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -752,7 +752,7 @@ export function NewGoal() {
                 <Text size="sm" data-testid="creates-epic">Approving the plan creates an epic in {(trackerSettings.project ?? "").trim() || trackerTitle}, with the plan's tasks under it.</Text>
               )}
               {planned && planOnly && (
-                <Text size="sm" data-testid="plans-only">Approving the plan creates the issues, then the goal stops. Nothing is built until you press Build this plan on the goal's page.</Text>
+                <Text size="sm" data-testid="plans-only">{approvesItself(autonomy) ? "Muxxy approves the plan and creates the issues, then the goal stops." : "Approving the plan creates the issues, then the goal stops."} Nothing is built until you press Build this plan on the goal's page.</Text>
               )}
               <div>
                 <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>
@@ -833,7 +833,9 @@ export function NewGoal() {
           {reached >= 4 && (
             <Stack gap="xs" maw={960}>
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
-                {planned
+                {planned && approvesItself(autonomy)
+                  ? `Save and plan starts the planner. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${planOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
+                  : planned
                   ? `Save and plan starts the planner. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`
                   : "Save and start begins work on the goal's issues now. Save stores the goal, and nothing runs until you start it."}
               </Text>

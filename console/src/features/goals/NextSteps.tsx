@@ -7,6 +7,7 @@ import { VoiceMark } from "../../components/Voice";
 import { Said } from "../../components/Said";
 import { errorText } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
+import { AUTONOMY, approvesItself, type Autonomy } from "./autonomy";
 
 // A goal's next steps as the planner serves them (planner/next_steps.py): what it would do next if it carried
 // the work on, each with the statement of a new goal, and the goal started from it when one was.
@@ -89,7 +90,8 @@ function Step({ step, goalId, onStarted }: { step: NextStep; goalId: string; onS
 // watch: changes when the goal does, so the steps are read again.
 // planning: the goal's plan is not approved yet, so there is nothing to carry on from: only where the goal
 // came from is said.
-export function NextSteps({ goalId, ended, planning = false, watch = "" }: { goalId: string; ended: boolean; planning?: boolean; watch?: string }) {
+// autonomy: this goal's level, which a goal started here takes with its other settings.
+export function NextSteps({ goalId, ended, planning = false, watch = "", autonomy = "standard" }: { goalId: string; ended: boolean; planning?: boolean; watch?: string; autonomy?: Autonomy }) {
   const [read, setRead] = useState<NextStepsRead | null>(null);
   const [asked, setAsked] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -188,7 +190,7 @@ export function NextSteps({ goalId, ended, planning = false, watch = "" }: { goa
         {steps.map((step) => <Step key={step.id} step={step} goalId={goalId} onStarted={(id) => navigate(`/goals/${id}`)} />)}
         {steps.length > 0 && (
           <Text size="sm" c="dimmed" data-testid="next-steps-says">
-            A goal you start here uses this goal's repos and settings, with a budget of ${Number(read?.budget_usd ?? 0).toFixed(2)}. Muxxy plans it first, which costs money. No task runs until you approve the plan.
+            A goal you start here uses this goal's repos and settings, with a budget of ${Number(read?.budget_usd ?? 0).toFixed(2)}. Muxxy plans it first, which costs money. {approvesItself(autonomy) ? `At ${AUTONOMY[autonomy].label} it approves the plan itself and starts the tasks.` : "No task runs until you approve the plan."}
           </Text>
         )}
         {!steps.length && !writing && written && !error && (

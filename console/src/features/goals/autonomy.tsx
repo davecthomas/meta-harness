@@ -12,6 +12,9 @@ export type Autonomy = "ask" | "standard" | "full" | "yolo";
 
 // The levels at which a pull request that passed its checks and review is merged with nobody asked.
 export const mergesItself = (level: Autonomy): boolean => level === "full" || level === "yolo";
+// Whether a goal at this level approves its own plan (planner/yolo.py). Every sentence about who approves a plan
+// asks this, so none promises an approval the goal will give itself.
+export const approvesItself = (level: Autonomy): boolean => level === "yolo";
 
 export const AUTONOMY: Record<Autonomy, { label: string; says: string; help: string }> = {
   ask: {

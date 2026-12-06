@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { AutonomyPicker, forgetOfferedModes, mergesItself, type Autonomy } from "./autonomy";
+import { AutonomyPicker, forgetOfferedModes, approvesItself, mergesItself, type Autonomy } from "./autonomy";
 
 afterEach(() => {
   cleanup();
@@ -48,4 +48,8 @@ test("a goal at a level no longer offered still shows it chosen", async () => {
 
 test("YOLO merges its own pull requests, as Assertive does", () => {
   expect([mergesItself("ask"), mergesItself("standard"), mergesItself("full"), mergesItself("yolo")]).toEqual([false, false, true, true]);
+});
+
+test("only YOLO approves its own plan", () => {
+  expect([approvesItself("ask"), approvesItself("standard"), approvesItself("full"), approvesItself("yolo")]).toEqual([false, false, false, true]);
 });
