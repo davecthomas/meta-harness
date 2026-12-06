@@ -382,7 +382,9 @@ def test_a_missing_export_table_is_warned_of_once_an_hour_and_again_at_once_afte
 
     def warnings() -> int:
         return sum(
-            "could not harvest cloud costs" in r.getMessage() for r in caplog.records if r.levelname == "WARNING"
+            "cloud costs wait for their billing export" in r.getMessage()
+            for r in caplog.records
+            if r.levelname == "WARNING"
         )
 
     caplog.set_level("DEBUG", logger="meta_harness.costs")

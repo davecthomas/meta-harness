@@ -109,3 +109,50 @@ def test_a_marked_call_is_left_out():
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
     marked = {_message(c): _marked(c) for c in calls if c.func.attr in LEVELS or (c.func.attr == "log" and _warns(c))}
     assert marked == {"x %s": True, "z": False, "w %s": True, "v": False}
+
+
+def _mark(call: ast.Call) -> str | None:
+    """A call's mark: the kind its literal `extra` names, "" for none, or None when it is worked out at run time."""
+    for keyword in call.keywords:
+        if keyword.arg != "extra":
+            continue
+        if not isinstance(keyword.value, ast.Dict):
+            return None
+        for key, value in zip(keyword.value.keys, keyword.value.values, strict=True):
+            if isinstance(key, ast.Constant) and key.value == "problem":
+                return value.value if isinstance(value, ast.Constant) and value.value in problems.MARKS else None
+    return ""
+
+
+def mixed(source: str) -> list[str]:
+    """The log lines of one file that can carry more than one mark: a mark worked out at run time, or one message
+    logged under two marks. A problem is its logger, message and file, and its mark is its newest sighting's."""
+    marks: dict[str, set[str | None]] = {}
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        leveled = node.func.attr == "log" and _warns(node)
+        if (node.func.attr in LEVELS or leveled) and _logger(node.func.value):
+            marks.setdefault(_message(node), set()).add(_mark(node))
+    return sorted(message for message, found in marks.items() if None in found or len(found) > 1)
+
+
+def test_one_log_line_carries_one_mark():
+    """On 2026-12-06 production offered to fix a pattern across 26 tasks: the line that logged a task's ended
+    status marked it work, except a failed one, and the unmarked sighting was the newest (VL-15275)."""
+    found = {
+        str(path.relative_to(ROOT)): lines
+        for path in sorted(SRC.rglob("*.py"))
+        if (lines := mixed(path.read_text(encoding="utf-8")))
+    }
+    assert not found, (
+        "each of these messages is logged under more than one mark, or under one chosen at run time. Give each "
+        f"mark its own log call with its own words, so each is its own problem: {found}"
+    )
+
+
+def test_a_mark_chosen_at_run_time_or_two_marks_on_one_message_is_mixed():
+    assert mixed('log.error("a %s", x, extra=mark(kind))') == ["a %s"]
+    assert mixed('log.error("a %s", x, extra={} if failed else {"problem": "work"})') == ["a %s"]
+    assert mixed('log.error("a %s", x)\nlog.error("a %s", y, extra={"problem": "work"})') == ["a %s"]
+    assert mixed('log.error("a %s", x)\nlog.warning("b %s", y, extra={"problem": "work"})') == []

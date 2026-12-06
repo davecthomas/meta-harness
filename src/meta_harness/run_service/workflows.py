@@ -422,12 +422,12 @@ class RunTask:
                 await self._task_status("canceled", "the RunTask workflow was canceled", kind="run_canceled")
             else:
                 kind, facts = _error_kind(err.cause or err)
-                workflow.logger.error("%s failed: %s", self._where(), err.cause or err, extra=_outcome_mark(kind))
+                self._log_failed(kind, err.cause or err)
                 await self._task_status("failed", capped(str(err.cause or err)), kind=kind, facts=facts)
             raise
         except ApplicationError as err:
             kind, facts = self._why or _error_kind(err)
-            workflow.logger.error("%s failed: %s", self._where(), err, extra=_outcome_mark(kind))
+            self._log_failed(kind, err)
             await self._task_status("failed", capped(str(err)), kind=kind, facts=facts)
             raise
         pr_url = result.published.pr_url if result.published else ""
@@ -615,6 +615,15 @@ class RunTask:
         task = self._task_id or workflow.info().workflow_id
         run = run_id or self._current_run_id
         return f"task {task} run {run}" if run else f"task {task}"
+
+    def _log_failed(self, kind: str, said: object) -> None:
+        """Logs a failed run under the line for its kind. A problem's mark is its newest sighting's, so a line that
+        logged both kinds let one unknown error turn a pattern across tasks into a defect Muxxy offered to fix:
+        each kind has its own words, which makes it its own problem."""
+        if _own_outcome(kind):
+            workflow.logger.error("%s failed: %s", self._where(), said, extra={"problem": "work"})
+        else:
+            workflow.logger.error("%s could not run: %s", self._where(), said)
 
     async def _task_status(
         self, status: str, reason: str, pr_url: str = "", *, kind: str, facts: dict | None = None
@@ -2606,13 +2615,11 @@ ERROR_KINDS = {
 UNKNOWN_ERROR = "run_error"
 
 
-def _outcome_mark(kind: str) -> dict[str, str]:
-    """How System health counts a task's failure (docs/specs/system-health.md): one whose kind the workflow decided
-    is that task's own outcome (work). An error of no known kind may be Muxxy's bug, and a system that is down is
-    an outage: both stay unmarked, so the rules decide."""
-    if kind in (UNKNOWN_ERROR, "run_system_down"):
-        return {}
-    return {"problem": "work"}
+def _own_outcome(kind: str) -> bool:
+    """Whether a task's failure of this kind is that task's own outcome, which System health counts as work
+    (docs/specs/system-health.md). An error of no known kind may be Muxxy's bug, and a system that is down is an
+    outage: neither is the task's own, so the rules decide those."""
+    return kind not in (UNKNOWN_ERROR, "run_system_down")
 
 
 def _error_kind(err: BaseException) -> tuple[str, dict]:

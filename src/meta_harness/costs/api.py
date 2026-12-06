@@ -124,7 +124,9 @@ def harvest_all(
                 warn = _warn_now(source, str(err), warned, clock())
                 if warn and isinstance(err, cloud_source.NoExportTable):
                     # A billing export with no table yet is the sysadmin's to set up (docs/specs/system-health.md).
-                    log.warning("could not harvest %s costs: %s", source, err, extra={"problem": "setup"})
+                    # Its own words, so it is its own problem: one line for both marks let a later failure of
+                    # another kind unmark it.
+                    log.warning("%s costs wait for their billing export: %s", source, err, extra={"problem": "setup"})
                 elif warn:
                     log.warning("could not harvest %s costs: %s", source, err)
                 else:

@@ -78,8 +78,8 @@ def test_a_work_mark_that_names_ten_tasks_in_a_week_is_muxxys():
 
 
 def test_a_failure_the_workflow_decided_is_work_and_one_of_no_known_kind_is_left_to_the_rules():
-    from meta_harness.run_service.workflows import UNKNOWN_ERROR, _outcome_mark
+    from meta_harness.run_service.workflows import UNKNOWN_ERROR, _own_outcome
 
-    assert _outcome_mark("spend_limit_used") == {"problem": "work"}
-    assert _outcome_mark(UNKNOWN_ERROR) == {}
-    assert _outcome_mark("run_system_down") == {}
+    assert _own_outcome("spend_limit_used")
+    assert not _own_outcome(UNKNOWN_ERROR)
+    assert not _own_outcome("run_system_down")
