@@ -768,6 +768,8 @@ def create_app(
             "since": since.isoformat(),
             "until": until.isoformat(),
             **numbers,
+            # The date of the first record, so the page can say when a range starts before it.
+            "first_record": performance.first_record(recorded),
             # Where that figure stands among measured harness and model pairs (tasks/leaderboard.py). The
             # average is the one their figures are: Σ(D × H) over Σ C.
             "leaderboard": leaderboard.board(mine["average"], numbers["tasks"]),

@@ -13,6 +13,7 @@ import { SideScroll } from "../../components/SideScroll";
 import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { KeyNumbers } from "./KeyNumbers";
+import { RecordsStart } from "./RecordsStart";
 import { CostChart, seriesColor, usd } from "./CostChart";
 import { StatGrid, StatTile } from "../../components/StatTile";
 
@@ -116,6 +117,7 @@ export function PerformancePage() {
       <PageHeader title="Performance" />
       <CostExplorer
         fixed="ai"
+        beside={(span, own) => !own && <RecordsStart from={span.from} to={span.to} />}
         // Under the filters, so the time in view is plainly theirs too.
         between={(span, own) =>
           !own && (
@@ -134,7 +136,7 @@ export function PerformancePage() {
 // One cost category's costs over a range: the range and its filters, the totals, the chart, where the money went,
 // and where the figures come from. fixed: which costs, AI or the cloud bill. between: what goes under the
 // filters, for the range they set.
-export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; between?: (span: { from: string; to: string }, own: boolean) => React.ReactNode }) {
+export function CostExplorer({ fixed, between, beside }: { fixed: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: (span: { from: string; to: string }, own: boolean) => React.ReactNode }) {
   const [params, setParams] = useSearchParams();
   // The last 7 days unless the URL names another range: the week is what an owner looks at first.
   const range = params.get("range") ?? DEFAULT_RANGE;
@@ -223,6 +225,7 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
             <SideScroll chosen={range}>
               <SegmentedControl aria-label="Range" value={range} onChange={(v) => set({ range: v, ...(v === "custom" ? span : { from: null, to: null }) })} data={RANGES} />
             </SideScroll>
+            {beside?.(span, own)}
             {custom && (
               <>
                 <TextInput type="date" label="From" value={span.from} max={span.to} onChange={(e) => set({ from: e.currentTarget.value })} />
