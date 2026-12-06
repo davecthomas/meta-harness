@@ -13,7 +13,7 @@ import { checksLine } from "./Checks";
 import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { Timeline } from "./Timeline";
-import { COLUMNS, candidateName, over, rows, span, spanWords, steps, took, totals, withWait, type Step, type Tone } from "./path";
+import { COLUMNS, candidateName, linkLabel, over, rows, span, spanWords, steps, took, totals, withWait, type Step, type Tone } from "./path";
 
 // The picture's measures, in pixels: a stage's column, the gap between two, and the strip a loop back is drawn in.
 const WIDE = 184;
@@ -130,7 +130,7 @@ function Picked({ step, events, onOpenRun, onOpenReviews }: { step: Step; events
         <Text size="sm" fw={600}>{step.title}</Text>
         {step.runId && <Button size="compact-xs" variant="light" onClick={() => onOpenRun(step.runId!)}>Open its terminal</Button>}
         {step.kind === "review" && <Button size="compact-xs" variant="light" onClick={() => onOpenReviews(step.round)}>Open its review round</Button>}
-        {step.url && <Anchor href={step.url} target="_blank" rel="noreferrer" size="sm">{step.kind === "checks" ? "Open its checks" : "Open the pull request"}</Anchor>}
+        {step.url && <Anchor href={step.url} target="_blank" rel="noreferrer" size="sm">{linkLabel(step)}</Anchor>}
       </Group>
       {step.detail && <Text size="sm" c={step.tone === "bad" ? "red" : undefined}><Said raw={step.detail} inline /></Text>}
       {step.notes.map((n, i) => <Text key={i} size="sm">{n}</Text>)}

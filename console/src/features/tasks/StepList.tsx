@@ -5,7 +5,7 @@ import type { MhEvent, TaskStanding } from "../../api";
 import { Said } from "../../components/Said";
 import { ownerName, stepOwner } from "./owners";
 import { Timeline } from "./Timeline";
-import { rows, type Step, type Tone } from "./path";
+import { linkLabel, rows, type Step, type Tone } from "./path";
 import { About, numbers } from "./TaskPath";
 
 // How each step ended, as a mark that does not rely on its color: done, failed, a warning, or neither.
@@ -133,7 +133,7 @@ function Opened({ step, events, onOpenRun, onOpenReviews }: { step: Step; events
       <Group gap="xs">
         {step.runId && <Button size="compact-xs" variant="light" onClick={() => onOpenRun(step.runId!)}>Open its terminal</Button>}
         {step.kind === "review" && <Button size="compact-xs" variant="light" onClick={() => onOpenReviews(step.round)}>Open its review round</Button>}
-        {step.url && <Anchor href={step.url} target="_blank" rel="noreferrer" size="xs">{step.kind === "checks" ? "Open its checks" : "Open the pull request"}</Anchor>}
+        {step.url && <Anchor href={step.url} target="_blank" rel="noreferrer" size="xs">{linkLabel(step)}</Anchor>}
       </Group>
       {step.runId && <Timeline events={events.filter((e) => e.run_id === step.runId || e.payload?.run_id === step.runId)} />}
     </Stack>

@@ -10,7 +10,8 @@ import { summaryLine } from "./summaries";
 export const COLUMNS = ["Waiting", "Run", "Pull request", "Review", "Outcome"] as const;
 
 // outside: a wait on a system outside Muxxy, such as GitHub Actions in an outage (outside.py), which asks nobody.
-export type StepKind = "wait" | "run" | "review" | "pull_request" | "checks" | "merged" | "merge_checks" | "parked" | "end" | "outside";
+// shipped: the release a merge shipped in, which the planner records once the repo publishes it (planner/shipped.py).
+export type StepKind = "wait" | "run" | "review" | "pull_request" | "checks" | "merged" | "merge_checks" | "shipped" | "parked" | "end" | "outside";
 export type Tone = "ok" | "bad" | "warn" | "plain";
 
 // One step of a task's path: what it was, how it ended, how long it took and what it cost.
@@ -63,11 +64,18 @@ export function mergeChecksTitle(p: Record<string, any>): string {
   return `Merge commit's checks ${p.state}`;
 }
 
+// What a step's link opens, as its label says.
+export function linkLabel(step: Pick<Step, "kind">): string {
+  if (step.kind === "checks") return "Open its checks";
+  if (step.kind === "shipped") return "Open its release";
+  return "Open the pull request";
+}
+
 // Every event type the path is drawn from. The task page reads all of them for the task, however old.
 export const STEP_EVENTS = [
   "task_created", "task_status_changed", "task_cancel_requested", "attempt_finished", "run_prompt", "run_finished",
   "pull_request_opened", "pull_request_checks", "pull_request_reviewed", "pull_request_merged", "pull_request_closed", "base_brought_in",
-  "merge_checks", "task_retried", "task_driven", "task_recovered", "task_standing", "task_held", "task_admitted",
+  "merge_checks", "shipped_version", "task_retried", "task_driven", "task_recovered", "task_standing", "task_held", "task_admitted",
   "task_unblocked", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "finding_dismissed",
   "workflow_change_held", "workflow_change_approved", "security_reviewed",
   "operator_review_claimed", "operator_review_released", "operator_review_submitted", "operator_message", "attempt_chosen", "writing_checked",
@@ -217,6 +225,8 @@ export function steps(events: MhEvent[]): Step[] {
   const note = (text: string): void => {
     out.at(-1)?.notes.push(text);
   };
+  // Each merge commit's checks step, by the merge commit: the release it shipped in is drawn right after it.
+  const checked = new Map<string, Step>();
 
   for (const e of [...events].sort((a, b) => a.position - b.position)) {
     const p = e.payload ?? {};
@@ -440,11 +450,23 @@ export function steps(events: MhEvent[]): Step[] {
         add({ key: `p${e.position}`, kind: "merged", column: 4, title: "Merged", detail: e.actor ? `by ${actorName(e.actor)}` : "", raw: `as ${String(p.merge_sha ?? "").slice(0, 12)}`, tone: "ok", start: time, end: time, url: String(p.pr_url ?? pull) });
         break;
       case "merge_checks":
-        add({
+        checked.set(String(p.merge_sha ?? ""), add({
           key: `p${e.position}`, kind: "merge_checks", column: 4, title: mergeChecksTitle(p), detail: p.live === true ? `${p.deploy_check} passed` : (p.failed ?? []).join(", "),
           tone: p.state === "passed" ? "ok" : p.state === "failed" ? "bad" : "plain", start: lastEnd(time), end: time,
-        });
+        }));
         break;
+      case "shipped_version": {
+        // The release can come out after the task closed, so its step goes right after its merge's checks.
+        const made: Step = {
+          key: `p${e.position}`, kind: "shipped", column: 4, title: `Shipped in ${String(p.version ?? "")}`, detail: "", tone: "ok", start: time, end: time,
+          url: String(p.url ?? "") || undefined, notes: [],
+        };
+        const after = checked.get(String(p.merge_sha ?? ""));
+        const at = after ? out.indexOf(after) : -1;
+        if (at >= 0) out.splice(at + 1, 0, made);
+        else out.push(made);
+        break;
+      }
       case "pull_request_closed":
         add({ key: `p${e.position}`, kind: "end", column: 4, title: "Pull request closed", detail: "not merged", tone: "plain", start: time, end: time, url: String(p.pr_url ?? pull) });
         break;

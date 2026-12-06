@@ -118,6 +118,7 @@ export function describe(e: MhEvent): Line | null {
     case "security_reviewed": return line(p.passed ? "status" : "error", `security review ${p.passed ? "passed" : "did not pass"}: ${p.summary ?? ""}`);
     case "pull_request_merged": return line("status", `merged as ${String(p.merge_sha ?? "").slice(0, 7)}. Waiting for the merge commit's checks`);
     case "merge_checks": return line(p.state === "failed" ? "error" : "status", `merge commit's checks ${p.state}${(p.failed ?? []).length ? `: ${p.failed.join(", ")}` : ""}`);
+    case "shipped_version": return line("status", `shipped in ${p.version}: ${p.url}`);
     case "task_cancel_requested": return line("warn", `cancel requested: ${p.reason}`);
     case "budget_hold": return line("warn", `held for budget: ${moneyText(String(p.reason ?? ""))}`);
     case "review_hold": return line("warn", `review held for an operator: ${p.reason}`);

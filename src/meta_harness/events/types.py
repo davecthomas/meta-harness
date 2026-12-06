@@ -673,6 +673,21 @@ REGISTRY: list[EventType] = [
             ["merge_sha", "state"],
         ),
     ),
+    # The release a merge shipped in: the first release of the repo whose commit holds the merge commit
+    # (planner/shipped.py). version is the release's tag, url its page.
+    EventType(
+        "shipped_version",
+        1,
+        _object(
+            {
+                "merge_sha": {"type": "string"},
+                "version": {"type": "string"},
+                "url": {"type": "string"},
+                "release_sha": {"type": "string"},
+            },
+            ["merge_sha", "version", "url"],
+        ),
+    ),
     EventType(
         "pull_request_checks",
         1,
@@ -1628,6 +1643,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "security_reviewed": (),
     "service_problem": (),
     "settings_checked": (),
+    "shipped_version": (),
     "split_drafted": (),
     "task_admitted": (),
     "task_cancel_requested": ("task",),
