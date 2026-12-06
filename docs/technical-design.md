@@ -1126,6 +1126,12 @@ Canceling takes the goal's sweep lock, so no later sweep makes a task. It asks r
 `queued` and `blocked` tasks with no pull request. Pull requests stay open, and other tasks with one are left for the
 operator. With `close_issues`, Muxxy also closes issues the goal created, except those of tasks left for the operator.
 
+A person can delete their canceled goals (`DELETE /v1/goals?status=canceled`, `planner/goal_cleanup.py`). Each one
+gets a `deleted_at`, and the goal lists a person reads leave it out (`store.page_goals`, `store.search_goals`). The
+planner's own passes still read it, so its spend still counts on Performance. The console's Undo calls
+`POST /v1/goals/restore`. The left pane reads open goals and the 20 newest past goals apart, with the count of all
+past goals, and links to the Goals page for the rest. That page opens on Met when no goal is open.
+
 ### Running time
 
 `GET /v1/goals/{id}` returns how long the goal has run: `running_seconds`, `running_since` and `running_as_of`. The
