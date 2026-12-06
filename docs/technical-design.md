@@ -2206,7 +2206,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   week), Suggested for a fix, Suggested for an issue, or Watching. No button names an amount: what a fix may spend
   is the task policy's goal limit. A pattern across tasks is filed only by a sysadmin's press and never fixed by
   Muxxy. Each card draws its week in six-hour steps with its fix's deploy marked, and one word on its course with
-  the rates behind it: Rising, Steady, Falling, Falling since the fix, or Back after the fix (`health/trend.py`).
+  the rates behind it: New, Rising, Steady, Falling, Quiet, Falling since the fix, or Back after the fix (`health/trend.py`).
   Open logs is a link with the technical details.
   Fix it (`health/fixing.py`, `POST /v1/sysadmin/health/{signature}/fix`) on a filed problem whose issue is open
   starts a sysadmin goal on that issue in the repo Muxxy runs from (`settings.own_repo`), at System health's `level`,

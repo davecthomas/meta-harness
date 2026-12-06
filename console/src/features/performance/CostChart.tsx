@@ -7,15 +7,8 @@ import type { Costs } from "./api";
 // grid; a tooltip for the hovered bucket that lists every series. The legend and the breakdown list beside the
 // chart carry the same figures as text, so nothing is read from color alone.
 
-// The categorical palette, in its fixed order, for the light and the dark surface. Validated as a set
-// (colorblind separation, contrast) in both modes. A series' color is its slot, never its rank.
-export const SERIES_LIGHT = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"];
-export const SERIES_DARK = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"];
-// What is folded together has no identity: a neutral.
+// What is folded together has no identity: a neutral. The series colors are the console's palette (styles.css).
 export const OTHER_COLOR = "var(--mantine-color-gray-5)";
-
-const slots = (colors: string[]) => colors.map((c, i) => `--series-${i + 1}: ${c};`).join(" ");
-export const CHART_CSS = `.cost-viz { ${slots(SERIES_LIGHT)} } [data-mantine-color-scheme="dark"] .cost-viz { ${slots(SERIES_DARK)} }`;
 
 export const usd = (n: number) => `$${n.toFixed(2)}`;
 
@@ -67,8 +60,7 @@ export function CostChart({ costs, order, label }: { costs: Costs; order: string
   const tipLeft = hover === null ? 0 : Math.min(Math.max(x(hover) + 12, 0), Math.max(width - 230, 0));
 
   return (
-    <div ref={ref} className="cost-viz" style={{ position: "relative" }} data-testid="cost-chart">
-      <style>{CHART_CSS}</style>
+    <div ref={ref} style={{ position: "relative" }} data-testid="cost-chart">
       <svg width={width} height={HEIGHT} role="img" aria-label={`Cost per ${costs.bucket} from ${costs.from} to ${costs.to}, ${usd(costs.total)} in all`}>
         {ticks.map((t) => (
           <g key={t}>

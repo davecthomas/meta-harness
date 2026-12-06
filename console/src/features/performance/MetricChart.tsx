@@ -14,7 +14,7 @@ import type { MetricSeries, PerformanceSeries } from "./api";
 const HEIGHT = 280;
 const PAD = { top: 14, right: 16, bottom: 30, left: 56 };
 
-// A chart's lines: what each is, how it is drawn, and its color in the series palette (cost-viz).
+// A chart's lines: what each is, how it is drawn, and its color in the series palette (styles.css).
 const LINES = {
   value: { label: "Each day", color: "var(--series-1)", dash: undefined, width: 2.25 },
   median: { label: "Median each day", color: "var(--series-2)", dash: undefined, width: 1.75 },
@@ -69,7 +69,7 @@ export function MetricLines({ series, metric, show, bucket, buckets }: { series:
   const shown = (key: keyof typeof LINES) =>
     key === "median" ? medians.some((v) => v !== null) : key === "rangeMedian" ? overallMedian !== null : key === "trend" ? series.trend !== null : key === "average" ? overallAverage !== null : true;
   return (
-    <Stack gap="xs" className="cost-viz">
+    <Stack gap="xs">
       <Group gap="md" wrap="wrap" data-testid="metric-legend">
         {(Object.keys(LINES) as (keyof typeof LINES)[]).filter(shown).map((key) => (
           <Group key={key} gap={6} wrap="nowrap">
