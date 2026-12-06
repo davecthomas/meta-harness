@@ -97,7 +97,7 @@
  "src/meta_harness/planner/service.py: goal %s: could not tell whether its update is current: %s",
  "src/meta_harness/planner/service.py: goal %s: its failing base could not be looked at: %s: %s",
  "src/meta_harness/planner/service.py: goal %s: its follow-ups could not be filed: %s: %s",
- "src/meta_harness/planner/service.py: goal %s: its planning task could not start: %s. Replan on th",
+ "src/meta_harness/planner/service.py: goal %s: its planning task could not start: %s. The planner ",
  "src/meta_harness/planner/service.py: goal %s: its sweep could not finish: %s",
  "src/meta_harness/planner/service.py: goal %s: its update could not be written after the goal move",
  "src/meta_harness/planner/service.py: goal %s: task %s was not told the goal's %s: %s",
