@@ -74,6 +74,11 @@ test("a plan that is being written asks nothing", () => {
   expect(within(screen.getByTestId("plan-decision")).queryAllByRole("button")).toHaveLength(0);
 });
 
+test("past planning the figures say nothing of what can start", () => {
+  shown(<Glance glance={{ tasks: 22, repos: ["davecthomas/meta-harness"], may_spend_usd: "520.00", budget_usd: null, can_start: null, open_questions: 0, unsized: 0 }} />);
+  expect(screen.getByTestId("plan-glance").textContent).toBe("22 tasks in meta-harness · may spend up to $520");
+});
+
 test("the plan's figures are one line, with what it may spend said as an upper bound", () => {
   shown(<Glance glance={{ tasks: 44, repos: ["davecthomas/meta-harness"], may_spend_usd: "62.00", budget_usd: "100.00", can_start: 3, open_questions: 2, unsized: 1 }} />);
   expect(screen.getByTestId("plan-glance").textContent).toBe("44 tasks (1 with no size yet) in meta-harness · may spend up to $62 of your $100 budget · 3 can start right away");

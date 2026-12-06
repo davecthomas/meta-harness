@@ -236,7 +236,9 @@ def test_a_plan_reads_as_approved_only_when_it_was():
     # Canceled or set aside while it was still planning: nobody approved this plan, and the page said they had.
     canceled = actions.plan_decision({"status": "canceled", "plan_approved_at": None}, plan)
     assert canceled["says"] == "This plan was not approved: the goal was canceled."
-    assert canceled["buttons"] == []
+    assert canceled["buttons"] == [] and canceled["state"] == "not_approved", "its badge said Approved"
+    assert canceled["starts"] == "", "no stage of it waits on an approval"
+    assert approved["state"] == "approved" and approved["starts"] == ""
     assert (
         actions.plan_decision({"status": "paused"}, plan)["says"]
         == "This plan was not approved: the goal has not started."

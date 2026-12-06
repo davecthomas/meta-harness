@@ -85,7 +85,7 @@ function Stages({ drafts, card, first }: { drafts: PlanDraft[]; card: (draft: Pl
                 {!few && (shown ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />)}
                 <Text fw={600} size="sm">Stage {n + 1}</Text>
                 <Badge variant="light" tt="none" radius="sm">{stage.length} task{stage.length === 1 ? "" : "s"}</Badge>
-                <Text size="sm" c="dimmed">{n === 0 ? first || "can start as soon as you approve" : `after stage ${n}`}</Text>
+                <Text size="sm" c="dimmed">{n === 0 ? first ?? "can start as soon as you approve" : `after stage ${n}`}</Text>
               </Group>
             </UnstyledButton>
             <Collapse expanded={shown}>

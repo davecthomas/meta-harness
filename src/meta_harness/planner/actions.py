@@ -327,7 +327,10 @@ def _drafting_note(goal: dict, plan: dict | None) -> str:
 
 def _first_stage_starts(goal: dict) -> str:
     """When the tasks of a plan's first stage start, for the line beside that stage: a YOLO goal's plan is
-    approved by Muxxy, so nothing there waits on the person."""
+    approved by Muxxy, so nothing there waits on the person. Empty once the goal is no longer planning."""
+    if goal["status"] != "planning":
+        # The plan is decided, or never will be: no stage waits on an approval.
+        return ""
     if goal.get("autonomy") == "yolo" and yolo.allowed():
         return "starts once Muxxy has approved the plan"
     return "can start as soon as you approve"
@@ -444,7 +447,7 @@ def _decision(
         # A goal canceled or paused while it was planning never had its plan approved, and the page said it had.
         if goal["status"] in ("canceled", "paused") and not goal.get("plan_approved_at"):
             ended = "was canceled" if goal["status"] == "canceled" else "has not started"
-            return {"state": "approved", "says": f"This plan was not approved: the goal {ended}.", "buttons": []}
+            return {"state": "not_approved", "says": f"This plan was not approved: the goal {ended}.", "buttons": []}
         added = f" Its {_count(tasks, 'task')} {'is' if tasks == 1 else 'are'} now part of the goal." if tasks else ""
         return {"state": "approved", "says": f"This plan is approved.{added}", "buttons": []}
     if drafting:

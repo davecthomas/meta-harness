@@ -32,6 +32,9 @@ def test_the_plans_figures_are_an_upper_bound_from_each_tasks_size():
     assert found["budget_usd"] == "100.00"
     assert found["can_start"] == 1, "two wait for nothing, and the goal runs one at a time"
     assert found["open_questions"] == 1
+    # Past planning its tasks say what runs: a canceled goal's plan said 7 could start right away.
+    for status in ("canceled", "active", "paused"):
+        assert plan_view.glance({**GOAL, "status": status}, _plan(drafts=sized), BY_SIZE, 1)["can_start"] is None
 
 
 def test_a_version_is_compared_with_the_last_an_operator_made_else_the_planners_first():
