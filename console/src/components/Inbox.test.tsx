@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { forgetNeeds, reloadNeeds } from "../features/overview/needsYou";
+import { NEEDS_YOU_POLL_MS, forgetNeeds, reloadNeeds } from "../features/overview/needsYou";
 import { Inbox } from "./Inbox";
 import { theme } from "../theme";
 
@@ -208,4 +208,118 @@ test("a need to fix a health problem carries Fix it, and a press starts the fix 
 
   await waitFor(() => expect(pressed).toHaveLength(1));
   await waitFor(() => expect(reads).toBeGreaterThan(before));
+});
+
+// A met goal and a click on a notification.
+
+class Shown {
+  static all: Shown[] = [];
+  static permission = "granted";
+  onclick: (() => void) | null = null;
+  constructor(public title: string, public options: { body: string }) {
+    Shown.all.push(this);
+  }
+  close() {}
+}
+
+function metEvent(id: string, position: number) {
+  return { position, event_id: `e-${position}`, event_type: "goal_met", time_utc: "", source: "planner", actor: null, run_id: null, task_id: null, payload: { goal_id: id } };
+}
+
+function serveMet(events: () => unknown[], notifications = true, needs: unknown[] = []) {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/needs") return respond({ needs, count: needs.length, waiting: [], informs: [] });
+    if (url === "/v1/me/settings") return respond({ notifications });
+    if (url.startsWith("/v1/goals/")) return respond({ id: url.split("/").pop(), title: "Ship CSV", statement: "s", issues: [] });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.startsWith("/v1/events")) return respond({ events: events() });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  render(
+    <MantineProvider theme={theme} env="test">
+      <MemoryRouter>
+        <Inbox />
+        <Where />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+function Where() {
+  return <div data-testid="where">{useLocation().pathname}</div>;
+}
+
+async function pollAgain() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(NEEDS_YOU_POLL_MS + 10);
+  });
+}
+
+test("a goal met after the page opened shows one notification, and a click opens the goal", async () => {
+  Shown.all = [];
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.stubGlobal("Notification", Shown);
+  let events = [metEvent("g-old", 1)];
+  serveMet(() => events);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(Shown.all).toEqual([]);
+  events = [metEvent("g-new", 2), metEvent("g-old", 1)];
+  await pollAgain();
+  await pollAgain();
+  vi.useRealTimers();
+  await waitFor(() => expect(Shown.all.map((n) => n.options.body)).toEqual(["Goal met: Ship CSV"]));
+  vi.spyOn(window, "focus").mockImplementation(() => {});
+  Shown.all[0].onclick!();
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/goals/g-new"));
+});
+
+test("a click on a Needs you notification opens the item's link", async () => {
+  Shown.all = [];
+  const live = { ...need, key: "merge:t-2", task_id: "t-2", title: "Other" };
+  vi.stubGlobal("Notification", Shown);
+  let needs: unknown[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/needs") return respond({ needs, count: needs.length, waiting: [], informs: [] });
+    if (url === "/v1/me/settings") return respond({ notifications: true });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond({ events: [] });
+  });
+  render(
+    <MantineProvider theme={theme} env="test">
+      <MemoryRouter>
+        <Inbox />
+        <Where />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByRole("button", { name: "Needs you, 0 items" });
+  needs = [live];
+  await reloadNeeds();
+  await waitFor(() => expect(Shown.all.length).toBe(1));
+  vi.spyOn(window, "focus").mockImplementation(() => {});
+  Shown.all[0].onclick!();
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/tasks/t-2"));
+});
+
+test("with the switch off or no permission, a met goal shows nothing", async () => {
+  for (const [on, permission] of [[false, "granted"], [true, "denied"]] as const) {
+    Shown.all = [];
+    Shown.permission = permission;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.stubGlobal("Notification", Shown);
+    let events: unknown[] = [];
+    serveMet(() => events, on);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    events = [metEvent("g-new", 2)];
+    await pollAgain();
+    await pollAgain();
+    vi.useRealTimers();
+    expect(Shown.all).toEqual([]);
+    cleanup();
+  }
+  Shown.permission = "granted";
 });
