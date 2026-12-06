@@ -225,6 +225,7 @@ export function NewGoal() {
       (l) => {
         setSystemParallel(l.max_parallel);
         setPlansEvery(!!l.plans_every_goal);
+        setReviewDefaults(l.plan_review_default ?? {});
       },
       () => setSystemParallel(null),
     );
@@ -232,9 +233,11 @@ export function NewGoal() {
   const [priority, setPriority] = useState<string | number>(0);
   const [autonomy, setAutonomy] = useState<Autonomy>("standard");
   // Whether a second model reviews the goal's plan before it is approved. Null: not chosen by hand, so it
-  // follows the autonomy: on for a goal that asks before each step, whose operator chose care over speed.
+  // follows the server's default for the autonomy, and nothing is sent.
   const [reviewed, setReviewed] = useState<boolean | null>(null);
-  const reviews = reviewed ?? autonomy === "ask";
+  // The server's rule for the default (plan_review.default_for), read from its limits.
+  const [reviewDefaults, setReviewDefaults] = useState<Record<string, boolean>>({});
+  const reviews = reviewed ?? reviewDefaults[autonomy] ?? false;
   // The operator's settings as read, to keep the autonomy chosen here as the next goal's start.
   const saved = useRef<UserSettings | null>(null);
   const [spec, setSpec] = useState<GoalSpec | null>(null);
@@ -540,7 +543,7 @@ export function NewGoal() {
         max_parallel: parallel === "" ? null : Number(parallel),
         priority: Number(priority) || 0,
         autonomy,
-        ...(planned ? { adversarial_review: reviews } : {}),
+        ...(planned && reviewed !== null ? { adversarial_review: reviewed } : {}),
         start: started,
         ...(asksEpic ? { create_epic: createEpic } : {}),
         ...(planned && planOnly ? { plan_only: true } : {}),
