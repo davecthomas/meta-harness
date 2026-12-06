@@ -218,7 +218,13 @@ async def assign_original(goal: dict, tracker: Any, ref: str, events: Any, actor
     except AttributeError:
         return False
     except Exception as err:  # noqa: BLE001 - the split and the close go on
-        log.warning("goal %s: could not read who %s is assigned to: %s", goal["id"], ref, err)
+        log.warning(
+            "goal %s: could not read who split issue %s is assigned to: %s",
+            goal["id"],
+            ref,
+            err,
+            extra={"problem": "work"},
+        )
         return False
     return bool(await _assign(goal, tracker, ref, events, actor))
 

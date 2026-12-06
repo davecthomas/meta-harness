@@ -110,7 +110,7 @@ def test_a_split_part_is_assigned_when_it_is_created(world):
     created = split.json()["created"]
     assert len(created) == 2
     assert {r: tracker.assigned.get(r) for r in created} == {r: "dave-gh" for r in created}
-    assert ref not in tracker.assigned
+    assert tracker.assigned[ref] == "dave-gh"
 
 
 def test_a_taken_in_issue_is_assigned_at_task_start_and_an_assigned_one_is_not_changed(world):
