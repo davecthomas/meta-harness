@@ -131,7 +131,11 @@ def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_on
     assert shown["summary"] == SAID and shown["row"]["summary_at"] == NOW
     # The next step is code's, worked out from where the problem stands when it is shown.
     store.final(shown, False, "", "off")
-    assert shown["next_step"] == "A sysadmin can file an issue for it here, so a fix can start."
+    assert shown["next_step"] == "Fix it here files its issue and starts a fix."
+    # With no fix to start (here, why nothing starts), filing is the step.
+    unfixable = store.one(conn, "sig-loud", NOW)
+    store.final(unfixable, False, "no task slot is kept", "off")
+    assert unfixable["next_step"] == "A sysadmin can file an issue for it here, so a fix can start."
     # The dismissed problem has none, and the card says nothing of one.
     quiet = store.one(conn, "sig-quiet", NOW)
     store.final(quiet, False, "", "off")

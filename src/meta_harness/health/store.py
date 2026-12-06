@@ -827,6 +827,8 @@ def next_step(problem: dict[str, Any]) -> str:
         return "Muxxy starts a fix on its own at its next pass."
     if problem.get("filing_error"):
         return "Filing its issue failed. A sysadmin can file it again here."
+    if "file_issue" in problem["buttons"] and "fix_it" in problem["buttons"]:
+        return "Fix it here files its issue and starts a fix."
     if "file_issue" in problem["buttons"]:
         return "A sysadmin can file an issue for it here, so a fix can start."
     if "fix_it" in problem["buttons"]:

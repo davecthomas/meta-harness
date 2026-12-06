@@ -65,3 +65,9 @@ def test_one_move_alone_needs_no_reason_and_reading_is_never_ranked() -> None:
     assert card["buttons"] == ["dismiss", "open_logs"]
     assert (card["recommended"], card["why_first"], card["spends"]) == ("", "", {})
     assert "open_logs" not in moves.MOVES
+
+
+def test_a_high_defect_quiet_today_says_why_a_fix_still_comes_first() -> None:
+    card = _ranked(_problem(counts={"hour": 0, "day": 0, "week": 28}))
+    assert card["recommended"] == "fix_it"
+    assert card["why_first"].startswith("It is high priority: it happened 28 times in the last week.")
