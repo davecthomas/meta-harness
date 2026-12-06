@@ -137,7 +137,7 @@ function PageEditor({ page, limit, onSaved }: { page: PublicPage; limit: number;
           <Text size="xs" c="dimmed">
             Anyone can read this page at <Anchor href={page.path} target="_blank" rel="noreferrer" size="xs" data-testid="public-page-address">{address}</Anchor>
           </Text>
-          <iframe title={`The ${page.title.toLowerCase()} page`} srcDoc={html} sandbox="" style={{ width: "100%", height: 620, border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "#ffffff" }} />
+          <iframe title={`The ${page.title.toLowerCase()} page`} srcDoc={html} sandbox="" style={{ width: "100%", height: "70vh", border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "#ffffff" }} />
         </Stack>
       </SimpleGrid>
     </Paper>

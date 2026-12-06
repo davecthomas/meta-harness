@@ -32,7 +32,7 @@ function SkillFiles({ skill }: { skill: SkillEntry }) {
       {paths.map((path) => (
         <div key={path}>
           <Text ff="monospace" size="sm" fw={600} mb={4}>{path}</Text>
-          <ScrollArea.Autosize mah={360} type="auto">
+          <ScrollArea.Autosize mah="45vh" type="auto">
             <Code block>{skill.files[path]}</Code>
           </ScrollArea.Autosize>
         </div>
