@@ -1,6 +1,6 @@
 # Every run follows the repo's AGENTS.md
 
-Status: asked for by the owner on 2026-12-06 (VL-15294). Build step 1 is built.
+Status: asked for by the owner on 2026-12-06 (VL-15294). Muxxy has build steps 1 and 2.
 
 ## Requirements
 
@@ -92,7 +92,8 @@ follow-up. `submit_review` keeps its current form.
 When a repo has neither `AGENTS.md` nor `CLAUDE.md` at its root, the coding run's prompt asks it to add a short
 `AGENTS.md` to its pull request. The file says how to install, build, test and lint, the layout, and any rule the
 README states, as the run found them. The pull request's summary names the new file, and it merges by the task's
-own rules. Later runs read it once it merges.
+own rules. Later runs read it once it merges. Muxxy asks one task per repo: the first claims the repo, and the claim
+lapses after a day if its pull request never merges.
 
 ## Learning rules
 

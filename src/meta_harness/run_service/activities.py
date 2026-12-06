@@ -876,7 +876,7 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
         return ""
     if not found.files:
         print(f"{tag} the repository has no AGENTS.md or CLAUDE.md at {found.base[:12]}", flush=True)
-        return ""
+        return await _ask_to_add(tag, request)
     print(
         f"{tag} the run follows {', '.join(f['path'] for f in found.files)} at {found.base[:12]}"
         + (f", leaving out {', '.join(found.left_out)}" if found.left_out else "")
@@ -896,6 +896,26 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
         except Exception as err:  # noqa: BLE001 - the run's guidance is still sent; only its record is missing
             activity.logger.warning("%s could not record the run's guidance: %s", tag, err, extra={"problem": "work"})
     return found.text
+
+
+async def _ask_to_add(tag: str, request: HarnessRequest) -> str:
+    """What a coding run in a repo with no AGENTS.md is asked: to add one, when its task holds the repo's claim."""
+    from meta_harness.run_service import guidance
+
+    if not request.adds_guidance or not request.task_id:
+        return ""
+    try:
+        claimed = await asyncio.to_thread(guidance.claim, request.repo, request.task_id, request.run_id)
+    except Exception as err:  # noqa: BLE001 - a later coding run asks again
+        activity.logger.warning(
+            "%s could not claim adding %s's AGENTS.md: %s", tag, request.repo, err, extra={"problem": "work"}
+        )
+        return ""
+    if not claimed:
+        print(f"{tag} another task is adding {request.repo}'s AGENTS.md", flush=True)
+        return ""
+    print(f"{tag} the run adds an AGENTS.md to {request.repo}", flush=True)
+    return guidance.ADD
 
 
 async def _clone(

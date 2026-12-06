@@ -85,6 +85,7 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness.said import capped
     from meta_harness.run_service.activities import (
         HELD_FOR_OPERATOR,
+        REPO_TEMPLATE,
         cleanup_run,
         deliver_message,
         goal_auto_merge,
@@ -245,6 +246,11 @@ CODE_HOST_TIMEOUT = timedelta(minutes=2)
 BASE_CHECKS_TIMEOUT = timedelta(hours=2)
 BASE_CHECKS_HEARTBEAT = timedelta(minutes=2)
 CODE_HOST_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=5)
+
+
+def adds_guidance(repo: str, kind: str, template: str) -> bool:
+    """Whether a run adds an AGENTS.md to a repo that has none: a coding run, not a review, a fix or a plan."""
+    return bool(repo) and kind == "task" and template == REPO_TEMPLATE
 
 
 def gets_guidance(repo: str, template: str) -> bool:
@@ -2474,6 +2480,7 @@ class RunTask:
                         # The repository's guidance goes to every run but the security review, which the change's
                         # author must never instruct (docs/specs/repo-guidance.md).
                         guidance=gets_guidance(repo, template),
+                        adds_guidance=adds_guidance(repo, run_kind, template),
                     ),
                     start_to_close_timeout=harness_timeout(candidate),
                     heartbeat_timeout=HARNESS_HEARTBEAT_TIMEOUT,

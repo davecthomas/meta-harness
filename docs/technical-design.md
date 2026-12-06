@@ -1775,6 +1775,9 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
 - `run_guidance` records each run's files, with their blob ids. A clone that can't be read leaves the run without
   guidance, with a warning.
 - `review-v7` reports a change that breaks one of the repo's rules, quoting it. It blocks only by the charter's test.
+- Muxxy asks a coding run in a repo with no `AGENTS.md` or `CLAUDE.md` at its root to add a short `AGENTS.md` and
+  name it in its summary. It asks one task per repo: the first claims the repo in `guidance_writer`, and its later
+  runs keep the claim. A claim lapses after a day, for a pull request that never merged.
 
 ### Sandbox rules
 
