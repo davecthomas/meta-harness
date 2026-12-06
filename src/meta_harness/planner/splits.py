@@ -9,6 +9,9 @@ The tracker shows the split both ways: each part's body says `Split from <origin
 comment naming its parts (`announce`). The original then needs nothing from anyone. Once every part is closed,
 the sweep closes it with a comment (`close_done`), and a goal counts it done from then on even where the
 tracker has no state to move it to (`replaced_done`).
+
+A person may take a split back (undo_split.py). Whether a split issue offers that, and what its card and confirm
+say, is decided here once (`undo_offer`, `part_stands`), for the Board and the route alike.
 """
 
 import json
@@ -185,6 +188,102 @@ def is_replaced(link: dict) -> bool:
 def replaced_done(link: dict, by_ref: dict[str, dict]) -> bool:
     """Whether a split issue's parts are all closed, so the issue is done whatever the tracker says of it."""
     return is_replaced(link) and all((by_ref.get(p) or {}).get("state") == "closed" for p in link["split_into"])
+
+
+# A part's task statuses while its work is under way: a run going, or a pull request waiting. A part in one of
+# these keeps its split from being undone, since taking it back would throw that work away.
+PART_AT_WORK = ("running", "taken_over", "ready", "review_unresolved")
+# A part's task statuses that have not ended: one queued or blocked with a pull request has work done too.
+PART_LIVE = ("queued", "blocked", *PART_AT_WORK)
+
+
+def part_stands(part: dict) -> str:
+    """How one part of a split issue stands for an undo of the split, from its row as the Board has it (task_status,
+    pr_url, state, replaced): done (its work is finished and stays), at_work (its run or pull request is under
+    way, so the split waits), split (it was split itself, so its own split is undone first), or back (it has not
+    started, or it stopped, so the original takes its work back)."""
+    # Here, not at the top: board reads this module to offer the undo.
+    from meta_harness.planner import board
+
+    if board.finished(part):
+        return "done"
+    status = part.get("task_status") or ""
+    if status in PART_AT_WORK or (status in PART_LIVE and part.get("pr_url")):
+        return "at_work"
+    if part.get("replaced") and part.get("state") != "closed":
+        return "split"
+    return "back"
+
+
+def wait_for(part: str) -> str:
+    """What a split issue's card says while one of its parts is at work, and why the undo is refused."""
+    return f"Wait for {short(part)} to finish, or cancel it."
+
+
+def undo_offer(row: dict, by_ref: dict[str, dict]) -> dict[str, Any] | None:
+    """Whether an open split issue offers Undo split, and what its card says: {offered, says}. Offered while no
+    part is at work, with the confirm's sentence; not offered, with what to do, while one is. None when no part
+    is left to take back. Parts removed from the goal are no longer its own and count for nothing. None too for
+    an issue whose own task ended other than failed or canceled: that task is never made over (undo_split.py)."""
+    if (row.get("task_status") or "failed") not in ("failed", "canceled"):
+        return None
+    parts = [by_ref[p] for p in row.get("split_into") or [] if p in by_ref]
+    stands = {part["ref"]: part_stands(part) for part in parts}
+    busy = [ref for ref, stand in stands.items() if stand == "at_work"]
+    if busy:
+        return {"offered": False, "says": wait_for(busy[0])}
+    nested = [ref for ref, stand in stands.items() if stand == "split"]
+    if nested:
+        return {"offered": False, "says": f"{short(nested[0])} was split too. Undo its split first."}
+    back = [part for part in parts if stands[part["ref"]] == "back"]
+    if not back:
+        return None
+    return {"offered": True, "says": undo_sentence(row["ref"], back)}
+
+
+def undo_sentence(original: str, back: list[dict]) -> str:
+    """The confirm's sentence: the original takes back its parts that are not done. Said as not started only
+    when none of them has a task that ended."""
+    count = len(back)
+    started = any((part.get("task_status") or "") in ("failed", "canceled") for part in back)
+    which = "are not done" if started else "have not started"
+    if count == 1:
+        which = "is not done" if started else "has not started"
+    return f"Undo the split: {short(original)} takes back its {count} part{'' if count == 1 else 's'} that {which}."
+
+
+def taken_back(original: str) -> str:
+    """The comment a part gets as it closes: the original does its work now."""
+    return f"Taken back into {short(original)}, which does this work as one issue."
+
+
+def undone(back: list[str], done: list[str]) -> str:
+    """The comment the original gets once its split is undone: the parts it took back, and the ones done."""
+    said = f"Undid the split: this issue takes back {_names(back)} and does their work as one task."
+    if done:
+        said += (
+            f" {_names(done)} {'is' if len(done) == 1 else 'are'} done already, and its task leaves that work as it is."
+        )
+    return said
+
+
+def _names(refs: list[str]) -> str:
+    """Issues named as a person writes them: "A", "A and B", "A, B and C"."""
+    names = [short(ref) for ref in refs]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def with_done_parts(brief: str, done: list[dict] | None) -> str:
+    """A task's brief, with the parts of its undone split that were done already, so it does not do them again.
+    The brief as it is for an issue with no undone split, or one whose parts were none of them done."""
+    if not done:
+        return brief
+    lines = [f"- {short(part['ref'])}: {part.get('title') or 'no title read'}" for part in done]
+    note = (
+        "## Already done\n\nThis issue was split, and the split was undone. These parts of it were done as their "
+        "own issues and are finished. Leave their work as it is and do the rest:\n\n"
+    )
+    return f"{brief.rstrip()}\n\n{note}" + "\n".join(lines) + "\n"
 
 
 async def send(tracker: Any, ref: str, body: str) -> bool:

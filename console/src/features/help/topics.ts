@@ -160,6 +160,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "When issue sizing is on, Muxxy sizes each issue as small, medium or large before its task starts. It holds a large issue because the work is too big for one pull request. Issues in an approved plan, and parts of a split issue, can start." },
       { kind: "text", text: "Muxxy tries once by default to split a held issue into smaller ones. If that fails, press Split to do it yourself, or Run as one task to keep it whole." },
       { kind: "text", text: "A split makes at most 8 issues by default. [Settings](/settings) shows the number under Most tasks from one issue." },
+      { kind: "text", text: "To take a split back, press Undo split on the split issue in Board, Graph or Table. Parts already done stay done. The others close in the tracker with a comment and leave the goal. The issue then runs as one task, which is told which parts are done, and Muxxy does not split it again by itself. While a part runs, the issue says to wait for it or cancel it." },
       { kind: "text", text: "While Muxxy splits a held issue, its Board card says so and shows no Split or Run as one task. If the split hasn't happened within 2 minutes, the buttons come back with the reason. If you press one as Muxxy splits, the issue is still split only once. A Split window you already opened stays open with your drafts, and says when Muxxy's split stops Create from saving them." },
     ],
   },

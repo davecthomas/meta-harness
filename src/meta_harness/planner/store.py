@@ -69,7 +69,9 @@ LINK_COLUMNS = (
     # chose for it (ready.py).
     "tracker_status, awaits_status, status_choice, "
     # Why the goal goes on without it (aside.py).
-    "set_aside"
+    "set_aside, "
+    # The parts done before a person undid its split, which its task leaves as they are (undo_split.py).
+    "split_undone"
 )
 
 

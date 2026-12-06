@@ -27,6 +27,7 @@ from meta_harness import outside, shown
 from meta_harness import said as plain_words
 from meta_harness.planner import actions as all_actions
 from meta_harness.planner import needs as all_needs
+from meta_harness.planner import splits
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 from meta_harness.supervisor import failures
 
@@ -397,7 +398,8 @@ def already_done(row: dict, task: dict | None) -> str | None:
 
 def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) -> list[dict]:
     """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, at_work,
-    split_in_place, held_by_system, fixable, fix_note, remove_effect, set_aside_retry, set_aside_button and already_done. needs:
+    split_in_place, held_by_system, fixable, fix_note, remove_effect, set_aside_retry, set_aside_button,
+    already_done and undo_split. needs:
     the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same."""
     by_id = {task["id"]: task for task in tasks}
     by_ref = {row["ref"]: row for row in rows}
@@ -444,6 +446,8 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 "set_aside_retry": set_aside_retry(row, goal.get("status") or "", system),
                 "set_aside_button": all_actions.set_aside_button(row),
                 "already_done": already_done(row, task),
+                # Whether its card offers Undo split, and what it says (splits.undo_offer).
+                "undo_split": splits.undo_offer(row, by_ref) if open_split and not ended else None,
             }
         )
     return rows

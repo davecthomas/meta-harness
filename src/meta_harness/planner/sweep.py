@@ -506,7 +506,7 @@ async def _take_in_one(
         result.held.append(issue.ref)
         return
     if existing and existing["task_id"]:
-        await _retake(existing["task_id"], goal, issue, tasks, result)
+        await _retake(existing["task_id"], goal, issue, tasks, result, existing.get("split_undone"))
         return
     if existing and existing.get("split_into") is not None and not existing.get("run_anyway"):
         # Split by an operator: it stays held, saying what it was split into, and is neither sized nor split again.
@@ -702,7 +702,10 @@ async def _take_in_one(
             task_type=task_type_for(issue),
             priority=goal["priority"],
             title=task_text(issue.title)[:300],
-            description=task_text(issue.body).strip() or task_text(issue.title),
+            # An issue whose split a person undid names the parts done already, so its task does not redo them.
+            description=splits.with_done_parts(
+                task_text(issue.body).strip() or task_text(issue.title), (existing or {}).get("split_undone")
+            ),
             acceptance_checks=checks,
             goal_id=goal["id"],
             depends_on=open_deps or None,
@@ -738,14 +741,17 @@ async def _take_in_one(
     result.joined.append(issue.ref)
 
 
-async def _retake(task_id: str, goal: dict, issue: Issue, tasks: TaskClient, result: SweepResult) -> None:
+async def _retake(
+    task_id: str, goal: dict, issue: Issue, tasks: TaskClient, result: SweepResult, done: list[dict] | None = None
+) -> None:
     """An open issue the goal still holds whose task was canceled goes back to work, so the goal does not wait
     on an issue nothing works on. Its task is submitted again as the issue is now, which makes the task over
     (the Task API's renew): an issue edited since its task was made runs from what it says today, and for this
     goal. Its size and spend limit stay. An operator who wants it left alone removes it from
     the goal instead (Remove from goal), which this sweep never takes in again. A failed task is not retaken:
     the supervisor retries a failure that was the system's, and any other is an operator's, since running it
-    again unasked could fail the same way at the same cost."""
+    again unasked could fail the same way at the same cost. done: the parts of its undone split that were done
+    already, which its brief names."""
     try:
         task = await asyncio.to_thread(tasks.get, task_id)
         if task["status"] != "canceled":
@@ -767,7 +773,7 @@ async def _retake(task_id: str, goal: dict, issue: Issue, tasks: TaskClient, res
             task_type=task_type_for(issue),
             priority=goal["priority"],
             title=task_text(issue.title)[:300],
-            description=task_text(issue.body).strip() or task_text(issue.title),
+            description=splits.with_done_parts(task_text(issue.body).strip() or task_text(issue.title), done),
             acceptance_checks=issue.checks or registered.default_checks,
             goal_id=goal["id"],
             paths=issue.paths or None,

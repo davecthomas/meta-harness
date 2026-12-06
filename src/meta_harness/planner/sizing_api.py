@@ -4,6 +4,7 @@
     POST /v1/goals/{id}/issues/split-drafts {ref}: the parts a model drafts for the held issue, to edit
     POST /v1/goals/{id}/issues/split        {ref, issues: [{title, body}]}: create the smaller issues
     POST /v1/goals/{id}/issues/fix-draft, /fix-accept: draft and write what a marked issue lacks (fix_issue.py)
+    POST /v1/goals/{id}/issues/undo-split   {ref}: take back a split issue's parts and run it as one (undo_split.py)
 
 A split creates each issue in the held issue's repo with the goal's label, so
 the goal's next sweep takes them in; a goal with no label holds them by ref
@@ -33,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import db
-from meta_harness.planner import fix_issue, sizing, splits, store
+from meta_harness.planner import fix_issue, sizing, splits, store, undo_split
 from meta_harness.planner.split_issue import split_issue
 from meta_harness.planner.sweep import goal_tracker
 
@@ -68,6 +69,7 @@ def register(
     With tasks, the Fix with AI routes too (fix_issue.py), which size a changed issue again with sizer."""
     if tasks is not None:
         fix_issue.register(app, operator, load, events, tracker, tasks, sizer, swept)
+        undo_split.register(app, operator, load, events, tracker, tasks, swept)
 
     def held(goal_id: str, ref: str) -> tuple[dict, dict]:
         """The open goal and its held link for ref. 404 when the goal does not hold it, 409 when it is not held."""

@@ -1010,6 +1010,20 @@ REGISTRY: list[EventType] = [
             ["ref", "goal_id", "issues"],
         ),
     ),
+    # A person undid a split: the original took back its parts that were not done (planner/undo_split.py).
+    EventType(
+        "issue_split_undone",
+        1,
+        _object(
+            {
+                "ref": {"type": "string"},
+                "goal_id": {"type": "string"},
+                "taken_back": {"type": "array", "items": {"type": "string"}},
+                "done": {"type": "array", "items": {"type": "string"}},
+            },
+            ["ref", "goal_id", "taken_back", "done"],
+        ),
+    ),
     # A split's part created without its original's parent, which the tracker refused (planner/split_issue.py).
     EventType(
         "issue_parent_refused",
@@ -1591,6 +1605,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "issue_set_aside": ("issue", "needs"),
     "issue_sized": ("issue", "needs"),
     "issue_split": ("issue", "needs"),
+    "issue_split_undone": ("issue", "needs"),
     "issue_statuses_chosen": ("issue", "needs"),
     "kill_switch_changed": (),
     "merge_checks": (),

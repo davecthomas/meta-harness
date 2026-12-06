@@ -690,6 +690,36 @@
     ],
     "type": "object"
   },
+  "issue_split_undone v1": {
+    "additionalProperties": true,
+    "properties": {
+      "done": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      },
+      "taken_back": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "ref",
+      "goal_id",
+      "taken_back",
+      "done"
+    ],
+    "type": "object"
+  },
   "issue_parent_refused v1": {
     "additionalProperties": true,
     "properties": {
