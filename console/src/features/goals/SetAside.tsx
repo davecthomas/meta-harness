@@ -1,6 +1,7 @@
 import { IssueLink } from "../../components/ui";
 import { useEffect, useState } from "react";
-import { Alert, Anchor, Button, Group, Paper, Stack, Text } from "@mantine/core";
+import { Alert, Anchor, Button, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
+import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, refLabel, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
@@ -70,11 +71,13 @@ function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: Issu
 }
 
 // On the goal's page: what the goal goes on without, or ended without. Which issues those are is the planner's
-// to decide (planner/aside.py).
+// to decide (planner/aside.py). It starts folded under its count, since the Board, Graph and Table above matter
+// more, and opens with a click.
 export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: string; issues: IssueProgress[]; ended: boolean; onChanged: () => void }) {
   const aside = issues.filter((i) => i.set_aside);
   const [left, setLeft] = useState<LeftOut | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   // Read again when the goal's issues or status change: its page reads those on every change to the goal.
   useEffect(() => {
     let current = true;
@@ -90,25 +93,32 @@ export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: s
   if (!count) return failed ? <ReadFailed what="what this goal set aside" error={failed} /> : null;
   return (
     <Paper withBorder p="md" radius="md" mb="md" data-testid="set-aside">
-      <Text fw={600} mb="xs">Set aside ({count})</Text>
-      <Stack gap="sm">
-        {failed && <ReadFailed what="the rest of what this goal set aside" error={failed} />}
-        {bases.map((base) => (
-          <Group key={base.what} justify="space-between" wrap="nowrap" align="flex-start">
-            <Text size="sm">{base.what}</Text>
-            <NeedButton need={base} planning={false} goalId={goalId} label={null} onDone={onChanged} />
-          </Group>
-        ))}
-        {plan.map((part) => (
-          <div key={part.name}>
-            <Text size="sm" fw={500}>{part.title}</Text>
-            <Text size="sm">Left out of the plan. {sentence(part.why)}</Text>
-          </div>
-        ))}
-        {aside.map((issue) => (
-          <Item key={issue.ref} goalId={goalId} issue={issue} ended={ended} onChanged={onChanged} />
-        ))}
-      </Stack>
+      <UnstyledButton onClick={() => setOpen((now) => !now)} aria-expanded={open}>
+        <Group gap={6} wrap="nowrap">
+          {open ? <IconChevronDown size={16} aria-hidden /> : <IconChevronRight size={16} aria-hidden />}
+          <Text fw={600}>Set aside ({count})</Text>
+        </Group>
+      </UnstyledButton>
+      {open && (
+        <Stack gap="sm" mt="xs">
+          {failed && <ReadFailed what="the rest of what this goal set aside" error={failed} />}
+          {bases.map((base) => (
+            <Group key={base.what} justify="space-between" wrap="nowrap" align="flex-start">
+              <Text size="sm">{base.what}</Text>
+              <NeedButton need={base} planning={false} goalId={goalId} label={null} onDone={onChanged} />
+            </Group>
+          ))}
+          {plan.map((part) => (
+            <div key={part.name}>
+              <Text size="sm" fw={500}>{part.title}</Text>
+              <Text size="sm">Left out of the plan. {sentence(part.why)}</Text>
+            </div>
+          ))}
+          {aside.map((issue) => (
+            <Item key={issue.ref} goalId={goalId} issue={issue} ended={ended} onChanged={onChanged} />
+          ))}
+        </Stack>
+      )}
     </Paper>
   );
 }
