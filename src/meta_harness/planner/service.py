@@ -175,6 +175,15 @@ SWEPT_STATUSES = ("active", "budget_exhausted")
 STATE_CHECK_SECONDS = 60.0
 # How long a repo's usual check times are kept before they are read again.
 USUAL_CHECKS_SECONDS = 600.0
+# While a check on that commit still runs, its state is about to change, so the read is kept this long only: a
+# deploy that had finished was shown as "Deploying now" for ten minutes.
+RUNNING_CHECKS_SECONDS = 30.0
+
+
+def checks_kept_for(found: list[dict]) -> float:
+    """How long a read of the default branch's checks is kept: briefly while any of them still runs."""
+    running = any(check.get("status") != "completed" for check in found)
+    return RUNNING_CHECKS_SECONDS if running else USUAL_CHECKS_SECONDS
 
 
 class SpecIn(BaseModel):
@@ -1235,7 +1244,7 @@ def create_app(
 
     async def head_checks(repo: str) -> tuple[dict[str, int], list[dict], dict[str, str]]:
         kept = usual_checks.get(repo)
-        if kept and time.monotonic() - kept[0] < USUAL_CHECKS_SECONDS:
+        if kept and time.monotonic() - kept[0] < checks_kept_for(kept[2]):
             return kept[1], kept[2], kept[3]
         try:
             found = await code_host.check_details(repo, "HEAD")
