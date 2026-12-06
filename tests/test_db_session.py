@@ -76,7 +76,6 @@ NOT_MOVED = {
     "run_service/goal_grants.py",
     "run_service/resume_activities.py",
     "run_service/task_activities.py",
-    "run_service/writing.py",
     "scheduler/admission.py",
     "scheduler/holds.py",
     "spend.py",
