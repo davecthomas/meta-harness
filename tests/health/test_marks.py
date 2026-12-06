@@ -1,7 +1,7 @@
 """Every warning and error a service logs with no mark is listed, and the list never grows (VL-15200).
 
 A problem with no mark is sorted by System health's rules, and an unmarked error is a defect Muxxy may file and
-fix (docs/specs/system-health.md). A log call that knows its kind says so, `extra={"problem": "setup"}` or
+fix (docs/technical-design.md). A log call that knows its kind says so, `extra={"problem": "setup"}` or
 `"work"`, so new code marks it. unmarked_log_calls.json lists the calls there were with no mark, by file and
 the start of their message. A call the list lacks fails, even in a change that removes another. A listed call
 that is gone fails nothing, so parallel changes never meet in the list; this tidies it:
@@ -94,7 +94,7 @@ def test_no_change_adds_a_warning_or_an_error_with_no_mark():
     gone = sorted((listed - Counter(found)).elements())
     assert not added, (
         "these log calls have no problem mark. Mark each with extra={'problem': 'setup'} or 'work' when it knows "
-        f"its kind (docs/specs/system-health.md), or say why it is a defect: {added}"
+        f"its kind (docs/technical-design.md), or say why it is a defect: {added}"
     )
     # A call gone from src/ is no failure: a change that rewords or removes one outside its own paths would
     # otherwise edit this list beside every other change doing the same. HEALTH_MARKS_WRITE=1 tidies it.

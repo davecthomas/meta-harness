@@ -1,5 +1,5 @@
 """Which classifier picked a task's tier is kept: the main one, or a fallback when it could not answer
-(docs/specs/classifier-fallback.md). The router itself, and its fallbacks, are ai-api-unified's."""
+(docs/technical-design.md). The router itself, and its fallbacks, are ai-api-unified's."""
 
 import asyncio
 from decimal import Decimal

@@ -203,7 +203,7 @@ resource "google_cloud_run_v2_service_iam_member" "public" {
 }
 
 # The console's first address sends every visitor on to its home address, path and query kept, so old links
-# and bookmarks keep working (docs/specs/octofusion-web-addresses.md).
+# and bookmarks keep working (docs/technical-design.md, Edge and sign-in).
 resource "google_firebase_hosting_version" "console" {
   provider = google-beta
   site_id  = local.platform.console_site

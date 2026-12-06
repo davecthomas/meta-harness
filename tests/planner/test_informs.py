@@ -1,5 +1,5 @@
 """The Inbox's items that inform: decided on the server, a sysadmin's alone, never a need, gone once read
-(planner/informs.py, docs/specs/system-health.md, Notifications)."""
+(planner/informs.py, docs/technical-design.md, Notifications)."""
 
 import logging
 import uuid

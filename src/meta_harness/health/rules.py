@@ -1,4 +1,4 @@
-"""A logged problem's kind and priority, from its log call's mark and its sightings (docs/specs/system-health.md).
+"""A logged problem's kind and priority, from its log call's mark and its sightings (docs/technical-design.md).
 
 The kind decides what happens to a problem. A log call that knows its kind marks it, and that mark wins, but for a
 work mark on a problem that named WORK_SPREAD or more tasks or goals in a week, which is Muxxy's. Otherwise

@@ -1,4 +1,4 @@
--- System health's automatic start (VL-15206, docs/specs/system-health.md, Automatic start).
+-- System health's automatic start (VL-15206, docs/technical-design.md, Automatic start).
 -- first_dismissed_at: when the problem was first dismissed. A dismissal's own columns are cleared when it ends, and
 -- a problem dismissed once never starts a goal on its own. No event records a dismissal, so the backfill knows only
 -- the dismissals still in force: one that ended before this migration is not known.

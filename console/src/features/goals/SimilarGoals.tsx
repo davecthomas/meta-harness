@@ -5,7 +5,7 @@ import { IconExternalLink } from "@tabler/icons-react";
 import { call } from "../../client";
 import { StatusBadge, SubTitle, when } from "../../components/ui";
 
-// The open goals a new goal's description is close to (docs/specs/similar-goals.md), so an operator does not
+// The open goals a new goal's description is close to (docs/technical-design.md), so an operator does not
 // start the same work twice. The planner compares; this shows the closest few under the description, each with
 // what the operator can do about it, and asks one question at save while a row still shows. Nothing here
 // blocks a save. Every answer is recorded, which is what the cut-off is set from.

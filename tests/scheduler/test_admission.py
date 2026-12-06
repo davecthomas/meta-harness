@@ -674,7 +674,7 @@ async def test_a_run_that_cannot_start_because_temporal_is_down_waits_on_it_and_
     assert "did not start" in (await admission.pass_once()).held[task], "a start that fails on its own is said as that"
 
 
-# --- the slots kept for sysadmin goals' tasks (docs/specs/system-health.md, Capacity) ---
+# --- the slots kept for sysadmin goals' tasks (docs/technical-design.md, Capacity) ---
 
 
 def _lanes():

@@ -1,4 +1,4 @@
--- System health (VL-15200, docs/specs/system-health.md): each logged problem, by its signature, and each time a
+-- System health (VL-15200, docs/technical-design.md): each logged problem, by its signature, and each time a
 -- service reported it, kept for a week. health_problem holds the problem's kind, priority and state, worked out
 -- again at each sweep; health_sighting holds one row for each service_problem event; health_cursor is the last
 -- event position read, so each event is counted once.

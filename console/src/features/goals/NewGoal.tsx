@@ -53,7 +53,7 @@ import { PARALLEL_HELP } from "./parallel";
 import { ConnectButton } from "../github/GitHubConnect";
 import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy } from "./autonomy";
 
-// A new goal, one decision at a time (docs/specs/new-goal-progressive.md): where the work comes from, where it
+// A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
 // its answer with a pencil to change it. The title is never asked for: it is written from what the goal is, and
 // shown as the page's title, with a pencil.

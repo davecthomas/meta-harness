@@ -24,7 +24,7 @@ variable "machine_type" {
   # is 14: the task policy's max_parallel 12 and the 2 slots kept for system health (system_parallel).
   # A run's vCPU are a cap, not a reservation, and an agent spends most of a run waiting on its model, so the
   # runs share 48 vCPU and slow down, not fail, when several test at once. Raised from e2-standard-32 for the
-  # task slots kept for system health (docs/specs/system-health.md, 2026-12-04). tests/test_deploy.py checks
+  # task slots kept for system health (docs/technical-design.md, 2026-12-04). tests/test_deploy.py checks
   # this sum. A change here stops the VM, changes it and starts it again (allow_stopping_for_update). The deploy
   # first waits up to the longest profile's minutes plus ten for running tasks to end, then stops the rest.
   type    = string

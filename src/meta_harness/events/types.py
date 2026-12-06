@@ -1012,7 +1012,7 @@ REGISTRY: list[EventType] = [
     ),
     # System health filed one of Muxxy's own defects as an issue, or linked it to the open issue that already holds
     # its signature (linked). by: the sysadmin who pressed File issue, or "automatic". model and usd_cost: the
-    # health_issue job's drafting, empty and "0" for a link, which drafts nothing (docs/specs/system-health.md).
+    # health_issue job's drafting, empty and "0" for a link, which drafts nothing (docs/technical-design.md).
     EventType(
         "health_issue_filed",
         1,

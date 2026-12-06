@@ -1,4 +1,4 @@
-"""A fix's way from its merge to verified or regressed (docs/specs/system-health.md, State).
+"""A fix's way from its merge to verified or regressed (docs/technical-design.md, State).
 
 A sysadmin goal met with a merged pull request moves its problem from fixing to fix merged, with the newest merge
 in the repo the goal fixes on the row (`merge_of`, which fixing.close_out calls). A met goal opened again sends it

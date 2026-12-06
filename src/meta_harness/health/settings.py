@@ -1,4 +1,4 @@
-"""The sysadmin's System health settings: the `system_health` configuration kind (docs/specs/system-health.md).
+"""The sysadmin's System health settings: the `system_health` configuration kind (docs/technical-design.md).
 
 They say whether Muxxy suggests fixes for its own defects, where it files their issues, when a defect is high,
 and at what level a sysadmin goal that fixes one works. The first version is config/system_health.json, with the

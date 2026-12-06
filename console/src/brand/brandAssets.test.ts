@@ -6,7 +6,7 @@ import symbol from "./muxxy-symbol.svg?raw";
 import tagline from "./tagline.svg?raw";
 import wordmark from "./wordmark.svg?raw";
 
-// The files `npm run brand` writes. The limits are docs/specs/octofusion-brand-sizes.md's, in bytes.
+// The files `npm run brand` writes. The limits are docs/technical-design.md's (Console, Brand), in bytes.
 const FILES = [
   { name: "muxxy-symbol.svg", text: symbol, limit: 40_000 },
   { name: "muxxy-lockup.svg", text: lockup, limit: 120_000 },

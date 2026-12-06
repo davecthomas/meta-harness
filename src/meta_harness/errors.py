@@ -1,4 +1,4 @@
-"""The one family every error in Muxxy belongs to (docs/specs/service-classes/01-errors.md).
+"""The one family every error in Muxxy belongs to (docs/technical-design.md).
 
 An error is one of four kinds, by who can fix it: the person who asked, an admin's setting, another system, or
 Muxxy. A feature's own error class derives from a kind, and the kind decides the rest the same way everywhere: the

@@ -1,4 +1,4 @@
-"""Filing one of Muxxy's own defects as an issue, once for its signature (docs/specs/system-health.md).
+"""Filing one of Muxxy's own defects as an issue, once for its signature (docs/technical-design.md).
 
 A suggested defect is filed when a sysadmin presses File issue, or, with `file_issues` set to `automatic`, when a
 sweep finds it high. `suggestions` off, or System health off (a setting that is not safe to default is bad or

@@ -12,7 +12,7 @@
 // icon-512.png, icon-maskable-512.png and site.webmanifest. resvg's WebAssembly build turns SVG into
 // pixels, so the bitmaps come out byte for byte the same on every machine.
 //
-// Path precision 2 and the size limits come from docs/specs/octofusion-brand-sizes.md. Artwork is
+// Path precision 2 and the size limits come from docs/technical-design.md (Console, Brand). Artwork is
 // never redrawn or recolored: the optimizer only rewrites numbers and merges same-color paths, and the
 // lockup only places and scales the two drawings.
 // It also writes the splash's own two files: src/brand/wordmark.svg, the name alone, and

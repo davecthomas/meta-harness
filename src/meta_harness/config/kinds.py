@@ -294,7 +294,7 @@ REMEDY_TRIES = {
 }
 
 
-# The task slots kept for sysadmin goals' tasks when the task policy names none (docs/specs/system-health.md).
+# The task slots kept for sysadmin goals' tasks when the task policy names none (docs/technical-design.md).
 DEFAULT_SYSTEM_PARALLEL = 2
 
 
@@ -319,7 +319,7 @@ def system_parallel(document: dict[str, Any]) -> int:
 
 # The turns a task may use across all its runs, by its issue's size, before the Task Manager stops sending it
 # back by itself: a task that has used several times what its size should take is not converging
-# (docs/specs/stuck-tasks.md). A profile's max_turns covers one run; this covers the task.
+# (docs/technical-design.md). A profile's max_turns covers one run; this covers the task.
 DEFAULT_MAX_TURNS = {"small": 100, "medium": 200, "large": 400}
 
 

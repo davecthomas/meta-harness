@@ -1,4 +1,4 @@
-"""A sysadmin goal's events are a sysadmin's alone (docs/specs/system-health.md, owners.py)."""
+"""A sysadmin goal's events are a sysadmin's alone (docs/technical-design.md, owners.py)."""
 
 import uuid
 

@@ -646,7 +646,7 @@ async def _goal_provenance(goal_id: str) -> bool | None:
             "publish: MH_SERVICE_KEY is not set, so goal %s's provenance setting is not read; the configuration "
             "decides",
             goal_id,
-            # A setting only the sysadmin can make (docs/specs/system-health.md).
+            # A setting only the sysadmin can make (docs/technical-design.md).
             extra={"problem": "setup"},
         )
         return None

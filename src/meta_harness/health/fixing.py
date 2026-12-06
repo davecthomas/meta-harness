@@ -1,4 +1,4 @@
-"""Fix it: a sysadmin goal started on a filed problem's issue (docs/specs/system-health.md, Sysadmin goals).
+"""Fix it: a sysadmin goal started on a filed problem's issue (docs/technical-design.md, Sysadmin goals).
 
 A sysadmin presses Fix it on a filed problem's row, or on its `start_health_goal` need. `start` makes the sysadmin goal
 for the problem's issue (health/goals.py) and moves the problem to fixing, with the goal on its row, in one

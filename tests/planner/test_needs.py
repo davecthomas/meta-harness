@@ -298,7 +298,7 @@ def _actions(client, who: str, role: str) -> set[str]:
 
 
 def test_a_sysadmin_sees_bad_settings_and_another_user_does_not_and_a_logged_problem_is_no_need(edge):
-    # A service's logged error is listed on the Health page, never as a need (docs/specs/system-health.md).
+    # A service's logged error is listed on the Health page, never as a need (docs/technical-design.md).
     admin = _actions(edge, "root@example.com", "admin")
     assert "fix_setting" in admin and "fix_problem" not in admin
     assert not {"fix_problem", "fix_setting"} & _actions(edge, "ana@example.com", "user")

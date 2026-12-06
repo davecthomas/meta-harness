@@ -11,7 +11,7 @@ import { HealthCard, KINDS, Named } from "./HealthCard";
 import { HealthFilters } from "./HealthFilters";
 import { counts, DEFAULTS, isDefault, quietShown, readFilters, shown, writeFilters, type Filters } from "./healthQuery";
 
-// The sysadmin's Health page (docs/specs/system-health.md): each problem the services logged in the last week,
+// The sysadmin's Health page (docs/technical-design.md): each problem the services logged in the last week,
 // by kind, in the planner's order (defects first, dismissed last, high before normal), as a card each. A log line is a fact about the deployment, so it
 // is listed here and never asked of anyone in Needs you. The planner decides each card's order and buttons, and
 // which problems need attention; the search, view and filters only pick among what it served.

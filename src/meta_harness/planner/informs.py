@@ -4,7 +4,7 @@
 
 GET /v1/needs serves them in `informs`, beside the needs and never counted with them (needs.py). Each is decided
 here, from the events that record what happened, and the console draws what it is served: a link, no button
-(docs/specs/system-health.md, Notifications). Only a sysadmin is served any: what they tell is the deployment's.
+(docs/technical-design.md, Notifications). Only a sysadmin is served any: what they tell is the deployment's.
 
 Each kind of item is one entry in BUILDERS, by the event that records it. `health_goal_started` is registered by
 the story that starts sysadmin goals: until it emits one, its entry finds nothing.

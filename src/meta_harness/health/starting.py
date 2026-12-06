@@ -1,5 +1,5 @@
 """Automatic start: a sysadmin goal started on each filed high defect with no one pressing Fix it
-(docs/specs/system-health.md, Automatic start).
+(docs/technical-design.md, Automatic start).
 
 With `auto_start` set to `high`, each pass of the sweep starts a goal for each filed high defect whose row offers
 Fix it, the one filed longest ago first, while every limit holds:

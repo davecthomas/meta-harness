@@ -1,4 +1,4 @@
-"""Who a piece of work is for, who pays for it and who it acts as (docs/specs/service-classes/03-work-context.md).
+"""Who a piece of work is for, who pays for it and who it acts as (docs/technical-design.md).
 
 Those three facts were five hidden values, each set by its own function in its own module, and work that set none
 got a default. A `Work` holds them together, is made in a few named ways, and is the only thing that sets them:

@@ -269,7 +269,7 @@ def test_the_vm_holds_every_sandbox_the_running_limit_allows():
     database = int(sandbox.DATABASE_MEMORY.removesuffix("g"))
     with_smoke = running + 1
     assert with_smoke * (largest + database) + CONTROL_PLANE_GB <= MACHINE_MEMORY_GB[machine], (machine, running)
-    assert machine == "n2-standard-48", "the VM holds 14 tasks and smoke (docs/specs/system-health.md, Capacity)"
+    assert machine == "n2-standard-48", "the VM holds 14 tasks and smoke (docs/technical-design.md, Capacity)"
     assert running == 14, "the deployment runs 12 users' tasks and 2 system health tasks at once (2026-12-04)"
     policy = json.loads((ROOT / "config" / "task_policy.json").read_text())
     assert policy["max_parallel"] + policy["system_parallel"] <= running, (

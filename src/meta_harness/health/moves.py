@@ -1,4 +1,4 @@
-"""The moves a sysadmin is offered on a problem's card, best first (docs/specs/system-health.md, Ranked moves).
+"""The moves a sysadmin is offered on a problem's card, best first (docs/technical-design.md, Ranked moves).
 
 A card's buttons were a fixed list for its state, the same for a defect that fails every task today as for one
 seen twice last week. So the planner ranks them here, as the Task Manager ranks a task's moves
