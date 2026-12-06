@@ -16,7 +16,7 @@ let hook: Similar;
 
 function Form({ description }: { description: string }) {
   hook = useSimilarGoals(description);
-  return <>{hook.panel}</>;
+  return <>{hook.panel}{hook.question}</>;
 }
 const show = (description: string) => render(<MantineProvider theme={theme}><Form description={description} /></MantineProvider>);
 const settle = () => act(async () => vi.advanceTimersByTimeAsync(WAIT_MS + 50));

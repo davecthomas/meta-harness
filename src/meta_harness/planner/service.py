@@ -562,7 +562,7 @@ def create_app(
             await planning.start(goal, tasks, events, who, issues=issues)
         except (planning.PlanError, TrackerError) as err:
             log.error(
-                "goal %s: its planning task could not start: %s. Replan on the goal's page starts it again",
+                "goal %s: its planning task could not start: %s. The planner tries again on its next pass",
                 goal["id"],
                 err,
             )
@@ -743,10 +743,16 @@ def create_app(
         async def collect(goal: dict) -> None:
             # One that waits for its owner to choose issues is looked at again: their statuses, or the
             # goal's autonomy, may have changed since.
-            if await asyncio.to_thread(ready.waits_for_choice, goal["id"]):
+            waits_for_choice = await asyncio.to_thread(ready.waits_for_choice, goal["id"])
+            if waits_for_choice:
                 if await asyncio.to_thread(ready_api.waits_to_plan, goal):
                     await plan_one(goal, owners.owner_of(goal) or "planner")
                     return
+            # A planning task that never started is started again, so the goal never waits on a task that is not
+            # there (planning.start_missed).
+            if planning.start_missed(goal, waits_for_choice):
+                await plan_one(goal, owners.owner_of(goal) or "planner")
+                return
             await planning.collect(
                 goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete
             )
@@ -1064,11 +1070,12 @@ def create_app(
             raise errors.YoursToFix("; ".join(wrong))
         return pairs
 
-    def add(goal: dict, who: str, refs: list[str]) -> list[str]:
-        """Hold refs for the goal, and record each one held as issue_added. 409 for a ref another goal holds."""
+    def add(goal: dict, who: str, refs: list[str], said: list[str]) -> list[str]:
+        """Hold refs for the goal, and record each one held as issue_added. One an open goal holds is left out,
+        and said gets a sentence for it and for each one moved from a goal that has ended."""
         pairs = checked_refs(refs, goal["repos"], goal.get("tracker") or "github", goal.get("tracker_settings"))
         with app.state.pool.connection() as conn:
-            added = store.add_refs(conn, goal["id"], pairs)
+            added = store.add_refs(conn, goal["id"], pairs, said)
         for ref in added:
             events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
         return added
@@ -1852,11 +1859,15 @@ def create_app(
         }
         # Only a goal that is planned can stop at its plan: one that takes its issues as they are has none.
         fields["plan_only"] = bool(body.plan_only and fields["planned"])
-        with app.state.pool.connection() as conn:
+        # One transaction: the goal, its level, its issues and its spec are saved together or not at all, so a
+        # save refused for any of them leaves no goal behind (the pool's connections commit each statement).
+        with app.state.pool.connection() as conn, conn.transaction():
             goal = store.create(conn, who, store.NewGoal(**{**fields, "repos": names}))
             if body.autonomy in ("ask", "yolo"):
                 goal, _ = store.update(conn, goal["id"], autonomy=body.autonomy)
-            held = store.add_refs(conn, goal["id"], pairs)
+            # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
+            said: list[str] = []
+            held = store.add_refs(conn, goal["id"], pairs, said)
             if loaded is not None:
                 specs.save(conn, goal["id"], loaded[0], loaded[1], who)
             if planned and not goal["label"]:
@@ -1899,7 +1910,8 @@ def create_app(
             goal = await asyncio.to_thread(load, goal["id"])
         if not goal["title"]:
             passes.once("titling of a goal", title_one(goal))
-        return goal
+        # What happened to the issues another goal had, for the console to say once the goal is saved.
+        return {**goal, "said": said}
 
     @app.get("/v1/goals")
     def list_goals(
@@ -2186,10 +2198,12 @@ def create_app(
         goal = await asyncio.to_thread(load, goal_id)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
-        added = await asyncio.to_thread(add, goal, who, body.refs)
+        said: list[str] = []
+        added = await asyncio.to_thread(add, goal, who, body.refs, said)
         if added and goal["status"] == "active":
             passes.once("sweep of one goal", sweep_one(goal))
-        return {"goal_id": goal_id, "added": added}
+        # What happened to an issue another goal had, for the console to say.
+        return {"goal_id": goal_id, "added": added, "said": said}
 
     @app.delete("/v1/goals/{goal_id}/issues/{ref:path}")
     def drop_issue(goal_id: str, ref: str, force: bool = False, who: str = Depends(operator)) -> dict:

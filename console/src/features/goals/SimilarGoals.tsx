@@ -36,10 +36,12 @@ const percent = (score: number) => `${Math.round(score * 100)}% similar`;
 const say = (err: unknown) => errorText(err);
 
 export interface Similar {
-  // The panel, for under the description. Null when there is nothing to show.
+  // The similar goals, for under the description. Null when there is nothing to show.
   panel: ReactNode;
+  // The question a save waits on, for beside the Save buttons. Null when nothing is asked.
+  question: ReactNode;
   // Called before a save: resolves true when the save may go on. With a row still showing it asks the one
-  // question first, in the panel, and resolves when the operator has answered.
+  // question first, in question, and resolves when the operator has answered.
   beforeSave: () => Promise<boolean>;
   // The goal was saved: what the operator said is recorded with the goal it became.
   saved: (goalId: string) => void;
@@ -100,10 +102,13 @@ export function useSimilarGoals(description: string): Similar {
     if (said.current?.answer === "different") record(said.current.goal, "different", goalId);
   }, []);
 
+  // The question at save sits beside the Save buttons (question), since a press waits on it; what is similar
+  // sits with the description (panel).
   let panel: ReactNode = null;
+  let question: ReactNode = null;
   if (asking) {
     const { goal, same } = asking;
-    panel = (
+    question = (
       <Paper withBorder p="md" radius="md" data-testid="similar-question" role="group" aria-label="Is this the same work?">
         <Stack gap="sm">
           <Text size="sm" fw={600}>Is this the same work as "{goal.title}"?</Text>
@@ -142,7 +147,8 @@ export function useSimilarGoals(description: string): Similar {
         </Stack>
       </Paper>
     );
-  } else if (rows.length) {
+  }
+  if (rows.length && !asking) {
     panel = (
       <Paper withBorder p="md" radius="md" data-testid="similar-goals">
         <SubTitle>Similar goals already open</SubTitle>
@@ -179,5 +185,5 @@ export function useSimilarGoals(description: string): Similar {
   } else if (failed) {
     panel = <Text size="xs" c="dimmed" data-testid="similar-failed">Could not look for similar goals: {failed}. You can still save.</Text>;
   }
-  return { panel, beforeSave, saved };
+  return { panel, question, beforeSave, saved };
 }

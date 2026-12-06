@@ -27,6 +27,7 @@ import { DescriptionField, TitleField } from "./GoalFields";
 import { useEventStream } from "../../hooks";
 import { ErrorAlert, PageHeader, StatusBadge, usePhone } from "../../components/ui";
 import { afterFailedChange } from "../../client";
+import { sayEach } from "./sayEach";
 
 // How often an open goal's page rereads its issues.
 const REFRESH_MS = 5000;
@@ -465,7 +466,7 @@ export function GoalPage() {
         onPick={async (refs) => {
           const held = new Set(issues.map((i) => i.ref));
           const added = refs.filter((r) => !held.has(r));
-          if (added.length) await api.addIssues(goal.id, added);
+          if (added.length) sayEach((await api.addIssues(goal.id, added)).said);
           await load();
           await loadProgress();
         }}
