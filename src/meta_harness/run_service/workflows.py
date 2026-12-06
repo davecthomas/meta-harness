@@ -1794,7 +1794,9 @@ class RunTask:
                     summary=harness.answer,
                     summary_source=harness.answer_source,
                     spent_usd=str(loop.spent),
-                    branch=f"mh/{ref_for(info.workflow_id)}-merge-{rounds}",
+                    branch=run_provenance.branch_name(
+                        ref_for(info.workflow_id), self._provenance.get(harness.run_id), f"-merge-{rounds}"
+                    ),
                     note=(
                         f"{merged_pr} merged, and then {names} failed on its merge commit {loop.merge_sha[:12]}. "
                         "This pull request fixes that. It closes no issue: the merged one closed it."

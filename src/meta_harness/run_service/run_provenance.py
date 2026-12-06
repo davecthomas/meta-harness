@@ -164,3 +164,20 @@ def trailers(record: dict[str, Any] | None) -> list[str]:
     if not record or not record.get("issue"):
         return []
     return [f"Meta-Harness-Issue: {record['issue']}"]
+
+
+_JIRA_ISSUE = re.compile(r"^jira:([A-Z][A-Z0-9_]*-\d+)$")
+
+
+def jira_key(record: dict[str, Any] | None) -> str:
+    """The Jira issue key the run's task works on (`VL-15005` for the issue `jira:VL-15005`), else \"\". A
+    GitHub issue or one in Muxxy's own tracker has none."""
+    match = _JIRA_ISSUE.match(str((record or {}).get("issue") or ""))
+    return match.group(1) if match else ""
+
+
+def branch_name(ref: str, record: dict[str, Any] | None, suffix: str = "") -> str:
+    """The branch a task's work is pushed to: mh/<KEY>-<ref> for a Jira issue, so the GitHub for Jira app links
+    it to the issue, else mh/<ref>. suffix, such as `-merge-2`, goes last."""
+    key = jira_key(record)
+    return f"mh/{key + '-' if key else ''}{ref}{suffix}"
