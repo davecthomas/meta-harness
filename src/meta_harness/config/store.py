@@ -13,7 +13,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from meta_harness import db
+from meta_harness import db, errors
 from meta_harness.config.kinds import KINDS, ConfigError, check_size_limits, check_task_policy
 from meta_harness.config.kinds import DEFAULT_SYSTEM_PARALLEL, SANDBOXES_ENV
 from meta_harness.config.kinds import system_parallel as kinds_system_parallel
@@ -96,6 +96,7 @@ def save(conn: psycopg.Connection, kind: str, document: dict[str, Any], who: str
     active(conn, kind)
     with conn.transaction():
         check(conn, kind, document)
+        _read_by_services(conn, kind)
         return _insert(conn, kind, document, who, note, "edit", None)
 
 
@@ -109,7 +110,19 @@ def rollback(conn: psycopg.Connection, kind: str, version: int, who: str, note: 
         if row is None:
             raise LookupError(f"{kind} has no version {version}")
         check(conn, kind, row[0])
+        _read_by_services(conn, kind)
         return _insert(conn, kind, row[0], who, note or f"rolled back to version {version}", "rollback", version)
+
+
+def _read_by_services(conn: psycopg.Connection, kind: str) -> None:
+    """Refuses a version no service would read. Services take the coding tiers from the AI models router once it
+    has one (ai_models.overlay), so a tiers version saved then changed nothing: the easy tier saved there on
+    2026-12-06 never routed a task."""
+    if kind == "tiers" and (active(conn, "ai_models")["document"].get("router")):
+        raise errors.NotNow(
+            "coding tiers are part of AI models, and services read them from there.",
+            "Save them in Configuration, AI models.",
+        )
 
 
 # The kinds whose entries, by name, reach the deployment from the shipped files: the document's key

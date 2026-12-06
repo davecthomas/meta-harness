@@ -155,7 +155,8 @@ kinds. `config.config_version` keeps every version, and `config.active` the acti
 first versions.
 
 - With `MH_CONFIG_SOURCE=db`, as in production, services read the active versions. Otherwise they read the files.
-- `ai_models` holds every model and the `router` section. Services take models from it, not from `tiers`.
+- `ai_models` holds every model and the `router` section. Services take the coding tiers from it, not from `tiers`, so a
+  save or rollback of `tiers` is refused (409) while `ai_models` has a router, and says to save in AI models.
 - The classifiers, each coding tier and each other AI job have their own `allowed` list (`config/ai_models.py`). A save
   is refused if one of them uses a model outside its list, or a list has a model the library doesn't know for that
   work. An older version's single list is converted when read. Each new list gets the models already in use there.
