@@ -27,6 +27,7 @@ from functools import cache
 from typing import Any
 
 from meta_harness import ai, db, errors, work
+from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import sizing, store
 from meta_harness.tasks import reviews
 
@@ -127,7 +128,8 @@ async def _ask(asking: work.Work, system: str, prompt: str, schema: dict[str, An
         asking,
         "write",
         f"{config['engine']}:{config['model']}",
-        system,
+        # A rule's words go into the repo's AGENTS.md, so they follow the writing rules.
+        writing_rules.after(system),
         prompt,
         schema,
         max_tokens=int(config["max_response_tokens"]),

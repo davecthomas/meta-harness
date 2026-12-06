@@ -34,6 +34,10 @@ MODEL_FACING: dict[str, set[str]] = {
     "run_service/activities.py": {"_previous", "_requested", "_checks_rule", "_findings", "_prepare_repo_task"},
     # The paths and version rules a run's prompt states.
     "issue_text.py": {"VERSION_RULE", "PATHS_RULE", "paths_rule"},
+    # The repository guidance's framing and asks, in a run's system prompt.
+    "run_service/guidance.py": {"PREAMBLE", "ADD", "write_ask", "_framed"},
+    # The lessons model's instructions.
+    "planner/lessons.py": {"LEARN_SYSTEM", "KEEP_SYSTEM"},
     # The scripted model of the zero-cost end-to-end check.
     "run_service/fake_gateway.py": {"*"},
     # A shell script an image runs.
