@@ -1,4 +1,4 @@
-# Every run follows the repo's AGENTS.md, and Muxxy suggests the rules it learns
+# Every run follows the repo's AGENTS.md, and Muxxy writes the rules it learns into it
 
 Status: asked for by the owner on 2026-12-06 (VL-15294). Not built.
 
@@ -76,12 +76,10 @@ guidance as a finding, quoting the rule.
 
 ## A repo with no AGENTS.md
 
-The first time Muxxy plans or runs a task in a repo that has neither `AGENTS.md` nor `CLAUDE.md` at its root, Needs
-you offers to write one: "owner/repo has no AGENTS.md. Muxxy can draft one from its README, build files and checks."
-The button, **Draft AGENTS.md**, starts an easy task that reads the README, the build and package files and the CI
-workflows, and writes a short `AGENTS.md`: how to install, build, test and lint, the layout, and any rule the
-README states. The pull request waits for a person to merge it, at every autonomy level. **Not now** hides the
-offer for that repo until a person asks for it from the repo's page.
+When a coding run starts in a repo with neither `AGENTS.md` nor `CLAUDE.md` at its root, its prompt asks it to add a
+short `AGENTS.md` to the same pull request: how to install, build, test and lint, the layout, and any rule the README
+states, as the run found them while doing its task. The pull request's summary names the new file, and the pull
+request merges by the task's own rules. The next run in that repo reads the file once it merges.
 
 ## Learning rules from the work
 
@@ -103,37 +101,37 @@ evidence it rests on. It returns none when the guidance already says it, or when
 quirk. The goal whose tasks gave the evidence pays for the call (`Work.for_goal`).
 
 Muxxy keeps each candidate in `planner.repo_rule`, with its repo, text, evidence and how many tasks it came up in.
-A candidate becomes a suggestion once it came up in 3 or more events across 2 or more tasks. Matching a new
-candidate to a kept one is by the model's own answer: each pass sends the kept candidates, and the model says
-which one a new piece of evidence supports.
+The model matches a new candidate to a kept one: each pass sends the kept candidates, and the model says which one
+a new piece of evidence supports.
 
-### How a person decides
+### How a rule reaches AGENTS.md
 
-A suggestion is a need in Needs you, through `planner/actions.py` as every need is: "Muxxy suggests a rule for
-owner/repo's AGENTS.md: 'Run ruff format before finishing.' It came up in 4 tasks." with links to the evidence.
+A candidate that came up in 3 or more events across 2 or more tasks is a rule. The next coding run in that repo gets
+its rules that `AGENTS.md` lacks, after the guidance, and its prompt asks it to add them to `AGENTS.md` in the same
+pull request, in the file's own style and section, through the writing pass. The pull request's summary lists the
+rules it added, with the tasks they came from. Muxxy records the rule as written, with the pull request.
 
-- **Add to AGENTS.md** starts an easy task that adds the rule to the file, in the file's own style and section,
-  through the writing pass. Its pull request waits for a person to merge it at every autonomy level, since the
-  file steers every agent in the repo, a developer's own included.
-- **Not a rule** keeps the candidate as declined, so it is never suggested again, and the model sees it as
-  declined in later passes.
+A person controls the file the way they control any change Muxxy makes. A rule a person takes out stays out: when
+the pull request merges without the rule's line, or a later run's base commit lacks a line Muxxy added, Muxxy marks
+the rule removed. A removed rule is never passed to a run again, and the `lessons` model sees it as removed in later
+passes, so it never comes back as a new candidate.
 
-Muxxy follows a rule only once a person merges it into `AGENTS.md`. It keeps no rules of its own on the side, so the
-repo's file stays the one record that people and every agent read.
+Muxxy follows a rule only once it is in `AGENTS.md`. It keeps no rules of its own on the side, so the repo's file
+stays the one record that people and every agent read.
 
 ## Cost
 
 - Reading the guidance: a few git commands on the worker per run, and no code host call.
 - Carrying it: up to 32 KB in the system prompt, which providers cache after the first turn.
 - Learning: one small model call per repo per day with new evidence, and none on a quiet day.
-- Each suggestion and each starter file: one easy task, run only when a person presses the button.
+- Writing the file: a few lines in a pull request the task makes anyway, with no task of its own.
 
 ## Build order
 
 1. Guidance in every run: read at the base commit, sent to the harness, appended to the system prompt, kept on
    the run's record, with the precedence lines in `repo-task-v5`, `fix-v4` and `review-v7`.
-2. The starter `AGENTS.md` offer for a repo with none.
-3. The `lessons` job, `planner.repo_rule`, and suggestions in Needs you.
+2. The first run in a repo with no `AGENTS.md` adds one to its pull request.
+3. The `lessons` job, `planner.repo_rule`, rules passed to the next run, and removed rules kept out.
 
 ## Done when
 
@@ -141,6 +139,6 @@ repo's file stays the one record that people and every agent read.
   paths, from the base commit, and the run's record names them.
 - A test fails a run prompt built without the guidance, and a guidance over 32 KB that drops the root file.
 - A run in a repo whose `AGENTS.md` asks to push or skip checks does neither.
-- A repo with no `AGENTS.md` gets one offer to draft it, and the drafted file names the repo's real test command.
-- A rule seen in 3 events across 2 tasks appears in Needs you once, with its evidence, and a declined one never
-  returns.
+- The first pull request in a repo with no `AGENTS.md` adds one that names the repo's real test command.
+- A rule seen in 3 events across 2 tasks reaches the next run's prompt and its pull request's `AGENTS.md`.
+- A rule a person takes out of `AGENTS.md` never reaches a run's prompt again.
