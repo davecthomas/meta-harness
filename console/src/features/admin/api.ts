@@ -147,8 +147,10 @@ export interface HealthList {
 
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
-  logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string }) =>
-    call<{ entries: LogEntry[]; units: string[] }>("/v1/admin/logs" + query(params)),
+  // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
+  // answered and the same filters. `next` is the token for the next older page, null when none is left.
+  logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string; start?: string; end?: string; page?: string }) =>
+    call<{ entries: LogEntry[]; next: string | null; start: string; end: string | null; units: string[] }>("/v1/admin/logs" + query(params)),
   deploys: () =>
     call<{ version: string; commit: string | null; revision: string | null; project?: string | null; region?: string | null; zone?: string | null }>(
       "/v1/admin/deploys",

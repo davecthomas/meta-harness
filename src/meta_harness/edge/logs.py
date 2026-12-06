@@ -21,7 +21,14 @@ from meta_harness import remote
 
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ENTRIES_LIST = "https://logging.googleapis.com/v2/entries:list"
-MAX_ENTRIES = 500
+# Entries asked for in one read: the newest page, or the next older one. Google allows 60 entries.list
+# requests a minute for each project, so the page reads an older page only when someone scrolls to it.
+PAGE_SIZE = 500
+# Reads one request makes while Google answers with a token and no entries, as it may while it searches a long
+# stretch: enough to cross a quiet stretch, few enough that one request cannot use up the project's minute.
+EMPTY_TRIES = 5
+# The longest time range a link may name. Google keeps nothing from before the project's log retention.
+MAX_MINUTES = 366 * 24 * 60
 # The units whose logs the page offers, and the edge.
 UNITS = (
     "mh-events",
@@ -44,8 +51,29 @@ class LogsError(errors.OutsideError, RuntimeError):
     pass
 
 
-def log_filter(project: str, unit: str | None, severity: str | None, since: datetime, q: str | None) -> str:
-    """The Cloud Logging filter for one unit (or every one, and the edge), a lowest severity, a start and text."""
+class LogsLimited(LogsError):
+    """Google's limit of entries.list requests a minute for the project is reached, after the edge's own retries.
+
+    It answers 409, which the console does not repeat: the console repeats a 429 or a 502, and each repeat would
+    spend more of the same minute's limit."""
+
+    answers_with = 409
+
+
+class BadRange(errors.YoursToFix, ValueError):
+    """A custom time range that cannot be read: its end is not after its start."""
+
+
+def log_filter(
+    project: str,
+    unit: str | None,
+    severity: str | None,
+    since: datetime,
+    q: str | None,
+    until: datetime | None = None,
+) -> str:
+    """The Cloud Logging filter for one unit (or every one, and the edge), a lowest severity, a start, an end and
+    text. A page token is good only with the filter it came from, so the same arguments give the same text."""
     vm = f'logName="projects/{project}/logs/mh_journald"'
     edge = 'resource.type="cloud_run_revision" AND resource.labels.service_name="mh-edge"'
     if unit == EDGE:
@@ -55,6 +83,8 @@ def log_filter(project: str, unit: str | None, severity: str | None, since: date
     else:
         source = f'(({vm} AND jsonPayload._SYSTEMD_UNIT=~"^mh-") OR ({edge}))'
     parts = [source, f'timestamp>="{since.astimezone(timezone.utc).isoformat()}"']
+    if until:
+        parts.append(f'timestamp<"{until.astimezone(timezone.utc).isoformat()}"')
     if severity:
         parts.append(f"severity>={severity}")
     if q:
@@ -141,15 +171,37 @@ def entry_row(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def time_range(
+    minutes: int, start: datetime | None = None, end: datetime | None = None
+) -> tuple[datetime, datetime | None]:
+    """The start and end a read covers: the last `minutes`, or from `start` to `end` (no end: up to now). A time
+    with no zone is UTC. Raises BadRange when the end is not after the start."""
+    start, end = (t.replace(tzinfo=timezone.utc) if t and not t.tzinfo else t for t in (start, end))
+    since = (start or datetime.now(timezone.utc) - timedelta(minutes=minutes)).astimezone(timezone.utc)
+    until = end.astimezone(timezone.utc) if end else None
+    if until and until <= since:
+        raise BadRange("The time range ends before it starts.", "Choose an end after the start.")
+    return since, until
+
+
 async def read_logs(
     unit: str | None,
     severity: str | None,
-    minutes: int,
+    since: datetime,
     q: str | None,
+    *,
+    until: datetime | None = None,
+    page: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     project: str | None = None,
-) -> list[dict[str, Any]]:
-    """Up to MAX_ENTRIES entries, newest first. Raises LogsError with Cloud Logging's or the metadata server's reason."""
+) -> dict[str, Any]:
+    """One page of entries, newest first, and the token for the next older page (None when none is left).
+
+    `page` is a token an earlier read returned, given with the same unit, severity, start, end and text, as
+    Google requires. While Google answers with a token and no entries, the read goes on, up to EMPTY_TRIES pages,
+    so one request never spins. Raises LogsLimited when Google's request limit is reached, and LogsError with
+    Cloud Logging's or the metadata server's reason.
+    """
     if unit and unit != EDGE and unit not in UNITS:
         raise LogsError(f"no unit {unit}: the units are {', '.join(UNITS)} and {EDGE}")
     if severity and severity not in SEVERITIES:
@@ -157,7 +209,6 @@ async def read_logs(
     project = project or environment.MH_PROJECT()
     if not project:
         raise LogsError("MH_PROJECT is not set here, so there is no project to read logs from")
-    since = datetime.now(timezone.utc) - timedelta(minutes=minutes)
     async with remote.connect("google cloud", transport=transport, repeat=retrying.always) as cloud:
         try:
             token = await cloud.get(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
@@ -165,14 +216,27 @@ async def read_logs(
             raise LogsError("no Google credentials here: the metadata server did not answer") from err
         except remote.Refused as err:
             raise LogsError(f"the metadata server gave no token ({err.status})") from err
-        body = {
+        body: dict[str, Any] = {
             "resourceNames": [f"projects/{project}"],
-            "filter": log_filter(project, unit, severity, since, q),
+            "filter": log_filter(project, unit, severity, since, q, until),
             "orderBy": "timestamp desc",
-            "pageSize": MAX_ENTRIES,
+            "pageSize": PAGE_SIZE,
         }
-        try:
-            found = await cloud.post(ENTRIES_LIST, json=body, headers=remote.bearer(token["access_token"]))
-        except remote.Refused as err:
-            raise LogsError(f"Cloud Logging answered {err.status}: {capped(err.detail)}") from err
-    return [entry_row(e) for e in (found or {}).get("entries", []) if not blank_line(e)]
+        rows: list[dict[str, Any]] = []
+        for _ in range(EMPTY_TRIES):
+            if page:
+                body["pageToken"] = page
+            try:
+                found = await cloud.post(ENTRIES_LIST, json=body, headers=remote.bearer(token["access_token"]))
+            except remote.Refused as err:
+                if err.status == 429:
+                    raise LogsLimited(
+                        "Google's limit of 60 log reads a minute for this project is reached.",
+                        "The entries shown stay. Wait a minute, then scroll or change a filter to read more.",
+                    ) from err
+                raise LogsError(f"Cloud Logging answered {err.status}: {capped(err.detail)}") from err
+            rows = [entry_row(e) for e in (found or {}).get("entries", []) if not blank_line(e)]
+            page = (found or {}).get("nextPageToken") or None
+            if rows or not page:
+                break
+    return {"entries": rows, "next": page}

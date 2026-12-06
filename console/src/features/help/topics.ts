@@ -795,7 +795,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["[Logs](/sysadmin/logs)", "Up to 500 entries from Muxxy's services, with the newest first. Choose a service, severity or time, or search for text. Turn on Follow to keep the list up to date."],
+          ["[Logs](/sysadmin/logs)", "Entries from Muxxy's services, with the newest first. Scroll down to load older entries, until the page says there are none. Choose a service, severity or time, or search for text. For a time the list doesn't offer, choose Custom and set From and To. Turn on Follow to add new entries at the top. Cloud Logging keeps logs for 30 days unless its retention was changed, so older entries can't be read. Google allows 60 log reads a minute. If the page reaches that, it says so and keeps what it loaded."],
           ["[Audit](/sysadmin/audit)", "Changes by people shows configuration saves, kill switch changes, invitations, role changes and ended access. Decisions by AI shows how tasks were assigned to models, reviewed and helped when stuck. It covers your goals and tasks with no goal."],
           ["[Deploys](/sysadmin/deploys)", "The version and commit that are running, and a link to the deploy runs."],
           ["[Reviewer findings](/sysadmin/reviewers)", "The number of problems each review model found, and how many were fixed, not fixed, dismissed or not checked again. To choose other reviewers, open [AI models](/config?kind=ai_models)."],
