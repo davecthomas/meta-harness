@@ -103,6 +103,10 @@ export interface PlanAsk {
   review_again?: { says: string; action: "review_plan"; label: string } | null;
   // While the planner drafts: what happens next at the goal's autonomy.
   note?: string;
+  // A yolo goal's plan that holds nothing for its owner: Muxxy takes each step itself, so no decision is drawn.
+  quiet?: boolean;
+  // When the plan's first stage starts, for the line beside it.
+  starts?: string;
 }
 
 export interface PlanGlance {
@@ -134,6 +138,8 @@ export interface PlanReviewShown {
   state: "running" | "done" | "partial" | "failed" | "canceled";
   version: number;
   task_id: string | null;
+  // False for a review that could not start: its summary says why, and what to do.
+  started?: boolean;
   summary: string;
   findings: PlanFinding[];
   counts: { found: number; fixed: number; open: number; advice: number; dismissed: number };

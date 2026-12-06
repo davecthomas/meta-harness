@@ -196,13 +196,22 @@ def register(
         suggestion = suggestions.current(goal["id"])
         glance = plan_view.glance(goal, plan, *_limits(goal)) if plan else None
         review = plan_review.current(goal["id"])
+        stands = plan_review.standing(goal, plan) if plan else plan_review.NONE
         yolo_stop = None
         if goal.get("autonomy") == yolo.YOLO and plan and not goal.get("plan_task_id"):
             yolo_stop = planning_spend.refusal(goal, planning.settings(), tasks, events)
         asks = actions.plan_decision(
             goal,
-            # Marked when its review is about to start, so the decision asks nothing in that moment.
-            {**plan, "review_due": plan_review.due(goal, plan), "approving": approval["approving"]} if plan else plan,
+            # Marked with where its review stands: about to start, so the decision asks nothing in that
+            # moment, or owed and not read through, so the decision offers the review first.
+            {
+                **plan,
+                "review_due": stands == plan_review.DUE,
+                "review_unfinished": stands == plan_review.UNFINISHED,
+                "approving": approval["approving"],
+            }
+            if plan
+            else plan,
             glance,
             suggestion,
             _planning_usd(),
@@ -311,7 +320,11 @@ def register(
                         plans.dismiss_gap(conn, goal_id, latest["version"], gap, who)
 
         await asyncio.to_thread(answered)
-        await planning.start(goal, tasks, events, who, note=note, issues=await issues_of(goal))
+        # A person pressed Plan again, or Muxxy did for a yolo goal: its own run, held to what planning may
+        # spend on the goal without asking.
+        await planning.start(
+            goal, tasks, events, who, note=note, issues=await issues_of(goal), unasked=who == plan_review.PLANNER
+        )
         return await asyncio.to_thread(shown, load(goal_id))
 
     @app.post("/v1/goals/{goal_id}/suggestion/accept")
@@ -348,8 +361,15 @@ def register(
         still = plan_review.open_blocking(goal_id)
         if not still:
             raise errors.NotNow("the review has no open problem to fix. Approve the plan, or plan again")
+        # As Plan again: a person's press, or Muxxy's own run for a yolo goal.
         await planning.start(
-            goal, tasks, events, who, note=plan_review.revision_note(still), issues=await issues_of(goal)
+            goal,
+            tasks,
+            events,
+            who,
+            note=plan_review.revision_note(still),
+            issues=await issues_of(goal),
+            unasked=who == plan_review.PLANNER,
         )
         ids = [f["id"] for f in still]
         await asyncio.to_thread(plan_review.settle, goal_id, ids, plan_review.REVISED)

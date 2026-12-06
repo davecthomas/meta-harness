@@ -1,0 +1,69 @@
+"""What a planning goal waits on, and so what the planner does for it at each pass.
+
+A goal in planning waits on exactly one thing, and `waits_on` says which from the goal's records. The planner's
+pass, the plan's page and YOLO read this one answer. Each used to work it out from which fields were empty, and
+"planning, with no planning task" read the same for a goal whose first run never started as for one whose plan
+was saved and waited for its review. The planner then started a new planning run for a finished plan at every
+pass, before the review or the approval had their turn (VL-15333).
+
+    FIRST_RUN   no plan and nothing writing one: the planner starts the goal's first planning run
+    CHOICE      the same, and its owner has yet to choose among issues that are not ready (ready.py)
+    DRAFT       a planning task is writing the plan: the planner collects it when it ends
+    APPROVING   an approval is creating the plan's tasks
+    REVIEWING   a second model is reading the newest version: the planner collects what it finds
+    REVIEW_DUE  the newest version is owed a review that has not started: the planner starts it now
+    DECISION    the plan waits for its decision, which is its owner's, or Muxxy's for a yolo goal (yolo.py)
+
+Only FIRST_RUN and CHOICE start a planning run with nobody asking, and only while the goal has no plan at all.
+Every other planning run is asked for by a person or by a step that is bounded (planning_spend.py).
+"""
+
+from meta_harness import db, work
+from meta_harness.planner import plan_review, plans, ready
+
+NOT_PLANNING = ""
+FIRST_RUN, CHOICE, DRAFT, APPROVING = "first_run", "choice", "draft", "approving"
+REVIEWING, REVIEW_DUE, DECISION = "reviewing", "review_due", "decision"
+# Every state a planning goal rests in, for the test that leaves each one alone and finds nothing started.
+STATES = (FIRST_RUN, CHOICE, DRAFT, APPROVING, REVIEWING, REVIEW_DUE, DECISION)
+# The states in which the planner starts the goal's first planning run.
+STARTS_FIRST_RUN = (FIRST_RUN, CHOICE)
+
+
+def waits_on(goal: dict, plan: dict | None, review: str, choosing: bool, approving: bool = False) -> str:
+    """What the goal waits on, from its records. plan: its newest version, or None. review: where that
+    version's review stands (plan_review.standing). choosing: its owner has yet to choose among issues that
+    are not ready. approving: an approval of the plan is running."""
+    if goal.get("status") != "planning":
+        return NOT_PLANNING
+    if goal.get("plan_task_id"):
+        return DRAFT
+    if plan is None:
+        return CHOICE if choosing else FIRST_RUN
+    if approving:
+        return APPROVING
+    if review == plan_review.RUNNING:
+        return REVIEWING
+    if review == plan_review.DUE:
+        return REVIEW_DUE
+    return DECISION
+
+
+def now(goal: dict) -> str:
+    """What the goal waits on now (waits_on), read from its records."""
+    if goal.get("status") != "planning":
+        return NOT_PLANNING
+    if goal.get("plan_task_id"):
+        return DRAFT
+    with db.session(work.current(), autocommit=True) as conn:
+        plan = plans.latest(conn, goal["id"])
+        approving = plans.approval(conn, goal["id"])["approving"] if plan else False
+    if plan is None:
+        return waits_on(goal, None, plan_review.NONE, ready.waits_for_choice(goal["id"]))
+    return waits_on(goal, plan, plan_review.standing(goal, plan), False, approving)
+
+
+def first_run_missing(goal: dict) -> bool:
+    """Whether the goal's first planning run has not started: it is planning, with no plan and nothing writing
+    one. The one test for starting a planning run nobody asked for at that moment."""
+    return now(goal) in STARTS_FIRST_RUN

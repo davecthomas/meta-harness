@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import db
-from meta_harness.planner import plans, ready, store
+from meta_harness.planner import plan_pass, ready, store
 
 MAX_REFS = 500
 
@@ -26,10 +26,7 @@ class StatusesIn(BaseModel):
 
 def waits_to_plan(goal: dict) -> bool:
     """Whether the goal's first planning run has not started, so it starts once its issues are chosen."""
-    if goal["status"] != "planning" or goal.get("plan_task_id"):
-        return False
-    with db.connect(autocommit=True) as conn:
-        return plans.latest(conn, goal["id"]) is None
+    return plan_pass.first_run_missing(goal)
 
 
 def register(

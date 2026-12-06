@@ -132,12 +132,6 @@ def check_settings() -> None:
         raise RuntimeError(f"the planning configuration ({PLANNER_CONFIG_PATH.name}'s planning): {'; '.join(reasons)}")
 
 
-def start_missed(goal: dict, waits_for_choice: bool) -> bool:
-    """Whether a planning goal's planning task never started: one whose start failed, or that was saved without
-    one. The planner starts it again on each pass until it starts, since nothing else would."""
-    return goal.get("status") == "planning" and not goal.get("plan_task_id") and not waits_for_choice
-
-
 def goal_label(goal: dict) -> str:
     """The label a feature goal with none of its own gets: its plan's issues carry it, and the operator can
     put it on more issues by hand."""
@@ -369,18 +363,24 @@ async def start(
     issues: list[Issue] | None = None,
     external_ref: str | None = None,
     record: bool = True,
-    unasked: bool = False,
+    *,
+    unasked: bool,
 ) -> dict:
     """Starts the goal's planning task and records it on the goal, with the issues it was given to plan over
     (issues: those the goal already has). Returns the task. A suggested fix's planning task (suggestions.py)
     passes its own external_ref and record=False: the goal's plan is not being redrafted, so nothing waits on
     it. unasked: the planner starts this run itself, so it is refused once planning has spent what it may on
-    the goal without asking (planning_spend.py).
+    the goal without asking (planning_spend.py). Every caller says which it is: a run the planner started was
+    once recorded as its owner's, and no limit counted it. Whoever asked, no run starts for a goal that has
+    started more planning runs in the last hour than any goal should (planning_spend.runaway).
 
     Raises:
-        PlanError: The task could not be started, or the planner may not start one of its own now.
+        PlanError: The task could not be started, or no planning run may start for the goal now.
     """
     config = settings()
+    if why := await asyncio.to_thread(planning_spend.runaway, goal["id"], tasks):
+        log.error("goal %s: no planning run was started: %s", goal["id"], why, extra={"problem": "defect"})
+        raise PlanError(why)
     if unasked:
         why = await asyncio.to_thread(planning_spend.refusal, goal, config, tasks, events)
         if why:

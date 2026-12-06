@@ -390,7 +390,8 @@ export function TaskPage() {
             )],
             ...taskTimeFacts(task.created_at, events, !!task.ended),
             ["Repo", <Code>{task.repo}</Code>],
-            ["Issue", <IssueLink issueRef={task.external_ref} />],
+            // A planner task works for its goal, not an issue: its ref is Muxxy's own, so it shows none.
+            ...(planner ? [] : [["Issue", <IssueLink issueRef={task.external_ref} />] as [string, React.ReactNode]]),
             ...(task.goal_id ? [["Goal", <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm" ff={goalName ? undefined : "monospace"}>{goalName ?? task.goal_id}</Anchor>] as [string, React.ReactNode]] : []),
             ["Pull request", task.pr_url ? <Group gap="xs"><PrLink url={task.pr_url} /><OpeningSummaryBadge events={events} /></Group> : <Text size="sm" c="dimmed">None yet</Text>],
             ...provenanceFacts(events),
