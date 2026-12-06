@@ -240,6 +240,25 @@ choice for the signature from then on. A problem with a chosen kind, or dismisse
 week, so the choice holds when it comes back. The page lists those quiet problems apart, folded, where a
 sysadmin can give the kind back to the rules or undo the dismissal, as on any card.
 
+## Ranked moves
+
+A card's buttons are its moves, and the planner orders them best first (`health/moves.py`), as the Task Manager
+orders a task's moves. Each move gets the chance that it is the right one:
+
+- **Fix it**: the chance a fix holds, times how much the problem needs one. The chance is the share of Muxxy's
+  fixes that held in this deployment (verified a day after their deploy, against those that came back or whose goal
+  ended with nothing merged), starting from even odds while few are known, and halved for each fix of this problem
+  that did not hold. A high defect needs a fix fully, a normal one by how often it happened in the last day, and one
+  quiet for a day hardly at all.
+- **File issue**: a share of Fix it's chance, so Fix it, which files too, always comes before it.
+- **Dismiss**: the chance the problem needs no fix.
+
+The first move is the recommended one and is drawn filled. Above the buttons the card says the facts the order came
+from (`why_first`): how often the problem happened in the last day, how Muxxy's fixes have held, and whether this
+one's last fix did. Fix it says the most its goal may spend (`starting.ceiling`). One move offered alone has no
+recommendation and no reason. Reading is never a move: Open logs is a link beside what a service logged, with the
+technical details, and is never ranked. The same facts always give the same order.
+
 ## Needs you
 
 `for_problems` no longer adds anything to Needs you. A problem reaches it only as a decision, through
@@ -247,8 +266,8 @@ sysadmin can give the kind back to the rules or undo the dismissal, as on any ca
 
 | Action | When | Label (`ASKS`) |
 |---|---|---|
-| `file_health_issue` | A high `defect` is `suggested` and `file_issues` is `ask`, or `automatic` and a pass failed to file it or left it unfiled | "File the issue" |
-| `start_health_goal` | A high `defect` is `filed`, and `auto_start` is `off` or a limit stopped the start; or a problem of any priority is `filed` again after it regressed, or after its fix's deploy never passed | "Fix it" |
+| `file_health_issue` | A high `defect` is `suggested`, and `file_issues` is `ask` while no fix may start for it (the settings or the task slots stop one, or it is a pattern or the health code's own), or `automatic` and a pass failed to file it or left it unfiled | "File an issue" |
+| `start_health_goal` | A high `defect` is `suggested`, `file_issues` is `ask` and a fix may start: the ask is the move most likely to end it (Ranked moves), one button that files it and starts its fix, saying what that may spend. Or a high `defect` is `filed`, and `auto_start` is `off` or a limit stopped the start; or a problem of any priority is `filed` again after it regressed, or after its fix's deploy never passed | "Fix it" |
 | `review_health_fix` | A sysadmin goal's plan or pull request waits for the sysadmin | As for any goal's plan or review |
 
 A `setup` problem is not a new action. When its remedy already has one (`grant_github`, `fix_setting`), Needs
@@ -317,7 +336,7 @@ and a comment at each status change.
 
 ## Summaries
 
-Every defect and every outage gets a summary while it stays undismissed, whatever its priority or state: two or
+Every problem gets a summary while it stays undismissed, whatever its kind, priority or state: two or
 three short sentences in plain words on what broke and who or what it affects (`store.summarized`). Summaries go on
 while filing or System health is off. A problem that stops qualifying loses its summary.
 

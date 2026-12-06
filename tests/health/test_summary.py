@@ -99,9 +99,12 @@ def _run(model: Model, at=NOW, health=HEALTH) -> list[str]:
 
 
 def _seed(conn: psycopg.Connection) -> None:
-    """One high defect, and beside it a problem that is no defect: someone's work, which gets no summary."""
+    """One high defect, and beside it a problem a sysadmin dismissed for good, which gets no summary."""
     _seed_both(conn)
-    conn.execute("UPDATE planner.health_problem SET kind_chosen = 'work', kind = 'work' WHERE signature = 'sig-quiet'")
+    conn.execute(
+        "UPDATE planner.health_problem SET state = 'dismissed', dismissed_for = 'good', dismissed_at = now(), "
+        "dismissed_by = 'root@example.com', dismissed_reason = 'known' WHERE signature = 'sig-quiet'"
+    )
 
 
 def _row(conn: psycopg.Connection, signature: str = "sig-loud") -> dict:
@@ -120,7 +123,7 @@ def _file(tracker: Tracker, model: Model) -> None:
     asyncio.run(filing.file("sig-loud", tracker, Emitted(), "root@example.com", HEALTH, model.transport(), NOW))
 
 
-def test_a_defect_gets_a_summary_and_a_next_step_on_its_card_and_other_kinds_get_none(conn, offline):
+def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_one_gets_none(conn, offline):
     _seed(conn)
     model = Model()
     assert _run(model) == ["sig-loud"]
@@ -129,13 +132,19 @@ def test_a_defect_gets_a_summary_and_a_next_step_on_its_card_and_other_kinds_get
     # The next step is code's, worked out from where the problem stands when it is shown.
     store.final(shown, False, "", "off")
     assert shown["next_step"] == "A sysadmin can file an issue for it here, so a fix can start."
-    # Someone's work is no defect, so it has none, and the card says nothing of one.
+    # The dismissed problem has none, and the card says nothing of one.
     quiet = store.one(conn, "sig-quiet", NOW)
     store.final(quiet, False, "", "off")
     assert (quiet["summary"], quiet["next_step"]) == ("", "")
     assert SAID in offline
-    # A problem that stops qualifying loses its summary: here its kind changed to work.
+    # Every kind reads in plain words, each with its own next step: here the defect is someone's work.
     conn.execute("UPDATE planner.health_problem SET kind_chosen = 'work', kind = 'work' WHERE signature = 'sig-loud'")
+    work = store.one(conn, "sig-loud", NOW)
+    store.final(work, False, "", "off")
+    assert work["summary"] == SAID
+    assert work["next_step"] == "It belongs to the work it names, whose own page says what that work waits for."
+    # A problem that stops qualifying loses its summary: here it is dismissed.
+    conn.execute("UPDATE planner.health_problem SET state = 'dismissed' WHERE signature = 'sig-loud'")
     assert store.one(conn, "sig-loud", NOW)["summary"] == ""
     assert _run(Model()) == [] and _row(conn)["summary"] is None
 

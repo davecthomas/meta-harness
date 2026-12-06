@@ -272,7 +272,7 @@ def test_fix_it_on_a_suggested_defect_files_it_then_starts_the_goal(
             "UPDATE planner.health_problem SET state = 'suggested', issue_ref = NULL WHERE signature = %s", (signature,)
         )
     row = next(p for p in client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"])
-    assert row["buttons"] == ["file_issue", "fix_it", "dismiss", "open_logs"]
+    assert row["buttons"] == ["fix_it", "file_issue", "dismiss", "open_logs"]
     called: list[str] = []
 
     async def fake_file(sig: str, *_: Any, **__: Any) -> dict[str, Any]:

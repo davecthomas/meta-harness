@@ -1,6 +1,6 @@
 """A few plain sentences on a problem that needs Muxxy (docs/specs/system-health.md, Summaries).
 
-Every defect and every outage that is not dismissed (store.summarized) gets a summary: two or
+Every problem that is not dismissed, of any kind (store.summarized), gets a summary: two or
 three short sentences in plain words on what broke and who or what it affects. What happens next is code's
 (store.next_step), worked out from where the problem stands when it is shown. The card shows the summary above the
 log line, and its issue opens with it (health/filing.py). A problem that stops qualifying loses its summary.

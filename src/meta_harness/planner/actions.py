@@ -815,7 +815,9 @@ def waits_out(problem: dict, health: "outside.Health | None") -> bool:
     return last <= state.recovered_at
 
 
-def for_health(found: list[dict], filing: str = "off", slots: str = "", auto_start: str = "off") -> list[dict]:
+def for_health(
+    found: list[dict], filing: str = "off", slots: str = "", auto_start: str = "off", fix_most: str = ""
+) -> list[dict]:
     """What System health asks of the sysadmin. found: the Health page's rows (health/store.listed). filing: how
     suggested defects are filed now (health/filing.mode): ask, automatic or off. slots: why the task policy keeps
     no task slot for System health's goals (health/fixing.slots_refusal), empty when it keeps some. auto_start: the
@@ -850,7 +852,10 @@ def for_health(found: list[dict], filing: str = "off", slots: str = "", auto_sta
             to_fix.append(problem)
         elif problem.get("kind") == "defect" and problem.get("priority") == "high":
             waits = problem.get("state") == "suggested"
-            if waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
+            if waits and filing == "ask" and fix_most and not slots and _fixable(problem):
+                # The move most likely to end it (health/moves.py): one press files it and starts its fix.
+                to_fix.append({**problem, "fix_most": fix_most})
+            elif waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
                 to_file.append(problem)
             elif filing != "off" and "fix_it" in (problem.get("buttons") or []):
                 state = problem.get("auto_start") or {}
@@ -982,6 +987,14 @@ def _what_broke(problem: dict) -> str:
     return f"The {problem.get('service') or 'a service'} logged this {times} in the last {span}: {message}."
 
 
+def _fixable(problem: dict) -> bool:
+    """Whether Fix it may start a goal for a suggested problem: a defect that is no pattern across tasks and was
+    not logged by the health code itself (health/store.py)."""
+    from meta_harness.health import store as health_store
+
+    return problem.get("kind") == "defect" and not health_store.own(problem) and not health_store.pattern(problem)
+
+
 def file_need(problem: dict) -> dict:
     """A high suggested defect as an action whose button files it as an issue. Its signature is the problem's,
     which the button files. One automatic filing failed for says why."""
@@ -1028,6 +1041,8 @@ def fix_need(problem: dict) -> dict:
             else f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}."
         )
         what = f"{unshipped} Its issue is open again. Start a goal to fix it, or dismiss it."
+    elif most := str(problem.get("fix_most") or ""):
+        what = f"{_what_broke(problem)} Fix it files its issue and starts a goal to fix it, which may spend {most}."
     elif held := str(problem.get("held") or "").strip().rstrip("."):
         what = f"{_what_broke(problem)} Its issue is filed, and its fix did not start on its own: {held}."
     else:

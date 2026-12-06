@@ -288,15 +288,18 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
         conn.execute("UPDATE planner.health_sighting SET count = 30 WHERE signature = 'sig-err'")
         store.refresh(conn)
     row = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"][0]
-    assert row["buttons"] == ["file_issue", "fix_it", "dismiss", "open_logs"] and row["issue"] is None
-    # The high defect is asked of the sysadmin alone, with a button that files it.
+    assert row["buttons"] == ["fix_it", "file_issue", "dismiss", "open_logs"] and row["issue"] is None
+    # The high defect is asked of the sysadmin alone, with the move most likely to end it: one button that files
+    # it and starts its fix, saying what that may spend.
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
-    [need] = [n for n in needs if n["action"] == "file_health_issue"]
-    assert (need["signature"], need["asks"]) == ("sig-err", "File an issue")
+    [need] = [n for n in needs if n["action"] == "start_health_goal"]
+    assert (need["signature"], need["asks"]) == ("sig-err", "Fix it")
     assert "30 times in the last day" in need["what"]
+    assert "Fix it files its issue and starts a goal to fix it, which may spend up to $" in need["what"]
+    assert not any(n["action"] == "file_health_issue" for n in needs)
     assert not any(n["action"] == "check_health" and n["signature"] == "health:high" for n in needs)
     ana = client.get("/v1/needs", headers=_as("ana@example.com")).json()["needs"]
-    assert not any(n["action"] == "file_health_issue" for n in ana)
+    assert not any(n["action"] in ("file_health_issue", "start_health_goal") for n in ana)
     done = client.post("/v1/sysadmin/health/sig-err/file", headers=ROOT)
     assert done.status_code == 200, done.text
     assert (done.json()["ref"], done.json()["state"]) == ("jira:VL-9", "filed")

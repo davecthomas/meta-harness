@@ -59,8 +59,8 @@ export interface HealthProblem {
   dismissed: { for: string; until: string | null; reason: string; by: string } | null;
   // What the Logs page searches for to show it.
   search: string;
-  // A few plain sentences on what broke and what it affects, for a defect or an outage that needs Muxxy; empty
-  // until the planner writes one, and while the problem does not qualify.
+  // A few plain sentences on what broke and what it affects, for every problem not dismissed; empty until the
+  // planner writes one.
   summary: string;
   // What happens next, written by the planner from where the problem stands now; shown with a summary.
   next_step: string;
@@ -68,8 +68,13 @@ export interface HealthProblem {
   pattern?: boolean;
   // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.
   attention: boolean;
-  // The buttons its row offers, decided by the planner from its state and whether filing is on.
+  // The buttons its row offers, best first, as the planner ranks them (health/moves.py).
   buttons: ("file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
+  // The move the planner recommends, the facts it chose it from, and what a move may spend; empty when one move
+  // is offered alone.
+  recommended?: string;
+  why_first?: string;
+  spends?: Record<string, string>;
   // Why Fix it is off on a card that would offer it, with what to turn on; null when it is on or not offered.
   fix_off: string | null;
   // When the fix its goal is working on may merge (7 PM Chicago time): fixes merge in off hours. Empty in them.
