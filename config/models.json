@@ -2,9 +2,15 @@
   "router": {
     "tiers": [
       {
-        "name": "standard",
-        "description": "Most work: a feature or fix in one service or one part of the console, with clear acceptance checks, even when it touches several files, their tests and the docs. Also anything smaller: config, copy, a one-file edit.",
+        "name": "easy",
+        "description": "Config, copy, a one-file edit.",
         "models": ["harness:pi-lean/claude:claude-sonnet-5-5", "harness:pi-lean/openai-responses:gpt-5.6-luna", "harness:pi-lean/claude:claude-opus-5-5"],
+        "thinking": "low"
+      },
+      {
+        "name": "standard",
+        "description": "Most work: a feature or fix in one service or one part of the console, with clear acceptance checks, even when it touches several files, their tests and the docs.",
+        "models": ["harness:pi-lean/claude:claude-opus-5-5", "harness:pi-lean/openai-responses:gpt-5.6-luna", "harness:pi-lean/claude:claude-sonnet-5-5"],
         "thinking": "medium"
       },
       {
