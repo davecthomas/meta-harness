@@ -616,14 +616,19 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
         written_true(written, found)
     except UpdateError as err:
         # One more try, told what was wrong. A second update that says the same is not posted.
-        log.warning("goal %s: %s", goal["id"], err)
+        log.warning("goal %s: %s", goal["id"], err, extra={"problem": "outside"})
         corrected = {**found, "correction": "Your last draft said the goal was done. It is not: say what is left."}
         written = await (writer or write_update)(corrected, before)
         try:
             written_true(written, found)
         except UpdateError as again:
             # Twice wrong: the update is written from the facts alone, so the page still says where the goal is.
-            log.warning("goal %s: %s. The update is written from the facts instead", goal["id"], again)
+            log.warning(
+                "goal %s: %s. The update is written from the facts instead",
+                goal["id"],
+                again,
+                extra={"problem": "outside"},
+            )
             written = from_facts(found, written.model, written.usd_cost)
     if not written.headline or not written.body:
         raise UpdateError("the model wrote an empty update")

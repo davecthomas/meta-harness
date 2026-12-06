@@ -263,7 +263,10 @@ def _manager_raise(task: dict) -> dict | None:
         return raise_limit.for_page(task, goal)
     except Exception:  # noqa: BLE001 - the owner keeps the hold's buttons
         log.warning(
-            "task %s: whether the Task Manager raises its limit could not be read", task.get("id"), exc_info=True
+            "task %s: whether the Task Manager raises its limit could not be read",
+            task.get("id"),
+            exc_info=True,
+            extra={"problem": "defect"},
         )
         return None
 
@@ -327,9 +330,15 @@ def create_app(
                 # A problem's mark is its newest sighting's, so each mark has its own line (and so its own problem
                 # in System health): one line for both let a failed task make a pattern across tasks fixable.
                 if task["status"] == "failed":
-                    # Left unmarked: the task service cannot tell a task's own failure from a bug in Muxxy, and
-                    # the workflow's log can.
-                    log.error("task %s failed (was %s): %s", task["id"], previous, task["status_reason"])
+                    # The task's own failure, which its page shows. One that fails across many tasks is Muxxy's
+                    # (health/rules.py WORK_SPREAD), and the workflow's log names a bug in Muxxy itself.
+                    log.error(
+                        "task %s failed (was %s): %s",
+                        task["id"],
+                        previous,
+                        task["status_reason"],
+                        extra={"problem": "work"},
+                    )
                 else:
                     # A task's own outcome is work (docs/technical-design.md).
                     log.warning(
@@ -911,7 +920,7 @@ def create_app(
             task, previous = store.set_status(conn, task_id, body.status, body.reason, **fields)
         emit_status(task, previous, who.actor)
         if task["waiting_on"] == "budget" and before.get("waiting_on") != "budget":
-            log.warning("task %s is held for budget: %s", task_id, task["status_reason"])
+            log.warning("task %s is held for budget: %s", task_id, task["status_reason"], extra={"problem": "work"})
             events.emit("budget_hold", {"reason": task["status_reason"] or ""}, task_id=task_id, actor=who.actor)
         # A review held before its fix run, or a round waiting for the verdict of the operator who took it over.
         if task["waiting_on"] in ("review", "operator_review") and before.get("waiting_on") != task["waiting_on"]:

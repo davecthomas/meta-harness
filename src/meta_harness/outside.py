@@ -579,7 +579,11 @@ def _shared(now: float) -> list[Seen]:
                 )
             )
     except Exception as err:  # noqa: BLE001 - unreadable is the same as none: this service's own still count
-        log.warning("the shared record of outside systems could not be read; it is read again shortly: %s", err)
+        log.warning(
+            "the shared record of outside systems could not be read; it is read again shortly: %s",
+            err,
+            extra={"problem": "outside"},
+        )
         found = _remote[1] if _remote is not None else []
     _remote = (now, found)
     return found
@@ -610,7 +614,11 @@ async def health(now: float | None = None) -> Health:
     try:
         page = await _status_page()
     except Exception as err:  # noqa: BLE001 - an unread status page reads as up
-        log.warning("GitHub's status page could not be read, so GitHub is taken as up; it is read again: %s", err)
+        log.warning(
+            "GitHub's status page could not be read, so GitHub is taken as up; it is read again: %s",
+            err,
+            extra={"problem": "outside"},
+        )
         page = {}
     listed = {system.id for system in SYSTEMS if system.component and system.component in page}
     with _lock:

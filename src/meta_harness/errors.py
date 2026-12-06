@@ -69,7 +69,8 @@ class YoursToFix(MuxxyError):
 
     kind = YOURS
     answers_with = 422
-    marks = None
+    # A person's request Muxxy refused, and told them why: never a problem of Muxxy's (problems.PERSON).
+    marks = "person"
     retried = False
 
 
@@ -99,8 +100,8 @@ class OutsideError(MuxxyError):
 
     kind = OUTSIDE
     answers_with = 502
-    # Muxxy Health sorts another system's failure itself, from outages and how far it spread (health/rules.py).
-    marks = None
+    # Another system failed: Muxxy's own defect only while it goes on past the sysadmin's lines (health/rules.py).
+    marks = "outside"
 
 
 class Fault(MuxxyError):

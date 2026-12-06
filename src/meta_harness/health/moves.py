@@ -178,8 +178,10 @@ def rank(problem: dict[str, Any], fixes: Record) -> None:
     offered = [b for b in MOVES if b in problem["buttons"]]
     problem["buttons"] = offered + [b for b in problem["buttons"] if b not in MOVES]
     first = pick(problem, offered, fixes)
-    # Every card that offers a move fills one; one move alone needs no reason.
-    problem["recommended"] = first
-    problem["why_first"] = why(first, problem, fixes) if len(offered) > 1 else ""
+    # A problem Muxxy fixes on its own asks nothing of the sysadmin, so no button is filled; its card says what Muxxy
+    # does next (store.next_step). Every other card that offers a move fills one; one move alone needs no reason.
+    on_its_own = (problem.get("auto_start") or {}).get("state") == "starts"
+    problem["recommended"] = "" if on_its_own else first
+    problem["why_first"] = why(first, problem, fixes) if len(offered) > 1 and not on_its_own else ""
     problem["standing"] = standing(problem, first)
     problem["fix_label"] = store.fix_label(problem)

@@ -53,7 +53,11 @@ def _ceiling(task: dict) -> str:
         try:
             return routing.default_tier()
         except Exception as err:  # noqa: BLE001 - a router that cannot be read caps nothing; routing reports it
-            activity.logger.error("the router's default tier could not be read, so the task has no ceiling: %s", err)
+            activity.logger.error(
+                "the router's default tier could not be read, so the task has no ceiling: %s",
+                err,
+                extra={"problem": "setup"},
+            )
     return ""
 
 

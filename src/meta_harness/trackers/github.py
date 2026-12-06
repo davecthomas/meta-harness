@@ -204,7 +204,13 @@ class GitHubTracker:
                 made = replace(made, parent=parent)
             except TrackerError as err:
                 # The issue exists and is the task either way; only its place under the parent is missing.
-                log.warning("GitHub would not put %s under %s, so it stands alone: %s", made.ref, parent, err)
+                log.warning(
+                    "GitHub would not put %s under %s, so it stands alone: %s",
+                    made.ref,
+                    parent,
+                    err,
+                    extra={"problem": "outside"},
+                )
         return made
 
     async def create_epic(self, repo: str, title: str, body: str, labels: list[str]) -> Issue:

@@ -101,7 +101,7 @@ def test_a_refusal_is_setup_with_its_remedy_and_an_outage_is_not(repo, monkeypat
         with caplog.at_level("WARNING"):
             asyncio.run(security_alerts.file_all(WritingTracker(), Events()))
         [(message, mark)] = _marks(caplog)
-        assert mark == ("setup" if remedy else None), said
+        assert mark == ("setup" if remedy else "outside"), said
         assert (remedy or "The next day's read tries again") in message, said
 
 
@@ -213,7 +213,7 @@ def test_an_outage_on_one_kind_files_the_other_and_is_still_reported(repo, monke
     assert len(filed) == 1 and tracker.created[0].title.startswith("Dependency")
     # An outage is no grant of the sysadmin's: logged, unmarked, and read again the next day.
     [(said, mark)] = _marks(caplog)
-    assert mark is None and "502" in said and "The next day's read tries again" in said
+    assert mark == "outside" and "502" in said and "The next day's read tries again" in said
 
 
 async def test_an_outage_on_one_kind_raises_with_the_other_kinds_alerts(monkeypatch):
@@ -236,7 +236,7 @@ def test_a_kind_turned_off_and_an_outage_on_the_other_is_reported_as_the_outage(
         assert asyncio.run(security_alerts.file_all(WritingTracker(), Events())) == []
 
     [(said, mark)] = _marks(caplog)
-    assert mark is None and "dependency alerts: GitHub answered 502" in said
+    assert mark == "outside" and "dependency alerts: GitHub answered 502" in said
 
 
 def test_both_kinds_failing_differently_keep_both_errors(repo, monkeypatch, caplog):
@@ -254,5 +254,5 @@ def test_both_kinds_failing_differently_keep_both_errors(repo, monkeypatch, capl
     with caplog.at_level("WARNING"):
         asyncio.run(security_alerts.file_all(WritingTracker(), Events()))
     marks = _marks(caplog)
-    assert [mark for _, mark in marks] == [None, None]
+    assert [mark for _, mark in marks] == ["outside", "outside"]
     assert "502" in marks[0][0] and "Validation Failed" in marks[1][0]

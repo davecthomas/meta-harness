@@ -141,14 +141,19 @@ async def fetch(client: httpx.AsyncClient, run_id: str) -> dict[str, Any] | None
     try:
         response = await client.get("/record", params={"run_id": run_id})
     except httpx.HTTPError as err:
-        log.warning("run %s: could not read the harness server's record of the run: %s", run_id, err)
+        log.warning(
+            "run %s: could not read the harness server's record of the run: %s",
+            run_id,
+            err,
+            extra={"problem": "outside"},
+        )
         return None
     if response.status_code != 200:
         return None
     try:
         record = response.json()
     except ValueError:
-        log.warning("run %s: the harness server's record of the run is not JSON", run_id)
+        log.warning("run %s: the harness server's record of the run is not JSON", run_id, extra={"problem": "defect"})
         return None
     return record if isinstance(record, dict) else None
 

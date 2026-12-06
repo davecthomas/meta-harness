@@ -91,7 +91,14 @@ async def findings(goal: dict, drafts: list[dict[str, Any]], sizer: sizing.Sizer
             try:
                 sized = await sizer(issue)
             except Exception as err:  # noqa: BLE001 - a task the sizer fails on is let through, as the sweep does
-                log.warning("goal %s: the plan's task %s could not be sized: %s", goal["id"], draft["draft_id"], err)
+                # Most often the sizer's model call failed.
+                log.warning(
+                    "goal %s: the plan's task %s could not be sized: %s",
+                    goal["id"],
+                    draft["draft_id"],
+                    err,
+                    extra={"problem": "outside"},
+                )
                 continue
         if sized is None:
             continue

@@ -503,7 +503,13 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
     try:
         task = await asyncio.to_thread(tasks.get, running["task_id"])
     except Exception as err:  # noqa: BLE001 - read again at the next pass
-        log.warning("goal %s: could not read its plan review's task %s: %s", goal["id"], running["task_id"], err)
+        log.warning(
+            "goal %s: could not read its plan review's task %s: %s",
+            goal["id"],
+            running["task_id"],
+            err,
+            extra={"problem": "outside"},
+        )
         return None
     if task["status"] not in planning.ENDED:
         return None
@@ -583,11 +589,13 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
             unasked=True,
         )
     except Exception as err:  # noqa: BLE001 - the findings stay open, and the operator can have them fixed
+        # Most often planning_spend refused another unasked run on this goal; a task service failure is rarer.
         log.error(
             "goal %s: the planner could not be sent back for its plan's review: %s. The findings are on the "
             "plan's page, where Fix it sends it back",
             goal["id"],
             err,
+            extra={"problem": "work"},
         )
         return collected
     await asyncio.to_thread(

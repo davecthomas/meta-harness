@@ -53,8 +53,19 @@ def test_the_page_lists_defects_first_high_before_normal_and_work_under_the_task
     _seed(
         conn,
         problem(1, 1, "sig-work", named=["t-61885281a206"], logger="l", path="p", line=1),
-        problem(2, 0.5, "sig-normal", level="ERROR", named=[], logger="l", path="src/a.py", line=2),
-        problem(3, 2, "sig-loud", level="ERROR", count=30, named=["g-073fb2a27c1c"], logger="l", path="p", line=3),
+        problem(2, 0.5, "sig-normal", level="ERROR", named=[], logger="l", path="src/a.py", line=2, mark="defect"),
+        problem(
+            3,
+            2,
+            "sig-loud",
+            level="ERROR",
+            count=30,
+            named=["g-073fb2a27c1c"],
+            logger="l",
+            path="p",
+            line=3,
+            mark="defect",
+        ),
         problem(4, 1, "sig-setup", mark="setup", named=[], logger="l", path="p", line=4),
     )
     rows = store.listed(conn, now=NOW)
@@ -76,8 +87,8 @@ def test_only_a_dismissed_problem_carries_a_dismissal_and_it_is_listed_after_the
 ) -> None:
     _seed(
         conn,
-        problem(1, 0.5, "sig-normal", level="ERROR", named=[], logger="l", path="p", line=1),
-        problem(2, 2, "sig-loud", level="ERROR", count=30, named=[], logger="l", path="p", line=2),
+        problem(1, 0.5, "sig-normal", level="ERROR", named=[], logger="l", path="p", line=1, mark="defect"),
+        problem(2, 2, "sig-loud", level="ERROR", count=30, named=[], logger="l", path="p", line=2, mark="defect"),
     )
     assert [r["signature"] for r in store.listed(conn, now=NOW)] == ["sig-loud", "sig-normal"]
     store.dismiss(conn, "sig-loud", "day", "waits on another team", "root@example.com", now=NOW)
@@ -88,7 +99,7 @@ def test_only_a_dismissed_problem_carries_a_dismissal_and_it_is_listed_after_the
 
 
 def test_a_dismissal_is_kept_through_sweeps_and_ends_when_its_time_does(conn: psycopg.Connection) -> None:
-    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1))
+    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1, mark="defect"))
     store.dismiss(conn, "sig-a", "day", "the billing export waits on another team", "root@example.com", now=NOW)
     assert store.refresh(conn, now=NOW + timedelta(hours=1))[0]["state"] == rules.DISMISSED
     row = store.listed(conn, now=NOW + timedelta(hours=1))[0]
@@ -99,13 +110,17 @@ def test_a_dismissal_is_kept_through_sweeps_and_ends_when_its_time_does(conn: ps
 
 
 def test_a_dismissal_for_good_outlives_the_week(conn: psycopg.Connection) -> None:
-    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1))
+    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1, mark="defect"))
     store.dismiss(conn, "sig-a", "good", "not ours to fix", "root@example.com", now=NOW)
     assert store.refresh(conn, now=NOW + timedelta(days=9)) == []
     kept = conn.execute("SELECT state FROM planner.health_problem WHERE signature = 'sig-a'").fetchone()
     assert kept == (rules.DISMISSED,)
     # It happens again: still dismissed, for good.
-    store.ingest(conn, Events([problem(2, -24 * 9 + 1, "sig-a", level="ERROR", named=[])]), now=NOW + timedelta(days=9))
+    store.ingest(
+        conn,
+        Events([problem(2, -24 * 9 + 1, "sig-a", level="ERROR", named=[], mark="defect")]),
+        now=NOW + timedelta(days=9),
+    )
     assert store.refresh(conn, now=NOW + timedelta(days=9))[0]["state"] == rules.DISMISSED
 
 
@@ -141,7 +156,7 @@ def test_a_chosen_kind_wins_over_the_rules_at_every_sweep_and_outlives_the_week(
 
 
 def test_a_dismissal_committed_while_a_sweep_works_is_never_written_over(conn: psycopg.Connection) -> None:
-    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1))
+    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1, mark="defect"))
     done: list[str] = []
 
     def dismiss() -> None:
@@ -189,7 +204,7 @@ def test_a_work_problem_is_listed_under_the_task_its_newest_sighting_named(conn:
 
 
 def test_a_kind_change_never_lifts_a_timed_dismissal(conn: psycopg.Connection) -> None:
-    _seed(conn, problem(1, 1, "sig-a", level="ERROR", count=30, named=[], logger="l", path="p", line=1))
+    _seed(conn, problem(1, 1, "sig-a", level="ERROR", count=30, named=[], logger="l", path="p", line=1, mark="defect"))
     store.dismiss(conn, "sig-a", "week", "known", "root@example.com", now=NOW)
     store.choose_kind(conn, "sig-a", rules.WORK, "root@example.com", now=NOW)
     store.choose_kind(conn, "sig-a", rules.DEFECT, "root@example.com", now=NOW)
@@ -199,7 +214,7 @@ def test_a_kind_change_never_lifts_a_timed_dismissal(conn: psycopg.Connection) -
 
 
 def test_a_dismissal_and_a_chosen_kind_are_undone(conn: psycopg.Connection) -> None:
-    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1))
+    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1, mark="defect"))
     store.dismiss(conn, "sig-a", "good", "known", "root@example.com", now=NOW)
     store.undismiss(conn, "sig-a", now=NOW)
     row = store.listed(conn, now=NOW)[0]
@@ -218,11 +233,11 @@ def test_a_dismissal_and_a_chosen_kind_are_undone(conn: psycopg.Connection) -> N
 
 
 def test_a_kept_problem_that_comes_back_starts_its_first_seen_again(conn: psycopg.Connection) -> None:
-    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1))
+    _seed(conn, problem(1, 1, "sig-a", level="ERROR", named=[], logger="l", path="p", line=1, mark="defect"))
     store.choose_kind(conn, "sig-a", rules.DEFECT, "root@example.com", now=NOW)
     later = NOW + timedelta(days=20)
     assert store.listed(conn, now=later) == [] and len(store.listed(conn, now=later, quiet=True)) == 1
-    store.ingest(conn, Events([problem(2, -24 * 20 + 1, "sig-a", level="ERROR")]), now=later)
+    store.ingest(conn, Events([problem(2, -24 * 20 + 1, "sig-a", level="ERROR", mark="defect")]), now=later)
     store.refresh(conn, now=later)
     row = store.listed(conn, now=later)[0]
     assert row["first_seen"] == row["last_seen"] == (later - timedelta(hours=1)).isoformat()
@@ -233,8 +248,8 @@ def test_a_dismissed_problem_is_listed_after_the_rest_of_its_kind_whatever_its_p
 ) -> None:
     _seed(
         conn,
-        problem(1, 1, "sig-high", level="ERROR", count=30, named=[], logger="l", path="p", line=1),
-        problem(2, 1, "sig-normal", level="ERROR", named=[], logger="l", path="p", line=2),
+        problem(1, 1, "sig-high", level="ERROR", count=30, named=[], logger="l", path="p", line=1, mark="defect"),
+        problem(2, 1, "sig-normal", level="ERROR", named=[], logger="l", path="p", line=2, mark="defect"),
     )
     store.dismiss(conn, "sig-high", "week", "known", "root@example.com", now=NOW)
     assert [r["signature"] for r in store.listed(conn, now=NOW)] == ["sig-normal", "sig-high"]
@@ -302,7 +317,7 @@ def test_a_problem_that_waits_for_no_one_is_not_marked_for_attention(given: dict
 def test_a_listed_row_holds_what_attention_reads(conn: psycopg.Connection) -> None:
     _seed(
         conn,
-        problem(1, 2, "sig-loud", level="ERROR", count=30, named=[], logger="l", path="p", line=1),
+        problem(1, 2, "sig-loud", level="ERROR", count=30, named=[], logger="l", path="p", line=1, mark="defect"),
         problem(2, 1, "sig-work", named=["t-61885281a206"], logger="l", path="p", line=2),
     )
     rows = {r["signature"]: r for r in store.listed(conn, now=NOW)}

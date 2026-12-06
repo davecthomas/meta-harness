@@ -132,6 +132,15 @@ def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_on
     # The next step is code's, worked out from where the problem stands when it is shown.
     store.final(shown, False, "", "off")
     assert shown["next_step"] == "File and fix it here files its issue and starts a fix."
+    # With filing automatic and auto start high, Muxxy does both itself, and the card says so.
+    on_its_own = store.one(conn, "sig-loud", NOW)
+    assert on_its_own["priority"] == "high"
+    store.final(on_its_own, False, "", "high", filing_auto=True)
+    assert on_its_own["auto_start"] == {"state": "starts", "why": ""}
+    assert on_its_own["next_step"] == "Muxxy files its issue and starts a fix on its own at its next pass."
+    asked = store.one(conn, "sig-loud", NOW)
+    store.final(asked, False, "", "high", filing_auto=False)
+    assert asked["auto_start"]["state"] == "none", "filed by the button, nothing starts until it is filed"
     # With no fix to start (here, why nothing starts), filing is the step.
     unfixable = store.one(conn, "sig-loud", NOW)
     store.final(unfixable, False, "no task slot is kept", "off")

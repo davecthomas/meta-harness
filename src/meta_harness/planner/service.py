@@ -430,21 +430,38 @@ def create_app(
             try:
                 result.follow_ups = await follow_ups.file(goal, tracker, events, result.errors)
             except Exception as err:  # noqa: BLE001 - logged; the next sweep looks again
-                log.error("goal %s: its follow-ups could not be filed: %s: %s", goal["id"], type(err).__name__, err)
+                # follow_ups handles a tracker's and the event service's failures itself: what reaches here is unexpected.
+                log.error(
+                    "goal %s: its follow-ups could not be filed: %s: %s",
+                    goal["id"],
+                    type(err).__name__,
+                    err,
+                    extra={"problem": "defect"},
+                )
             # A base branch one of the goal's tasks found failing gets its one fix task, or is asked about.
             try:
                 await base_fix.look(goal, tracker, events, result.errors, tasks)
             except Exception as err:  # noqa: BLE001 - logged; the next sweep looks again
+                # base_fix handles the code host's and a tracker's failures itself: what reaches here is unexpected.
                 log.error(
-                    "goal %s: its failing base could not be looked at: %s: %s", goal["id"], type(err).__name__, err
+                    "goal %s: its failing base could not be looked at: %s: %s",
+                    goal["id"],
+                    type(err).__name__,
+                    err,
+                    extra={"problem": "defect"},
                 )
             # An issue the sweep held for its size is split by the planner itself, within its tries; the next
             # sweep takes the parts in.
             try:
                 result.split = await auto_split.run(goal, tracker, events, tasks)
             except Exception as err:  # noqa: BLE001 - logged; the held issue keeps its Split and Run anyway
+                # auto_split handles the task service's and a tracker's failures itself: what reaches here is unexpected.
                 log.error(
-                    "goal %s: the planner could not split its held issues: %s: %s", goal["id"], type(err).__name__, err
+                    "goal %s: the planner could not split its held issues: %s: %s",
+                    goal["id"],
+                    type(err).__name__,
+                    err,
+                    extra={"problem": "defect"},
                 )
             return result
 
@@ -459,7 +476,7 @@ def create_app(
         try:
             titled = await name(goal["statement"])
         except Exception as err:  # noqa: BLE001 - a title is a convenience: log it and go on
-            log.warning("could not title goal %s: %s", goal["id"], err)
+            log.warning("could not title goal %s: %s", goal["id"], err, extra={"problem": "outside"})
             return
         with app.state.pool.connection() as conn:
             if not store.set_title(conn, goal["id"], titled.title):
@@ -567,6 +584,7 @@ def create_app(
                 "goal %s: its planning task could not start: %s. The planner tries again on its next pass",
                 goal["id"],
                 err,
+                extra={"problem": "outside"},
             )
         return True
 
@@ -586,7 +604,13 @@ def create_app(
             if plan and not goal.get("plan_task_id") and not goal.get("adversarial_review"):
                 await suggestions.maybe_start(goal, plan, tasks, events, issues_to_plan, fix_assessor)
         except (suggestions.SuggestionError, TrackerError) as err:
-            log.error("goal %s: the planner could not suggest a fix for its plan: %s", goal["id"], err)
+            # Most often the model call or the task service failed; a planning spend refusal also lands here.
+            log.error(
+                "goal %s: the planner could not suggest a fix for its plan: %s",
+                goal["id"],
+                err,
+                extra={"problem": "outside"},
+            )
 
     # What each goal's plan review last could not do, so the same failure is logged once.
     review_failures: dict[str, str] = {}
@@ -607,7 +631,8 @@ def create_app(
             review_failures.pop(goal["id"], None)
         except (plan_review.ReviewError, TrackerError) as err:
             if review_failures.get(goal["id"]) != str(err):
-                log.error("goal %s: %s", goal["id"], err)
+                # Most often planning_spend refused the goal's review; a reviewer missing from the setup also lands here.
+                log.error("goal %s: %s", goal["id"], err, extra={"problem": "work"})
                 review_failures[goal["id"]] = str(err)
 
     async def update_goals(only: list[dict] | None = None) -> None:
@@ -623,11 +648,13 @@ def create_app(
             except Exception as err:  # noqa: BLE001 - logged; the next pass tries again
                 said = str(err)
                 if app.state.update_errors.get(goal["id"]) != said:
+                    # Most often UpdateError, a model call that failed; the rest of write reads other services.
                     log.error(
                         "goal %s: the planner's update could not be written, and is tried again: %s: %s",
                         goal["id"],
                         type(err).__name__,
                         said,
+                        extra={"problem": "outside"},
                     )
                 app.state.update_errors[goal["id"]] = said
             else:
@@ -641,7 +668,12 @@ def create_app(
         except asyncio.CancelledError:
             raise
         except Exception as err:  # noqa: BLE001 - logged; the next pass tries again
-            log.error("planner: the Overview report could not be refreshed: %s: %s", type(err).__name__, err)
+            log.error(
+                "planner: the Overview report could not be refreshed: %s: %s",
+                type(err).__name__,
+                err,
+                extra={"problem": "defect"},
+            )
 
     def planning_goals() -> list[dict]:
         with app.state.pool.connection() as conn:
@@ -657,7 +689,13 @@ def create_app(
         before = (app.state.sweeps.get(goal_id) or {}).get("errors")
         app.state.sweeps[goal_id] = {"at": datetime.now(UTC).isoformat(), "errors": errors}
         if errors and errors != before:
-            log.warning("goal %s: its sweep could not finish: %s", goal_id, "; ".join(errors)[:1000])
+            # A sweep's errors are most often a tracker's, the task service's or the code host's failures.
+            log.warning(
+                "goal %s: its sweep could not finish: %s",
+                goal_id,
+                "; ".join(errors)[:1000],
+                extra={"problem": "outside"},
+            )
 
     async def each(goals: list[dict], one, what: str) -> None:
         """Run one for each goal, one goal's failure never stopping the next goal's turn. A sweep used to be
@@ -674,7 +712,15 @@ def create_app(
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - recorded on the goal; the next goal still gets its turn
-                log.error("planner: the %s failed on goal %s: %s: %s", what, goal["id"], type(err).__name__, err)
+                # A goal's turn records other systems' failures in its result: what raises here is unexpected.
+                log.error(
+                    "planner: the %s failed on goal %s: %s: %s",
+                    what,
+                    goal["id"],
+                    type(err).__name__,
+                    err,
+                    extra={"problem": "defect"},
+                )
                 swept(goal["id"], [f"the {what} failed: {err}"])
                 continue
             swept(goal["id"], list(getattr(result, "errors", None) or []))
@@ -683,7 +729,13 @@ def create_app(
         try:
             return await asyncio.to_thread(lister)
         except Exception as err:  # noqa: BLE001 - logged; the next pass lists again
-            log.error("planner: could not list the goals for the %s: %s: %s", what, type(err).__name__, err)
+            log.error(
+                "planner: could not list the goals for the %s: %s: %s",
+                what,
+                type(err).__name__,
+                err,
+                extra={"problem": "outside"},
+            )
             return []
 
     def health_sweep() -> None:
@@ -692,7 +744,9 @@ def create_app(
         try:
             systems = outside.health_now()
         except Exception as err:  # noqa: BLE001 - a problem is then judged with no outage behind it
-            log.warning("system health: outside systems' health could not be read: %s", err)
+            log.warning(
+                "system health: outside systems' health could not be read: %s", err, extra={"problem": "outside"}
+            )
             systems = None
         try:
             settings = health_settings.current()
@@ -795,7 +849,8 @@ def create_app(
             raise
         app.state.supervised = {"at": started.isoformat(), "error": None, **asdict(found)}
         for error in found.errors:
-            log.warning("supervisor: %s", error)
+            # Most often a remedy's call to the task service or the code host failed.
+            log.warning("supervisor: %s", error, extra={"problem": "outside"})
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -838,11 +893,14 @@ def create_app(
                 "could not let go of approvals left by a stopped planner: %s. They free in %s minutes",
                 err,
                 plans.APPROVAL_CLAIM_MINUTES,
+                extra={"problem": "outside"},
             )
             return
         for goal_id in ended:
             log.warning(
-                "goal %s: an approval left by a stopped planner was let go; approving again finishes it", goal_id
+                "goal %s: an approval left by a stopped planner was let go; approving again finishes it",
+                goal_id,
+                extra={"problem": "work"},
             )
             events.emit(
                 "plan_approval_stopped",
@@ -1261,13 +1319,13 @@ def create_app(
         try:
             found = await code_host.check_details(repo, "HEAD")
         except code_host.CodeHostError as err:
-            log.warning("could not read %s's checks on its default branch: %s", repo, err)
+            log.warning("could not read %s's checks on its default branch: %s", repo, err, extra={"problem": "outside"})
             return (kept[1], kept[2], kept[3]) if kept else ({}, [], {})
         # The commit only names the last deploy: the checks stand without it.
         try:
             commit = await code_host.head_commit(repo)
         except Exception as err:  # noqa: BLE001 - the deploy is shown by its log, with no title
-            log.warning("could not read %s's newest commit: %s", repo, err)
+            log.warning("could not read %s's newest commit: %s", repo, err, extra={"problem": "outside"})
             commit = {}
         usual = {check["name"]: check["seconds"] for check in found if check["seconds"] is not None}
         usual_checks[repo] = (time.monotonic(), usual, found, commit)
@@ -1326,7 +1384,9 @@ def create_app(
             try:
                 waiting = await code_host.pending_suites(repo, sha) > 0
             except code_host.CodeHostError as err:
-                log.warning("%s: whether more checks are coming could not be read: %s", repo, err)
+                log.warning(
+                    "%s: whether more checks are coming could not be read: %s", repo, err, extra={"problem": "outside"}
+                )
         state = (
             "failed"
             if failed
@@ -1946,7 +2006,7 @@ def create_app(
         try:
             found = cost_facts.every_task(tasks, None, list(OPEN_STATUSES))
         except Exception as err:  # noqa: BLE001 - a goal's page does not fail for want of its standing
-            log.warning("could not read the tasks for the goals' standings: %s", err)
+            log.warning("could not read the tasks for the goals' standings: %s", err, extra={"problem": "outside"})
             return
         by_goal: dict[str, list[dict]] = {}
         for task in found:
@@ -1978,7 +2038,9 @@ def create_app(
         if last is None or now - last[0] >= STATE_CHECK_SECONDS:
             errors = await refresh_states(goal, tracker, events)
             for error in errors:
-                log.warning("goal %s: could not read an issue's state: %s", goal["id"], error)
+                log.warning(
+                    "goal %s: could not read an issue's state: %s", goal["id"], error, extra={"problem": "outside"}
+                )
             last = (now, datetime.now(UTC).isoformat(), not errors)
             checked[goal["id"]] = last
         return {"states_checked_at": last[1], "states_complete": last[2]}
@@ -2033,7 +2095,13 @@ def create_app(
             try:
                 moved = await updates.stale(goal, tasks, events)
             except Exception as err:  # noqa: BLE001 - the page still shows the last update, as written
-                log.error("goal %s: could not tell whether its update is current: %s", goal_id, err)
+                # updates.stale reads the event, task and tracker services, which are most often what failed.
+                log.error(
+                    "goal %s: could not tell whether its update is current: %s",
+                    goal_id,
+                    err,
+                    extra={"problem": "outside"},
+                )
         # A goal that has had all the updates the configuration allows gets no more: trying again on every read
         # of the page only logged the same refusal every 15 seconds (2026-12-02). A raised limit lets it write.
         capped = await asyncio.to_thread(updates.at_cap, goal_id)
@@ -2053,7 +2121,12 @@ def create_app(
                     )
                     app.state.update_errors[goal_id] = str(err)
                 except updates.UpdateError as err:
-                    log.error("goal %s: its update could not be written after the goal moved: %s", goal_id, err)
+                    log.error(
+                        "goal %s: its update could not be written after the goal moved: %s",
+                        goal_id,
+                        err,
+                        extra={"problem": "outside"},
+                    )
                     app.state.update_errors[goal_id] = str(err)
                 finally:
                     app.state.updates_writing.discard(goal_id)
@@ -2102,7 +2175,12 @@ def create_app(
         try:
             written = await updates.write(goal, tasks, events, update_writer, asked=True)
         except updates.UpdateError as err:
-            log.error("goal %s: the update an operator asked for could not be written: %s", goal_id, err)
+            log.error(
+                "goal %s: the update an operator asked for could not be written: %s",
+                goal_id,
+                err,
+                extra={"problem": "outside"},
+            )
             raise HTTPException(status_code=502, detail=f"the update could not be written: {err}. Ask again") from err
         app.state.update_errors.pop(goal_id, None)
         return {"update": written}
@@ -2143,7 +2221,13 @@ def create_app(
             try:
                 issue = await source.read(row["ref"])
             except Exception as err:  # noqa: BLE001 - a title is a convenience: the page loads without it
-                log.warning("goal %s: could not read the title of %s: %s", goal["id"], row["ref"], err)
+                log.warning(
+                    "goal %s: could not read the title of %s: %s",
+                    goal["id"],
+                    row["ref"],
+                    err,
+                    extra={"problem": "outside"},
+                )
                 continue
             row["title"] = issue.title[:300]
             with app.state.pool.connection() as conn:
@@ -2170,7 +2254,10 @@ def create_app(
             # The goal's needs, from the one list (needs.py): what puts an issue in Needs attention.
             asked = needs.of_goal(goal, found) if goal["status"] not in ("met", "canceled") else []
         except Exception as err:  # noqa: BLE001 - the Board still shows, with nothing in Needs attention
-            log.warning("goal %s: could not read what it needs, for its Board: %s", goal_id, err)
+            # The Board's own reads ran just before: what fails here is most often the needs' logic.
+            log.warning(
+                "goal %s: could not read what it needs, for its Board: %s", goal_id, err, extra={"problem": "defect"}
+            )
             asked = []
         return board.place(goal, rows, found, asked)
 
@@ -2291,7 +2378,8 @@ def create_app(
                 await budget_api.changed(goal, tasks, events, who)
                 goal = await asyncio.to_thread(load, goal_id)
             except Exception as err:  # noqa: BLE001 - the change is saved; the next sweep looks at the budget
-                log.warning("goal %s: could not look at its new budget: %s", goal_id, err)
+                # Most often the task or event service failed under the budget's look.
+                log.warning("goal %s: could not look at its new budget: %s", goal_id, err, extra={"problem": "outside"})
         return goal
 
     @app.get("/v1/supervisor")
@@ -2359,13 +2447,26 @@ def create_app(
         try:
             running = tasks.list(["running"], goal_id, None)
         except TaskApiError as err:
-            log.error("goal %s: could not read its running tasks to say it was %s: %s", goal_id, when + "d", err)
+            log.error(
+                "goal %s: could not read its running tasks to say it was %s: %s",
+                goal_id,
+                when + "d",
+                err,
+                extra={"problem": "outside"},
+            )
             return
         for task in running:
             try:
                 tasks.message(task["id"], when, actor=who)
             except TaskApiError as err:
-                log.error("goal %s: task %s was not told the goal's %s: %s", goal_id, task["id"], when, err)
+                log.error(
+                    "goal %s: task %s was not told the goal's %s: %s",
+                    goal_id,
+                    task["id"],
+                    when,
+                    err,
+                    extra={"problem": "outside"},
+                )
 
     @app.post("/v1/goals/{goal_id}/pause")
     async def pause(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -2424,7 +2525,7 @@ def create_app(
             goal = await asyncio.to_thread(change, goal_id, who, status="canceled")
             done = await cancel_goal_tasks(goal, tasks, who)
         for error in done["errors"]:
-            log.warning("goal %s: could not end a task on cancel: %s", goal_id, error)
+            log.warning("goal %s: could not end a task on cancel: %s", goal_id, error, extra={"problem": "outside"})
         if body is None or not body.close_issues:
             return {**goal, "tasks": done}
         try:
@@ -2437,7 +2538,10 @@ def create_app(
             return {**goal, "tasks": done, "issues": {"closed": [], "errors": [why]}}
         closed = await cancel_issues.close_created(goal, goal_tracker(tracker, goal), who, kept)
         for error in closed["errors"]:
-            log.warning("goal %s: could not close an issue its plan created: %s", goal_id, error)
+            # Most often the tracker failed; a tracker with no not-planned close also lands here.
+            log.warning(
+                "goal %s: could not close an issue its plan created: %s", goal_id, error, extra={"problem": "outside"}
+            )
         return {**goal, "tasks": done, "issues": closed}
 
     @app.post("/v1/goals/{goal_id}/complete")

@@ -298,7 +298,10 @@ class Narratives:
             log.warning("the narrative of %s for %s was left out: %s", scope, name, err, extra={"problem": "work"})
             self._failed[key] = (digest, "what I wrote didn't come out in plain words, so I left it out")
         except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
-            log.warning("the narrative of %s for %s could not be written: %s", scope, name, err)
+            # Most often the model call failed.
+            log.warning(
+                "the narrative of %s for %s could not be written: %s", scope, name, err, extra={"problem": "outside"}
+            )
             # The error is in the log; a person reads what happened and what to do.
             self._failed[key] = (digest, "it couldn't be written just now. Open this again in a minute")
 
@@ -358,7 +361,12 @@ class Narratives:
             try:
                 each.append((goal, await self.for_goal(goal, name)))
             except NarrativeError as err:
-                log.warning("goal %s has no narrative for the Overview's summary: %s", goal["id"], err)
+                log.warning(
+                    "goal %s has no narrative for the Overview's summary: %s",
+                    goal["id"],
+                    err,
+                    extra={"problem": "outside"},
+                )
         if not each:
             raise NarrativeError("no running goal has a narrative yet, and none could be written just now")
         if any(n["writing"] for _, n in each):

@@ -264,4 +264,6 @@ def _record(events: Any, who: str, goal_id: str, score: float, answer: str, now:
     try:
         events.emit(EVENT, payload, actor=who, tags={"goal_id": goal_id})
     except Exception as err:  # noqa: BLE001 - a record that cannot be kept does not stop the operator's work
-        log.error("could not record %s for goal %s: %s", EVENT, goal_id, json.dumps(str(err)))
+        log.error(
+            "could not record %s for goal %s: %s", EVENT, goal_id, json.dumps(str(err)), extra={"problem": "outside"}
+        )

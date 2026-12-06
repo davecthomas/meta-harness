@@ -653,7 +653,12 @@ async def _goal_provenance(goal_id: str) -> bool | None:
     try:
         goal = await asyncio.to_thread(lambda: clients.planner().get(goal_id))
     except Exception as err:  # noqa: BLE001 - the configuration decides when the planner does not answer
-        activity.logger.error("publish: could not read goal %s's provenance setting from the planner: %s", goal_id, err)
+        activity.logger.error(
+            "publish: could not read goal %s's provenance setting from the planner: %s",
+            goal_id,
+            err,
+            extra={"problem": "outside"},
+        )
         return None
     choice = goal.get("provenance")
     return choice if isinstance(choice, bool) else None
@@ -1040,7 +1045,14 @@ async def _forget_refused_grant(tag: str, run_id: str, fresh_in_store: bool, fre
     try:
         await asyncio.to_thread(forget)
     except Exception as err:  # noqa: BLE001 - the mark stays, and the run counts its whole spend limit
-        activity.logger.error("%s could not clear run %s's grant mark in the run service's store: %s", tag, run_id, err)
+        # The store is a database whose statements are fixed and tested, so what fails here is the database.
+        activity.logger.error(
+            "%s could not clear run %s's grant mark in the run service's store: %s",
+            tag,
+            run_id,
+            err,
+            extra={"problem": "outside"},
+        )
 
 
 async def _revoke_grant(tag: str, run_id: str) -> str | None:
@@ -1084,12 +1096,15 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
                 "HTTP Gateway has none, so it counts $0",
                 tag,
                 run_id,
+                extra={"problem": "outside"},
             )
         return "0"
+    # Reached when the HTTP Gateway or the store could not say what the run spent.
     activity.logger.error(
         "%s could not learn what run %s spent: the workflow counts its whole spend limit against its task and goal",
         tag,
         run_id,
+        extra={"problem": "outside"},
     )
     return None
 
@@ -1111,7 +1126,14 @@ async def _keep_cost(tag: str, run_id: str, spent: Decimal | None) -> None:
     try:
         await asyncio.to_thread(_write_cost, run_id, spent)
     except Exception as err:  # noqa: BLE001 - the caller goes on with the cost it has in hand
-        activity.logger.error("%s could not keep run %s's cost in the run service's store: %s", tag, run_id, err)
+        # The store is a database whose statements are fixed and tested, so what fails here is the database.
+        activity.logger.error(
+            "%s could not keep run %s's cost in the run service's store: %s",
+            tag,
+            run_id,
+            err,
+            extra={"problem": "outside"},
+        )
 
 
 def _write_cost(run_id: str, spent: Decimal | None) -> None:
@@ -1140,7 +1162,14 @@ async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | Non
     try:
         return await asyncio.to_thread(read)
     except Exception as err:  # noqa: BLE001 - what the gateway answered still counts
-        activity.logger.error("%s could not read run %s's cost from the run service's store: %s", tag, run_id, err)
+        # The store is a database whose statements are fixed and tested, so what fails here is the database.
+        activity.logger.error(
+            "%s could not read run %s's cost from the run service's store: %s",
+            tag,
+            run_id,
+            err,
+            extra={"problem": "outside"},
+        )
         return None
 
 
@@ -1260,7 +1289,10 @@ async def _watch_services(client: httpx.AsyncClient, tag: str, run_id: str, serv
         try:
             lost = await sandbox.lost_service(run_id, services)
         except Exception as err:  # noqa: BLE001 - a look that fails is tried again; it never ends a run
-            activity.logger.warning("could not look at the services of run %s: %s", run_id, err)
+            # lost_service only asks docker, so what fails it here is docker.
+            activity.logger.warning(
+                "could not look at the services of run %s: %s", run_id, err, extra={"problem": "outside"}
+            )
             continue
         if not lost:
             continue
@@ -1268,7 +1300,9 @@ async def _watch_services(client: httpx.AsyncClient, tag: str, run_id: str, serv
         try:
             await client.post("/cancel")
         except httpx.HTTPError as err:
-            activity.logger.error("could not stop run %s after it lost a service: %s", run_id, err)
+            activity.logger.error(
+                "could not stop run %s after it lost a service: %s", run_id, err, extra={"problem": "outside"}
+            )
         return lost
 
 
@@ -1352,7 +1386,10 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
     if (await outside.health()).is_down("github_actions"):
         # A re-run during an outage of GitHub Actions starts nothing, or fails as the first did, and uses up
         # the one re-run a check gets. The failure stands for now, and is judged once Actions is back.
-        activity.logger.warning("wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again")
+        activity.logger.warning(
+            "wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again",
+            extra={"problem": "outside"},
+        )
         return []
     # A check gets one re-run for a task, until a person retries it: one that failed again after its re-run fails
     # for a reason, and goes straight to the fix run on later commits too. On 2026-12-05 one task re-ran the same
@@ -1370,7 +1407,10 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_host.CheckRun]) -
             await code_host.rerun_failed_jobs(request.repo, run_id)
         except code_host.CodeHostError as err:
             activity.logger.warning(
-                "wait_checks: could not re-run workflow run %s: %s; its failure stands", run_id, err
+                "wait_checks: could not re-run workflow run %s: %s; its failure stands",
+                run_id,
+                err,
+                extra={"problem": "outside"},
             )
             continue
         rerun += [r.name for r in failed if r.actions_run == run_id]
@@ -1439,7 +1479,8 @@ async def _record_rerun(
 
         await asyncio.to_thread(ledger.write, record)
     except Exception as err:  # noqa: BLE001 - the re-run stands; only its record is missing
-        activity.logger.warning("could not record the re-run of %s: %s", said, err)
+        # The ledger is a database write whose statement is fixed, so what fails it is the database.
+        activity.logger.warning("could not record the re-run of %s: %s", said, err, extra={"problem": "outside"})
     payload = {k: record[k] for k in ("situation", "remedy", "try", "outcome", "because", "did", "next")}
     events.emit(
         "remedy_applied",
@@ -1455,7 +1496,12 @@ async def _suites_pending(request: ChecksRequest) -> bool:
     try:
         return await code_host.pending_suites(request.repo, request.head_sha) > 0
     except code_host.CodeHostError as err:
-        activity.logger.warning("wait_checks: could not read the check suites of %s: %s", request.head_sha[:7], err)
+        activity.logger.warning(
+            "wait_checks: could not read the check suites of %s: %s",
+            request.head_sha[:7],
+            err,
+            extra={"problem": "outside"},
+        )
         return False
 
 
@@ -1464,7 +1510,9 @@ async def _required(request: ChecksRequest) -> list[str]:
     try:
         return await code_host.required_checks(request.repo, request.base)
     except code_host.CodeHostError as err:
-        activity.logger.warning("wait_checks: could not read the checks %s requires: %s", request.base, err)
+        activity.logger.warning(
+            "wait_checks: could not read the checks %s requires: %s", request.base, err, extra={"problem": "outside"}
+        )
         return []
 
 
@@ -1569,7 +1617,10 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
                 base_repair.watch, request.repo, request.base, request.merge_sha, request.task_id, ""
             )
         except Exception as err:  # noqa: BLE001 - the checks are waited on either way
-            activity.logger.warning("wait_merge_checks: could not record the merge: %s", err)
+            # The store is a database whose statements are fixed and tested, so what fails here is the database.
+            activity.logger.warning(
+                "wait_merge_checks: could not record the merge: %s", err, extra={"problem": "outside"}
+            )
     while result is None:
         try:
             runs = await _merge_runs(request)
@@ -1634,7 +1685,10 @@ def _live(repo: str, result: ChecksResult, skipped: Collection[str] = ()) -> dic
     try:
         named = repos.settings(repo).deploy_check
     except Exception as err:  # noqa: BLE001 - with no registry to read, the checks are said as they were before
-        activity.logger.warning("the repo registry could not be read for %s's deploy check: %s", repo, err)
+        # The registry is read from the database, so what fails here is most often the database.
+        activity.logger.warning(
+            "the repo registry could not be read for %s's deploy check: %s", repo, err, extra={"problem": "outside"}
+        )
         return {}
     # A repo whose settings name no deploy check: the merge's own check whose name says it deploys, when one does.
     named = named or repos.found_deploy_check([*result.passed, *(check.name for check in result.failed)])
@@ -1677,7 +1731,10 @@ async def _not_this_merges(request: MergeChecksRequest, failed: list[FailedCheck
         if found:
             await look_at_base(request.repo, request.base, request.task_id, "")
     except Exception as err:  # noqa: BLE001 - the failures then go to this task's fix run, as before
-        activity.logger.warning("wait_merge_checks: whose failure it is could not be told: %s", err)
+        # These steps ask the code host and the database; their failing is most often one of those.
+        activity.logger.warning(
+            "wait_merge_checks: whose failure it is could not be told: %s", err, extra={"problem": "outside"}
+        )
         return []
     return sorted(found)
 
@@ -1691,7 +1748,10 @@ async def _rerunning_merge(request: MergeChecksRequest) -> bool:
             return False
         found = await look_at_base(request.repo, request.base, request.task_id, "")
     except Exception as err:  # noqa: BLE001 - the failure then goes to a fix run, as it did before
-        activity.logger.warning("wait_merge_checks: the base could not be looked at: %s", err)
+        # These steps ask the code host and the database; their failing is most often one of those.
+        activity.logger.warning(
+            "wait_merge_checks: the base could not be looked at: %s", err, extra={"problem": "outside"}
+        )
         return False
     return found.sha == request.merge_sha and found.state in (base_repair.RUNNING, base_repair.RERUNNING)
 
@@ -1866,7 +1926,10 @@ async def repair_base(request: BaseRepairRequest) -> BaseRepair:
     try:
         await look_at_base(request.repo, request.base, request.task_id, request.goal_id)
     except Exception as err:  # noqa: BLE001 - the merge goes on; the next look repairs it
-        activity.logger.warning("repair_base: %s's checks could not be looked at: %s", request.repo, err)
+        # The look asks the code host and the database; its failing is most often one of those.
+        activity.logger.warning(
+            "repair_base: %s's checks could not be looked at: %s", request.repo, err, extra={"problem": "outside"}
+        )
     return BaseRepair("healthy")
 
 
@@ -1927,7 +1990,10 @@ async def _uncovered(request: LoopPromptRequest) -> str:
         repo, number = code_host.pr_number(request.pr_url)
         report = await code_host.uncovered_lines(repo, number)
     except (code_host.CodeHostError, ValueError) as err:
-        activity.logger.warning("the changed lines' coverage of %s could not be read: %s", request.pr_url, err)
+        # Most often the code host; a ValueError would be a pull request URL this code could not read.
+        activity.logger.warning(
+            "the changed lines' coverage of %s could not be read: %s", request.pr_url, err, extra={"problem": "outside"}
+        )
         return ""
     if not report:
         return ""
@@ -1993,7 +2059,9 @@ async def _failed_checks(repo: str, runs: list[code_host.CheckRun]) -> list[Fail
             try:
                 log = await code_host.failed_job_log(repo, run.actions_run, run.name)
             except code_host.CodeHostError as err:
-                activity.logger.warning("the log of the failed check %s could not be read: %s", run.name, err)
+                activity.logger.warning(
+                    "the log of the failed check %s could not be read: %s", run.name, err, extra={"problem": "outside"}
+                )
         failed.append(FailedCheck(run.name, run.summary, log))
     return failed
 
@@ -2343,7 +2411,7 @@ async def security_prompt(request: SecurityRequest) -> SecurityResult:
             raise ApplicationError(str(err), type="CodeHostError") from err
         return SecurityResult(asked=True, why=str(err))
     except security_review.ReviewError as err:
-        activity.logger.warning("security review of %s: %s", request.task_id, err)
+        activity.logger.warning("security review of %s: %s", request.task_id, err, extra={"problem": "work"})
         return SecurityResult(asked=True, why=str(err))
     return SecurityResult(asked=True, subject=subject, prompt=text)
 
@@ -2451,7 +2519,9 @@ async def _pull_passed(request: MergeRequest, repo: str, number: int) -> bool:
     try:
         subject, _ = await _pull_change(repo, number, request.head_sha)
     except security_review.ReviewError as err:
-        activity.logger.warning("merge_pr: %s cannot be matched to a security review: %s", request.pr_url, err)
+        activity.logger.warning(
+            "merge_pr: %s cannot be matched to a security review: %s", request.pr_url, err, extra={"problem": "work"}
+        )
         return False
     return await review_passed(request.task_id, request.goal_id, subject)
 
@@ -2590,7 +2660,10 @@ async def _refused_checks(repo: str, head_sha: str, base: str) -> code_host.Chec
         return await code_host.head_checks(repo, head_sha, base)
     except code_host.CodeHostError as err:
         activity.logger.warning(
-            "merge_pr: the checks at %s could not be read after the refusal: %s", head_sha[:12], err
+            "merge_pr: the checks at %s could not be read after the refusal: %s",
+            head_sha[:12],
+            err,
+            extra={"problem": "outside"},
         )
         return None
 

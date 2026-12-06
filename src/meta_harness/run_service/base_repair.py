@@ -159,7 +159,13 @@ async def _rerun(
             await code_host.rerun_failed_jobs(repo, run_id)
         except code_host.CodeHostError as err:
             why = str(err)
-            log.warning("%s: could not rerun workflow run %s: %s; its failure stands", repo, run_id, err)
+            log.warning(
+                "%s: could not rerun workflow run %s: %s; its failure stands",
+                repo,
+                run_id,
+                err,
+                extra={"problem": "outside"},
+            )
             continue
         again += [r.name for r in failed if r.actions_run == run_id]
     return again, why
@@ -174,7 +180,13 @@ async def _evidence(repo: str, failed: list[code_host.CheckRun]) -> list[dict]:
             try:
                 output = await code_host.failed_job_log(repo, run.actions_run, run.name)
             except code_host.CodeHostError as err:
-                log.warning("%s: the log of the failed check %s could not be read: %s", repo, run.name, err)
+                log.warning(
+                    "%s: the log of the failed check %s could not be read: %s",
+                    repo,
+                    run.name,
+                    err,
+                    extra={"problem": "outside"},
+                )
         url = f"https://github.com/{repo}/actions/runs/{run.actions_run}" if run.actions_run else ""
         found.append({"name": run.name, "output": output or run.summary, "url": url})
     return found

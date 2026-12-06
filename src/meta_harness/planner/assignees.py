@@ -131,7 +131,10 @@ def report(
     refused: the tracker refused the person, so asking again changes nothing."""
     todo = _todo(who, refused)
     payload = {"goal_id": goal["id"], "ref": ref, "person": who.person, "reason": reason, "todo": todo}
-    log.warning("goal %s: %s was not assigned to %s: %s", goal["id"], ref, who.person, reason)
+    # Most often the tracker refused the goal's person, which the goal's page shows with what to do.
+    log.warning(
+        "goal %s: %s was not assigned to %s: %s", goal["id"], ref, who.person, reason, extra={"problem": "work"}
+    )
     events.emit(
         EVENT,
         payload,
@@ -151,7 +154,9 @@ def _record_assigned(events: Any, goal: dict, ref: str, who: Who, actor: str) ->
             tags={"goal_id": goal["id"]},
         )
     except Exception as err:  # noqa: BLE001 - a missing record never undoes the assignment
-        log.warning("goal %s: could not record that %s was assigned: %s", goal["id"], ref, err)
+        log.warning(
+            "goal %s: could not record that %s was assigned: %s", goal["id"], ref, err, extra={"problem": "outside"}
+        )
 
 
 def _goal_events(events: Any, goal_id: str) -> list[dict]:
@@ -197,7 +202,8 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
         report(events, goal, ref, who, str(err), not err.retryable, actor)
         return None if err.retryable else False
     except Exception as err:  # noqa: BLE001 - who is assigned never stops the work
-        log.warning("assigning %s on %s failed: %s: %s", who, ref, type(err).__name__, err)
+        # A tracker's own failure is a TrackerError, caught above: what reaches here is unexpected.
+        log.warning("assigning %s on %s failed: %s: %s", who, ref, type(err).__name__, err, extra={"problem": "defect"})
         report(events, goal, ref, who, f"the tracker could not assign {who}: {err}", False, actor)
         return None
 
@@ -254,7 +260,9 @@ async def assign_started(
             _started.add(ref)
             continue
         except Exception as err:  # noqa: BLE001 - read again next sweep
-            log.warning("goal %s: could not read who %s is assigned to: %s", goal["id"], ref, err)
+            log.warning(
+                "goal %s: could not read who %s is assigned to: %s", goal["id"], ref, err, extra={"problem": "outside"}
+            )
             continue
         done = await _assign(goal, tracker, ref, events, "planner")
         if done is None:
@@ -272,7 +280,7 @@ def not_assigned(events: Any, goal_id: str, links: list[dict]) -> list[dict[str,
     try:
         found = _goal_events(events, goal_id)
     except Exception as err:  # noqa: BLE001 - the page goes on without them
-        log.warning("goal %s: could not read its %s events: %s", goal_id, EVENT, err)
+        log.warning("goal %s: could not read its %s events: %s", goal_id, EVENT, err, extra={"problem": "outside"})
         return []
     refused: dict[tuple[str, str], dict[str, str]] = {}
     for event in found:  # oldest first: an assignment drops the issue's refusals before it

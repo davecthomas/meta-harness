@@ -142,7 +142,13 @@ def needed() -> list[str]:
         # The router's classifiers count too: they run on the user's keys (run_service/owner_route.py).
         models = ai_models.named({"router": document.get("router") or {}, "jobs": jobs})
     except Exception as err:  # noqa: BLE001 - the page then asks for no key by name; a goal still needs one
-        log.error("planner: the models that need a user's key could not be read: %s: %s", type(err).__name__, err)
+        # The document is checked when it is saved, so a failed read is most often the database's.
+        log.error(
+            "planner: the models that need a user's key could not be read: %s: %s",
+            type(err).__name__,
+            err,
+            extra={"problem": "outside"},
+        )
         return []
     found = {routing.provider_of(model.partition(":")[0]) for model in models}
     return [provider for provider in user_keys.PROVIDERS if provider in found]
@@ -188,6 +194,7 @@ def job_profile(email: str, job: str) -> str | None:
             job,
             email,
             err,
+            extra={"problem": "outside"},
         )
         return None
     _registered[found] = sent
@@ -337,7 +344,12 @@ def register_routes(
             await register(who, transport)
         except ProfileError as err:
             # The key is stored. The gateway reads it at the next call, which registers the profile again.
-            log.error("planner: %s's model profile could not be registered after a key change: %s", who, err)
+            log.error(
+                "planner: %s's model profile could not be registered after a key change: %s",
+                who,
+                err,
+                extra={"problem": "outside"},
+            )
             raise HTTPException(
                 status_code=502,
                 detail=f"the key is saved, and Muxxy could not check it yet: {err}. Muxxy checks it again at the next model call",
@@ -355,5 +367,10 @@ def register_routes(
         try:
             await register(who, transport)
         except ProfileError as err:
-            log.error("planner: %s's model profile could not be registered after a key change: %s", who, err)
+            log.error(
+                "planner: %s's model profile could not be registered after a key change: %s",
+                who,
+                err,
+                extra={"problem": "outside"},
+            )
         return shown(who)

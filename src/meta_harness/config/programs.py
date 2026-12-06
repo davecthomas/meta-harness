@@ -93,9 +93,17 @@ def _tried(what: str, *args: str) -> str:
             raise _Missing(why)
         wait = retrying.backoff(POLICY, attempt)
         if attempt >= POLICY.attempts or time.monotonic() - started + wait >= POLICY.deadline_seconds:
-            log.error("%s failed after %d tries: %s", what, attempt, why)
+            log.error("%s failed after %d tries: %s", what, attempt, why, extra={"problem": "outside"})
             raise ProgramsUnreadable(f"{what} failed: {why}")
-        log.warning("%s: %s; try %d of %d failed, trying again in %.1fs", what, why, attempt, POLICY.attempts, wait)
+        log.warning(
+            "%s: %s; try %d of %d failed, trying again in %.1fs",
+            what,
+            why,
+            attempt,
+            POLICY.attempts,
+            wait,
+            extra={"problem": "outside"},
+        )
         _sleep(wait)
 
 

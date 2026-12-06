@@ -83,7 +83,12 @@ async def write(goal: dict, tracker: Tracker, errors: list[str]) -> list[str]:
             errors.append(f"{link['ref']}: could not tell its tracker why it is not started: {err}")
             continue
         if not sent:
-            log.warning("%s: the comment on why it is not started was skipped; the reason is not saved", link["ref"])
+            # The router never skips a comment that is not progress, so this is a state the code should not reach.
+            log.warning(
+                "%s: the comment on why it is not started was skipped; the reason is not saved",
+                link["ref"],
+                extra={"problem": "defect"},
+            )
             continue
         await asyncio.to_thread(_save, link["ref"], reason + POSTED)
         written.append(link["ref"])

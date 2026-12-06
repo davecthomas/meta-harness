@@ -776,7 +776,12 @@ class Overview:
             found = self._pages(EVENT)
             answers = self._pages(ASKED)
         except Exception as err:  # noqa: BLE001 - said to the caller; the next request reads again
-            log.error("planner: the event service could not be read: %s: %s", type(err).__name__, err)
+            log.error(
+                "planner: the event service could not be read: %s: %s",
+                type(err).__name__,
+                err,
+                extra={"problem": "outside"},
+            )
             raise OverviewError(f"the event service could not be read: {err}. Check the event service") from err
         mine = lambda event: ((event.get("payload") or {}).get("owner") or None) == self.owner  # noqa: E731
         for event in sorted(filter(mine, found), key=lambda e: int(e["position"])):
@@ -845,7 +850,12 @@ class Overview:
             try:
                 goal, needs = self._needs(step["goal_id"], most=20)
             except Exception as err:  # noqa: BLE001 - the answer still reads; it only lacks this button
-                log.warning("the Overview could not read goal %s for an answer's step: %s", step["goal_id"], err)
+                log.warning(
+                    "the Overview could not read goal %s for an answer's step: %s",
+                    step["goal_id"],
+                    err,
+                    extra={"problem": "outside"},
+                )
                 continue
             title = goal.get("title") or (goal.get("statement") or "")[:80]
             for button in actions.suggested(step["action"], goal, needs):
@@ -867,7 +877,9 @@ class Overview:
             try:
                 found[goal_id] = self._needs(goal_id)[1]
             except Exception as err:  # noqa: BLE001 - a row with no button still reads; the next read tries again
-                log.warning("the Overview could not read what goal %s needs now: %s", goal_id, err)
+                log.warning(
+                    "the Overview could not read what goal %s needs now: %s", goal_id, err, extra={"problem": "outside"}
+                )
         return found
 
     async def report(self, since: datetime | None = None) -> dict[str, Any]:
@@ -907,7 +919,8 @@ class Overview:
     def _failed(self, said: str) -> None:
         """Logs why a report could not be written, once for each new reason."""
         if said != self.failed:
-            log.error("planner: %s", said)
+            # Most often the facts could not be read or the model could not write the report.
+            log.error("planner: %s", said, extra={"problem": "outside"})
         self.failed = said
 
     async def _write(self, since: datetime) -> dict[str, Any]:
@@ -918,7 +931,12 @@ class Overview:
         try:
             found, position = await asyncio.to_thread(gather, self.tasks, self.events, before, since)
         except Exception as err:  # noqa: BLE001 - said in the answer; the last report stands
-            log.error("planner: the Overview's facts could not be read: %s: %s", type(err).__name__, err)
+            log.error(
+                "planner: the Overview's facts could not be read: %s: %s",
+                type(err).__name__,
+                err,
+                extra={"problem": "outside"},
+            )
             self._failed(f"the Overview's facts could not be read: {err}")
             return self.view(error=f"the goals' facts could not be read: {err}. The next request reads them again")
         state = digest(found)
@@ -999,7 +1017,12 @@ class Overview:
                 found, _ = await asyncio.to_thread(gather, self.tasks, self.events, self.latest, since)
                 records = await asyncio.to_thread(named_records, self.tasks, self.events, question, found)
             except Exception as err:  # noqa: BLE001 - said to the caller
-                log.error("planner: the Overview's facts could not be read: %s: %s", type(err).__name__, err)
+                log.error(
+                    "planner: the Overview's facts could not be read: %s: %s",
+                    type(err).__name__,
+                    err,
+                    extra={"problem": "outside"},
+                )
                 raise OverviewError(f"the goals' facts could not be read: {err}. Ask again") from err
             if found["goals"] or found["finished_since_operator_looked"] or records["goals"] or records["issues"]:
                 answered = await self.asker({"overview": _shown(found), "named": records}, question)
@@ -1109,7 +1132,13 @@ def _is_admin(owner: str | None) -> bool:
                 (owner,),
             ).fetchone()
     except Exception as err:  # noqa: BLE001 - the report is written without the sysadmin goals this time
-        log.warning("the Overview could not read whether %s is an admin: %s. It is read again next pass", owner, err)
+        # A fixed query on the users' table: only the database failing to answer reaches here.
+        log.warning(
+            "the Overview could not read whether %s is an admin: %s. It is read again next pass",
+            owner,
+            err,
+            extra={"problem": "outside"},
+        )
         return False
     return row is not None
 

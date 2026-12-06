@@ -498,7 +498,13 @@ async def _ensure_network(network: str, run_id: str, ref: str) -> None:
             break
         said = err.strip() or f"docker exited {code} and said nothing"
         if attempt == NETWORK_TRIES:
-            log.error("docker network create %s failed after %d tries: %s", network, attempt, said)
+            log.error(
+                "docker network create %s failed after %d tries: %s",
+                network,
+                attempt,
+                said,
+                extra={"problem": "outside"},
+            )
             raise SandboxError(f"docker network create {network} failed after {attempt} tries: {said}")
         pause = wait + random.uniform(0, wait / 2)
         log.warning(
@@ -508,6 +514,7 @@ async def _ensure_network(network: str, run_id: str, ref: str) -> None:
             attempt,
             NETWORK_TRIES,
             pause,
+            extra={"problem": "outside"},
         )
         await asyncio.sleep(pause)
         wait *= 2

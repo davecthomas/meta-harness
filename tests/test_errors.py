@@ -88,9 +88,29 @@ def _record(*args: object, extra: dict | None = None) -> logging.LogRecord:
 def test_a_log_line_takes_its_mark_from_the_error_it_carries():
     assert problems.mark(_record(errors.SettingError("No key."))) == "setup"
     assert problems.mark(_record(errors.Fault("Two owners."))) == "defect"
-    assert problems.mark(_record(errors.OutsideError("No answer."))) is None
-    assert problems.mark(_record(errors.SettingError("No key."), extra={"problem": "work"})) == "work"
+    assert problems.mark(_record(errors.OutsideError("No answer."))) == "outside"
+    assert problems.mark(_record(errors.YoursToFix("No such goal."))) == "person"
+    # A background pass that met a refusal asked no person: its call says what it means.
+    assert problems.mark(_record(errors.NotNow("No reviewer."), extra={"problem": "setup"})) == "setup"
+    # The error's class knows its cause better than a call that catches several kinds: its mark wins.
+    assert problems.mark(_record(errors.SettingError("No key."), extra={"problem": "outside"})) == "setup"
+    # The call's mark covers an error outside the family, and a line with neither says nothing.
+    assert problems.mark(_record(TimeoutError("slow"), extra={"problem": "outside"})) == "outside"
     assert problems.mark(_record("plain text")) is None
+
+
+def test_an_exception_no_code_caught_is_a_defect_and_a_refused_request_is_never_sent():
+    import sys
+
+    try:
+        raise KeyError("owner")
+    except KeyError:
+        caught = logging.LogRecord(
+            "uvicorn.error", logging.ERROR, "x.py", 1, "Exception in ASGI application", (), sys.exc_info()
+        )
+    assert problems.mark(caught) == "defect"
+    assert not problems.reportable(_record(errors.NotThere("No such goal.")))
+    assert problems.reportable(_record(errors.OutsideError("No answer.")))
 
 
 def _outside_the_family() -> set[str]:

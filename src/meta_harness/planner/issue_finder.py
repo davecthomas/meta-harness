@@ -176,14 +176,14 @@ def register(
                 del searching[who]
         if not done:
             late = f"The tracker took over {int(SEARCH_SECONDS)} seconds. Try again, or use fewer words."
-            log.warning("issue search: the tracker took over %s seconds", SEARCH_SECONDS)
+            log.warning("issue search: the tracker took over %s seconds", SEARCH_SECONDS, extra={"problem": "outside"})
             return {"issues": [], "more": False, "superseded": False, "error": late}
         if task.cancelled():
             return {"issues": [], "more": False, "superseded": True, "error": ""}
         try:
             found = task.result()
         except TrackerError as err:
-            log.warning("issue search: %s", err)
+            log.warning("issue search: %s", err, extra={"problem": "outside"})
             return {"issues": [], "more": False, "superseded": False, "error": str(err)}
         shown = await rows(found[:SEARCH_MOST])
         return {"issues": shown, "more": len(found) > SEARCH_MOST, "superseded": False, "error": ""}

@@ -58,7 +58,13 @@ def block() -> str:
     try:
         return _shipped()
     except OSError as err:
-        log.error("no writing rules: %s. Restore config/skills/%s/%s", err, config["skill"], config["rules"])
+        log.error(
+            "no writing rules: %s. Restore config/skills/%s/%s",
+            err,
+            config["skill"],
+            config["rules"],
+            extra={"problem": "setup"},
+        )
         return ""
 
 

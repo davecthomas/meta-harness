@@ -260,7 +260,10 @@ class NextSteps:
             log.warning("the next steps of goal %s were left out: %s", goal_id, err, extra={"problem": "work"})
             self._failed[goal_id] = (digest, "what I wrote didn't come out in plain words, so I left it out")
         except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
-            log.warning("the next steps of goal %s could not be written: %s", goal_id, err)
+            # Most often the model call failed.
+            log.warning(
+                "the next steps of goal %s could not be written: %s", goal_id, err, extra={"problem": "outside"}
+            )
             # The error is in the log; a person reads what happened and what to do.
             self._failed[goal_id] = (digest, "they couldn't be written just now. Open this again in a minute")
 

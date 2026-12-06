@@ -36,7 +36,7 @@ def _serve(tracker) -> Iterator[TestClient]:
     with db.connect(autocommit=True) as conn:
         conn.execute("TRUNCATE planner.health_problem, planner.health_sighting")
         conn.execute("UPDATE planner.health_cursor SET summary_held = NULL, summary_held_config = NULL")
-        for signature, level, mark in (("sig-err", "ERROR", None), ("sig-setup", "WARNING", "setup")):
+        for signature, level, mark in (("sig-err", "ERROR", "defect"), ("sig-setup", "WARNING", "setup")):
             conn.execute(
                 "INSERT INTO planner.health_problem (signature, service, logger, level, path, line, message, mark, "
                 "first_seen, last_seen) VALUES (%s, 'planner', 'meta_harness.planner', %s, 'src/x.py', 7, "

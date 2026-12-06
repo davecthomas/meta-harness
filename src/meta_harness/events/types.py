@@ -405,6 +405,39 @@ REGISTRY: list[EventType] = [
             ],
         ),
     ),
+    # The same, whose mark may say outside: another system failed or did not answer (problems.MARKS).
+    EventType(
+        "service_problem",
+        4,
+        _object(
+            {
+                "service": {"type": "string"},
+                "level": {"type": "string"},
+                "signature": {"type": "string"},
+                "template_signature": {"type": "string"},
+                "message": {"type": "string"},
+                "count": {"type": "integer"},
+                "logger": {"type": "string"},
+                "path": {"type": "string"},
+                "line": {"type": "integer"},
+                "mark": {"enum": ["setup", "work", "defect", "outside"]},
+                "named": {"type": "array", "items": {"type": "string"}},
+                "held_since": {"type": "string"},
+            },
+            [
+                "service",
+                "level",
+                "signature",
+                "template_signature",
+                "message",
+                "count",
+                "logger",
+                "path",
+                "line",
+                "named",
+            ],
+        ),
+    ),
     # A person pressed Restart checks: the task's pull request was closed and reopened so GitHub starts its
     # checks again (planner/restart_checks_api.py)
     EventType(

@@ -12,23 +12,37 @@ def seen(hours_ago: float, level: str = "WARNING", service: str = "planner", cou
     return Sighting(NOW - timedelta(hours=hours_ago), service, level, count, tuple(named))
 
 
-def test_a_mark_wins_then_an_outage_then_the_work_it_names_and_everything_else_is_a_defect():
+def test_the_cause_decides_the_kind_and_a_line_s_level_decides_nothing():
     error = [seen(1, "ERROR", named=("g-073fb2a27c1c",))]
     assert rules.kind("setup", error, outage=True) == rules.SETUP
     assert rules.kind("work", error, outage=False) == rules.WORK
+    assert rules.kind("defect", [seen(1)], outage=False, now=NOW) == rules.DEFECT
     assert rules.kind(None, error, outage=True) == rules.OUTAGE
-    # An unmarked error is a defect even when it names one goal: the update-cap error in the spec's Why.
-    assert rules.kind(None, error, outage=False) == rules.DEFECT
+    assert rules.kind("outside", error, outage=True) == rules.OUTAGE
+    # One ERROR from another system, or one that says nothing, is waited out: it is not Muxxy's code at fault.
+    once = [seen(1, "ERROR", service="run service")]
+    assert rules.kind("outside", once, outage=False, now=NOW) == rules.OUTAGE
+    assert rules.kind(None, once, outage=False, now=NOW) == rules.OUTAGE
     one_task = [seen(1, named=("t-61885281a206",)), seen(3, named=("t-61885281a206",))]
-    assert rules.kind(None, one_task, outage=False) == rules.WORK
-    # A warning that names nothing, or names three different tasks in a week, is a defect.
-    assert rules.kind(None, [seen(1)], outage=False) == rules.DEFECT
-    spread = [seen(n, named=(f"t-00000000000{n}",)) for n in (1, 2, 3)]
-    assert rules.kind(None, spread, outage=False) == rules.DEFECT
-    # A warning one of whose messages named nothing does not all belong to that work.
-    assert rules.kind(None, [seen(1, named=("t-61885281a206",)), seen(2)], outage=False) == rules.DEFECT
+    assert rules.kind(None, one_task, outage=False, now=NOW) == rules.WORK
     # A marked setup warning stays setup whatever it names.
-    assert rules.kind("setup", spread, outage=False) == rules.SETUP
+    spread = [seen(n, named=(f"t-00000000000{n}",)) for n in (1, 2, 3)]
+    assert rules.kind("setup", spread, outage=False, now=NOW) == rules.SETUP
+
+
+def test_another_system_s_failure_is_muxxy_s_defect_only_while_it_goes_on_past_the_lines():
+    lines = Lines(per_day=20, spread=3, hours=6)
+    assert rules.kind("outside", [seen(1, count=19)], False, lines, NOW) == rules.OUTAGE
+    assert rules.kind("outside", [seen(1, count=20)], False, lines, NOW) == rules.DEFECT
+    spread = [seen(n, named=(f"t-00000000000{n}",)) for n in (1, 2, 3)]
+    assert rules.kind("outside", spread, False, lines, NOW) == rules.DEFECT
+    hourly = [seen(h + 0.2) for h in range(7)]
+    assert rules.kind("outside", hourly, False, lines, NOW) == rules.DEFECT
+    # It stays Muxxy's for the quiet day a high defect keeps, so it never flaps.
+    was = Priority(rules.HIGH, rules.BY_LINES, NOW - timedelta(hours=5))
+    assert rules.kind("outside", [seen(2)], False, lines, NOW, was) == rules.DEFECT
+    gone = Priority(rules.HIGH, rules.BY_LINES, NOW - timedelta(hours=25))
+    assert rules.kind("outside", [seen(2)], False, lines, NOW, gone) == rules.OUTAGE
 
 
 def test_each_line_makes_a_defect_high_and_only_a_defect_has_a_priority():
@@ -46,14 +60,19 @@ def test_each_line_makes_a_defect_high_and_only_a_defect_has_a_priority():
     assert rules.priority(rules.WORK, [seen(1, count=50)], lines, NOW) == Priority()
 
 
-def test_a_scheduler_or_run_service_error_in_the_day_makes_it_high_and_that_ends_with_the_day():
+def test_a_defect_that_stopped_a_task_is_high_for_the_day_and_an_error_alone_is_not():
     lines = Lines()
-    stopped = [seen(2, "ERROR", service="scheduler")]
-    assert rules.priority(rules.DEFECT, stopped, lines, NOW) == Priority(rules.HIGH, rules.BY_ERROR)
-    assert rules.priority(rules.DEFECT, [seen(2, "ERROR", service="planner")], lines, NOW).priority == rules.NORMAL
-    was = Priority(rules.HIGH, rules.BY_ERROR)
-    # The next day holds no such line: it falls at once, with no quiet day of its own.
-    assert rules.priority(rules.DEFECT, [seen(25, "ERROR", service="run service")], lines, NOW, was) == Priority()
+    stopped = [seen(2, "ERROR", service="run service", named=("t-61885281a206",))]
+    assert rules.priority(rules.DEFECT, stopped, lines, NOW, mark="defect") == Priority(rules.HIGH, rules.BY_TASK)
+    # How loud a line is decides nothing: an ERROR naming no task, or one that says nothing of its cause.
+    assert (
+        rules.priority(rules.DEFECT, [seen(2, "ERROR", service="scheduler")], lines, NOW, mark="defect") == Priority()
+    )
+    assert rules.priority(rules.DEFECT, stopped, lines, NOW).priority == rules.NORMAL
+    was = Priority(rules.HIGH, rules.BY_TASK)
+    # The next day holds no such sighting: it falls at once, with no quiet day of its own.
+    late = [seen(25, "ERROR", named=("t-61885281a206",))]
+    assert rules.priority(rules.DEFECT, late, lines, NOW, was, mark="defect") == Priority()
 
 
 def test_a_problem_the_lines_made_high_falls_only_after_a_day_under_all_of_them():

@@ -370,7 +370,7 @@ def test_a_list_the_tracker_cannot_give_leaves_system_health_as_it_was(monkeypat
     served(monkeypatch, {**document, "assignee": "acc-ana"})
     asyncio.run(settings.check_lists(Trackers(Tracker({}, fails=TimeoutError("Jira did not answer")))))
     outage = [r for r in caplog.records if "could not read" in r.getMessage()]
-    assert outage and not hasattr(outage[0], "problem"), "an outage is not marked setup"
+    assert outage and outage[0].problem == "outside", "an outage is another system's, not a setting"
     asyncio.run(settings.check_lists(Trackers(Tracker({}, fails=TrackerError("no project VL", retryable=False)))))
     assert any(r.problem == "setup" for r in caplog.records if "could not be checked" in r.getMessage())
     # A tracker that keeps no such list (GitHub has no issue types) checks nothing either.

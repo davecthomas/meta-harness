@@ -105,6 +105,7 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
                 alert["number"],
                 repo,
                 err,
+                extra={"problem": "outside"},
             )
             continue
         await asyncio.to_thread(_remember, repo, alert, made.ref)
@@ -134,7 +135,8 @@ async def file_all(tracker: Any, events: Any) -> list[str]:
     try:
         names = [entry.name for entry in repos.registry().values()]
     except Exception as err:  # noqa: BLE001 - with no registry to read there is no repo to ask about
-        log.error("security alerts: the repo registry could not be read: %s", err)
+        # The repo registry is checked when it is saved, so a failed read is most often the database's.
+        log.error("security alerts: the repo registry could not be read: %s", err, extra={"problem": "outside"})
         return filed
     for repo in names:
         if code_host.is_local(repo):
@@ -148,7 +150,11 @@ async def file_all(tracker: Any, events: Any) -> list[str]:
             filed += err.filed if isinstance(err, code_host.AlertsPartlyRead) else []
             for kind, failed in errors:
                 said = f"{kind.replace('_', ' ')} alerts: {failed}" if kind else str(failed)
+                # A refusal for the setup is logged where it was read: what is left is most often an outage.
                 log.warning(
-                    "the security alerts of %s could not be read: %s. The next day's read tries again", repo, said
+                    "the security alerts of %s could not be read: %s. The next day's read tries again",
+                    repo,
+                    said,
+                    extra={"problem": "outside"},
                 )
     return filed

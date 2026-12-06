@@ -165,11 +165,12 @@ def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
                 # The merge in the repo the goal fixes: its first, the System health setting's.
                 merge = verifying.merge_of(events, goal_id, str((goal_repos or [""])[0]))
             except Exception as err:  # noqa: BLE001 - the next pass reads the goal's merges again
-                # Unmarked: the event service's reads retry, and one still failing is its outage, named for the
-                # outage rules (outside.py), which no issue on the tracker could fix.
+                # The event service's reads retry, and one still failing is its outage, named for the outage
+                # rules (outside.py), which no issue on the tracker could fix.
                 log.warning(
                     "system health could not read the merges of goal %s, which met problem %s: %s. It reads them at "
                     "the next pass", goal_id, signature, outside.mark(str(err), "event_service"),
+                    extra={"problem": "outside"},
                 )  # fmt: skip
                 continue
             if merge is not None:

@@ -612,8 +612,37 @@ def install_scrubber(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def scrubbed(request: Request, err: StarletteHTTPException):
+        if isinstance(err.detail, str) and err.detail and err.status_code in (502, 503, 504):
+            # A route whose own dependency did not answer: Muxxy waits it out.
+            _log.warning(
+                "%s %s could not answer, with %s: %s",
+                request.method,
+                request.url.path,
+                err.status_code,
+                err.detail,
+                extra={"problem": "outside"},
+            )
+        elif isinstance(err.detail, str) and err.detail and err.status_code >= 500:
+            # A route that failed and said so: Muxxy's own code did not do what was asked.
+            _log.error(
+                "%s %s failed with %s: %s",
+                request.method,
+                request.url.path,
+                err.status_code,
+                err.detail,
+                extra={"problem": "defect"},
+            )
+        elif isinstance(err.detail, str) and err.detail:
+            # A route refusing a request and saying why: the person changes the request.
+            _log.warning(
+                "%s %s answered %s: %s",
+                request.method,
+                request.url.path,
+                err.status_code,
+                err.detail,
+                extra={"problem": "person"},
+            )
         if isinstance(err.detail, str) and err.detail:
-            _log.warning("%s %s answered %s: %s", request.method, request.url.path, err.status_code, err.detail)
             err = StarletteHTTPException(err.status_code, scrub_detail(err.detail), headers=err.headers)
         return await http_exception_handler(request, err)
 

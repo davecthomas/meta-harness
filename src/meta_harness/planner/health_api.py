@@ -277,7 +277,7 @@ def register(
 
 def _final(problem: dict, how: str, fixing_off: str, auto: str) -> None:
     """The problem as the page shows it now (store.final). Every problem the page serves goes through here."""
-    store.final(problem, how == filing.OFF, fixing_off, auto)
+    store.final(problem, how == filing.OFF, fixing_off, auto, filing_auto=how == filing.AUTOMATIC)
 
 
 def _summaries_wait() -> dict[str, str]:

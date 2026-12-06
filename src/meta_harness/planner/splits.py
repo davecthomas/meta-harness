@@ -308,7 +308,14 @@ async def announce(tracker: Any, original: str, parts: list[str], goal_id: str =
         await send(tracker, original, body)
     # Refused, or a tracker that cannot write to that issue: the split stands either way, so it is only logged.
     except (TrackerError, ValueError, AttributeError) as err:
-        log.warning("could not tell %s it was split into %s: %s. The parts name it", original, names, err)
+        # Most often the tracker refused or failed the comment.
+        log.warning(
+            "could not tell %s it was split into %s: %s. The parts name it",
+            original,
+            names,
+            err,
+            extra={"problem": "outside"},
+        )
 
 
 async def close_done(tracker: Tracker, links: list[dict], goal: dict | None = None, events: Any = None) -> list[str]:
@@ -335,7 +342,10 @@ async def close_done(tracker: Tracker, links: list[dict], goal: dict | None = No
                 continue
         except TrackerError as err:
             log.warning(
-                "could not close %s, whose parts are all done: %s. The next sweep tries again", link["ref"], err
+                "could not close %s, whose parts are all done: %s. The next sweep tries again",
+                link["ref"],
+                err,
+                extra={"problem": "outside"},
             )
             continue
         closed.append(link["ref"])

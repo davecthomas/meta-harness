@@ -143,7 +143,7 @@ def test_version_2_says_where_it_was_logged_its_mark_and_the_tasks_and_goals_it_
     reporter.emit(record)
 
     payload, fields = sent[0]
-    assert fields["schema_version"] == problems.VERSION == 3
+    assert fields["schema_version"] == problems.VERSION == 4
     assert payload["logger"] == "meta_harness.planner"
     assert (payload["path"], payload["line"]) == ("src/meta_harness/planner/updates.py", 42)
     assert payload["mark"] == "setup"
@@ -190,3 +190,24 @@ def test_two_files_logging_the_same_words_under_one_logger_are_two_problems():
     assert first["template_signature"] == second["template_signature"]
     # System health works a version 2 event's signature out the same way, from its template signature and path.
     assert first["signature"] == problems.with_path(first["template_signature"], first["path"])
+
+
+def test_an_exception_s_type_says_its_cause_whatever_block_caught_it():
+    """A catch-all block cannot know whether its database or Muxxy's code failed; the exception it logs does
+    (VL-15329)."""
+    import httpx
+    import psycopg
+
+    def logged(err: BaseException, said: str = "defect") -> str | None:
+        record = logging.LogRecord("meta_harness.x", logging.ERROR, "x.py", 1, "failed: %s", (err,), None)
+        record.problem = said
+        return problems.mark(record)
+
+    assert logged(psycopg.OperationalError("connection refused")) == "outside"
+    assert logged(httpx.ConnectError("refused")) == "outside"
+    assert logged(TimeoutError()) == "outside"
+    assert logged(KeyError("owner"), said="outside") == "defect"
+    assert logged(psycopg.errors.UndefinedColumn("no column"), said="outside") == "defect"
+    # A type that says nothing of its cause leaves the call's own mark.
+    assert logged(RuntimeError("odd"), said="work") == "work"
+    assert logged(ValueError("odd"), said="outside") == "outside"

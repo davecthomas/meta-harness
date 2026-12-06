@@ -354,7 +354,12 @@ class RunTask:
                 )
                 workflow.logger.info("operator message %s: %s", message.message_id, said)
             except ActivityError as err:
-                workflow.logger.warning("operator message %s not delivered: %s", message.message_id, err.cause or err)
+                workflow.logger.warning(
+                    "operator message %s not delivered: %s",
+                    message.message_id,
+                    err.cause or err,
+                    extra={"problem": "outside"},
+                )
 
     @workflow.query
     def current_run_id(self) -> str | None:
@@ -514,7 +519,9 @@ class RunTask:
                 self._budget_answer = None
                 # Written by budget_request, which the Task API reads it back with to serve the request's amounts.
                 await self._budget_hold(True, budget_request.hold_reason(what, need, why))
-                workflow.logger.warning("%s is held for budget before %s: %s", self._where(), what, why)
+                workflow.logger.warning(
+                    "%s is held for budget before %s: %s", self._where(), what, why, extra={"problem": "work"}
+                )
             elif answered and workflow.patched("budget-hold-again"):
                 # Still short after an operator's answer: the reason says so with the amounts as they are now.
                 await self._budget_hold(True, budget_request.hold_reason(what, need, why))
@@ -555,7 +562,12 @@ class RunTask:
                 fit = runs if goal.fit < 0 else goal.fit
                 if fit < runs:
                     workflow.logger.warning(
-                        "%s: goal %s has room for %d of %d parallel runs", self._where(), self._goal_id, fit, runs
+                        "%s: goal %s has room for %d of %d parallel runs",
+                        self._where(),
+                        self._goal_id,
+                        fit,
+                        runs,
+                        extra={"problem": "work"},
                     )
                 return picked[:fit], share
             why = budget_request.goal_why(
@@ -566,7 +578,9 @@ class RunTask:
                 self._budget_answer = None
                 need = max(share, MIN_RUN_USD)
                 await self._budget_hold(True, budget_request.hold_reason("a parallel run", need, why))
-                workflow.logger.warning("%s is held for budget before its parallel runs: %s", self._where(), why)
+                workflow.logger.warning(
+                    "%s is held for budget before its parallel runs: %s", self._where(), why, extra={"problem": "work"}
+                )
             wait = min(BUDGET_RECHECK, BUDGET_HOLD - waited)
             try:
                 await workflow.wait_condition(lambda: self._budget_answer is not None, timeout=wait)
@@ -622,8 +636,12 @@ class RunTask:
         each kind has its own words, which makes it its own problem."""
         if _own_outcome(kind):
             workflow.logger.error("%s failed: %s", self._where(), said, extra={"problem": "work"})
+        elif kind == UNKNOWN_ERROR:
+            # An error none of the run's kinds names: Muxxy's own code did not expect it.
+            workflow.logger.error("%s failed unexpectedly: %s", self._where(), said, extra={"problem": "defect"})
         else:
-            workflow.logger.error("%s could not run: %s", self._where(), said)
+            # A system the run needs was down: Muxxy waits it out.
+            workflow.logger.error("%s could not run: %s", self._where(), said, extra={"problem": "outside"})
 
     async def _task_status(
         self, status: str, reason: str, pr_url: str = "", *, kind: str, facts: dict | None = None
@@ -773,6 +791,7 @@ class RunTask:
                         tier,
                         candidate.label,
                         detail,
+                        extra={"problem": "work"},
                     )
                 if decision == "paused":
                     # Its goal was paused: the work is kept, and the same candidate goes on from it on resume.
@@ -820,7 +839,12 @@ class RunTask:
                 known_base_checks, asked, start_to_close_timeout=CODE_HOST_TIMEOUT, retry_policy=PREPARE_RETRY
             )
         except ActivityError as err:
-            workflow.logger.warning("%s: the base's checks could not be read: %s", self._where(), err.cause or err)
+            workflow.logger.warning(
+                "%s: the base's checks could not be read: %s",
+                self._where(),
+                err.cause or err,
+                extra={"problem": "outside"},
+            )
             return
         if self._base.missing and asked.image:
             asked.commit = self._base.commit
@@ -840,7 +864,12 @@ class RunTask:
             try:
                 self._base = await running
             except ActivityError as err:
-                workflow.logger.warning("%s: the base's checks did not run: %s", self._where(), err.cause or err)
+                workflow.logger.warning(
+                    "%s: the base's checks did not run: %s",
+                    self._where(),
+                    err.cause or err,
+                    extra={"problem": "outside"},
+                )
         return [check.command for check in self._base.failing]
 
     async def _finish(
@@ -1224,7 +1253,9 @@ class RunTask:
         except ActivityError as err:
             if isinstance(err.cause, CancelledError):
                 raise
-            workflow.logger.warning("%s: the security review failed: %s", self._where(), err.cause or err)
+            workflow.logger.warning(
+                "%s: the security review failed: %s", self._where(), err.cause or err, extra={"problem": "outside"}
+            )
             return SecurityResult(asked=True, why=capped(str(err.cause or err)))
 
     async def _fix_rounds(self, loop: "_Loop") -> int:
@@ -1667,11 +1698,13 @@ class RunTask:
                 and restarts < WORKER_RESTARTS
                 and workflow.patched("review-loop-worker-restart")
             ):
+                # A deploy restarted the worker: the loop waits for it, as for another system.
                 log.warning(
                     "%s: the worker restarted under the review loop; going on once it is back (%d of %d)",
                     info.workflow_id,
                     restarts + 1,
                     WORKER_RESTARTS,
+                    extra={"problem": "outside"},
                 )
                 await workflow.sleep(WORKER_RESTART_WAIT)
                 # The loop brings the base in first, which finds a conflict that is still there.
@@ -1717,6 +1750,7 @@ class RunTask:
                     loop.merge_sha[:12],
                     "failed" if checks.state == "failed" else "did not finish",
                     names,
+                    extra={"problem": "work"},
                 )
             if checks.state in ("passed", "none"):
                 found = "passed" if checks.state == "passed" else "none ran"
@@ -2165,7 +2199,9 @@ class RunTask:
                 )
             if checked.asked and not checked.passed:
                 # Nobody is asked at this level. The round ends unresolved, which the supervisor takes on.
-                workflow.logger.warning("%s: the security review gave no verdict: %s", self._where(), checked.why)
+                workflow.logger.warning(
+                    "%s: the security review gave no verdict: %s", self._where(), checked.why, extra={"problem": "work"}
+                )
                 why = f"{said} The security review of {pr} gave no verdict, so it did not merge. The Task Manager takes it on."
                 self._because("security_no_verdict")
                 return MergeResult(state="unchecked", head_sha=loop.head, detail=why)
@@ -2351,7 +2387,13 @@ class RunTask:
         )
         if harness is None or harness.status != "FINISHED":
             workflow.logger.warning(
-                "%s: %s run %d on %s did not finish: %s", self._where(run_id), kind, attempt, candidate.label, detail
+                "%s: %s run %d on %s did not finish: %s",
+                self._where(run_id),
+                kind,
+                attempt,
+                candidate.label,
+                detail,
+                extra={"problem": "work"},
             )
         elif kind == "review" and not harness.review:
             workflow.logger.warning(
@@ -2360,6 +2402,7 @@ class RunTask:
                 attempt,
                 candidate.label,
                 detail,
+                extra={"problem": "work"},
             )
         return harness, detail
 
@@ -2488,6 +2531,7 @@ class RunTask:
                                 "%s: the canceled run's cost was not recorded: %s",
                                 self._where(run_id),
                                 unrecorded.cause or unrecorded,
+                                extra={"problem": "outside"},
                             )
                     raise
                 # A timeout keeps its name: the Task Manager reads it as one that passes (supervisor/failures.py).
@@ -2502,12 +2546,14 @@ class RunTask:
                 # asked for only here, so a workflow that never meets a restart replays as it ran.
                 if kind == WORKER_SHUTDOWN and restarts < WORKER_RESTARTS and workflow.patched("worker-restart"):
                     restarts += 1
+                    # A deploy restarted the worker: the run waits for it, as for another system.
                     workflow.logger.warning(
                         "%s: the worker restarted under run %s; taking the run up again (%d of %d)",
                         self._where(),
                         run_id,
                         restarts,
                         WORKER_RESTARTS,
+                        extra={"problem": "outside"},
                     )
                     await workflow.sleep(WORKER_RESTART_WAIT)
                     continue
@@ -2546,11 +2592,13 @@ class RunTask:
             return Decimal(said)
         if not workflow.patched("unknown-run-cost"):
             return Decimal(0)
+        # Reached when the HTTP Gateway or the store could not say what the run spent.
         workflow.logger.error(
             "%s: what the run spent could not be learned, so its whole spend limit $%s counts against the task "
             "and its goal",
             self._where(run_id),
             limit,
+            extra={"problem": "outside"},
         )
         return limit
 

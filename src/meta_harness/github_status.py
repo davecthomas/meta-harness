@@ -58,7 +58,11 @@ async def _components(transport: httpx.AsyncBaseTransport | None) -> dict[str, s
         async with remote.connect("github status", transport=transport, timeout=5.0) as page:
             listed = (await page.get(COMPONENTS_URL)).get("components") or []
     except (remote.Unreachable, remote.Refused, AttributeError) as err:
-        log.warning("GitHub's status page could not be read, so GitHub is taken as up; it is read again: %s", err)
+        log.warning(
+            "GitHub's status page could not be read, so GitHub is taken as up; it is read again: %s",
+            err,
+            extra={"problem": "outside"},
+        )
         return {}
     found: dict[str, str] = {}
     for component in listed:

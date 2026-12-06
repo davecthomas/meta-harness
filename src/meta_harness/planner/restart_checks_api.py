@@ -102,5 +102,6 @@ def register(
                 "unless the Task Manager restarts them a second time",
                 task_id,
                 err,
+                extra={"problem": "outside"},
             )
         return {"task_id": task_id, **restarted, "restarted": True}

@@ -620,7 +620,12 @@ async def pending_suites(repo: str, sha: str) -> int:
             params={"head_sha": sha, "event": DEPENDABOT_EVENT, "per_page": 100},
         )
     except CodeHostError as err:
-        log.warning("%s: which waiting checks are Dependabot's could not be read, so all count: %s", repo, err)
+        log.warning(
+            "%s: which waiting checks are Dependabot's could not be read, so all count: %s",
+            repo,
+            err,
+            extra={"problem": "outside"},
+        )
         return len(waiting)
     updates = {run.get("check_suite_id") for run in (runs or {}).get("workflow_runs", []) if _is_dependabots(run)}
     return sum(1 for suite in waiting if suite.get("id") is None or suite["id"] not in updates)
@@ -655,7 +660,13 @@ async def _dependabots(repo: str, check: dict[str, Any]) -> bool:
         try:
             run = await _github(repo, READ_ACTIONS, "GET", f"/repos/{repo}/actions/runs/{run_id}")
         except CodeHostError as err:
-            log.warning("%s: what started the check %s could not be read, so it counts: %s", repo, check["name"], err)
+            log.warning(
+                "%s: what started the check %s could not be read, so it counts: %s",
+                repo,
+                check["name"],
+                err,
+                extra={"problem": "outside"},
+            )
             return False
         if len(_read_runs) >= READ_RUNS_MOST:
             _read_runs.clear()
@@ -855,7 +866,13 @@ async def required_checks(repo: str, branch: str) -> list[str]:
         names |= {str(c) for c in required.get("contexts") or [] if c}
         names |= {str(c.get("context")) for c in required.get("checks") or [] if c.get("context")}
     except CodeHostError as err:
-        log.warning("%s: the checks %s requires could not be read from its protection: %s", repo, branch, err)
+        log.warning(
+            "%s: the checks %s requires could not be read from its protection: %s",
+            repo,
+            branch,
+            err,
+            extra={"problem": "outside"},
+        )
     try:
         rules = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/rules/branches/{branch}") or []
         for rule in rules if isinstance(rules, list) else []:
@@ -865,7 +882,13 @@ async def required_checks(repo: str, branch: str) -> list[str]:
                 if check.get("context"):
                     names.add(str(check["context"]))
     except CodeHostError as err:
-        log.warning("%s: the checks %s requires could not be read from its rulesets: %s", repo, branch, err)
+        log.warning(
+            "%s: the checks %s requires could not be read from its rulesets: %s",
+            repo,
+            branch,
+            err,
+            extra={"problem": "outside"},
+        )
     return sorted(names)
 
 
@@ -897,9 +920,16 @@ async def restart_checks(repo: str, number: int) -> None:
                     repo,
                     number,
                     err,
+                    extra={"problem": "outside"},
                 )
                 raise
-            log.warning("%s: reopening pull request %s failed, trying again: %s", repo, number, err)
+            log.warning(
+                "%s: reopening pull request %s failed, trying again: %s",
+                repo,
+                number,
+                err,
+                extra={"problem": "outside"},
+            )
             await asyncio.sleep(REOPEN_WAIT_SECONDS * 2**attempt)
 
 

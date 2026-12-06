@@ -297,7 +297,10 @@ async def size_issue(
             )
         except ai.AiError as err:
             if err.finish == "length" and most == limit:
-                log.warning("sizing %s: the answer was cut short at %s tokens", issue.ref, most)
+                # The sizing's max_response_tokens is too low for this answer; the sysadmin raises it.
+                log.warning(
+                    "sizing %s: the answer was cut short at %s tokens", issue.ref, most, extra={"problem": "setup"}
+                )
                 continue
             raise SizingError(str(err)) from err
         except errors.MuxxyError as err:

@@ -120,7 +120,14 @@ async def make_ready(goal: dict[str, Any], tracker: Any, ref: str, events: Any) 
     try:
         return bool(await move(ref))
     except Exception as err:  # noqa: BLE001 - reported; the issue is made, and the goal works on it
-        log.warning("goal %s: %s could not be moved to its project's status: %s", goal["id"], ref, err)
+        # Most often the issue's workflow has no move to the project's pick-up status, a tracker setting.
+        log.warning(
+            "goal %s: %s could not be moved to its project's status: %s",
+            goal["id"],
+            ref,
+            err,
+            extra={"problem": "setup"},
+        )
         events.emit(
             EVENT,
             {"goal_id": goal["id"], "ref": ref, "reason": str(err)},
@@ -138,7 +145,7 @@ def not_moved(events: Any, goal_id: str, links: list[dict[str, Any]]) -> list[di
     try:
         found = events.read(0, EVENTS_READ, before_position=LAST, event_type=EVENT)["events"]
     except Exception as err:  # noqa: BLE001 - the page goes on without them
-        log.warning("goal %s: could not read its %s events: %s", goal_id, EVENT, err)
+        log.warning("goal %s: could not read its %s events: %s", goal_id, EVENT, err, extra={"problem": "outside"})
         return []
     out: dict[str, dict[str, str]] = {}
     for event in sorted(found, key=lambda e: int(e.get("position") or 0), reverse=True):

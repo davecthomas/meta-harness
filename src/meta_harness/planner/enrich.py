@@ -324,7 +324,14 @@ def record_costs(found: list[costs_store.Cost]) -> None:
             costs_store.record(conn, found)
     except Exception as err:  # noqa: BLE001 - the proposal stands; the log keeps what it cost
         spent = ", ".join(f"{c.item} {c.usd} USD" for c in found)
-        log.error("could not record a goal proposal's cost (%s): %s: %s", spent, type(err).__name__, err)
+        # Muxxy's own rows in its own database: a write that fails is most often a row the table refuses.
+        log.error(
+            "could not record a goal proposal's cost (%s): %s: %s",
+            spent,
+            type(err).__name__,
+            err,
+            extra={"problem": "defect"},
+        )
 
 
 class IssueIn(BaseModel):

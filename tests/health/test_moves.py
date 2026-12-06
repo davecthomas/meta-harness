@@ -98,3 +98,11 @@ def test_a_high_defect_quiet_today_says_why_a_fix_still_comes_first() -> None:
 
 def test_counts_read_as_people_say_them() -> None:
     assert [moves.times(n) for n in (1, 2, 3)] == ["once", "twice", "3 times"]
+
+
+def test_a_problem_muxxy_fixes_on_its_own_fills_no_button_and_keeps_its_badge() -> None:
+    card = _ranked(_problem(auto_start={"state": "starts", "why": ""}))
+    assert (card["recommended"], card["why_first"]) == ("", "")
+    assert card["standing"] == "Suggested for a fix"
+    held = _ranked(_problem(auto_start={"state": "held", "why": "a sysadmin dismissed it before"}))
+    assert held["recommended"] == "fix_it", "one Muxxy will not start on its own still asks for Fix it"

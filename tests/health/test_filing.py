@@ -189,13 +189,15 @@ def _seed(conn: psycopg.Connection) -> None:
                     "sig-loud",
                     level="ERROR",
                     count=30,
+                    # Its log call says Muxxy's own code is at fault (problems.MARKS).
+                    mark="defect",
                     named=["g-073fb2a27c1c"],
                     message=message,
                     logger="meta_harness.planner",
                     path="src/meta_harness/planner/updates.py",
                     line=42,
                 ),
-                problem(2, 1, "sig-quiet", level="ERROR", named=[], logger="l", path="src/a.py", line=2),
+                problem(2, 1, "sig-quiet", level="ERROR", named=[], logger="l", path="src/a.py", line=2, mark="defect"),
             ]
         ),  # fmt: skip
         now=NOW,
@@ -342,7 +344,7 @@ def test_a_problem_whose_template_was_dismissed_for_good_files_nothing_from_anot
         (problems.with_path(old, "src/a.py"), old, old, NOW, NOW, NOW, NOW),
     )
     other = problems.with_path(old, "src/b.py")
-    event = problem(9, 1, other, level="ERROR", count=30, logger="l", path="src/b.py", line=2, named=[])
+    event = problem(9, 1, other, level="ERROR", count=30, logger="l", path="src/b.py", line=2, named=[], mark="defect")
     event["payload"]["template_signature"] = old
     store.ingest(conn, Events([event]), now=NOW)
     store.refresh(conn, now=NOW)
@@ -487,7 +489,9 @@ def test_an_issue_closed_as_done_keeps_its_problem_filed_and_its_return_reopens_
     assert listed["state"] == rules.FILED and listed["issue"]["closed_as"] == CLOSED_DONE
     assert tracker.comments == []
     # It is seen again after the close: the issue opens again and says so.
-    store.ingest(conn, Events([problem(3, -3, "sig-loud", level="ERROR", count=2)]), now=NOW + timedelta(hours=4))
+    store.ingest(
+        conn, Events([problem(3, -3, "sig-loud", level="ERROR", count=2, mark="defect")]), now=NOW + timedelta(hours=4)
+    )
     store.refresh(conn, now=NOW + timedelta(hours=4))
     assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4))) == 1
     assert tracker.reopened == ["jira:VL-100"] and "came back after this issue was closed" in tracker.comments[0][1]
@@ -520,7 +524,10 @@ def test_a_deleted_issue_is_read_once_a_day_and_offered_to_be_filed_again(conn) 
 
 
 def test_the_issue_quotes_the_three_newest_different_messages(conn) -> None:
-    events = [problem(n, 3 - n * 0.1, "sig-m", level="ERROR", message=f"failed at step {n % 4}") for n in range(1, 7)]
+    events = [
+        problem(n, 3 - n * 0.1, "sig-m", level="ERROR", message=f"failed at step {n % 4}", mark="defect")
+        for n in range(1, 7)
+    ]
     store.ingest(conn, Events(events), now=NOW)
     samples = store.one(conn, "sig-m", NOW)["row"]["samples"]
     assert samples == ["failed at step 2", "failed at step 1", "failed at step 0"]

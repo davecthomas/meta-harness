@@ -173,7 +173,13 @@ def end_work(email: str) -> dict:
                 store.update(conn, goal_id, status="paused")
                 paused.append(goal_id)
             except (store.GoalError, store.NotFound) as err:
-                log.error("goal %s of %s could not be paused: %s. Pause it on its page", goal_id, email, err)
+                log.error(
+                    "goal %s of %s could not be paused: %s. Pause it on its page",
+                    goal_id,
+                    email,
+                    err,
+                    extra={"problem": "work"},
+                )
         providers = [row[0] for row in conn.execute("SELECT provider FROM planner.user_key WHERE email = %s", (email,))]
     for provider in providers:
         user_keys.remove(email, provider)
@@ -314,9 +320,10 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
                 user["email"], len(ended["paused"]), len(ended["keys"]), "removed" if ended["github"] else "not set",
             )  # fmt: skip
         except Exception as err:  # noqa: BLE001 - said in the log; the user still cannot sign in
+            # Most often Secret Manager or the database failed under the ending.
             log.error(
                 "%s was deprovisioned, and their goals, keys or GitHub connection could not all be ended: %s: %s. "
                 "Pause their goals on the Goals page and remove their secrets (aiapi-*) in Secret Manager",
-                user["email"], type(err).__name__, err,
+                user["email"], type(err).__name__, err, extra={"problem": "outside"},
             )  # fmt: skip
         return user

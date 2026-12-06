@@ -145,10 +145,12 @@ def register(
     def _collected(task: asyncio.Task) -> None:
         pending.discard(task)
         if not task.cancelled() and (err := task.exception()):
+            # planning.collect handles the task service's failures itself: what reaches here is most often unexpected.
             log.error(
                 "the plan a read asked for could not be collected: %s: %s. The next sweep collects it",
                 type(err).__name__,
                 err,
+                extra={"problem": "defect"},
             )
 
     def planning_goal(goal_id: str) -> dict:
@@ -166,8 +168,13 @@ def register(
         try:
             plan_review.cancel(goal_id, tasks, events, who, reason)
         except Exception as err:  # noqa: BLE001 - the review runs on to its end, and its findings are kept
+            # The cancel reads and writes the event service, which is most often what failed.
             log.error(
-                "goal %s: the running plan review could not be canceled: %s: %s", goal_id, type(err).__name__, err
+                "goal %s: the running plan review could not be canceled: %s: %s",
+                goal_id,
+                type(err).__name__,
+                err,
+                extra={"problem": "outside"},
             )
 
     def has_sound(goal: dict, plan: dict | None, asks: dict) -> bool:
@@ -481,7 +488,9 @@ def register(
                 try:
                     await asyncio.to_thread(keep)
                 except Exception as err:  # A missed renewal is retried at the next; the claim still stands.
-                    log.warning("could not renew the approval claim on goal %s: %s", goal_id, err)
+                    log.warning(
+                        "could not renew the approval claim on goal %s: %s", goal_id, err, extra={"problem": "outside"}
+                    )
 
         # One approval at a time. It writes each new task to the tracker, which outlasts a browser's wait, and
         # an operator who saw no answer pressed again: each press created every issue once more.

@@ -132,7 +132,9 @@ class EventClient:
             self._outbox.put_nowait(event)
         except queue.Full:
             self.dropped += 1
-            log.error("event outbox full (%d events); dropped %s", OUTBOX_LIMIT, event_type)
+            log.error(
+                "event outbox full (%d events); dropped %s", OUTBOX_LIMIT, event_type, extra={"problem": "outside"}
+            )
         return event["event_id"]
 
     def flush(self, timeout: float = 10.0) -> bool:
@@ -168,7 +170,13 @@ class EventClient:
                     backoff = 0.5
                     break
                 except httpx.HTTPError as err:
-                    log.warning("event service unreachable (%s); retrying %d events in %.1fs", err, len(batch), backoff)
+                    log.warning(
+                        "event service unreachable (%s); retrying %d events in %.1fs",
+                        err,
+                        len(batch),
+                        backoff,
+                        extra={"problem": "outside"},
+                    )
                     time.sleep(backoff)
                     backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
             if self._outbox.empty():
@@ -191,7 +199,9 @@ class EventClient:
         if response.status_code == 422:
             if len(batch) == 1:
                 self.rejected += 1
-                log.error("event service rejected %s: %s", batch[0]["event_type"], response.text)
+                log.error(
+                    "event service rejected %s: %s", batch[0]["event_type"], response.text, extra={"problem": "defect"}
+                )
                 return
             # The service refuses the whole batch for one bad event; send each, so only that one drops.
             for event in batch:
@@ -210,14 +220,20 @@ class EventClient:
                 if response.status_code in (401, 403)
                 else "read the event service's log for why it refuses them"
             )
-            log.error(
-                "event service refused %d events with %d and they are dropped (%s): %s. To fix: %s",
-                len(batch),
-                response.status_code,
-                ", ".join(sorted({event["event_type"] for event in batch})),
-                response.text[:300],
-                remedy,
-            )
+            kinds = ", ".join(sorted({event["event_type"] for event in batch}))
+            if response.status_code in (401, 403):
+                # A service key the event service does not accept: the sysadmin's to set.
+                log.error(
+                    "event service refused %d events with %d and they are dropped (%s): %s. To fix: %s",
+                    len(batch), response.status_code, kinds, response.text[:300], remedy, extra={"problem": "setup"},
+                )  # fmt: skip
+            else:
+                # Any other refusal is a request Muxxy built that its own event service will not take.
+                log.error(
+                    "event service refused %d events it will not take, with %d, and they are dropped (%s): %s. "
+                    "To fix: %s",
+                    len(batch), response.status_code, kinds, response.text[:300], remedy, extra={"problem": "defect"},
+                )  # fmt: skip
             return
 
     # Consumers
@@ -263,7 +279,9 @@ class EventClient:
             except httpx.HTTPError as err:
                 if not reconnect:
                     raise
-                log.warning("tail disconnected (%s); reconnecting from position %d", err, position)
+                log.warning(
+                    "tail disconnected (%s); reconnecting from position %d", err, position, extra={"problem": "outside"}
+                )
             if not reconnect:
                 return
             time.sleep(backoff)

@@ -40,6 +40,9 @@ MAX_FILES = 3000
 class ReviewError(errors.OutsideError, RuntimeError):
     """The change cannot be reviewed, so it has not passed. The message says why."""
 
+    # Why is the task's own change (too big, cut short, a new commit): that task's to settle, not Muxxy's code.
+    marks = "work"
+
 
 @dataclass
 class Verdict:

@@ -1,14 +1,21 @@
-"""A logged problem's kind and priority, from its log call's mark and its sightings (docs/technical-design.md).
+"""A logged problem's kind and priority, from what its log call says it means and its sightings
+(docs/technical-design.md).
 
-The kind decides what happens to a problem. A log call that knows its kind marks it, and that mark wins, but for a
-work mark on a problem that named WORK_SPREAD or more tasks or goals in a week, which is Muxxy's. Otherwise
-the first rule that matches decides: an outside system's outage behind it; a warning that names the same few tasks
-or goals, which belongs to that work; and every other problem, which is a defect Muxxy may file and fix.
+The kind decides what happens to a problem, and the cause decides the kind. The code that logs a warning or an error
+says what it means (problems.MARKS). A defect mark (Muxxy's own code is wrong) makes a defect, a setup mark a setup
+problem, and a work mark the work it names, but for a work mark on a problem that named WORK_SPREAD or more tasks
+or goals in a week, which is Muxxy's. Another system's failure (an outside mark) is an outage while it lasts: Muxxy
+retries it and waits it out. It becomes Muxxy's defect only while it goes on past the sysadmin's lines, which says
+Muxxy's handling of it, its retries or its wait, is wrong. A problem that says nothing (a library's line, or one
+sent before every line said) is a warning naming the same few tasks or goals, which belongs to that work, or else
+is treated as another system's failure: it waits for the lines too. A known outage behind a problem makes it an
+outage whatever it says.
 
 Only a defect has a priority. It is high while any line holds: its count or its spread over the last day, or hours
-on end with no hour free of it, which the sysadmin sets; or an ERROR the scheduler or the run service logged in the
-last day, which stopped tasks. A problem the setting lines made high falls only after a day under all of them, so
-it never flaps. One the ERROR rule alone made high falls once that day no longer holds such an ERROR.
+on end with no hour free of it, which the sysadmin sets; or, for one its log call marked a defect, while it named a
+task in the last day, which it stopped. A problem the lines made high falls only after a day under all of them, so it
+never flaps. One a stopped task alone made high falls once the day holds no such sighting. How loud a line is (ERROR
+or WARNING) says nothing of whose fault it is, and decides neither.
 """
 
 from dataclasses import dataclass
@@ -17,12 +24,10 @@ from datetime import datetime, timedelta
 OUTAGE, SETUP, WORK, DEFECT = "outage", "setup", "work", "defect"
 KINDS = (OUTAGE, SETUP, WORK, DEFECT)
 HIGH, NORMAL = "high", "normal"
-# What made a problem high: the sysadmin's lines, or the ERROR rule.
-BY_LINES, BY_ERROR = "lines", "error"
-# The levels a defect is at whatever names it.
-ERRORS = ("ERROR", "CRITICAL")
-# The services whose ERROR stops tasks from starting or finishing.
-STOPPING = ("scheduler", "run service")
+# What made a problem high: the sysadmin's lines, or a defect that stopped a task.
+BY_LINES, BY_TASK = "lines", "task"
+# What a log call says its problem means (problems.MARKS).
+OUTSIDE = "outside"
 # How many different tasks or goals a warning may name in a week and still belong to that work.
 SPREAD_WEEK = 3
 # How many different tasks or goals a problem its log call marked work may name in a week and still be theirs.
@@ -55,21 +60,36 @@ class Sighting:
     named: tuple[str, ...] = ()
 
 
-def kind(mark: str | None, sightings: list[Sighting], outage: bool) -> str:
-    """The problem's kind from its mark and its last week of sightings. outage: an outside system's outage is
-    behind it (actions.waits_out)."""
+def kind(
+    mark: str | None,
+    sightings: list[Sighting],
+    outage: bool,
+    lines: Lines = Lines(),
+    now: datetime | None = None,
+    was: "Priority | None" = None,
+) -> str:
+    """The problem's kind from what its log call says it means and its last week of sightings. outage: an outside
+    system's outage is behind it (actions.waits_out). lines, now and was: the sysadmin's lines and the priority it had,
+    which decide when another system's failure has gone on long enough to be Muxxy's handling at fault."""
     if mark == WORK and len({n for s in sightings for n in s.named}) >= WORK_SPREAD:
         return DEFECT
     if mark in (SETUP, WORK, DEFECT):
         return mark
     if outage:
         return OUTAGE
-    if any(s.level in ERRORS for s in sightings):
-        return DEFECT
     named = {n for s in sightings for n in s.named}
-    if sightings and all(s.named for s in sightings) and len(named) < SPREAD_WEEK:
+    if mark is None and sightings and all(s.named for s in sightings) and len(named) < SPREAD_WEEK:
         return WORK
-    return DEFECT
+    if now is not None and _goes_on(sightings, lines, now, was or Priority()):
+        return DEFECT
+    return OUTAGE
+
+
+def _goes_on(sightings: list[Sighting], lines: Lines, now: datetime, was: "Priority") -> bool:
+    """Whether a failure Muxxy waits out has gone on past the sysadmin's lines, or did within the last day."""
+    if lines_hold(sightings, lines, now):
+        return True
+    return was.priority == HIGH and was.high_by == BY_LINES and now - (was.quiet_since or now) < DAY
 
 
 def shared(mark: str | None, sightings: list[Sighting]) -> bool:
@@ -79,7 +99,7 @@ def shared(mark: str | None, sightings: list[Sighting]) -> bool:
     named = {n for s in sightings for n in s.named}
     if mark == WORK:
         return len(named) >= WORK_SPREAD
-    if mark is not None or any(s.level in ERRORS for s in sightings):
+    if mark is not None:
         return False
     return bool(sightings) and all(s.named for s in sightings) and len(named) >= SPREAD_WEEK
 
@@ -108,9 +128,9 @@ def lines_hold(sightings: list[Sighting], lines: Lines, now: datetime) -> bool:
     return hours_on_end(sightings, now) >= lines.hours
 
 
-def error_holds(sightings: list[Sighting], now: datetime) -> bool:
-    """Whether the scheduler or the run service logged it at ERROR in the last day."""
-    return any(now - s.at <= DAY and s.level in ERRORS and s.service in STOPPING for s in sightings)
+def stopped_task(mark: str | None, sightings: list[Sighting], now: datetime) -> bool:
+    """Whether a problem its log call marked a defect named a task in the last day: Muxxy's own code failed that task."""
+    return mark == DEFECT and any(now - s.at <= DAY and any(n.startswith("t-") for n in s.named) for s in sightings)
 
 
 @dataclass(frozen=True)
@@ -123,9 +143,15 @@ class Priority:
 
 
 def priority(
-    of_kind: str, sightings: list[Sighting], lines: Lines, now: datetime, was: Priority = Priority()
+    of_kind: str,
+    sightings: list[Sighting],
+    lines: Lines,
+    now: datetime,
+    was: Priority = Priority(),
+    mark: str | None = None,
 ) -> Priority:
-    """The problem's priority now, from what it was at the last sweep. Only a defect is ever high."""
+    """The problem's priority now, from what it was at the last sweep. Only a defect is ever high. mark: what its
+    log call says it means."""
     if of_kind != DEFECT:
         return Priority()
     if lines_hold(sightings, lines, now):
@@ -134,8 +160,8 @@ def priority(
         quiet = was.quiet_since or now
         if now - quiet < DAY:
             return Priority(HIGH, BY_LINES, quiet)
-    if error_holds(sightings, now):
-        return Priority(HIGH, BY_ERROR)
+    if stopped_task(mark, sightings, now):
+        return Priority(HIGH, BY_TASK)
     return Priority()
 
 

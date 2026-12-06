@@ -58,7 +58,7 @@ class Cache:
         try:
             costs = by_goal(self.tasks, self.events)
         except Exception as err:  # noqa: BLE001 - the goal list still shows, with each cost unknown and why
-            log.warning("goal costs could not be read: %s: %s", type(err).__name__, err)
+            log.warning("goal costs could not be read: %s: %s", type(err).__name__, err, extra={"problem": "outside"})
             return None, capped(f"the goal costs could not be read: {err}")
         self._read = (time.monotonic(), costs)
         return costs, ""

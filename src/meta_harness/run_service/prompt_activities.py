@@ -95,11 +95,21 @@ def _append_provenance(record: RunPromptRecord, made: dict[str, Any]) -> None:
     try:
         run_provenance.check(made, record.task_id)
     except run_provenance.ProvenanceError as err:
-        activity.logger.error("task %s run %s: its provenance is not recorded: %s", record.task_id, record.run_id, err)
+        activity.logger.error(
+            "task %s run %s: its provenance is not recorded: %s",
+            record.task_id,
+            record.run_id,
+            err,
+            extra={"problem": "defect"},
+        )
         return
     if made["run_id"] != record.run_id:
         activity.logger.error(
-            "task %s run %s: its provenance names run %s", record.task_id, record.run_id, made["run_id"]
+            "task %s run %s: its provenance names run %s",
+            record.task_id,
+            record.run_id,
+            made["run_id"],
+            extra={"problem": "defect"},
         )
         return
     # A task sent back with no pull request numbers its runs from 1 again, so the workflow is in the event id.
