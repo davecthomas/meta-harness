@@ -23,6 +23,7 @@ from temporalio.worker import Worker
 
 from meta_harness import charter, fallback, local_repos
 from meta_harness.outbound import rules as writing_rules
+from meta_harness import passes
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
 from meta_harness import logs
 from meta_harness.logs import JournalFormatter
@@ -185,7 +186,7 @@ async def main() -> None:
         loop.add_signal_handler(signum, stop.set)
     async with worker:
         print(f"[worker] polling task queue {TASK_QUEUE} on {TEMPORAL_ADDRESS}", flush=True)
-        sweeping = asyncio.create_task(run_folders.loop())
+        sweeping = passes.every("run-folders", max(run_folders.SWEEP_SECONDS, 60.0), run_folders.sweep_async)
         await stop.wait()
         sweeping.cancel()
         print("[worker] shutting down", flush=True)

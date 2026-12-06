@@ -130,7 +130,7 @@ def delete_old(root: Path, statuses: dict[str, str], policy: dict[str, Any], now
         try:
             shutil.rmtree(folder)
         except OSError as err:
-            log.warning("run folder %s could not be deleted: %s", folder.name, err)
+            log.warning("run folder %s could not be deleted: %s", folder.name, err, extra={"problem": "setup"})
             continue
         gone.append(folder.name)
     if gone:
@@ -143,7 +143,7 @@ def check_disk(root: Path, usage: Callable[[Any], Any] = shutil.disk_usage) -> b
     try:
         total, _, free = usage(root if root.exists() else root.parent)
     except OSError as err:
-        log.warning("the data disk could not be read: %s", err)
+        log.warning("the data disk could not be read: %s", err, extra={"problem": "setup"})
         return False
     if not total or free / total >= LOW_FREE:
         return False
@@ -185,16 +185,14 @@ def sweep(
             policy = routing.task_policy
         gone = delete_old(root, statuses(), policy())
     except Exception as err:  # noqa: BLE001 - a pass that fails is tried again at the next
-        log.warning("the run folders could not be cleaned: %s", err)
+        log.warning("the run folders could not be cleaned: %s", err, extra={"problem": "work"})
     try:
         check_disk(root)
     except Exception as err:  # noqa: BLE001
-        log.warning("the data disk could not be checked: %s", err)
+        log.warning("the data disk could not be checked: %s", err, extra={"problem": "setup"})
     return gone
 
 
-async def loop() -> None:
-    """Runs a pass every SWEEP_SECONDS, in a thread, until cancelled."""
-    while True:
-        await asyncio.to_thread(sweep)
-        await asyncio.sleep(max(SWEEP_SECONDS, 60.0))
+async def sweep_async() -> None:
+    """One pass, in a thread, for `passes.every`."""
+    await asyncio.to_thread(sweep)
