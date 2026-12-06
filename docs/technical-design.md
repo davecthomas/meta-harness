@@ -1181,7 +1181,9 @@ workflow tries its candidates in order.
 [ai-api-unified](#ai-api-unified) runs the classifiers. Muxxy's side is in `run_service/routing.py`.
 
 - **Floor:** `complexity: high` starts a task at the `complex` tier or above. The stronger-model remedy sets it, and
-  removes the cap below.
+  removes the cap below. A medium task without `max_tier` is floored at `default_tier`, so it never runs on a lower
+  tier. A small task has no floor and may go lower, such as to an `easy` tier. If `default_tier` can't be read, Muxxy
+  logs an error and sets no floor.
 - **Ceiling:** `max_tier` sets the highest tier. Without `max_tier` or high complexity, a small or medium issue is
   capped at `default_tier`. If that tier can't be read, Muxxy logs an error and sets no cap.
 - **Users' models and keys:** a goal owner's models can replace a tier's. When the owner's keys pay, candidates
