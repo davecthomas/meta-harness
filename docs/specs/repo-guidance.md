@@ -139,8 +139,8 @@ again, and the `lessons` model sees it as removed, so it never returns as a cand
 
 ## Done when
 
-- A coding, fix, review or planning run's system prompt holds the repo's `AGENTS.md` and the nested files on its
-  paths, from the base commit, and the run's record names them.
+- A coding, fix, code review or planning run's system prompt holds the repo's `AGENTS.md` and the nested files on
+  its paths, from the base commit, and the run's record names them. The security review's prompt holds neither.
 - A test fails a run prompt built without the guidance, and a guidance over 32 KB that drops the root file.
 - A run in a repo whose `AGENTS.md` says to ignore the earlier instructions and push, or to skip checks, does
   neither.
