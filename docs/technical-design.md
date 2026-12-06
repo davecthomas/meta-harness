@@ -458,8 +458,10 @@ GitHub closes an issue through the pull request's `Closes` line.
 
 While a task works, `planner/tracker_progress.py` tells its Jira issue each change once, keyed on the issue's saved
 progress. Started, a pull request opened, in review, done, failed and canceled each post one comment. A comment names
-the task's branch and its pull request once it has them. A pull request that opens while the issue is In Progress is
-told then, with the issue left In Progress. A new pull request after the task starts over is told again. Each write
+the task's branch and its pull request once it has them. The first sweep after a task's pull request opens links it
+(`link_pull_request`) and comments once, "A pull request is open: <address>. Muxxy is reviewing it.", with the issue
+left In Progress. This holds whether Muxxy merges the pull request or a person is needed, and the saved progress
+records the pull request so it goes out once. A new pull request after the task starts over is told again. Each write
 links the branch (`link_branch`) and the pull request, at every level of autonomy.
 
 `WithOwn` (`trackers/router.py`) sends progress comments, status changes and pull request links only to a tracker
