@@ -52,6 +52,11 @@ class TrackerError(errors.OutsideError, RuntimeError):
         self.retryable = retryable
         self.status = status
 
+    def answers(self) -> int:
+        """422 for a call the tracker refused and would refuse again, which the person changes; 502 when the
+        tracker failed."""
+        return 502 if self.retryable else 422
+
 
 @dataclass
 class Issue:

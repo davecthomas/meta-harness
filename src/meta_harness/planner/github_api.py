@@ -20,7 +20,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from psycopg.types.json import Jsonb
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
@@ -201,10 +201,7 @@ def register(
         row = row_of(who)
         if not row or row["state"] != "connected":
             raise errors.NotNow("you have not connected GitHub. Connect it in Settings")
-        try:
-            known = {o["name"].lower(): o["name"] for o in (await reach.reachable(who, transport=transport))["owners"]}
-        except github_user.GitHubUserError as err:
-            raise HTTPException(status_code=409 if err.reconnect else 502, detail=str(err)) from err
+        known = {o["name"].lower(): o["name"] for o in (await reach.reachable(who, transport=transport))["owners"]}
         unknown = sorted(name for name in body.owners if name.lower() not in known)
         if unknown:
             raise errors.YoursToFix(

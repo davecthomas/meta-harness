@@ -27,6 +27,7 @@ writes the issue clears it. A draft the model cannot give answers 502, and nothi
 Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness calls.
 """
 
+from meta_harness import inbound
 import asyncio
 import json
 import logging
@@ -312,10 +313,8 @@ def register(
 
     async def open_issue(goal: dict, ref: str) -> Issue:
         """The issue as the tracker has it now. 502 when it cannot be read, 409 when it is closed."""
-        try:
+        with inbound.reading(ref, "Try again"):
             issue = await goal_tracker(tracker, goal).read(ref)
-        except (TrackerError, ValueError) as err:
-            raise HTTPException(status_code=502, detail=f"could not read {ref}: {err}. Try again") from err
         if issue.state != "open":
             raise errors.NotNow(
                 f"{ref} is closed, and only an open issue can be changed. Reopen it in its tracker first"

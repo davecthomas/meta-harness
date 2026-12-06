@@ -23,6 +23,10 @@ class TaskApiError(errors.OutsideError, RuntimeError):
         self.status = status
         self.detail = detail
 
+    def answers(self) -> int:
+        """404 when the task service has no such task; 502 for any other failure of it."""
+        return 404 if self.status == 404 else 502
+
 
 class TaskClient:
     def __init__(self, base_url: str | None = None, api_key: str | None = None, timeout: float = 30.0) -> None:

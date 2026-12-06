@@ -11,12 +11,13 @@ raised the budget, switched it to `warn`, or cleared it.
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
+from meta_harness import inbound
 from meta_harness import errors
 import asyncio
 from decimal import Decimal
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import db
@@ -156,12 +157,8 @@ def register(
             raise errors.NotNow(
                 f"the goal is {goal['status']}, not stopped by its budget, so there is nothing to resume"
             )
-        try:
+        with inbound.reading("what the goal has spent", "Try again"):
             found = await asyncio.to_thread(figures, goal, tasks, events)
-        except Exception as err:  # noqa: BLE001 - an unreachable task or event service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"could not read what the goal has spent: {err}. Try again"
-            ) from err
         spent, old = found["spent"], Decimal(goal["max_usd"])
         mode, percent = goal["budget_mode"], goal["budget_overage_percent"]
         if budget.state(old, mode, percent, spent, goal["status"]) == "ok":

@@ -13,9 +13,9 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 
-from meta_harness import acting, github_user, local_repos
+from meta_harness import acting, local_repos
 from meta_harness.planner import github_api, reach
 
 
@@ -54,10 +54,7 @@ def register(
         goal = await asyncio.to_thread(load, goal_id)
         if not await asyncio.to_thread(acting.connected, who):
             raise errors.NotNow("you have not connected GitHub. Connect it in Settings")
-        try:
-            found = await reach.reachable(who, transport=transport)
-        except github_user.GitHubUserError as err:
-            raise HTTPException(status_code=409 if err.reconnect else 502, detail=str(err)) from err
+        found = await reach.reachable(who, transport=transport)
         pushable = {r["name"].lower() for r in found["repos"] if r["access"] == "write"}
         missing = [r for r in goal["repos"] if not local_repos.is_local(r) and r.lower() not in pushable]
         if missing:

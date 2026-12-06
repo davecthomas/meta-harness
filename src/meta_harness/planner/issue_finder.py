@@ -21,7 +21,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Query
 
 from meta_harness.planner import epics, store
 from meta_harness.trackers import registry as tracker_registry
@@ -135,13 +135,10 @@ def register(
         """The open issues to pick from, without their descriptions. age_seconds: how long ago they were read
         from the tracker. error: why the newest read failed, when these are from the one before."""
         source, names, _ = await source_for(repos, tracker, settings, who)
-        try:
-            if read := getattr(source, "open_listing", None):
-                found: Listing = await read()
-            else:
-                found = Listing(tuple(_of(issue) for issue in (await every(source, names)).values()))
-        except TrackerError as err:
-            raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
+        if read := getattr(source, "open_listing", None):
+            found: Listing = await read()
+        else:
+            found = Listing(tuple(_of(issue) for issue in (await every(source, names)).values()))
         return {"issues": await rows(list(found.issues)), "age_seconds": int(found.age), "error": found.error}
 
     @app.get("/v1/trackers/issues/search")

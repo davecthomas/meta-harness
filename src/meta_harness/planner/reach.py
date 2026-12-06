@@ -18,7 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Query
 
 from meta_harness import fallback, github_user
 from meta_harness.planner import github_api
@@ -217,10 +217,7 @@ def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncB
         """The caller's repos on GitHub, each `write` or `read`. repos=0 leaves the repos out and keeps the
         accounts: an operator who can reach hundreds of repos waits for the whole list otherwise. 409 when they
         have not connected GitHub."""
-        try:
-            if not with_repos and not refresh:
-                return await accounts(who, transport)
-            found = await reachable(who, refresh, transport)
-            return found if with_repos else {**found, "repos": []}
-        except github_user.GitHubUserError as err:
-            raise HTTPException(status_code=409 if err.reconnect else 502, detail=str(err)) from err
+        if not with_repos and not refresh:
+            return await accounts(who, transport)
+        found = await reachable(who, refresh, transport)
+        return found if with_repos else {**found, "repos": []}

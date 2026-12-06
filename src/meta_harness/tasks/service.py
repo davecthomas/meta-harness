@@ -25,7 +25,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, Header, Query, Response
 from pydantic import BaseModel, Field
 
 from meta_harness import inbound
@@ -726,12 +726,8 @@ def create_app(
         """The task's review rounds on its pull request, oldest first, each with what came next."""
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
-        try:
+        with inbound.reading("the task's events", "Reload to try again"):
             recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(reviews.REVIEW_EVENT_TYPES))["events"]
-        except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"could not read the task's events: {err}. Reload to try again"
-            ) from err
         return {"task_id": task_id, "rounds": reviews.rounds(task, recorded)}
 
     @app.get("/v1/performance")
@@ -754,12 +750,8 @@ def create_app(
                 raise errors.YoursToFix("give a span of 1 to 366 days, from on or before to")
             since = datetime.combine(start, datetime.min.time(), timezone.utc)
             until = datetime.combine(end + timedelta(days=1), datetime.min.time(), timezone.utc)
-        try:
+        with inbound.reading("the run events", "Reload to try again"):
             recorded = reviewers.read_all(events.read, performance.EVENT_TYPES)
-        except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"could not read the run events: {err}. Reload to try again"
-            ) from err
         ids = sorted({e["task_id"] for e in recorded if e.get("task_id")})
         with app.state.pool.connection() as conn:
             # A console user's figures are of their own goals' tasks only.
@@ -791,12 +783,8 @@ def create_app(
             raise errors.YoursToFix("give a span of 1 to 366 days, from on or before to")
         since = datetime.combine(first, datetime.min.time(), timezone.utc)
         until = datetime.combine(last + timedelta(days=1), datetime.min.time(), timezone.utc)
-        try:
+        with inbound.reading("the run events", "Reload to try again"):
             recorded = reviewers.read_all(events.read, performance.EVENT_TYPES)
-        except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"could not read the run events: {err}. Reload to try again"
-            ) from err
         ids = sorted({e["task_id"] for e in recorded if e.get("task_id")})
         with app.state.pool.connection() as conn:
             # A console user's figures are of their own goals' tasks only.
@@ -811,12 +799,8 @@ def create_app(
         dismissed and never judged, and what its review runs cost (tasks/reviewers.py). Read from the events."""
         until = datetime.now(timezone.utc)
         since = until - timedelta(days=days)
-        try:
+        with inbound.reading("the review events", "Reload to try again"):
             recorded = reviewers.read_all(events.read, reviewers.EVENT_TYPES)
-        except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"could not read the review events: {err}. Reload to try again"
-            ) from err
         with app.state.pool.connection() as conn:
             mine = store.seen(conn, sorted({e["task_id"] for e in recorded if e.get("task_id")}))
         return {
@@ -831,12 +815,8 @@ def create_app(
         and their totals against the task's spend limit."""
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
-        try:
+        with inbound.reading("the task's events", "Reload to try again"):
             recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(spend.SPEND_EVENT_TYPES))["events"]
-        except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"could not read the task's events: {err}. Reload to try again"
-            ) from err
         rows = spend.runs(recorded)
         return {
             "task_id": task_id,

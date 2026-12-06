@@ -52,6 +52,11 @@ class MuxxyError(Exception):
     def __str__(self) -> str:
         return str(self.args[0]) if self.args else ""
 
+    def answers(self) -> int:
+        """The status an API answers with for this error. Its kind's, unless one class covers two cases and the
+        error itself knows which it is: a tracker's refusal against a tracker that did not answer."""
+        return self.answers_with
+
     @classmethod
     def code(cls) -> str:
         """The error's name for code to read: a caller's branch, an activity failure's type. Never text for a
@@ -118,8 +123,9 @@ async def answer(request: Request, err: Exception) -> JSONResponse:
     assert isinstance(err, MuxxyError)
     text = str(err)
     level = logging.ERROR if err.kind == FAULT else logging.WARNING
-    _log.log(level, "%s %s answered %s: %s", request.method, request.url.path, err.answers_with, text, exc_info=err)
-    return JSONResponse(body(err, said.scrub_detail(text) if text else NO_TEXT), status_code=err.answers_with)
+    status = err.answers()
+    _log.log(level, "%s %s answered %s: %s", request.method, request.url.path, status, text, exc_info=err)
+    return JSONResponse(body(err, said.scrub_detail(text) if text else NO_TEXT), status_code=status)
 
 
 def problem_of(record: logging.LogRecord) -> str | None:

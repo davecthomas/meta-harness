@@ -11,38 +11,31 @@ from pathlib import Path
 from meta_harness import errors, inbound
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
-# The translator's own module, which passes a framework error through.
-EDGE = {"said.py"}
+# The translator's own modules, which pass a framework error through.
+EDGE = {"said.py", "inbound.py"}
 
 NOT_MOVED = {
     "auth.py": 3,
     "config/api.py": 6,
     "costs/api.py": 1,
-    "planner/acts_as_api.py": 1,
     "planner/aside_api.py": 1,
     "planner/base_fix.py": 3,
-    "planner/budget_api.py": 1,
     "planner/cancel_issues.py": 1,
     "planner/close_removed.py": 1,
     "planner/enrich.py": 1,
-    "planner/fix_issue.py": 7,
-    "planner/github_api.py": 1,
+    "planner/fix_issue.py": 6,
     "planner/health_api.py": 15,
-    "planner/issue_finder.py": 1,
     "planner/narratives.py": 1,
     "planner/next_steps.py": 1,
     "planner/overview.py": 5,
     "planner/plan_api.py": 1,
-    "planner/reach.py": 1,
     "planner/restart_checks_api.py": 1,
-    "planner/service.py": 27,
-    "planner/sizing_api.py": 3,
+    "planner/service.py": 11,
     "planner/spec_draft.py": 1,
     "planner/spec_files.py": 3,
     "planner/speech_api.py": 1,
     "planner/user_keys_api.py": 5,
     "planner/users.py": 2,
-    "tasks/service.py": 5,
 }
 
 
@@ -70,3 +63,19 @@ def test_found_answers_the_standard_not_found() -> None:
         assert str(err) == "no such task" and err.answers_with == 404
     else:
         raise AssertionError("a missing row raised nothing")
+
+
+def test_a_read_that_fails_answers_502_with_what_to_do_and_a_refusal_passes_through() -> None:
+    try:
+        with inbound.reading("the goal's tasks", "Reload the page to try again"):
+            raise RuntimeError("connection refused")
+    except errors.OutsideError as err:
+        assert str(err) == "could not read the goal's tasks: connection refused. Reload the page to try again"
+        assert err.answers() == 502
+    else:
+        raise AssertionError("a failed read raised nothing")
+    try:
+        with inbound.reading("the task", "Try again"):
+            raise errors.NotThere("no such task")
+    except errors.NotThere as err:
+        assert err.answers() == 404

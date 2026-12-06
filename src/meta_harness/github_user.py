@@ -46,6 +46,10 @@ class GitHubUserError(errors.OutsideError, RuntimeError):
         super().__init__(message)
         self.reconnect = reconnect
 
+    def answers(self) -> int:
+        """409 when the operator must connect GitHub again; 502 when GitHub failed."""
+        return 409 if self.reconnect else 502
+
 
 @dataclass(frozen=True)
 class Settings:
