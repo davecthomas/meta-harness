@@ -48,6 +48,9 @@ HARNESS_IMAGE = Setting("HARNESS_IMAGE", "harness-pi:dev")
 HARNESS_PROFILES = Setting("HARNESS_PROFILES")
 JOURNAL_STREAM = Setting("JOURNAL_STREAM")
 K_REVISION = Setting("K_REVISION")
+# Where the cost service reads the Google Cloud bill: <project>.<dataset>, or a table or view in one. Unset, there is
+# no cloud cost to read. A deployment sets it at boot (deploy/vm/boot.sh, deploy/README.md).
+MH_BILLING_EXPORT_TABLE = Setting("MH_BILLING_EXPORT_TABLE")
 MH_COMMIT = Setting("MH_COMMIT")
 MH_CONSOLE_ADMINS = Setting("MH_CONSOLE_ADMINS")
 MH_CONSOLE_DEV_IDENTITY = Setting("MH_CONSOLE_DEV_IDENTITY")
@@ -64,6 +67,7 @@ MH_JIRA_EMAIL = Setting("MH_JIRA_EMAIL")
 MH_JIRA_TOKEN = Setting("MH_JIRA_TOKEN")
 MH_OPERATOR_KEY = Setting("MH_OPERATOR_KEY")
 MH_PLANNER_URL = Setting("MH_PLANNER_URL")
+# The deployment's own Google Cloud project. The cost service keeps only its rows of the bill, and queries from it.
 MH_PROJECT = Setting("MH_PROJECT")
 MH_REGION = Setting("MH_REGION")
 MH_REPOS_CONFIG = Setting("MH_REPOS_CONFIG")

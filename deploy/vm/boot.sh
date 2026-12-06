@@ -282,9 +282,14 @@ umask 077
   # Router tiers, harness profiles and the repo registry are the versions operators edit in the console,
   # seeded from the files on the first read.
   echo "MH_CONFIG_SOURCE=db"
-  # The dataset the billing account's export writes the Google Cloud bill to (the platform stack's
-  # billing_export); the cost service finds the export's table in it.
-  echo "MH_BILLING_EXPORT_TABLE=$PROJECT.billing_export"
+  # The deployment's own project: the cost service keeps only its rows of the Google Cloud bill, and runs its
+  # queries here, where the VM may run them (the platform stack's vm_runs_queries).
+  echo "MH_PROJECT=$PROJECT"
+  # Where the cost service reads the bill (deploy/README.md, Cloud costs): the MH_BILLING_EXPORT_TABLE secret's
+  # dataset, table or view when the deployment gives it a value, else this project's billing_export dataset,
+  # in which the cost service finds the export's table.
+  billing_export=$(optional_secret MH_BILLING_EXPORT_TABLE)
+  echo "MH_BILLING_EXPORT_TABLE=${billing_export:-$PROJECT.billing_export}"
 } >"$ETC/env.new"
 repos_config=$(secret MH_REPOS_CONFIG)
 printf '%s\n' "$repos_config" >"$ETC/repos.json.new"

@@ -82,8 +82,8 @@ def check_settings() -> None:
     """At startup: a bad cost setting stops the service with its name."""
     harvest_seconds()
     try:
-        cloud_source.table()
-    except cloud_source.CloudCostError as err:
+        cloud_source.check_settings()
+    except cloud_source.BadSetting as err:
         raise RuntimeError(str(err)) from err
 
 
@@ -146,7 +146,7 @@ def harvest_all(
 def sources(conn: Any) -> dict[str, dict]:
     """Each cost source, for the page to say what it is showing and what it is not."""
     harvested = store.harvests(conn)
-    configured = bool(environment.by_name(cloud_source.SETTING, "").strip())
+    configured = bool(environment.MH_BILLING_EXPORT_TABLE().strip())
     return {
         "model": {
             "configured": True,

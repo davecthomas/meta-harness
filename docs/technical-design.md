@@ -2358,6 +2358,15 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   sysadmin, and the console says "a System health goal" there.
 - **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the
   [grant counter](#spend), not the gateway's cost log.
+- **Cloud costs** come from the billing account's usage cost export in BigQuery (`costs/cloud_source.py`), by billed
+  service. The export holds every project on the billing account, so the query keeps the rows whose `project.id` is
+  the deployment's own (`MH_PROJECT`). It runs in that project wherever the table or view is, because the VM may run queries
+  only there (`vm_runs_queries`). `MH_BILLING_EXPORT_TABLE` names a dataset, in which the harvest finds the export's
+  table, or a table or view. It defaults to the deployment's own `billing_export` dataset (`deploy/vm/boot.sh`), and
+  the secret of that name overrides it. A billing account sends its export to one dataset only, so one that already
+  exports elsewhere shares a view of the deployment's costs instead (`deploy/README.md`, Cloud costs). A bad value,
+  or an export named with no `MH_PROJECT`, stops the planner at startup. Production's `billing_export` dataset held
+  no export table on 2026-11-30: until one exists, the Performance page says the last read failed and why.
 
 ### Goal page tabs
 

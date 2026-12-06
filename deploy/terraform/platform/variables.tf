@@ -77,6 +77,9 @@ variable "secrets" {
     # TypeSafe's key, for Jev, the router's second classifier when OpenAI's cannot answer
     # (docs/technical-design.md). A deployment key: the classifier routes every user's tasks.
     "TYPESAFE_API_KEY",
+    # Where the cost service reads the Google Cloud bill, when it is not this project's billing_export dataset:
+    # a dataset, table or view, such as one a billing team shares (deploy/README.md, Cloud costs). Optional.
+    "MH_BILLING_EXPORT_TABLE",
   ]
 }
 
