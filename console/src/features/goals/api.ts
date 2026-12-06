@@ -297,6 +297,9 @@ export interface IssueProgress {
   // What its button says: Add to plan, Run again or Run as written (planner/actions.py).
   set_aside_button?: string | null;
   already_done?: string | null;
+  // Decided by the planner (splits.undo_offer): whether an open split issue offers Undo split, with the confirm's
+  // sentence, or why not yet (a part at work). Null when there is nothing to undo.
+  undo_split?: { offered: boolean; says: string } | null;
 }
 
 // A button a held issue's card may draw: the planner lists the ones its hold allows (actions.LIFT_BUTTONS).
@@ -525,6 +528,13 @@ export const goalsApi = {
   // Work again on an issue the goal set aside. A met goal is reopened.
   retrySetAside: (id: string, ref: string) =>
     call<{ did: string; reopened: boolean }>(`/v1/goals/${id}/set-aside/retry`, { method: "POST", body: JSON.stringify({ ref }) }),
+  // A split issue takes back its parts that are not done and runs as one (planner/undo_split.py). errors: the
+  // parts the tracker would not close, each with what to do.
+  undoSplit: (id: string, ref: string) =>
+    call<{ ref: string; taken_back: string[]; done: string[]; errors: string[] }>(`/v1/goals/${id}/issues/undo-split`, {
+      method: "POST",
+      body: JSON.stringify({ ref }),
+    }),
   runAnyway: (id: string, ref: string) =>
     call<{ goal_id: string; ref: string; run_anyway: boolean }>(`/v1/goals/${id}/issues/run-anyway`, {
       method: "POST",

@@ -48,6 +48,7 @@ def _held_large(goal_id: str, claimed: bool = False) -> list[dict]:
         and failures.hold_of(link) == "size"
         and (link.get("split_into") is None or (claimed and link.get("split_into") == []))
         and not link.get("run_anyway")
+        and link.get("split_undone") is None
         and not link.get("task_id")
         and not link.get("dropped")
     ]
@@ -120,6 +121,8 @@ def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[di
             link
             and link["state"] == "open"
             and link.get("split_into") is None
+            # A person undid its split: it runs as one, and Muxxy does not split it again by itself.
+            and link.get("split_undone") is None
             and not link.get("dropped")
             and not task.get("pr_url")
             and failures.of(task).out_of_run
