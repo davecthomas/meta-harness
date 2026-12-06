@@ -37,6 +37,25 @@ def test_a_router_that_cannot_be_read_caps_nothing(monkeypatch):
     assert task_activities._ceiling({"max_tier": None, "complexity": "low"}) == ""
 
 
+def test_a_medium_issue_never_runs_below_the_default_tier_and_a_small_one_may():
+    assert task_activities._floor({"complexity": "medium"}) == "standard"
+    assert task_activities._floor({"complexity": "low"}) == "", "the classifier may place a small issue on easy"
+    assert task_activities._floor({"complexity": "high"}) == "complex"
+    assert task_activities._floor({"complexity": None}) == ""
+
+
+def test_the_shipped_tiers_run_from_easy_to_complex_and_only_easy_starts_on_the_lighter_model(monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
+    from meta_harness.config.kinds import seed_tiers
+
+    tiers = seed_tiers()["tiers"]
+    assert [t["name"] for t in tiers] == ["easy", "standard", "complex"]
+    first = {t["name"]: t["models"][0] for t in tiers}
+    assert first["standard"] != first["easy"], "ordinary work starts on the stronger model"
+    assert first["standard"].split("/", 1)[1] == first["complex"].split("/", 1)[1]
+
+
 def test_the_shipped_router_names_its_default_tier_and_no_confidence_floor(monkeypatch):
     monkeypatch.undo()
     monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)

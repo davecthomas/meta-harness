@@ -35,11 +35,34 @@ from meta_harness import clients
 
 # complexity on a task becomes the router's floor.
 FLOOR_FOR_COMPLEXITY = {"high": "complex"}
+# An issue sized medium runs on the router's default tier and never below it: the tiers under the default are for
+# the smallest work, and a medium issue is ordinary work whatever the classifier makes of its words.
+FLOORED_AT_DEFAULT = ("medium",)
 # An issue sized small or medium (complexity low or medium) runs no higher than the router's default tier. The
 # classifier reads a task's words, and sent 61% of tasks to the top tier, a small change to one setting among
 # them (2026-11-29). The size is a second reading of the same issue, made for this. A task that fails there is
 # run again on the stronger tier by the Task Manager (retry_stronger), which lifts this.
 CAPPED_COMPLEXITY = ("low", "medium")
+
+
+def _default_tier(lacking: str) -> str:
+    """The router's default tier, or "" when the router cannot be read. lacking: what the task then goes without."""
+    from meta_harness.run_service import routing
+
+    try:
+        return routing.default_tier()
+    except Exception as err:  # noqa: BLE001 - a router that cannot be read bounds nothing; routing reports it
+        activity.logger.error("the router's default tier could not be read, so the task has no %s: %s", lacking, err)
+        return ""
+
+
+def _floor(task: dict) -> str:
+    """The lowest tier a task may be routed to: the top tier for a large issue, the default tier for a medium one,
+    else none."""
+    complexity = task["complexity"] or ""
+    if complexity in FLOORED_AT_DEFAULT:
+        return _default_tier("floor")
+    return FLOOR_FOR_COMPLEXITY.get(complexity, "")
 
 
 def _ceiling(task: dict) -> str:
@@ -48,12 +71,7 @@ def _ceiling(task: dict) -> str:
     if task["max_tier"]:
         return str(task["max_tier"])
     if (task["complexity"] or "") in CAPPED_COMPLEXITY:
-        from meta_harness.run_service import routing
-
-        try:
-            return routing.default_tier()
-        except Exception as err:  # noqa: BLE001 - a router that cannot be read caps nothing; routing reports it
-            activity.logger.error("the router's default tier could not be read, so the task has no ceiling: %s", err)
+        return _default_tier("ceiling")
     return ""
 
 
@@ -111,7 +129,7 @@ async def load_task(task_id: str) -> TaskSpec:
         description=task["description"],
         checks=list(task["acceptance_checks"]),
         pin=task["pin"] or "",
-        floor=FLOOR_FOR_COMPLEXITY.get(task["complexity"] or "", ""),
+        floor=_floor(task),
         ceiling=_ceiling(task),
         spend_limit_usd=_less_carried(_spend_limit(task), task),
         closes=f"{match['repo']}#{match['number']}" if match else "",

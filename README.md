@@ -154,13 +154,14 @@ missed. Muxxy does each of those steps itself.
 ### Model routing
 
 - **Each task gets a difficulty tier.** A classifier model reads the task and picks
-  a tier. The shipped tiers are `standard`, for a change inside one module, and
-  `complex`, for cross-module changes, migrations, concurrency and security work.
-  An issue's size sets the lowest tier it can get.
+  a tier. The shipped tiers are `easy`, for config, copy or a one-file edit,
+  `standard`, for a change inside one module, and `complex`, for cross-module
+  changes, migrations, concurrency and security work. An issue's size sets the
+  lowest tier it can get: a medium issue never runs on `easy`.
 - **Each tier is an ordered list of candidates.** A candidate is a harness profile
-  and a model, run at the tier's thinking level. For example, `standard` runs the
-  lean pi profile on Claude Sonnet or GPT-5.6, and `complex` runs the careful
-  profile on Claude Opus or GPT-6. A candidate that fails passes the task to the
+  and a model, run at the tier's thinking level. For example, `easy` runs the
+  lean pi profile on Claude Sonnet or GPT-5.6, `standard` runs it on Claude Opus
+  or GPT-6, and `complex` runs the careful profile on Claude Opus or GPT-6. A candidate that fails passes the task to the
   next. When every candidate in a tier fails, the task moves up a tier.
 - **The reviewer is never the author.** Review runs on a different model from the
   one that wrote the change.
