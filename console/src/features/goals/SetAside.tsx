@@ -37,7 +37,9 @@ function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: Issu
       setBusy(false);
     }
   }
-  const button = { size: "xs", variant: "default", "aria-label": `Try ${name} again` } as const;
+  // What the button does, named by the planner from why the issue was set aside (planner/actions.py).
+  const label = issue.set_aside_button || "Run it";
+  const button = { size: "xs", variant: "default", "aria-label": `${label}: ${name}` } as const;
   return (
     <div>
       <Group justify="space-between" wrap="nowrap" align="flex-start">
@@ -49,12 +51,12 @@ function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: Issu
           <Text size="sm">{sentence(issue.set_aside!)}</Text>
         </div>
         {issue.set_aside_retry && (issue.task_id ? (
-          <Button {...button} loading={busy} onClick={() => void press()}>Try again</Button>
+          <Button {...button} loading={busy} onClick={() => void press()}>{label}</Button>
         ) : (
           // It was held for a person to decide about, so why is read before it runs.
           <ConfirmButton
             {...button}
-            label="Try again"
+            label={label}
             title={`Run ${name}?`}
             says={`${sentence(issue.set_aside!)} Running it starts an agent on the issue's text as it is now.${ended ? " This reopens the goal." : ""}`}
             confirm="Run it"

@@ -25,6 +25,7 @@ from typing import Any
 
 from meta_harness import outside, shown
 from meta_harness import said as plain_words
+from meta_harness.planner import actions as all_actions
 from meta_harness.planner import needs as all_needs
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 from meta_harness.supervisor import failures
@@ -378,7 +379,7 @@ def remove_effect(row: dict, task: dict | None) -> dict[str, Any]:
 
 
 def set_aside_retry(row: dict, goal_status: str, held: str | None) -> bool:
-    """Whether a set-aside issue offers Try again: the goal goes on without it, and Muxxy never takes it back by
+    """Whether a set-aside issue offers its button (actions.set_aside_button): the goal goes on without it, and Muxxy never takes it back by
     itself at any autonomy, so trying it again is its owner's. Not while an outside system holds it."""
     return bool(row.get("set_aside")) and goal_status in RETRIES_SET_ASIDE and not held
 
@@ -396,7 +397,7 @@ def already_done(row: dict, task: dict | None) -> str | None:
 
 def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) -> list[dict]:
     """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, at_work,
-    split_in_place, held_by_system, fixable, fix_note, remove_effect, set_aside_retry and already_done. needs:
+    split_in_place, held_by_system, fixable, fix_note, remove_effect, set_aside_retry, set_aside_button and already_done. needs:
     the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same."""
     by_id = {task["id"]: task for task in tasks}
     by_ref = {row["ref"]: row for row in rows}
@@ -441,6 +442,7 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 "fix_note": note,
                 "remove_effect": remove_effect(row, task),
                 "set_aside_retry": set_aside_retry(row, goal.get("status") or "", system),
+                "set_aside_button": all_actions.set_aside_button(row),
                 "already_done": already_done(row, task),
             }
         )

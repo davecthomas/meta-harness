@@ -340,3 +340,16 @@ def test_each_row_serves_the_one_status_its_card_node_and_table_row_show():
     assert shown("paused") == [*paused, "paused_with_goal"]
     asked = shown("paused", needs=[{"ref": _ref(12), "task_id": "t-12", "action": "retry"}])
     assert asked[1] == "needs_you"
+
+
+@pytest.mark.parametrize(
+    ("fields", "label"),
+    [
+        ({"task_id": "t1", "task_status": "failed"}, "Run again"),
+        ({"held_reason": "it joined the goal after its plan was approved", "held_kind": "after_plan"}, "Add to plan"),
+        ({"held_reason": "it is a copy of #2", "held_kind": "copy"}, "Run as written"),
+    ],
+)
+def test_a_set_aside_issue_s_button_names_what_it_does(fields, label):
+    row = _place([_row(set_aside="it was set aside", **fields)])["github:o/r#1"]
+    assert row["set_aside_button"] == label

@@ -266,7 +266,7 @@ export const TOPICS: Topic[] = [
           "A default branch that two fix tasks couldn't repair. The second one uses the strongest models.",
         ],
       },
-      { kind: "text", text: "The goal's page lists this work under Set aside, with the reasons. Press Try again to work on an issue again. This also reopens the goal if it was met. If the goal finished nothing, it stays open and asks you what to do." },
+      { kind: "text", text: "The goal's page lists this work under Set aside, with the reasons. Each has a button that says what it does: Add to plan for an issue that joined after the plan was approved, Run again for a task that stopped, and Run as written for an issue held for its text. Pressing it also reopens the goal if it was met. If the goal finished nothing, it stays open and asks you what to do." },
       { kind: "text", text: "An issue that is missing details runs as it is. Muxxy tries to split a large issue first, and runs it whole if that fails. Muxxy skips the sysadmin's wait before fix runs." },
       { kind: "heading", text: "What stops work at every level" },
       {

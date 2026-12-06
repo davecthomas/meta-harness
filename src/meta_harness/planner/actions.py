@@ -101,6 +101,20 @@ def own_lift(link: dict, shared: Collection[str] | None = None) -> str:
     return lift
 
 
+# What a set-aside issue's button says, by what set it aside: what pressing it does, never "Try again", since most
+# of them never ran. A task that ran and stopped runs again; any other hold runs the issue on its text as it is.
+SET_ASIDE_BUTTONS = {"after_plan": "Add to plan"}
+SET_ASIDE_RAN = "Run again"
+SET_ASIDE_AS_WRITTEN = "Run as written"
+
+
+def set_aside_button(row: dict) -> str:
+    """The label of a set-aside issue's button, from why it was set aside (SET_ASIDE_BUTTONS)."""
+    if row.get("task_id"):
+        return SET_ASIDE_RAN
+    return SET_ASIDE_BUTTONS.get(str(row.get("held_kind") or ""), SET_ASIDE_AS_WRITTEN)
+
+
 def held_view(link: dict) -> dict:
     """What an issue's card draws for its hold: its kind (failures.HOLDS), what lifts it (LIFTS) with the buttons
     that does (LIFT_BUTTONS), and the hold in one served sentence, the recorded reason whole under `raw`."""
