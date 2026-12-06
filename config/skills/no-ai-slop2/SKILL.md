@@ -5,10 +5,6 @@ description: "Check the text you are about to write for people to read (a pull r
 
 # No AI Slop (2)
 
-## Keywords
-
-no-ai-slop2, ai slop 2, slop scan, de-slop, deslop, cleanse response, sounds like ai, reads like chatgpt, too wordy, corporate speak, contrast slop, this not that, antithesis, inverted claim, hollow enumeration, rule of three, puffery, excess vocabulary, em dash overuse, curly quotes, sycophancy, false candor, worthiness framing, trailing offer, conversation residue, two-topic heading, "what it does and why it matters", "what each part does", counted lead-in, "two examples:", "three reasons", metaphor, overstated opinion, no-ai-slop-scan.py, deterministic slop scan
-
 ## When to Use This Skill
 
 Use it on the text you are about to write, before it leaves you, whenever a person will read it:
@@ -41,7 +37,6 @@ This skill's directory is the one this SKILL.md was read from. `--report` prints
 | What is never scanned | Fenced blocks of any width, inline code spans, blockquote lines, closed YAML frontmatter, a cited title, and indented code. Indent is measured in columns: four outside a list, the open item's content column plus four inside one, so a list continuation stays prose |
 | Unterminated delimiters | An unclosed fence or frontmatter is scanned, never masked, and flagged in `skipped`. Swallowing the rest of a document reads identically to a clean scan |
 | `skipped` | How much was masked, so a suspiciously empty scan is explainable |
-| `in_unterminated_region` | A hit after an unclosed fence opener. The gate compares that region byte-for-byte, so report it and never apply it: applying guarantees a revert, and the chunked retry fails the same way. Excluded from `counts`, `decided` and `candidates`, and totalled in `frozen`, so a loop recording those numbers does not repeat an unfixable phrase every pass |
 
 **Never restate these lists in prose, and never re-derive a decided hit.** 
 
@@ -167,17 +162,5 @@ End your run's final message with one line saying the pass ran on the text you w
 
 ## Hard rules
 
-- **The scan runs first, every time.** It is cheap. A judgment pass starting from its output is a smaller job than one starting from raw text.
-- **A decided hit is not re-litigated.** Confirm candidates; never re-judge what the script decided.
 - **A clean scan is not clean text.** I, H, B, V, C-jargon and parts of O and F are invisible to it. Read the report's masked counts before believing a zero.
 - **Never alter code, inline code, or quoted text.** The scan masks them; the rewrite must respect the same boundary.
-- **Preserve meaning.** Cleansing removes hollow framing; it never drops a claim, number, name, or caveat.
-
-## References
-
-- Reinhart et al., "Do LLMs write like humans? Variation in grammatical and rhetorical styles," *PNAS* 122(8) (2025) — [doi:10.1073/pnas.2422455122](https://www.pnas.org/doi/10.1073/pnas.2422455122)
-- Kobak et al., "Delving into LLM-assisted writing in biomedical publications through excess vocabulary," *Science Advances* (2025) — [arXiv:2406.07016](https://arxiv.org/abs/2406.07016)
-- Liang et al., "Monitoring AI-Modified Content at Scale," *ICML* (2024) — [arXiv:2403.07183](https://arxiv.org/abs/2403.07183)
-- Berber Sardinha, "AI-generated vs human-authored texts: A multidimensional comparison," *Applied Corpus Linguistics* (2024) — [doi:10.1016/j.acorp.2023.100083](https://doi.org/10.1016/j.acorp.2023.100083)
-
-The lexical and grammatical tells (E, D) are measured in the papers above. The structural and functional tells (A, I, H, N, O, M, V, R, S, U, F) are widely observed in practitioner writing; treat them as heuristics.
