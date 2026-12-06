@@ -79,7 +79,11 @@ export function DecisionBar({ decision, onAct, busy, gaps = [], extra, onSend, o
       <Stack gap={2}>
         <Text size="lg" fw={600} lh={1.35} data-testid="plan-decision-says">{decision.says}</Text>
         {/* While the planner or its reviewer works, nothing is asked: the page follows it as it goes. */}
-        {working && <Text size="sm" c="dimmed">Nothing needs you until this finishes.</Text>}
+        {working && (
+          <Text size="sm" c="dimmed" data-testid="plan-decision-waits">
+            Nothing needs you until this finishes.{decision.link ? ` ${decision.link.label} skips the rest of the check.` : ""}
+          </Text>
+        )}
       </Stack>
     </Group>
   );
