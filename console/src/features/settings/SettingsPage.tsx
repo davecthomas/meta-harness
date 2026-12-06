@@ -245,7 +245,7 @@ export function SettingsPage() {
                   return save((s) => ({ ...s, notifications: on }));
                 }}
               />,
-              "Whether your browser alerts you when a goal needs you.",
+              "Whether your browser alerts you when a goal needs you or is met.",
             ],
           ]}
         />
