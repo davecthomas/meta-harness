@@ -224,6 +224,26 @@ async def test_a_system_health_fix_does_not_merge_by_itself_outside_off_hours(mo
     assert await ActivityEnvironment().run(activities.goal_auto_merge, "g-fix") is True
 
 
+async def test_a_run_reads_when_its_goals_held_merge_opens_and_nothing_for_a_goal_a_person_merges(monkeypatch):
+    """VL-15336: a run that ended ready outside off hours said its goal left merging to the person."""
+    from meta_harness.health import schedule
+    from meta_harness.planner import client
+
+    class Goals:
+        def __init__(self, api_key=None, **kwargs):
+            pass
+
+        def get(self, goal_id):
+            return {"id": goal_id, "auto_merge": goal_id != "g-asks", "audience": "sysadmin"}
+
+    monkeypatch.setenv("MH_SERVICE_KEY", "svc")
+    monkeypatch.setattr(client, "GoalsClient", Goals)
+    monkeypatch.setattr(schedule, "merge_opens", lambda goal: "7 PM Chicago time")
+    assert await ActivityEnvironment().run(activities.goal_merge_opens, "g-fix") == "7 PM Chicago time"
+    # A goal that leaves merging to a person waits for no hour: its run says to press Merge.
+    assert await ActivityEnvironment().run(activities.goal_merge_opens, "g-asks") == ""
+
+
 def _behind(monkeypatch, behind_by: int, update_status: int | None, heads: list[str], merged: dict | None = None):
     """A code host whose base is behind_by commits ahead of the branch; GETs of the pull request return heads
     in turn, and a merge of the base into the branch returns merged."""

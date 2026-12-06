@@ -298,6 +298,9 @@ SCENARIOS = {
         "merge_wait_minutes": 30,
         "base": ["running", "healthy"],
     },
+    # After the merge-off-hours-said patch: a System health fix that passes review outside off hours ends ready
+    # and says when Muxxy merges it.
+    "patched-merge-off-hours-said": {"verdicts": [CLEAN], "goal_id": "g-1", "merge_opens": "7 PM Chicago time"},
 }
 
 

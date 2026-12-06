@@ -451,7 +451,7 @@ export function TaskPage() {
         </>
       ) : tab === "timeline" ? (
         <TaskPath
-          waits={{ title: statusLabel(shown), detail: sayServed(task.held?.said ?? task.starts) }}
+          waits={{ title: statusLabel(shown), detail: sayServed(task.held?.said ?? task.starts), parked: task.standing?.over ? "" : sayServed(task.standing?.said) }}
           standing={task.standing}
           events={events}
           checks={checks}

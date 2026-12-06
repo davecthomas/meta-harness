@@ -100,6 +100,8 @@ class Script:
     run_cost: str = "1.00"
     # The goal's auto_merge, and each merge's result in order (a state, or (state, new head)).
     auto_merge: bool = False
+    # When the goal's merge opens, for a System health fix outside off hours; "" for every other goal.
+    merge_opens: str = ""
     merges: list = field(default_factory=list)
     # Each merge commit's checks in order: passed, failed, silent (failed with no output), none or pending.
     # None left: passed.
@@ -342,6 +344,10 @@ class Script:
             self.goals_asked.append(goal_id)
             return self.auto_merge
 
+        @activity.defn(name="goal_merge_opens")
+        async def goal_merge_opens(goal_id: str) -> str:
+            return self.merge_opens
+
         @activity.defn(name="merge_pr")
         async def merge_pr(request: MergeRequest) -> MergeResult:
             self.merge_requests.append(request)
@@ -406,6 +412,7 @@ class Script:
             run_base_checks,
             bring_base,
             goal_auto_merge,
+            goal_merge_opens,
             merge_pr,
             prepare,
             route,
@@ -682,6 +689,19 @@ async def test_with_auto_merge_off_a_clean_pull_request_waits_for_an_operator(en
     assert result.outcome == "clean"
     assert script.merge_requests == []
     assert "Its goal leaves merging to you, so press Merge" in result.outcome_reason
+
+
+async def test_a_merge_that_waits_for_off_hours_says_when_muxxy_merges_and_asks_nobody(env):
+    """VL-15336: a System health fix at YOLO passed review at 2:47 PM, and its task said its goal left merging to
+    the person, who pressed a Merge that was refused."""
+    script = Script(verdicts=[CLEAN], auto_merge=False, merge_opens="7 PM Chicago time")
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "clean"
+    assert script.merge_requests == []
+    assert "Muxxy merges it at 7 PM Chicago time" in result.outcome_reason
+    assert "press Merge" not in result.outcome_reason
 
 
 @pytest.mark.parametrize(

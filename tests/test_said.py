@@ -190,6 +190,10 @@ def test_a_goal_is_served_the_sentences_for_its_wait_with_the_next_sweep_as_unti
     for found in waits.values():
         assert s.refused(found["text"]) == []
         assert s.leaks(found["text"]) == []
+    # Only a goal whose plan waits for approval is told to approve it (VL-15336).
+    assert "approve the plan" not in waits["tasks"]["text"]
+    planning = s.awaited(swept, 3600, planning=True)["tasks"]
+    assert planning["kind"] == "goal_plan_awaited" and "Once you approve the plan" in planning["text"]
 
 
 def test_a_goal_with_no_sweep_time_promises_no_time() -> None:

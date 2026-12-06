@@ -89,6 +89,7 @@ with workflow.unsafe.imports_passed_through():
         cleanup_run,
         deliver_message,
         goal_auto_merge,
+        goal_merge_opens,
         loop_prompt,
         merge_pr,
         post_review,
@@ -2175,6 +2176,20 @@ class RunTask:
         # next, and no commit, model or profile. GitHub's own refusal goes to the log only.
         said, pr = _review_said(clean), _pull_named(loop.published.pr_url)
         if not auto:
+            # A goal that merges by itself and waits for off hours says so: its merge is Muxxy's, and the run
+            # asks nobody to press Merge. Behind a patch: a workflow from before it says the goal leaves it to you.
+            opens = ""
+            if loop.request.goal_id and workflow.patched("merge-off-hours-said"):
+                opens = await workflow.execute_activity(
+                    goal_merge_opens,
+                    loop.request.goal_id,
+                    start_to_close_timeout=TASK_API_TIMEOUT,
+                    retry_policy=TASK_API_RETRY,
+                )
+            if opens:
+                self._because("ready_off_hours", opens=opens)
+                held = f"Muxxy merges it at {opens}: a System health fix merges in off hours."
+                return MergeResult(state="ready", detail=f"{said} {_first_upper(pr)} is ready to merge. {held}")
             why = (
                 "Its goal leaves merging to you, so press Merge on the task's page."
                 if loop.request.goal_id

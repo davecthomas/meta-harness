@@ -333,6 +333,14 @@ KINDS: dict[str, Kind] = {
         "A sysadmin can add another model under AI models, Review a pull request.",
     ),
     "ready": Kind("The review of {pr} passed, and its goal leaves merging to you.", "Merge it."),
+    "ready_conflict": Kind(
+        "The review of {pr} passed, and it conflicts with the default branch now.",
+        "Press Resolve and merge: a fix run resolves the conflict, and it merges once a review passes.",
+    ),
+    "ready_checks_failed": Kind(
+        "The review of {pr} passed, and its checks have failed since.",
+        "Press Merge to try the merge: if GitHub refuses, the task's page says why.",
+    ),
     "merge_blocked": Kind(
         "Every check {pr} needs passed, and GitHub still refuses the merge.",
         "Give what GitHub wants on the pull request, such as an approval, then press Merge.",
@@ -342,7 +350,14 @@ KINDS: dict[str, Kind] = {
     ),
     "merge_waiting": Kind("The merge of {pr} waits on {on}.", "Muxxy merges it once they are done."),
     "merge_off_hours": Kind(
-        "{pr} merges at {opens}.", "System health fixes merge in off hours, so their deploy lands outside work hours."
+        "Muxxy merges {pr} at {opens}.",
+        "System health fixes merge in off hours, so their deploy lands outside work hours.",
+        "Press Merge to merge it now.",
+    ),
+    "merge_off_hours_conflict": Kind(
+        "{Pr} conflicts with the default branch, and Muxxy resolves the conflict and merges it at {opens}.",
+        "System health fixes merge in off hours, so their deploy lands outside work hours.",
+        "Press Resolve and merge to do both now.",
     ),
     "merge_refused": Kind(
         "GitHub says {pr} can merge, and refused the merge when Muxxy asked.",
@@ -486,6 +501,10 @@ KINDS: dict[str, Kind] = {
     ),
     "unreviewed": Kind("No model could review {pr}.", "Press Merge if the change is what you want."),
     "ready_for_merge": Kind("The review of {pr} passed, and its goal leaves merging to you.", "Press Merge."),
+    "ready_off_hours": Kind(
+        "The review of {pr} passed, and Muxxy merges it at {opens}.",
+        "System health fixes merge in off hours, so their deploy lands outside work hours.",
+    ),
     "ready_no_goal": Kind("The review of {pr} passed, and it has no goal that merges it.", "Press Merge."),
     "held_for_operator": Kind(
         "The review of {pr} passed, and it changes files that run with Muxxy's own access once merged.",
@@ -536,7 +555,8 @@ KINDS: dict[str, Kind] = {
         "The fix for {checks} after {pr} did not merge.", "The Task Manager takes the next step."
     ),
     # --- What a goal's page says of work it waits for (served with the goal: `awaited`) ---
-    "goal_tasks_awaited": Kind(
+    "goal_tasks_awaited": Kind("The goal has no tasks yet.", "Muxxy makes its tasks at {sweep}."),
+    "goal_plan_awaited": Kind(
         "The goal has no tasks yet.", "Once you approve the plan, Muxxy makes its tasks at {sweep}."
     ),
     "goal_issues_awaited": Kind(
@@ -546,7 +566,7 @@ KINDS: dict[str, Kind] = {
 }
 
 # The kinds a goal is served with, which no workflow or rule records.
-GOAL_KINDS = frozenset({"goal_tasks_awaited", "goal_issues_awaited"})
+GOAL_KINDS = frozenset({"goal_tasks_awaited", "goal_plan_awaited", "goal_issues_awaited"})
 
 # The kinds the Task Manager records (supervisor/rules.py), and those a task's run records (run_service/workflows.py).
 RUN_KINDS = frozenset(list(KINDS)[list(KINDS).index("run_started") :]) - GOAL_KINDS
@@ -972,6 +992,9 @@ SAYS_WHAT = frozenset(
         "run_started",
         "run_canceled",
         "checks_missing_waiting",
+        "merge_off_hours",
+        "merge_off_hours_conflict",
+        "ready_off_hours",
         "spend_limit_used",
         "run_ended_for_good",
         "nothing_changed",
@@ -1339,10 +1362,11 @@ def supervisor_failed(raw: str | None, failed_at: str | None, every_seconds: flo
     return served(raw, "supervisor_check_failed", {"at": f"{nxt:%H:%M} UTC", "until": nxt.isoformat()})
 
 
-def awaited(swept_at: str | None, interval: float) -> dict[str, Any]:
+def awaited(swept_at: str | None, interval: float, planning: bool = False) -> dict[str, Any]:
     """What a goal's page says of the work it waits for: the sentences for a goal with no tasks and for one with
     no issues, each served with `until`, the time of the goal's next sweep. That is the last sweep's time plus the
-    planner's interval; with no sweep yet, or no timed sweep, no time is promised."""
+    planner's interval; with no sweep yet, or no timed sweep, no time is promised. planning: the goal's plan
+    waits for approval, which only then its tasks wait on."""
     facts: dict[str, Any] = {}
     try:
         when = datetime.fromisoformat(swept_at).astimezone(UTC) + timedelta(seconds=interval) if swept_at else None
@@ -1351,6 +1375,6 @@ def awaited(swept_at: str | None, interval: float) -> dict[str, Any]:
     if when and interval > 0 and when > datetime.now(UTC):
         facts = {"sweep": f"{when:%H:%M} UTC", "until": when.isoformat()}
     return {
-        "tasks": served("", "goal_tasks_awaited", facts),
+        "tasks": served("", "goal_plan_awaited" if planning else "goal_tasks_awaited", facts),
         "issues": served("", "goal_issues_awaited", facts),
     }

@@ -1353,17 +1353,16 @@ def test_a_task_shows_its_goals_pause_on_the_next_read_and_the_resume_too(api):
     assert shown() == ("running",) * 3
 
 
-def test_a_system_health_fixs_merge_is_refused_outside_off_hours_and_says_when_it_merges(api, monkeypatch):
+def test_a_persons_merge_of_a_system_health_fix_is_taken_outside_off_hours(api, monkeypatch):
+    """VL-15336: the task said to press Merge, and the press was refused until 7 PM. Only Muxxy's own merge waits
+    for off hours (supervisor/rules.py); a person's is theirs at any hour."""
     from meta_harness.health import schedule
 
     ready = _ended(api, "ready")
     monkeypatch.setattr(schedule, "merge_opens", lambda goal: "7 PM Chicago time")
-    refused = api.post(f"/v1/tasks/{ready['id']}/merge", headers=_as(CALLER_KEY))
-    assert refused.status_code == 409
-    assert "Muxxy merges this one at 7 PM Chicago time" in refused.json()["detail"]
-    assert "change the schedule under Configuration, System health" in refused.json()["detail"]
-    monkeypatch.setattr(schedule, "merge_opens", lambda goal: "")
-    assert api.post(f"/v1/tasks/{ready['id']}/merge", headers=_as(CALLER_KEY)).status_code == 202
+    asked = api.post(f"/v1/tasks/{ready['id']}/merge", headers=_as(CALLER_KEY))
+    assert asked.status_code == 202
+    assert (asked.json()["status"], asked.json()["resume"]) == ("queued", "merge")
 
 
 def test_a_task_of_an_assertive_goal_reads_one_sentence_with_the_full_ones_for_details(api):
