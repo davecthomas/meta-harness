@@ -213,3 +213,46 @@ test("with nothing kept, a failed read says why and shows no empty result", asyn
   // The field's own dropdown may say it; the page under it must not.
   expect(screen.queryAllByText("No open issue matches.").filter((e) => !e.closest('[role="listbox"]'))).toHaveLength(0);
 });
+
+test("a goal page that rebuilds its lists on a refresh keeps what is typed, and the key can be picked", async () => {
+  serve({
+    list: { issues: [VL(1, "One")], age_seconds: 0, error: "" },
+    find: (keys) => [{ key: keys, issue: VL(15301, "Just made"), why: "" }],
+  });
+  const shown = (chosen: string[], repos: string[]) => (
+    <MantineProvider theme={theme}>
+      <IssuesPicker opened onClose={() => undefined} repos={repos} chosen={chosen} source={{ tracker: "jira", settings: { project: "VL" } }} action="Add to goal" onPick={() => undefined} />
+    </MantineProvider>
+  );
+  const { rerender } = render(shown(["jira:VL-1"], ["o/a"]));
+  const field = screen.getByRole("combobox", { name: "Find issues by key or text" }) as HTMLInputElement;
+  type(field, "VL-15301");
+  expect((await screen.findAllByText("Just made")).length).toBeGreaterThan(0);
+  // The goal's page reloads: the same issues and repos, in new lists.
+  rerender(shown(["jira:VL-1"], ["o/a"]));
+  expect(field.value).toBe("VL-15301");
+  fireEvent.click(await screen.findByRole("option", { name: /VL-15301/, hidden: true }));
+  // The issue already chosen, and the one just picked.
+  expect(await screen.findByText("2 selected")).toBeTruthy();
+});
+
+test("a key typed with a colon after it is read as the key", async () => {
+  const asked = serve({
+    list: { issues: [VL(1, "One")], age_seconds: 0, error: "" },
+    find: (keys) => [{ key: keys, issue: VL(15301, "Just made"), why: "" }],
+  });
+  const field = open();
+  type(field, "VL-15301:");
+  expect((await screen.findAllByText("Just made")).length).toBeGreaterThan(0);
+  expect(asked.filter((u) => u.includes("/issues/find"))).toEqual([expect.stringContaining("keys=VL-15301&")]);
+});
+
+test("after a pick, no empty box says nothing matches", async () => {
+  serve({ list: { issues: [VL(4321, "Goal tabs")], age_seconds: 0, error: "" } });
+  const field = open();
+  type(field, "VL-4321");
+  fireEvent.click(await screen.findByRole("option", { name: /VL-4321/, hidden: true }));
+  expect(await screen.findByText("1 selected")).toBeTruthy();
+  expect(field.value).toBe("");
+  expect(screen.queryByText("No open issue matches.")).toBeNull();
+});

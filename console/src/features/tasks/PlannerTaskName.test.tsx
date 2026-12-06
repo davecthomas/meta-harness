@@ -32,6 +32,9 @@ test("a goal's planning run is titled the planner task, and says what it does", 
   expect(await screen.findByRole("heading", { name: "Planner task" })).toBeTruthy();
   expect(screen.getByTestId("planner-task-says").textContent).toContain("writes the plan for its goal");
   expect(screen.getByText("Plan: Watch a label")).toBeTruthy();
+  // It works for its goal, so its facts have no Issue row and its own ref is not shown.
+  expect(screen.queryByText("Issue")).toBeNull();
+  expect(screen.queryByText("plan:g-1:1:0")).toBeNull();
 });
 
 test("a plan's review is titled the plan review task", async () => {
