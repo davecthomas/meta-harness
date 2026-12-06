@@ -1,11 +1,10 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 /// <reference types="vite/client" />
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test } from "vitest";
 import { theme } from "../theme";
 import { ScrollFold } from "./ui";
+import css from "../styles.css?raw";
 
 afterEach(cleanup);
 
@@ -29,7 +28,6 @@ test("a short list shows as it is, with no box and nothing to fold", () => {
 });
 
 test("the scroll box has no pixel cap on its height, so zooming out shows more", () => {
-  const css = readFileSync(resolve(__dirname, "../styles.css"), "utf8");
   const rule = /\.mh-scroll \{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(rule).toMatch(/max-height: 62vh/);
   expect(rule).not.toMatch(/max-height:[^;]*px/);
