@@ -90,6 +90,12 @@ export function describe(e: MhEvent): Line | null {
     case "task_held": return line("warn", `held: ${moneyText(String(p.reason ?? ""))}`);
     case "task_routed": return line("info", `routed to tier ${p.tier} (${p.method}): ${(p.candidates ?? []).join(", ")}`);
     case "run_prompt": return { ...line("info", `prompt (${p.template})`), detail: String(p.prompt ?? "") };
+    case "run_guidance": {
+      // The repository's AGENTS.md files the run follows, read at its task's base commit (run_service/guidance.py).
+      const files = ((p.files ?? []) as { path: string }[]).map((f) => f.path);
+      const missing = [...((p.cut ?? []) as string[]).map((f) => `${f} cut at 32 KB`), ...((p.left_out ?? []) as string[]).map((f) => `${f} left out`)];
+      return line("info", `follows ${files.join(", ")} at ${String(p.base ?? "").slice(0, 12)}${missing.length ? ` (${missing.join(", ")})` : ""}`);
+    }
     case "turn_started": return line("turn", `── turn ${p.turn} ──`);
     case "model_call":
       // A call that failed carries its error, and no model, tokens or cost.

@@ -102,6 +102,8 @@ from meta_harness.planner import (
     plan_pass,
     plan_review,
     reach,
+    lessons,
+    lessons_api,
     security_alerts,
     repo_health,
     needs,
@@ -887,6 +889,9 @@ def create_app(
             started.append(
                 passes.every("shipped version", shipped.EVERY_SECONDS, lambda: shipped.record(events, tasks, code_host))
             )
+            started.append(
+                passes.every("repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks, code_host))
+            )
         # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
         # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
         health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))
@@ -1011,6 +1016,7 @@ def create_app(
     plan_review.check_settings()
     spend.check_settings()
     health_summary.check_settings()
+    lessons.check_settings()
     github_user.check_settings()
     overview.check_settings()
     narratives.check_settings()
@@ -2631,6 +2637,7 @@ def create_app(
     repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy, check_names)
     github_api.register(app, operator, events, github_transport)
     reach.register(app, operator, github_transport)
+    lessons_api.register(app, operator)
     acts_as_api.register(app, operator, load, events, github_transport)
     similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)

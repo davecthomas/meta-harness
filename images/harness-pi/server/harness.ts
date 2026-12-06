@@ -94,6 +94,12 @@ export interface RunRequest {
 	grant_key: string;
 	/** The skills the harness profile names, from the control plane's configuration. Absent: none. */
 	skills?: RunSkill[];
+	/**
+	 * The repository's guidance (its AGENTS.md files, read by the control plane at the task's base commit), with
+	 * the lines that say whose rules win. It goes at the end of the system prompt, which stays the same on every
+	 * turn. Absent: none, as for a security review.
+	 */
+	guidance?: string;
 }
 
 export interface FollowupRequest {
@@ -314,7 +320,7 @@ export class Harness {
 		this.sessionProfile = request.profile;
 		this.context = { grantKey: request.grant_key, cacheKey: request.harness_session_id, thinking: request.thinking };
 		this.track(run, async () => {
-			this.session = await this.createSession(request.harness_session_id, request.profile, request.skills ?? []);
+			this.session = await this.createSession(request.harness_session_id, request.profile, request.skills ?? [], request.guidance);
 			await this.execute(run, request.prompt);
 		});
 		return { created: true, run };
@@ -436,7 +442,7 @@ export class Harness {
 		return [root];
 	}
 
-	private async createSession(sessionId: string, profile: Profile, skills: RunSkill[]): Promise<AgentSession> {
+	private async createSession(sessionId: string, profile: Profile, skills: RunSkill[], guidance?: string): Promise<AgentSession> {
 		const skillPaths = this.writeSkills(sessionId, skills);
 		const settingsManager = SettingsManager.inMemory({
 			// pi's retry would stack on the gateway's fallback chain: a failed turn fails the run.
@@ -453,8 +459,10 @@ export class Harness {
 			additionalSkillPaths: skillPaths,
 			noPromptTemplates: true,
 			noThemes: true,
+			// pi's context files would read AGENTS.md from the work tree, which the run itself edits, and from folders
+			// outside the repo. The control plane sends the repo's guidance from the base commit instead.
 			noContextFiles: true,
-			appendSystemPrompt: [NARRATE],
+			appendSystemPrompt: guidance ? [NARRATE, guidance] : [NARRATE],
 			// Inline factories load even with noExtensions: they are the server's own code, not files from the repo.
 			extensionFactories: profile.bash_allow
 				? [{ name: "bash-allowlist", factory: bashAllowlist(profile.bash_allow) }]

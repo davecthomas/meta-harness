@@ -1581,8 +1581,8 @@ it is approved again. Only one level is read: a script that calls another script
   Workflows: read and write. It requests that access only for this push. If access is missing or can't be checked,
   nothing is pushed.
 
-**Security reviews.** The reviewer can't be the author's model. It works from the default branch, so a changed
-`AGENTS.md` can't instruct it. Its run uses the task's limit and goal's budget. `run_service/security_review.py` has
+**Security reviews.** The reviewer can't be the author's model. It works from the default branch and gets no
+repository guidance, so a changed `AGENTS.md` can't instruct it. Its run uses the task's limit and goal's budget. `run_service/security_review.py` has
 the details.
 
 - The prompt is `security-v2`. It lists `HELD_PATHS` with what each holds. It refuses a weakened control, a raised
@@ -1806,6 +1806,40 @@ only a pull request can make one. `config/skills/locked.json` lists them.
   stored copies.
 - The control plane uses only shipped files. Scripts get none of its environment.
 - Services that need them stop at startup if the list can't be read, lacks one they need, or names a missing one.
+
+### Repository guidance
+
+Every run on a repo but the security review gets the repo's `AGENTS.md` files in its system prompt
+(`run_service/guidance.py`, `docs/specs/repo-guidance.md`).
+
+- After the clone, the run activity reads the root `AGENTS.md` and the one in each folder on the way to the task's
+  `Paths:`. A folder with no `AGENTS.md` gives its `CLAUDE.md`. It reads them at the commit where the clone's branch
+  meets the default branch, so a task's own edit to the file never instructs it.
+- The files come to at most 32 KB. The root file comes first and is cut at the limit when longer; then the files
+  nearest the task's paths. The text names what it left out or cut.
+- The harness server appends the text after its own instructions. pi's context files stay off, since they would read
+  the work tree the run edits. A preamble says the repo's rules win on how to write code, and Muxxy's on tools,
+  limits, commits, pull requests, credentials, the code host and the whole test suite.
+- `run_guidance` records each run's files, with their blob ids. A clone that can't be read leaves the run without
+  guidance, with a warning.
+- `review-v7` reports a change that breaks one of the repo's rules, quoting it. It blocks only by the charter's test.
+- Muxxy asks a coding run in a repo with no `AGENTS.md` or `CLAUDE.md` at its root to add a short `AGENTS.md` and
+  name it in its summary. It asks one task per repo: the first claims the repo in `guidance_writer`, and its later
+  runs keep the claim while it is open. Once that task ends, merged or not, the next task to ask takes it over.
+- Muxxy learns rules from its work (`planner/lessons.py`). Each coding run tells the planner the root file it read
+  (`POST /v1/repo-guidance/seen`, kept in `planner.repo_guidance`) and gets the rules waiting to go in. A run whose
+  task holds the claim takes them (`POST /v1/repo-guidance/take`) and adds them. Its summary lists each rule with the
+  tasks it came from. The task's terminal names the files each run followed, from `run_guidance`.
+- An hourly pass, `repo lessons`, learns once a day per repo. It sends the `lessons` model the day's evidence:
+  review findings the next round judged fixed, findings a person dismissed (which the repo does not want), checks
+  that failed and then passed after a fix, with the end of the failed job's log, and a person's messages to running
+  tasks. The model names candidate rules
+  and cites the evidence for each.
+  A candidate cited in 3 events across 2 tasks becomes a rule (`planner.repo_rule`). The goal with most of the
+  evidence pays.
+- The same pass checks the rules Muxxy added when the file changes or a task that proposed rules merges, once a run
+  has read the file since. The model says which rules the file still says. Muxxy keeps those, reworded or not, and
+  removes the rest for good. A task that ends without merging gives its rules back.
 
 ### Sandbox rules
 

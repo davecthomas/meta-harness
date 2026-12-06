@@ -170,6 +170,11 @@ class HarnessRequest:
     merge_base: str = ""
     # For a fix run on work that was never pushed: the run whose commit it goes on from.
     from_run: str = ""
+    # Whether the run gets the repository's guidance, its AGENTS.md files, in its system prompt. Every run on a repo
+    # does but the security review: the change's author controls those files (run_service/guidance.py).
+    guidance: bool = False
+    # Whether the run adds an AGENTS.md to a repo that has none: a coding run, when its task holds the claim.
+    adds_guidance: bool = False
 
 
 @dataclass

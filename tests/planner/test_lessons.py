@@ -1,0 +1,347 @@
+"""Rules Muxxy learns about a repo and writes into its AGENTS.md (planner/lessons.py, docs/specs/repo-guidance.md)."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from meta_harness import db, migrations, work
+from meta_harness.planner import lessons, lessons_api
+from meta_harness.planner import store as planner_store
+from meta_harness.run_service import guidance
+
+NOW = datetime(2026, 12, 6, 18, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def database():
+    try:
+        with db.connect() as conn:
+            migrations.apply(conn)
+    except Exception as err:  # noqa: BLE001 - no Postgres: these tests skip
+        pytest.skip(f"no Postgres at {db.database_url()}: {err}")
+
+
+@pytest.fixture
+def repo(database) -> str:
+    return f"o/r-{uuid.uuid4().hex[:8]}"
+
+
+@pytest.fixture
+def goal_id(database, repo) -> str:
+    with db.connect(autocommit=True) as conn:
+        made = planner_store.create(conn, "dave", planner_store.NewGoal(statement="x", repos=[repo], label=None))
+    return made["id"]
+
+
+class Events:
+    """The event service's read: by type and by task, as the real one filters."""
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self.events = events
+
+    def read(self, position: int, limit: int, **filters: str) -> dict:
+        types = filters["event_type"].split(",")
+        found = [
+            e
+            for e in self.events
+            if e["position"] > position
+            and e["event_type"] in types
+            and filters.get("task_id", e["task_id"]) == e["task_id"]
+        ]
+        return {"events": found[:limit]}
+
+
+def _rounds(task_id: str, start: int, *bodies: str, outcome: str = "fixed") -> list[dict]:
+    """A task's review rounds, one finding each, every finding judged by the next round."""
+    made: list[dict] = []
+    for n, body in enumerate(bodies, 1):
+        at = start + 10 * n
+        made += [
+            {
+                "position": at,
+                "task_id": task_id,
+                "event_type": "review_submitted",
+                "payload": {"verdict": "changes", "findings": [{"path": "src/a.py", "body": body}]},
+            },
+            {
+                "position": at + 1,
+                "task_id": task_id,
+                "event_type": "pull_request_reviewed",
+                "payload": {"round": n, "verdict": "changes"},
+            },
+            {
+                "position": at + 2,
+                "task_id": task_id,
+                "event_type": "finding_resolved",
+                "payload": {"round": n, "finding": 1, "outcome": outcome, "judged_in": n + 1},
+            },
+        ]
+    return made
+
+
+class NoHost:
+    """A code host with no checks to read."""
+
+    async def check_runs(self, repo: str, sha: str) -> list:
+        return []
+
+    async def failed_job_log(self, repo: str, run_id: int, check: str) -> str:
+        return ""
+
+
+class Tasks:
+    def __init__(self, tasks: dict[str, dict]) -> None:
+        self.tasks = tasks
+
+    def get(self, task_id: str) -> dict:
+        return self.tasks.get(task_id, {})
+
+
+class Model:
+    """The lessons model: answers in turn, keeping each prompt it was sent and who paid."""
+
+    def __init__(self, *answers: dict) -> None:
+        self.answers = list(answers)
+        self.prompts: list[str] = []
+        self.payers: list[Any] = []
+
+    async def __call__(self, asking: work.Work, system: str, prompt: str, schema: dict) -> dict:
+        self.prompts.append(prompt)
+        self.payers.append(asking)
+        return self.answers.pop(0)
+
+
+def _rules(repo: str) -> list[tuple]:
+    with db.connect() as conn:
+        return conn.execute(
+            "SELECT text, status, events, tasks, proposed_task FROM planner.repo_rule WHERE repo = %s ORDER BY id",
+            (repo,),
+        ).fetchall()
+
+
+def _set_status(repo: str, status: str, proposed_task: str | None = None) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.repo_rule SET status = %s, proposed_task = %s WHERE repo = %s",
+            (status, proposed_task, repo),
+        )
+
+
+@pytest.mark.db
+async def test_a_rule_seen_in_three_events_across_two_tasks_waits_for_the_next_coding_run(repo, goal_id):
+    lessons.seen(repo, "", "")
+    events = Events(_rounds("t-1", 0, "unformatted") + _rounds("t-2", 100, "run ruff", "format"))
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    model = Model({"supports": [], "new": [{"text": "Run `ruff format` before finishing.", "items": [1, 2, 3, 9]}]})
+
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW)
+
+    assert _rules(repo) == [("Run `ruff format` before finishing.", "rule", 3, ["t-1", "t-2"], None)]
+    assert "unformatted" in model.prompts[0], "the evidence is sent as data"
+    assert [r["text"] for r in lessons.seen(repo, "b1", "# Rules")] == ["Run `ruff format` before finishing."]
+    # Learned once a day: a second pass the same day reads nothing.
+    await lessons.learn(events, tasks, NoHost(), Model(), now=NOW + timedelta(hours=1))
+
+
+@pytest.mark.db
+async def test_one_tasks_quirk_stays_a_candidate_and_new_evidence_counts_under_it(repo, goal_id):
+    lessons.seen(repo, "", "")
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    first = Model({"supports": [], "new": [{"text": "Keep routes thin.", "items": [1]}]})
+    second_items = Events(_rounds("t-2", 0, "fat route", "fat again") + _rounds("t-1", 100, "x"))
+    await lessons.learn(
+        Events(_rounds("t-1", 0, "fat route") + _rounds("t-2", 100, "y")), tasks, NoHost(), first, now=NOW
+    )
+    assert _rules(repo)[0][1:3] == ("candidate", 1)
+
+    second = Model({"supports": [{"id": _ids(repo)[0], "items": [1, 2]}], "new": []})
+    await lessons.learn(second_items, tasks, NoHost(), second, now=NOW + timedelta(days=2))
+
+    assert _rules(repo)[0][1:4] == ("rule", 3, ["t-1", "t-2"])
+
+
+def _ids(repo: str) -> list[int]:
+    with db.connect() as conn:
+        return [row[0] for row in conn.execute("SELECT id FROM planner.repo_rule WHERE repo = %s ORDER BY id", (repo,))]
+
+
+@pytest.mark.db
+async def test_a_removed_rule_is_never_learned_again(repo, goal_id):
+    lessons.seen(repo, "", "")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("INSERT INTO planner.repo_rule (repo, text, status) VALUES (%s, 'Use tabs.', 'removed')", (repo,))
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    model = Model({"supports": [], "new": [{"text": "use tabs.", "items": [1, 2]}]})
+    await lessons.learn(
+        Events(_rounds("t-1", 0, "tabs") + _rounds("t-2", 100, "tabs")), tasks, NoHost(), model, now=NOW
+    )
+
+    assert _rules(repo) == [("Use tabs.", "removed", 0, [], None)]
+    assert "Use tabs." in model.prompts[0].split("Removed by a person")[1], "the model is told it was removed"
+
+
+def test_the_evidence_is_what_was_judged_fixed_dismissed_repaired_or_said():
+    history = (
+        _rounds("t-1", 0, "use the logger")
+        + _rounds("t-2", 100, "never mind", outcome="not_fixed")
+        + _rounds("t-3", 200, "rename it")
+        + [
+            {
+                "position": 250,
+                "task_id": "t-3",
+                "event_type": "finding_dismissed",
+                "payload": {"round": 1, "finding": 1, "reason": "we like the name"},
+            },
+            {
+                "position": 300,
+                "task_id": "t-4",
+                "event_type": "pull_request_checks",
+                "payload": {"state": "failed", "failed": ["lint"]},
+            },
+            {"position": 301, "task_id": "t-4", "event_type": "pull_request_checks", "payload": {"state": "passed"}},
+            {
+                "position": 400,
+                "task_id": "t-5",
+                "event_type": "operator_message",
+                "payload": {"text": "keep the old API"},
+            },
+        ]
+    )
+    found = lessons._evidence(Events(history), NOW)
+    assert [(i["task_id"], i["kind"].split(":")[0], i["text"]) for i in found] == [
+        ("t-1", "a review finding the next round judged fixed", "src/a.py: use the logger"),
+        ("t-3", "a review finding a person dismissed", "src/a.py: rename it (why: we like the name)"),
+        ("t-4", "a check that failed, then passed after a fix run", "lint"),
+        ("t-5", "a person's message to the running task", "keep the old API"),
+    ]
+
+
+@pytest.mark.db
+def test_a_waiting_rule_is_proposed_with_one_task_only(repo):
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.repo_rule (repo, text, status) VALUES (%s, 'Run make check.', 'rule')", (repo,)
+        )
+    waiting = lessons.seen(repo, "b1", "# Rules")
+    assert [r["text"] for r in lessons.take(repo, "t-9", [r["id"] for r in waiting])] == ["Run make check."]
+    assert lessons.take(repo, "t-10", [r["id"] for r in waiting]) == [], "another task does not take it too"
+    assert (_rules(repo)[0][1], _rules(repo)[0][4]) == ("proposed", "t-9")
+    assert lessons.seen(repo, "b1", "# Rules") == []
+
+
+@pytest.mark.db
+async def test_the_file_decides_kept_and_removed(repo, goal_id):
+    with db.connect(autocommit=True) as conn:
+        for text in ("Run make check.", "Never edit VERSION."):
+            conn.execute(
+                "INSERT INTO planner.repo_rule (repo, text, status, proposed_task, goal_id) "
+                "VALUES (%s, %s, 'proposed', 't-9', %s)",
+                (repo, text, goal_id),
+            )
+    merged_at = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    tasks = Tasks({"t-9": {"status": "closed", "updated_at": merged_at}})
+    lessons.seen(repo, "b2", "- Always run `make check` first.")
+    ids = _ids(repo)
+    asked: list[str] = []
+
+    async def model(asking: work.Work, system: str, prompt: str, schema: dict) -> dict:
+        # The pass checks every repo in the database; this test's file is the one that says a rule.
+        asked.append(prompt)
+        return {"said": [ids[0]] if "Always run `make check` first." in prompt else []}
+
+    await lessons.check_kept(tasks, model)
+
+    assert [r[:2] for r in _rules(repo)] == [("Run make check.", "kept"), ("Never edit VERSION.", "removed")]
+    ours = [prompt for prompt in asked if "Always run `make check` first." in prompt]
+    assert len(ours) == 1
+    await lessons.check_kept(tasks, model)
+    assert len([prompt for prompt in asked if "Always run `make check` first." in prompt]) == 1, "unchanged: no call"
+
+
+@pytest.mark.db
+async def test_rules_wait_for_a_read_of_the_file_after_their_task_merged(repo, goal_id):
+    lessons.seen(repo, "b1", "# Old")
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.repo_rule (repo, text, status, proposed_task, goal_id) "
+            "VALUES (%s, 'Run make check.', 'proposed', 't-9', %s)",
+            (repo, goal_id),
+        )
+    later = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+    await lessons.check_kept(Tasks({"t-9": {"status": "closed", "updated_at": later}}), Model())
+    assert _rules(repo)[0][1] == "proposed", "the copy was read before the merge, so nothing is judged"
+
+
+@pytest.mark.db
+async def test_a_task_that_ends_without_merging_gives_its_rules_back(repo):
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.repo_rule (repo, text, status, proposed_task) VALUES (%s, 'x', 'proposed', 't-9')",
+            (repo,),
+        )
+    lessons.seen(repo, "b1", "")
+    await lessons.check_kept(Tasks({"t-9": {"status": "canceled"}}), Model())
+    assert _rules(repo)[0][1::3] == ("rule", None)
+
+
+@pytest.mark.db
+def test_the_run_service_routes_see_and_take(repo):
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.repo_rule (repo, text, status) VALUES (%s, 'Run make check.', 'rule')", (repo,)
+        )
+    app = FastAPI()
+    lessons_api.register(app, lambda: "the run service")
+    client = TestClient(app)
+    waiting = client.post("/v1/repo-guidance/seen", json={"repo": repo, "blob": "b", "text": "t"}).json()["rules"]
+    taken = client.post("/v1/repo-guidance/take", json={"repo": repo, "task_id": "t-1", "ids": [waiting[0]["id"]]})
+    assert taken.json()["rules"] == [{**waiting[0], "tasks": []}]
+
+
+def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
+    asked = guidance.write_ask(False, ["Run make check."])
+    assert asked.startswith("--- rules to add to the repository's AGENTS.md ---")
+    assert "- Run make check." in asked and "each with the tasks it came from" in asked
+    both = guidance.write_ask(True, ["Run make check."])
+    assert "Add a short AGENTS.md" in both and "- Run make check." in both
+    assert both.count("--- end of the repository's guidance ---") == 1
+    assert guidance.write_ask(True, []) == guidance.ADD
+    assert guidance.write_ask(False, []) == ""
+
+
+def test_the_settings_name_a_model():
+    lessons.check_settings()
+
+
+async def test_a_repaired_check_carries_the_end_of_its_failed_job_log(monkeypatch):
+    class Host:
+        async def check_runs(self, repo: str, sha: str) -> list:
+            assert (repo, sha) == ("o/r", "abc")
+            return [SimpleNamespace(name="lint", actions_run=42, conclusion="failure")]
+
+        async def failed_job_log(self, repo: str, run_id: int, check: str) -> str:
+            assert (run_id, check) == (42, "lint")
+            return "setup\n" * 50 + "E501 line too long in src/a.py"
+
+    monkeypatch.setattr(lessons.acting, "of_goal", lambda goal_id: "app")
+    items = lessons._repaired_checks(
+        "t-4",
+        [
+            {
+                "event_type": "pull_request_checks",
+                "payload": {"state": "failed", "head_sha": "abc", "failed": ["lint"]},
+            },
+            {"event_type": "pull_request_checks", "payload": {"state": "passed", "head_sha": "def"}},
+        ],
+    )
+    with work.Work.for_deployment("a test").run():
+        await lessons._with_logs(Host(), "o/r", "g-1", items, 60)
+    assert "check" not in items[0]
+    assert items[0]["text"].startswith("lint, whose log ended:\n")
+    assert items[0]["text"].endswith("E501 line too long in src/a.py") and len(items[0]["text"]) < 100

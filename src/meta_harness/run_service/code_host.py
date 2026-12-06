@@ -433,6 +433,16 @@ async def clone(
     return current
 
 
+def reader(workspace: Path, git_dir: Path) -> Callable[..., Awaitable[str]]:
+    """A function that runs one git command in a run's clone, as the host does: for reading the clone, such as the
+    repository's guidance at the task's base commit."""
+
+    async def git(*args: str) -> str:
+        return await _git(git_dir, workspace, *args)
+
+    return git
+
+
 async def branch_at(workspace: Path, git_dir: Path) -> str:
     """The branch a run's workspace is on."""
     return await _git(git_dir, workspace, "rev-parse", "--abbrev-ref", "HEAD")

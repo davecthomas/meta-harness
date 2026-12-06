@@ -1408,6 +1408,56 @@
     "required": [],
     "type": "object"
   },
+  "run_guidance v1": {
+    "type": "object",
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "base": {
+        "type": "string"
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "blob": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "blob"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "left_out": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "cut": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "run_id",
+      "base",
+      "files",
+      "left_out",
+      "cut"
+    ],
+    "additionalProperties": true
+  },
   "run_prompt v1": {
     "additionalProperties": true,
     "properties": {

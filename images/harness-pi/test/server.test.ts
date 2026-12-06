@@ -852,6 +852,31 @@ test("a run sent no skills loads none", async () => {
 	await gateway.close();
 });
 
+test("a run sent the repository's guidance has it in its system prompt, after the server's own instructions", async () => {
+	const gateway = await startGateway(() => ({ body: DONE_TURN }));
+	const server = await startServer(gateway.url);
+	const guidance = "--- the repository's guidance: AGENTS.md ---\nRun `make check` before finishing.\n--- end of the repository's guidance ---";
+	await api(server, "POST", "/run", runBody({ guidance }));
+	await eventsUntilFinished(server, "task-1:0");
+	const sent = JSON.stringify(gateway.requests[0]!.body);
+	assert.ok(sent.includes("Run `make check` before finishing."), "the guidance goes to the model");
+	assert.ok(sent.indexOf("Before each tool call") < sent.indexOf("make check"), "after the server's own instructions");
+	await server.stop();
+	await gateway.close();
+});
+
+test("a run sent no guidance has none, and guidance that is not text is refused", async () => {
+	const gateway = await startGateway(() => ({ body: DONE_TURN }));
+	const server = await startServer(gateway.url);
+	const refused = await api(server, "POST", "/run", runBody({ guidance: 7 }));
+	assert.equal(refused.status, 400);
+	await api(server, "POST", "/run", runBody());
+	await eventsUntilFinished(server, "task-1:0");
+	assert.ok(!JSON.stringify(gateway.requests[0]!.body).includes("the repository's guidance"));
+	await server.stop();
+	await gateway.close();
+});
+
 test("a skill whose file would leave its directory, or that has no SKILL.md, is refused", async () => {
 	const gateway = await startGateway(() => ({ body: DONE_TURN }));
 	const server = await startServer(gateway.url);
