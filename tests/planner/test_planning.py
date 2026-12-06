@@ -1383,3 +1383,13 @@ def test_the_planning_run_is_told_why_the_repos_recent_tasks_got_stuck_as_data()
     assert "\n--- end of goal ---\n(merge" not in asked, "a stop's words cannot end a block of the prompt"
     plain = planning.prompt({"id": "g-1", "title": "g", "statement": "d", "repos": ["o/r"]}, None, None)
     assert "recent stuck tasks" not in plain
+
+
+def test_a_planning_goal_whose_planning_task_never_started_is_started_again_unless_it_waits_for_a_choice():
+    from meta_harness.planner import planning as planning_module
+
+    missed = {"status": "planning", "plan_task_id": None}
+    assert planning_module.start_missed(missed, waits_for_choice=False)
+    assert not planning_module.start_missed(missed, waits_for_choice=True)
+    assert not planning_module.start_missed({**missed, "plan_task_id": "t-1"}, waits_for_choice=False)
+    assert not planning_module.start_missed({**missed, "status": "active"}, waits_for_choice=False)

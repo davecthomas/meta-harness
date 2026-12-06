@@ -411,6 +411,13 @@ def _decision(
                 "says": "Some issues aren't ready. Planning starts after you choose which of them to include.",
                 "buttons": [],
             }
+        if goal["status"] == "planning" and not goal.get("plan_task_id"):
+            # Its planning task could not start; the planner starts it on its next pass (planning.start_missed).
+            return {
+                "state": "waiting",
+                "says": "Muxxy is starting the planner task. The plan appears here once it is written.",
+                "buttons": [],
+            }
         if goal["status"] == "planning":
             # Planning was asked for, and its task has not started yet: it waits its turn, for a sandbox say.
             return {

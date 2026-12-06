@@ -52,6 +52,7 @@ import { specName, useSpecDraft } from "./SpecDraft";
 import { PARALLEL_HELP } from "./parallel";
 import { ConnectButton } from "../github/GitHubConnect";
 import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy } from "./autonomy";
+import { sayEach } from "./sayEach";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -238,6 +239,8 @@ export function NewGoal() {
   // The settings most goals leave as they are, folded away until asked for.
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The form as it was when a save failed: once it changes, that error no longer applies.
+  const [failedFor, setFailedFor] = useState<string | null>(null);
   // Which button submitted the form: Save (false) or Save and start (true). Null while not saving.
   const [saving, setSaving] = useState<boolean | null>(null);
   const start = useRef(true);
@@ -456,9 +459,14 @@ export function NewGoal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [askedFor]);
 
+  // What a save sends, so an error from saving shows only while the form still holds what failed.
+  const sent = JSON.stringify([title, statement, chosen, label, tracker, trackerSettings, refs, budget, overage, parallel, priority, autonomy, reviews, createEpic, planOnly, source, spec]);
+  const shownError = error && (failedFor === null || failedFor === sent) ? error : null;
+
   async function create(started: boolean): Promise<string | null> {
     if (lacking) {
       setError(lacking);
+      setFailedFor(sent);
       return null;
     }
     setSaving(started);
@@ -484,6 +492,8 @@ export function NewGoal() {
         // Where its issues come from: issues that exist run as they are; anything else is planned.
         modality: source === "issues" && !untracked ? "fix" : "feature",
       });
+      // What happened to an issue another goal had, said once the goal page opens.
+      sayEach(goal.said);
       // The choice made here is the next goal's default. Not saving it is no reason to fail the goal.
       // So are the repos it names: the next New goal starts with them chosen.
       const mine = saved.current;
@@ -502,6 +512,7 @@ export function NewGoal() {
       return goal.id;
     } catch (err) {
       setError(errorText(err));
+      setFailedFor(sent);
       return null;
     } finally {
       setSaving(null);
@@ -510,6 +521,8 @@ export function NewGoal() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    // A press tries again, so the last failure no longer stands.
+    setError(null);
     // A similar open goal still showing is asked about once, before the goal is made.
     if (!(await similar.beforeSave())) return;
     const id = await create(start.current);
@@ -848,16 +861,17 @@ export function NewGoal() {
                   <NeedButton need={need} planning={false} goalId="" label={null} onDone={() => undefined} />
                 </Alert>
               ))}
-              {error && (
+              {similar.question}
+              {shownError && (
                 <Alert color="red" title="The goal was not saved" data-testid="goal-not-saved">
-                  <Text size="sm">{error}</Text>
+                  <Text size="sm">{shownError}</Text>
                   {/* A goal works on GitHub as its creator: the ask comes with the button that connects. */}
-                  {error.includes("connect your GitHub account") && <ConnectButton />}
-                  {error.includes("add a model key first") && <Button component={Link} to="/settings" size="xs" mt={6}>Open Settings</Button>}
+                  {shownError.includes("connect your GitHub account") && <ConnectButton />}
+                  {shownError.includes("add a model key first") && <Button component={Link} to="/settings" size="xs" mt={6}>Open Settings</Button>}
                   <Text size="sm" mt={4}>Nothing was created. Fix the problem above, then save again.</Text>
                 </Alert>
               )}
-              {lacking && !error && <Text size="sm" c="dimmed" ta="right" data-testid="goal-lacking">{lacking}</Text>}
+              {lacking && !shownError && <Text size="sm" c="dimmed" ta="right" data-testid="goal-lacking">{lacking}</Text>}
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => navigate(-1)}>Cancel</Button>
                 <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saving === false} disabled={saving === true || !!lacking} onClick={() => (start.current = false)}>

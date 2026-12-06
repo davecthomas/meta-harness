@@ -933,8 +933,13 @@ A goal takes in open issues with its `label`, and issues an operator picks by re
 assigned to Muxxy's account. Planning from a description or specification needs none of these. A goal keeps its [issue
 tracker](#issue-trackers).
 
-- Only one goal can have an issue at a time. After an operator removes an issue from a goal, its label cannot bring
-  it back to that goal. Adding it by its reference can.
+- Only one open goal can have an issue at a time. A goal that is met or canceled holds nothing: an issue it had moves
+  to the goal that adds it. New goal and Add issues leave out an issue another open goal has, save the rest, and say
+  which goal has it (`store.add_refs`, `said`). After an operator removes an issue from a goal, its label cannot
+  bring it back to that goal. Adding it by its reference can.
+- Saving a new goal is one transaction: the goal, its level, its issues and its spec commit together, or none of
+  them does. The planner starts a planning goal's planning task again on its next pass when the task never started
+  (`planning.start_missed`).
 - A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`).
 - Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
   leaves the pull request open.

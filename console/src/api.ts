@@ -29,6 +29,8 @@ export * from "./features/repos/api";
 
 export interface Goal {
   id: string;
+  // Only in the answer to creating it: what happened to each issue another goal had (moved here, or left out).
+  said?: string[];
   // The specification the goal was planned from, by name and length, when it has one.
   spec?: { name: string; chars: number } | null;
   // The goal's short name. Null until the operator or the planner's model gives it one: goalTitle covers that.

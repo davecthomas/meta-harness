@@ -132,6 +132,12 @@ def check_settings() -> None:
         raise RuntimeError(f"the planning configuration ({PLANNER_CONFIG_PATH.name}'s planning): {'; '.join(reasons)}")
 
 
+def start_missed(goal: dict, waits_for_choice: bool) -> bool:
+    """Whether a planning goal's planning task never started: one whose start failed, or that was saved without
+    one. The planner starts it again on each pass until it starts, since nothing else would."""
+    return goal.get("status") == "planning" and not goal.get("plan_task_id") and not waits_for_choice
+
+
 def goal_label(goal: dict) -> str:
     """The label a feature goal with none of its own gets: its plan's issues carry it, and the operator can
     put it on more issues by hand."""

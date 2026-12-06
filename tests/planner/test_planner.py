@@ -984,7 +984,7 @@ def test_a_goal_needs_a_label_or_picked_issues(api):
     assert refused.status_code == 422 and "label" in refused.text
 
 
-def test_issues_are_added_by_ref_and_one_another_goal_holds_is_refused_naming_it(api, parts):
+def test_issues_are_added_by_ref_and_one_another_open_goal_holds_is_left_out_naming_it(api, parts):
     _, tracker, _ = parts
     first = api.post(
         "/v1/goals", json={"statement": "A.", "repos": [REPO], "label": _label(), "start": False}, headers=OPERATOR
@@ -999,11 +999,69 @@ def test_issues_are_added_by_ref_and_one_another_goal_holds_is_refused_naming_it
     assert api.post(f"/v1/goals/{first['id']}/issues", json={"refs": [ref]}, headers=OPERATOR).json()["added"] == []
 
     taken = api.post(f"/v1/goals/{second['id']}/issues", json={"refs": [ref]}, headers=OPERATOR)
-    assert taken.status_code == 409 and first["id"] in taken.json()["detail"]
+    assert taken.status_code == 200 and taken.json()["added"] == []
+    assert taken.json()["said"] == [f"{ref} was left out: goal {first['id']}, which is paused, has it."]
     outside = api.post(f"/v1/goals/{second['id']}/issues", json={"refs": ["github:o/elsewhere#1"]}, headers=OPERATOR)
     assert outside.status_code == 422 and "not one of the goal's repos" in outside.json()["detail"]
     malformed = api.post(f"/v1/goals/{second['id']}/issues", json={"refs": ["#12"]}, headers=OPERATOR)
     assert malformed.status_code == 422
+
+
+def test_an_issue_a_met_goal_held_moves_to_a_new_goal_and_the_answer_says_so(api, parts):
+    from meta_harness.planner import store
+
+    _, tracker, _ = parts
+    ref = tracker.add(REPO, _number())
+    old = api.post(
+        "/v1/goals", json={"statement": "A.", "repos": [REPO], "refs": [ref], "start": False}, headers=OPERATOR
+    ).json()
+    with db.connect(autocommit=True) as conn:
+        store.update(conn, old["id"], status="met")
+
+    new = api.post(
+        "/v1/goals", json={"statement": "B.", "repos": [REPO], "refs": [ref], "start": False}, headers=OPERATOR
+    )
+
+    assert new.status_code == 201, new.text
+    assert new.json()["said"] == [f"{ref} moved here from goal {old['id']}, which is met."]
+    with db.connect(autocommit=True) as conn:
+        assert store.link(conn, ref)["goal_id"] == new.json()["id"]
+
+
+def test_a_new_goal_saves_without_an_issue_an_open_goal_holds_and_says_which_goal_has_it(api, parts):
+    _, tracker, _ = parts
+    ref, other = tracker.add(REPO, _number()), tracker.add(REPO, _number())
+    first = api.post(
+        "/v1/goals", json={"statement": "A.", "repos": [REPO], "refs": [ref], "start": False}, headers=OPERATOR
+    ).json()
+
+    second = api.post(
+        "/v1/goals", json={"statement": "B.", "repos": [REPO], "refs": [ref, other], "start": False}, headers=OPERATOR
+    )
+
+    assert second.status_code == 201, second.text
+    assert second.json()["said"] == [f"{ref} was left out: goal {first['id']}, which is paused, has it."]
+    issues = api.get(f"/v1/goals/{second.json()['id']}/issues", headers=OPERATOR).json()["issues"]
+    assert [i["ref"] for i in issues] == [other]
+
+
+def test_a_refused_save_leaves_no_goal(api, parts, monkeypatch):
+    from meta_harness.planner import store
+
+    _, tracker, _ = parts
+    ref = tracker.add(REPO, _number())
+    before = {g["id"] for g in api.get("/v1/goals", headers=OPERATOR).json()["goals"]}
+
+    def refuse(*_args, **_kwargs):
+        raise store.GoalError("the issue was refused")
+
+    monkeypatch.setattr(store, "add_refs", refuse)
+    refused = api.post(
+        "/v1/goals", json={"statement": "C.", "repos": [REPO], "refs": [ref], "autonomy": "ask"}, headers=OPERATOR
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert {g["id"] for g in api.get("/v1/goals", headers=OPERATOR).json()["goals"]} == before
 
 
 def test_an_issue_is_removed_from_its_goal_with_or_without_a_task_and_stays_removed(api, parts):

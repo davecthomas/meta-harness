@@ -484,9 +484,13 @@ def task_labels(conn: psycopg.Connection) -> dict[str, list[str]]:
     return {task_id: list(labels) for task_id, labels in rows}
 
 
-def add_refs(conn: psycopg.Connection, goal_id: str, refs: list[tuple[str, str]]) -> list[str]:
+def add_refs(
+    conn: psycopg.Connection, goal_id: str, refs: list[tuple[str, str]], said: list[str] | None = None
+) -> list[str]:
     """Hold these (ref, repo) pairs for the goal, for its sweep to take in. Returns the refs it now holds that
-    it did not. A ref another goal holds, in any status, is refused, naming that goal."""
+    it did not. A goal that has ended holds nothing, so its issue moves to this goal, as a plan's does
+    (_plan_row). A ref an open goal holds is refused, naming that goal; with `said` given, it is left out
+    instead, and `said` gets a sentence for each issue left out or moved, for the person who added them."""
     added = []
     with conn.transaction():
         for ref, repo in refs:
@@ -495,10 +499,16 @@ def add_refs(conn: psycopg.Connection, goal_id: str, refs: list[tuple[str, str]]
                 "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = %s FOR UPDATE OF l",
                 (ref,),
             ).fetchone()
-            if row and row[0] != goal_id and not row[2]:
-                raise GoalError(f"{ref} is held by goal {owners.named_goal(row[0], row[3])}, which is {row[1]}")
+            if row and row[0] != goal_id and not row[2] and row[1] in OPEN_GOAL_STATUSES:
+                holder = owners.named_goal(row[0], row[3])
+                if said is None:
+                    raise GoalError(f"{ref} is held by goal {holder}, which is {row[1]}")
+                said.append(f"{ref} was left out: goal {holder}, which is {row[1]}, has it.")
+                continue
+            if row and row[0] != goal_id and not row[2] and said is not None:
+                said.append(f"{ref} moved here from goal {owners.named_goal(row[0], row[3])}, which is {row[1]}.")
             if row and row[0] != goal_id:
-                # Another goal removed it: that goal's mark goes, and this goal takes the issue as new.
+                # Another goal removed it or has ended: that goal's mark goes, and this goal takes the issue as new.
                 conn.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
                 row = None
             if row and row[2]:

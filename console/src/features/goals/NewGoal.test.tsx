@@ -515,3 +515,28 @@ test("a goal whose issues change a workflow file draws the GitHub permission nee
   expect(within(alert).getByRole("button", { name: "Give the permission" })).toBeTruthy();
   expect(asked).toContain("POST /v1/goals/scope-need");
 });
+
+test("a refused save says why until the form changes, and the next press saves", async () => {
+  const created: Record<string, unknown>[] = [];
+  let refusals = 1;
+  stub(created, [], (url, init) =>
+    url === "/v1/goals" && init?.method === "POST" && refusals-- > 0 ? respond({ detail: "jira:VL-1 is held by goal g-2, which is active" }, 409) : null,
+  );
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  await next(3);
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
+  expect((await screen.findByTestId("goal-not-saved")).textContent).toContain("is held by goal g-2");
+
+  // Changing what the save sends means the refusal no longer applies.
+  fireEvent.click(screen.getByRole("button", { name: "Change: What should it do?" }));
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export of goals" } });
+  expect(screen.queryByTestId("goal-not-saved")).toBeNull();
+  await next(3);
+  fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created).toHaveLength(1);
+});
