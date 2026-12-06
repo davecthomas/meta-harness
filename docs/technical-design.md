@@ -1220,10 +1220,10 @@ accept a new key before it replaces an old one.
 - Every model call to the gateway names who pays: a goal's owner (`work.Work.for_goal`), the console user asking,
   or the deployment (`work.Work.for_deployment`, or a service's own request). `user_keys.stamp` refuses a call that names
   nobody (`NoPayer`), so a path that forgets the owner fails instead of billing the deployment.
-- Who a piece of work is for, who pays for it and who it acts as on the code host are one `Work` (`work.py`), made
-  only by `Work.from_request`, `Work.for_goal`, `Work.for_task` (in an activity), `Work.as_user` or
-  `Work.for_deployment(reason)`. `work.run()` is the only code that sets them, and `tests/test_work.py` fails code
-  that sets them another way. A workflow carries ids and never a `Work`.
+- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. Only
+  `Work.from_request`, `Work.for_goal`, `Work.for_task` (in an activity), `Work.as_user` and
+  `Work.for_deployment(reason)` make one. `work.run()` is the only code that sets those values, and
+  `tests/test_work.py` fails code that sets them another way. A workflow holds ids, never a `Work`.
 
 ### Needs and reports
 
@@ -2132,7 +2132,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
   A log call that knows its kind marks it (`extra={"problem": "setup"}` or `"work"`), and the mark wins, except a
-  `work` mark on a problem that named 10 or more tasks or goals in a week, which is a defect. One log line carries one
+  `work` mark on a problem that named 10 or more tasks or goals in a week, which is a defect. One log line has one
   mark, since a problem's mark is its newest sighting's (`tests/health/test_marks.py`). Otherwise an outside system's
   outage behind it makes it `outage`, and an unmarked warning that names a task or goal in every sighting, fewer than
   3 different ones in a week, is `work`. Every other problem is a `defect`, every unmarked error included. A defect is

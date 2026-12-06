@@ -197,7 +197,16 @@ the plan or raising the budget.
 - **The Task Manager:** checks every open task about once a minute and acts on the
   ones that have stopped.
 - **Merging:** goals that allow it merge on a clean review, and the rest wait for your approval.
-- **Costs:** model and cloud costs are totaled by goal, task, repo, model and outcome.
+- **Muxxy Health:** Muxxy keeps each problem its own services logged in the last week, sorts
+  it as a defect, setup, outage or work problem, and sums it up in plain words. A sysadmin
+  files a defect as an issue and starts the goal that fixes it with one button each, or lets
+  Muxxy do both for high defects. A fix is verified 24 hours after its deploy, and a problem
+  that comes back reopens its issue.
+- **Speak instead of typing:** a microphone on a goal's description, a note for the planner
+  and a message to a running agent writes what you say. Your own model key pays for it.
+- **Costs:** model costs are totaled by model, run type, goal, repository, user, label and
+  pull request outcome on the Performance page. The Google Cloud bill is totaled by cloud
+  service on the sysadmin's Google Cloud page.
 - **Operator console:** live goal boards, task timelines, a streaming terminal, diffs with line comments,
   checks, reviews, versioned configuration with rollback, a command palette and keyboard shortcuts.
 
@@ -235,7 +244,7 @@ flowchart TB
 
     subgraph control["Control plane"]
         Edge["Edge<br/>sign-in, roles, routing"]
-        Planner["Planner<br/>goals, plans, sweeps,<br/>needs, repo health"]
+        Planner["Planner<br/>goals, plans, sweeps,<br/>needs, repo and Muxxy health"]
         Supervisor["Supervisor<br/>the Task Manager"]
         Tasks["Task service<br/>Task API, performance"]
         Scheduler["Scheduler<br/>admission, kill switch"]
@@ -289,7 +298,7 @@ the egress proxy.
 |---|---|---|
 | Event service | The ordered audit record of every decision and step | `src/meta_harness/events/` |
 | Task service | Accepts and tracks tasks; serves the Task API | `src/meta_harness/tasks/` |
-| Planner | Plans goals, turns issues into tasks, writes updates, follows pull requests to their end | `src/meta_harness/planner/` |
+| Planner | Plans goals, turns issues into tasks, writes updates, follows pull requests to their end, and runs Muxxy Health | `src/meta_harness/planner/`, `src/meta_harness/health/` |
 | Supervisor (the Task Manager) | Finds stuck tasks and moves them | `src/meta_harness/supervisor/` |
 | Scheduler | Admits tasks by priority, concurrency, file overlap, dependencies and budget; owns the kill switch | `src/meta_harness/scheduler/` |
 | Run service | Runs each task as a Temporal workflow: route, run, publish, review, fix, merge | `src/meta_harness/run_service/` |
@@ -440,6 +449,7 @@ the console's **Configuration** page, which checks them when saved. At startup, 
 | `planner.json` | Planning, sizing, update tone and detail, suggested fixes |
 | `repos.json` | The repositories tasks may run on |
 | `trackers.json` | Issue trackers and their sites |
+| `system_health.json` | Muxxy Health: filing and fixing Muxxy's own defects, when a defect is high, the monthly budget, off hours and the fix goals' level |
 
 Code never names a model or a harness profile: both come from configuration.
 
@@ -508,7 +518,8 @@ repository. [`deploy/README.md`](deploy/README.md) covers setting up a new proje
 - **Sandboxes hold no secrets.** Model calls go through the gateway on a per-run grant. Provider keys stay
   in the gateway, and outbound traffic passes through an egress proxy.
 - **Every decision is an audit record**, whoever made it.
-- **Sign-in** is Google identity, checked against an operator list, with admin and operator roles.
+- **Sign-in** is Google identity. A sysadmin invites each person on the Users page, as a regular
+  user or an admin.
 - **Every goal has a budget and every task a spend limit.**
 
 Report a vulnerability privately through
