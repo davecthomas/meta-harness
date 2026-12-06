@@ -44,6 +44,7 @@ from datetime import datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from meta_harness import acting, local_repos, outbound, retrying
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
@@ -1194,10 +1195,50 @@ async def newest_containing(repo: str, base: str, sha: str) -> str | None:
     newest = str(head.get("sha", ""))
     if not newest:
         return None
-    if newest == sha:
-        return newest
-    compare = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/compare/{sha}...{newest}") or {}
-    return newest if compare.get("status") in ("ahead", "identical") else None
+    return newest if await contains(repo, newest, sha) else None
+
+
+async def contains(repo: str, commit: str, sha: str) -> bool:
+    """Whether commit is sha or comes after it on its history, so it holds sha's change."""
+    if commit == sha:
+        return True
+    compare = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/compare/{sha}...{commit}") or {}
+    return compare.get("status") in ("ahead", "identical")
+
+
+@dataclass(frozen=True)
+class Release:
+    """A published release of a repo: its tag, its page and when it was published."""
+
+    tag: str
+    url: str
+    published_at: datetime | None
+
+
+async def releases(repo: str) -> list[Release]:
+    """The repo's newest published releases, newest first, drafts and prereleases left out. A repo with no
+    releases has an empty list."""
+    found = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/releases", params={"per_page": 100}) or []
+    out: list[Release] = []
+    for release in found:
+        if release.get("draft") or release.get("prerelease") or not release.get("tag_name"):
+            continue
+        out.append(Release(str(release["tag_name"]), str(release.get("html_url") or ""), _when(release)))
+    return out
+
+
+def _when(release: dict[str, Any]) -> datetime | None:
+    """When a release was published, None when the code host gives no readable time."""
+    try:
+        return datetime.fromisoformat(str(release.get("published_at") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+async def tag_commit(repo: str, tag: str) -> str:
+    """The commit a tag points to, through an annotated tag to its commit. "" when the code host names none."""
+    commit = await _github(repo, READ_CODE, "GET", f"/repos/{repo}/commits/{quote(tag)}") or {}
+    return str(commit.get("sha") or "")
 
 
 async def merge_pull_request(

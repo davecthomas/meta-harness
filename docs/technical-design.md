@@ -1670,6 +1670,16 @@ The **deploy check** is the merge commit's check that says a change is live. A r
 name contains "deploy". When two checks match, there is none (`repos.found_deploy_check`). Once it ends, the last
 step of the task's path reads "Live" or "The deploy failed" (`activities._live`, `console/src/features/tasks/path.ts`).
 
+The **shipped version** is the release a merge shipped in. This repo's deploy publishes `v<version>` as a release in
+its last step. Every five minutes the planner looks at each merge whose checks were recorded in the last 24 hours and
+whose version isn't recorded yet (`planner/shipped.py`). It reads the repo's releases as the goal's operator, oldest
+first from the merge on, and takes the first whose commit is the merge commit or holds it. When a newer merge
+replaced the merge's own deploy, that is the newer merge's release. It records `shipped_version` once per merge, with
+the tag and the release's page. The task's path then shows "Shipped in v1.20.5" after the merge's checks, linked to
+the release. A release published after the checks end is found on a later pass. After 24 hours the planner stops
+looking, and a repo with no matching release shows no version. The merge message's `Meta-Harness-Version` line is
+never used: it names the version of Muxxy that did the work.
+
 - **Closed:** the task closes if checks pass, only inherited failures remain, or no checks appear within five minutes.
 - **Fix:** if a failure that this task owns has output, a fix starts from the base on a new branch. Its pull request
   needs the same review, approvals, merge and checks. If it doesn't merge, the task ends with that result. If a fix
@@ -2715,6 +2725,7 @@ name used more than once in the code has its module beside it.
 | `PublishRequest` | none (dataclass) | Asks the publish activity to publish a run's work. |
 | `PublishResult` | none (dataclass) | Returns the publish activity's branch and pull request. |
 | `PullRequest` | none (dataclass) | Describes a pull request's state and commits. |
+| `Release` | none (dataclass) | Describes a repo's published release: its tag, page and time. |
 | `Resources` | none (dataclass) | Limits the resources of one per-run sandbox. |
 | `RestartRequest` | none (dataclass) | Names the pull request and branch to close before starting over. |
 | `ResumeState` | none (dataclass) | Gives a requeued task its pull request and earlier runs. |

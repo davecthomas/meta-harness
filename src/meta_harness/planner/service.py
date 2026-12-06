@@ -135,6 +135,7 @@ from meta_harness.planner import (
     planning_spend,
     users,
     splits,
+    shipped,
 )
 from meta_harness.planner.sweep import (
     FOLLOW_UP_SECONDS,
@@ -812,6 +813,9 @@ def create_app(
                 started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
             if supervise_seconds > 0:
                 started.append(passes.every("supervisor", supervise_seconds, supervise_turn))
+            started.append(
+                passes.every("shipped version", shipped.EVERY_SECONDS, lambda: shipped.record(events, tasks, code_host))
+            )
         # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
         # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
         health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))

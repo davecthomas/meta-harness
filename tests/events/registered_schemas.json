@@ -767,6 +767,29 @@
     ],
     "type": "object"
   },
+  "shipped_version v1": {
+    "additionalProperties": true,
+    "properties": {
+      "merge_sha": {
+        "type": "string"
+      },
+      "release_sha": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "merge_sha",
+      "version",
+      "url"
+    ],
+    "type": "object"
+  },
   "model_call v1": {
     "additionalProperties": true,
     "properties": {},

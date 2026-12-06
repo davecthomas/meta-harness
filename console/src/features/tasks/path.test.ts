@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
-import { STEP_EVENTS, candidateName, mergeChecksTitle, rows, span, steps, totals, withWait } from "./path";
+import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, rows, span, steps, totals, withWait } from "./path";
 import { leaks } from "../../said";
 
 let n = 0;
@@ -182,6 +182,34 @@ test("the time a task waits for the code host's checks counts as waiting, and is
   const going = steps([ev("task_created", { status: "queued" }), ev("task_admitted", {}, 5), ...run(3, "task", "standard", 60, "0.05"), ev("pull_request_opened", { pr_url: "https://github.com/o/r/pull/9" }, 4)]);
   const opened = Date.parse(going.at(-1)!.start);
   expect(totals(going, opened + 90_000).checks).toBe(90_000);
+});
+
+test("after the merge, the timeline says the release the change shipped in, with its link, after the merge's checks", () => {
+  expect(STEP_EVENTS).toContain("shipped_version");
+  const url = "https://github.com/o/r/releases/tag/v1.20.5";
+  const path = steps([
+    ...START(), ...run(1, "task", "complex", 600, "3.50"), ...OPENED(), ...run(2, "review", "review", 50, "0.19"), REVIEWED(1, "clean", 0),
+    // The merge commit's message names the Muxxy that did the work: never the version the change shipped in.
+    ev("pull_request_merged", { pr_url: "https://github.com/o/r/pull/257", merge_sha: "44aad0dae943", message: "Meta-Harness-Version: 1.99.0" }, 5),
+    ev("merge_checks", { merge_sha: "44aad0dae943", state: "passed", failed: [] }, 400),
+    ev("task_status_changed", { from: "running", to: "closed", reason: "merged" }),
+    // The release comes out after the task closed.
+    ev("shipped_version", { merge_sha: "44aad0dae943", version: "v1.20.5", url, release_sha: "44aad0dae943" }, 900),
+  ]);
+  expect(path.map((s) => s.title).slice(-3)).toEqual(["Merge commit's checks passed", "Shipped in v1.20.5", "Closed"]);
+  const shippedStep = path.find((s) => s.kind === "shipped")!;
+  expect(shippedStep).toMatchObject({ column: 4, tone: "ok", url });
+  expect(linkLabel(shippedStep)).toBe("Open its release");
+  expect(rows(path)).toHaveLength(1);
+  expect(path.some((s) => s.title.includes("1.99.0"))).toBe(false);
+
+  // With no release recorded, the timeline stays as it was.
+  const none = steps([
+    ...START(), ev("pull_request_merged", { pr_url: "https://github.com/o/r/pull/257", merge_sha: "44aad0dae943" }, 5),
+    ev("merge_checks", { merge_sha: "44aad0dae943", state: "passed", failed: [] }, 400),
+    ev("task_status_changed", { from: "running", to: "closed", reason: "merged" }),
+  ]);
+  expect(none.some((s) => s.kind === "shipped")).toBe(false);
 });
 
 test("a hold and a cancel that repeat with the same reason show once, counted", () => {
