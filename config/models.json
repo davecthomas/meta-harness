@@ -5,7 +5,7 @@
         "name": "easy",
         "description": "Config, copy, a one-file edit.",
         "models": ["harness:pi-lean/claude:claude-sonnet-5-5", "harness:pi-lean/openai-responses:gpt-5.6-luna", "harness:pi-lean/claude:claude-opus-5-5"],
-        "thinking": "low"
+        "thinking": "medium"
       },
       {
         "name": "standard",

@@ -188,10 +188,10 @@ export function SettingsPage() {
             ["Spend limit, medium task", limit("Spend limit of a medium task", mine.budgets.medium, defaults?.budgets?.medium, (v) => saveOverride("budgets", { medium: v })), "The most a medium task may spend."],
             ["Spend limit, large task", limit("Spend limit of a large task", mine.budgets.large, defaults?.budgets?.large, (v) => saveOverride("budgets", { large: v })), "The most a large task may spend."],
             ...(defaults?.tiers ?? []).map((tier): [string, ReactNode, string] => [
-              `Coding models for a ${tier.name} task`,
+              `Coding models for ${tier.name} tasks`,
               <InlineField
                 kind="checkboxes"
-                label={`Coding models for a ${tier.name} task`}
+                label={`Coding models for ${tier.name} tasks`}
                 // With none of the user's own, the sysadmin's models run: those are the ones shown picked. Picking
                 // exactly those again stores nothing, so the user keeps following the sysadmin's list.
                 value={mine.models?.[tier.name]?.length ? mine.models[tier.name] : tier.models}
