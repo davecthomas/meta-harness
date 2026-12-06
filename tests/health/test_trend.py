@@ -1,0 +1,36 @@
+"""A card's week as a graph, with one word on its course (health/trend.py)."""
+
+from datetime import UTC, datetime, timedelta
+
+from meta_harness.health import trend
+
+NOW = datetime(2026, 12, 6, 12, tzinfo=UTC)
+
+
+def _line(first: int, last: int) -> list[int]:
+    return [first] * 4 + [5] * 20 + [last] * 4
+
+
+def test_the_word_says_whether_it_rises_holds_or_falls() -> None:
+    rising = trend.of(_line(1, 9), NOW, None)
+    assert (rising["word"], rising["tone"], rising["rates"]) == ("Rising", "attention", "4/day a week ago, 36/day now")
+    assert trend.of(_line(3, 3), NOW, None)["word"] == "Steady"
+    assert trend.of(_line(9, 1), NOW, None)["word"] == "Falling"
+    # None a day becoming two a day is no change worth a word.
+    assert trend.of([0] * 24 + [1, 0, 1, 0], NOW, None)["word"] == "Steady"
+
+
+def test_a_fix_this_week_is_marked_and_says_whether_it_held() -> None:
+    fixed = NOW - timedelta(days=3)
+    held = trend.of([10] * 16 + [0] * 12, NOW, fixed)
+    assert (held["word"], held["fix_at"], held["tone"]) == ("Falling since the fix", 16, "good")
+    assert held["rates"] == "40/day before, 0/day since"
+    back = trend.of([10] * 16 + [0] * 8 + [8] * 4, NOW, fixed)
+    assert (back["word"], back["rates"]) == ("Back after the fix", "40/day before, 32/day now")
+    # A fix from before the week is no mark.
+    assert trend.of(_line(3, 3), NOW, NOW - timedelta(days=9))["fix_at"] is None
+
+
+def test_a_problem_with_no_sightings_this_week_is_steady_at_zero() -> None:
+    quiet = trend.of(None, NOW, None)
+    assert (quiet["points"], quiet["word"], quiet["rates"]) == ([0] * 28, "Steady", "about 0/day all week")

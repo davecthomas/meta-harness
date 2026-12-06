@@ -2198,9 +2198,16 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   with `POST /v1/sysadmin/health/summaries/rewrite`. A failed one waits a day, or until that is asked. A filed issue's body opens with the summary and
   a fixed next step. A summary the issue was not given rides on the next comment, at most one a day; when no comment
   is due, the planner posts it by itself (`summary_told`). A refused comment holds that issue's comments for a day.
-  A card's buttons come best first (`health/moves.py`): each move's chance of being the right one is worked out
-  from the problem's priority and counts and from how Muxxy's fixes ended, the first is the recommended one, and the
-  card says why and what a fix may spend. Open logs is a link with the technical details.
+  A card's buttons come in one fixed order on every card (`health/moves.py`): File and fix it (Fix it once the issue
+  is filed), File issue, Dismiss. The planner fills the one it recommends: a fix for a high defect or a normal one
+  seen 4 times in a day; File issue, for a person, for a pattern across tasks, a problem 2 of whose fixes did not
+  hold, or a normal defect while Muxxy's fixes rarely hold; Dismiss for one seen less. The card says why, and a
+  suggested problem's badge agrees with the filled button: Fix first (a high defect that hit 3 or more tasks in the
+  week), Suggested for a fix, Suggested for an issue, or Watching. No button names an amount: what a fix may spend
+  is the task policy's goal limit. A pattern across tasks is filed only by a sysadmin's press and never fixed by
+  Muxxy. Each card draws its week in six-hour steps with its fix's deploy marked, and one word on its course with
+  the rates behind it: Rising, Steady, Falling, Falling since the fix, or Back after the fix (`health/trend.py`).
+  Open logs is a link with the technical details.
   Fix it (`health/fixing.py`, `POST /v1/sysadmin/health/{signature}/fix`) on a filed problem whose issue is open
   starts a sysadmin goal on that issue in the repo Muxxy runs from (`settings.own_repo`), at System health's `level`,
   with the task policy's `max_goal_usd` as its budget in mode `block`. The planner sweeps it at once, as a

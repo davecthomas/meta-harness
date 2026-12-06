@@ -64,15 +64,22 @@ export interface HealthProblem {
   summary: string;
   // What happens next, written by the planner from where the problem stands now; shown with a summary.
   next_step: string;
-  // A task's own failure that many tasks shared: read by a sysadmin, never filed or fixed.
+  // A task's own failure that many tasks shared: filed for a person to fix, never fixed by Muxxy.
   pattern?: boolean;
   // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.
   attention: boolean;
   // The buttons its row offers, best first, as the planner ranks them (health/moves.py).
   buttons: ("file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
-  // The move the planner recommends and the facts it chose it from; empty when one move is offered alone.
+  // The move the planner recommends, filled on the card, and the facts it chose it from (why_first is empty when
+  // one move is offered alone).
   recommended?: string;
   why_first?: string;
+  // What a suggested problem's badge says, agreeing with the filled button: Fix first, Suggested for a fix,
+  // Suggested for an issue or Watching (health/moves.py). Empty in any other state, whose badge says its state.
+  standing?: string;
+  // Its week in six-hour steps, the step its fix deployed in this week, and one word on its course with the rates
+  // behind it (health/trend.py).
+  trend?: { points: number[]; fix_at: number | null; word: string; tone: "attention" | "good" | "plain"; rates: string };
   // The fix button's label: File and fix it while the problem has no issue (health/store.py, fix_label).
   fix_label?: string;
   // Why Fix it is off on a card that would offer it, with what to turn on; null when it is on or not offered.
