@@ -40,17 +40,16 @@ Measured on production on 2026-12-06, on Overview, a goal's page, Tasks and Perf
 A person signs in with their screen reader on. The first thing their reader meets is a skip link, then the
 header's microphone, labeled "Talk to Muxxy". They press it, or press ⌘. or Ctrl+., and say "what needs me?".
 
-Muxxy answers in words on the screen, in a live region their screen reader reads: "Two things. The plan for
-'Speed up the build' waits for your approval. A task on 'Fix login' stopped and needs a decision." They say
-"approve the plan". Muxxy answers: "Approve the plan for 'Speed up the build'? It runs 4 tasks and may spend up to
-$40." They say "yes". Muxxy approves it and answers: "Approved. 4 tasks are starting."
+Muxxy answers aloud, since they spoke: "Two things. The plan for 'Speed up the build' waits for your approval. A
+task on 'Fix login' stopped and needs a decision." They say "approve the plan". Muxxy approves it, as one press of
+Approve does, and answers: "Approved. 4 tasks are starting."
 
 Opening a page by voice or by keyboard says where they are: "Goal 'Speed up the build'. Running. 2 of 4 tasks
 done. 1 waits for you." From there they can say "read the tasks", "open the task that waits", "what did the task
 manager say?" or "go back".
 
-A person with no screen reader turns on **Read replies aloud** in Settings, and the browser's own voice reads
-Muxxy's answers. It costs nothing, and nothing leaves the browser.
+A spoken command gets a spoken answer, for everyone, through the browser's own voice. It costs nothing, and nothing
+leaves the browser.
 
 ## Accessibility for everyone
 
@@ -88,7 +87,7 @@ pages and New goal. That list becomes one registry that the palette, the keyboar
   field (`console/src/features/types.ts`). `features/index.ts` registers them, as it registers routes now.
 - **A command** has an id (`goals.new`), a label, a few example phrases, its arguments (a goal, a task, a repo),
   whether it changes anything, and what it runs. A page command opens the page. An action runs the same handler
-  as its button, so voice and a press share one path and one confirmation.
+  as its button, so voice and a press share one path and ask the same questions.
 - **What needs the person** comes from Needs you. Each need is a command, labeled by its sentence (`said`),
   running its `NeedButton`. Voice reads the list the planner serves (`GET /v1/needs`), as every page does.
 - **Voice finds arguments by name.** "The build goal" or "task forty-two" goes through the search the palette
@@ -106,10 +105,12 @@ whole.
 
 ### Answers
 
-Every command answers in words: what it did, or what it asks. Answers go to the shell's live region, so a screen
-reader reads them, and to the browser's speech when Read replies aloud is on. An action that changes something
-(approve a plan, start a goal, merge, cancel) answers with the question its button asks, and waits for "yes" or
-a press. Voice never does more than a press of the same button would.
+Every command answers in words: what it did, or what it asks. A spoken command's answer is spoken by the browser and
+shown under the microphone. A pressed or typed command's answer goes to the shell's live region, which a screen
+reader reads. So a screen reader user hears each answer once.
+
+A command does exactly what one press of its button does. A button that asks before it acts (Cancel goal, Merge)
+asks the same question aloud, and "yes" or a press answers it. A button that acts at once acts at once by voice.
 
 When Muxxy is unsure, it says the three closest commands, numbered, and the person says the number. When it hears
 nothing it can run, it says what it heard and what they can say instead.
@@ -137,19 +138,16 @@ Picking a command is a small, fast choice, and a person waits for it. It gets it
 `config/planner.json`, `navigate`, with a small fast model, a short answer limit and a fallback, as `size` and
 `write` have now. Muxxy records its spend under the `navigate` job. Code names no model: the job's entry does.
 
-### A navigation skill that follows the interface
+### Instructions for the navigate job
 
-The model needs to know what each command does, in words, to pick well. That text is a skill,
-`config/skills/console-navigation/`, read by the `navigate` job as its instructions:
+The model needs to know what each command does, in words, to pick well. The console sends its commands with each
+`POST /v1/me/navigate`: each one's id, label, phrases, arguments, and whether it changes anything. The list comes
+from the registry the palette reads, so it always matches the interface the person has open, and no file has to be
+kept in step with it.
 
-- `SKILL.md` says how to pick: prefer an exact command, ask when two fit, never invent a command or an argument.
-- `commands.json` lists every command: its id, label, phrases, arguments, and whether it changes anything.
-
-A generator (`npm run commands`) writes `commands.json` from the console's registry; no one edits it by hand. CI
-runs the generator and fails a pull request whose `commands.json` differs from what it writes, so the skill changes
-in the same pull request as the interface. The skill is locked (`config/skills/locked.json`), since it is
-control-plane prompt text, and the planner stops at startup if it is missing. The planner checks each pick against
-`commands.json`, and refuses a command the console did not send.
+The job's instructions say how to pick: prefer an exact command, ask when two fit, never invent a command or an
+argument. They are a skill, `config/skills/console-navigation/SKILL.md`, locked (`config/skills/locked.json`) since
+they are control-plane prompt text, and the planner stops at startup if it is missing.
 
 ## What this asks of the API
 
@@ -166,32 +164,33 @@ anything else that drives Muxxy from outside the console, such as a chat client 
   button with no label, an image with no text, and a clickable element that is not a button or link.
 - **The registry test** fails a page with no command, no summary or no `h1`, a command with no example phrase,
   and two commands with the same phrase.
-- **A person checks** each release's main flows with VoiceOver on a Mac and on an iPhone, eyes closed: sign in,
-  hear what needs you, approve a plan, open a stopped task and decide it. This is the check that matters most.
+- **VoiceOver runs the main flows in CI.** A Playwright test drives VoiceOver on a macOS runner through Guidepup
+  (`@guidepup/playwright`), against the console with a fake planner: sign in, hear what needs you, approve a plan,
+  open a stopped task and decide it. It types each voice command into the command path, since a runner has no
+  microphone, and fails when VoiceOver does not say the expected answer.
 
 ## Privacy and cost
 
 The console sends a recording to be written as text, and Muxxy never stores it, as now. The planner logs what was
 said, the page and the chosen command with the person's id, kept a week, so a sysadmin can look into a wrong pick.
 A phrase that matches a command exactly costs nothing. One that goes to the model costs one small call on the
-person's key. Read replies aloud uses the browser's speech, which is free and stays on the device.
+person's key. Spoken answers use the browser's speech, which is free and stays on the device.
 
 ## Build order
 
 1. **Accessibility for everyone**: headings, titles, skip link, focus on opening a page, the shell's live region,
    the light-theme blue, chart tables, and the `axe` and lint checks.
 2. **The command registry**: each feature's commands and page summaries, read by the palette and the shortcuts.
-3. **The header microphone** with exact matching, spoken answers, Read replies aloud, and "yes" to confirm.
-4. **The `navigate` job**, `POST /v1/me/navigate`, and the generated skill with its CI check.
+3. **The header microphone** with exact matching, spoken answers, and "yes" for a button that asks.
+4. **The `navigate` job**, `POST /v1/me/navigate` carrying the console's commands, and its skill.
 5. **Voice on the sysadmin pages.**
 
 ## Done when
 
 - `axe` finds no WCAG A or AA violation on any page, in either theme.
-- A person using VoiceOver with their eyes closed can sign in, hear what needs them, approve a plan, and open and
-  decide a stopped task, by voice alone.
+- The VoiceOver test signs in, hears what needs the person, approves a plan, and opens and decides a stopped task,
+  by voice commands alone.
 - Every operator page and every button that changes a goal, task, plan or setting opens or runs by voice, and
   answers in words.
 - A phrase that names a command exactly runs with no model call.
-- A pull request that adds a page without a command, summary or `h1`, or changes the commands without
-  regenerating the skill, fails its checks.
+- A pull request that adds a page without a command, summary or `h1` fails its checks.
