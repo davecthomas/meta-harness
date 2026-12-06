@@ -3,7 +3,7 @@ import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@m
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { api, type KillSwitch } from "../api";
 import { changed, forget as forgetData, put, useData } from "../data";
-import { errorMore, errorOpen, errorText } from "./ReadFailed";
+import { errorMore, errorOpen } from "./ReadFailed";
 import { Details, Said, SaidDetails } from "./Said";
 import { when } from "./ui";
 

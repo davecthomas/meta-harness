@@ -1,7 +1,7 @@
-import { useSyncExternalStore } from "react";
 import { Alert, Anchor, Stack, Text } from "@mantine/core";
 import { IconCloudOff } from "@tabler/icons-react";
 import { api, goalStatus, type Goal, type OutsideSystem } from "../api";
+import { changed, forget as forgetData, useData } from "../data";
 import { say } from "../said";
 import { when } from "./ui";
 
@@ -15,47 +15,23 @@ import { when } from "./ui";
 
 export const OUTSIDE_POLL_MS = 30_000;
 
-// One reading shared by the notice and every page that names a system.
-let current: { down: OutsideSystem[]; readAt: number | null } = { down: [], readAt: null };
-const listeners = new Set<() => void>();
-let timer: ReturnType<typeof setInterval> | undefined;
+// One reading shared by the notice and every page that names a system (data.ts): read again on a timer, and
+// kept when a read fails. With none yet, nothing is down.
+const KEY = "outside";
+const NONE: OutsideSystem[] = [];
+const load = () => api.outside().then((found) => (Array.isArray(found?.down) ? found.down.filter((d) => typeof d?.id === "string") : NONE));
 
-function publish(next: typeof current) {
-  current = next;
-  listeners.forEach((listener) => listener());
-}
-
-// Reads which systems are down now. A read that fails keeps the last reading: with none yet, nothing is down.
+// Reads which systems are down now, for every page showing them.
 export function readOutside(): Promise<void> {
-  return api.outside().then(
-    (found) => publish({ down: Array.isArray(found?.down) ? found.down.filter((d) => typeof d?.id === "string") : [], readAt: Date.now() }),
-    () => undefined,
-  );
+  return changed(KEY);
 }
 
 // Forgets the reading: between tests, which each start with their own.
-export function forgetOutside(): void {
-  current = { down: [], readAt: null };
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  if (listeners.size === 1) {
-    void readOutside();
-    timer = setInterval(() => void readOutside(), OUTSIDE_POLL_MS);
-  }
-  return () => {
-    listeners.delete(listener);
-    if (!listeners.size) {
-      clearInterval(timer);
-      timer = undefined;
-    }
-  };
-}
+export const forgetOutside = forgetData;
 
 // The systems that are down now, for a component.
 export function useOutside(): OutsideSystem[] {
-  return useSyncExternalStore(subscribe, () => current).down;
+  return useData<OutsideSystem[]>(KEY, load, OUTSIDE_POLL_MS).data ?? NONE;
 }
 
 // A held thing whose system the services did not name.

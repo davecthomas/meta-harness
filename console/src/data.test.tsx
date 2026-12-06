@@ -86,7 +86,6 @@ const NOT_MOVED = new Set([
   "components/Inbox.tsx",
   "components/NavTree.tsx",
   "components/NewVersion.tsx",
-  "components/Outside.tsx",
   "features/admin/LogsPage.tsx",
   "features/goals/GoalPage.tsx",
   "features/goals/GoalPlan.tsx",
