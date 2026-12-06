@@ -213,7 +213,7 @@ test("every setting name on Settings has an i tip with text", async () => {
   );
   await screen.findByText("Appearance and notifications");
   await screen.findByText("Jira project");
-  await screen.findByText("Coding models for a small task");
+  await screen.findByText("Coding models for small tasks");
   await screen.findByText("Deploy job");
   const heads = Array.from(container.querySelectorAll("th"));
   expect(heads.length).toBeGreaterThan(10);

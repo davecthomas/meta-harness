@@ -211,7 +211,7 @@ def test_the_worker_routes_with_the_active_versions_when_the_source_is_the_datab
 
     lines = routing.validate()
 
-    assert lines[0] == "tier easy: harness:pi-swift/claude:claude-sonnet-5, thinking low"
+    assert lines[0] == "tier easy: harness:pi-swift/claude:claude-sonnet-5, thinking medium"
     assert routing.candidate("harness", "pi-swift/claude:claude-sonnet-5").profile["max_turns"] == 80
 
 
