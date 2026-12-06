@@ -544,6 +544,24 @@ test("a plan the planner did not fix says nothing of a fix", async () => {
   expect(screen.queryByTestId("plan-applied-fix")).toBeNull();
 });
 
+test("the first stage says when it starts as the plan's decision gives it", async () => {
+  const many = [draft("store"), draft("cache"), draft("api", ["store"]), draft("jobs", ["store"]), draft("ui", ["api"]), draft("docs", ["ui"])];
+  const plan = served(planned({ drafts: many }));
+  plan.decision = { ...plan.decision!, starts: "starts once Muxxy has approved the plan" };
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(plan), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalPlan goal={{ ...GOAL, autonomy: "yolo" } as Goal} embedded onApproved={() => undefined} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+
+  const first = await screen.findByTestId("plan-stage-1");
+  expect(first.textContent).toContain("starts once Muxxy has approved the plan");
+  expect(first.textContent).not.toContain("as soon as you approve");
+});
+
 test("a plan's tasks fall into stages by what each waits for", () => {
   const stages = stagesOf([draft("ui", ["api"]), draft("api", ["store"]), draft("store"), draft("docs"), draft("e2e", ["ui", "docs"]), draft("late", ["o/a#9"])]);
   expect(stages.map((stage) => stage.map((d) => d.draft_id))).toEqual([["store", "docs", "late"], ["api"], ["ui"], ["e2e"]]);

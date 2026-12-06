@@ -10,11 +10,17 @@ that is a person choosing to spend, and a replan can be as large as the plan bef
 starts nothing more: the plan stays as it is, and its page asks the operator, whose asking starts the count
 again.
 
+Beside what a run costs, how many start is limited too (runaway): a goal that starts more planning runs in an
+hour than any goal should has met a defect in Muxxy, and starts no more, whoever each run is recorded as. A
+goal once planned itself again every minute, each run recorded as its owner's, so the limit above counted
+none of them (VL-15333).
+
 A run is the planner's own when its external ref says so: `...:continue`, `...:resizeN`, `...:reviewN`,
 `plan-fix:...`, `plan-review:...`. A review an operator asks for is `plan-review-asked:...`, and is theirs.
 """
 
 import re
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -24,6 +30,9 @@ from meta_harness.events import pages
 DEFAULT_MAX_UNASKED_USD = Decimal("12.00")
 # The task types that are planning.
 PLANNING_TYPES = ("plan",)
+# The most planning runs one goal may start in an hour. Its plan, its resize rounds, its reviews and their
+# revisions come to under ten, and a person asks for a few more.
+MAX_RUNS_AN_HOUR = 20
 _UNASKED = re.compile(r"(:continue|:resize\d+|:review\d+)$|^plan-fix:|^plan-review:")
 
 
@@ -69,6 +78,29 @@ def check(config: dict[str, Any]) -> list[str]:
     return ["max_unasked_usd must be an amount above 0: the most planning may spend on a goal without asking"]
 
 
+def _started(task: dict) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(str(task.get("created_at") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def runaway(goal_id: str, tasks: Any, now: datetime | None = None) -> str | None:
+    """Why no planning run may start for the goal now, whoever asks; None when one may. A goal that started
+    more planning runs in the last hour than any goal should is planning itself over and over."""
+    since = (now or datetime.now(UTC)) - timedelta(hours=1)
+    planning = [t for t in tasks.list(None, goal_id, None) if t.get("task_type") in PLANNING_TYPES]
+    recent = sum(1 for t in planning if (at := _started(t)) is not None and at >= since)
+    if recent < MAX_RUNS_AN_HOUR:
+        return None
+    return (
+        f"this goal started {recent} planning runs in the last hour, and {MAX_RUNS_AN_HOUR} is the most any "
+        "goal may. No more start until some of them are an hour old. That many means Muxxy is planning the "
+        "goal over and over, which is a defect: cancel the goal if it goes on, and report it"
+    )
+
+
 def unasked(goal_id: str, tasks: Any, events: Any) -> Decimal:
     """What the planner's own runs have spent on the goal since the last planning run an operator asked for."""
     planning = [t for t in tasks.list(None, goal_id, None) if t.get("task_type") in PLANNING_TYPES]
@@ -82,8 +114,11 @@ def unasked(goal_id: str, tasks: Any, events: Any) -> Decimal:
 
 
 def refusal(goal: dict, config: dict[str, Any], tasks: Any, events: Any) -> str | None:
-    """Why the planner may not start another run of its own on the goal now; None when it may. Either planning
-    has spent what it may without asking, or the goal's budget is used up."""
+    """Why the planner may not start another run of its own on the goal now; None when it may. The goal has
+    started more planning runs than any goal should (runaway), planning has spent what it may without asking,
+    or the goal's budget is used up."""
+    if why := runaway(goal["id"], tasks):
+        return why
     most = limit(config)
     spent = unasked(goal["id"], tasks, events)
     if spent >= most:

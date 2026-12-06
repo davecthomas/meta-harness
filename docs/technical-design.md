@@ -952,8 +952,8 @@ tracker](#issue-trackers).
   which goal has it (`store.add_refs`, `said`). After an operator removes an issue from a goal, its label cannot
   bring it back to that goal. Adding it by its reference can.
 - Saving a new goal is one transaction: the goal, its level, its issues and its spec commit together, or none of
-  them does. The planner starts a planning goal's planning task again on its next pass when the task never started
-  (`planning.start_missed`).
+  them does. The planner starts a planning goal's first planning run on its next pass when that run never started:
+  the goal has no plan and no planning task (`plan_pass.first_run_missing`).
 - A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`).
 - Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
   leaves the pull request open.
@@ -976,6 +976,23 @@ can't be approved. Those reasons go back to the planning model, so they name its
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
+**The planner's pass.** Each pass gives every planning goal one turn (`service.plan_turn`). The goal waits on one
+thing, read from its records by `plan_pass.waits_on`:
+
+| It waits on | The turn |
+|---|---|
+| Its first planning run, or its owner's choice among issues that are not ready | Starts the first run, once the choice is made |
+| A planning task | Saves the task's plan when it has ended |
+| A review that is due | Starts the review |
+| A running review | Reads it when it has ended, and sends the planner back for what blocks |
+| An approval that is creating its tasks | Nothing |
+| Its owner's decision | A YOLO goal's recommended step, and nothing else |
+
+A goal that has a plan is planned again only by Plan again, a fix its owner accepts, or a bounded step of the
+planner's. The turn starts nothing for a plan that waits on its owner's decision, and every step runs each turn, so a
+plan saved by the Plan page's read gets its review at the next pass. `tests/planner/test_plan_pass.py` leaves a goal
+in each of these for several passes and fails any task or event it did not expect.
+
 **Open questions.** The plan's gaps show in its decision box, above the buttons (`PlanPage.tsx`, `OpenQuestions`).
 Fine as planned takes a gap out of the newest version's gaps and records who did it, and when, in `dismissed_gaps`
 (`POST /v1/goals/{id}/plan/gaps/dismiss`, `plans.dismiss_gap`). A fix the planner suggested only for dismissed gaps
@@ -995,6 +1012,10 @@ review fixes. Muxxy records whether a person or Muxxy requested each run. No mor
 budget, without overage, is spent. The plan's page then says why and asks the owner. A run or review a person asks for
 starts the count again.
 
+Every start of a planning run says whether the planner started it itself (`planning.start`, `unasked`, with no
+default), and a test fails a call that leaves it out. Whoever asks, one goal starts at most 20 planning runs and
+reviews in an hour (`planning_spend.runaway`). The next is refused with what to do, and logged as a defect.
+
 ### Reviewing the plan
 
 A second model can review a plan before approval (`planner/plan_review.py`). By default, review is on for goals
@@ -1008,8 +1029,17 @@ created at `ask` or `yolo`.
 - The plan API serves that limit as `review_usd` (`planner/plan_api.py`). The plan's decision names it on the button
   that starts a review, "Review this plan (up to $4)" or "Review again (up to $4)" (`planner/actions.py`). When the
   limit cannot be read, the button has no figure.
-- A review that records nothing is `canceled` or `failed`, never clean. **Neither blocks approval, including by
-  YOLO.**
+- A review that records nothing is `canceled` or `failed`, never clean. A review that could not start is recorded
+  the same way, as `failed` with the reason and no task (`plan_review.not_started`).
+- `plan_review.standing` says where a version's review stands: `due`, `running`, `done`, `unfinished`, or none
+  owed. An unfinished review puts "Review the plan" first in the plan's decision, with "Approve without a review"
+  second, and the sentence says no second model has checked the plan. A person can approve without it. The review
+  runs again on the same version.
+- A YOLO goal's plan is never approved unreviewed while its goal has reviews on. Muxxy takes the review once more for
+  the version. When that reads nothing either, or the press is refused, the plan's buttons go to its owner at once.
+- At YOLO, a plan that holds nothing for its owner serves `quiet`, and the Plan page draws no decision box: no
+  sentence about the review, no Approve now and no review button. The box returns for a question about a task that
+  loosens a guard, the budget, or a step Muxxy stopped at.
 - While a review runs, the plan's decision has no button and links Approve now (`actions.plan_decision`). Approving
   the plan or saving an edit cancels the running review (`plan_review.cancel`, called from `plan_api.stop_review`).
   The review keeps the findings it recorded, and its state reads `canceled`. Those findings do not block approving an
@@ -1043,9 +1073,9 @@ or again if another approval was running. Any other refusal leaves the plan for 
 - YOLO never approves a plan with an open blocking finding. It starts at most two fix runs, then saves any sound part
   as a new version (`planner/sound.py`). If there is none, the plan waits for its owner.
 - If a plan can't be approved, YOLO plans again at most twice, then waits. Both limits cover all versions.
-- When YOLO will take the step, the Plan page shows no buttons and says what Muxxy is doing, and the needs list
-  drops the plan's needs. One check decides both, with the step's own rules (`yolo.next_step`, `yolo.for_page`). If
-  the step hasn't happened within 2 minutes, the buttons come back.
+- When YOLO will take the step, the Plan page draws no decision box, and the needs list drops the plan's needs.
+  One check decides both, with the step's own rules (`yolo.next_step`, `yolo.for_page`). The buttons come back at
+  once when Muxxy's press is refused (`planner.yolo_step.failed`), and after 2 minutes when the step hasn't happened.
 - A held issue that Muxxy will split itself asks nobody to split it until its tries run out. The goal's issues
   carry `muxxy_split` for it (`auto_split.promises`), so its Board card shows one line in place of Split and Run
   anyway. The needs list uses the same check (`auto_split.will_split`). The 2 minutes start when Muxxy first says it

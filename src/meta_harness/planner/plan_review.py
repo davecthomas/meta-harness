@@ -295,42 +295,120 @@ def _set(goal_id: str, version: int, **fields: Any) -> None:
         )
 
 
-# How long a saved plan version waits for the review it is due before it reads as ready all the same: a review
-# that cannot start (no reviewer, no planning money left, a task that will not create) holds no plan for long.
+# How long a saved plan version waits for its review to start. Past that the review reads as not started, and
+# the plan's decision says so: a review that cannot start holds no plan without saying why.
 DUE_SECONDS = 180
+# Where the newest version's review stands (standing). NONE: it is owed none. DUE: the planner starts one at
+# its next pass. RUNNING. UNFINISHED: one it is owed did not start, failed or was canceled, so the version has
+# not been reviewed. DONE: a review of it ended with what it found.
+NONE, DUE, RUNNING, UNFINISHED, DONE = "", "due", "running", "unfinished", "done"
+# The states of a review that ended without reading the plan through.
+NOT_READ = ("failed", "canceled")
+# Who a run is recorded as when the planner starts it itself.
+PLANNER = "planner"
 
 
-def due(goal: dict, plan: dict | None, now: datetime | None = None) -> bool:
-    """Whether the plan's newest version is about to be reviewed: its goal has reviews on, the version is
-    settled and has no review yet, this run of reviews has rounds left, and it was saved less than DUE_SECONDS
-    ago. A review starts at the sweep after a version is saved, so for that moment the plan read as ready,
-    asked its open question and offered Approve, and then took all of it back when the review began."""
-    if not plan or not goal.get("adversarial_review") or not _settled(goal, plan):
-        return False
+def _row_of(found: list[dict], plan: dict) -> dict | None:
+    """This run of reviews' row for the plan's version, or None."""
+    return next((r for r in found if r["version"] == plan["version"]), None)
+
+
+def owed(goal: dict, plan: dict | None, found: list[dict]) -> bool:
+    """Whether the planner starts a review of the plan's newest version by itself: its goal has reviews on,
+    the version is settled and has no review yet, and this run of reviews has rounds left. `maybe_start` and
+    `standing` both ask this, so the page never says a review is coming that the planner will not start."""
+    return bool(
+        plan
+        and goal.get("adversarial_review")
+        and _settled(goal, plan)
+        and _row_of(found, plan) is None
+        and len(found) < max_rounds()
+    )
+
+
+def standing(goal: dict, plan: dict | None, now: datetime | None = None) -> str:
+    """Where the review of the plan's newest version stands, from its records: NONE, DUE, RUNNING, UNFINISHED
+    or DONE. The plan's decision, the planner's pass and YOLO read this one answer."""
+    if not plan:
+        return NONE
     found = _since_operator(goal["id"], rows(goal["id"]))
-    if any(r["version"] == plan["version"] for r in found) or len(found) >= max_rounds():
-        return False
+    row = _row_of(found, plan)
+    if row is not None:
+        if row["state"] == "running":
+            return RUNNING
+        return UNFINISHED if row["state"] in NOT_READ else DONE
+    if not owed(goal, plan, found):
+        return NONE
     try:
         saved = datetime.fromisoformat(str(plan.get("created_at") or "").replace("Z", "+00:00"))
     except ValueError:
+        return UNFINISHED
+    return DUE if ((now or datetime.now(UTC)) - saved).total_seconds() < DUE_SECONDS else UNFINISHED
+
+
+def due(goal: dict, plan: dict | None, now: datetime | None = None) -> bool:
+    """Whether the plan's newest version is about to be reviewed (standing). A review starts at the sweep after
+    a version is saved, so for that moment the plan read as ready, asked its open question and offered Approve,
+    and then took all of it back when the review began."""
+    return standing(goal, plan, now) == DUE
+
+
+def not_started(goal: dict, plan: dict, reason: str, events: Any) -> bool:
+    """Records that the review the version is owed could not start, with why, as a review that failed. The
+    plan's page then says the plan was not reviewed and offers the review again, and the planner stops trying
+    at each pass. Returns False when the version already has a review."""
+    found = _since_operator(goal["id"], rows(goal["id"]))
+    if _row_of(found, plan) is not None:
         return False
-    return ((now or datetime.now(UTC)) - saved).total_seconds() < DUE_SECONDS
+    round_no = len(found) + 1
+    with db.connect(autocommit=True) as conn:
+        made = conn.execute(
+            "INSERT INTO planner.plan_review (goal_id, version, round, task_id, reviewer, state, summary) "
+            "VALUES (%s, %s, %s, NULL, '', 'failed', %s) ON CONFLICT DO NOTHING",
+            (goal["id"], plan["version"], round_no, reason),
+        )
+    if made.rowcount != 1:
+        return False
+    events.emit(
+        "plan_review_finished",
+        {
+            "goal_id": goal["id"],
+            "version": plan["version"],
+            "round": round_no,
+            "state": "failed",
+            "findings": 0,
+            "blocking": 0,
+        },
+        actor=PLANNER,
+        tags={"goal_id": goal["id"]},
+    )
+    return True
 
 
 def marked(goal_id: str, plan: dict | None, goal: dict | None = None) -> dict | None:
-    """The plan, with `reviewing` set while its adversarial review is running on this version, or is about to
-    (`review_due`, which needs the goal). Nothing about a plan is asked of the operator while a reviewer reads
-    it or is about to (actions.actionable): the review may change it."""
+    """The plan, with where its newest version's review stands (standing, which needs the goal): `reviewing`
+    while one is running or is about to, `review_due` for about to, and `review_unfinished` for one the
+    version is owed that did not start or did not read it through. Nothing about a plan is asked of the
+    operator while a reviewer reads it or is about to (actions.actionable): the review may change it."""
     if plan is None:
         return None
-    found = rows(goal_id)
-    latest = found[-1] if found else None
-    running = bool(latest and latest["state"] == "running" and latest["version"] == plan.get("version"))
-    about_to = bool(goal) and not running and due(goal, plan)
+    if goal:
+        stands = standing(goal, plan)
+    else:
+        found = rows(goal_id)
+        latest = found[-1] if found else None
+        running = bool(latest and latest["state"] == "running" and latest["version"] == plan.get("version"))
+        stands = RUNNING if running else NONE
     # And while an approval is creating its tasks: Approve is not asked for a second time.
     with db.connect(autocommit=True) as conn:
         approving = plans.approval(conn, goal_id)["approving"]
-    return {**plan, "reviewing": running or about_to, "review_due": about_to, "approving": approving}
+    return {
+        **plan,
+        "reviewing": stands in (RUNNING, DUE),
+        "review_due": stands == DUE,
+        "review_unfinished": stands == UNFINISHED,
+        "approving": approving,
+    }
 
 
 def current(goal_id: str) -> dict | None:
@@ -356,6 +434,8 @@ def current(goal_id: str) -> dict | None:
         "state": latest["state"],
         "version": latest["version"],
         "task_id": latest["task_id"],
+        # False for a review that could not start: its summary says why.
+        "started": bool(latest["task_id"]),
         "summary": said.checked(latest["summary"] or ""),
         "findings": [_served(f) for f in findings],
         "counts": {
@@ -388,22 +468,26 @@ async def maybe_start(
     """Starts a review of the goal's plan when it is due one. Returns the review's task, or None.
 
     A plan is due one when its goal has reviews on, it is settled, it has not been reviewed, and this run of
-    reviews has rounds left. asked_by: an operator asked for this review ("Review again"), so it is started
-    for a version they edited too, and whatever the rounds so far.
+    reviews has rounds left (owed). asked_by: who asked for this review ("Review again"), so it is started for
+    a version they edited too, whatever the rounds so far, and for a version whose review did not start,
+    failed or was canceled. A person's asking is theirs to pay for. The planner's own asking, for a yolo
+    goal, is held to what planning may spend without asking, as every run it starts is.
 
     Raises:
         ReviewError: No reviewer of another model family is configured, or the task could not be started.
     """
-    if not goal.get("adversarial_review") and not asked_by:
+    person = bool(asked_by) and asked_by != PLANNER
+    if plan is None or (not goal.get("adversarial_review") and not asked_by):
         return None
     if not _settled(goal, plan) and not (
         asked_by and plan and not plan.get("invalid") and not goal.get("plan_task_id")
     ):
         return None
     found = _since_operator(goal["id"], await asyncio.to_thread(rows, goal["id"]))
-    if any(r["version"] == plan["version"] for r in found):
+    row = _row_of(found, plan)
+    if row is not None and not (asked_by and row["state"] in NOT_READ):
         return None
-    if not asked_by and len(found) >= max_rounds():
+    if not asked_by and not owed(goal, plan, found):
         return None
     config = planning.settings()
     reviewer = pick(str(config["candidate"]), reviewers())
@@ -413,12 +497,15 @@ async def maybe_start(
             "Add one to the task policy's review.reviewers, or to the planning configuration's "
             "adversarial_review.reviewers"
         )
-    round_no = len(found) + 1
-    earlier = [f for r in found for f in r["findings"] if f["status"] in (OPEN, REVISED)]
+    round_no = row["round"] if row else len(found) + 1
+    earlier = [f for r in found if r is not row for f in r["findings"] if f["status"] in (OPEN, REVISED)]
     limit = review_limit(config)
-    if not asked_by:
-        from meta_harness.planner import planning_spend
+    from meta_harness.planner import planning_spend
 
+    if why := await asyncio.to_thread(planning_spend.runaway, goal["id"], tasks):
+        log.error("goal %s: no plan review was started: %s", goal["id"], why, extra={"problem": "defect"})
+        raise ReviewError(f"the plan was not reviewed: {why}")
+    if not person:
         why = await asyncio.to_thread(planning_spend.refusal, goal, config, tasks, events)
         if why:
             raise ReviewError(f"the plan was not reviewed: {why}")
@@ -426,8 +513,10 @@ async def maybe_start(
     try:
         task = await asyncio.to_thread(
             tasks.create,
-            # One an operator asked for is theirs, and is not counted as planning done unasked.
-            external_ref=f"plan-review{'-asked' if asked_by else ''}:{goal['id']}:{plan['version']}",
+            # One an operator asked for is theirs, and is not counted as planning done unasked. One that
+            # follows a review of this version that did not finish is a task of its own, named for that one.
+            external_ref=f"plan-review{'-asked' if person else ''}:{goal['id']}:{plan['version']}"
+            + (f":after-{row['task_id']}" if row and row.get("task_id") else ""),
             repo=goal["repos"][0],
             task_type="plan",
             priority=goal["priority"],
@@ -444,8 +533,10 @@ async def maybe_start(
     def record() -> None:
         with db.connect(autocommit=True) as conn:
             conn.execute(
-                "INSERT INTO planner.plan_review (goal_id, version, round, task_id, reviewer, state) "
-                "VALUES (%s, %s, %s, %s, %s, 'running') ON CONFLICT DO NOTHING",
+                "INSERT INTO planner.plan_review AS r (goal_id, version, round, task_id, reviewer, state) "
+                "VALUES (%s, %s, %s, %s, %s, 'running') ON CONFLICT (goal_id, version) DO UPDATE SET "
+                "task_id = EXCLUDED.task_id, reviewer = EXCLUDED.reviewer, state = 'running', summary = '', "
+                "findings = '[]', updated_at = now() WHERE r.state IN ('failed', 'canceled')",
                 (goal["id"], plan["version"], round_no, task["id"], reviewer),
             )
 

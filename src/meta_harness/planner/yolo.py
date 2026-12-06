@@ -13,6 +13,11 @@ It stops for what it must not decide or cannot settle:
   about are left out and the rest goes on (sound.py). A problem about the whole plan leaves no sound part, so
   the plan waits with it shown. A plan is never approved with a serious problem open.
 - A plan that still cannot be approved after MAX_TRIES planning runs.
+- A plan whose goal has its plans reviewed, and whose review did not start or did not finish. A yolo goal's
+  plan is never approved unreviewed while its goal asks for reviews: the plan's first button is then the
+  review (actions.plan_decision), and Muxxy takes that once for the version. When that review reads nothing
+  either, the plan is its owner's.
+- A step Muxxy pressed that was refused. Its buttons go back to the owner at once (`failed`).
 
 A step is taken once for a version of the plan (planner.yolo_step), and each is on the record as a
 `plan_step_taken` event, so the goal's history says what was done without asking.
@@ -45,7 +50,7 @@ STOPS = {
         "leave no part of it to go on with."
     ),
     "replan": f"YOLO stopped: after {MAX_TRIES} planning runs this plan still cannot be approved.",
-    "review_plan": "YOLO stopped: the plan's review did not finish.",
+    "review_plan": "YOLO stopped: this plan needs you.",
 }
 
 
@@ -61,6 +66,7 @@ DOING = {
     KEEP_SOUND: "Muxxy is going on with the plan's sound part.",
 }
 NOT_STARTED = "Muxxy did not take this step within 2 minutes, so it is yours."
+COULD_NOT = "Muxxy could not take this step, so it is yours."
 # The actions of the plan's decision that the needs list asks the operator about.
 PLAN_NEEDS = ("approve_plan", "accept_fix", "fix_plan")
 
@@ -79,7 +85,7 @@ def next_step(goal: dict, plan: dict | None, decision: dict, has_sound: bool = F
     if not buttons:
         return ""
     action = buttons[0]["action"]
-    if stopped(goal, decision):
+    if stopped(goal, decision, plan):
         return KEEP_SOUND if action == "fix_findings" and has_sound else ""
     return action
 
@@ -94,13 +100,65 @@ def taken_at(goal_id: str, action: str, version: int) -> datetime | None:
     return row[0] if row else None
 
 
+def failed(goal_id: str, action: str, version: int) -> str | None:
+    """Why Muxxy's press of the step on this version of the plan failed; None when it went through, or was
+    never made."""
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT failed FROM planner.yolo_step WHERE goal_id = %s AND action = %s AND plan_version = %s",
+            (goal_id, action, version),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def fail(goal_id: str, action: str, version: int, why: str) -> None:
+    """Records why Muxxy's press of the step failed, so the plan's page hands the step to its owner at once."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.yolo_step SET failed = %s WHERE goal_id = %s AND action = %s AND plan_version = %s",
+            (why or "it failed", goal_id, action, version),
+        )
+
+
+def review_ended(goal_id: str, version: int) -> bool:
+    """Whether the review Muxxy started of this version of the plan ended with nothing read: it failed or was
+    canceled after Muxxy took the step. A version gets one such review, so the plan is then its owner's."""
+    with db.connect(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM planner.yolo_step s JOIN planner.plan_review r "
+            "ON r.goal_id = s.goal_id AND r.version = s.plan_version "
+            "WHERE s.goal_id = %s AND s.action = 'review_plan' AND s.plan_version = %s "
+            "AND r.state IN ('failed', 'canceled') AND r.updated_at > s.taken_at",
+            (goal_id, version),
+        ).fetchone()
+    return row is not None
+
+
 def for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool = False) -> dict:
     """The decision as the plan's page and the needs list show it. When Muxxy is about to take its step, it
     has no buttons and says what Muxxy is doing (`acts`). A step it claimed and has not finished within
-    STARTS_WITHIN gives the buttons back, with why. A step it will not take says why it waits for its owner."""
+    STARTS_WITHIN gives the buttons back, with why. A step it will not take says why it waits for its owner.
+
+    A yolo goal's plan that holds nothing for its owner is `quiet`: Muxxy writes, reviews, fixes and approves it
+    itself, so the page draws no decision for it, and nothing of those steps is offered (no button, no link,
+    no review to run). It speaks again when it holds the goal for the person: a question about a task that
+    loosens a guard, the budget, or a step Muxxy stopped at."""
+    shown = _for_page(goal, plan, decision, has_sound)
+    mine = goal.get("autonomy") == YOLO and goal.get("status") == "planning" and plan is not None and allowed()
+    if mine and not shown.get("buttons") and shown.get("state") != "asks":
+        kept = {key: value for key, value in shown.items() if key != "link"}
+        return {**kept, "quiet": True, "review_button": None, "review_again": None}
+    return shown
+
+
+def _for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool) -> dict:
+    """for_page, before a plan that holds nothing for its owner is made quiet."""
     action = next_step(goal, plan, decision, has_sound)
     if action and plan is not None:
         claimed = taken_at(goal["id"], action, int(plan["version"]))
+        if claimed is not None and failed(goal["id"], action, int(plan["version"])):
+            # Muxxy pressed and was refused: the button is its owner's now, who is told why when they press.
+            return {**decision, "says": f"{COULD_NOT} {decision['says']}"}
         if claimed is None or datetime.now(UTC) - claimed < STARTS_WITHIN:
             # Nothing of the step Muxxy takes is offered: no button, no link, no review to run in its place.
             kept = {key: value for key, value in decision.items() if key != "link"}
@@ -113,7 +171,7 @@ def for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool = Fa
                 "review_again": None,
             }
         return {**decision, "says": f"{NOT_STARTED} {decision['says']}"}
-    if goal.get("autonomy") == YOLO and goal.get("status") == "planning" and (why := stopped(goal, decision)):
+    if goal.get("autonomy") == YOLO and goal.get("status") == "planning" and (why := stopped(goal, decision, plan)):
         return {**decision, "says": f"{why} {decision['says']}"}
     return decision
 
@@ -182,8 +240,9 @@ def infra(err: BaseException) -> "outside.System | None":
     return outside.classify(err) or outside.classify(str(getattr(err, "detail", "") or ""))
 
 
-def stopped(goal: dict, decision: dict) -> str:
-    """Why a yolo goal's plan waits for its owner, as a sentence; "" when it does not, or the goal is not yolo."""
+def stopped(goal: dict, decision: dict, plan: dict | None = None) -> str:
+    """Why a yolo goal's plan waits for its owner, as a sentence; "" when it does not, or the goal is not yolo.
+    plan: the version the decision is about, for a stop that is about that version."""
     if goal.get("autonomy") != YOLO or not decision.get("buttons"):
         return ""
     first = decision["buttons"][0]["action"]
@@ -196,6 +255,9 @@ def stopped(goal: dict, decision: dict) -> str:
     if decision.get("yolo_stop") and first in BOUNDED:
         return str(decision["yolo_stop"])
     if first in BOUNDED and tries(goal["id"], first) >= MAX_TRIES:
+        return STOPS[first]
+    if first == "review_plan" and plan is not None and review_ended(goal["id"], int(plan["version"])):
+        # The review it started of this version read nothing. A version gets one from Muxxy.
         return STOPS[first]
     return ""
 
@@ -217,7 +279,7 @@ async def step(
     if plan is None:
         return ""
     first = ((decision.get("buttons") or [{}])[0]).get("action")
-    sound = first == "fix_findings" and bool(stopped(goal, decision)) and await asyncio.to_thread(has_sound, plan)
+    sound = first == "fix_findings" and bool(stopped(goal, decision, plan)) and await asyncio.to_thread(has_sound, plan)
     action = next_step(goal, plan, decision, sound)
     if not action:
         return ""
@@ -254,6 +316,7 @@ async def step(
             "who can press the same button on the Plan page",
             goal["id"], action, plan["version"], type(err).__name__, getattr(err, "detail", err),
         )  # fmt: skip
+        fail(goal["id"], action, int(plan["version"]), str(getattr(err, "detail", err)))
         return ""
     events.emit(
         "plan_step_taken",

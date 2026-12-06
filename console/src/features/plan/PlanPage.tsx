@@ -280,6 +280,9 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
       ? "A second model is reviewing the plan now."
       : review.state === "canceled" && findings.length > 0
         ? `The plan review was canceled. It recorded ${findings.length} problem${findings.length === 1 ? "" : "s"}${review.version !== plan.plan?.version ? ` in version ${review.version} of the plan` : ""}.`
+        : review.state === "failed" && review.started === false && review.summary
+        // It could not start: why, and what to do about it, as the planner recorded them.
+        ? `The plan review did not start: ${review.summary.replace(/\.?\s*$/, ".")}`
         : review.state === "failed" || review.state === "canceled"
         ? "The plan review did not finish, so this plan has not been reviewed."
         : review.counts.found === 0
@@ -656,7 +659,8 @@ export function PlanBody({ goal, onApproved, onChanged, onShown }: { goal: Goal;
   return (
     <Stack gap="xs" mb="md" data-testid="plan-body">
       <ErrorAlert error={error} />
-      {decision && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={(action) => void act(action)} busy={busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => () => api.dismissPlanGap(goalId, version, g)), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
+      {/* A yolo goal's plan that holds nothing for its owner draws no decision: Muxxy takes each step itself. */}
+      {decision && !decision.quiet && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={(action) => void act(action)} busy={busy} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={(g, a) => void sendAnswer(g, a)} onDismissGap={(g) => void dismissGap(g)} onDismissAllGaps={(all) => { const version = plan?.plan?.version; if (version !== undefined) void dismissEvery(all.map((g) => () => api.dismissPlanGap(goalId, version, g)), "All fine as planned"); }} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
       {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(dollars(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.

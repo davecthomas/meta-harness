@@ -293,6 +293,7 @@ def plan_decision(
         review_again   {says, action, label} when the review of this version did not finish and the plan can
                        be approved, said in the decision's box with the button that runs it again; else None
         note           while the planner drafts, what happens next at the goal's autonomy, in a sentence
+        starts         when the plan's first stage starts, as its list of stages says it
 
     An approved plan of an active or stalled goal offers Plan again: Muxxy plans again by itself only while a
     goal is planning (yolo.py), so that step is always the owner's."""
@@ -324,6 +325,14 @@ def _drafting_note(goal: dict, plan: dict | None) -> str:
     )
 
 
+def _first_stage_starts(goal: dict) -> str:
+    """When the tasks of a plan's first stage start, for the line beside that stage: a YOLO goal's plan is
+    approved by Muxxy, so nothing there waits on the person."""
+    if goal.get("autonomy") == "yolo" and yolo.allowed():
+        return "starts once Muxxy has approved the plan"
+    return "can start as soon as you approve"
+
+
 def _around(
     goal: dict, plan: dict | None, review: dict | None, review_usd: object, planning_usd: object, decision: dict
 ) -> dict:
@@ -345,8 +354,11 @@ def _around(
             "label": f"{'Review again' if this_version else 'Review this plan'}{up_to}",
         }
     approves = any(b["action"] == "approve_plan" for b in decision.get("buttons") or [])
+    if any(b["action"] == "review_plan" for b in decision.get("buttons") or []):
+        # The decision offers the review itself: it is drawn once.
+        review_button = None
     review_again = None
-    if planning and approves and this_version and state in ("failed", "canceled"):
+    if planning and approves and review_button and this_version and state in ("failed", "canceled"):
         review_again = {
             "says": "The plan review did not finish, so this plan has not been reviewed.",
             "action": "review_plan",
@@ -359,6 +371,7 @@ def _around(
         "review_button": review_button,
         "review_again": review_again,
         "note": _drafting_note(goal, plan) if planning and goal.get("plan_task_id") else "",
+        "starts": _first_stage_starts(goal),
     }
     if goal["status"] in REPLANNABLE and goal.get("plan_approved_at") and plan is not None:
         again = f" (up to {_usd(planning_usd)})" if planning_usd is not None else ""
@@ -412,7 +425,7 @@ def _decision(
                 "buttons": [],
             }
         if goal["status"] == "planning" and not goal.get("plan_task_id"):
-            # Its planning task could not start; the planner starts it on its next pass (planning.start_missed).
+            # Its planning task could not start; the planner starts it on its next pass (plan_pass.py).
             return {
                 "state": "waiting",
                 "says": "Muxxy is starting the planner task. The plan appears here once it is written.",
@@ -541,6 +554,22 @@ def _decision(
             ],
         }
     says = f"{_count(tasks, 'task')} in {_count(repos, 'repo')}." if repos else f"{_count(tasks, 'task')}."
+    if plan.get("review_unfinished") and goal["status"] == "planning":
+        # The goal has its plans reviewed and this version was not: its review did not start, failed or was
+        # canceled. Reviewing it is the recommended step, and approving it unreviewed stays open.
+        this = review if review and review.get("version") == plan.get("version") else None
+        how = "start" if this is None or not this.get("started", True) else "finish"
+        label = f"Review the plan (up to {_usd(review_usd)})" if review_usd is not None else "Review the plan"
+        return {
+            "state": "ready",
+            "says": f"{says} Its review did not {how}, so no second model has checked this plan.",
+            "buttons": [
+                {"action": "review_plan", "label": label},
+                {"action": "approve_plan", "label": "Approve without a review"},
+                replan,
+            ],
+            "unreviewed": True,
+        }
     approve = "Approve and start"
     buttons = [replan]
     if spend is not None and float(spend) > 0:

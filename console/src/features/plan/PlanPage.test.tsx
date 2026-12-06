@@ -273,6 +273,12 @@ test("a canceled review shows its state and the findings it recorded, and offers
   expect(within(part).getByRole("button", { name: "Review again (up to $4)" })).toBeTruthy();
 });
 
+test("a review that could not start says why and what to do, as the planner recorded it", () => {
+  const why = "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. Add one to the task policy's review.reviewers";
+  shown(<ReviewPart plan={reviewed([], { state: "failed", started: false, task_id: null, summary: why })} goal={GOAL} onChanged={() => undefined} />);
+  expect(screen.getByTestId("plan-review-says").textContent).toBe(`The plan review did not start: ${why}.`);
+});
+
 test("what the decision holds besides its sentence shows over the buttons even with nothing to weigh", () => {
   shown(<DecisionBar decision={READY} busy={false} onAct={() => undefined} extra={<span data-testid="held">Add the 2 new tasks to Jira</span>} />);
   const bar = screen.getByTestId("plan-decision");
@@ -282,13 +288,13 @@ test("what the decision holds besides its sentence shows over the buttons even w
 
 // The plan page with a fake service: the plan, the needs list, and every call it is sent.
 const QUESTIONS = ["No task covers the export.", "The login flow is unclear."];
-function serve(initialGaps: string[], choices: Record<string, string[]> = {}) {
+function serve(initialGaps: string[], choices: Record<string, string[]> = {}, decision: PlanAsk = READY) {
   let gaps = initialGaps;
   let need = "accept_fix";
   const posts: { url: string; body: unknown }[] = [];
   const plan = () => ({
     goal_id: "g-1", status: "planning", planning_task_id: null, approved_at: null, label: "x", planning_usd: "4.00",
-    decision: READY, glance: null,
+    decision, glance: null,
     plan: { version: 3, drafts: [], gaps, gap_choices: choices, invalid: [], source: "planned", task_id: null, note: null, created: {}, created_by: "x", created_at: "2025-01-01T00:00:00Z" },
   });
   const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
@@ -409,4 +415,26 @@ test("the first answer settles the question as planned, with no planning run", a
   fireEvent.click(screen.getByRole("button", { name: "$1 a day, as planned" }));
   await waitFor(() => expect(screen.queryByTestId("plan-questions")).toBeNull());
   expect(posts).toEqual([{ url: "/v1/goals/g-1/plan/gaps/dismiss", body: { version: 3, gap: cap } }]);
+});
+
+// At YOLO Muxxy reviews, fixes and approves the plan itself: the page offered "Approve now" beside a review
+// nobody had asked the owner about.
+test("a yolo plan that holds nothing for its owner draws no decision box, and one that asks does", async () => {
+  const { forgetNeeds } = await import("../overview/needsYou");
+  const { PlanBody } = await import("./PlanPage");
+  const goal = { id: "g-1", status: "planning", tracker: "none", autonomy: "yolo" } as unknown as Goal;
+  const waits: PlanAsk = { state: "improving", says: "A second model is checking the plan for problems.", buttons: [], planning: true, review_button: null, review_again: null };
+  serve([], {}, { ...waits, quiet: true });
+  forgetNeeds();
+  const { unmount } = shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
+  await screen.findByTestId("plan-version-line");
+  expect(screen.queryByTestId("plan-decision")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+  unmount();
+  cleanup();
+
+  serve([], {}, { state: "ready", says: "YOLO stopped at the budget: only you can raise it.", buttons: [{ action: "raise_budget", label: "Raise the budget" }], planning: true });
+  forgetNeeds();
+  shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
+  expect((await screen.findByTestId("plan-decision-says")).textContent).toContain("only you can raise it");
 });
