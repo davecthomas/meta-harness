@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { changed, useData } from "../data";
 import { StatusIcon } from "./StatusIcon";
-import { errorText } from "./ReadFailed";
 import { Link, NavLink as RouterLink, useLocation } from "react-router-dom";
 import { ActionIcon, Anchor, Box, Collapse, Group, NavLink, Text } from "@mantine/core";
 import { IconChevronRight } from "@tabler/icons-react";
@@ -150,32 +150,15 @@ export function TreeNote({ children, error }: { children: ReactNode; error?: boo
 // change shows without a reload. A failed read keeps the rows it had and says why.
 export function useRows<T>(load: () => Promise<T[]>, key: string): { rows: T[] | null; error: string | null } {
   const path = useLocation().pathname;
-  const [rows, setRows] = useState<T[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const name = `nav:${key}`;
+  const { data, error } = useData<T[]>(name, load, REFRESH_MS);
+  const first = useRef(true);
   useEffect(() => {
-    let live = true;
-    const read = () =>
-      load().then(
-        (found) => {
-          if (!live) return;
-          setRows(found);
-          setError(null);
-        },
-        (err: unknown) => live && setError(errorText(err)),
-      );
-    read();
-    const timer = window.setInterval(read, REFRESH_MS);
-    // The menu's lists read again the moment anything in the work changes (goals/goalSync.ts).
-    window.addEventListener("mh:work-changed", read);
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-      window.removeEventListener("mh:work-changed", read);
-    };
-    // `load` is a new function each render; `key` names what it reads.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, path]);
-  return { rows, error };
+    // The first read is the hook's own; each page change after it reads again.
+    if (first.current) first.current = false;
+    else void changed(name);
+  }, [name, path]);
+  return { rows: data, error };
 }
 
 // What to tell the operator when a history list could not be read.

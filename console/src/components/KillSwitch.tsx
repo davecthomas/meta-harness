@@ -1,8 +1,9 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { api, type KillSwitch } from "../api";
-import { errorMore, errorOpen, errorText } from "./ReadFailed";
+import { changed, forget as forgetData, put, useData } from "../data";
+import { errorMore, errorOpen } from "./ReadFailed";
 import { Details, Said, SaidDetails } from "./Said";
 import { when } from "./ui";
 
@@ -12,36 +13,17 @@ import { when } from "./ui";
 // How often the console reads the switch again, so a change made elsewhere shows.
 const REFRESH_MS = 15_000;
 
-// One reading shared by the header button and the banner.
-// readAt: when the state shown was read, so a reading the console could not refresh can say how old it is.
-let current: { state: KillSwitch | null; error: string | null; readAt: number | null } = { state: null, error: null, readAt: null };
-const listeners = new Set<() => void>();
-function publish(next: typeof current) {
-  current = next;
-  listeners.forEach((listener) => listener());
-}
+// One reading shared by the header button and the banner (data.ts).
+const KEY = "kill-switch";
 // Reads the switch again now: after a change made on the Kill switch page.
 export function read() {
-  api.killSwitch().then(
-    (state) => publish({ state, error: null, readAt: Date.now() }),
-    (err: unknown) => publish({ ...current, error: errorText(err) }),
-  );
+  void changed(KEY);
 }
 // Forgets the reading: between tests, which each start with their own switch.
-export function forget() {
-  current = { state: null, error: null, readAt: null };
-}
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  if (listeners.size === 1) read();
-  const timer = window.setInterval(read, REFRESH_MS);
-  return () => {
-    listeners.delete(listener);
-    window.clearInterval(timer);
-  };
-}
+export const forget = forgetData;
 function useKillSwitch() {
-  return useSyncExternalStore(subscribe, () => current);
+  const { data: state, error, readAt } = useData<KillSwitch>(KEY, api.killSwitch, REFRESH_MS);
+  return { state, error, readAt };
 }
 
 type Change = "stop" | "lift" | "end-drain";
@@ -91,7 +73,7 @@ function Confirm(props: { change: Change | null; onClose: () => void }) {
         change === "stop" ? await api.setKillSwitch(true, reasonGiven)
         : change === "lift" ? await api.setKillSwitch(false, reasonGiven)
         : await api.setKillSwitchMode("off", reasonGiven);
-      publish({ state, error: null, readAt: Date.now() });
+      put(KEY, state);
       props.onClose();
     } catch (err) {
       setError(`${errorOpen(err)}. Try again; if it keeps failing, Sysadmin, Logs has the warning that says why.`);
