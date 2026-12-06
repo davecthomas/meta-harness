@@ -46,7 +46,7 @@ test("Help is one page in the order a new user needs it, with the sysadmin's top
 
   const titles = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
   expect(titles).toEqual(TOPICS.map((t) => t.title));
-  expect(titles.slice(0, 4)).toEqual(["What Muxxy does", "Set up your account", "Where issues come from", "Create a goal"]);
+  expect(titles.slice(0, 6)).toEqual(["What Muxxy is for", "First principles", "What Muxxy does", "Set up your account", "Where issues come from", "Create a goal"]);
   const first = titles.findIndex((title) => title?.startsWith("For the sysadmin"));
   expect(first).toBeGreaterThan(0);
   expect(titles.slice(first).every((title) => title?.startsWith("For the sysadmin"))).toBe(true);
