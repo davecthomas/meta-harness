@@ -96,6 +96,8 @@ is. Its Classes section lists the main classes.
   still to move, and the list only shrinks.
 - `db.connect` reuses the connections given back to it, and leaving its `with` block gives one back. Code opens
   no connection another way: a block that opened its own ran the host out of ports.
+- New code that reads users' rows opens its connection with `db.session(work)`, which tells the database who is
+  asking. `tests/test_db_session.py` lists the files still on `db.connect`, and the list only shrinks.
 - Every text written for people to a tracker or the code host goes through
   `outbound.prepare` (`src/meta_harness/outbound/`): it redacts credentials
   when the task policy turns that on, runs

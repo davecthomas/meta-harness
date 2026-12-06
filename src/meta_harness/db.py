@@ -8,6 +8,8 @@ import os
 import threading
 import time
 
+from typing import Any
+
 import psycopg
 from psycopg_pool import ConnectionPool
 from meta_harness import environment
@@ -55,7 +57,8 @@ def _give_back(conn: Lent, home: tuple[int, str, bool]) -> bool:
         if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
             conn.rollback()
         conn.autocommit = True
-        conn.execute("SELECT pg_advisory_unlock_all()")
+        # Nor who the last caller read as: the next one says so itself, or reads as nobody named (session).
+        conn.execute("SELECT pg_advisory_unlock_all(), set_config(%s, '', false), set_config(%s, '', false)", ASKING)
         conn.autocommit = home[2]
     except psycopg.Error:
         return False
@@ -101,6 +104,31 @@ def connect(url: str | None = None, *, autocommit: bool = False) -> psycopg.Conn
             break
         psycopg.Connection.close(conn)
     conn.home = home
+    return conn
+
+
+# The session settings that say who a connection reads as: the user, and whether it reads everything (an admin's
+# or the deployment's own work). The row policies of the users' tables read them
+# (docs/specs/service-classes/05-database.md).
+ASKING = ("muxxy.for_user", "muxxy.reads_all")
+
+
+def session(work: Any, url: str | None = None, *, autocommit: bool = False) -> psycopg.Connection:
+    """A connection that has told the database who is asking: the work's user, and whether the work reads
+    everything, which the deployment's own work and an admin's do. The settings hold until the connection is
+    given back, whatever a transaction on it does. work: a `Work` (meta_harness/work.py)."""
+    conn = connect(url, autocommit=autocommit)
+    try:
+        # Outside any transaction, so a rollback cannot undo it.
+        conn.autocommit = True
+        conn.execute(
+            "SELECT set_config(%s, %s, false), set_config(%s, %s, false)",
+            (ASKING[0], work.for_user or "", ASKING[1], "1" if work.for_user is None or work.is_admin else ""),
+        )
+        conn.autocommit = autocommit
+    except BaseException:
+        psycopg.Connection.close(conn)
+        raise
     return conn
 
 
