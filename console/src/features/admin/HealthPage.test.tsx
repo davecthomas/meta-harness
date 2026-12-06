@@ -719,13 +719,14 @@ test("a card shows the message as it was logged, with the ids it names and no cu
   expect(work.textContent).not.toContain("…");
 });
 
-test("a suggested defect offers Fix it beside File issue, and one press asks the planner to file and fix", async () => {
+test("a suggested defect offers File and fix it beside File issue, and one press asks the planner to file and fix", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
-  serve(sent, () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "fix_it", "dismiss", "open_logs"] })] }));
+  serve(sent, () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "fix_it", "dismiss", "open_logs"], fix_label: "File and fix it" })] }));
   draw();
   const row = await screen.findByTestId("health-problem");
   expect(within(row).getByRole("button", { name: "File issue" })).toBeTruthy();
-  fireEvent.click(within(row).getByRole("button", { name: "Fix it" }));
+  expect(within(row).queryByRole("button", { name: "Fix it" })).toBeNull();
+  fireEvent.click(within(row).getByRole("button", { name: "File and fix it" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/fix", method: "POST", body: null }]));
 });
 

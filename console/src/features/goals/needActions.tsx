@@ -141,7 +141,8 @@ function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () 
 }
 
 // Fix it, for a high problem filed as an issue: starts a sysadmin goal on that issue. A refusal says why beside it.
-function StartHealthGoal({ signature, onDone }: { signature: string; onDone: () => void }) {
+// label: File and fix it while the problem has no issue, as the planner says it (health/store.py, fix_label).
+function StartHealthGoal({ signature, label, onDone }: { signature: string; label: string; onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <Group gap="xs" wrap="wrap">
@@ -159,7 +160,7 @@ function StartHealthGoal({ signature, onDone }: { signature: string; onDone: () 
           }
         }}
       >
-        Fix it
+        {label}
       </ActionButton>
       {error && (
         <>
@@ -207,7 +208,7 @@ export type NeedAction =
 // search: for fix_problem and check_events, the words the Logs page looks for to show the problem.
 // scope, issues: for grant_github, the GitHub permission asked for and the refs of the issues held until it is given.
 // signature: for file_health_issue and start_health_goal, the problem its button files or starts a goal for.
-export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[]; signature?: string };
+export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[]; signature?: string; label?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -376,7 +377,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <FileHealthIssue signature={need.signature ?? ""} onDone={onDone} />;
     // A high defect filed as an issue: a sysadmin goal starts on the issue.
     case "start_health_goal":
-      return <StartHealthGoal signature={need.signature ?? ""} onDone={onDone} />;
+      return <StartHealthGoal signature={need.signature ?? ""} label={need.label || "Fix it"} onDone={onDone} />;
     // The task policy keeps no task slot for System health's goals: set system_parallel there.
     case "fix_task_policy":
       return <Button size="xs" variant="default" component={Link} to="/config?kind=task_policy">Open the task policy</Button>;

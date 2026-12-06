@@ -2247,7 +2247,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   repo come from the system, and its level changes as any goal's does: `store.update` refuses `max_usd`, `budget_mode`, `budget_overage_percent` and `repos`.
   A logged problem is a need only as a decision (`actions.for_health`): `file_health_issue`, "File the issue", for
   each high suggested defect while filing is by the button, and with automatic filing for one a pass failed to
-  file or left unfiled, with why; `start_health_goal`, "Fix it", for each high defect, or problem filed again after a merged fix, whose row offers Fix it, while
+  file or left unfiled, with why; `start_health_goal`, "Fix it", or "File and fix it" while the problem has no issue (`store.fix_label`), for each high defect, or problem filed again after a merged fix, whose row offers Fix it, while
   filing is on (with `auto_start` high, only one whose automatic start a limit held, naming the limit), or, while the task policy keeps no slot for System health, one `fix_task_policy` whose button opens
   the task policy; while filing is off, one `check_health` for the high
   defects nobody dismissed or filed; and a `check_health` for each problem with one of Muxxy's own systems in the

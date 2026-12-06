@@ -75,6 +75,8 @@ export interface HealthProblem {
   recommended?: string;
   why_first?: string;
   spends?: Record<string, string>;
+  // The fix button's label: File and fix it while the problem has no issue (health/store.py, fix_label).
+  fix_label?: string;
   // Why Fix it is off on a card that would offer it, with what to turn on; null when it is on or not offered.
   fix_off: string | null;
   // When the fix its goal is working on may merge (7 PM Chicago time): fixes merge in off hours. Empty in them.

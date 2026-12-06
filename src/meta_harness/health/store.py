@@ -602,6 +602,17 @@ def pattern(problem: dict[str, Any]) -> bool:
     return bool(problem.get("shared_work")) and problem.get("kind") == rules.DEFECT and not problem.get("kind_chosen")
 
 
+# What the fix button says. It files the issue first when the problem has none, and Muxxy does no work without an
+# issue, so a button that will file says so.
+FIX_AND_FILE = "File and fix it"
+FIX = "Fix it"
+
+
+def fix_label(problem: dict[str, Any]) -> str:
+    """The fix button's label: File and fix it while the problem has no issue, else Fix it."""
+    return FIX if problem.get("issue_ref") else FIX_AND_FILE
+
+
 def buttons(problem: dict[str, Any]) -> list[str]:
     """What the Health page offers on a problem's row, by its state: File issue for a suggested one, or a filed one
     whose issue is gone, Fix it for a filed one whose issue is open, Dismiss for
@@ -828,7 +839,7 @@ def next_step(problem: dict[str, Any]) -> str:
     if problem.get("filing_error"):
         return "Filing its issue failed. A sysadmin can file it again here."
     if "file_issue" in problem["buttons"] and "fix_it" in problem["buttons"]:
-        return "Fix it here files its issue and starts a fix."
+        return "File and fix it here files its issue and starts a fix."
     if "file_issue" in problem["buttons"]:
         return "A sysadmin can file an issue for it here, so a fix can start."
     if "fix_it" in problem["buttons"]:

@@ -129,3 +129,6 @@ def rank(problem: dict[str, Any], fixes: Record, fix_most: Decimal) -> None:
     problem["recommended"] = first if len(ordered) > 1 else ""
     problem["why_first"] = why(first, problem, fixes) if len(ordered) > 1 else ""
     problem["spends"] = {"fix_it": f"up to ${fix_most:,.0f}"} if "fix_it" in ordered or problem.get("fix_off") else {}
+    from meta_harness.health import store
+
+    problem["fix_label"] = store.fix_label(problem)
