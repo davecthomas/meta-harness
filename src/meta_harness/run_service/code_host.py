@@ -1449,6 +1449,12 @@ async def changed_lines(repo: str, since: str, head_sha: str) -> dict[str, list[
 _HEAD_LINE = re.compile(r"^head: (\S+)(?: at (\S*))?$", re.MULTILINE)
 
 
+def recorded_head(pr_record: Path) -> str:
+    """The branch a local repo's pull request record names as its head, else \"\"."""
+    found = _HEAD_LINE.search(pr_record.read_text(encoding="utf-8")) if pr_record.exists() else None
+    return found.group(1) if found else ""
+
+
 async def _merged_into(repo: str, base: str, commit: str | None) -> bool:
     """Whether a local bare repo's base holds commit, so the pull request at that head has merged. A commit
     the repo does not know has not merged."""

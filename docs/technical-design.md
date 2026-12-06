@@ -1494,7 +1494,7 @@ All runs in a workflow, including reviews and fixes, share the task's limit. Eac
 
 ### Publishing
 
-The worker commits outside the sandbox, pushes `mh/<task>` and opens a pull request (`run_service/pr_summary.py`).
+The worker commits outside the sandbox, pushes `mh/<task>` (`mh/<KEY>-<task>` for a Jira issue, whose commits end with `Issue: <KEY>`) and opens a pull request (`run_service/pr_summary.py`).
 Retries reuse the branch and pull request. Fixes push to the same branch.
 
 If a run changes nothing and the task uses reviews, another model checks the base for the work. If it's there, the
