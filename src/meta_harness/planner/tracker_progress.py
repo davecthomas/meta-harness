@@ -119,9 +119,7 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
             )
         # A pull request the issue was not told of opened: its own, or a new one after the task started over.
         if pr_url and pr_url not in before:
-            return Told(
-                f"pr_open:{pr_url}", None, f"The task opened a pull request, and its review is under way.{_where(task)}"
-            )
+            return Told(f"pr_open:{pr_url}", None, f"A pull request is open: {pr_url}. Muxxy is reviewing it.")
         return None
     if status in ("ready", "review_unresolved") and pr_url:
         waits = "it is ready to merge" if status == "ready" else "its review left findings for a person to settle"
