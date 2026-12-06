@@ -153,7 +153,8 @@ async def record(
         try:
             task = await asyncio.to_thread(tasks.get, merge.task_id)
         except TaskApiError as err:
-            log.warning("shipped version: task %s could not be read: %s", merge.task_id, err)
+            # One merge's read, tried again on the next pass: that task's work. Spread wide, Health makes it a defect.
+            log.warning("shipped version: task %s could not be read: %s", merge.task_id, err, extra={"problem": "work"})
             continue
         repo = str(task.get("repo") or "")
         # A local repo has no releases.
@@ -167,7 +168,9 @@ async def record(
         except errors.OutsideError as err:
             # A repo the code host does not show has no release to find.
             if getattr(err, "status", None) != 404:
-                log.warning("shipped version: the releases of %s could not be read: %s", repo, err)
+                log.warning(
+                    "shipped version: the releases of %s could not be read: %s", repo, err, extra={"problem": "work"}
+                )
             continue
         if found is None:
             continue
