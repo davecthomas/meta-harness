@@ -12,7 +12,7 @@ import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, money, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
 import { RowCards } from "../../components/RowCards";
-import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell } from "../../components/ui";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   open: { label: "Open", statuses: ["planning", "active", "paused", "stalled", "budget_exhausted"] },
@@ -108,7 +108,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
                 const c = goalCells(g);
                 return (
                   <Table.Tr key={g.id} data-picked={picked === i || undefined} bg={picked === i ? "var(--mantine-color-default-hover)" : undefined}>
-                    <Table.Td maw={420}>{c.name}</Table.Td>
+                    <NameCell>{c.name}</NameCell>
                     <Table.Td>{c.status}</Table.Td>
                     <Table.Td data-testid={`cost-${g.id}`}>{c.cost}</Table.Td>
                     <Table.Td miw={150} data-testid={`budget-${g.id}`}>{c.budget}</Table.Td>

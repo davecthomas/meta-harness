@@ -12,7 +12,7 @@ import { VerdictBadge } from "./words";
 import { waitReason } from "./WaitingToStart";
 import { WaitLine } from "./WaitLine";
 import { useRowKeys } from "../../components/CommandPalette";
-import { DataTable, Empty, ErrorAlert, IssueLink, PageHeader, PrLink, StatusBadge, TitleLink, when } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, IssueLink, PageHeader, PrLink, StatusBadge, TitleLink, when, NameCell } from "../../components/ui";
 import { statusOf, useNeededTasks } from "./shownStatus";
 import { RowCards } from "../../components/RowCards";
 import { ConfirmButton } from "../../components/ConfirmButton";
@@ -239,7 +239,7 @@ export function TasksPage() {
                   return (
                     <Table.Tr key={t.id} data-picked={row === i || undefined} bg={row === i ? "var(--mantine-color-default-hover)" : undefined}>
                       {clearable && <Table.Td w={36}>{clearBox(t)}</Table.Td>}
-                      <Table.Td maw={420}>{c.name}</Table.Td>
+                      <NameCell>{c.name}</NameCell>
                       <Table.Td maw={320}>{c.status}</Table.Td>
                       {waiting && <Table.Td maw={360}>{c.waits}</Table.Td>}
                       <Table.Td>{c.repo}</Table.Td>
