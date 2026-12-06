@@ -730,7 +730,9 @@ Each sweep, the planner's regular pass over a goal, records the reason on the is
 is set aside only while its status says it has stopped. The goal is met once everything else is done. Its epic stays
 open while a set-aside issue is. The report and the goal's page list each one with why.
 
-Try again (`POST /v1/goals/{id}/set-aside/retry`) reopens a met goal and starts that work. If that is refused, Muxxy
+Each set-aside issue's button names what it does, from why it was set aside (`actions.set_aside_button`): Add to
+plan for an issue that joined after the plan was approved, Run again for a task that ran and stopped, and Run as
+written for any other hold. Pressing it (`POST /v1/goals/{id}/set-aside/retry`) reopens a met goal and starts that work. If that is refused, Muxxy
 puts the goal and issue back as they were. No sweep makes a goal `met` if it got nothing done: the goal stays open,
 and its owner is asked.
 

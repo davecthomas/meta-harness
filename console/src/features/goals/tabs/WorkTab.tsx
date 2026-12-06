@@ -135,7 +135,6 @@ export function WorkTab(props: GoalTabProps) {
       {open && !heldBy(goal) && <UnstickGoal goalId={goal.id} watch={Object.values(tasks).map((t) => `${t.id}:${t.status}:${t.waiting_on ?? ""}`).join(",")} onChanged={() => reload()} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} need={needOf(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
-      {progress && <SetAsideIssues goalId={goal.id} issues={progress} ended={!open} onChanged={() => reload()} />}
       {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
       <ListBox count={issues.length} split={(progress ?? []).filter((i) => i.split_in_place).length}>
       {issues.length > 0 && progress && shownView === "board" ? (
@@ -239,6 +238,8 @@ export function WorkTab(props: GoalTabProps) {
       </>
       )}
       <div ref={shown.sentinel} />
+      {/* What the goal goes on without, below the issues: they matter more. */}
+      {progress && <SetAsideIssues goalId={goal.id} issues={progress} ended={!open} onChanged={() => reload()} />}
     </>
   );
 }

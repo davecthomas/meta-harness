@@ -280,7 +280,7 @@ export interface IssueProgress {
   muxxy_split?: { splitting: boolean; says: string } | null;
   // Decided by the planner (planner/board.py) and drawn as served: the Board's column and the card's line, whether
   // its task is at work, the outside system holding it, whether Fix with AI is offered and what it says first,
-  // what removing it does, whether a set-aside issue offers Try again, and where work found already done is.
+  // what removing it does, whether a set-aside issue offers its button and what it says, and where work found already done is.
   column?: BoardColumn;
   says?: string;
   at_work?: boolean;
@@ -292,6 +292,8 @@ export interface IssueProgress {
   fix_note?: string | null;
   remove_effect?: { text: string; leaves_pull_request: boolean };
   set_aside_retry?: boolean;
+  // What its button says: Add to plan, Run again or Run as written (planner/actions.py).
+  set_aside_button?: string | null;
   already_done?: string | null;
 }
 
