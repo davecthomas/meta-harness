@@ -222,7 +222,14 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
             ) : latest ? (
               <>
                 {read.paused && <Text size="sm" c="dimmed" data-testid="planner-paused"><Said served={says.paused} inline /></Text>}
-                <Text size="xl" fw={650} lh={1.3} data-testid="planner-headline">{latest.headline}</Text>
+                {/* The goal is over. This update was written while it ran, so the page says that first and sets its
+                    headline smaller: "Seven tasks running" led a met goal's page as if it were now. */}
+                {!open && (
+                  <Text size="sm" fw={600} data-testid="planner-goal-over">
+                    This is the last update from before the goal ended. Nothing here needs you now.
+                  </Text>
+                )}
+                <Text size={open ? "xl" : "md"} fw={open ? 650 : 500} c={open ? undefined : "dimmed"} lh={1.3} data-testid="planner-headline">{latest.headline}</Text>
               </>
             ) : (
               <Text size="sm"><Said served={says.first} inline /></Text>
@@ -243,7 +250,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
       )}
       {latest && !moved && (
         <Stack gap="sm" pl={50}>
-          <Text size="md" style={{ whiteSpace: "pre-wrap" }}>{latest.body}</Text>
+          <Text size="md" c={open ? undefined : "dimmed"} style={{ whiteSpace: "pre-wrap" }}>{latest.body}</Text>
           {acted ? (
             // What was asked is done, so it is no longer asked: the update that says so takes a model call, and
             // until it arrives the panel says what is happening, where the button was.
@@ -282,13 +289,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
               )}
               <NeedsYou needs={needs} planning={planning} goalId={goalId} label={label} onDone={() => void done()} />{waiting.length > 0 && <WaitsOnOutside system={waiting[0]} />}
             </>
-          ) : (
-            // The goal is over. This update was written while it ran: what it asked for then is asked of
-            // nobody now, and no button here would do anything the goal still wants.
-            <Text size="sm" c="dimmed" data-testid="planner-goal-over">
-              This is the last update from before the goal ended. Nothing here needs you now.
-            </Text>
-          )}
+          ) : null /* The goal is over: what the update asked for then is asked of nobody now, so it has no button. */}
           {open && !replaced && latest.next && (
             <Text size="sm"><Text span fw={650}>Next: </Text>{latest.next}</Text>
           )}
