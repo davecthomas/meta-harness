@@ -597,7 +597,8 @@ part is at work, and Queued while its parts that are left only wait. In a paused
 paused with the goal, and a task that holds for the pause is Queued, never Running. A paused goal's Board names its
 Running column Paused: it holds only runs finishing their step. Every unfinished card in a paused goal is labeled
 Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board.py`). Its card says how its parts stand and names each that needs you. It offers that part's
-need (`need_ref`). The progress figure counts the parts and leaves the split issue out.
+need (`need_ref`), and Undo split while none of its parts is at work ([Sizing and splitting
+issues](#sizing-and-splitting-issues)). The progress figure counts the parts and leaves the split issue out.
 
 **The Repos page** (`console/src/features/repos`) lists each repo with an open goal or a registry entry, a failing
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
@@ -1105,6 +1106,17 @@ raw text included, then pick it by ref or press Run as written.
 A large issue can spend a task's whole limit without finishing. So one model call sizes each issue and lists its gaps
 (`planner/sizing.py`). The planner or an operator can split a large issue into parts that replace it. Once any part is
 recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`).
+
+A person can take a split back with Undo split on the split issue in Board, Graph or Table (`planner/undo_split.py`,
+`POST /v1/goals/{id}/issues/undo-split`). Parts already done stay done. Each part not done is closed in its tracker as
+won't do (`close_unplanned`) after a comment "Taken back into <original>". Its waiting task is canceled, and it leaves
+the goal. The original loses its split and gets a comment naming the parts it took back. It runs as one task whatever
+its size (`run_anyway`). Its link records the parts done (`split_undone`), and its task's brief names them
+(`splits.with_done_parts`), so the task does not redo them. Muxxy does not split it again by itself: `auto_split` skips
+an issue with `split_undone`. While a part's run or pull request is under way the undo is refused (409), naming that
+part, and the card says "Wait for <part> to finish, or cancel it." The confirm says how many parts the original takes
+back. Both come from one decision (`splits.undo_offer`, served by `board.place`). An original whose own task closed is
+not offered the undo: an issue has one task, and a closed task is never made over.
 
 ### Making tasks
 

@@ -51,7 +51,7 @@ export function useWorkChanged(reload: () => void): void {
 export const WORK_EVENTS = [
   "base_brought_in", "budget_decision", "budget_hold", "goal_acts_as_changed", "goal_budget_reached", "goal_changed", "goal_created",
   "goal_met", "goal_update_written", "issue_added", "issue_closed", "issue_dropped", "issue_joined", "issue_not_ready",
-  "issue_refused", "issue_released", "issue_set_aside", "issue_sized", "issue_split", "issue_statuses_chosen",
+  "issue_refused", "issue_released", "issue_set_aside", "issue_sized", "issue_split", "issue_split_undone", "issue_statuses_chosen",
   "operator_review_claimed", "operator_review_released", "operator_review_submitted", "plan_approval_started",
   "plan_approval_stopped", "plan_approved", "plan_findings_settled", "plan_fix_accepted", "plan_fix_dismissed",
   "plan_requested", "plan_review_finished", "plan_review_started", "plan_saved", "plan_updated", "pull_request_checks",

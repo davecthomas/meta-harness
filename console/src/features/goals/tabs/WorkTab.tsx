@@ -16,6 +16,7 @@ import { NotReadyIssues } from "../NotReady";
 import { SetAsideIssues } from "../SetAside";
 import { HeldActions } from "../sizing";
 import { RemoveIssue } from "../RemoveIssue";
+import { UndoSplit, UndoSplits } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
 import { originals } from "../splits";
 import { issueUrl, trackerTitle } from "../../../api";
@@ -153,14 +154,20 @@ export function WorkTab(props: GoalTabProps) {
             reload();
           }}
           actions={(i) => (
-            <HeldActions goalId={goal.id} label={goal.label} issue={i} readOnly={!open} onChanged={() => reload()} />
+            <>
+              <HeldActions goalId={goal.id} label={goal.label} issue={i} readOnly={!open} onChanged={() => reload()} />
+              {open && <UndoSplit goalId={goal.id} issue={i} onChanged={() => reload()} />}
+            </>
           )}
         />
       ) : issues.length > 0 && progress && shownView === "graph" ? (
-        <GoalGraph issues={working} all={progress} tasks={tasks} ended={!open} needs={goalNeeds} onNeedDone={() => {
-          void reloadNeeds();
-          reload();
-        }} />
+        <>
+          <GoalGraph issues={working} all={progress} tasks={tasks} ended={!open} needs={goalNeeds} onNeedDone={() => {
+            void reloadNeeds();
+            reload();
+          }} />
+          {open && <UndoSplits goalId={goal.id} issues={working} onChanged={() => reload()} />}
+        </>
       ) : issues.length ? (
         <DataTable head={["Task", "Issue state", "Task status", "Pull request", "Waits on", ""]}>
           {shown.items.map((i) => {
@@ -217,6 +224,7 @@ export function WorkTab(props: GoalTabProps) {
                   <Stack gap={2}>{i.depends_on.map((d) => <IssueLink key={d} issueRef={d} />)}</Stack>
                 </Table.Td>
                 <Table.Td>
+                  {!goal.ended && read && <UndoSplit goalId={goal.id} issue={read} onChanged={() => reload()} />}
                   {!goal.ended && <RemoveIssue goalId={goal.id} issueRef={i.ref} effect={byRef.get(i.ref)?.remove_effect} onRemoved={() => reload()} />}
                 </Table.Td>
               </Table.Tr>
