@@ -124,6 +124,16 @@ DROPPED_RESPONSE_HEADERS = {"content-length", "transfer-encoding", "connection",
 
 USERS_PATH = "/v1/admin/users"
 
+# What a refusal means to whoever reads the log. A signed-out browser gets 401 as a matter of course, so it
+# is not a warning. A 403 is a signed-in person who may not do this, and an admin can fix it.
+REFUSALS: dict[int, tuple[int, str]] = {
+    401: (logging.INFO, "the request had no valid session, as from a signed-out browser. No action is needed."),
+    403: (
+        logging.WARNING,
+        "the person is signed in but may not do this. If they should, add them or raise their role on the Users page.",
+    ),
+}
+
 
 def operators_from_env() -> set[str]:
     return {o.strip().lower() for o in environment.MH_CONSOLE_OPERATORS().split(",") if o.strip()}
@@ -421,6 +431,22 @@ def create_app(
 
     app = FastAPI(title="meta-harness edge", docs_url=None, redoc_url=None)
     said.install_scrubber(app)
+
+    @app.middleware("http")
+    async def log_refusals(request: Request, call_next: Callable[[Request], Any]) -> Response:
+        response = await call_next(request)
+        if response.status_code in REFUSALS:
+            level, meaning = REFUSALS[response.status_code]
+            log.log(
+                level,
+                "The edge refused %s %s with %s: %s",
+                request.method,
+                request.url.path,
+                response.status_code,
+                meaning,
+                extra={"problem": "setup"},
+            )
+        return response
 
     def signed_in(request: Request) -> tuple[str, JSONResponse | None]:
         """Who is asking, and the refusal to send when they may not. With Google sign-in on, only a
