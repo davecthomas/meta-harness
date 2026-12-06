@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Badge, Group, Table, Text } from "@mantine/core";
 import { call } from "../../client";
-import { DataTable, Empty, ErrorAlert, PageHeader } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, NameCell } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { StatGrid, StatTile } from "../../components/StatTile";
 
@@ -67,12 +67,12 @@ export function UserStatsPage() {
         <DataTable head={["User", "Last sign-in", "Goals", "Tasks", "Spent", "Model keys", "GitHub"]} minWidth={860}>
           {users.map((u) => (
             <Table.Tr key={u.email} data-testid={`stats-${u.email}`}>
-              <Table.Td>
+              <NameCell>
                 <Group gap={6} wrap="nowrap">
                   <Text size="sm">{u.email}</Text>
                   {u.role === "admin" && <Badge size="xs" variant="light" tt="none">Sysadmin</Badge>}
                 </Group>
-              </Table.Td>
+              </NameCell>
               <Table.Td>{when(u.last_sign_in_at)}</Table.Td>
               <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{u.goals}{u.open_goals > 0 ? ` (${u.open_goals} open)` : ""}</Table.Td>
               <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{u.tasks}{u.running_tasks > 0 ? ` (${u.running_tasks} running)` : ""}</Table.Td>

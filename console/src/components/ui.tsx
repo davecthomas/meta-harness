@@ -165,6 +165,13 @@ export function DataTable(props: { head: string[]; children: ReactNode; minWidth
   );
 }
 
+// The cell that names a row: a goal's or a task's title, a person's email. It keeps room for its words, so the
+// other columns never squeeze it to a few letters a line, and it breaks a word only when the word is longer than
+// the cell. Every table's name column is this one.
+export function NameCell({ children, ...rest }: { children: ReactNode; "data-testid"?: string }) {
+  return <Table.Td miw={240} maw={420} style={{ overflowWrap: "break-word", wordBreak: "normal" }} {...rest}>{children}</Table.Td>;
+}
+
 // A setting's name with an "i" beside it that shows what the setting decides on hover or focus.
 export function LabelTip({ label, info }: { label: ReactNode; info: string }) {
   const name = typeof label === "string" ? label : "this setting";

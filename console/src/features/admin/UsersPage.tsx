@@ -4,7 +4,7 @@ import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, T
 import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
-import { DataTable, Empty, ErrorAlert, PageHeader, when } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, when, NameCell } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { RowCards } from "../../components/RowCards";
 
@@ -72,7 +72,7 @@ export function UsersPage() {
     const lastAdmin = u.role === "admin" && !gone && admins === 1;
     return {
       gone,
-      name: <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>{u.email}{u.email === me && <Text span size="xs" c="dimmed"> (you)</Text>}</Text>,
+      name: <Text size="sm" fw={500} style={{ overflowWrap: "break-word" }}>{u.email}{u.email === me && <Text span size="xs" c="dimmed"> (you)</Text>}</Text>,
       role: gone ? (
         <Text size="sm" c="dimmed">{u.role === "admin" ? "Admin" : "Regular user"}</Text>
       ) : (
@@ -180,7 +180,7 @@ export function UsersPage() {
                 const { gone, name, role, status, by, last, actions } = parts(u, "");
                 return (
                   <Table.Tr key={u.email} data-testid={`user-${u.email}`} opacity={gone ? 0.6 : 1}>
-                    <Table.Td>{name}</Table.Td>
+                    <NameCell>{name}</NameCell>
                     <Table.Td>{role}</Table.Td>
                     <Table.Td>{status}</Table.Td>
                     <Table.Td>{by}</Table.Td>
