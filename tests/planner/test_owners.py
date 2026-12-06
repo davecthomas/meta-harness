@@ -254,3 +254,36 @@ def test_a_user_reads_a_repo_with_their_own_github_access_and_the_registry_alone
     assert listed.status_code == 403
     # An operator's key reads the registry, as before.
     assert console.get(f"/v1/labels?repo={REPO}", headers=OPERATOR).status_code != 404
+
+
+def test_activity_reads_tasks_as_an_admin_for_a_sysadmin_and_as_the_user_for_anyone_else():
+    """The task service lets an admin see tasks that belong to no goal, and only when the planner says the reader
+    is one (X-MH-For-Admin): the edge's role reaches the planner's own reads of tasks."""
+    seen: list[dict] = []
+
+    class Spy(FakeTasks):
+        def page(self, *args, **kwargs):
+            seen.append(owners.for_headers())
+            return super().page(*args, **kwargs)
+
+    app = create_app(
+        Events(), FakeTracker(), Spy(), operator_keys={}, service_keys={"edge-key": "edge"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    edge = {"Authorization": "Bearer edge-key"}
+    with TestClient(app) as client:
+        assert (
+            client.get(
+                "/v1/activity", headers={**edge, "X-MH-Actor": "root@example.com", "X-MH-Role": "admin"}
+            ).status_code
+            == 200
+        )
+        admin_seen, seen[:] = list(seen), []
+        assert (
+            client.get(
+                "/v1/activity", headers={**edge, "X-MH-Actor": "ana@example.com", "X-MH-Role": "user"}
+            ).status_code
+            == 200
+        )
+    assert admin_seen and all(h == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1"} for h in admin_seen)
+    assert seen and all(h == {"X-MH-For": "ana@example.com"} for h in seen)
