@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Badge, Card, Group, SimpleGrid, Table, Text } from "@mantine/core";
+import { Badge, Group, Table, Text } from "@mantine/core";
 import { call } from "../../client";
 import { DataTable, Empty, ErrorAlert, PageHeader } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
+import { StatGrid, StatTile } from "../../components/StatTile";
 
 // One user as the sysadmin sees them: who they are and how much they use. Counts only, never their work.
 export interface UserStats {
@@ -37,15 +38,6 @@ export const userStats = () => call<UserStatsAnswer>("/v1/sysadmin/users");
 const PROVIDERS: Record<string, string> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", typesafe: "TypeSafe (Jev)" };
 const when = (at: string | null) => (at ? new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "Never");
 
-function Figure({ label, value }: { label: string; value: string | number }) {
-  return (
-    <Card withBorder padding="md">
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>{label}</Text>
-      <Text fz={28} fw={700} lh={1.1} mt={4} style={{ fontVariantNumeric: "tabular-nums" }}>{value}</Text>
-    </Card>
-  );
-}
-
 // The sysadmin console's first page: every user with their sign-in, goals, tasks, spend, keys and GitHub
 // connection. It lists no goal and no task: what a user works on is theirs alone.
 export function UserStatsPage() {
@@ -60,15 +52,15 @@ export function UserStatsPage() {
       <PageHeader title="User statistics" />
       <ErrorAlert error={error} />
       {found && (
-        <SimpleGrid cols={{ base: 2, sm: 4, lg: found.capacity ? 7 : 5 }} spacing="md" mb="lg" data-testid="user-totals">
-          <Figure label="Users" value={found.totals.users} />
-          <Figure label="Have signed in" value={found.totals.signed_in} />
-          <Figure label="Open goals" value={found.totals.open_goals} />
-          <Figure label="Running tasks" value={found.totals.running_tasks} />
-          <Figure label="Spent" value={`$${found.totals.spent_usd}`} />
-          {found.capacity && <Figure label="Sandboxes in use" value={found.capacity.sandboxes === null ? found.capacity.sandboxes_in_use : `${found.capacity.sandboxes_in_use} of ${found.capacity.sandboxes}`} />}
-          {found.capacity && <Figure label="Waiting for a sandbox" value={found.capacity.waiting_for_sandbox} />}
-        </SimpleGrid>
+        <StatGrid data-testid="user-totals">
+          <StatTile label="Users" value={found.totals.users} />
+          <StatTile label="Have signed in" value={found.totals.signed_in} />
+          <StatTile label="Open goals" value={found.totals.open_goals} />
+          <StatTile label="Running tasks" value={found.totals.running_tasks} />
+          <StatTile label="Spent" value={`$${found.totals.spent_usd}`} />
+          {found.capacity && <StatTile label="Sandboxes in use" value={found.capacity.sandboxes === null ? found.capacity.sandboxes_in_use : `${found.capacity.sandboxes_in_use} of ${found.capacity.sandboxes}`} />}
+          {found.capacity && <StatTile label="Waiting for a sandbox" value={found.capacity.waiting_for_sandbox} />}
+        </StatGrid>
       )}
       {found && users.length === 0 && !found.system && <Empty>No user yet. Invite one on the Users page.</Empty>}
       {(users.length > 0 || found?.system) && (

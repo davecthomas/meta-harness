@@ -2,7 +2,7 @@ import { Narrative } from "../narratives/Narrative";
 import { useEffect, useRef, useState } from "react";
 import { TaskName } from "../../components/TaskName";
 import { Link } from "react-router-dom";
-import { Badge, Button, Card, Group, Paper, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Badge, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { VoiceMark } from "../../components/Voice";
 import { api, type MhEvent } from "../../api";
 import { ReviewsInProgress } from "../tasks/reviewing";
@@ -20,6 +20,7 @@ import { GettingStarted } from "./GettingStarted";
 import { SupervisorHealth } from "./SupervisorHealth";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
+import { StatGrid, StatTile } from "../../components/StatTile";
 
 // A goal that is open: taking in issues, planning them, or waiting on someone. The same list the Goals page's
 // Open filter uses.
@@ -61,17 +62,17 @@ export function Overview() {
       <WorkReport />
       <Narrative title="Narrative of the running goals" path="/v1/overview/narrative" />
       <GettingStarted />
-      <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} mb="lg">
-        <Stat label="Needs you" value={count} link={count ? "See what to do" : undefined} alert={!!count}
+      <StatGrid least="13rem">
+        <StatTile label="Needs you" value={count} link={count ? "See what to do" : undefined} alert={!!count}
           onClick={count ? () => needsYou.current?.scrollIntoView({ behavior: "smooth", block: "start" }) : undefined}
           note={needsYouNote(items)} />
-        <Stat label="Running" value={running.total} to={running.total ? "/tasks?view=tiles" : undefined} link={running.total ? "Watch them" : undefined}
+        <StatTile label="Running" value={running.total} to={running.total ? "/tasks?view=tiles" : undefined} link={running.total ? "Watch them" : undefined}
           note={running.total === null ? "" : running.total ? "Tasks an agent is working on now." : "No agent is working. A task starts when a goal has an open issue and a sandbox is free."} />
-        <Stat label="Queued or blocked" value={queued.total} to="/tasks?show=waiting" link="See what each is waiting for"
+        <StatTile label="Queued or blocked" value={queued.total} to="/tasks?show=waiting" link="See what each is waiting for"
           note={queued.total === null ? "" : queued.total ? "Tasks that have not started. Each one says what it is waiting for." : "No task is waiting to start."} />
-        <Stat label="Open goals" value={goals.total} to="/goals?show=open" link="All goals"
+        <StatTile label="Open goals" value={goals.total} to="/goals?show=open" link="All goals"
           note={goals.total === null ? "" : goals.total ? "Goals that are not finished yet." : "No goal is open. Create one to start."} />
-      </SimpleGrid>
+      </StatGrid>
 
       <div ref={needsYou} />
       <SectionTitle><Group gap="xs" wrap="nowrap"><VoiceMark who="manager" size={24} />Needs you</Group></SectionTitle>
@@ -148,24 +149,6 @@ function NeedsYouRow({ item, onActed }: { item: NeedsYouItem; onActed: () => voi
       </Group>
     </Paper>
   );
-}
-
-// A number on the Overview with what it means and where to act on it. The whole tile is the link.
-function Stat(props: { label: string; value: number | null; note?: string; to?: string; link?: string; onClick?: () => void; alert?: boolean }) {
-  const body = (
-    <>
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>{props.label}</Text>
-      <Group justify="space-between" align="flex-end" mt={6}>
-        <Text fz={32} fw={650} lh={1} c={props.alert ? "red" : undefined}>{props.value ?? "–"}</Text>
-        {props.link && <Text size="sm" c="var(--mantine-color-anchor)">{props.link}</Text>}
-      </Group>
-      {props.note && <Text size="sm" c="dimmed" mt={8}>{props.note}</Text>}
-    </>
-  );
-  const style = { cursor: props.to || props.onClick ? "pointer" : "default", textDecoration: "none", color: "inherit", textAlign: "left" as const };
-  if (props.to) return <Card withBorder padding="lg" component={Link} to={props.to} style={style} aria-label={`${props.label}: ${props.value ?? "loading"}. ${props.link ?? ""}`}>{body}</Card>;
-  if (props.onClick) return <Card withBorder padding="lg" component="button" type="button" onClick={props.onClick} style={style} aria-label={`${props.label}: ${props.value ?? "loading"}. ${props.link ?? ""}`}>{body}</Card>;
-  return <Card withBorder padding="lg">{body}</Card>;
 }
 
 // Today's spend across every goal, and the five tasks that cost the most today, from today's attempts.

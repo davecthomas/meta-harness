@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Alert, Anchor, Button, Card, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { api, type CostFilter, type Costs } from "../../api";
@@ -13,6 +13,7 @@ import { errorText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { KeyNumbers } from "./KeyNumbers";
 import { CostChart, seriesColor, usd } from "./CostChart";
+import { StatGrid, StatTile } from "../../components/StatTile";
 
 // Performance: what Muxxy costs over time, where the money goes, and where it is heading. An admin
 // sees every cost source; anyone else, the model cost of their own work, and the page says which it is showing.
@@ -104,17 +105,6 @@ export function costLabel(key: string, costs: Pick<Costs, "labels" | "group_by">
   // A model named "task" would be a model: only the dimensions with fixed values are renamed.
   if (costs.group_by === "source" || (costs.group_by === "kind" && category !== "cloud")) return NAMES[key] ?? key;
   return key;
-}
-
-// A note that only names a value stays a small caption; one that explains why there is no value (explains) is set larger.
-function Stat(props: { label: string; value: string; note?: React.ReactNode; explains?: boolean }) {
-  return (
-    <Card withBorder padding="lg">
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>{props.label}</Text>
-      <Text fz={28} fw={650} lh={1.2} mt={4}>{props.value}</Text>
-      {props.note && <Text size={props.explains ? "sm" : "xs"} c="dimmed" mt={4}>{props.note}</Text>}
-    </Card>
-  );
 }
 
 // Performance: the AI costs of the work, with the key numbers, the goals' costs and the similar goals shown.
@@ -279,10 +269,10 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
       {!costs && !error && <Center h={240}><Loader /></Center>}
       {costs && (
         <>
-          <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} mb="lg" data-testid="cost-stats">
-            <Stat label="Total" value={usd(costs.total)} note={`${costs.from} to ${costs.to}`} />
-            <Stat label="Daily average" value={usd(costs.daily_average)} />
-            <Stat
+          <StatGrid data-testid="cost-stats">
+            <StatTile label="Total" value={usd(costs.total)} note={`${costs.from} to ${costs.to}`} />
+            <StatTile label="Daily average" value={usd(costs.daily_average)} />
+            <StatTile
               label={`Change from the ${spanDays(costs)} days before`}
               value={costs.change_percent === null ? "–" : `${costs.change_percent > 0 ? "+" : ""}${costs.change_percent}%`}
               explains={costs.change_percent === null}
@@ -292,7 +282,7 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
                   : `${usd(costs.previous_total)} in the ${spanDays(costs)} days before`
               }
             />
-            <Stat
+            <StatTile
               label="A month at this trend"
               value={costs.projected_month === null ? "–" : usd(costs.projected_month)}
               explains={!trend}
@@ -305,7 +295,7 @@ export function CostExplorer({ fixed, between }: { fixed: "ai" | "cloud"; betwee
                 ) : `Needs at least two ${per}s to show a trend`
               }
             />
-          </SimpleGrid>
+          </StatGrid>
 
           <Paper p="md" mb="lg" withBorder>
             <Group justify="space-between" mb="xs" wrap="wrap">
