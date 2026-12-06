@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness.planner.service import create_app
-from meta_harness.run_service import provenance
+from meta_harness.run_service import code_host, provenance
 from meta_harness.trackers import Issue, TrackerError, Trackers
 from meta_harness.trackers import registry as tracker_registry
 
@@ -108,6 +108,8 @@ def world(monkeypatch):
         "trackers": {"github": {}, "jira": {"site": "https://example.atlassian.net"}},
     }  # fmt: skip
     monkeypatch.setattr(tracker_registry, "document", lambda: document)
+    # No branch from before the Jira key was put in a branch name exists.
+    monkeypatch.setattr(code_host, "branch_head", _no_branch)
     github, jira, tasks = FakeGitHub(), FakeJira(), FakeTasks()
     trackers = Trackers([github, jira])
     app = create_app(
@@ -288,6 +290,10 @@ def test_the_trackers_are_listed_as_their_adapters_describe_them_and_issue_lists
     assert [i["ref"] for i in named.json()["issues"]] == [f"github:{REPO}#78"]
 
 
+async def _no_branch(repo: str, branch: str) -> str:
+    return ""
+
+
 def _unsigned(told: list[tuple]) -> list[tuple]:
     """What the tracker was told, each comment without the provenance line it ends with."""
     plain = []
@@ -323,7 +329,7 @@ def test_a_jira_issue_is_told_how_its_task_goes_once_per_change_and_done_closes_
     # The pull request opens while the task works: the issue links its branch and its pull request and says so,
     # and stays In Progress.
     pr = "https://github.com/davecthomas/meta-harness/pull/9"
-    branch = f"mh/{task['id']}"
+    branch = f"mh/{ref.removeprefix('jira:')}-{task['id']}"
     tree = f"https://github.com/{task['repo']}/tree/{branch}"
     where = f"Branch: {branch}. Pull request: {pr}"
     task.update(pr_url=pr)
@@ -542,3 +548,23 @@ def test_a_specification_is_an_issue_of_the_goals_own_project_and_no_other_is_re
     assert refused.status_code == 422, refused.text
     assert "Everyone's pay" not in refused.text and "Payroll" not in refused.text
     assert len(getattr(jira, "read_refs", [])) == read_before
+
+
+def test_a_jira_task_with_a_branch_from_before_the_key_is_linked_at_that_branch(world, monkeypatch):
+    """A pull request pushed to mh/<task ref> keeps that name in the link and the comment."""
+    client, _, jira, tasks, _ = world
+    old = {}
+
+    async def had_old(repo: str, branch: str) -> str:
+        return "abc" if branch == old["name"] else ""
+
+    monkeypatch.setattr(code_host, "branch_head", had_old)
+    goal = _goal(client, start=True)
+    ref = jira.add_key(f"VL-{1_000_000 + uuid.uuid4().int % 10**12}", [goal["label"]])
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    [task] = [t for t in tasks.tasks.values() if t["goal_id"] == goal["id"]]
+    old["name"] = f"mh/{task['id']}"
+    pr = "https://github.com/davecthomas/meta-harness/pull/9"
+    task.update(status="running", pr_url=pr)
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    assert ("branch", ref, f"https://github.com/{task['repo']}/tree/{old['name']}") in _unsigned(jira.told)

@@ -24,6 +24,7 @@ NOT_MOVED = {
     "planner/security_alerts.py",
     "planner/service.py",
     "planner/sweep.py",
+    "planner/tracker_progress.py",
     "run_service/activities.py",
     "run_service/base_activities.py",
     "run_service/base_checks.py",
