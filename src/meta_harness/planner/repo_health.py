@@ -3,7 +3,7 @@
     GET /v1/repos/health    every repo with an open goal or a registry entry: its base, its checks, the work
                             there, what went live last, and its settings
 
-A repo's own checks and deploy say what its owners count as good and as live (docs/specs/work-with-repo-ci.md).
+A repo's own checks and deploy say what its owners count as good and as live (docs/technical-design.md).
 This reads what the run service and the planner already record of them, and decides nothing: the base's
 standing checks (`base_check_ran`), the fix task for a failing base (`planner.base_fix`), the checks re-run
 for failing by chance (`remedy_applied`), and the merges a deploy check said were live (`merge_checks`).

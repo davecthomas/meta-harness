@@ -559,6 +559,15 @@ Running column Paused: it holds only runs finishing their step. Every unfinished
 Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board.py`). Its card says how its parts stand and names each that needs you. It offers that part's
 need (`need_ref`). The progress figure counts the parts and leaves the split issue out.
 
+**The Repos page** (`console/src/features/repos`) lists each repo with an open goal or a registry entry, a failing
+base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
+checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks
+usually take, the checks rerun in the last seven days, the repo's goals, tasks and pull requests, and the last change
+that went live. It asks the code host only for the checks' usual times, which it keeps ten minutes. The Activity tab
+shows each repo's pull requests from `GET /v1/activity`, and the Settings tab holds the repositories' configuration.
+The sidebar counts the repos whose base fails. New goal and a goal's fields show the same base marker beside each
+repo (`RepoMarker.tsx`).
+
 ## Google Cloud
 
 Google Cloud hosts Muxxy. One Compute Engine VM runs the services, Temporal, Postgres, the HTTP Gateway, Redis and the
@@ -632,7 +641,7 @@ it goes on without a person, and which known problems it must prevent.
 11. **Work with each repo's own checks and deploy.** They say what the repo's owners count as good and as live. Muxxy reads what they already say before it runs anything
     itself, and repeats nothing they will run. It shows where each change stands on its path to live, and counts a change
     done when the repo's own process says it is live. What they find that no task covers becomes work
-    (`docs/specs/work-with-repo-ci.md`).
+    ([Failures on the base](#failures-on-the-base), [After the merge](#after-the-merge), [Console](#console)).
 12. **A stop caused by a system outside Muxxy waits for it. It asks nobody and spends nothing.** GitHub Actions, the
     code host, a model provider, the tracker and Muxxy's own Temporal and database are named in one registry
     (`outside.py`). A task stopped by one that is down has the owner `outside` at every level. It is told so in one
@@ -867,6 +876,13 @@ can't be approved. Those reasons go back to the planning model, so they name its
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
+**Open questions.** The plan's gaps show in its decision box, above the buttons (`PlanPage.tsx`, `OpenQuestions`).
+Fine as planned takes a gap out of the newest version's gaps and records who did it, and when, in `dismissed_gaps`
+(`POST /v1/goals/{id}/plan/gaps/dismiss`, `plans.dismiss_gap`). A fix the planner suggested only for dismissed gaps
+is dismissed with them (`suggestions.dismiss_gap`). Change it opens a field, and Send to the planner plans again with
+the note "About <gap>: <answer>", up to one planning run's limit. When the planner offered answers (`gap_choices`),
+each is a button: the first settles the question as planned, and any other plans again with that answer.
+
 **Splitting.** `planner/split_rule.py` holds one rule for the planner, the sizer and a Split draft. Work is too
 large for one task only when one run can't finish it or one review can't check it. The same edit across many files
 is one change. An issue becomes at most `max_split_parts` tasks, 8 by default, and a plan that splits one into more
@@ -891,6 +907,11 @@ created at `ask` or `yolo`.
 - Each review can spend `adversarial_review.max_usd`, or else the planning run's `max_usd`.
 - A review that records nothing is `canceled` or `failed`, never clean. **Neither blocks approval, including by
   YOLO.**
+- While a review runs, the plan's decision has no button and links Approve now (`actions.plan_decision`). Approving
+  the plan or saving an edit cancels the running review (`plan_review.cancel`, called from `plan_api.stop_review`).
+  The review keeps the findings it recorded, and its state reads `canceled`. Those findings do not block approving an
+  edited version, and the plan offers a review of the new version up to the review's spend limit. Planning again
+  leaves a running review alone.
 
 ### Approving the plan
 
@@ -1426,6 +1447,11 @@ request makes the fix, in a new clone.
   what its fix run said it changed (`run_service/earlier_rounds.py`). It keeps those changes. A start over's first
   run (`repo-task-v4`) is told what ended the last try: the last review's findings, and the files a security review
   refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
+- **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
+  its last error line, cut to 4,000 characters, for at most five checks (`code_host.failed_job_log`,
+  `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary.
+- **Tests in a run:** a task's run tests the files it changed and each acceptance check. The repo's own checks run
+  the whole suite on the pull request (`repo-task-v4`).
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found.
 - **Reviewers:** they're tried in order, leaving out any missing profile and the model of every run that committed
@@ -1473,6 +1499,10 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
 - **Sandbox checks:** a repo's `default_checks` run once on each base commit, beside the first run. Reviews wait for
   them. Known failures don't block a pull request, but new ones do. If a goal owner's checks differ from the repo's,
   Muxxy keeps their results separately (`run_service/base_checks.py`).
+- **The code host's word:** before the sandbox runs a base commit's standing checks, Muxxy reads that commit's
+  code-host checks. When at least one ran, none is still running and none failed, it keeps the standing checks as
+  passing and the sandbox runs nothing (`base_checks.host_passed`). Muxxy takes the host's word only for a passing
+  base. A failing one still runs in the sandbox, whose output the fix needs.
 - **Code-host checks:** when repair is on, failed GitHub Actions jobs rerun up to `remedies.rerun_checks`. They rerun
   only on the base's newest commit, because an older deploy could replace newer code. One row per commit prevents
   duplicate reruns (`run_service/base_repair.py`).
@@ -1510,6 +1540,11 @@ If Muxxy can't work out the owner, or repair is off, this task owns the failure.
 `inherited`. If the deploy check is inherited, the change isn't live. If the deploy was skipped, the task doesn't say
 that its change is live.
 
+The **deploy check** is the merge commit's check that says a change is live. A repo's registry entry names it as
+`deploy_check`, and a user may set their own for a repo (`overrides.py`). With none named, it is the one check whose
+name contains "deploy". When two checks match, there is none (`repos.found_deploy_check`). Once it ends, the last
+step of the task's path reads "Live" or "The deploy failed" (`activities._live`, `console/src/features/tasks/path.ts`).
+
 - **Closed:** the task closes if checks pass, only inherited failures remain, or no checks appear within five minutes.
 - **Fix:** if a failure that this task owns has output, a fix starts from the base on a new branch. Its pull request
   needs the same review, approvals, merge and checks. If it doesn't merge, the task ends with that result. If a fix
@@ -1532,8 +1567,11 @@ it closes the task. Closing it without a merge cancels the task.
   It doesn't redact personal data (`outbound/credentials.py`).
 - **Provenance:** posts, except titles, and code-host commits record where they came from. Run records use only
   control-plane data (`run_service/provenance.py`, `run_service/run_provenance.py`).
-- **Security alerts:** Muxxy files high and critical ones as issues, but starts no fix unasked
-  (`planner/security_alerts.py`).
+- **Security alerts:** once a day the planner reads each registered repo's open code scanning and dependency
+  alerts. It files each new high or critical one once, as an issue in the repo's tracker with no goal's label, at
+  most ten per repo in a pass (`planner/security_alerts.py`, `planner.security_alert`). An operator takes one into a
+  goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two kinds are read apart: a kind
+  the GitHub App lacks the grant for is logged with the grant to give, and the other kind is still filed.
 
 [Deployment](#deployment) covers versions and Temporal patches.
 
@@ -2234,6 +2272,12 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
   the multi-platform index's, so builds work on amd64 and arm64. To update a pin, change the tag and take the new
   digest from `docker buildx imagetools inspect name:tag`. Use the top-level `Digest:` line, not a platform's.
   `tests/test_deploy.py` fails if an outside image lacks a tag or digest.
+- **This repo's own checks:** `control-plane.yml` runs the tests across the runner's cores. On a pull request it
+  posts the coverage of the changed lines, and fails only on a type error the change adds (`deploy/type_ratchet.py`).
+  `security.yml` runs `pip-audit` and `npm audit` at high severity on a pull request that changes what is installed,
+  and runs them, CodeQL and a scan of the sandbox image each night. The workflows download the Temporal CLI at a
+  fixed version and check its hash. Dependabot opens weekly pull requests for minor and patch versions
+  (`.github/dependabot.yml`).
 
 ### Updates and rollback
 

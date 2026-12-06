@@ -96,7 +96,7 @@ jobs:
 
   # What a pull request adds that no test or type check covers, said to its reviewer, and it holds nothing: the
   # tests' own job says whether they pass. The changed lines no test runs are posted as one comment on the pull
-  # request, which a Muxxy review reads (docs/specs/work-with-repo-ci.md). A type error fails this job only when
+  # request, which a Muxxy review reads (docs/technical-design.md). A type error fails this job only when
   # the change adds it (deploy/type_ratchet.py): the repo has several hundred from before it was checked.
   quality:
     name: what this change adds unchecked

@@ -1,6 +1,6 @@
 """A repo's open security alerts become issues, once each.
 
-A repo's own scans say what its code and its dependencies are open to (docs/specs/work-with-repo-ci.md). An
+A repo's own scans say what its code and its dependencies are open to (docs/technical-design.md). An
 alert on the code host is read by whoever opens that page, which is nobody, most days. So once a day the planner
 reads each registered repo's open code scanning and dependency alerts, and files each new one of high or
 critical severity as an issue in the repo's tracker, with no goal's label: an operator takes it into a goal, as

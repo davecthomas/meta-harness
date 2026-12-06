@@ -21,13 +21,43 @@ export interface Topic {
 
 // The topics Help once had under another name, each with the topic that covers it now: an old link opens there.
 export const MOVED: Record<string, string> = {
-  why: "how-it-works",
-  "first-principles": "how-it-works",
   "the-goal": "how-it-works",
   "who-is-talking": "how-it-works",
 };
 
 export const TOPICS: Topic[] = [
+  {
+    slug: "why",
+    title: "What Muxxy is for",
+    blocks: [
+      { kind: "text", text: "Coding agents write code in minutes. The slow part is the decisions around the code: how to split a hard problem, which model to give each piece, whether a change is good enough to merge, and what to do when a run stops. With a coding agent in a terminal, you make every one of those decisions." },
+      { kind: "text", text: "Muxxy makes those decisions. It breaks a goal into small tasks, each sized for one pull request. It pairs each task with a model that fits its difficulty. It runs the tasks in parallel, reviews and fixes its own work, and takes the next step when a task stops. It asks you only for the decisions that are yours, each with a button that does it." },
+    ],
+  },
+  {
+    slug: "first-principles",
+    title: "First principles",
+    blocks: [
+      { kind: "text", text: "Every part of Muxxy follows these rules. When something Muxxy does seems wrong, check it against them." },
+      {
+        kind: "steps",
+        items: [
+          "The goal is merged work that makes main better. A task that has stopped is a fault in Muxxy, and each stop has an owner and a next step.",
+          "A pull request merges when main is better with it than without it. A finding that does not fail that test becomes a follow-up, and the pull request merges.",
+          "Progress is kept. A clean review stands for the commit it read, and a retry starts where the last try stopped.",
+          "The obvious next step is taken without asking, such as resolving a conflict or running a flaky check again.",
+          "A failing step is not repeated without limit. Muxxy changes the step: a stronger model first, then you.",
+          "You are asked only for a decision or a permission that is yours to give. The ask says what happened in two lines, and its buttons are in order, best first. Each does the whole job and says what it may spend.",
+          "Every decision is shown, with what Muxxy saw and why it chose.",
+          "You can always decide differently. Every offered action stays available, and you can pause a task or take it over.",
+          "A spend limit is never passed, and nothing spends without one.",
+          "Everything shown helps you decide, with as little reading as the decision allows. The decision comes first.",
+          "Muxxy works with each repo's own checks and deploy. A change is done when the repo's own deploy says it is live.",
+          "A stop caused by a system outside Muxxy, such as GitHub or a model provider, waits for it. It asks nobody and spends nothing.",
+        ],
+      },
+    ],
+  },
   {
     slug: "how-it-works",
     title: "What Muxxy does",

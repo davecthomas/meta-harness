@@ -9,7 +9,7 @@ the untouched base once for each commit of it, and the result is kept (`run_serv
                         run's prompt lists what already fails
                         When nothing is kept and the code host's own checks all passed that commit, the
                         standing checks are kept as passing and the sandbox runs nothing
-                        (docs/specs/work-with-repo-ci.md)
+                        (docs/technical-design.md)
     run_base_checks     runs the checks that have no result yet, in a sandbox of their own, beside the task's
                         first run; the task's reviews wait for it
 

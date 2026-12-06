@@ -1604,7 +1604,7 @@ def _live(repo: str, result: ChecksResult, skipped: Collection[str] = ()) -> dic
     """What a merge commit's checks say about the repo's deploy: the check that says a merge is live, and whether
     it passed. The check is the one the repo's settings name, else the one check whose name says it deploys
     (repos.found_deploy_check). Nothing when there is none, or while that check has not ended
-    (docs/specs/work-with-repo-ci.md). skipped: the checks that ended skipped. A skipped deploy deployed nothing,
+    (docs/technical-design.md). skipped: the checks that ended skipped. A skipped deploy deployed nothing,
     so it does not say whether the change is live."""
     from meta_harness.planner import repos
 
