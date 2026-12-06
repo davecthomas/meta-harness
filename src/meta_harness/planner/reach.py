@@ -113,7 +113,8 @@ async def _read_behind(identity: str, transport: httpx.AsyncBaseTransport | None
     try:
         await reachable(identity, True, transport)
     except github_user.GitHubUserError as err:
-        log.warning("could not read %s's reachable repos again: %s", identity, err)
+        # Most often GitHub failed; a refused token also lands here, and its owner connects again.
+        log.warning("could not read %s's reachable repos again: %s", identity, err, extra={"problem": "outside"})
     finally:
         _reading.discard(identity)
 

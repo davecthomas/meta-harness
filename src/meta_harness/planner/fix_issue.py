@@ -438,7 +438,8 @@ def register(
             issue = await goal_tracker(tracker, goal).read(ref)
             sized = await sizer(issue)
         except Exception as err:  # noqa: BLE001 - the sections are written; the old sizing stays, saying so
-            log.warning("could not size %s again after its fix: %s", ref, err)
+            # Most often the tracker read or the sizer's model call failed.
+            log.warning("could not size %s again after its fix: %s", ref, err, extra={"problem": "outside"})
             return None, f"the sections were added, but the issue could not be sized again: {err}"
         if sized is None:
             return None, None

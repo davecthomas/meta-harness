@@ -76,7 +76,10 @@ def enabled() -> bool:
         _last = config_store.current_document("task_policy").get(SETTING) is True
     except Exception as err:  # noqa: BLE001 - an unreadable policy must not fail a post
         state = "on, since it has never been read" if _last is None else "on" if _last else "off"
-        log.warning("the task policy could not be read (%s): %s is %s", err, SETTING, state)
+        # Most often the database not answering: the policy is checked when it is saved.
+        log.warning(
+            "the task policy could not be read (%s): %s is %s", err, SETTING, state, extra={"problem": "outside"}
+        )
     return _last is not False
 
 

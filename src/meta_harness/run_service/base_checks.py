@@ -77,7 +77,10 @@ def standing_checks(repo: str) -> list[str]:
     try:
         return list(repos.settings(repo).default_checks)
     except Exception as err:  # noqa: BLE001 - with no registry to read there is nothing to check the base with
-        activity.logger.warning("base checks: the repo registry could not be read: %s", err)
+        # The registry is read from the database, so what fails here is most often the database.
+        activity.logger.warning(
+            "base checks: the repo registry could not be read: %s", err, extra={"problem": "outside"}
+        )
         return []
 
 
@@ -234,7 +237,10 @@ async def _repair(request: BaseChecksRequest) -> None:
         if await asyncio.to_thread(activities.merge_wait_minutes) > 0:
             await activities.look_at_base(request.repo, "HEAD", request.task_id, request.goal_id)
     except Exception as err:  # noqa: BLE001 - the task runs either way
-        activity.logger.warning("base checks: %s's own checks could not be looked at: %s", request.repo, err)
+        # The look asks the code host and the database; its failing is most often one of those.
+        activity.logger.warning(
+            "base checks: %s's own checks could not be looked at: %s", request.repo, err, extra={"problem": "outside"}
+        )
 
 
 # A check run's conclusions that say nothing failed.
@@ -252,7 +258,9 @@ async def host_passed(repo: str, commit: str) -> bool:
         if not runs or await code_host.pending_suites(repo, commit):
             return False
     except code_host.CodeHostError as err:
-        activity.logger.warning("base checks: %s's checks at %s could not be read: %s", repo, commit[:12], err)
+        activity.logger.warning(
+            "base checks: %s's checks at %s could not be read: %s", repo, commit[:12], err, extra={"problem": "outside"}
+        )
         return False
     return all(run.status == "completed" and run.conclusion in HOST_PASSING for run in runs)
 

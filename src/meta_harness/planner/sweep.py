@@ -812,7 +812,7 @@ async def _size(
     try:
         sized = await sizer(issue)
     except Exception as err:  # noqa: BLE001 - one issue the sizer fails on waits; the sweep goes on to the next
-        log.warning("could not size %s: %s", issue.ref, err)
+        log.warning("could not size %s: %s", issue.ref, err, extra={"problem": "outside"})
         if size:
             return size, recorded
         if goal.get("planned"):

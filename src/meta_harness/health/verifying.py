@@ -570,10 +570,10 @@ async def advance(tracker: Any, events: Any, host: Host | None = None, now: date
             if system is None:
                 await asyncio.to_thread(_refused, signature, problem, err)
                 continue
-            # Unmarked: an outside system's outage, named for the outage rules (outside.py), never an issue to file.
+            # An outside system's outage, named for the outage rules (outside.py), never an issue to file.
             log.warning(
                 "system health could not move the fix of problem %s on: %s. It tries at the next pass",
-                signature, outside.mark(str(err), system),
+                signature, outside.mark(str(err), system), extra={"problem": "outside"},
             )  # fmt: skip
         except Exception as err:  # noqa: BLE001 - one problem's failure never ends the pass
             log.error(

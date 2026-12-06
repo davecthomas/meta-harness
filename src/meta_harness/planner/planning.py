@@ -494,7 +494,9 @@ async def _collect(
     try:
         task = await asyncio.to_thread(tasks.get, task_id)
     except TaskApiError as err:
-        log.warning("could not read planning task %s of goal %s: %s", task_id, goal["id"], err)
+        log.warning(
+            "could not read planning task %s of goal %s: %s", task_id, goal["id"], err, extra={"problem": "outside"}
+        )
         return None
     if task["status"] not in ENDED:
         return None
@@ -563,12 +565,14 @@ async def _collect(
                 unasked=True,
             )
         except Exception as err:  # noqa: BLE001 - the plan stands, saying where it stopped
+            # Most often planning_spend refused another unasked run on this goal; a task service failure is rarer.
             log.error(
                 "goal %s: planning stopped at its %s limit and could not be continued: %s. The plan holds what "
                 "was drafted; Plan again on the goal's page continues from it",
                 goal["id"],
                 stopped,
                 err,
+                extra={"problem": "work"},
             )
         return plan
     rounds = int(settings().get("resize_rounds", draft_sizes.DEFAULT_ROUNDS))
@@ -587,11 +591,13 @@ async def _collect(
                 unasked=True,
             )
         except Exception as err:  # noqa: BLE001 - the plan stands, saying which tasks are too large
+            # Most often planning_spend refused another unasked run on this goal; a task service failure is rarer.
             log.error(
                 "goal %s: the planner could not be sent back to resize its plan: %s. The plan says which "
                 "tasks are too large; Replan on the goal's page asks again",
                 goal["id"],
                 err,
+                extra={"problem": "work"},
             )
     return plan
 

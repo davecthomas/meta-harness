@@ -132,6 +132,8 @@ class _Tries:
                 self.elapsed(),
                 why,
                 f"{type(err).__name__}: {err}" if err else "no exception",
+                # Another system gave no answer, or a busy one, every try: Muxxy waits it out (health/rules.py).
+                extra={"problem": "outside"},
             )
             outside.observe_url(self.url, False, why)
             return None
@@ -143,6 +145,7 @@ class _Tries:
             self.attempt,
             self.policy.attempts,
             wait,
+            extra={"problem": "outside"},
         )
         return wait
 
@@ -152,7 +155,13 @@ class _Tries:
     def after_error(self, err: httpx.TransportError) -> float | None:
         why = "Muxxy got no answer"
         if not (isinstance(err, NOT_SENT) or self.repeatable):
-            log.error("%s failed and is not safe to repeat: %s (%s)", self.where, why, f"{type(err).__name__}: {err}")
+            log.error(
+                "%s failed and is not safe to repeat: %s (%s)",
+                self.where,
+                why,
+                f"{type(err).__name__}: {err}",
+                extra={"problem": "outside"},
+            )
             outside.observe_url(self.url, False, why)
             return None
         return self._wait(why, None, err)

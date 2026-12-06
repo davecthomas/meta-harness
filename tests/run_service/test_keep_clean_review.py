@@ -58,7 +58,7 @@ def _reviews(monkeypatch, found):
         return {"events": found}
 
     monkeypatch.setattr(resume_activities.events, "client", lambda: SimpleNamespace(read=read))
-    monkeypatch.setattr(resume_activities.activity, "logger", SimpleNamespace(warning=lambda *a: None))
+    monkeypatch.setattr(resume_activities.activity, "logger", SimpleNamespace(warning=lambda *a, **kw: None))
 
 
 def test_the_last_review_when_clean_names_the_commit_it_passed(monkeypatch):

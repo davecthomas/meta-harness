@@ -101,7 +101,13 @@ async def file(goal: dict, tracker: Any, events: Any, errors: list[str]) -> list
             errors.append(f"{link['ref']}: its follow-ups could not be filed: {err}")
             continue
         except Exception as err:  # noqa: BLE001 - an event service that did not answer: the next sweep looks again
-            log.warning("goal %s: the reviews of %s could not be read: %s", goal["id"], link["ref"], err)
+            log.warning(
+                "goal %s: the reviews of %s could not be read: %s",
+                goal["id"],
+                link["ref"],
+                err,
+                extra={"problem": "outside"},
+            )
             continue
         await asyncio.to_thread(_remember, link["ref"], made.ref)
         events.emit(

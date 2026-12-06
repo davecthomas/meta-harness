@@ -193,7 +193,12 @@ def acting(goal: dict) -> str:
     try:
         return str(_shown(goal)["decision"].get("acts") or "")
     except Exception as err:  # noqa: BLE001 - the owner keeps the plan's buttons
-        log.warning("goal %s: whether YOLO takes its plan's step could not be read: %s", goal.get("id"), err)
+        log.warning(
+            "goal %s: whether YOLO takes its plan's step could not be read: %s",
+            goal.get("id"),
+            err,
+            extra={"problem": "defect"},
+        )
         return ""
 
 
@@ -298,7 +303,11 @@ async def step(
         # stopped planner): the step is not used up, and the next pass takes it again.
         if getattr(err, "status_code", None) == 409 and "being approved already" in str(getattr(err, "detail", err)):
             unclaim(goal["id"], action, int(plan["version"]))
-            log.warning("goal %s: YOLO waits for the approval already running; it tries again next pass", goal["id"])
+            log.warning(
+                "goal %s: YOLO waits for the approval already running; it tries again next pass",
+                goal["id"],
+                extra={"problem": "work"},
+            )
             return ""
         system = infra(err)
         if system is not None or getattr(err, "status_code", None) in (502, 503, 504):
@@ -311,10 +320,11 @@ async def step(
                 goal["id"], action, type(err).__name__, getattr(err, "detail", err),
             )  # fmt: skip
             return ""
+        # Most often the step's route refused it for the goal's state; other systems' failures are told apart above.
         log.error(
             "goal %s: YOLO could not take %s on version %s of its plan: %s: %s. The plan waits for its owner, "
             "who can press the same button on the Plan page",
-            goal["id"], action, plan["version"], type(err).__name__, getattr(err, "detail", err),
+            goal["id"], action, plan["version"], type(err).__name__, getattr(err, "detail", err), extra={"problem": "work"},
         )  # fmt: skip
         fail(goal["id"], action, int(plan["version"]), str(getattr(err, "detail", err)))
         return ""

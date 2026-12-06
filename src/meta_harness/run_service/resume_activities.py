@@ -69,7 +69,9 @@ def last_clean_review(task_id: str) -> tuple[str, str]:
     try:
         found = events.client().read(task_id=task_id, event_type="pull_request_reviewed", before_position=LAST, limit=1)
     except Exception as err:  # noqa: BLE001 - unread is the same as none: the loop reviews
-        activity.logger.warning("resume_state: the last review of %s could not be read: %s", task_id, err)
+        activity.logger.warning(
+            "resume_state: the last review of %s could not be read: %s", task_id, err, extra={"problem": "outside"}
+        )
         return "", ""
     last = (found.get("events") or [None])[-1]
     payload = (last or {}).get("payload") or {}

@@ -615,6 +615,7 @@ async def check_lists(trackers: Any, settings: Settings | None = None) -> None:
                     name,
                     type(found).__name__,
                     found,
+                    extra={"problem": "outside"},
                 )
                 continue
             values = {str(choice.get("value")) for choice in found or []}

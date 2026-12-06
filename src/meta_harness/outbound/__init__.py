@@ -136,7 +136,10 @@ async def prepare(text: str, context: Context) -> Checked:
         try:
             result = await stage.run(str(text), context)
         except Exception as err:  # noqa: BLE001 - a stage that fails passes the text on, unless it must block
-            log.warning("outbound stage %s failed: %s: %s", stage.name, type(err).__name__, err)
+            # The writing pass never raises, so a stage that does is Muxxy's own code failing.
+            log.warning(
+                "outbound stage %s failed: %s: %s", stage.name, type(err).__name__, err, extra={"problem": "defect"}
+            )
             outcome.error = str(err)
             report.append(outcome)
             if stage.blocks:

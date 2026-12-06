@@ -794,7 +794,13 @@ async def _file(
             told = summary
         except (TrackerError, ValueError, outbound.Blocked) as err:
             # Linked all the same: the issue holds the signature, and the next comment carries the counts.
-            log.warning("system health linked %s to %s but could not comment on it: %s", signature, found, err)
+            log.warning(
+                "system health linked %s to %s but could not comment on it: %s",
+                signature,
+                found,
+                err,
+                extra={"problem": "outside"},
+            )
         url = _url(writer, found)
         await asyncio.to_thread(_record, signature, found, url, by, _noted(problem), now, told)
         return {"ref": found, "url": url, "linked": True, "model": "", "usd_cost": "0"}
@@ -867,7 +873,12 @@ async def file_due(
         except store.Refused:
             continue  # It changed since it was read: a sysadmin dismissed it, or a filing is under way.
         except (store.NotFound, FilingError, outbound.Blocked) as err:
-            log.error("system health could not file problem %s: %s. It is tried again in an hour", signature, err)
+            log.error(
+                "system health could not file problem %s: %s. It is tried again in an hour",
+                signature,
+                err,
+                extra={"problem": "outside"},
+            )
             continue
         except Exception as err:  # noqa: BLE001 - one problem's failure never ends the pass
             log.error(
@@ -941,6 +952,7 @@ async def _read(writer: Any, problem: dict[str, Any], now: datetime) -> str | No
             ref,
             signature,
             err,
+            extra={"problem": "outside"},
         )
         return "stop"
     await asyncio.to_thread(_set, signature, issue_read_at=now, issue_read_error=None, issue_missing_at=None)
@@ -1035,7 +1047,11 @@ async def follow(tracker: Any, now: datetime | None = None) -> int:
             # Every comment on the issue waits a day, so a refusing tracker costs nothing each sweep.
             await asyncio.to_thread(_set, signature, comment_failed_at=now)
             log.warning(
-                "system health could not tell %s of problem %s: %s. It tries again in a day", ref, signature, err
+                "system health could not tell %s of problem %s: %s. It tries again in a day",
+                ref,
+                signature,
+                err,
+                extra={"problem": "outside"},
             )
     return posted
 

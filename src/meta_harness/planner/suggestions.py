@@ -244,7 +244,13 @@ async def collect(goal: dict, tasks: Any, events: Any) -> dict | None:
         try:
             task = await asyncio.to_thread(tasks.get, row["task_id"])
         except Exception as err:  # noqa: BLE001 - read again at the next pass
-            log.warning("goal %s: could not read its suggested fix's task %s: %s", goal["id"], row["task_id"], err)
+            log.warning(
+                "goal %s: could not read its suggested fix's task %s: %s",
+                goal["id"],
+                row["task_id"],
+                err,
+                extra={"problem": "outside"},
+            )
             continue
         if task["status"] not in planning.ENDED:
             continue
@@ -270,7 +276,12 @@ async def collect(goal: dict, tasks: Any, events: Any) -> dict | None:
         kept = {key: value for key, value in found.items() if key != "invalid_facts"}
         await asyncio.to_thread(_set, goal["id"], row["for_version"], status=status, issues=issues, **kept)
         if status == "failed":
-            log.warning("goal %s: its suggested fix cannot be used: %s", goal["id"], "; ".join(found["invalid"]))
+            log.warning(
+                "goal %s: its suggested fix cannot be used: %s",
+                goal["id"],
+                "; ".join(found["invalid"]),
+                extra={"problem": "work"},
+            )
             continue
         if await asyncio.to_thread(_untouched, goal, row["for_version"]):
             # Asked once: nobody has acted on this plan yet, so accepting a fix to it and then approving it

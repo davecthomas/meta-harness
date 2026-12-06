@@ -56,6 +56,7 @@ class Directory:
                 "MH_CONSOLE_ADMINS names nobody and MH_CONSOLE_OPERATORS names %d addresses, so nobody can sign "
                 "in. Set MH_CONSOLE_ADMINS to the admin's address, then deploy",
                 len(operators),
+                extra={"problem": "setup"},
             )
         self.refresh_seconds = refresh_seconds
         self.http = (
@@ -97,12 +98,13 @@ class Directory:
                 if not found and self.first:
                     seed = [{"email": email, "role": "admin"} for email in sorted(self.first)]
                     found = self.http.post("/v1/admin/users/seed", json={"users": seed})["users"]
-                    log.warning("handed the planner the console's first %d users", len(found))
+                    # The first start's normal seeding, which asks nothing of anyone.
+                    log.info("handed the planner the console's first %d users", len(found))
                 if found:
                     self.users = {user["email"]: user for user in found}
                 self.known = True
             except Exception as err:  # noqa: BLE001 - the list last read goes on deciding
-                log.warning("could not read the console's users: %s", err)
+                log.warning("could not read the console's users: %s", err, extra={"problem": "outside"})
                 return
             for who in sorted(self.unrecorded):
                 self._record(who)
@@ -148,7 +150,7 @@ class Directory:
         try:
             self.http.post(f"/v1/admin/users/{who}/signed-in", json={"first_name": self.first_names.get(who)})
         except Exception as err:  # noqa: BLE001
-            log.warning("could not record %s's sign-in: %s", who, err)
+            log.warning("could not record %s's sign-in: %s", who, err, extra={"problem": "outside"})
             self.unrecorded.add(who)
         else:
             self.unrecorded.discard(who)

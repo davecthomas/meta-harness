@@ -317,7 +317,11 @@ class Admission:
         try:
             return (await self.health()).first_down(outside.RUN_NEEDS)
         except Exception as err:  # noqa: BLE001 - nothing waits on a guess
-            log.warning("which outside systems are down could not be read, so all are taken as up: %s", err)
+            log.warning(
+                "which outside systems are down could not be read, so all are taken as up: %s",
+                err,
+                extra={"problem": "outside"},
+            )
             return None
 
     async def _save_holds(self, found: dict[str, Hold], result: AdmissionResult) -> None:
@@ -342,7 +346,13 @@ class Admission:
                     {"message_id": message["id"], "text": message["body"], "when": message["deliver"]},
                 )
             except Exception as err:  # noqa: BLE001 - try again next pass
-                log.warning("could not hand message %s to %s: %s", message["id"], message["task_id"], err)
+                log.warning(
+                    "could not hand message %s to %s: %s",
+                    message["id"],
+                    message["task_id"],
+                    err,
+                    extra={"problem": "outside"},
+                )
                 continue
             await asyncio.to_thread(self.tasks.mark_delivered, message["id"])
 
@@ -372,7 +382,7 @@ class Admission:
             try:
                 await self.cancel(task["id"])
             except Exception as err:  # noqa: BLE001 - try again next pass
-                log.warning("could not cancel %s: %s", task["id"], err)
+                log.warning("could not cancel %s: %s", task["id"], err, extra={"problem": "outside"})
                 continue
             self._canceling.add(task["id"])
             result.canceled.append(task["id"])
@@ -387,7 +397,12 @@ class Admission:
                     asyncio.to_thread(self.tasks.stopped_by_switch, task_id, retries), timeout=MARK_SECONDS
                 )
             except Exception as err:  # noqa: BLE001 - try again next pass
-                log.warning("could not record that the kill switch stopped %s: %s", task_id, err or type(err).__name__)
+                log.warning(
+                    "could not record that the kill switch stopped %s: %s",
+                    task_id,
+                    err or type(err).__name__,
+                    extra={"problem": "outside"},
+                )
                 return
             self._unmarked.pop(task_id, None)
 

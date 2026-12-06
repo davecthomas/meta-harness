@@ -50,15 +50,20 @@ RETRY = re.compile(r"trying again in|try \d+ of \d+|; retrying|will retry|is tri
 # Loggers whose records are never sent: the event client's own (it would report its own failure to report), and
 # libraries that log at warning for what is not this deployment's to fix.
 SKIPPED = ("meta_harness.events", "meta_harness.problems", "httpx", "httpcore", "asyncio", "uvicorn.access")
-# The kinds a log call may mark its problem with, as `extra={"problem": kind}` (docs/technical-design.md).
-MARKS = ("setup", "work", "defect")
+# What a warning or an error means, as the code that logs it says with `extra={"problem": mark}`, or as the error it
+# carries says (errors.py). defect: Muxxy's own code is wrong. outside: another system, a sibling service included,
+# failed or did not answer. setup: a setting or permission a sysadmin fixes. work: one task's or goal's own failure.
+# person: Muxxy refused a person's request and told them why, which is never sent. The meaning decides what System
+# health does with it (health/rules.py), so every warning and error says one (tests/health/test_marks.py).
+DEFECT, OUTSIDE, SETUP, WORK, PERSON = "defect", "outside", "setup", "work", "person"
+MARKS = (SETUP, WORK, DEFECT, OUTSIDE, PERSON)
 # A task's or a goal's id in a message: what the problem is about.
 NAMED = re.compile(r"\b[tg]-[0-9a-f]{12}\b")
 # Where a setup problem is fixed, as `extra={"problem": "setup", "fix_at": ...}`: a console settings page
 # (`config:<kind>`), the GitHub App's permissions page, or a page outside Muxxy (an https address).
 FIX_AT = re.compile(r"^(config:[a-z][a-z_]*|github_app|https://\S+)$")
-# The event's version that also carries where a setup problem is fixed (`fix_at`).
-VERSION = 4
+# The event's version whose mark may say outside, beside where a setup problem is fixed (`fix_at`).
+VERSION = 5
 
 
 def where(record: logging.LogRecord) -> str:
@@ -68,10 +73,76 @@ def where(record: logging.LogRecord) -> str:
     return f"src{path[found:]}" if found >= 0 else path.rsplit("/", 1)[-1]
 
 
+# Exceptions that say another system, Muxxy's database included, did not answer: whatever block caught one.
+def _no_answer() -> tuple[type[BaseException], ...]:
+    found: list[type[BaseException]] = [TimeoutError, ConnectionError]
+    try:
+        import httpx
+
+        found.append(httpx.TransportError)
+    except ImportError:  # a process without the client has none of its errors
+        pass
+    try:
+        import psycopg
+        import psycopg_pool
+
+        found += [psycopg.OperationalError, psycopg_pool.PoolTimeout]
+    except ImportError:
+        pass
+    return tuple(found)
+
+
+# Exceptions only a mistake in Muxxy's own code raises, whatever block caught one.
+def _code_mistake() -> tuple[type[BaseException], ...]:
+    found: list[type[BaseException]] = [
+        KeyError, TypeError, AttributeError, IndexError, NameError, AssertionError, ZeroDivisionError, RecursionError,
+    ]  # fmt: skip
+    try:
+        import psycopg
+
+        found.append(psycopg.ProgrammingError)
+    except ImportError:
+        pass
+    return tuple(found)
+
+
+NO_ANSWER = _no_answer()
+CODE_MISTAKE = _code_mistake()
+
+
+def _carried(record: logging.LogRecord) -> BaseException | None:
+    """The exception a record carries: its exc_info, else the first exception among its values."""
+    if isinstance(record.exc_info, tuple) and isinstance(record.exc_info[1], BaseException):
+        return record.exc_info[1]
+    args = record.args if isinstance(record.args, tuple) else ()
+    return next((a for a in args if isinstance(a, BaseException)), None)
+
+
+def cause(found: BaseException | None) -> str | None:
+    """What an exception says of its cause by its type alone: outside for one that says another system did not
+    answer, defect for one only a mistake in Muxxy's code raises, None when its type does not say."""
+    if isinstance(found, NO_ANSWER):
+        return OUTSIDE
+    if isinstance(found, CODE_MISTAKE):
+        return DEFECT
+    return None
+
+
 def mark(record: logging.LogRecord) -> str | None:
-    """The kind the log call marked its problem with, or the kind of the error it carries (meta_harness.errors),
-    or None when it has neither."""
-    found = getattr(record, "problem", None) or errors.problem_of(record)
+    """What the record means, from what knows its cause best. The error it carries says first: one of the family
+    (meta_harness.errors) by its class, any other by its type when that says (`cause`), so a catch-all block marks a
+    database that did not answer and a KeyError each for its own. Then the mark its log call gave it. Then defect for
+    an exception no code caught, which a library logs (an API route's exception, logged by the server). None when it
+    says nothing: health/rules.py then waits for it to go on."""
+    given = getattr(record, "problem", None)
+    found = errors.problem_of(record)
+    if found == PERSON and given:
+        # A refusal a background pass met asked no person anything: the call says what it means there. A person's
+        # refused request is the API edge's line, which gives no mark of its own.
+        found = None
+    found = found or cause(_carried(record)) or given
+    if found is None and isinstance(record.exc_info, tuple) and isinstance(record.exc_info[1], Exception):
+        found = DEFECT
     return found if found in MARKS else None
 
 
@@ -110,6 +181,9 @@ def signature(record: logging.LogRecord) -> str:
 def reportable(record: logging.LogRecord) -> bool:
     """Whether a record is a problem the sysadmin is told of (the module's rule)."""
     if record.name.startswith(SKIPPED):
+        return False
+    if mark(record) == PERSON:
+        # Muxxy refused a person's request and told them why: theirs to change, never the sysadmin's.
         return False
     if record.levelno >= logging.ERROR:
         return True

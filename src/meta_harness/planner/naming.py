@@ -132,12 +132,14 @@ async def name_unnamed(tasks: Any, events: Any, namer: Namer | None = None) -> i
         except (NamingError, user_keys.NoKeys) as err:
             for task in batch:
                 _failed_at[task["id"]] = now
+            # Most often the model call failed (NamingError); a goal owner with no keys (NoKeys) is rarer.
             log.error(
                 "planner: could not name %d tasks of %s: %s. They show their titles until the next try, in %d minutes",
                 len(batch),
                 f"goal {goal_id}" if goal_id else "no goal",
                 err,
                 RETRY_SECONDS // 60,
+                extra={"problem": "outside"},
             )
             continue
         written = 0

@@ -2218,14 +2218,15 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   retry, at most once an hour. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the
   Health page.
 - **Error kinds** (`errors.py`): every error class derives from a kind, by who can fix it. `YoursToFix` (the person
-  changes the request) answers 422, or 404 for `NotThere` and 409 for `NotNow`, and is never retried. `SettingError`
-  (an admin or the user fixes a setting) answers 409, is never retried and marks a `setup` problem. `OutsideError`
-  (another system failed) answers 502 and leaves its kind to the health rules. `Fault` (Muxxy is wrong) answers 500
-  and marks a defect. `errors.answer` turns one into the API's answer, and `run_service/errors_interceptor.py` turns
+  changes the request) answers 422, or 404 for `NotThere` and 409 for `NotNow`, and is never retried. `YoursToFix` marks
+  a `person` problem, which is never sent. `SettingError` (an admin or the user fixes a setting) answers 409, is never
+  retried and marks a `setup` problem. `OutsideError` (another system failed) answers 502 and marks an `outside`
+  problem. `Fault` (Muxxy is wrong) answers 500 and marks a defect. `errors.answer` turns one into the API's answer, and `run_service/errors_interceptor.py` turns
   one into an activity's `ApplicationError`, keeping the type string recorded histories know. `tests/test_errors.py`
   fails a class outside the family.
 - **System health** (`health/`): version 2 of `service_problem` also says where the
-  problem was logged, the kind its log call marked (`extra={"problem": "setup"}`) and the tasks and goals it named.
+  problem was logged, what its log call says it means (`extra={"problem": "setup"}`) and the tasks and goals it named.
+  Version 5 lets that mark say `outside`.
   Version 3's signature (24 hex digits) includes the file the log call is in, with the older logger-and-template
   signature (16) as `template_signature`. A row keyed by an older one moves whole to its new signature before each
   ingest (`store.resign`), merging with a row already there; a version 2 event is kept under the signature version
@@ -2234,19 +2235,26 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   duplicates, since the older code keys rows and finds issues by the template signature again: fix forward.
   Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
-  A log call that knows its kind marks it (`extra={"problem": "setup"}` or `"work"`), and the mark wins, except a
-  `work` mark on a problem that named 10 or more tasks or goals in a week, which is a defect. One log line has one
-  mark, since a problem's mark is its newest sighting's (`tests/health/test_marks.py`). A `setup` call also names
-  where it is fixed, `extra={"problem": "setup", "fix_at": ...}`: `config:<kind>` (a console settings page),
-  `github_app` (the GitHub App's permissions page) or an https address outside Muxxy. Version 4 of `service_problem`
-  carries it, the row keeps it in `health_problem.fix_at`, and the card draws one button for it, first and
-  recommended (`health/destination.py`). A setup problem that names none keeps its card. Otherwise an outside system's
-  outage behind it makes it `outage`, and an unmarked warning that names a task or goal in every sighting, fewer than
-  3 different ones in a week, is `work`. Every other problem is a `defect`, every unmarked error included. A defect is
-  high while it happened `high.per_day` times in the last day (20), named `high.spread` tasks or goals in the last
-  day (3), or went `high.hours` hours with no hour free of it (6), or while the scheduler or the run service logged
-  it at ERROR in the last day. One the setting lines made high falls only after a day under all of them, so it never
-  flaps.
+  The cause decides the kind. Every warning and error log call says what it means (`problems.MARKS`,
+  `tests/health/test_marks.py`): `defect` (Muxxy's own code is wrong), `outside` (another system, a sibling service
+  included, failed or did not answer), `setup` (a sysadmin fixes a setting), `work` (a task's or goal's own failure)
+  or `person` (Muxxy refused a person's request, never sent). An error of the family carries its class's mark, which
+  wins over the call's, so one call that catches several kinds marks each for its own; an exception no code caught,
+  which a library logs, is a defect. One log line has one mark, since a problem's mark is its newest sighting's.
+  A `defect`, `setup` or `work` mark makes that kind, except a `work` mark on a problem that named 10 or more tasks
+  or goals in a week, which is a defect. Otherwise an outside system's outage behind it makes it `outage`, and an
+  unmarked warning that names a task or goal in every sighting, fewer than 3 different ones in a week, is `work`.
+  Another system's failure, and a line that says nothing, is an `outage` while it lasts: Muxxy retries it and waits
+  it out. It becomes a `defect` only while it goes on past the lines below, or did in the last day, since then Muxxy's
+  handling of it, its retries or its wait, is wrong. How loud a line is (ERROR or WARNING) decides neither its kind
+  nor its priority. A defect is high while it happened `high.per_day` times in the last day (20), named
+  `high.spread` tasks or goals in the last day (3), or went `high.hours` hours with no hour free of it (6), or while
+  a line marked `defect` named a task in the last day, which it stopped. One the setting lines made high falls only
+  after a day under all of them, so it never flaps.
+  A `setup` call also names where it is fixed, `extra={"problem": "setup", "fix_at": ...}`: `config:<kind>` (a
+  console settings page), `github_app` (the GitHub App's permissions page) or an https address outside Muxxy.
+  Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
+  button for it, first and recommended (`health/destination.py`). A setup problem that names none keeps its card.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing
@@ -2330,7 +2338,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   (`first_dismissed_at`), whose automatic goal ended with no merged fix (`auto_failed_at`), or that the health code
   logged or is about (its logger, a line under `health/` or `planner/health_api.py`, or a message naming System
   health) never starts on its own. A held start keeps the problem filed with why on its row (`auto_held`); each row
-  carries `auto_start` (starts, held with why, or none), which the Health page shows and Needs you asks about. An
+  carries `auto_start` (starts, held with why, or none), which the Health page shows and Needs you asks about. With
+  filing automatic too, a suggested high defect says it starts as well, since the sweep files it first: its card
+  fills no button and says Muxxy files its issue and starts a fix at its next pass (`store.final`, `moves.rank`). An
   unreadable kill switch or spend holds every start and is logged once per outage. Turning `auto_start` off starts
   nothing new and stops nothing running. A sysadmin goal's budget and
   repo come from the system, and its level changes as any goal's does: `store.update` refuses `max_usd`, `budget_mode`, `budget_overage_percent` and `repos`.
@@ -2341,7 +2351,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   the task policy; while filing is off, one `check_health` for the high
   defects nobody dismissed or filed; and a `check_health` for each problem with one of Muxxy's own systems in the
   last day.
-  `tests/health/test_marks.py` lists every warning and error with no mark, and fails when the list grows.
+  `tests/health/test_marks.py` fails a warning or an error that says nothing of what it means.
 - **Sysadmin goals** (`health/goals.py`): only this code makes one, for a kept problem and its issue picked by ref.
   Its owner and creator are `system`, a name the users' store and the edge refuse to any person. Its source is
   `system_health` and the problem's signature, and its page shows that problem's row above the board

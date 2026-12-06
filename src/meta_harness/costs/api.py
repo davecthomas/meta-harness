@@ -135,7 +135,8 @@ def harvest_all(
                         extra={"problem": "setup", "fix_at": BILLING_EXPORT_PAGE},
                     )
                 elif warn:
-                    log.warning("could not harvest %s costs: %s", source, err)
+                    # Most often the event service or BigQuery failing; a harvest of Muxxy's own rows rarely does.
+                    log.warning("could not harvest %s costs: %s", source, err, extra={"problem": "outside"})
                 else:
                     log.debug("could not harvest %s costs, again: %s", source, err)
                 store.failed(conn, source, str(err))
@@ -304,7 +305,7 @@ def register(
             except Exception as err:  # noqa: BLE001 - without them only these filters and breakdowns fail
                 if needed:
                     raise HTTPException(status_code=502, detail=f"could not read the tasks: {err}") from err
-                log.warning("could not read the tasks' labels and outcomes: %s", err)
+                log.warning("could not read the tasks' labels and outcomes: %s", err, extra={"problem": "outside"})
         if wanted:
             matching = {task_id for task_id, fact in known.items() if _matches(fact, wanted)}
             if "task" in filters:

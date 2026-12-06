@@ -1,25 +1,22 @@
-"""Every warning and error a service logs with no mark is listed, and the list never grows (VL-15200).
+"""Every warning and error a service logs says what it means (VL-15200, VL-15329).
 
-A problem with no mark is sorted by System health's rules, and an unmarked error is a defect Muxxy may file and
-fix (docs/technical-design.md). A log call that knows its kind says so, `extra={"problem": "setup"}` or
-`"work"`, so new code marks it. unmarked_log_calls.json lists the calls there were with no mark, by file and
-the start of their message. A call the list lacks fails, even in a change that removes another. A listed call
-that is gone fails nothing, so parallel changes never meet in the list; this tidies it:
-
-    HEALTH_MARKS_WRITE=1 uv run pytest -q tests/health/test_marks.py
+System health decides from that meaning whether a problem is a defect Muxxy files and fixes, a failure of another
+system it waits out, a setting, a task's own failure, or a person's refused request (problems.MARKS,
+health/rules.py). Only the code that logs a line knows which, so each warning and error log call says so,
+`extra={"problem": "outside"}`, and a call with no mark fails here. EXEMPT names the calls whose mark is the error
+they carry (errors.problem_of), with why.
 """
 
 import ast
-import json
-import os
-from collections import Counter
 from pathlib import Path
 
 from meta_harness import problems
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "meta_harness"
-LISTED = Path(__file__).with_name("unmarked_log_calls.json")
+# The calls marked by the error of the family they carry, whatever its kind: the API edge's log of the error it
+# answered with.
+EXEMPT = {"src/meta_harness/errors.py: %s %s answered %s: %s"}
 LEVELS = ("warning", "error", "exception", "critical")
 # How much of a message names its call in the list: enough to tell calls apart, short enough to survive edits.
 NAMED = 60
@@ -85,20 +82,13 @@ def unmarked() -> list[str]:
     return sorted(found)
 
 
-def test_no_change_adds_a_warning_or_an_error_with_no_mark():
-    found = unmarked()
-    if os.environ.get("HEALTH_MARKS_WRITE"):
-        LISTED.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8")
-    listed = Counter(json.loads(LISTED.read_text(encoding="utf-8")))
-    added = sorted((Counter(found) - listed).elements())
-    gone = sorted((listed - Counter(found)).elements())
-    assert not added, (
-        "these log calls have no problem mark. Mark each with extra={'problem': 'setup'} or 'work' when it knows "
-        f"its kind (docs/technical-design.md), or say why it is a defect: {added}"
+def test_every_warning_and_error_says_what_it_means():
+    found = [call for call in unmarked() if call not in EXEMPT]
+    assert not found, (
+        "these log calls say nothing of what their problem means, so System health cannot tell whether Muxxy's code "
+        "is at fault. Mark each with extra={'problem': ...}: defect, outside, setup, work or person "
+        f"(problems.MARKS, docs/technical-design.md): {found}"
     )
-    # A call gone from src/ is no failure: a change that rewords or removes one outside its own paths would
-    # otherwise edit this list beside every other change doing the same. HEALTH_MARKS_WRITE=1 tidies it.
-    del gone
 
 
 def test_a_marked_call_is_left_out():

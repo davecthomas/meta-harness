@@ -759,6 +759,7 @@ def create_app(
                         request.url.path,
                         type(err).__name__,
                         err,
+                        extra={"problem": "outside"},
                     )
                     return JSONResponse(
                         {
@@ -775,6 +776,7 @@ def create_app(
                         waited,
                         type(err).__name__,
                         err,
+                        extra={"problem": "outside"},
                     )
                     return private(
                         JSONResponse(
@@ -790,6 +792,7 @@ def create_app(
                     type(err).__name__,
                     err,
                     pause,
+                    extra={"problem": "outside"},
                 )
                 await asyncio.sleep(pause)
                 waited += pause
@@ -841,7 +844,7 @@ def create_app(
             found.raise_for_status()
             page = str(found.json()["html"])
         except (httpx.HTTPError, ValueError, KeyError) as err:
-            log.error("the %s page could not be read from the planner: %s", name, err)
+            log.error("the %s page could not be read from the planner: %s", name, err, extra={"problem": "outside"})
             return HTMLResponse(
                 "<!doctype html><title>Muxxy</title><p>Muxxy is updating and this page is not back yet. "
                 "Reload it in a minute.</p>",

@@ -38,11 +38,13 @@ def _seen(level: str, *named: str) -> rules.Sighting:
 def test_a_defect_only_for_how_many_tasks_shared_it_is_told_apart():
     """Production's four, 2026-12-05: unmarked warnings, each naming a task, that named three or more in a week."""
     three = [_seen("WARNING", "t-1"), _seen("WARNING", "t-2"), _seen("WARNING", "t-3")]
-    assert rules.kind(None, three, False) == rules.DEFECT and rules.shared(None, three)
+    now = three[0].at
+    assert rules.kind(None, three, False, now=now) == rules.DEFECT and rules.shared(None, three)
     # Two tasks: still their own work, so nothing is shared.
-    assert rules.kind(None, three[:2], False) == rules.WORK and not rules.shared(None, three[:2])
-    # An error, a line that names nothing, and a line its call marked a defect are Muxxy's own faults.
-    assert not rules.shared(None, [*three, _seen("ERROR", "t-4")])
+    assert rules.kind(None, three[:2], False, now=now) == rules.WORK and not rules.shared(None, three[:2])
+    # How loud a line is says nothing: an error naming a task is shared like a warning.
+    assert rules.shared(None, [*three, _seen("ERROR", "t-4")])
+    # A line that names nothing, and a line its call marked a defect, are Muxxy's own faults.
     assert not rules.shared(None, [*three, _seen("WARNING")])
     assert not rules.shared(rules.DEFECT, three)
     # A line marked work is shared from ten names up, as `kind` makes it a defect.

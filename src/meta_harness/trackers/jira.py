@@ -353,6 +353,7 @@ class JiraTracker:
                 value,
                 ", ".join(names),
                 "be created" if setting == "issue_type" else "move to it",
+                extra={"problem": "setup"},
             )
 
     def _project(self) -> str:
@@ -397,7 +398,14 @@ class JiraTracker:
                 method, f"{site.site}/rest/api/2{path}", auth=(self.email, self.token), **kwargs
             )
         except httpx.HTTPError as err:
-            log.warning("Jira did not answer %s %s (%s: %s)", method, path, type(err).__name__, err or "no reply")
+            log.warning(
+                "Jira did not answer %s %s (%s: %s)",
+                method,
+                path,
+                type(err).__name__,
+                err or "no reply",
+                extra={"problem": "outside"},
+            )
             raise TrackerError(
                 "Jira did not answer after several tries, so the request may or may not have gone through. "
                 "Check in Jira before you try again; Admin, Logs shows each attempt.",
@@ -490,7 +498,12 @@ class JiraTracker:
                     except TrackerError as err:
                         # What is kept still answers, and the next lookup tries again.
                         shared.failed[key] = str(err)
-                        log.warning("Jira: the open issues of %s could not be read again: %s", key[2], err)
+                        log.warning(
+                            "Jira: the open issues of %s could not be read again: %s",
+                            key[2],
+                            err,
+                            extra={"problem": "outside"},
+                        )
                     finally:
                         under_way.pop(key, None)
 
@@ -620,7 +633,10 @@ class JiraTracker:
                 if err.status != 400 or "parent" not in str(err).lower():
                     raise
                 log.warning(
-                    "Jira refused %s as the parent of a new issue, so it is created without one: %s", parent, err
+                    "Jira refused %s as the parent of a new issue, so it is created without one: %s",
+                    parent,
+                    err,
+                    extra={"problem": "setup"},
                 )
                 made = await self._call("POST", "/issue", json={"fields": fields})
         else:
@@ -632,7 +648,10 @@ class JiraTracker:
         except TrackerError as err:
             # The issue exists; raising would leave it unrecorded, so build it from what was sent.
             log.warning(
-                "Jira issue %s was created but not read back, so it is built from the request: %s", made["key"], err
+                "Jira issue %s was created but not read back, so it is built from the request: %s",
+                made["key"],
+                err,
+                extra={"problem": "outside"},
             )
             return self._issue({"key": made["key"], "fields": fields})
 

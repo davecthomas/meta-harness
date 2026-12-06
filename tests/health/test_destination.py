@@ -61,4 +61,8 @@ def test_the_registered_schemas_hold_version_4_beside_the_older_ones():
     assert {1, 2, 3, 4} <= versions
     newest = next(t for t in types.REGISTRY if t.name == "service_problem" and t.schema_version == 4)
     assert "fix_at" in newest.json_schema["properties"]
-    assert problems.VERSION == 4
+    # Version 5 keeps fix_at, and its mark may say outside (VL-15329).
+    sent = next(t for t in types.REGISTRY if t.name == "service_problem" and t.schema_version == 5)
+    assert "fix_at" in sent.json_schema["properties"]
+    assert "outside" in sent.json_schema["properties"]["mark"]["enum"]
+    assert problems.VERSION == 5

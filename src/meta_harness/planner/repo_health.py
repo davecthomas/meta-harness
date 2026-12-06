@@ -174,7 +174,9 @@ def gather(
         try:
             its_tasks = tasks.list(None, goal["id"], None)
         except Exception as err:  # noqa: BLE001 - one goal's tasks unread: its repos are still listed
-            log.warning("repo health: could not list goal %s's tasks: %s", goal["id"], err)
+            log.warning(
+                "repo health: could not list goal %s's tasks: %s", goal["id"], err, extra={"problem": "outside"}
+            )
             its_tasks = []
         for task in its_tasks:
             by_task[task["id"]] = task

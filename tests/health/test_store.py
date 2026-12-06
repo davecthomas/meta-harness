@@ -83,7 +83,7 @@ def test_a_sweep_works_out_kinds_and_priority_and_forgets_what_is_older_than_a_w
     events = Events(
         [
             problem(1, 1, "sig-work", named=["t-61885281a206"], logger="l", path="p", line=1),
-            problem(2, 1, "sig-loud", level="ERROR", count=30, named=[], logger="l", path="p", line=2),
+            problem(2, 1, "sig-loud", level="ERROR", count=30, named=[], logger="l", path="p", line=2, mark="defect"),
             problem(3, 1, "sig-setup", mark="setup", named=[], logger="l", path="p", line=3),
             problem(4, 24 * 9, "sig-old", named=[], logger="l", path="p", line=4),
         ]
@@ -396,8 +396,8 @@ def test_a_problem_says_what_the_tasks_it_named_spent(conn, monkeypatch):
 def test_a_preview_says_which_defects_other_lines_would_make_high_and_saves_nothing(conn):
     events = Events(
         [
-            problem(1, 1, "sig-five", count=5, named=[], logger="l", path="p", line=1),
-            problem(2, 1, "sig-one", named=[], logger="l", path="p", line=2),
+            problem(1, 1, "sig-five", count=5, named=[], logger="l", path="p", line=1, mark="defect"),
+            problem(2, 1, "sig-one", named=[], logger="l", path="p", line=2, mark="defect"),
             problem(3, 1, "sig-work", count=50, named=["t-61885281a206"], logger="l", path="p", line=3),
         ]
     )
@@ -421,7 +421,17 @@ def test_a_preview_says_which_defects_other_lines_would_make_high_and_saves_noth
 def test_a_warning_three_tasks_shared_is_kept_as_a_pattern_and_offers_no_fix(conn):
     events = Events(
         [problem(n, n, "sig-shared", named=[f"t-{n}"], message=f"task t-{n} is review_unresolved") for n in (1, 2, 3)]
-        + [problem(4, 1, "sig-own", level="ERROR", named=[], message="the planner could not read its settings")]
+        + [
+            problem(
+                4,
+                1,
+                "sig-own",
+                level="ERROR",
+                named=[],
+                message="the planner could not read its settings",
+                mark="defect",
+            )
+        ]
     )
     store.ingest(conn, events)
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}

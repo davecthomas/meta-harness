@@ -202,7 +202,14 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             its_tasks = tasks.list(None, goal["id"], None)
             needs = of_goal(goal, its_tasks)
         except Exception as err:  # noqa: BLE001 - one goal's trouble does not hide the others' needs
-            log.warning("could not read what goal %s needs: %s: %s", goal["id"], type(err).__name__, err)
+            # Most often the task API did not answer.
+            log.warning(
+                "could not read what goal %s needs: %s: %s",
+                goal["id"],
+                type(err).__name__,
+                err,
+                extra={"problem": "outside"},
+            )
             continue
         found += [{**need, "goal": title} for need in needs]
         try:
@@ -218,7 +225,9 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     try:
         alone = [t for t in tasks.held_by("operator") if not t.get("goal_id")]
     except Exception as err:  # noqa: BLE001 - the goals' needs are still the answer
-        log.warning("could not read the tasks of no goal that wait on the operator: %s", err)
+        log.warning(
+            "could not read the tasks of no goal that wait on the operator: %s", err, extra={"problem": "outside"}
+        )
         alone = []
     for task in alone:
         found += [{**need, "goal": ""} for need in actions.for_task(task)]
@@ -226,7 +235,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
         try:
             found += [{**need, "goal": ""} for need in actions.for_settings(settings_reports(events))]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
-            log.warning("could not read the services' settings reports: %s", err)
+            log.warning("could not read the services' settings reports: %s", err, extra={"problem": "outside"})
             found += [{**n, "goal": ""} for n in _unreadable("settings reports", err)]
     if owners.asking_admin():
         try:

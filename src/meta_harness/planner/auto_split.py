@@ -146,7 +146,12 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
         try:
             candidates += await asyncio.to_thread(_too_large_for_a_run, goal["id"], tasks, events)
         except TaskApiError as err:
-            log.warning("goal %s: could not read its failed tasks to split them: %s", goal["id"], err)
+            log.warning(
+                "goal %s: could not read its failed tasks to split them: %s",
+                goal["id"],
+                err,
+                extra={"problem": "outside"},
+            )
     for link, failed_task in candidates:
         tried = await asyncio.to_thread(ledger.tries_for_issue, link["ref"], REMEDY)
         if tried >= most:
@@ -199,7 +204,12 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
                 await asyncio.to_thread(tasks.set_status, failed_task, "closed", reason)
             except TaskApiError as err:
                 log.warning(
-                    "goal %s: split %s, and could not close its task %s: %s", goal["id"], link["ref"], failed_task, err
+                    "goal %s: split %s, and could not close its task %s: %s",
+                    goal["id"],
+                    link["ref"],
+                    failed_task,
+                    err,
+                    extra={"problem": "outside"},
                 )
         await _record(
             events,
@@ -221,7 +231,14 @@ def _still_held(goal_id: str, ref: str) -> bool:
 
 
 async def _failed(events: Any, goal: dict, link: dict, record: dict, tried: int, most: int, err: Exception) -> None:
-    log.warning("goal %s: could not split %s itself: %s. It waits for an operator", goal["id"], link["ref"], err)
+    # Most often the model or the tracker failed (SplitError, TrackerError, a 502 SplitRefused).
+    log.warning(
+        "goal %s: could not split %s itself: %s. It waits for an operator",
+        goal["id"],
+        link["ref"],
+        err,
+        extra={"problem": "outside"},
+    )
     await _record(
         events,
         {

@@ -256,13 +256,21 @@ class Supervisor:
         try:
             health = await self.health()
         except Exception as err:  # noqa: BLE001 - nothing waits on a guess
-            log.warning("which outside systems are down could not be read, so all are taken as up: %s", err)
+            log.warning(
+                "which outside systems are down could not be read, so all are taken as up: %s",
+                err,
+                extra={"problem": "outside"},
+            )
             health = outside.Health()
         if self.actions_down is not None:
             try:
                 down = bool(await self.actions_down())
             except Exception as err:  # noqa: BLE001 - an unread status page reads as up
-                log.warning("whether GitHub Actions is down could not be read, so it is taken as up: %s", err)
+                log.warning(
+                    "whether GitHub Actions is down could not be read, so it is taken as up: %s",
+                    err,
+                    extra={"problem": "outside"},
+                )
                 down = False
             health = outside.Health(health)
             health["github_actions"] = outside.State("github_actions", down=down, source=outside.STATUS_PAGE)
@@ -661,7 +669,14 @@ class Supervisor:
         try:
             await asyncio.to_thread(ledger.write, record)
         except Exception as err:  # noqa: BLE001 - the remedy was applied; only its record is missing
-            log.error("task %s: could not record remedy %s: %s", record["task_id"], record["remedy"], err)
+            # Most often a row the database refuses, which only a code change fixes; a database outage is rarer.
+            log.error(
+                "task %s: could not record remedy %s: %s",
+                record["task_id"],
+                record["remedy"],
+                err,
+                extra={"problem": "defect"},
+            )
         payload = {k: record[k] for k in ("situation", "remedy", "try", "outcome", "because", "did", "next")}
         payload["of"] = record["of"] or 0
         if record.get("error"):
@@ -738,7 +753,7 @@ def reviews_seen(events: Events, task_id: str) -> Reviews:
     try:
         found = events.read(0, 500, task_id=task_id, event_type="pull_request_reviewed").get("events") or []
     except Exception as err:  # noqa: BLE001 - unread is the same as none
-        log.warning("task %s: its reviews could not be read: %s", task_id, err)
+        log.warning("task %s: its reviews could not be read: %s", task_id, err, extra={"problem": "outside"})
         return Reviews()
     verdicts = [e.get("payload") or {} for e in found]
     if not verdicts:

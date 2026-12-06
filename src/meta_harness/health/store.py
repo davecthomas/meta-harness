@@ -77,6 +77,9 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
     named = payload.get("named")
     named = sorted({str(n) for n in named}) if isinstance(named, list) else sorted(set(problems.NAMED.findall(message)))
     mark = payload.get("mark") if payload.get("mark") in problems.MARKS else None
+    if mark == problems.PERSON:
+        # A person's request Muxxy refused is theirs to change: the reporter never sends one, and none is kept.
+        return
     second = "logger" in payload
     named_fix = payload.get("fix_at")
     fix_at = named_fix if isinstance(named_fix, str) and problems.FIX_AT.match(named_fix) else None
@@ -374,9 +377,9 @@ def _worked(
     """Works out one problem's kind, priority and state again, keeps what changed, and updates the row in place.
     A kind a sysadmin chose wins over the rules'. may_rise: whether a rise to high may end a timed dismissal. Only
     a sweep's new sightings may: a kind changed by hand never lifts a dismissal."""
-    of_kind = problem.get("kind_chosen") or rules.kind(problem["mark"], seen, behind)
     was = rules.Priority(problem["priority"], problem["high_by"], problem["quiet_since"])
-    now_is = rules.priority(of_kind, seen, lines, now, was)
+    of_kind = problem.get("kind_chosen") or rules.kind(problem["mark"], seen, behind, lines, now, was)
+    now_is = rules.priority(of_kind, seen, lines, now, was, problem["mark"])
     dismissal = rules.Dismissal(problem.get("dismissed_until")) if problem["state"] == rules.DISMISSED else None
     rose = may_rise and now_is.priority == rules.HIGH and was.priority != rules.HIGH
     state = rules.state(
@@ -465,10 +468,19 @@ def sweep(
                 ingest(conn, events)
             except Exception as err:  # noqa: BLE001 - what is already kept is still worked out below
                 # The event service's own reads retry and log their failure; this says what it held up.
-                log.warning("system health read no new problems this pass: %s. The next pass reads them", err)
+                log.warning(
+                    "system health read no new problems this pass: %s. The next pass reads them",
+                    err,
+                    extra={"problem": "outside"},
+                )
             refresh(conn, outage, lines, suggestions=suggestions)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
-        log.error("system health could not be worked out this pass: %s. It is tried again at the next", err)
+        # Most often the rules or the rows Muxxy keeps, which only a code change fixes; a database outage is rarer.
+        log.error(
+            "system health could not be worked out this pass: %s. It is tried again at the next",
+            err,
+            extra={"problem": "defect"},
+        )
 
 
 class NotFound(errors.NotThere, LookupError):
@@ -604,6 +616,17 @@ PATTERN = (
 )
 
 
+def _files_itself(problem: dict[str, Any]) -> bool:
+    """Whether the sweep files this problem's issue itself (filing._due): a suggested high defect, no pattern, whose
+    last automatic filing did not fail."""
+    return (
+        problem["state"] == rules.SUGGESTED
+        and problem["kind"] == rules.DEFECT
+        and problem["priority"] == rules.HIGH
+        and not problem.get("filing_error")
+    )
+
+
 def pattern(problem: dict[str, Any]) -> bool:
     """Whether the problem is a pattern across tasks: a task's own failure that became a defect only because it
     named many tasks or goals in a week (rules.shared, kept as shared_work), with no kind a sysadmin chose. On
@@ -683,11 +706,12 @@ def attention(problem: dict[str, Any]) -> bool:
     return failed or problem["kind"] == rules.SETUP or ours or loud or offers
 
 
-def final(problem: dict[str, Any], filing_off: bool, fixing_off: str, auto: str) -> None:
+def final(problem: dict[str, Any], filing_off: bool, fixing_off: str, auto: str, filing_auto: bool = False) -> None:
     """The problem as the Health page shows it now: the buttons and automatic start the settings leave it, and
     whether it needs the sysadmin, which only those decide. filing_off: nothing is filed now. fixing_off: why
-    nothing is started now, or "". auto: the auto_start setting, off while nothing may start. Every problem the page
-    serves goes through here. next_step: what happens next, beside a summary (health/summary.py)."""
+    nothing is started now, or "". auto: the auto_start setting, off while nothing may start. filing_auto: the sweep
+    files suggested high defects itself, so with auto high one starts on its own too, filed first. Every problem the
+    page serves goes through here. next_step: what happens next, beside a summary (health/summary.py)."""
     # A defect the sysadmin may file offers Fix it too: one press files it, then starts its goal. A filed one offers
     # it by its own rule (buttons).
     fixable = (
@@ -709,6 +733,9 @@ def final(problem: dict[str, Any], filing_off: bool, fixing_off: str, auto: str)
     elif fixable:
         at = problem["buttons"].index("file_issue") + 1 if "file_issue" in problem["buttons"] else 0
         problem["buttons"].insert(at, "fix_it")
+        if auto == "high" and filing_auto and _files_itself(problem):
+            why = auto_hold(problem) or ""
+            problem["auto_start"] = {"state": "held", "why": why} if why else {"state": "starts", "why": ""}
     problem["attention"] = attention(problem)
     problem["next_step"] = next_step(problem) if problem["summary"] else ""
 
@@ -858,6 +885,8 @@ def next_step(problem: dict[str, Any]) -> str:
             return "Many tasks ended this way, so a person fixes it. File issue files it for them."
         return "Many tasks ended this way, so a person fixes it from its issue."
     if (problem.get("auto_start") or {}).get("state") == "starts":
+        if problem["state"] == rules.SUGGESTED:
+            return "Muxxy files its issue and starts a fix on its own at its next pass."
         return "Muxxy starts a fix on its own at its next pass."
     if problem.get("filing_error"):
         return "Filing its issue failed. A sysadmin can file it again here."
