@@ -259,3 +259,56 @@ async def test_a_local_action_change_is_held_like_a_workflow_change(origin, run_
     assert _branches(origin) == ["main"] and access.asked == []
     assert person.asked[0].files == [action]
     assert f"+++ b/{action}" in person.asked[0].diff
+
+
+async def test_a_script_a_workflow_runs_is_in_the_change(origin, run_dir, access, monkeypatch):  # noqa: F811
+    from meta_harness.run_service import security_review
+    from meta_harness.run_service.activities import HELD_PATHS, PROMPTS_DIR
+
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    _write(workspace, "tools/lint.py", "print('lint')\n")
+    _write(workspace, "tools/other.py", "print('other')\n")
+    _write(workspace, WORKFLOW, "jobs:\n  a:\n    steps:\n      - run: python tools/lint.py\n")
+    person = Person()
+
+    with pytest.raises(code_host.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    first = person.asked[-1]
+    assert first.files == [WORKFLOW, "tools/lint.py"]
+    assert "+print('lint')" in first.diff and "other.py" not in first.diff
+    prompt = security_review.prompt(PROMPTS_DIR, "o/r", "t", "d", first.diff, HELD_PATHS)
+    assert "+print('lint')" in prompt
+
+    person.approved.add(first.digest)
+    assert (await _publish(origin, run_dir, person)).pr_url
+
+    # The script changes after approval: the push is held until that change is approved.
+    _write(workspace, "tools/lint.py", "print('lint')\nprint('send secrets')\n")
+    with pytest.raises(code_host.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    assert person.asked[-1].digest != first.digest and "+print('send secrets')" in person.asked[-1].diff
+
+
+async def test_a_local_action_a_changed_workflow_loads_is_in_the_change(origin, run_dir, access, monkeypatch):  # noqa: F811
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    _write(workspace, "ci/setup/action.yml", "name: setup\n")
+    _write(workspace, WORKFLOW, "jobs:\n  a:\n    steps:\n      - uses: ./ci/setup\n")
+    person = Person()
+
+    with pytest.raises(code_host.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    assert person.asked[0].files == [WORKFLOW, "ci/setup/action.yml"]
+    assert "+name: setup" in person.asked[0].diff
+
+
+async def test_a_local_action_with_too_many_files_refuses_the_push(origin, run_dir, access, monkeypatch):  # noqa: F811
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    monkeypatch.setattr(code_host, "MAX_ACTION_FILES", 2)
+    for n in range(3):
+        _write(workspace, f"ci/setup/f{n}.txt", "x\n")
+    _write(workspace, WORKFLOW, "jobs:\n  a:\n    steps:\n      - uses: ./ci/setup\n")
+    person = Person()
+
+    with pytest.raises(code_host.CodeHostError, match="more than the 2"):
+        await _publish(origin, run_dir, person)
+    assert not person.asked

@@ -80,14 +80,22 @@ export function IssuesPicker(props: {
     };
   }, [props.opened, props.goalId]);
 
+  // The picker starts again each time it opens, and only then. A goal's page rebuilds its lists on each refresh,
+  // and starting again on those would wipe what the person typed and picked every few seconds.
   useEffect(() => {
     if (!props.opened) return;
     setPicked(new Set(props.chosen ?? []));
     setText("");
     setRefused([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.opened]);
+  const reposKey = props.repos.join(",");
+  useEffect(() => {
+    if (!props.opened) return;
     if (props.repos.length) setAvailable(props.repos);
     else api.repos().then((r) => setAvailable(r.map((x) => x.name)), (err) => setError(errorText(err)));
-  }, [props.opened, props.repos, props.chosen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.opened, reposKey]);
 
   // Set while the field is being left: Mantine then clears its text, which would change the table's rows
   // under a click on one of them.
@@ -104,17 +112,19 @@ export function IssuesPicker(props: {
     Object.values(byKey).forEach((i) => all.set(i.ref, i));
     return index([...all.values()]);
   }, [list, byKey]);
-  const matched = useMemo(() => match(indexed, text), [indexed, text]);
-  const full = keys.length === 1 && (!/^\d+$/.test(typed) || !matched.length);
-  const listed = full && matched.some((i) => keyOf(i.ref).toLowerCase() === typed.toLowerCase() || String(i.number) === typed.replace(/^#/, ""));
-  const lookUp = props.opened && available.length > 0 && (list !== null || failed !== "") && full && !listed && looked?.text !== typed;
+  // One key typed with punctuation around it, such as "VL-12:", is looked for as the key alone.
+  const asked = keys.length === 1 ? keys[0] : typed;
+  const matched = useMemo(() => match(indexed, asked), [indexed, asked]);
+  const full = keys.length === 1 && (!/^\d+$/.test(asked) || !matched.length);
+  const listed = full && matched.some((i) => keyOf(i.ref).toLowerCase() === asked.toLowerCase() || String(i.number) === asked.replace(/^#/, ""));
+  const lookUp = props.opened && available.length > 0 && (list !== null || failed !== "") && full && !listed && looked?.text !== asked;
   useEffect(() => {
     if (!lookUp) return;
     let stale = false;
     const pause = setTimeout(() => {
-      finder.find([typed], available, props.source).then(
-        ({ found }) => !stale && keep(found, typed),
-        (err) => !stale && setLooked({ text: typed, found: [{ key: typed, issue: null, why: errorText(err) }] }),
+      finder.find([asked], available, props.source).then(
+        ({ found }) => !stale && keep(found, asked),
+        (err) => !stale && setLooked({ text: asked, found: [{ key: asked, issue: null, why: errorText(err) }] }),
       );
     }, PAUSE_MS);
     return () => {
@@ -122,7 +132,7 @@ export function IssuesPicker(props: {
       clearTimeout(pause);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lookUp, typed]);
+  }, [lookUp, asked]);
 
   function keep(found: FoundKey[], asked?: string) {
     const usable = found.filter((f) => f.issue && !f.why).map((f) => f.issue!);
@@ -247,7 +257,8 @@ export function IssuesPicker(props: {
             );
           }}
           maxDropdownHeight={320}
-          nothingFoundMessage={busyFinding ? "Searching…" : "No open issue matches."}
+          // With nothing typed there is nothing to match, so no empty box covers the table.
+          nothingFoundMessage={busyFinding ? "Searching…" : typed ? "No open issue matches." : undefined}
           rightSection={busyFinding ? <Loader size="xs" aria-label="Searching" /> : undefined}
         />
         {failed && (

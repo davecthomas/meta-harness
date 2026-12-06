@@ -46,6 +46,9 @@ test("text is keys only when every part is one", () => {
   expect(keysIn("VL-1, vl-2\n#3 o/r#4 VL-1")).toEqual(["VL-1", "vl-2", "#3", "o/r#4"]);
   expect(keysIn("fix VL-1")).toEqual([]);
   expect(keysIn(" ")).toEqual([]);
+  // Copied from a sentence: the punctuation around a key is no part of it.
+  expect(keysIn("VL-15301:")).toEqual(["VL-15301"]);
+  expect(keysIn("(VL-1), VL-2.")).toEqual(["VL-1", "VL-2"]);
 });
 
 test("keys among words are full keys: never a bare number, and a Jira key in capitals", () => {

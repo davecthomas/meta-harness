@@ -2352,6 +2352,10 @@ def create_app(
             "plans_every_goal": planning.plans_every_goal(),
             # Where a plan's new tasks go unless the operator says otherwise at approval.
             "track_new_tasks": planning.tracks_new_tasks(),
+            # Whether a new goal's plans are reviewed unless its creator says otherwise, by autonomy level.
+            "plan_review_default": {
+                level: plan_review.default_for(level) for level in ("ask", "standard", "full", "yolo")
+            },
         }
 
     def tell_running(goal_id: str, when: str, who: str) -> None:

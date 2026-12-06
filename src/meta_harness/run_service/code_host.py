@@ -192,11 +192,60 @@ async def workflow_change(git_dir: Path, workspace: Path, base: str, commit: str
     if not raw:
         return None
     shown = ("--text", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color")
-    return WorkflowChange(
-        digest=hashlib.sha256(raw.encode()).hexdigest(),
-        files=[line.split("\t", 1)[1] for line in raw.splitlines()],
-        diff=await _git(git_dir, workspace, "diff", *shown, span, "--", *where),
-    )
+    files = [line.split("\t", 1)[1] for line in raw.splitlines()]
+    diff = await _git(git_dir, workspace, "diff", *shown, span, "--", *where)
+    digest = hashlib.sha256(raw.encode())
+    # What the changed workflows run is part of the change: a script they call has the workflow's permissions.
+    called = await _called_files(git_dir, workspace, commit, raw, set(files))
+    if called:
+        tree = await _git(
+            git_dir, workspace, "ls-tree", "-r", "-z", commit, "--", *[f":(top,literal){c}" for c in called]
+        )
+        digest.update(b"\0called\0" + tree.encode())
+        changed = await _git(git_dir, workspace, "diff", *shown, span, "--", *[f":(top,literal){c}" for c in called])
+        diff += f"\n\nFiles the changed workflows run:\n{chr(10).join(called)}\n\n{changed}"
+        files += called
+    return WorkflowChange(digest=digest.hexdigest(), files=files, diff=diff)
+
+
+# What a `uses: ./...` step loads: a path in the repo, with `./` alone meaning the repo's root.
+LOCAL_USES = re.compile(r"""\buses:\s*['"]?(\./[^\s'"#]*)""")
+# The most files one local action adds to a change. A bigger action refuses the push.
+MAX_ACTION_FILES = 200
+
+
+async def _called_files(git_dir: Path, workspace: Path, commit: str, raw: str, already: set[str]) -> list[str]:
+    """The repo files the changed workflow files run, as they are in the commit: local scripts a step names, and
+    the files of each local action loaded with `uses: ./`. Any word of a workflow that is the path of a file in
+    the repo counts, so a script named in a quoted or chained command is found too."""
+    texts: list[str] = []
+    for line in raw.splitlines():
+        meta, path = line.split("\t", 1)
+        if meta.split()[-1].startswith("D") or not path.startswith(WORKFLOWS_DIR + "/"):
+            continue
+        texts.append(await _git(git_dir, workspace, "show", f"{commit}:{path}"))
+    if not texts:
+        return []
+    listing = await _git(git_dir, workspace, "ls-tree", "-r", "-z", "--name-only", commit)
+    tree = {name for name in listing.split("\0") if name}
+    found: set[str] = set()
+    for text in texts:
+        for word in re.split(r"""[\s'"=;&|()<>`$,{}\[\]]+""", text):
+            name = word.removeprefix("./")
+            if name in tree:
+                found.add(name)
+        for used in LOCAL_USES.findall(text):
+            folder = used.removeprefix("./").strip("/")
+            prefix = f"{folder}/" if folder else ""
+            inside = sorted(n for n in tree if n.startswith(prefix) and (folder or "/" not in n))
+            if folder and len(inside) > MAX_ACTION_FILES:
+                raise CodeHostError(
+                    f"the local action {used} has {len(inside)} files, more than the {MAX_ACTION_FILES} an approval"
+                    " can cover, so the push is refused",
+                    retryable=False,
+                )
+            found.update(inside if folder else [n for n in inside if n in ("action.yml", "action.yaml")])
+    return sorted(found - already)
 
 
 @cache
@@ -1016,7 +1065,7 @@ async def security_alerts(repo: str) -> list[dict[str, Any]]:
                     repo,
                     err,
                     remedy,
-                    extra={"problem": "setup"},
+                    extra={"problem": "setup", "fix_at": "github_app"},
                 )
                 continue
             failed.append((kind, err))
@@ -1460,6 +1509,12 @@ async def changed_lines(repo: str, since: str, head_sha: str) -> dict[str, list[
 
 
 _HEAD_LINE = re.compile(r"^head: (\S+)(?: at (\S*))?$", re.MULTILINE)
+
+
+def recorded_head(pr_record: Path) -> str:
+    """The branch a local repo's pull request record names as its head, else \"\"."""
+    found = _HEAD_LINE.search(pr_record.read_text(encoding="utf-8")) if pr_record.exists() else None
+    return found.group(1) if found else ""
 
 
 async def _merged_into(repo: str, base: str, commit: str | None) -> bool:

@@ -458,8 +458,10 @@ GitHub closes an issue through the pull request's `Closes` line.
 
 While a task works, `planner/tracker_progress.py` tells its Jira issue each change once, keyed on the issue's saved
 progress. Started, a pull request opened, in review, done, failed and canceled each post one comment. A comment names
-the task's branch and its pull request once it has them. A pull request that opens while the issue is In Progress is
-told then, with the issue left In Progress. A new pull request after the task starts over is told again. Each write
+the task's branch and its pull request once it has them. The first sweep after a task's pull request opens links it
+(`link_pull_request`) and comments once, "A pull request is open: <address>. Muxxy is reviewing it.", with the issue
+left In Progress. This holds whether Muxxy merges the pull request or a person is needed, and the saved progress
+records the pull request so it goes out once. A new pull request after the task starts over is told again. Each write
 links the branch (`link_branch`) and the pull request, at every level of autonomy.
 
 `WithOwn` (`trackers/router.py`) sends progress comments, status changes and pull request links only to a tracker
@@ -506,6 +508,11 @@ split gets the goal's resolved assignee. It does not copy the parent issue's ass
 assigned the parent by hand. An issue a goal takes in is assigned when its task starts, only if it has no assignee
 (`assign_started`). An issue that already has one keeps it. That includes an issue assigned to Muxxy's own Jira account:
 Muxxy keeps that assignee and assigns no one else.
+
+A split issue's own task never starts, because its parts run in its place. So Muxxy assigns the original to the same
+person as its parts, if it has no assignee, right after the split creates the parts (`assign_original`). Before the
+sweep closes an original whose parts are all done, it assigns it the same way if it is still unassigned, which covers
+splits made earlier. An original that has an assignee keeps it.
 
 A person the tracker refuses never stops the work. The issue is still created, and an `issue_not_assigned` event names
 the issue, the person and what to do.
@@ -1362,6 +1369,12 @@ These control spending and base repair:
   nothing, and each task's limit is `max_task_usd`. If the policy can't be read, Muxxy uses `block` and the default
   ceilings.
 - **`merge_wait_minutes`:** 0 turns off base repair. Any higher value turns it on. Merges never wait for it.
+- **Run folders:** the worker deletes `runs/<task>` (`run_service/run_folders.py`) once the task has ended and nothing
+  in the folder has changed for `closed_run_days` (2, closed or canceled), `failed_run_days` (7) or
+  `egress_check_run_days` (2, the egress check's folders). A bad value falls back to its default
+  (`fallback.py`) and is reported. A task that is queued, blocked, running, taken over, ready or review_unresolved
+  keeps its folder. Each pass logs an error problem when the data disk is below 15% free, naming the space left and
+  the largest run folders. A run's own disk limit is unchanged (VL-14411).
 
 ## Run lifecycle
 
@@ -1494,7 +1507,7 @@ All runs in a workflow, including reviews and fixes, share the task's limit. Eac
 
 ### Publishing
 
-The worker commits outside the sandbox, pushes `mh/<task>` and opens a pull request (`run_service/pr_summary.py`).
+The worker commits outside the sandbox, pushes `mh/<task>` (`mh/<KEY>-<task>` for a Jira issue, whose commits end with `Issue: <KEY>`) and opens a pull request (`run_service/pr_summary.py`).
 Retries reuse the branch and pull request. Fixes push to the same branch.
 
 If a run changes nothing and the task uses reviews, another model checks the base for the work. If it's there, the
@@ -1525,6 +1538,11 @@ The push and merge check the approval themselves. For a security review, they al
 the base. A new digest needs a new approval. Changes over 100,000 characters are refused. `code_host.workflow_change`
 shows every file as text. `tasks/workflow_changes.py` makes hidden characters visible. Local repos run no workflows,
 so they need no approval before a push.
+
+The change also covers what the changed workflows run: local scripts a step names, and the files of each local
+action loaded with `uses: ./`. Each is shown with its diff from the base, to the approver and in the security
+review's prompt. The digest includes those files' modes and contents, so a later change to one holds the push until
+it is approved again. Only one level is read: a script that calls another script does not add that one.
 
 - The person must be able to see the task. Their approval names the digest they saw. An API key or service can't
   approve. After a day without approval, the task fails with nothing pushed. Runs outside the Task API can't wait, so
@@ -2222,7 +2240,11 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
   A log call that knows its kind marks it (`extra={"problem": "setup"}` or `"work"`), and the mark wins, except a
   `work` mark on a problem that named 10 or more tasks or goals in a week, which is a defect. One log line has one
-  mark, since a problem's mark is its newest sighting's (`tests/health/test_marks.py`). Otherwise an outside system's
+  mark, since a problem's mark is its newest sighting's (`tests/health/test_marks.py`). A `setup` call also names
+  where it is fixed, `extra={"problem": "setup", "fix_at": ...}`: `config:<kind>` (a console settings page),
+  `github_app` (the GitHub App's permissions page) or an https address outside Muxxy. Version 4 of `service_problem`
+  carries it, the row keeps it in `health_problem.fix_at`, and the card draws one button for it, first and
+  recommended (`health/destination.py`). A setup problem that names none keeps its card. Otherwise an outside system's
   outage behind it makes it `outage`, and an unmarked warning that names a task or goal in every sighting, fewer than
   3 different ones in a week, is `work`. Every other problem is a `defect`, every unmarked error included. A defect is
   high while it happened `high.per_day` times in the last day (20), named `high.spread` tasks or goals in the last

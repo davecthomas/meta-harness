@@ -471,6 +471,10 @@ def check_task_policy(document: dict[str, Any], others: dict[str, dict[str, Any]
         reasons.append(
             "merge_wait_minutes must be a whole number of minutes, 0 or more (0: the default branch is not repaired)"
         )
+    for key in ("closed_run_days", "failed_run_days", "egress_check_run_days"):
+        value = document.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int | float) or not value > 0):
+            reasons.append(f"{key} must be a number of days above 0: how long an ended run folder is kept")
     reasons += check_size_limits(document.get("max_usd_by_size"), task_ceiling)
     reasons += check_turn_limits(document.get("max_turns_by_size"))
     if others is not None:

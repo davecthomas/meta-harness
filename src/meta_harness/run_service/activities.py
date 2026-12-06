@@ -555,7 +555,7 @@ async def publish(request: PublishRequest) -> PublishResult:
             repo=request.repo,
             workspace=workspace,
             git_dir=sandbox.git_dir_for(ref, request.run_id),
-            branch=request.branch or f"mh/{ref}",
+            branch=request.branch or await _task_branch(request, ref),
             title=await _sealed(request.title, outbound.TITLE),
             body=body,
             commit_message=message,
@@ -746,12 +746,35 @@ async def _sealed(text: str, kind: str = outbound.BODY, signed: Any = None) -> o
     return await outbound.prepare(text, outbound.Context(outbound.GITHUB, kind, outbound.FIXED, provenance=signed))
 
 
+async def _task_branch(request: PublishRequest, ref: str) -> str:
+    """The branch of a task's first publish. A Jira task's name starts with its key, unless the task already
+    has a branch under the name from before that: its pull request is found there."""
+    old = f"mh/{ref}"
+    name = run_provenance.branch_name(ref, request.provenance)
+    if name == old:
+        return old
+    record = sandbox.task_dir_for(ref) / "pull-request.md"
+    if code_host.is_local(request.repo):
+        head = code_host.recorded_head(record)
+        return head if head == old else name
+    try:
+        exists = bool(await code_host.branch_head(request.repo, old))
+    except code_host.CodeHostError as err:
+        if err.status not in (404, 422):
+            raise
+        exists = False
+    return old if exists else name
+
+
 def _commit_message(request: PublishRequest) -> str:
     """The commit's message: the title, the run, the issue it closes, and the provenance as git trailers: the
     run's issue from its record, then the version, goal, task, run, model and round."""
     message = f"{request.title}\n\nRun {request.run_id} on {request.candidate}." + (
         f"\n\nCloses {request.ticket}" if request.ticket else ""
     )
+    if key := run_provenance.jira_key(request.provenance):
+        # The GitHub for Jira app links a commit to the issue its message names.
+        message += f"\n\nIssue: {key}"
     signed = provenance.Provenance(provenance.COMMIT, **_signed_fields(request))
     return provenance.commit_message(message, signed, *run_provenance.trailers(request.provenance))
 

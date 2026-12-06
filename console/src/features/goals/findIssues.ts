@@ -26,16 +26,19 @@ export function index(issues: FoundIssue[]): Indexed[] {
   }));
 }
 
-// The keys typed, when every part of the text could be one: VL-12, vl-12, 12, #12, o/r#12.
+// Punctuation that opens or closes a key in a sentence.
+const EDGE = /^[("'[]+|[)"'\].,;:!?]+$/g;
+
+// The keys typed, when every part of the text could be one: VL-12, vl-12, 12, #12, o/r#12. Punctuation around a
+// key is no part of it, so "VL-12:" or "(VL-12)", copied from a sentence, is VL-12.
 const KEY = /^(?:(?:jira:)?[a-z][a-z0-9_]+-\d+|(?:github:)?[\w.-]+\/[\w.-]+#\d+|#?\d+)$/i;
 export function keysIn(text: string): string[] {
-  const parts = text.split(/[\s,]+/).filter(Boolean);
+  const parts = text.split(/[\s,]+/).map((part) => part.replace(EDGE, "")).filter(Boolean);
   return parts.length && parts.every((part) => KEY.test(part)) ? [...new Set(parts)] : [];
 }
 
 // The keys written among other words, by the same pattern: VL-12, jira:VL-12, o/r#12. In a sentence a bare number
 // is a number, and a Jira key is written in capitals, so "3 bugs" and "utf-8" are no keys.
-const EDGE = /^[("'[]+|[)"'\].,;:!?]+$/g;
 export function keysAmong(text: string): string[] {
   const parts = text.split(/[\s,]+/).map((part) => part.replace(EDGE, ""));
   const lowercase = (part: string) => /^(?:jira:)?[A-Za-z][A-Za-z0-9_]+-\d+$/.test(part) && /[a-z]/.test(part.replace(/^jira:/, ""));

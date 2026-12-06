@@ -78,10 +78,13 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
     named = sorted({str(n) for n in named}) if isinstance(named, list) else sorted(set(problems.NAMED.findall(message)))
     mark = payload.get("mark") if payload.get("mark") in problems.MARKS else None
     second = "logger" in payload
+    named_fix = payload.get("fix_at")
+    fix_at = named_fix if isinstance(named_fix, str) and problems.FIX_AT.match(named_fix) else None
     service, level = str(payload.get("service") or "a service"), str(payload.get("level") or "ERROR")
     made = conn.execute(
         "INSERT INTO planner.health_problem (signature, template_signature, service, logger, level, path, line, "
-        "message, mark, first_seen, last_seen, samples) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, ARRAY[%s]) "
+        "message, mark, fix_at, first_seen, last_seen, samples) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, ARRAY[%s]) "
         "ON CONFLICT (signature) DO UPDATE SET service = EXCLUDED.service, "
         "template_signature = COALESCE(health_problem.template_signature, EXCLUDED.template_signature), "
         # The three newest different messages, which a filed issue quotes.
@@ -91,6 +94,9 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
         "path = COALESCE(NULLIF(EXCLUDED.path, ''), health_problem.path), "
         "line = COALESCE(EXCLUDED.line, health_problem.line), message = EXCLUDED.message, "
         "mark = CASE WHEN %s THEN EXCLUDED.mark ELSE health_problem.mark END, "
+        # Where a setup problem is fixed: kept until an event names another, so an event from a service still on
+        # an older version, during a deploy, never clears it.
+        "fix_at = COALESCE(EXCLUDED.fix_at, health_problem.fix_at), "
         # A row kept past its quiet week for a sysadmin's choice starts again when the problem comes back.
         "first_seen = CASE WHEN health_problem.last_seen < EXCLUDED.first_seen - interval '7 days' "
         "THEN EXCLUDED.first_seen ELSE LEAST(health_problem.first_seen, EXCLUDED.first_seen) END, "
@@ -107,6 +113,7 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
             payload.get("line") if isinstance(payload.get("line"), int) else None,
             message,
             mark,
+            fix_at,
             at,
             at,
             message,
@@ -742,6 +749,8 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "message": problem["message"],
         "kind": problem["kind"],
         "kind_chosen": bool(problem["kind_chosen"]),
+        # Where a setup problem is fixed, as its log call named it; None when it named none (health/destination.py).
+        "fix_at": problem.get("fix_at"),
         "priority": problem["priority"],
         "state": problem["state"],
         "first_seen": _iso(problem["first_seen"]),

@@ -155,7 +155,8 @@ export function TasksPage() {
       ),
       waits: <Text size="sm">{waitReason(t)}</Text>,
       repo: <Text ff="monospace" size="xs">{t.repo}</Text>,
-      issue: <IssueLink issueRef={t.external_ref} />,
+      // A planner task works for its goal, and its ref is Muxxy's own: no issue to show.
+      issue: t.task_type === "plan" ? null : <IssueLink issueRef={t.external_ref} />,
       pr: t.pr_url ? <PrLink url={t.pr_url} /> : null,
       updated: <Text size="sm" c="dimmed">{when(t.updated_at)}</Text>,
     };

@@ -19,6 +19,7 @@ from meta_harness import said as plain_words
 from meta_harness import outbound
 from meta_harness import db
 from meta_harness.planner import assignees, store
+from meta_harness.run_service import code_host, run_provenance
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.run_service.shared import ALREADY_DONE, ALREADY_DONE_REASON
 from meta_harness.trackers.base import DONE, IN_PROGRESS, IN_REVIEW, Tracker, TrackerError
@@ -58,8 +59,25 @@ class Told:
 
 def branch_of(task: dict) -> str:
     """The task's branch, once it has pushed one (it has a pull request); "" before. The run service names it for
-    the task (run_service/activities.py)."""
-    return f"mh/{task['id']}" if task.get("pr_url") else ""
+    the task (run_service/activities.py). A task for a Jira issue has the key in it; `write` puts the name it\n    resolved in task["branch"]."""
+    if not task.get("pr_url"):
+        return ""
+    return str(task.get("branch") or f"mh/{task['id']}")
+
+
+async def _resolved(task: dict, ref: str) -> dict:
+    """The task with the branch it was pushed to. A Jira task's branch starts with its key, unless the task kept
+    the name from before that (run_service/activities.py `_task_branch`), which is then the one that exists."""
+    old = f"mh/{task['id']}"
+    name = run_provenance.branch_name(str(task["id"]), {"issue": ref})
+    repo = str(task.get("repo") or "")
+    if name != old and repo.count("/") == 1:
+        try:
+            if await code_host.branch_head(repo, old):
+                name = old
+        except code_host.CodeHostError as err:
+            log.info("could not look for branch %s in %s: %s", old, repo, err)
+    return {**task, "branch": name}
 
 
 def branch_url(task: dict) -> str:
@@ -101,9 +119,7 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
             )
         # A pull request the issue was not told of opened: its own, or a new one after the task started over.
         if pr_url and pr_url not in before:
-            return Told(
-                f"pr_open:{pr_url}", None, f"The task opened a pull request, and its review is under way.{_where(task)}"
-            )
+            return Told(f"pr_open:{pr_url}", None, f"A pull request is open: {pr_url}. Muxxy is reviewing it.")
         return None
     if status in ("ready", "review_unresolved") and pr_url:
         waits = "it is ready to merge" if status == "ready" else "its review left findings for a person to settle"
@@ -143,9 +159,12 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
     for link in links:
         task = by_id.get(link["task_id"])
         told = told_for(task, link.get("progress")) if task else None
-        if told is None or told.key == link.get("progress") or not (progress or told.every_tracker):
+        if task is None or told is None or told.key == link.get("progress") or not (progress or told.every_tracker):
             continue
         ref = link["ref"]
+        if task.get("pr_url") and run_provenance.jira_key({"issue": ref}):
+            task = await _resolved(task, ref)
+            told = told_for(task, link.get("progress")) or told
         accepted = False
         try:
             if told.status:
