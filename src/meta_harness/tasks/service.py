@@ -324,18 +324,22 @@ def create_app(
     def emit_status(task: dict, previous: str, actor: str) -> None:
         if task["status"] != previous:
             if task["status"] in LOGGED_STATUSES:
-                level = logging.ERROR if task["status"] == "failed" else logging.WARNING
-                # A task's own outcome is work (docs/specs/system-health.md). A failure is left unmarked: the task
-                # service cannot tell a task's own failure from a bug in Muxxy, and the workflow's log can.
-                log.log(
-                    level,
-                    "task %s is %s (was %s): %s",
-                    task["id"],
-                    task["status"],
-                    previous,
-                    task["status_reason"],
-                    extra={} if task["status"] == "failed" else {"problem": "work"},
-                )
+                # A problem's mark is its newest sighting's, so each mark has its own line (and so its own problem
+                # in System health): one line for both let a failed task make a pattern across tasks fixable.
+                if task["status"] == "failed":
+                    # Left unmarked: the task service cannot tell a task's own failure from a bug in Muxxy, and
+                    # the workflow's log can.
+                    log.error("task %s failed (was %s): %s", task["id"], previous, task["status_reason"])
+                else:
+                    # A task's own outcome is work (docs/specs/system-health.md).
+                    log.warning(
+                        "task %s is %s (was %s): %s",
+                        task["id"],
+                        task["status"],
+                        previous,
+                        task["status_reason"],
+                        extra={"problem": "work"},
+                    )
             events.emit(
                 "task_status_changed",
                 {

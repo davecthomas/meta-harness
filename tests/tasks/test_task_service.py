@@ -219,7 +219,7 @@ def test_a_task_that_fails_or_ends_unresolved_is_logged_as_an_error_or_a_warning
 
     logged = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "meta_harness.tasks"]
     assert logged == [
-        ("ERROR", f"task {failed['id']} is failed (was running): deploy failed on the merge commit"),
+        ("ERROR", f"task {failed['id']} failed (was running): deploy failed on the merge commit"),
         ("WARNING", f"task {unresolved['id']} is review_unresolved (was running): None"),
     ], "running is not logged; failed is an error; review_unresolved a warning"
 
