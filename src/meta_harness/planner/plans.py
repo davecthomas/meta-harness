@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness.planner import split_rule
-from meta_harness.run_service.code_host import acceptance_checks, issue_paths
+from meta_harness.issue_text import acceptance_checks, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 EXISTING_REF = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")

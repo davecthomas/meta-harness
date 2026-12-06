@@ -82,6 +82,7 @@ from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import workflow_changes
 from meta_harness import work
 from meta_harness import clients
+from meta_harness import issue_text
 from meta_harness.run_service.shared import (
     DeliverRequest,
     INLINE_TEMPLATE,
@@ -230,7 +231,7 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         title=title,
         description=description,
         checks=listed,
-        paths=code_host.paths_rule(description, "task"),
+        paths=issue_text.paths_rule(description, "task"),
         last_try=await asyncio.to_thread(
             earlier_rounds.read_last_try, events.client(), request.task_id, await _refused_files(request.task_id)
         ),
@@ -1870,7 +1871,7 @@ async def loop_prompt(request: LoopPromptRequest) -> str:
         "branch": request.branch,
         "round_no": str(request.round_no),
         "requested": _requested(request),
-        "paths": code_host.paths_rule(request.description, request.kind),
+        "paths": issue_text.paths_rule(request.description, request.kind),
         "previous": _previous(request),
         "checks_rule": _checks_rule(request) + (await _uncovered(request) if request.kind == "review" else ""),
         "pr_description": await _pr_description(request) if request.kind == "review" else "",

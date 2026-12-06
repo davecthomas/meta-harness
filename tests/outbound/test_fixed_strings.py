@@ -33,7 +33,7 @@ MODEL_FACING: dict[str, set[str]] = {
     # The parts of a review or fix run's prompt.
     "run_service/activities.py": {"_previous", "_requested", "_checks_rule", "_findings", "_prepare_repo_task"},
     # The paths and version rules a run's prompt states.
-    "run_service/code_host.py": {"VERSION_RULE", "PATHS_RULE", "paths_rule"},
+    "issue_text.py": {"VERSION_RULE", "PATHS_RULE", "paths_rule"},
     # The scripted model of the zero-cost end-to-end check.
     "run_service/fake_gateway.py": {"*"},
     # A shell script an image runs.

@@ -53,3 +53,26 @@ def test_a_database_that_is_not_there_is_said_at_once():
     with pytest.raises(psycopg.OperationalError):
         db.connect("postgresql://mh:mh@127.0.0.1:1/none")
     assert time.monotonic() - started < 5
+
+
+def _asking(conn) -> tuple[str, str]:
+    return conn.execute("SELECT current_setting(%s, true), current_setting(%s, true)", db.ASKING).fetchone()
+
+
+def test_a_session_tells_the_database_who_is_asking_and_the_next_caller_starts_with_nobody(conn):
+    from meta_harness.work import Work
+
+    user = Work.from_request("ana@example.com", "user")
+    with db.session(user) as held:
+        assert _asking(held) == ("ana@example.com", "")
+        # A rollback on the connection leaves who is asking as it was said.
+        held.rollback()
+        assert _asking(held) == ("ana@example.com", "")
+    # The same connection, given back and lent again, reads as nobody named.
+    with db.connect() as again:
+        assert _asking(again) in (("", ""), (None, None))
+    # The deployment's own work and an admin's read everything.
+    with db.session(Work.for_deployment("a test")) as own:
+        assert _asking(own) == ("", "1")
+    with db.session(Work.from_request("root@example.com", "admin")) as admin:
+        assert _asking(admin) == ("root@example.com", "1")

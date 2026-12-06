@@ -5,7 +5,7 @@ and the router that picks one for a repo or a ref.
 
 import re
 
-from meta_harness.run_service.code_host import acceptance_checks, issue_paths
+from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.trackers.base import Issue, Tracker, TrackerError
 from meta_harness.trackers.github import GitHubTracker, depends_on, parse_ref, ref_for
 

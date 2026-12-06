@@ -12,7 +12,7 @@ from typing import Any
 from meta_harness import outbound
 from meta_harness import acting
 from meta_harness.github_app import GitHubAppError, GitHubApps
-from meta_harness.run_service.code_host import acceptance_checks, issue_paths
+from meta_harness.issue_text import acceptance_checks, issue_paths
 from collections.abc import Callable
 
 from meta_harness.trackers.base import (
