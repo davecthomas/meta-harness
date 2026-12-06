@@ -797,7 +797,7 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
     }
-    if problem.get("summary") and needs_muxxy(shown):
+    if problem.get("summary") and summarized(shown):
         shown["summary"] = problem["summary"]
     return shown
 
@@ -806,24 +806,10 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
 SUMMARIZED = (rules.DEFECT, rules.OUTAGE)
 
 
-def needs_muxxy(problem: dict[str, Any]) -> bool:
-    """Whether a problem gets a summary: a defect or an outage, not dismissed, that needs Muxxy to act. Read from
-    its kind, priority, state, return after a fix and errors alone, never from the buttons the settings leave it,
-    so a summary holds while filing or fixing is off. problem: as the Health page shows it."""
-    from meta_harness import outside
-
-    if problem["state"] == rules.DISMISSED or problem["kind"] not in SUMMARIZED:
-        return False
-    failed = bool(problem.get("filing_error") or problem.get("fix_error"))
-    if problem["state"] in UNDER_WAY:
-        return failed
-    system = outside.classify(str(problem.get("message") or ""))
-    ours = system is not None and system.ours
-    back = int((problem.get("regressed") or {}).get("count") or 0) > 0 or bool(problem.get("refiled"))
-    waiting = problem["state"] in (rules.SUGGESTED, rules.REGRESSED) or back
-    waiting = waiting or (problem["state"] == rules.FILED and not problem.get("goal_id"))
-    loud = problem["kind"] == rules.DEFECT and problem["priority"] == rules.HIGH and waiting
-    return failed or ours or loud or back
+def summarized(problem: dict[str, Any]) -> bool:
+    """Whether a problem gets a summary: every defect and every outage that is not dismissed, whatever its
+    priority or state. problem: as the Health page shows it."""
+    return problem["state"] != rules.DISMISSED and problem["kind"] in SUMMARIZED
 
 
 def next_step(problem: dict[str, Any]) -> str:

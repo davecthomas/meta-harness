@@ -317,9 +317,8 @@ and a comment at each status change.
 
 ## Summaries
 
-A defect or an outage that needs Muxxy to act gets a summary while it stays undismissed: two or three short sentences in
-plain words on what broke and who or what it affects. `store.needs_muxxy` decides which, from the problem's kind,
-priority, state, return after a fix and errors, never from the buttons the settings leave it. So summaries go on
+Every defect and every outage gets a summary while it stays undismissed, whatever its priority or state: two or
+three short sentences in plain words on what broke and who or what it affects (`store.summarized`). Summaries go on
 while filing or System health is off. A problem that stops qualifying loses its summary.
 
 - **Written by** the `health_issue` job, from the same scrubbed facts as the issue draft: the facts code writes, the
@@ -329,20 +328,21 @@ while filing or System health is off. A problem that stops qualifying loses its 
   characters.
 - **What happens next** is code's (`store.next_step`), from where the problem stands when the card is shown. The
   card shows it under the summary. The issue's body follows the summary with a fixed next step.
-- **When**: in the sweep, at most 5 a pass and 30 calls a day. The job needs a model, and the budget needs room
+- **When**: in the sweep, at most 5 a pass and 100 calls a day. The job needs a model, and the budget needs room
   (`summary.budget_holds`). Room means model costs harvested on time, and the month's spend under `monthly_budget`
   with room for the next summary. The room kept is the recent average of a summary and its writing pass, at least $0.05.
 - **Spend**: each call that answered is recorded in `planner.health_spend` at its cost, with its writing pass, even
   when its text is then refused. A call sent that failed counts $0.05. A call never sent counts nothing.
 - **Waiting**: while summaries wait for a model, the budget, the costs or the day's cap, the Health page says why
   ("Summaries wait: ..."), with a button to the settings that lift it, and the planner logs each new reason once.
-- **Written again** only when the priority rose, the kind changed, the problem came back after a fix, or its newest
-  message's template changed. The row keeps the summary, its time, and the facts behind it.
+- **Written again** when the priority rose, the kind changed, the problem came back after a fix, its newest
+  message's template changed, or the plain-language rules the model is given changed. The row keeps the summary, its
+  time, and the facts behind it.
 - **In the issue**: comments carry the summary as fixed text, since it already passed the writing pass. A summary
   the issue was not given rides on the next comment Muxxy posts, at most one a day. When no comment is due, Muxxy
   posts it by itself, as "In short: ...". An issue filed before summaries gets its first one only on a comment due.
   When the tracker refuses a comment, Muxxy waits a day before it comments on that issue again.
-- **A failure** leaves the card without a summary. Muxxy logs it and tries again a day later.
+- **A failure** leaves the card without a summary. Muxxy logs it and tries again an hour later.
 
 ## Sysadmin goals
 

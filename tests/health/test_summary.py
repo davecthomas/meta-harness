@@ -18,7 +18,8 @@ from meta_harness.outbound import credentials
 from meta_harness.planner.store import OPEN_GOAL_STATUSES
 from meta_harness.run_service import writing
 
-from .test_filing import HEALTH, TITLE, TOKEN, Emitted, Tracker, _seed
+from .test_filing import HEALTH, TITLE, TOKEN, Emitted, Tracker
+from .test_filing import _seed as _seed_both
 from .test_store import NOW, conn, migrated  # noqa: F401
 from meta_harness import work
 
@@ -97,6 +98,12 @@ def _run(model: Model, at=NOW, health=HEALTH) -> list[str]:
     return asyncio.run(summary.run(None, health, model.transport(), at))
 
 
+def _seed(conn: psycopg.Connection) -> None:
+    """One high defect, and beside it a problem that is no defect: someone's work, which gets no summary."""
+    _seed_both(conn)
+    conn.execute("UPDATE planner.health_problem SET kind_chosen = 'work', kind = 'work' WHERE signature = 'sig-quiet'")
+
+
 def _row(conn: psycopg.Connection, signature: str = "sig-loud") -> dict:
     return store.one(conn, signature, NOW)["row"]
 
@@ -113,7 +120,7 @@ def _file(tracker: Tracker, model: Model) -> None:
     asyncio.run(filing.file("sig-loud", tracker, Emitted(), "root@example.com", HEALTH, model.transport(), NOW))
 
 
-def test_a_defect_that_needs_muxxy_gets_a_summary_and_a_next_step_on_its_card_and_others_get_none(conn, offline):
+def test_a_defect_gets_a_summary_and_a_next_step_on_its_card_and_other_kinds_get_none(conn, offline):
     _seed(conn)
     model = Model()
     assert _run(model) == ["sig-loud"]
@@ -122,7 +129,7 @@ def test_a_defect_that_needs_muxxy_gets_a_summary_and_a_next_step_on_its_card_an
     # The next step is code's, worked out from where the problem stands when it is shown.
     store.final(shown, False, "", "off")
     assert shown["next_step"] == "A sysadmin can file an issue for it here, so a fix can start."
-    # The normal defect waits for no one, so it has none, and the card says nothing of one.
+    # Someone's work is no defect, so it has none, and the card says nothing of one.
     quiet = store.one(conn, "sig-quiet", NOW)
     store.final(quiet, False, "", "off")
     assert (quiet["summary"], quiet["next_step"]) == ("", "")
@@ -169,13 +176,11 @@ def test_a_summary_is_cut_at_a_sentence_or_a_word() -> None:
     assert summary.cut("Short.", 100) == "Short."
 
 
-def test_a_pass_and_a_day_write_at_most_their_caps(conn, monkeypatch) -> None:
-    _seed(conn)
-    conn.execute("UPDATE planner.health_problem SET priority = 'high'")
-    monkeypatch.setattr(summary, "MOST_PER_PASS", 1)
+def test_a_pass_writes_every_summary_due_and_a_day_writes_at_most_its_cap(conn, monkeypatch) -> None:
+    _seed_both(conn)
     model = Model()
-    assert len(_run(model)) == 1 and len(model.summaries()) == 1
-    assert len(_run(model)) == 1
+    # Both defects are written in the pass that finds them.
+    assert len(_run(model)) == 2 and len(model.summaries()) == 2
     assert len(_run(model)) == 0
     # The day's cap counts every call, from the spend record, and the page says why summaries wait.
     conn.execute("UPDATE planner.health_problem SET summary = NULL")
@@ -248,7 +253,7 @@ def test_a_summary_is_written_again_only_when_it_matters(conn) -> None:
     assert summary.basis({**then, "message": "x 2", "kind": "defect", "priority": "normal"}) == then
 
 
-def test_a_failed_summary_leaves_the_card_without_one_and_is_tried_again_a_day_later(conn, caplog, monkeypatch):
+def test_a_failed_summary_leaves_the_card_without_one_and_is_tried_again_an_hour_later(conn, caplog, monkeypatch):
     _seed(conn)
     failing = Model(fail=True)
     assert _run(failing) == []
@@ -257,11 +262,11 @@ def test_a_failed_summary_leaves_the_card_without_one_and_is_tried_again_a_day_l
     assert [r for r in caplog.records if "could not summarize" in r.getMessage()][0].problem == "defect"
     # A call sent that failed is counted at the margin.
     assert _spent(conn) == [("sig-loud", spend.SUMMARY_FAILED, spend.FAILED_SUMMARY_USD)]
-    assert _run(failing, NOW + timedelta(hours=2)) == [] and len(failing.asked) == 1
-    # A summary that cannot be kept after its call is paid for waits a day too, and the pass goes on.
+    assert _run(failing, NOW + timedelta(minutes=30)) == [] and len(failing.asked) == 1
+    # A summary that cannot be kept after its call is paid for waits an hour too, and the pass goes on.
     monkeypatch.setattr(summary, "_keep", lambda *a: (_ for _ in ()).throw(RuntimeError("no database")))
-    assert _run(Model(), NOW + timedelta(days=1, minutes=1)) == []
-    assert _row(conn)["summary_failed_at"] == NOW + timedelta(days=1, minutes=1)
+    assert _run(Model(), NOW + timedelta(hours=1, minutes=1)) == []
+    assert _row(conn)["summary_failed_at"] == NOW + timedelta(hours=1, minutes=1)
 
 
 def test_a_filed_issue_opens_with_the_summary_and_the_next_step(conn) -> None:
@@ -329,3 +334,18 @@ def test_a_tracker_that_refuses_comments_is_tried_once_a_day_and_costs_nothing(c
     assert len(tries) == 1 and _spent(conn) == spent and len(offline) == checked
     _follow(tracker, 26)
     assert len(tries) == 2
+
+
+def test_every_defect_gets_a_summary_whatever_its_priority(conn) -> None:
+    _seed_both(conn)
+    # The normal defect needs no one to act, and still reads in plain words.
+    assert sorted(_run(Model())) == ["sig-loud", "sig-quiet"]
+    assert store.one(conn, "sig-quiet", NOW)["summary"] == SAID
+    assert _run(Model()) == []
+
+
+def test_a_summary_written_to_other_rules_is_written_again(conn, monkeypatch) -> None:
+    _seed(conn)
+    assert _run(Model()) == ["sig-loud"] and _run(Model()) == []
+    monkeypatch.setattr(summary, "skill_text", lambda: "Use short words.")
+    assert _run(Model()) == ["sig-loud"]
