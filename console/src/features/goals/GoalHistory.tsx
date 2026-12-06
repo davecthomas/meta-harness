@@ -15,6 +15,10 @@ const MOST = 200;
 const SHOWN = 10;
 const PAST_SHOWN = 20;
 const ENDED = new Set(["met", "canceled"]);
+// Read apart: the open goals, and only the newest past ones with how many there are in all, so the pane stays a
+// few dozen rows and its count is true however many goals have ended.
+const OPEN = ["planning", "active", "paused", "stalled", "budget_exhausted"];
+const PAST = [...ENDED];
 
 // A goal System health started to fix one of Muxxy's own defects (the planner's sysadmin audience). The left
 // pane lists these apart, under System Health Goals, for the sysadmin, who alone is served them.
@@ -34,22 +38,25 @@ export const SystemHealthGoals = () => <GoalList system />;
 
 // One list for both sections, so a goal and its tasks look and act the same in each.
 function GoalList({ system = false }: { system?: boolean }) {
-  const { rows: all, error } = useRows(() => api.goals([], 0, MOST).then((page) => page.items), "goals");
-  if (!all) return <TreeNote error={!!error}>{error ? readFailed("the goals", error) : "Loading…"}</TreeNote>;
-  const rows = all.filter((g) => forSystemHealth(g) === system);
+  const { rows: open, error } = useRows(() => api.goals(OPEN, 0, MOST).then((page) => page.items), "goals");
+  // One page in a list of one, as useRows reads lists: its newest goals and the count of them all.
+  const { rows: pastRead } = useRows(() => api.goals(PAST, 0, PAST_SHOWN).then((page) => [page]), "goals:past");
+  if (!open) return <TreeNote error={!!error}>{error ? readFailed("the goals", error) : "Loading…"}</TreeNote>;
+  const mine = (g: Goal) => forSystemHealth(g) === system;
+  const current = open.filter(mine);
+  const past = (pastRead?.[0]?.items ?? []).filter(mine);
+  const pastTotal = pastRead?.[0]?.total ?? past.length;
   const base = system ? SYSTEM_GOALS : "/goals";
-  if (system && !rows.length) return <TreeNote>None yet</TreeNote>;
-  const current = rows.filter((g) => !ENDED.has(g.status));
-  const past = rows.filter((g) => ENDED.has(g.status));
+  if (system && !current.length && !past.length) return <TreeNote>None yet</TreeNote>;
   return (
     <>
       {error && <TreeNote error>{readFailed("the goals", error)}</TreeNote>}
       {current.slice(0, SHOWN).map((g) => <GoalItem key={g.id} goal={g} />)}
       {current.length > SHOWN && <MoreLink to={`${base}?show=open`}>All {current.length} open goals</MoreLink>}
       {past.length > 0 && (
-        <PastGroup label={`Past goals (${past.length})`}>
-          {past.slice(0, PAST_SHOWN).map((g) => <GoalItem key={g.id} goal={g} />)}
-          {past.length > PAST_SHOWN && <MoreLink to={`${base}?show=ended`}>All {past.length} past goals</MoreLink>}
+        <PastGroup label={`Past goals (${system ? past.length : pastTotal})`}>
+          {past.map((g) => <GoalItem key={g.id} goal={g} />)}
+          {(system ? false : pastTotal > past.length) && <MoreLink to={`${base}?show=ended`}>All {pastTotal} past goals</MoreLink>}
         </PastGroup>
       )}
     </>

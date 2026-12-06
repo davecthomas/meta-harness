@@ -228,13 +228,38 @@ def _seen(where: str, params: list) -> tuple[str, list]:
     return (f"{where} AND {mine}" if where else f"WHERE {mine}"), [*params, *values]
 
 
+def delete_canceled(conn: psycopg.Connection, owner: str) -> list[str]:
+    """Marks deleted each canceled goal the owner has, and returns their ids, for an undo (goal_cleanup.py)."""
+    rows = conn.execute(
+        "UPDATE planner.goal SET deleted_at = now() WHERE status = 'canceled' AND owner = %s AND deleted_at IS NULL "
+        "RETURNING id",
+        (owner.strip().lower(),),
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+def restore(conn: psycopg.Connection, owner: str, goal_ids: list[str]) -> list[str]:
+    """Brings back the owner's goals deleted by delete_canceled, and returns their ids."""
+    rows = conn.execute(
+        "UPDATE planner.goal SET deleted_at = NULL WHERE id = ANY(%s) AND owner = %s AND deleted_at IS NOT NULL "
+        "RETURNING id",
+        (goal_ids, owner.strip().lower()),
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
 def list_goals(conn: psycopg.Connection, statuses: list[str] | None = None) -> list[dict]:
-    return page_goals(conn, statuses, limit=10_000, offset=0)[0]
+    """Every goal, deleted ones too: the planner's own passes read them (a deleted goal's spend still counts)."""
+    return page_goals(conn, statuses, limit=10_000, offset=0, deleted=True)[0]
 
 
-def page_goals(conn: psycopg.Connection, statuses: list[str] | None, limit: int, offset: int) -> tuple[list[dict], int]:
-    """One page of goals, newest first, and how many match in all."""
-    where, params = _seen(*(("WHERE status = ANY(%s)", [statuses]) if statuses else ("", [])))
+def page_goals(
+    conn: psycopg.Connection, statuses: list[str] | None, limit: int, offset: int, deleted: bool = False
+) -> tuple[list[dict], int]:
+    """One page of goals, newest first, and how many match in all. A goal its owner deleted (goal_cleanup.py) is
+    left out unless deleted is set."""
+    conditions = (["status = ANY(%s)"] if statuses else []) + ([] if deleted else ["deleted_at IS NULL"])
+    where, params = _seen(f"WHERE {' AND '.join(conditions)}" if conditions else "", [statuses] if statuses else [])
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {GOAL_COLUMNS} FROM planner.goal {where} ORDER BY created_at DESC, id LIMIT %s OFFSET %s",
@@ -249,7 +274,8 @@ def search_goals(conn: psycopg.Connection, q: str, limit: int = 10) -> list[dict
     """Goals whose title, statement, label or id holds the text, newest first."""
     like = f"%{q}%"
     where, params = _seen(
-        "WHERE (title ILIKE %s OR statement ILIKE %s OR label ILIKE %s OR id ILIKE %s)", [like, like, like, like]
+        "WHERE (title ILIKE %s OR statement ILIKE %s OR label ILIKE %s OR id ILIKE %s) AND deleted_at IS NULL",
+        [like, like, like, like],
     )
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(

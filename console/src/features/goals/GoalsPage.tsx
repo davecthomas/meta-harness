@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { DeleteCanceled } from "./DeleteCanceled";
 import { forSystemHealth } from "./GoalHistory";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
@@ -17,6 +18,7 @@ import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when,
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   open: { label: "Open", statuses: ["planning", "active", "paused", "stalled", "budget_exhausted"] },
   met: { label: "Met", statuses: ["met"] },
+  canceled: { label: "Canceled", statuses: ["canceled"] },
   ended: { label: "Ended", statuses: ["met", "canceled"] },
   all: { label: "All", statuses: [] },
 };
@@ -59,8 +61,13 @@ function goalCells(g: Goal) {
 // page as every goal's, so the two never differ.
 export function GoalsPage({ system = false }: { system?: boolean }) {
   const [params, setParams] = useSearchParams();
-  const show = FILTERS[params.get("show") ?? "open"] ? (params.get("show") ?? "open") : "open";
+  const asked = params.get("show");
+  const show = FILTERS[asked ?? "open"] ? (asked ?? "open") : "open";
   const goals = useInfinite((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit), 50, `goals:${show}`);
+  // With nothing open, the page opens on the goals that were met, so it shows something useful.
+  useEffect(() => {
+    if (!asked && goals.total === 0) setParams({ show: "met" }, { replace: true });
+  }, [asked, goals.total, setParams]);
 
   // j and k move through the goals, Enter opens the one picked.
   const navigate = useNavigate();
@@ -95,6 +102,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
             ]}
             allowDeselect={false}
           />
+          {show === "canceled" && !system && goals.total !== null && <DeleteCanceled count={goals.total} onChanged={goals.reload} />}
           {goals.total !== null && !system && <Text size="sm" c="dimmed">{shown.length} of {goals.total - (goals.items.length - shown.length)}</Text>}
         </Group>
       </Group>

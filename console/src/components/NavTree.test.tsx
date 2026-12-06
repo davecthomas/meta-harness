@@ -23,6 +23,9 @@ const goal = (id: string, title: string, status: string) => ({
 });
 const task = (id: string, title: string, status: string) => ({ id, title, status, goal_id: null });
 
+// Whether a goals read asks for the ones that ended, as the pane's past list does.
+const ended = (url: string) => (new URL(url, "http://x").searchParams.get("status") ?? "").includes("met");
+
 function show(element: React.ReactElement, path = "/") {
   return render(
     <MantineProvider theme={theme}>
@@ -35,7 +38,7 @@ test("goals list current ones first and past ones folded away, and a goal opens 
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
-    if (url.startsWith("/v1/goals")) return respond({ goals: [goal("g-1", "Console UX", "active"), goal("g-2", "Old work", "met")], total: 2 });
+    if (url.startsWith("/v1/goals")) return respond(ended(url) ? { goals: [goal("g-2", "Old work", "met")], total: 1 } : { goals: [goal("g-1", "Console UX", "active")], total: 1 });
     if (url.includes("goal_id=g-1")) return respond({ tasks: [task("t-1", "Fix the badge", "running")], total: 1 });
     return respond({ detail: "not stubbed" }, 404);
   });
@@ -111,7 +114,8 @@ test("the pane shows the first few of a long list and links to the page that has
     if (url.startsWith("/v1/goals")) {
       const open = Array.from({ length: 14 }, (_, i) => goal(`g-${i}`, `Open goal ${i}`, "active"));
       const past = Array.from({ length: 25 }, (_, i) => goal(`p-${i}`, `Past goal ${i}`, "met"));
-      return respond({ goals: [...open, ...past], total: 39 });
+      // The pane reads past goals a page at a time: the server answers the newest and the count of them all.
+      return respond(ended(url) ? { goals: past.slice(0, Number(new URL(url, "http://x").searchParams.get("limit"))), total: 25 } : { goals: open, total: 14 });
     }
     return respond({ tasks: Array.from({ length: 13 }, (_, i) => task(`t-${i}`, `Working ${i}`, "running")), total: 13 });
   });
