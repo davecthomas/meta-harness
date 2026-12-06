@@ -51,12 +51,13 @@ class Record:
 
 def record(conn: psycopg.Connection) -> Record:
     """Reads how Muxxy's fixes ended, from the problems kept."""
-    held, failed = conn.execute(
+    row = conn.execute(
         "SELECT count(*) FILTER (WHERE state = %s), "
         "count(*) FILTER (WHERE state <> %s AND (regressed_count > 0 OR goal_ended_id IS NOT NULL)) "
         "FROM planner.health_problem",
         (rules.VERIFIED, rules.VERIFIED),
     ).fetchone()
+    held, failed = row or (0, 0)
     return Record(held=int(held or 0), tried=int(held or 0) + int(failed or 0))
 
 
