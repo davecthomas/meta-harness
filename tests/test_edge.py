@@ -760,3 +760,21 @@ def test_with_no_stream_address_the_policy_names_none(tmp_path):
     from meta_harness.edge.app import content_policy
 
     assert "connect-src 'self' https://accounts.google.com/gsi/;" in content_policy("") + ";"
+
+
+def test_an_unsigned_request_is_logged_below_warning_with_its_path_as_a_sentence(tmp_path, caplog):
+    app = create_app(
+        dist=tmp_path,
+        operators={"dave@example.com"},
+        service_key="svc-key",
+        transport=httpx.MockTransport(lambda r: httpx.Response(200)),
+        verify_google=lambda token: "x",
+        session_key="k" * 32,
+    )
+    (tmp_path / "index.html").write_text("x")
+    with caplog.at_level("DEBUG", logger="meta_harness.edge"):
+        assert TestClient(app).get("/v1/goals").status_code == 401
+    [record] = [r for r in caplog.records if r.name == "meta_harness.edge"]
+    assert record.levelname == "INFO"
+    assert "GET /v1/goals" in record.getMessage()
+    assert record.getMessage().endswith("No action is needed.")
