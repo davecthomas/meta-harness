@@ -138,7 +138,7 @@ Measured on production on 2026-12-06, on Overview, a goal's page, Tasks and Perf
 
 ## Voice in detail
 
-**The microphone** sits in the header beside Needs you. It is dimmed for a person with no speech key, and says which
+**The microphone** sits in the header beside Needs you. It dims for a person with no speech key, and says which
 keys turn it on, as the field microphones do (`GET /v1/me/speech`).
 
 **One command list.** The palette (`console/src/components/CommandPalette.tsx`) holds a short fixed list today. It
