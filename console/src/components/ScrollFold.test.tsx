@@ -1,8 +1,13 @@
+/// <reference types="vite/client" />
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test } from "vitest";
 import { theme } from "../theme";
 import { ScrollFold } from "./ui";
+
+// vitest empties a stylesheet imported as text, so the file is read from disk.
+const nodeProcess = (globalThis as unknown as { process: { getBuiltinModule: (id: string) => { readFileSync: (path: string, enc: string) => string } } }).process;
+const css = nodeProcess.getBuiltinModule("node:fs").readFileSync("src/styles.css", "utf8");
 
 afterEach(cleanup);
 
@@ -23,4 +28,10 @@ test("a short list shows as it is, with no box and nothing to fold", () => {
   expect(screen.getByText("Task one")).toBeTruthy();
   expect(screen.queryByRole("region")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("the scroll box has no pixel cap on its height, so zooming out shows more", () => {
+  const rule = /\.mh-scroll \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(rule).toMatch(/max-height: 62vh/);
+  expect(rule).not.toMatch(/max-height:[^;]*px/);
 });

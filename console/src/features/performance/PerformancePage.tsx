@@ -1,3 +1,4 @@
+import { OpenHealthButton } from "../admin/OpenHealthButton";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
@@ -277,7 +278,7 @@ export function CostExplorer({ fixed, between, beside }: { fixed: "ai" | "cloud"
       {costs && unread && (
         <Alert color="yellow" variant="light" title="The Google Cloud bill cannot be read yet" mb="lg" data-testid="cost-unread">
           <Said raw={unread} />
-          <Button size="xs" variant="default" component={Link} to="/sysadmin/health" mt="xs">Open System health</Button>
+          <OpenHealthButton mt="xs" />
         </Alert>
       )}
       {costs && !unread && (
