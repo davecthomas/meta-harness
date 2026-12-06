@@ -152,7 +152,7 @@ class _Tries:
     def after_error(self, err: httpx.TransportError) -> float | None:
         why = "Muxxy got no answer"
         if not (isinstance(err, NOT_SENT) or self.repeatable):
-            log.error("%s failed and is not safe to repeat: %s (%s)", self.where, why, f"{type(err).__name__}: {err}")
+            log.error("%s failed and is not safe to repeat: %s: %s", self.where, type(err).__name__, err)
             outside.observe_url(self.url, False, why)
             return None
         return self._wait(why, None, err)

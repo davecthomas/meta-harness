@@ -130,7 +130,7 @@
  "src/meta_harness/planner/yolo.py: goal %s: YOLO waits for the approval already running; it tri",
  "src/meta_harness/planner/yolo.py: goal %s: whether YOLO takes its plan's step could not be rea",
  "src/meta_harness/retrying.py: %s failed after %d tries in %.1fs: %s (%s)",
- "src/meta_harness/retrying.py: %s failed and is not safe to repeat: %s (%s)",
+ "src/meta_harness/retrying.py: %s failed and is not safe to repeat: %s: %s",
  "src/meta_harness/retrying.py: %s: %s (%s); try %d of %d failed, trying again in %.1fs",
  "src/meta_harness/run_service/activities.py: %s could not clear run %s's grant mark in the run service's ",
  "src/meta_harness/run_service/activities.py: %s could not keep run %s's cost in the run service's store: ",
