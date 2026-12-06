@@ -210,7 +210,7 @@ async def workflow_change(git_dir: Path, workspace: Path, base: str, commit: str
 
 # What a `uses: ./...` step loads: a path in the repo, with `./` alone meaning the repo's root.
 LOCAL_USES = re.compile(r"""\buses:\s*['"]?(\./[^\s'"#]*)""")
-# The most files one local action adds to a change.
+# The most files one local action adds to a change. A bigger action refuses the push.
 MAX_ACTION_FILES = 200
 
 
@@ -238,9 +238,13 @@ async def _called_files(git_dir: Path, workspace: Path, commit: str, raw: str, a
             folder = used.removeprefix("./").strip("/")
             prefix = f"{folder}/" if folder else ""
             inside = sorted(n for n in tree if n.startswith(prefix) and (folder or "/" not in n))
-            found.update(
-                inside[:MAX_ACTION_FILES] if folder else [n for n in inside if n in ("action.yml", "action.yaml")]
-            )
+            if folder and len(inside) > MAX_ACTION_FILES:
+                raise CodeHostError(
+                    f"the local action {used} has {len(inside)} files, more than the {MAX_ACTION_FILES} an approval"
+                    " can cover, so the push is refused",
+                    retryable=False,
+                )
+            found.update(inside if folder else [n for n in inside if n in ("action.yml", "action.yaml")])
     return sorted(found - already)
 
 

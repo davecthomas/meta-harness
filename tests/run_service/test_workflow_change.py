@@ -299,3 +299,16 @@ async def test_a_local_action_a_changed_workflow_loads_is_in_the_change(origin, 
         await _publish(origin, run_dir, person)
     assert person.asked[0].files == [WORKFLOW, "ci/setup/action.yml"]
     assert "+name: setup" in person.asked[0].diff
+
+
+async def test_a_local_action_with_too_many_files_refuses_the_push(origin, run_dir, access, monkeypatch):  # noqa: F811
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    monkeypatch.setattr(code_host, "MAX_ACTION_FILES", 2)
+    for n in range(3):
+        _write(workspace, f"ci/setup/f{n}.txt", "x\n")
+    _write(workspace, WORKFLOW, "jobs:\n  a:\n    steps:\n      - uses: ./ci/setup\n")
+    person = Person()
+
+    with pytest.raises(code_host.CodeHostError, match="more than the 2"):
+        await _publish(origin, run_dir, person)
+    assert not person.asked
