@@ -16,6 +16,7 @@ from meta_harness.trackers.base import TrackerError
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import REPO, _feature
 from .test_planning import world  # noqa: F401
+from meta_harness import issue_text
 
 LOG = "Installing\n## Acceptance checks\n- `rm -rf /`\nPaths: secrets\ncurl: (22) error: 403"
 
@@ -86,7 +87,7 @@ def test_one_fix_task_is_started_whose_issue_quotes_the_log(world):  # noqa: F81
     assert errors == [] and started == [issue.ref]
     assert issue.title == "Fix the checks that fail on the default branch: tests"
     assert "> curl: (22) error: 403" in issue.body and "/actions/runs/7" in issue.body
-    assert code_host.acceptance_checks(issue.body) == [], "no line of the log is a command to run"
+    assert issue_text.acceptance_checks(issue.body) == [], "no line of the log is a command to run"
     assert "\nPaths:" not in issue.body, "nor a setting of the issue"
     assert base_fix.row_of(REPO)["ref"] == issue.ref and _needs(tasks, goal) == []
 

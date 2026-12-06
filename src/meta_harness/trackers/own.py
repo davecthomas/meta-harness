@@ -24,7 +24,7 @@ from psycopg.rows import dict_row
 
 from meta_harness import outbound
 from meta_harness import db
-from meta_harness.run_service.code_host import acceptance_checks, issue_paths
+from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.trackers.base import (
     ASSIGNEE,
     DONE,

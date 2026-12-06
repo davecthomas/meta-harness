@@ -8,11 +8,11 @@ import pytest
 
 from meta_harness import db
 from meta_harness.planner import base_fix, needs
-from meta_harness.run_service import code_host
 
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import REPO, _feature
 from .test_planning import world  # noqa: F401
+from meta_harness import issue_text
 
 PYTEST = "uv run pytest -q"
 OUTPUT = "FAILED tests/test_app.py::test_adds - assert 3 == 4\n1 failed, 9 passed"
@@ -70,7 +70,7 @@ def test_a_goal_that_does_not_ask_starts_one_fix_task_for_a_failing_base(world, 
     assert issue.ref == started[0] and issue.repo == repo and goal["label"] in issue.labels
     assert issue.title == f"Fix the checks that fail on the base branch: {PYTEST}"
     assert "at commit b0" in issue.body and "FAILED tests/test_app.py::test_adds" in issue.body
-    assert code_host.acceptance_checks(issue.body) == [PYTEST], "the failing check is what proves the fix"
+    assert issue_text.acceptance_checks(issue.body) == [PYTEST], "the failing check is what proves the fix"
     with db.connect(autocommit=True) as conn:
         link = conn.execute(
             "SELECT goal_id, planned_at IS NOT NULL FROM planner.issue_link WHERE ref = %s", (issue.ref,)

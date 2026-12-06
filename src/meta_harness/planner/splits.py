@@ -22,7 +22,7 @@ from meta_harness import outbound
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import split_rule
-from meta_harness.run_service.code_host import acceptance_checks, issue_paths
+from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import DONE, Issue, Tracker, TrackerError
 from meta_harness import errors
