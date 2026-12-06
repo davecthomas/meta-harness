@@ -40,6 +40,9 @@ from meta_harness.planner import assignees, drafting, overview, planning, plans,
 from meta_harness.supervisor import ledger
 from meta_harness import errors
 from meta_harness import passes
+from datetime import datetime
+
+from meta_harness import spend, work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -172,20 +175,38 @@ def _save(scope: str, persona: str, digest: str, text: str, model: str, usd_cost
             "body = EXCLUDED.body, model = EXCLUDED.model, usd_cost = EXCLUDED.usd_cost, written_at = now()",
             (scope, persona, digest, text, model, Decimal(usd_cost)),
         )
-        conn.execute(
-            "INSERT INTO planner.narrative_spend (day, usd) VALUES ((now() AT TIME ZONE 'utc')::date, %s) "
-            "ON CONFLICT (day) DO UPDATE SET usd = planner.narrative_spend.usd + EXCLUDED.usd",
-            (Decimal(usd_cost),),
-        )
     return stored(scope, persona) or {}
 
 
-def _spent_today() -> Decimal:
+# What the spend limits count a narrative's or a goal's next steps' model call as (meta_harness/spend.py).
+SPEND = "narratives"
+
+
+def _before(since: datetime) -> Decimal:
+    """What the day had spent in this feature's own table, which held it before the one ledger did."""
     with db.connect(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT usd FROM planner.narrative_spend WHERE day = (now() AT TIME ZONE 'utc')::date"
-        ).fetchone()
+        row = conn.execute("SELECT usd FROM planner.narrative_spend WHERE day = %s", (since.date(),)).fetchone()
     return Decimal(row[0]) if row else Decimal(0)
+
+
+# What narratives and next steps may cost in a day (UTC): `narratives.max_usd`.
+spend.limit(
+    spend.Limit(
+        name="narratives",
+        says="narratives and next steps",
+        window_says="today (UTC)",
+        raise_it="Raise it in Configuration, Planning, or read this again tomorrow.",
+        purposes=(SPEND,),
+        since=spend.day,
+        most=lambda: Decimal(str(settings()["max_usd"])),
+        before=_before,
+    )
+)
+
+
+def over_limit() -> bool:
+    """Whether narratives and next steps have used the day's limit."""
+    return spend.over(work.current(), SPEND) is not None
 
 
 def _goal_facts(goal: dict, tasks: Any, events: Any) -> dict[str, Any]:
@@ -235,7 +256,7 @@ async def write(system: str, prompt: str, transport: httpx.AsyncBaseTransport | 
         "response_schema": SCHEMA,
         "max_response_tokens": int(config["max_response_tokens"]),
     }
-    result = await overview._structured(body, transport)
+    result = await overview._structured(body, transport, SPEND)
     text = str(result["data"].get("narrative") or "").strip()
     if not text:
         raise NarrativeError("the model wrote nothing")
@@ -295,7 +316,7 @@ class Narratives:
         why = ""
         if not config["enabled"]:
             why = "narratives are turned off. Turn them on in Configuration, Planning"
-        elif await asyncio.to_thread(_spent_today) >= Decimal(str(config["max_usd"])):
+        elif await asyncio.to_thread(over_limit):
             why = (
                 f"narratives have used today's ${Decimal(str(config['max_usd'])):.2f} limit. Raise it in "
                 "Configuration, Planning, or read this again tomorrow"

@@ -178,6 +178,18 @@ def allow(work: Work, purpose: str, now: datetime | None = None) -> None:
             raise OverLimit(rule, total, most)
 
 
+def over(work: Work, purpose: str) -> OverLimit | None:
+    """The limit a call for this purpose would be refused by now, or None: for a feature that says so before it
+    asks. Totals that cannot be read answer None here, and the call itself is then refused."""
+    try:
+        allow(work, purpose)
+    except OverLimit as err:
+        return err
+    except errors.Fault:
+        return None
+    return None
+
+
 def record(work: Work, purpose: str, usd: Any, model: str = "") -> None:
     """Records what one model call cost. A cost that cannot be recorded is logged as Muxxy's fault: the call
     already happened, and the totals are short by it."""

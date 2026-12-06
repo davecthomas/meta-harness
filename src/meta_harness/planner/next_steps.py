@@ -144,12 +144,6 @@ def _save(goal_id: str, digest: str, steps: list[dict[str, str]], model: str, us
             "model = EXCLUDED.model, usd_cost = EXCLUDED.usd_cost, written_at = now()",
             (goal_id, digest, Jsonb(steps), model, Decimal(usd_cost)),
         )
-        # The narratives' spend for the day, which next steps share.
-        conn.execute(
-            "INSERT INTO planner.narrative_spend (day, usd) VALUES ((now() AT TIME ZONE 'utc')::date, %s) "
-            "ON CONFLICT (day) DO UPDATE SET usd = planner.narrative_spend.usd + EXCLUDED.usd",
-            (Decimal(usd_cost),),
-        )
 
 
 def started(goal_id: str) -> list[dict[str, Any]]:
@@ -222,7 +216,7 @@ async def write(
         "max_response_tokens": int(config["max_response_tokens"]),
     }
     try:
-        result = await overview._structured(body, transport)
+        result = await overview._structured(body, transport, narratives.SPEND)
     except overview.OverviewError as err:
         raise NextStepsError(str(err)) from err
     where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
@@ -319,7 +313,7 @@ class NextSteps:
         config = narratives.settings()
         if not config["enabled"]:
             why = "next steps are turned off. Turn on narratives in Configuration, Planning"
-        elif await asyncio.to_thread(narratives._spent_today) >= Decimal(str(config["max_usd"])):
+        elif await asyncio.to_thread(narratives.over_limit):
             why = (
                 f"narratives and next steps have used today's ${Decimal(str(config['max_usd'])):.2f} limit. "
                 "Raise it in Configuration, Planning, or look again tomorrow"

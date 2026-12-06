@@ -9,6 +9,7 @@ from meta_harness import db
 from meta_harness.planner import narratives, planning
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _goal, _label, _no_title, migrated, registry  # noqa: F401
+from meta_harness import spend, work
 
 PERSONAS = {
     "product": {"label": "Product", "reader": "A product manager. They care about what users get."},
@@ -134,8 +135,7 @@ def test_a_narrative_that_cannot_be_written_now_is_served_as_stored_and_says_so(
 def test_narratives_stop_at_their_cost_for_the_day_and_an_unknown_reader_is_refused(world, monkeypatch):
     client, _, _, writer = world
     goal = _goal(client, _label())
-    with db.connect(autocommit=True) as conn:
-        conn.execute("INSERT INTO planner.narrative_spend (day, usd) VALUES ((now() AT TIME ZONE 'utc')::date, 1.00)")
+    spend.record(work.Work.for_deployment("a test"), narratives.SPEND, "1.00")
 
     capped = _read(client, goal["id"], "product")
 

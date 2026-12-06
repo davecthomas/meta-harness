@@ -13,6 +13,7 @@ from meta_harness.planner import next_steps, planning
 
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature
+from meta_harness import spend, work
 
 STEPS = [
     {
@@ -167,8 +168,7 @@ def test_steps_that_cannot_be_written_say_why_and_what_to_do(world, monkeypatch)
 
     # Past the day's limit, which narratives and next steps share, the reason names the setting.
     writer.fails = False
-    with db.connect(autocommit=True) as conn:
-        conn.execute("INSERT INTO planner.narrative_spend (day, usd) VALUES ((now() AT TIME ZONE 'utc')::date, 5)")
+    spend.record(work.Work.for_deployment("a test"), "narratives", "5")
     over = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
     assert over.status_code == 503 and "Raise it in Configuration, Planning" in over.json()["detail"]
     assert writer.calls == []
