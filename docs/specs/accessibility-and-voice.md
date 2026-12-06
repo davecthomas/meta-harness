@@ -197,8 +197,9 @@ drives Muxxy, such as a chat client or another agent.
   (`eslint-plugin-jsx-a11y`) fails an icon button with no label, an image with no text, and a clickable element that
   is not a button or link.
 - **What `axe` leaves out.** A Playwright test tabs through each page and fails when the focused element is hidden
-  under the header, a menu or a dialog (focus not obscured, 2.4.11). A person checks the rest of WCAG 2.2 AA, listed
-  in the design doc, before each build step ships.
+  under the header, a menu or a dialog (focus not obscured, 2.4.11). Build step 1 adds a section to
+  `docs/technical-design.md` listing the WCAG 2.2 AA criteria neither test covers, and a person checks each one
+  before a build step ships.
 - **The registry test** fails a page with no command, summary or `h1`, a command with no example phrase, and two
   commands with the same phrase.
 - **Commands in CI.** On the Ubuntu runners every check uses today, a Playwright test sends each command's phrase
@@ -229,7 +230,7 @@ is free and stays on the device.
 - No page breaks a WCAG A or AA rule that `axe` checks, in either theme, and the focus test
   passes.
 - The VoiceOver test signs in, hears what needs the person, approves a plan, and opens and decides a stopped task,
-  by voice commands alone.
+  with each command typed into the command path, since a runner has no microphone.
 - Every command in the tables above runs by voice and answers in words.
 - A phrase that names a command exactly runs with no model call.
 - A pull request that adds a page without a command, summary or `h1` fails its checks.
