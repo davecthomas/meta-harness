@@ -336,7 +336,7 @@ and a comment at each status change.
 
 ## Summaries
 
-Every defect and every outage gets a summary while it stays undismissed, whatever its priority or state: two or
+Every problem gets a summary while it stays undismissed, whatever its kind, priority or state: two or
 three short sentences in plain words on what broke and who or what it affects (`store.summarized`). Summaries go on
 while filing or System health is off. A problem that stops qualifying loses its summary.
 

@@ -2008,7 +2008,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   the issue. An issue that is gone is offered to be filed again. `health_issue_filed` records each filing.
   Suggestions or System health off files nothing.
   Summaries (`health/summary.py`): each sweep, the `health_issue` job writes two or three plain sentences on every
-  undismissed defect and outage (`store.summarized`): what broke and what it affects. Summaries
+  undismissed problem, of any kind (`store.summarized`): what broke and what it affects. Summaries
   go on while filing or System health is off, and a problem that stops qualifying loses its summary. What happens
   next is code's (`store.next_step`), shown under the summary. The input is the same scrubbed, fenced facts as a
   draft, with bare host names taken out. The text goes through `outbound.prepare` and is cut at a sentence to 600

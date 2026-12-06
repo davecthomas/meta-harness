@@ -59,8 +59,8 @@ export interface HealthProblem {
   dismissed: { for: string; until: string | null; reason: string; by: string } | null;
   // What the Logs page searches for to show it.
   search: string;
-  // A few plain sentences on what broke and what it affects, for a defect or an outage that needs Muxxy; empty
-  // until the planner writes one, and while the problem does not qualify.
+  // A few plain sentences on what broke and what it affects, for every problem not dismissed; empty until the
+  // planner writes one.
   summary: string;
   // What happens next, written by the planner from where the problem stands now; shown with a summary.
   next_step: string;

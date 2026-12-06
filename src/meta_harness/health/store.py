@@ -802,13 +802,13 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
     return shown
 
 
-# The kinds of problem that get a summary (health/summary.py).
-SUMMARIZED = (rules.DEFECT, rules.OUTAGE)
+# The kinds of problem that get a summary (health/summary.py): every kind, since every card is read by a person.
+SUMMARIZED = (rules.DEFECT, rules.OUTAGE, rules.SETUP, rules.WORK)
 
 
 def summarized(problem: dict[str, Any]) -> bool:
-    """Whether a problem gets a summary: every defect and every outage that is not dismissed, whatever its
-    priority or state. problem: as the Health page shows it."""
+    """Whether a problem gets a summary: every problem that is not dismissed, whatever its kind, priority or
+    state. problem: as the Health page shows it."""
     return problem["state"] != rules.DISMISSED and problem["kind"] in SUMMARIZED
 
 
@@ -817,6 +817,10 @@ def next_step(problem: dict[str, Any]) -> str:
     summary, which says only what broke and what it affects. problem: as the Health page shows it, after final."""
     if problem["kind"] == rules.OUTAGE:
         return "It clears once the system it depends on is back. A sysadmin may need to check that system."
+    if problem["kind"] == rules.SETUP:
+        return "It clears once the setting or permission it names is fixed, which a sysadmin does."
+    if problem["kind"] == rules.WORK:
+        return "It belongs to the work it names, whose own page says what that work waits for."
     if pattern(problem):
         return "Many tasks ended this way. Muxxy starts no fix from it: a sysadmin reads it and decides."
     if (problem.get("auto_start") or {}).get("state") == "starts":
