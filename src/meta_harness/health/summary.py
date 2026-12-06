@@ -1,6 +1,6 @@
 """A few plain sentences on a problem that needs Muxxy (docs/specs/system-health.md, Summaries).
 
-A defect or an outage that needs Muxxy to act (store.needs_muxxy), and is not dismissed, gets a summary: two or
+Every defect and every outage that is not dismissed (store.summarized) gets a summary: two or
 three short sentences in plain words on what broke and who or what it affects. What happens next is code's
 (store.next_step), worked out from where the problem stands when it is shown. The card shows the summary above the
 log line, and its issue opens with it (health/filing.py). A problem that stops qualifying loses its summary.
@@ -9,16 +9,18 @@ The `health_issue` job writes it, from the same scrubbed facts as an issue draft
 messages as their templates, and the kind, each fenced as data. Its text is scrubbed again, goes through
 `outbound.prepare` (the writing pass, credentials redacted), and is cut at a sentence to SUMMARY_CHARS.
 
-Each sweep writes at most MOST_PER_PASS, and no more than MOST_PER_DAY calls go out in a day. Summaries need the job
+The sweep that finds a problem writes its summary in that same pass, with every other problem still without one. No
+more than MOST_PER_DAY calls go out in a day. Summaries need the job
 to have a model and the month's spend to have room (budget_holds); System health's other settings do not hold them.
 Each call that answered is recorded in `planner.health_spend` at its cost, with its writing pass; a call sent that
 failed is recorded at FAILED_SUMMARY_USD; nothing is recorded when no call went out. A summary is written again only
 when its priority rose, its kind changed, it came back after a fix, or its newest message's template changed. One
-that fails leaves the card without a summary, is logged, and is tried again a day later. While summaries wait, the
+that fails leaves the card without a summary, is logged, and is tried again an hour later. While summaries wait, the
 Health page says why (`summary_held`), and the planner logs each new reason once.
 """
 
 import asyncio
+import hashlib
 import logging
 import re
 from datetime import UTC, datetime, timedelta
@@ -36,18 +38,17 @@ from meta_harness.health import settings as health_settings
 
 log = logging.getLogger("meta_harness.health")
 
-# How many summaries one sweep writes, and how many calls may go out in a day: each is paid for.
-MOST_PER_PASS = 5
-MOST_PER_DAY = 30
+# How many calls may go out in a day: each is paid for.
+MOST_PER_DAY = 100
 DAY = timedelta(days=1)
 # How long a summary that failed waits before it is tried again.
-FAILED_WAIT = timedelta(days=1)
+FAILED_WAIT = timedelta(hours=1)
 # The longest summary kept: a few short sentences fit well under it.
 SUMMARY_CHARS = 600
 # How far back the cost of a summary is averaged, for the room the budget must leave for the next one.
 AVERAGED_OVER = timedelta(days=30)
 # What each failure message ends with.
-AGAIN = "It is tried again tomorrow"
+AGAIN = "It is tried again in an hour"
 # Where the Health page sends a sysadmin to lift a hold: the configuration kind, or none.
 AI_MODELS, SYSTEM_HEALTH = "ai_models", "system_health"
 
@@ -109,17 +110,26 @@ def basis(problem: dict[str, Any]) -> dict[str, Any]:
         "regressed": int((problem.get("regressed") or {}).get("count") or 0),
         "refiled": problem.get("refiled") or "",
         "template": filing.template(str(problem.get("message") or "")),
+        "rules": rules_mark(),
     }
+
+
+def rules_mark() -> str:
+    """A short mark of what the model is told (system_prompt): when the plain-language rules change, every
+    summary written under the old ones is written again."""
+    return hashlib.sha256(system_prompt().encode()).hexdigest()[:12]
 
 
 def stale(then: dict[str, Any] | None, now: dict[str, Any]) -> bool:
     """Whether a summary written from `then` is to be written again: there is none, the priority rose, the kind
-    changed, the problem came back after a fix, or its newest message's template changed."""
+    changed, the problem came back after a fix, its newest message's template changed, or the rules it was
+    written to changed."""
     if not then:
         return True
     rose = now["priority"] == rules.HIGH and then.get("priority") != rules.HIGH
     back = now["regressed"] > int(then.get("regressed") or 0) or (now["refiled"] and not then.get("refiled"))
-    return bool(rose or back or now["kind"] != then.get("kind") or now["template"] != then.get("template"))
+    changed = now["kind"] != then.get("kind") or now["template"] != then.get("template")
+    return bool(rose or back or changed or now.get("rules") != then.get("rules"))
 
 
 def prompt(problem: dict[str, Any], named: dict[str, str], chars: int) -> str:
@@ -163,7 +173,7 @@ def _rows(now: datetime | None = None) -> tuple[list[dict[str, Any]], dict[str, 
 
 def _picked(now: datetime) -> list[dict[str, Any]]:
     """The problems whose summary is due, in the Health page's order, each with its row as kept: one that needs
-    Muxxy with no summary or a stale one, and no failed try in the last day. A summary whose problem stopped
+    Muxxy with no summary or a stale one, and no failed try in the last hour. A summary whose problem stopped
     qualifying (its kind changed, it was dismissed, it needs no one) is cleared."""
     shown, rows = _rows(now)
     due, cleared = [], []
@@ -171,7 +181,7 @@ def _picked(now: datetime) -> list[dict[str, Any]]:
         row = rows.get(problem["signature"])
         if row is None:
             continue
-        if not store.needs_muxxy(problem):
+        if not store.summarized(problem):
             if row.get("summary"):
                 cleared.append(problem["signature"])
             continue
@@ -250,7 +260,7 @@ def _keep(signature: str, text: str, made_from: dict[str, Any], now: datetime) -
 
 
 def _failed(signature: str, err: BaseException, now: datetime) -> None:
-    """Holds the problem's summary back a day, and logs why."""
+    """Holds the problem's summary back an hour, and logs why."""
     with db.connect(autocommit=True) as conn:
         conn.execute("UPDATE planner.health_problem SET summary_failed_at = %s WHERE signature = %s", (now, signature))
     log.warning(
@@ -261,7 +271,7 @@ def _failed(signature: str, err: BaseException, now: datetime) -> None:
 
 async def _one(problem: dict[str, Any], transport: httpx.AsyncBaseTransport | None, now: datetime) -> bool:
     """Writes one problem's summary, recording what it cost. Returns whether it was kept. A failure is logged and
-    holds the problem back a day."""
+    holds the problem back an hour."""
     signature = problem["signature"]
     try:
         named = await asyncio.to_thread(filing.titles, [*problem["tasks"], *problem["goals"]])
@@ -323,7 +333,7 @@ async def run(
         await asyncio.to_thread(_hold, unread.split(", or press Fix it")[0])
         return []
     written: list[str] = []
-    for problem in due[: min(MOST_PER_PASS, room)]:
+    for problem in due[:room]:
         if holds := await asyncio.to_thread(budget_holds, health, drafting, now):
             await asyncio.to_thread(_hold, *holds)
             return written

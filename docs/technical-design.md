@@ -2007,16 +2007,17 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   problem for good, and reopened brings it back; any other close keeps the problem filed, and its return reopens
   the issue. An issue that is gone is offered to be filed again. `health_issue_filed` records each filing.
   Suggestions or System health off files nothing.
-  Summaries (`health/summary.py`): each sweep, the `health_issue` job writes two or three plain sentences on each
-  undismissed defect or outage that needs Muxxy to act (`store.needs_muxxy`): what broke and what it affects. Summaries
+  Summaries (`health/summary.py`): each sweep, the `health_issue` job writes two or three plain sentences on every
+  undismissed defect and outage (`store.summarized`): what broke and what it affects. Summaries
   go on while filing or System health is off, and a problem that stops qualifying loses its summary. What happens
   next is code's (`store.next_step`), shown under the summary. The input is the same scrubbed, fenced facts as a
   draft, with bare host names taken out. The text goes through `outbound.prepare` and is cut at a sentence to 600
-  characters. A pass writes at most 5, with at most 30 calls a day, while the job has a model and the month's spend
+  characters. A pass writes at most 5, with at most 100 calls a day, while the job has a model and the month's spend
   has room under `monthly_budget` (`summary.budget_holds`). A call that answered is recorded in
   `planner.health_spend` at its cost, and a sent call that failed counts $0.05. While summaries wait, the Health page
-  says why. A summary is rewritten only when the priority rose, the kind changed, the problem came back after a fix,
-  or its newest message's template changed. A failed one waits a day. A filed issue's body opens with the summary and
+  says why. A summary is rewritten when the priority rose, the kind changed, the problem came back after a fix,
+  its newest message's template changed, or the plain-language rules changed. A sysadmin has all of them rewritten
+  with `POST /v1/sysadmin/health/summaries/rewrite`. A failed one waits a day, or until that is asked. A filed issue's body opens with the summary and
   a fixed next step. A summary the issue was not given rides on the next comment, at most one a day; when no comment
   is due, the planner posts it by itself (`summary_told`). A refused comment holds that issue's comments for a day.
   Fix it (`health/fixing.py`, `POST /v1/sysadmin/health/{signature}/fix`) on a filed problem whose issue is open
