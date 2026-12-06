@@ -167,8 +167,7 @@ anything else that drives Muxxy from outside the console, such as a chat client 
 - **The registry test** fails a page with no command, no summary or no `h1`, a command with no example phrase,
   and two commands with the same phrase.
 - **A person checks** each release's main flows with VoiceOver on a Mac and on an iPhone, eyes closed: sign in,
-  hear what needs you, approve a plan, open a stopped task and decide it. This is the check that matters most,
-  and no automated test replaces it.
+  hear what needs you, approve a plan, open a stopped task and decide it. This is the check that matters most.
 
 ## Privacy and cost
 
