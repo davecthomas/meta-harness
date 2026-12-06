@@ -4,7 +4,6 @@ import { Alert, Anchor, Button, Group, Paper, Stack, Text, UnstyledButton } from
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, refLabel, type IssueProgress } from "../../api";
-import { ConfirmButton } from "../../components/ConfirmButton";
 import { Said } from "../../components/Said";
 import { errorText, ReadFailed } from "../../components/ReadFailed";
 import { reloadNeeds } from "../overview/needsYou";
@@ -18,7 +17,7 @@ const sentence = (text: string): string => {
   return /[.!?]$/.test(said) ? said : `${said}.`;
 };
 
-function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: IssueProgress; ended: boolean; onChanged: () => void }) {
+function Item({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgress; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const name = issue.title || refLabel(issue.ref);
@@ -54,19 +53,8 @@ function Item({ goalId, issue, ended, onChanged }: { goalId: string; issue: Issu
           {/* The hold's sentence as the planner serves it, naming the button beside it; the recorded reason otherwise. */}
           <Text size="sm" component="div">{issue.held_said ? <Said served={issue.held_said} raw={issue.set_aside!} inline /> : sentence(issue.set_aside!)}</Text>
         </div>
-        {issue.set_aside_retry && (issue.task_id ? (
-          <Button {...button} loading={busy} onClick={() => void press()}>{label}</Button>
-        ) : (
-          // It was held for a person to decide about, so why is read before it runs.
-          <ConfirmButton
-            {...button}
-            label={label}
-            title={`Run ${name}?`}
-            says={`${sentence(issue.set_aside!)} Running it starts an agent on the issue's text as it is now.${ended ? " This reopens the goal." : ""}`}
-            confirm="Run it"
-            onConfirm={retry}
-          />
-        ))}
+        {/* The row says why it was set aside, so the press does the whole job and asks nothing more. */}
+        {issue.set_aside_retry && <Button {...button} loading={busy} onClick={() => void press()}>{label}</Button>}
       </Group>
       {error && <Alert color="red" variant="light" mt="xs">{error}</Alert>}
     </div>
@@ -118,7 +106,7 @@ export function SetAsideIssues({ goalId, issues, ended, onChanged }: { goalId: s
             </div>
           ))}
           {aside.map((issue) => (
-            <Item key={issue.ref} goalId={goalId} issue={issue} ended={ended} onChanged={onChanged} />
+            <Item key={issue.ref} goalId={goalId} issue={issue} onChanged={onChanged} />
           ))}
         </Stack>
       )}

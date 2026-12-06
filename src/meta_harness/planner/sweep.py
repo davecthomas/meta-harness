@@ -615,13 +615,14 @@ async def _take_in_one(
     # A planned goal runs what its plan covers. An issue that joins after the plan was approved (its label put
     # on later, or assigned later) waits as a proposed addition, for an operator to add it or plan again. One the
     # plan settled, one an operator picked by ref, one run anyway, and one its owner included whatever its
-    # status (ready.py) have all been looked at.
+    # status (ready.py) have all been looked at. At Assertive and YOLO it joins the work: putting the goal's label
+    # on it was the person's decision, and the goal asks nobody (aside.asks_nobody).
     covered = any((existing or {}).get(key) for key in ("planned_at", "picked", "run_anyway"))
     covered = covered or (existing or {}).get("status_choice") == ready.INCLUDE
     if not covered and goal.get("planned") and goal.get("plan_approved_at"):
         # A part of an issue the plan covered, made by splitting it, is that issue's work and no addition.
         covered = await asyncio.to_thread(_split_part, goal["id"], issue.ref)
-    if goal.get("planned") and goal.get("plan_approved_at") and not covered:
+    if goal.get("planned") and goal.get("plan_approved_at") and not covered and not aside.asks_nobody(goal):
         reason = (
             "it joined the goal after its plan was approved, so the plan does not cover it. Press Add to plan, or "
             "plan the goal again"

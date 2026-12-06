@@ -908,12 +908,37 @@ def test_an_issue_that_joins_after_approval_waits_as_a_proposed_addition(planned
     card = next(
         i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"] if i["ref"] == late
     )
-    assert "joined the goal after its plan was approved" in card["held_reason"] and "Press Add to plan" in card["held_reason"]
+    assert (
+        "joined the goal after its plan was approved" in card["held_reason"]
+        and "Press Add to plan" in card["held_reason"]
+    )
 
     # The operator adds it to the plan as it is.
     ran = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": late}, headers=OPERATOR)
     assert ran.status_code == 200, ran.text
     client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    assert late in {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
+
+
+def test_at_assertive_an_issue_labeled_after_approval_joins_the_work_without_asking(planned):
+    client, events, github, tasks, _ = planned
+    goal, _, _ = _decided(client, events, tasks, github)
+    client.patch(f"/v1/goals/{goal['id']}", json={"autonomy": "full"}, headers=OPERATOR)
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+
+    late = github.add(
+        REPO,
+        1_000_000 + uuid.uuid4().int % 10**12,
+        labels=[goal["label"]],
+        body=f"Later.\n\n{CHECKS}",
+        title="Labeled later",
+    )
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+
+    card = next(
+        i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"] if i["ref"] == late
+    )
+    assert not card["held_reason"] and not card.get("set_aside")
     assert late in {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
 
 
