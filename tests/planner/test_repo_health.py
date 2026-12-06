@@ -274,3 +274,13 @@ def test_gather_looks_for_the_deploy_job_among_all_names_else_among_the_timed_ch
 
     none = row(repo_health.gather(tasks, events, timed, None, {key: ["tests"]}))
     assert (none["deploy_check"], none["deploy_check_found"]) == ("", False)
+
+
+def test_a_read_with_a_running_check_is_kept_briefly() -> None:
+    """A deploy that has finished is not shown as running for the ten minutes a settled read is kept."""
+    from meta_harness.planner import service
+
+    settled = [{"name": "deploy", "status": "completed"}, {"name": "tests", "status": "completed"}]
+    running = [{"name": "deploy", "status": "in_progress"}, {"name": "tests", "status": "completed"}]
+    assert service.checks_kept_for(settled) == service.USUAL_CHECKS_SECONDS
+    assert service.checks_kept_for(running) == service.RUNNING_CHECKS_SECONDS < 60
