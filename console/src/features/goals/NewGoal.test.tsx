@@ -540,3 +540,127 @@ test("a refused save says why until the form changes, and the next press saves",
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created).toHaveLength(1);
 });
+
+// Issue keys in the description: the issues the find route reads, by key, and every draft and title asked for.
+function keyed(issues: Record<string, { title: string; why?: string } | null>) {
+  const drafts: { refs: string[] }[] = [];
+  const titles: string[] = [];
+  const answers: ((r: Response) => void)[] = [];
+  const extra = (url: string, init?: RequestInit) => {
+    if (url.startsWith("/v1/trackers/issues/find")) {
+      const keys = new URL(url, "http://x").searchParams.get("keys")!.split(",");
+      const found = keys.map((key) => {
+        const known = issues[key];
+        const n = Number(key.replace(/\D/g, ""));
+        const issue = known ? { ref: `jira:${key}`, number: n, title: known.title, labels: [], status: "To Do", repo: "", updated_at: "", held_by: null } : null;
+        return { key, issue, why: known?.why ?? (known ? "" : `Jira has no issue ${key}`) };
+      });
+      return respond({ found });
+    }
+    if (url === "/v1/goals/title") {
+      titles.push(JSON.parse(String(init?.body)).statement);
+      return null;
+    }
+    if (url !== "/v1/goals/draft") return null;
+    drafts.push(JSON.parse(String(init?.body)));
+    return new Promise<Response>((resolve) => answers.push(resolve));
+  };
+  return { drafts, titles, answers, extra };
+}
+
+async function toDescribe() {
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+}
+
+const paste = (value: string) => {
+  fireEvent.paste(description());
+  fireEvent.change(description(), { target: { value } });
+};
+
+test("a description of only keys puts the issues in the Issues field and drafts the goal from them", async () => {
+  const keys = keyed({ "VL-1": { title: "Timer stops" }, "VL-2": { title: "Export breaks" }, "VL-3": { title: "Login loops" } });
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], keys.extra);
+  await toDescribe();
+  paste("VL-1 VL-2, VL-3");
+
+  const field = await screen.findByTestId("description-issues");
+  await waitFor(() => expect(within(field).getByText(/Login loops/)).toBeTruthy());
+  expect(within(field).getByText(/Timer stops/)).toBeTruthy();
+  expect(description().value).toBe("");
+  await waitFor(() => expect(keys.drafts).toHaveLength(1));
+  expect(keys.drafts[0].refs).toEqual(["jira:VL-1", "jira:VL-2", "jira:VL-3"]);
+
+  const drafted = await respond({ title: "Fix three bugs", statement: "Fix the timer, export and login bugs.", refs: [] });
+  await act(async () => keys.answers[0](drafted));
+  await waitFor(() => expect(description().value).toBe("Fix the timer, export and login bugs."));
+  expect(screen.getByRole("heading", { name: "Fix three bugs" })).toBeTruthy();
+  await next(3);
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  // The drafted title stands: no title is written again from the drafted description.
+  expect(keys.titles).toEqual([]);
+  expect(created[0]).toMatchObject({ title: "Fix three bugs", refs: ["jira:VL-1", "jira:VL-2", "jira:VL-3"] });
+});
+
+test("a sentence with two keys keeps the sentence, and the title is written from it without them", async () => {
+  const keys = keyed({ "VL-7": { title: "Slow export" }, "VL-8": { title: "Export times out" } });
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], keys.extra);
+  await toDescribe();
+  paste("Make exports faster. VL-7, VL-8");
+
+  const field = await screen.findByTestId("description-issues");
+  await waitFor(() => expect(within(field).getByText(/Export times out/)).toBeTruthy());
+  expect(description().value).toBe("Make exports faster.");
+  expect(keys.drafts).toEqual([]);
+  await next(3);
+  expect(await screen.findByRole("heading", { name: "Add a CSV export" })).toBeTruthy();
+  expect(keys.titles).toEqual(["Make exports faster."]);
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ statement: "Make exports faster.", refs: ["jira:VL-7", "jira:VL-8"] });
+});
+
+test("a key that can't be read stays in the description, and the field says why", async () => {
+  const keys = keyed({ "VL-1": { title: "Timer stops" }, "VL-9": null });
+  stub([], [], keys.extra);
+  await toDescribe();
+  fireEvent.change(description(), { target: { value: "Fix the timer VL-1 VL-9" } });
+  // Typing reads nothing; leaving the field does.
+  expect(screen.queryByTestId("description-issues")).toBeNull();
+  fireEvent.blur(description());
+
+  expect(await screen.findByText("Jira has no issue VL-9")).toBeTruthy();
+  expect(within(screen.getByTestId("description-issues")).getByText(/Timer stops/)).toBeTruthy();
+  expect(description().value).toBe("Fix the timer VL-9");
+  expect(keys.drafts).toEqual([]);
+
+  // A key taken in by mistake comes out of the field.
+  fireEvent.click(screen.getByRole("button", { name: "Take jira:VL-1 out of the goal" }));
+  expect(screen.queryByText(/Timer stops/)).toBeNull();
+});
+
+test("keys pasted into a goal on issues that exist join its picked issues", async () => {
+  const keys = keyed({ "VL-4": { title: "Docs" } });
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], keys.extra);
+  await toIssues();
+  typeLabel("bug");
+  await next(3);
+  await waitFor(() => expect(keys.answers).toHaveLength(1));
+  const drafted = await respond({ title: "Fix the save bugs", statement: "Fix the two save bugs users hit.", refs: [] });
+  await act(async () => keys.answers[0](drafted));
+  await waitFor(() => expect(description().value).toBe("Fix the two save bugs users hit."));
+  paste("Fix the two save bugs users hit. VL-4");
+
+  await waitFor(() => expect(description().value).toBe("Fix the two save bugs users hit."));
+  fireEvent.click(await screen.findByRole("button", { name: "Save and start" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ label: "bug", refs: ["jira:VL-4"] });
+});

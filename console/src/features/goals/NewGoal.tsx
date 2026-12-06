@@ -53,6 +53,8 @@ import { PARALLEL_HELP } from "./parallel";
 import { ConnectButton } from "../github/GitHubConnect";
 import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy } from "./autonomy";
 import { sayEach } from "./sayEach";
+import { DescriptionIssues, useDescriptionKeys, type TakenKeys } from "./DescriptionKeys";
+import { keysInText, withoutKeys } from "./findIssues";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -394,6 +396,54 @@ export function NewGoal() {
     // The chosen issues alone decide: a change to any other field writes nothing again.
   }, [source, selection, draftReady, again]);
 
+  // The description and issues as they are now, for an answer that arrives after a read.
+  const now = useRef({ statement, refs });
+  now.current = { statement, refs };
+  // The description drafted from the issues: it needs no title written again from it.
+  const draftedFor = useRef("");
+  // Counts the drafts asked for from keys: another start for the goal drops the answer of one asked before.
+  const keyDrafts = useRef(0);
+  // A goal not made of issues that exist, drafted from the issues whose keys were its whole description.
+  function draftFromRefs(from: string[]) {
+    const asked = ++keyDrafts.current;
+    const stale = () => asked !== keyDrafts.current;
+    setDraftError(null);
+    setDrafting(true);
+    api
+      .draftGoal({
+        labels: [],
+        repos: chosen,
+        refs: from,
+        ...(tracker ? { tracker } : {}),
+        ...(Object.keys(trackerSettings).length ? { tracker_settings: trackerSettings } : {}),
+      })
+      .then(
+        (drafted) => {
+          if (stale() || own.current.statement) return;
+          draftedFor.current = drafted.statement;
+          setStatement(drafted.statement);
+          if (!own.current.title) setTitle(drafted.title);
+        },
+        (err) => !stale() && setDraftError(errorText(err)),
+      )
+      .finally(() => !stale() && setDrafting(false));
+  }
+  // Keys in the description join the goal's issues and leave the description. Nothing but keys: the title and
+  // description are drafted from those issues.
+  function tookKeys(taken: TakenKeys) {
+    if (!taken.keys.length) return;
+    const left = withoutKeys(now.current.statement, taken.keys);
+    const joined = [...new Set([...now.current.refs, ...taken.refs])];
+    setStatement(left);
+    setStatementOwn(Boolean(left.trim()));
+    own.current.statement = Boolean(left.trim());
+    setRefs(joined);
+    if (left.trim() || !taken.only) return;
+    if (source === "issues") setAgain((n) => n + 1);
+    else if (joined.length) draftFromRefs(joined);
+  }
+  const keys = useDescriptionKeys({ repos: chosen, source: issueSource, viaLabel, onTaken: tookKeys });
+
   // On the way to the last panel: a description that is still missing, and a described goal's title.
   function describe() {
     if (source === "issues" && !statement.trim() && !drafting) {
@@ -401,9 +451,11 @@ export function NewGoal() {
       // Nothing to write from, or the writing failed: the goal still says which issues it runs.
       else setStatement(`Run the goal's issues: ${madeAnswer}.`);
     }
-    if (source === "describe" && !titleOwn && statement.trim()) {
+    // The title is written from the words: a key left in the description, one that could not be read, is no part of it.
+    const words = withoutKeys(statement, keysInText(statement));
+    if (source === "describe" && !titleOwn && words.trim() && draftedFor.current !== statement) {
       setTitling(true);
-      api.goalTitle(statement).then(
+      api.goalTitle(words).then(
         (t) => !titleOwn && setTitle(t.title),
         () => undefined,
       ).finally(() => setTitling(false));
@@ -421,6 +473,10 @@ export function NewGoal() {
       setSpec(null);
       setLabel("");
       setRefs([]);
+      setDraftError(null);
+      keyDrafts.current += 1;
+      setDrafting(false);
+      keys.clear();
       if (!statementOwn) setStatement("");
       if (!titleOwn) setTitle("");
     }
@@ -583,7 +639,10 @@ export function NewGoal() {
                 onChange={(e) => {
                   setStatement(e.currentTarget.value);
                   setStatementOwn(Boolean(e.currentTarget.value.trim()));
+                  keys.onChange(e.currentTarget.value);
                 }}
+                onPaste={keys.onPaste}
+                onBlur={(e) => keys.onBlur(e.currentTarget.value)}
                 {...aiWriting(specDraft.writing || writing || improving, statement, improving ? "AI is improving it" : "AI is writing")}
                 {...speaking(statement, (next) => {
                   setStatement(next);
@@ -591,10 +650,18 @@ export function NewGoal() {
                 })}
                 data-testid="description"
               />
-              {source === "issues" && draftError && !statementOwn && (
+              <DescriptionIssues
+                refs={refs}
+                titles={keys.titles}
+                why={keys.why}
+                reading={keys.reading}
+                listed={source !== "issues"}
+                onRemove={(ref) => setRefs((all) => all.filter((r) => r !== ref))}
+              />
+              {draftError && !statementOwn && (
                 <Text size="sm" c="orange" role="alert" data-testid="draft-failed">
                   The title and description were not written: {draftError}{" "}
-                  <Anchor component="button" type="button" size="sm" onClick={() => setAgain((n) => n + 1)}>Try again</Anchor>
+                  <Anchor component="button" type="button" size="sm" onClick={() => (source === "issues" ? setAgain((n) => n + 1) : draftFromRefs(refs))}>Try again</Anchor>
                 </Text>
               )}
               {similar.panel}

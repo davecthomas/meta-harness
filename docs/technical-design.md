@@ -1058,6 +1058,14 @@ itself. The planner only reads issues in the goal's Jira project or in repos the
 (`planner/issue_finder.py`). It converts Jira descriptions to Markdown on another thread, so its other requests don't
 wait.
 
+Issue keys in a new goal's description are the goal's issues. On a paste into the description, or on leaving it, the
+console finds the keys with no model call: by the paste pattern when the text is only keys, else the full keys among
+its words (`features/goals/findIssues.ts`). It reads and checks them as a paste into Pick issues
+(`issueFinder.readKeys`). An issue it can take joins the goal's issues and its key leaves the description. A key that
+can't be read stays, and the field says why (`features/goals/DescriptionKeys.tsx`). When the description was only
+keys, the goal is drafted from those issues (`POST /v1/goals/draft` with `refs`). Otherwise the text stays, and the
+title is written from it without the keys.
+
 ### Checking issues
 
 Before making a task, a sweep holds an issue if:

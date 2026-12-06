@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { close, index, keysIn, match } from "./findIssues";
+import { close, index, keysAmong, keysIn, keysInText, match, withoutKeys } from "./findIssues";
 import type { FoundIssue } from "./issueFinder";
 
 const issue = (ref: string, title: string, updated_at = "2026-11-01"): FoundIssue => ({
@@ -46,6 +46,21 @@ test("text is keys only when every part is one", () => {
   expect(keysIn("VL-1, vl-2\n#3 o/r#4 VL-1")).toEqual(["VL-1", "vl-2", "#3", "o/r#4"]);
   expect(keysIn("fix VL-1")).toEqual([]);
   expect(keysIn(" ")).toEqual([]);
+});
+
+test("keys among words are full keys: never a bare number, and a Jira key in capitals", () => {
+  expect(keysAmong("Fix the 3 bugs in VL-1 and (o/r#4), see VL-2.")).toEqual(["VL-1", "o/r#4", "VL-2"]);
+  expect(keysAmong("Use utf-8 for #12 and covid-19 notes")).toEqual([]);
+  expect(keysInText("VL-1 VL-2, VL-3")).toEqual(["VL-1", "VL-2", "VL-3"]);
+  expect(keysInText("Make exports faster VL-7")).toEqual(["VL-7"]);
+});
+
+test("taking keys out of a description leaves its words tidy", () => {
+  expect(withoutKeys("VL-1 VL-2, VL-3", ["VL-1", "VL-2", "VL-3"])).toBe("");
+  expect(withoutKeys("Make exports faster. VL-7, VL-8", ["VL-7", "VL-8"])).toBe("Make exports faster.");
+  expect(withoutKeys("Fix VL-1, the timer (VL-2).", ["VL-1", "VL-2"])).toBe("Fix the timer.");
+  expect(withoutKeys("Fix VL-1 and VL-10", ["VL-1"])).toBe("Fix and VL-10");
+  expect(withoutKeys("Fix VL-1", [])).toBe("Fix VL-1");
 });
 
 test("5,000 issues are matched, and their close titles found, within 100 ms", () => {

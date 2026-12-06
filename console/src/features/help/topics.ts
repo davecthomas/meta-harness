@@ -192,7 +192,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Which issues?", "Choose a label, press Pick issues, or do both. Pick issues finds an issue by its key, its number, or words in its title or description. You can paste several keys at once. It lists only the issues you type, paste or pick. An issue that another open goal has stays with that goal. Muxxy writes the goal's title and description as soon as you pick issues. It does the same when you choose a label with open issues your goal can take."],
+          ["Which issues?", "Choose a label, press Pick issues, or do both. Pick issues finds an issue by its key, its number, or words in its title or description. You can paste several keys at once. It lists only the issues you type, paste or pick. An issue key you paste into the description joins the goal's issues. An issue that another open goal has stays with that goal. Muxxy writes the goal's title and description as soon as you pick issues. It does the same when you choose a label with open issues your goal can take."],
           ["Which spec?", "Choose A file in the repo, An epic or issue, or Upload a file. A file is Markdown or plain text, with up to 200,000 characters. Use an epic or issue if its description is the spec. As soon as you choose the spec, Muxxy writes the goal's title and description."],
           ["What should it do?", "Write what you want under Description. Muxxy writes the title after you press Continue."],
         ],
