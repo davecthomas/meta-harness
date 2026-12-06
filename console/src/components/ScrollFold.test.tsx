@@ -4,7 +4,10 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test } from "vitest";
 import { theme } from "../theme";
 import { ScrollFold } from "./ui";
-import css from "../styles.css?raw";
+
+// vitest empties a stylesheet imported as text, so the file is read from disk.
+const nodeProcess = (globalThis as unknown as { process: { getBuiltinModule: (id: string) => { readFileSync: (path: string, enc: string) => string } } }).process;
+const css = nodeProcess.getBuiltinModule("node:fs").readFileSync("src/styles.css", "utf8");
 
 afterEach(cleanup);
 
