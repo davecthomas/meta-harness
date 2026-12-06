@@ -216,7 +216,7 @@ async def sweep_goal(
     # A split issue's own failed task ends when its parts did its work, and the issue is its parts' again.
     result.covered = await covered.end_covered(await asyncio.to_thread(_links, goal["id"]), tasks, result.errors)
     # A split issue whose parts are all done is closed, with a comment: it needs nothing from anyone.
-    replaced = await splits.close_done(tracker, await asyncio.to_thread(_links, goal["id"]))
+    replaced = await splits.close_done(tracker, await asyncio.to_thread(_links, goal["id"]), goal, events)
     if result.told or replaced:
         # Telling a tracker done is what closed those issues, so their closing is recorded now, not a sweep
         # later: a goal whose last task just merged is met in this sweep.
@@ -255,7 +255,7 @@ async def follow_up_goal(
     result.told = await tracker_progress.write(goal, goal_tracker(tracker, goal), tasks, result.errors)
     # A met goal is not swept, so a split issue whose close was refused is retried here; refresh_states
     # records the close once the tracker shows it.
-    await splits.close_done(tracker, await asyncio.to_thread(_links, goal["id"]))
+    await splits.close_done(tracker, await asyncio.to_thread(_links, goal["id"]), goal, events)
     result.errors.extend(await refresh_states(goal, tracker, events, result))
     await _watch_canceled_pull_requests(goal, tasks, events, host or code_host, result)
     await epics.close(goal, tracker, result.errors)

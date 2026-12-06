@@ -156,7 +156,82 @@ def test_a_splits_parts_are_assigned_as_they_are_created(world):
     created = split.json()["created"]
     assert len(created) == 2
     assert {r: tracker.assigned.get(r) for r in created} == {r: "dave-gh" for r in created}
-    assert ref not in tracker.assigned, "the issue split is not assigned by the split"
+    assert tracker.assigned[ref] == "dave-gh", "the original gets the same person as its parts"
+
+
+def _split(client, goal, tracker, assignee=""):
+    ref = tracker.add(REPO, _number(), body=f"Everything.\n\n{CHECKS}", labels=[goal["label"]])
+    if assignee:
+        tracker.assigned[ref] = assignee
+    tracker.sizer.large.add(ref)
+    _sweep(client, goal)
+    parts = [{"title": t, "body": f"Part {t}.\n\nPaths: console\n\n{CHECKS}"} for t in ("Titles", "Labels")]
+    split = client.post(f"/v1/goals/{goal['id']}/issues/split", json={"ref": ref, "issues": parts}, headers=OPERATOR)
+    assert split.status_code == 201, split.text
+    return ref, split.json()["created"]
+
+
+def test_a_split_issue_with_an_assignee_keeps_it(world):
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+
+    ref, created = _split(client, goal, tracker, assignee="ana")
+
+    assert tracker.assigned[ref] == "ana"
+    assert {tracker.assigned[r] for r in created} == {"dave-gh"}
+
+
+def test_a_refused_person_is_reported_for_the_original_and_the_split_still_happens(world):
+    client, events, tracker, tasks = world
+    goal = _goal(client, tracker="github", tracker_settings={"assignee": "ghost"})
+
+    ref, created = _split(client, goal, tracker)
+
+    assert len(created) == 2 and ref not in tracker.assigned
+    assert ref in {p["ref"] for p in _payloads(events, "issue_not_assigned")}
+    assert _payloads(events, "issue_split")
+
+
+async def test_an_original_still_unassigned_is_assigned_then_closed(monkeypatch):
+    from meta_harness.planner import splits
+
+    class Tracker(AssigningTracker):
+        def __init__(self, refuse=False):
+            super().__init__()
+            self.order, self.refuse = [], refuse
+
+        async def assign(self, ref, person):
+            self.order.append("assign")
+            return await super().assign(ref, person)
+
+        async def set_status(self, ref, status):
+            self.order.append("close")
+            return True
+
+    async def person(goal, ref):
+        return assignees.Who(who[0])
+
+    who = ["dave-gh"]
+    monkeypatch.setattr(assignees, "person_for", person)
+    monkeypatch.setattr(splits, "send", lambda *a, **k: _true())
+    goal = {"id": "g"}
+    links = [
+        {"ref": "github:o/r#1", "state": "open", "split_into": ["github:o/r#2"], "goal_id": "g"},
+        {"ref": "github:o/r#2", "state": "closed", "split_into": None},
+    ]
+    tracker, events = Tracker(), Events()
+    assert await splits.close_done(tracker, links, goal, events) == ["github:o/r#1"]
+    assert tracker.order == ["assign", "close"] and tracker.assigned == {"github:o/r#1": "dave-gh"}
+
+    who[0] = "ghost"
+    tracker, events = Tracker(), Events()
+    assert await splits.close_done(tracker, links, goal, events) == ["github:o/r#1"]
+    assert tracker.order == ["assign", "close"] and tracker.assigned == {}
+    assert [p["ref"] for p in _payloads(events, "issue_not_assigned")] == ["github:o/r#1"]
+
+
+async def _true():
+    return True
 
 
 def test_a_taken_in_issue_is_assigned_when_its_task_starts_and_one_with_an_assignee_keeps_it(world):
