@@ -84,7 +84,7 @@ own rules. Later runs read it once it merges.
 
 ## Learning rules
 
-**Evidence.** Muxxy already records three kinds per task:
+**Evidence.** Muxxy already records, per task:
 
 - Review findings that the next round judged fixed (`pull_request_reviewed` events, `tasks/reviews.py`).
 - Failed checks that a fix run repaired, with the failed job's log (`code_host.failed_job_log`).
@@ -107,8 +107,6 @@ tasks they came from.
 **Taken out.** A person controls the file as they control any change Muxxy makes. When the pull request merges
 without the rule's line, or a later base commit lacks a line Muxxy added, Muxxy marks the rule removed. A removed
 rule never goes to a run again, and the `lessons` model sees it as removed, so it never returns as a candidate.
-
-Muxxy follows a rule only once it is in `AGENTS.md`.
 
 ## Cost
 
