@@ -473,8 +473,120 @@ def test_an_admin_reads_logs_from_cloud_logging_with_the_edges_own_token(tmp_pat
     assert asked[1].headers["authorization"] == "Bearer tok"
     assert 'jsonPayload._SYSTEMD_UNIT="mh-worker.service"' in sent["filter"]
     assert "severity>=WARNING" in sent["filter"] and 'SEARCH("say  hi ")' in sent["filter"]
-    assert sent["orderBy"] == "timestamp desc" and sent["pageSize"] == 500
+    assert sent["orderBy"] == "timestamp desc" and sent["pageSize"] == 500 and "pageToken" not in sent
+    assert shown["next"] is None and shown["start"] and shown["end"] is None
     assert client.get("/v1/admin/logs", params={"unit": "mh-nothing"}).status_code == 502
+
+
+def _paging_edge(tmp_path, pages: dict[str | None, dict], asked: list[dict]) -> TestClient:
+    """An edge whose Cloud Logging answers each page token with the page given for it."""
+    import json
+
+    def google(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "metadata.google.internal":
+            return httpx.Response(200, json={"access_token": "tok"})
+        sent = json.loads(request.content)
+        asked.append(sent)
+        return httpx.Response(200, json=pages[sent.get("pageToken")])
+
+    (tmp_path / "index.html").write_text("<div id=root></div>")
+    app = create_app(
+        dist=tmp_path,
+        operators={"dave@example.com"},
+        identity="dave@example.com",
+        service_key="svc-key",
+        logs_transport=httpx.MockTransport(google),
+        directory=Directory(None, "", {"dave@example.com"}, set()),
+    )
+    return TestClient(app)
+
+
+def _line(text: str, at: str) -> dict:
+    return {
+        "timestamp": at,
+        "severity": "ERROR",
+        "jsonPayload": {"_SYSTEMD_UNIT": "mh-worker.service", "MESSAGE": text},
+    }
+
+
+def test_older_log_pages_are_read_with_the_same_filter_and_an_empty_page_with_a_token_reads_on(tmp_path, monkeypatch):
+    monkeypatch.setenv("MH_PROJECT", "example-project")
+    asked: list[dict] = []
+    pages = {
+        None: {"entries": [_line("newest", "2026-11-09T10:00:00Z")], "nextPageToken": "t1"},
+        # Google may answer a page with no entries and a token while it searches: the read goes on.
+        "t1": {"nextPageToken": "t2"},
+        # A page of only blank journal lines shows nothing either.
+        "t2": {"entries": [_line("", "2026-11-09T09:30:00Z")], "nextPageToken": "t3"},
+        "t3": {"entries": [_line("older", "2026-11-09T09:00:00Z")], "nextPageToken": "t4"},
+        "t4": {"entries": [_line("oldest", "2026-11-09T08:00:00Z")]},
+    }
+    client = _paging_edge(tmp_path, pages, asked)
+
+    first = client.get("/v1/admin/logs", params={"severity": "WARNING", "minutes": 60 * 24 * 30}).json()
+    assert [e["message"] for e in first["entries"]] == ["newest"] and first["next"] == "t1"
+    older = client.get(
+        "/v1/admin/logs", params={"severity": "WARNING", "start": first["start"], "page": first["next"]}
+    ).json()
+    assert [e["message"] for e in older["entries"]] == ["older"] and older["next"] == "t4"
+    oldest = client.get(
+        "/v1/admin/logs", params={"severity": "WARNING", "start": first["start"], "page": older["next"]}
+    ).json()
+    assert [e["message"] for e in oldest["entries"]] == ["oldest"] and oldest["next"] is None
+
+    # Every page is asked for with the filter its token came from, and the start the first read used.
+    assert [a.get("pageToken") for a in asked] == [None, "t1", "t2", "t3", "t4"]
+    assert len({a["filter"] for a in asked}) == 1 and older["start"] == first["start"]
+
+
+def test_a_log_read_stops_after_a_few_empty_pages_and_gives_the_token_back(tmp_path, monkeypatch):
+    from meta_harness.edge.logs import EMPTY_TRIES
+
+    monkeypatch.setenv("MH_PROJECT", "example-project")
+    asked: list[dict] = []
+    pages: dict[str | None, dict] = {None: {"nextPageToken": "e0"}}
+    pages |= {f"e{n}": {"nextPageToken": f"e{n + 1}"} for n in range(20)}
+    client = _paging_edge(tmp_path, pages, asked)
+
+    shown = client.get("/v1/admin/logs").json()
+
+    assert shown["entries"] == [] and len(asked) == EMPTY_TRIES and shown["next"] == f"e{EMPTY_TRIES - 1}"
+
+
+def test_a_custom_log_range_reads_between_its_times_and_refuses_an_end_before_its_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("MH_PROJECT", "example-project")
+    asked: list[dict] = []
+    client = _paging_edge(tmp_path, {None: {"entries": [_line("then", "2026-10-01T12:00:00Z")]}}, asked)
+
+    shown = client.get("/v1/admin/logs", params={"start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z"})
+
+    assert shown.status_code == 200 and shown.json()["end"] == "2026-10-02T00:00:00+00:00"
+    assert 'timestamp>="2026-10-01T00:00:00+00:00"' in asked[0]["filter"]
+    assert 'timestamp<"2026-10-02T00:00:00+00:00"' in asked[0]["filter"]
+    backwards = client.get("/v1/admin/logs", params={"start": "2026-10-02T00:00:00Z", "end": "2026-10-01T00:00:00Z"})
+    assert backwards.status_code == 422 and "after the start" in backwards.json()["detail"]
+
+
+def test_googles_request_limit_is_said_plainly(tmp_path, monkeypatch):
+    monkeypatch.setenv("MH_PROJECT", "example-project")
+
+    def google(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "metadata.google.internal":
+            return httpx.Response(200, json={"access_token": "tok"})
+        return httpx.Response(429, json={"error": {"status": "RESOURCE_EXHAUSTED"}})
+
+    (tmp_path / "index.html").write_text("")
+    app = create_app(
+        dist=tmp_path,
+        operators={"d@x"},
+        identity="d@x",
+        service_key="k",
+        logs_transport=httpx.MockTransport(google),
+        directory=Directory(None, "", {"d@x"}, set()),
+    )
+    limited = TestClient(app).get("/v1/admin/logs")
+    # Not a status the console repeats, which would spend more of the same limit.
+    assert limited.status_code == 409 and "60 log reads a minute" in limited.json()["detail"]
 
 
 def test_logs_without_google_credentials_say_why(tmp_path, monkeypatch):

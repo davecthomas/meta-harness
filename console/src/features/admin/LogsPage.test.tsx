@@ -1,39 +1,99 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { LogsPage } from "./LogsPage";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const START = "2026-11-09T09:00:00+00:00";
+const line = (message: string, time: string, id = message) => ({ time, service: "mh-worker", severity: "ERROR", message, entry: { insertId: id } });
+const answer = (body: unknown, status = 200) =>
+  Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+const page = (entries: unknown[], next: string | null = null) => answer({ units: ["mh-worker", "edge"], entries, next, start: START, end: null });
+
+function show(at = "/sysadmin/logs") {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[at]}>
+        <LogsPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
 
 test("the Logs page reads entries with its filters and opens the whole entry", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
-    return Promise.resolve(
-      new Response(
-        JSON.stringify({
-          units: ["mh-worker", "edge"],
-          entries: [{ time: "2026-11-09T10:00:00Z", service: "mh-worker", severity: "ERROR", message: "run failed", entry: { insertId: "x1" } }],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+    return page([line("Run failed.", "2026-11-09T10:00:00Z", "x1")]);
   });
-  render(
-    <MantineProvider theme={theme}>
-      <MemoryRouter initialEntries={["/sysadmin/logs?q=t-1&minutes=1440"]}>
-        <LogsPage />
-      </MemoryRouter>
-    </MantineProvider>,
-  );
+  show("/sysadmin/logs?q=t-1&minutes=1440");
 
-  expect(await screen.findByText("run failed")).toBeTruthy();
+  expect(await screen.findByText("Run failed.")).toBeTruthy();
   // It opens on warnings and errors, with the search and range its link named.
   expect(asked.some((u) => u.includes("severity=WARNING") && u.includes("q=t-1") && u.includes("minutes=1440"))).toBe(true);
   fireEvent.change(screen.getByLabelText("Search"), { target: { value: "timeout" } });
   await waitFor(() => expect(asked.some((u) => u.includes("q=timeout") && u.includes("minutes=1440"))).toBe(true));
-  fireEvent.click(screen.getByText("run failed"));
+  fireEvent.click(screen.getByText("Run failed."));
   expect(await screen.findByText(/"insertId": "x1"/)).toBeTruthy();
+});
+
+test("older entries load at the end of the list, and stay while Follow adds the newest", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asked: URL[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    const at = new URL(url, "http://console.test");
+    asked.push(at);
+    if (at.searchParams.get("page") === "t1") return page([line("Older line.", "2026-11-09T09:30:00Z")]);
+    if (at.searchParams.get("start")) return page([line("Newest line.", "2026-11-09T10:05:00Z"), line("New line.", "2026-11-09T10:00:00Z")], "f1");
+    return page([line("New line.", "2026-11-09T10:00:00Z")], "t1");
+  });
+  show();
+
+  expect(await screen.findByText("New line.")).toBeTruthy();
+  // The list ends on screen, so the next older page is read, with the start the first read used.
+  expect(await screen.findByText("Older line.")).toBeTruthy();
+  expect(await screen.findByText(/No older entries in this time range/)).toBeTruthy();
+  const older = asked.find((u) => u.searchParams.get("page") === "t1")!;
+  expect(older.searchParams.get("start")).toBe(START);
+  expect(older.searchParams.get("severity")).toBe("WARNING");
+
+  fireEvent.click(screen.getByLabelText("Follow"));
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(await screen.findByText("Newest line.")).toBeTruthy();
+  // Follow read only the newest page and kept every older entry, each once.
+  const followed = asked.filter((u) => u.searchParams.get("start") && !u.searchParams.get("page"));
+  expect(followed.length).toBeGreaterThan(0);
+  expect(screen.getByText("Older line.")).toBeTruthy();
+  expect(screen.getAllByText("New line.")).toHaveLength(1);
+  expect(asked.filter((u) => u.searchParams.get("page") === "f1")).toHaveLength(0);
+});
+
+test("a long list draws only the rows on screen", async () => {
+  const many = Array.from({ length: 500 }, (_, n) => line(`Entry ${n}.`, new Date(Date.UTC(2026, 10, 9, 10) - n * 1000).toISOString()));
+  vi.stubGlobal("fetch", () => page(many));
+  show();
+
+  expect(await screen.findByText("Entry 0.")).toBeTruthy();
+  expect(screen.queryByText("Entry 499.")).toBeNull();
+  expect(screen.getByTestId("log-list").querySelectorAll("tbody tr").length).toBeLessThan(80);
+});
+
+test("when Google's limit is reached the page says so and keeps what has loaded", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.includes("page=t1")) {
+      return answer({ detail: "Google's limit of 60 log reads a minute for this project is reached. The entries shown stay." }, 409);
+    }
+    return page([line("Kept line.", "2026-11-09T10:00:00Z")], "t1");
+  });
+  show();
+
+  expect(await screen.findByText(/60 log reads a minute/)).toBeTruthy();
+  expect(screen.getByText("Kept line.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Read older entries" })).toBeTruthy();
 });

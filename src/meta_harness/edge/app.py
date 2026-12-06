@@ -52,6 +52,7 @@ import logging
 import subprocess
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +65,7 @@ from starlette.background import BackgroundTask
 from meta_harness import said
 from meta_harness import __version__, retrying
 from meta_harness.edge.directory import Directory
-from meta_harness.edge.logs import EDGE, UNITS, LogsError, read_logs
+from meta_harness.edge.logs import EDGE, MAX_MINUTES, UNITS, BadRange, LogsError, read_logs, time_range
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
@@ -629,10 +630,15 @@ def create_app(
         request: Request,
         unit: str | None = None,
         severity: str | None = None,
-        minutes: int = Query(60, ge=1, le=7 * 24 * 60),
+        minutes: int = Query(60, ge=1, le=MAX_MINUTES),
         q: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        page: str | None = None,
     ) -> Response:
-        """The newest log entries of one VM unit, or the edge, or all of them, for the Logs page."""
+        """A page of log entries of one VM unit, or the edge, or all of them, for the Logs page: the newest, or
+        with `page` the next older ones. The answer's `start` is the start it read from: an older page is read
+        with it and the same filters, and `next` is the token for that page (null when none is left)."""
         who, denied = await asyncio.to_thread(signed_in, request)
         if denied:
             return denied
@@ -644,10 +650,21 @@ def create_app(
                 )
             )
         try:
-            rows = await read_logs(unit, severity, minutes, q, transport=logs_transport)
-        except LogsError as err:
-            return private(JSONResponse({"detail": str(err)}, status_code=502))
-        return private(JSONResponse({"entries": rows, "units": [*UNITS, EDGE]}))
+            since, until = time_range(minutes, start, end)
+            read = await read_logs(unit, severity, since, q, until=until, page=page, transport=logs_transport)
+        except (LogsError, BadRange) as err:
+            return private(JSONResponse({"detail": str(err)}, status_code=err.answers()))
+        return private(
+            JSONResponse(
+                {
+                    "entries": read["entries"],
+                    "next": read["next"],
+                    "start": since.isoformat(),
+                    "end": until.isoformat() if until else None,
+                    "units": [*UNITS, EDGE],
+                }
+            )
+        )
 
     @app.get("/v1/admin/deploys")
     def deploys(request: Request) -> Response:

@@ -535,6 +535,11 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   that key. A change must come from the console's own address, and some actions need an admin.
 - **Live events.** The stream connects straight to Cloud Run, because Firebase Hosting ends a request after 60 seconds.
   It uses a ticket that works only for the stream and expires in five minutes.
+- **Logs for admins.** `GET /v1/admin/logs` reads the services' and the edge's logs from Cloud Logging
+  (`edge/logs.py`), 500 entries a page, newest first. Google allows 60 reads a minute for each project, so the Logs
+  page reads an older page only when someone scrolls to it, and Follow reads only the newest page. An older page is
+  read with its token and the filter and start of the first read. When Google returns a token and no entries, one
+  request reads up to five pages. When the limit is reached, the edge answers 409, which the console does not repeat.
 
 **Connections.** The edge calls the planner, task service, event service and scheduler over a private network.
 
