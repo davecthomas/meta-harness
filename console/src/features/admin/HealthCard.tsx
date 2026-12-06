@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActionIcon, Anchor, Box, Button, Code, Group, Loader, Menu, Paper, Select, Stack, Text, Textarea } from "@mantine/core";
-import { IconCheck, IconDots, IconFileText } from "@tabler/icons-react";
+import { IconCheck, IconDots } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { afterFailedChange } from "../../client";
@@ -84,7 +84,7 @@ function Standing({ problem }: { problem: HealthProblem }) {
 // A week when the planner offers it, else its first choice.
 const firstHold = (choices: string[]) => (choices.includes("week") ? "week" : choices[0] ?? null);
 
-function Dismiss({ problem, choices, onDone }: { problem: HealthProblem; choices: string[]; onDone: () => Promise<void> }) {
+function Dismiss({ problem, choices, onDone, first }: { problem: HealthProblem; choices: string[]; onDone: () => Promise<void>; first: boolean }) {
   const [holdFor, setHoldFor] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   // The default follows the planner's choices as they are now, and a pick they no longer offer falls back to it.
@@ -92,7 +92,7 @@ function Dismiss({ problem, choices, onDone }: { problem: HealthProblem; choices
   return (
     <ConfirmButton
       size="xs"
-      variant="default"
+      variant={first ? "filled" : "default"}
       label="Dismiss"
       title="Dismiss this problem?"
       says={
@@ -159,25 +159,27 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
       onError(err);
     }
   };
+  // The planner's order, best first (health/moves.py): the one it recommends is the filled button, and where it
+  // recommends none the card keeps the look it had. Reading the logs is no move: it sits with the technical details.
+  const look = (move: string) => (problem.recommended ? (problem.recommended === move ? "filled" : "default") : undefined);
+  const spends = (move: string) => (problem.spends?.[move] ? ` · ${problem.spends[move]}` : "");
+  const drawn: Record<string, () => ReactNode> = {
+    file_issue: () => (
+      <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={run(() => api.fileProblem(problem.signature))}>File issue</ActionButton>
+    ),
+    fix_it: () => (
+      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={run(() => api.fixProblem(problem.signature))}>{`Fix it${spends("fix_it")}`}</ActionButton>
+    ),
+    dismiss: () => <Dismiss key="dismiss" problem={problem} choices={list.dismiss_for} onDone={onDone} first={problem.recommended === "dismiss"} />,
+    undismiss: () => (
+      <ActionButton key="undismiss" size="xs" variant="default" doing="Undoing…" run={run(() => api.undismissProblem(problem.signature))}>Undo dismissal</ActionButton>
+    ),
+  };
   return (
     <Group gap="xs" wrap="wrap" justify="flex-end">
-      {problem.buttons.includes("file_issue") && (
-        <ActionButton size="xs" doing="Filing…" run={run(() => api.fileProblem(problem.signature))}>File issue</ActionButton>
-      )}
-      {problem.buttons.includes("fix_it") && (
-        <ActionButton size="xs" doing="Starting…" run={run(() => api.fixProblem(problem.signature))}>Fix it</ActionButton>
-      )}
+      {problem.buttons.map((move) => drawn[move]?.())}
       {problem.fix_off && (
-        <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">Fix it</Button>
-      )}
-      {problem.buttons.includes("dismiss") && <Dismiss problem={problem} choices={list.dismiss_for} onDone={onDone} />}
-      {problem.buttons.includes("undismiss") && (
-        <ActionButton size="xs" variant="default" doing="Undoing…" run={run(() => api.undismissProblem(problem.signature))}>Undo dismissal</ActionButton>
-      )}
-      {problem.buttons.includes("open_logs") && (
-        <Button size="xs" variant="default" leftSection={<IconFileText size={14} />} component={Link} to={`/sysadmin/logs?minutes=10080&q=${encodeURIComponent(problem.search)}`}>
-          Open logs
-        </Button>
+        <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">{`Fix it${spends("fix_it")}`}</Button>
       )}
       <More problem={problem} kinds={list.kinds} onDone={onDone} onError={onError} />
     </Group>
@@ -335,6 +337,8 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             <Standing problem={problem} />
           </Group>
           <Stack gap={4} align="flex-end">
+            {/* Why the first button is first, as the planner says it, above the buttons it explains. */}
+            {problem.why_first && <Text size="xs" ta="right" data-testid="health-why-first" style={BREAKS}>{problem.why_first}</Text>}
             <Actions problem={problem} list={list} onDone={onDone} onError={onError} />
             {/* Said once, in the page's banner, when the settings turn filing and fixing off for every card. */}
             {problem.fix_off && !(list.suggestions && list.filing?.mode === "off" && !/task polic/i.test(problem.fix_off)) && (
@@ -371,6 +375,9 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             <Group gap={6} wrap="wrap">
               <Text size="xs" c="dimmed">{`${problem.service} · ${problem.level.toLowerCase()}`}</Text>
               <Location problem={problem} repo={list.repo} commit={commit} />
+              {problem.buttons.includes("open_logs") && (
+                <Anchor component={Link} to={`/sysadmin/logs?minutes=10080&q=${encodeURIComponent(problem.search)}`} size="xs" data-testid="health-open-logs">Open logs</Anchor>
+              )}
             </Group>
             <Message problem={problem} dimmed={!!problem.summary} />
           </>

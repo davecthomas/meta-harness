@@ -288,7 +288,7 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
         conn.execute("UPDATE planner.health_sighting SET count = 30 WHERE signature = 'sig-err'")
         store.refresh(conn)
     row = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"][0]
-    assert row["buttons"] == ["file_issue", "fix_it", "dismiss", "open_logs"] and row["issue"] is None
+    assert row["buttons"] == ["fix_it", "file_issue", "dismiss", "open_logs"] and row["issue"] is None
     # The high defect is asked of the sysadmin alone, with a button that files it.
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
     [need] = [n for n in needs if n["action"] == "file_health_issue"]

@@ -68,8 +68,13 @@ export interface HealthProblem {
   pattern?: boolean;
   // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.
   attention: boolean;
-  // The buttons its row offers, decided by the planner from its state and whether filing is on.
+  // The buttons its row offers, best first, as the planner ranks them (health/moves.py).
   buttons: ("file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
+  // The move the planner recommends, the facts it chose it from, and what a move may spend; empty when one move
+  // is offered alone.
+  recommended?: string;
+  why_first?: string;
+  spends?: Record<string, string>;
   // Why Fix it is off on a card that would offer it, with what to turn on; null when it is on or not offered.
   fix_off: string | null;
   // When the fix its goal is working on may merge (7 PM Chicago time): fixes merge in off hours. Empty in them.

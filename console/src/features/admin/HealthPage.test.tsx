@@ -760,3 +760,18 @@ test("a pattern across tasks says no fix starts from it and offers only Dismiss"
   expect(within(card).getByTestId("health-pattern").textContent).toBe("Many tasks ended this way. Muxxy starts no fix from it: a sysadmin reads it and decides.");
   expect(within(card).queryByRole("button", { name: /File an issue|Fix it/ })).toBeNull();
 });
+
+test("a card's buttons come in the planner's order, the recommended one filled, with why and what a fix may spend", async () => {
+  const ranked = problem({ buttons: ["dismiss", "fix_it", "file_issue", "open_logs"], recommended: "dismiss", why_first: "It has not happened in the last day.", spends: { fix_it: "up to $110" } });
+  serve([], () => ({ ...LIST, problems: [ranked] }));
+  draw();
+  const why = await screen.findByTestId("health-why-first");
+  expect(why.textContent).toBe("It has not happened in the last day.");
+  const card = why.closest("[data-testid='health-problem']") as HTMLElement;
+  const names = within(card).getAllByRole("button").map((b) => b.textContent).filter((t) => t && t !== "Show all");
+  expect(names.slice(0, 3)).toEqual(["Dismiss", "Fix it · up to $110", "File issue"]);
+  expect(within(card).getByRole("button", { name: "Dismiss" }).getAttribute("data-variant")).toBe("filled");
+  expect(within(card).getByRole("button", { name: "File issue" }).getAttribute("data-variant")).toBe("default");
+  // Reading the logs is no move: it is a link with the technical details, never a button beside the moves.
+  expect(within(card).queryByRole("button", { name: "Open logs" })).toBeNull();
+});

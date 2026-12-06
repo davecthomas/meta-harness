@@ -2020,6 +2020,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   with `POST /v1/sysadmin/health/summaries/rewrite`. A failed one waits a day, or until that is asked. A filed issue's body opens with the summary and
   a fixed next step. A summary the issue was not given rides on the next comment, at most one a day; when no comment
   is due, the planner posts it by itself (`summary_told`). A refused comment holds that issue's comments for a day.
+  A card's buttons come best first (`health/moves.py`): each move's chance of being the right one is worked out
+  from the problem's priority and counts and from how Muxxy's fixes ended, the first is the recommended one, and the
+  card says why and what a fix may spend. Open logs is a link with the technical details.
   Fix it (`health/fixing.py`, `POST /v1/sysadmin/health/{signature}/fix`) on a filed problem whose issue is open
   starts a sysadmin goal on that issue in the repo Muxxy runs from (`settings.own_repo`), at System health's `level`,
   with the task policy's `max_goal_usd` as its budget in mode `block`. The planner sweeps it at once, as a
