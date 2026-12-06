@@ -96,8 +96,8 @@ def runaway(goal_id: str, tasks: Any, now: datetime | None = None) -> str | None
         return None
     return (
         f"this goal started {recent} planning runs in the last hour, and {MAX_RUNS_AN_HOUR} is the most any "
-        "goal may, so no more start until some of them are an hour old. That many means Muxxy is planning "
-        "the goal over and over, which is a defect: cancel the goal if it goes on, and report it"
+        "goal may. No more start until some of them are an hour old. That many means Muxxy is planning the "
+        "goal over and over, which is a defect: cancel the goal if it goes on, and report it"
     )
 
 

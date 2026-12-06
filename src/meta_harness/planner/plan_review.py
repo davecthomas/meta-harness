@@ -365,7 +365,7 @@ def not_started(goal: dict, plan: dict, reason: str, events: Any) -> bool:
         made = conn.execute(
             "INSERT INTO planner.plan_review (goal_id, version, round, task_id, reviewer, state, summary) "
             "VALUES (%s, %s, %s, NULL, '', 'failed', %s) ON CONFLICT DO NOTHING",
-            (goal["id"], plan["version"], round_no, reason[:2000]),
+            (goal["id"], plan["version"], round_no, reason),
         )
     if made.rowcount != 1:
         return False
@@ -477,7 +477,7 @@ async def maybe_start(
         ReviewError: No reviewer of another model family is configured, or the task could not be started.
     """
     person = bool(asked_by) and asked_by != PLANNER
-    if not goal.get("adversarial_review") and not asked_by:
+    if plan is None or (not goal.get("adversarial_review") and not asked_by):
         return None
     if not _settled(goal, plan) and not (
         asked_by and plan and not plan.get("invalid") and not goal.get("plan_task_id")

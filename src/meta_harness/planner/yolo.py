@@ -116,7 +116,7 @@ def fail(goal_id: str, action: str, version: int, why: str) -> None:
     with db.connect(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.yolo_step SET failed = %s WHERE goal_id = %s AND action = %s AND plan_version = %s",
-            (why[:2000] or "it failed", goal_id, action, version),
+            (why or "it failed", goal_id, action, version),
         )
 
 
@@ -316,7 +316,7 @@ async def step(
             "who can press the same button on the Plan page",
             goal["id"], action, plan["version"], type(err).__name__, getattr(err, "detail", err),
         )  # fmt: skip
-        fail(goal["id"], action, int(plan["version"]), f"{type(err).__name__}: {getattr(err, 'detail', err)}")
+        fail(goal["id"], action, int(plan["version"]), str(getattr(err, "detail", err)))
         return ""
     events.emit(
         "plan_step_taken",
