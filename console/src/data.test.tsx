@@ -84,7 +84,6 @@ test("a key read every so often is read again while a page shows it, and not aft
 // file out. A timer that only draws a clock stays, and is listed in CLOCKS.
 const NOT_MOVED = new Set([
   "components/Inbox.tsx",
-  "components/NavTree.tsx",
   "components/NewVersion.tsx",
   "features/admin/LogsPage.tsx",
   "features/goals/GoalPage.tsx",

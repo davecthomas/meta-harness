@@ -105,6 +105,14 @@ export function useData<T>(key: string, load: () => Promise<T>, every = 0): Data
   return useSyncExternalStore(subscribe(found), () => found.shown) as Data<T>;
 }
 
+// Everything shown reads again the moment anything in the work changes (goals/goalSync.ts), so every page moves
+// together and none waits for its own timer.
+if (typeof window !== "undefined") {
+  window.addEventListener("mh:work-changed", () => {
+    for (const found of kept.values()) if (found.watching.size) void read(found);
+  });
+}
+
 // Forgets everything read: between tests, which each start with their own data.
 export function forget(): void {
   for (const found of kept.values()) if (found.timer !== undefined) clearInterval(found.timer);
