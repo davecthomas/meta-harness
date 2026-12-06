@@ -167,7 +167,17 @@ function Actions({ problem, list, onDone, onError }: { problem: HealthProblem; l
   const look = (move: string) => (problem.recommended ? (problem.recommended === move ? "filled" : "default") : undefined);
   // File and fix it while the problem has no issue: the planner names it (health/store.py, fix_label).
   const fixLabel = problem.fix_label || "Fix it";
+  const where = problem.open_fix;
   const drawn: Record<string, () => ReactNode> = {
+    // The setup problem's whole fix is a press away: the page that fixes it, the recommended move.
+    open_fix: () =>
+      where ? (
+        where.to ? (
+          <Button key="open_fix" size="xs" variant={look("open_fix")} component={Link} to={where.to} data-testid="health-open-fix">{where.label}</Button>
+        ) : (
+          <Button key="open_fix" size="xs" variant={look("open_fix")} component="a" href={where.href} target="_blank" rel="noreferrer" data-testid="health-open-fix">{where.label}</Button>
+        )
+      ) : null,
     file_issue: () => (
       <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={run(() => api.fileProblem(problem.signature))}>File issue</ActionButton>
     ),

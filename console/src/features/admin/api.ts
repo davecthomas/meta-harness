@@ -69,7 +69,11 @@ export interface HealthProblem {
   // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.
   attention: boolean;
   // The buttons its row offers, best first, as the planner ranks them (health/moves.py).
-  buttons: ("file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
+  buttons: ("open_fix" | "file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
+  // Where a setup problem is fixed, as its log call named it, and the button for it: `to` is a console path,
+  // `href` a page outside Muxxy (health/destination.py). Absent while none is named.
+  fix_at?: string | null;
+  open_fix?: { label: string; to?: string; href?: string };
   // The move the planner recommends, filled on the card, and the facts it chose it from (why_first is empty when
   // one move is offered alone).
   recommended?: string;

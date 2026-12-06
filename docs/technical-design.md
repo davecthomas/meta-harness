@@ -2201,7 +2201,11 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
   A log call that knows its kind marks it (`extra={"problem": "setup"}` or `"work"`), and the mark wins, except a
   `work` mark on a problem that named 10 or more tasks or goals in a week, which is a defect. One log line has one
-  mark, since a problem's mark is its newest sighting's (`tests/health/test_marks.py`). Otherwise an outside system's
+  mark, since a problem's mark is its newest sighting's (`tests/health/test_marks.py`). A `setup` call also names
+  where it is fixed, `extra={"problem": "setup", "fix_at": ...}`: `config:<kind>` (a console settings page),
+  `github_app` (the GitHub App's permissions page) or an https address outside Muxxy. Version 4 of `service_problem`
+  carries it, the row keeps it in `health_problem.fix_at`, and the card draws one button for it, first and
+  recommended (`health/destination.py`). A setup problem that names none keeps its card. Otherwise an outside system's
   outage behind it makes it `outage`, and an unmarked warning that names a task or goal in every sighting, fewer than
   3 different ones in a week, is `work`. Every other problem is a `defect`, every unmarked error included. A defect is
   high while it happened `high.per_day` times in the last day (20), named `high.spread` tasks or goals in the last

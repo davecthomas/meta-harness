@@ -1006,7 +1006,7 @@ async def security_alerts(repo: str) -> list[dict[str, Any]]:
                     repo,
                     err,
                     remedy,
-                    extra={"problem": "setup"},
+                    extra={"problem": "setup", "fix_at": "github_app"},
                 )
                 continue
             failed.append((kind, err))
