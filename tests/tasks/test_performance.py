@@ -129,3 +129,11 @@ def test_a_trend_needs_two_values_and_a_week_bucket_groups_seven_days():
         assert "hour" in str(err)
     else:
         raise AssertionError("an hour bucket is refused")
+
+
+def test_the_first_record_is_the_date_of_the_earliest_event():
+    from meta_harness.tasks.performance import first_record
+
+    assert first_record([]) is None
+    found = [{"time_utc": "2025-11-09T01:00:00Z"}, {"time_utc": "2025-11-08T23:00:00+00:00"}, {"time_utc": "bad"}]
+    assert first_record(found) == "2025-11-08"
