@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CostExplorer } from "../performance/PerformancePage";
-import { Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
 import { Decisions } from "./Decisions";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, Facts, PageHeader, when } from "../../components/ui";
@@ -105,12 +105,10 @@ export function CloudPage() {
       : []),
     ["Deploy runs", `${REPO_URL}/actions/workflows/deploy.yml`, "GitHub Actions: every deploy, its plan and its result"],
   ];
-  const description = p
-    ? `The project ${p}, in the Google Cloud console. Each link opens a new tab.`
-    : "The edge has not said which Google Cloud project it runs in, so only the deploy runs are linked.";
   return (
     <>
-      <PageHeader title="Google Cloud" description={description} />
+      <PageHeader title="Google Cloud" />
+      {!p && <Alert color="yellow" mb="md">The edge has not said which Google Cloud project it runs in, so only the deploy runs are linked.</Alert>}
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         {links.map(([title, href, what]) => (
           <Paper key={title} p="md" withBorder>

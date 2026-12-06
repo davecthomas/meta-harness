@@ -18,7 +18,7 @@ export function usePhone(): boolean {
 }
 
 // A page's title with its actions beside it, and its description below both, across the page's width.
-export function PageHeader(props: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
+export function PageHeader(props: { title: ReactNode; actions?: ReactNode }) {
   const phone = usePhone();
   return (
     <Stack gap={6} mb="lg">
@@ -26,7 +26,6 @@ export function PageHeader(props: { title: ReactNode; description?: ReactNode; a
         <Title order={2} size={phone ? "h4" : undefined} style={{ textWrap: "balance", overflowWrap: "anywhere", minWidth: 0, flex: "1 1 320px" }}>{props.title}</Title>
         {props.actions && <Group gap="sm">{props.actions}</Group>}
       </Group>
-      {props.description && <Text c="dimmed" size="sm" component="div">{props.description}</Text>}
     </Stack>
   );
 }
