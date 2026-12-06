@@ -1108,10 +1108,7 @@ def create_app(
         names: list[str], label: str | None, scheme: str | None = None, settings: dict | None = None
     ) -> dict[str, list]:
         source = bound_tracker(scheme, names, settings)
-        try:
-            found = await asyncio.gather(*(source.list_open(name, label) for name in names))
-        except TrackerError as err:
-            raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
+        found = await asyncio.gather(*(source.list_open(name, label) for name in names))
         # Not the epics Muxxy made: none of them is work for a goal to pick.
         return dict(zip(names, [await epics.without(issues) for issues in found], strict=True))
 
@@ -1175,10 +1172,7 @@ def create_app(
 
     async def task_pull(task_id: str) -> tuple[dict, str, int]:
         """A task with its pull request's repo and number. 404 when the task has none."""
-        try:
-            task = await asyncio.to_thread(tasks.get, task_id)
-        except TaskApiError as err:
-            raise HTTPException(status_code=404 if err.status == 404 else 502, detail=str(err)) from err
+        task = await asyncio.to_thread(tasks.get, task_id)
         if not task.get("pr_url"):
             raise restart_checks_api.NoPullRequest()
         try:
@@ -1195,16 +1189,9 @@ def create_app(
     async def attempt_compare(task_id: str, who: str = Depends(operator)) -> dict:
         """A task's attempts side by side: each one's candidate, how it ended, its cost, and its changes from its own
         workspace. waiting says the task waits for an operator to pick one."""
-        try:
-            task = await asyncio.to_thread(tasks.get, task_id)
-        except TaskApiError as err:
-            raise HTTPException(status_code=404 if err.status == 404 else 502, detail=str(err)) from err
-        try:
+        task = await asyncio.to_thread(tasks.get, task_id)
+        with inbound.reading("the task's attempts", "Reload the page to try again"):
             page = await asyncio.to_thread(events.read, 0, 500, task_id=task_id, event_type="attempt_finished")
-        except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"could not read the task's attempts: {err}. Reload the page to try again"
-            ) from err
         shown = []
         for event in page["events"]:
             p = event["payload"]
@@ -1475,12 +1462,8 @@ def create_app(
         one of them (a repo's deploy check) is picked from. 502, saying why, when the code host cannot be read."""
         # Only a repo the caller may read: this once answered for any repo the GitHub App is installed on.
         repo = (await readable([f"{owner}/{name}"], who))[0]
-        try:
+        with inbound.reading(f"{repo}'s checks", "Type the check's name instead"):
             found = await code_host.check_details(repo, "HEAD")
-        except code_host.CodeHostError as err:
-            raise HTTPException(
-                status_code=502, detail=f"could not read {repo}'s checks: {err}. Type the check's name instead"
-            ) from err
         return {"repo": repo, "checks": sorted({check["name"] for check in found}, key=str.lower)}
 
     @app.get("/v1/repos/available", dependencies=[Depends(auth.admin_only)])
@@ -1571,14 +1554,11 @@ def create_app(
         adapter = tracker_named(scheme)
         if not hasattr(adapter, "choices"):
             return {"choices": []}
-        try:
-            found = await adapter.choices(setting, dict(request.query_params))
-            if setting != ASSIGNEE:
-                return {"choices": found}
-            mine = await asyncio.to_thread(assignees.account_of, who, scheme)
-            return {"choices": found, "suggested": assignees.suggested(found, who), "mine": mine}
-        except TrackerError as err:
-            raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
+        found = await adapter.choices(setting, dict(request.query_params))
+        if setting != ASSIGNEE:
+            return {"choices": found}
+        mine = await asyncio.to_thread(assignees.account_of, who, scheme)
+        return {"choices": found, "suggested": assignees.suggested(found, who), "mine": mine}
 
     @app.get("/v1/labels")
     async def labels(
@@ -1594,10 +1574,7 @@ def create_app(
         source = bound_tracker(tracker, names, goal_settings(settings))
         if open_labels := getattr(source, "open_labels", None):
             # A tracker that keeps its project's labels (Jira): no issue is read in full for them.
-            try:
-                found = await open_labels()
-            except TrackerError as err:
-                raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
+            found = await open_labels()
 
             def counted() -> list[dict]:
                 made = epics.among([ref for ref, _ in found])
@@ -1673,11 +1650,8 @@ def create_app(
             picked = [r for r, _ in checked_refs(body.refs, names, scheme, body.tracker_settings)]
             if not labels:
                 source = bound_tracker(body.tracker, names, body.tracker_settings)
-                try:
-                    for ref in picked:
-                        by_ref[ref] = await source.read(ref)
-                except TrackerError as err:
-                    raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
+                for ref in picked:
+                    by_ref[ref] = await source.read(ref)
             by_ref = {ref: i for ref, i in by_ref.items() if ref in set(body.refs)}
         return {"needs": actions.for_new_goal({ref: list(i.paths) for ref, i in by_ref.items()}, missing, who)}
 
@@ -1720,11 +1694,8 @@ def create_app(
         # Issues picked by hand, with no label: each is read from its tracker.
         if not labels:
             source = bound_tracker(body.tracker, names, body.tracker_settings)
-            try:
-                for ref in picked:
-                    by_ref[ref] = await source.read(ref)
-            except TrackerError as err:
-                raise HTTPException(status_code=502 if err.retryable else 422, detail=str(err)) from err
+            for ref in picked:
+                by_ref[ref] = await source.read(ref)
         issues = list(by_ref.values())
         # What the model is told the label is, and what the draft is recorded under.
         said = ", ".join(labels) or "the issues picked by hand"
@@ -2124,12 +2095,8 @@ def create_app(
         """What canceling the goal would do to each of its tasks, by the rule the cancel applies: the ids of
         those canceled, those stopped, and those left with a pull request open (goal_moves.cancel_effect)."""
         load(goal_id)
-        try:
+        with inbound.reading("the goal's tasks", "Open the dialog again to retry"):
             found = tasks.list(None, goal_id, None)
-        except TaskApiError as err:
-            raise HTTPException(
-                status_code=502, detail=f"could not read the goal's tasks: {err}. Open the dialog again to retry"
-            ) from err
         return {"goal_id": goal_id, **goal_moves.cancel_effect(found)}
 
     async def read_missing_titles(goal: dict, shown: list[dict]) -> None:
@@ -2154,22 +2121,14 @@ def create_app(
         with app.state.pool.connection() as conn:
             links = store.links(conn, goal_id)
         task_ids = [link["task_id"] for link in links if link["task_id"]]
-        try:
+        with inbound.reading("the goal's tasks", "Reload the page to try again"):
             found = tasks.list(None, goal_id, None) if task_ids else []
             known = {task["id"] for task in found}
             for task_id in task_ids:
                 if task_id not in known:
                     found.append(tasks.get(task_id))
-        except TaskApiError as err:
-            raise HTTPException(
-                status_code=502, detail=f"could not read the goal's tasks: {err}. Reload the page to try again"
-            ) from err
-        try:
+        with inbound.reading("the tasks' events", "Reload the page to try again"):
             recorded = progress.pull_request_events(events, task_ids) if task_ids else []
-        except Exception as err:  # noqa: BLE001 - an unreachable event service is the caller's 502
-            raise HTTPException(
-                status_code=502, detail=f"could not read the tasks' events: {err}. Reload the page to try again"
-            ) from err
         rows = progress.issues_progress(links, found, recorded)
         if goal is None:
             return rows
@@ -2189,20 +2148,12 @@ def create_app(
         from meta_harness.tasks import spend
 
         goal = load(goal_id)
-        try:
+        with inbound.reading("the goal's tasks", "Reload the page to try again"):
             found = tasks.list(None, goal_id, None)
-        except TaskApiError as err:
-            raise HTTPException(
-                status_code=502, detail=f"could not read the goal's tasks: {err}. Reload the page to try again"
-            ) from err
         rows = []
         for task in found:
-            try:
+            with inbound.reading("the tasks' events", "Reload the page to try again"):
                 recorded = pages.every(events.read, task_id=task["id"], event_type=",".join(spend.SPEND_EVENT_TYPES))
-            except Exception as err:  # noqa: BLE001 - an unreachable event service is the caller's 502
-                raise HTTPException(
-                    status_code=502, detail=f"could not read the tasks' events: {err}. Reload the page to try again"
-                ) from err
             runs = spend.runs(recorded)
             rows.append(
                 {
@@ -2249,12 +2200,8 @@ def create_app(
             raise errors.NotThere(f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
         ended = None
         if link["task_id"]:
-            try:
+            with inbound.reading("the issue's task", "Try again"):
                 task = tasks.get(link["task_id"])
-            except TaskApiError as err:
-                raise HTTPException(
-                    status_code=502, detail=f"could not read the issue's task: {err}. Try again"
-                ) from err
             live = task["status"] in ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
             if live and task.get("pr_url") and not force:
                 raise errors.NotNow(
@@ -2279,15 +2226,11 @@ def create_app(
     def pull_request_activity(days: int = Query(91, ge=1, le=366), who: str = Depends(operator)) -> dict:
         """Every pull request the meta-harness opened in the last days, and their repos by latest contribution,
         for the Repos page's Activity tab. Only repos in the registry are shown."""
-        try:
+        with inbound.reading("the tasks", "Reload the page to try again"):
             # Only the repos in Muxxy's registry (Repos, Settings): a task's repo may be one that was since
             # removed from it, or one a user reached with their own GitHub connection.
             listed = [t for t in cost_facts.every_task(tasks) if repos.get(str(t.get("repo") or ""))]
             return activity.activity(listed, events, days)
-        except TaskApiError as err:
-            raise HTTPException(
-                status_code=502, detail=f"could not read the tasks: {err}. Reload the page to try again"
-            ) from err
 
     @app.patch("/v1/goals/{goal_id}")
     async def patch(goal_id: str, body: GoalPatch, who: str = Depends(operator)) -> dict:

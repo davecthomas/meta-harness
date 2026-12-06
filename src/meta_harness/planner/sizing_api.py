@@ -23,18 +23,18 @@ the split ends.
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
+from meta_harness import inbound
 from meta_harness import errors
 import asyncio
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import db
-from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import fix_issue, sizing, splits, store
-from meta_harness.planner.split_issue import SplitRefused, split_issue
+from meta_harness.planner.split_issue import split_issue
 from meta_harness.planner.sweep import goal_tracker
 
 MAX_SPLIT_ISSUES = 20
@@ -92,10 +92,8 @@ def register(
     async def still_open(ref: str) -> None:
         """Refuse (409) an issue closed on the tracker since the last sweep, recording it closed; 502 when the
         tracker cannot be read. The sweep makes no task of a closed issue, so neither answer would take effect."""
-        try:
+        with inbound.reading(ref, "Try again"):
             issue = await tracker.read(ref)
-        except TrackerError as err:
-            raise HTTPException(status_code=502, detail=f"could not read {ref}: {err}. Try again") from err
         if issue.state != "open":
 
             def closed() -> None:
@@ -140,10 +138,7 @@ def register(
     async def split(goal_id: str, body: SplitIn, who: str = Depends(operator)) -> dict:
         """Create the smaller issues a held one splits into, each a complete issue with the goal's label."""
         goal, link = await held_open(goal_id, body.ref)
-        try:
-            created = await split_issue(goal, link, [(i.title, i.body) for i in body.issues], tracker, events, who)
-        except SplitRefused as err:
-            raise HTTPException(status_code=err.status, detail=str(err)) from err
+        created = await split_issue(goal, link, [(i.title, i.body) for i in body.issues], tracker, events, who)
         sweep_if_active(goal)
         return {"goal_id": goal_id, "ref": body.ref, "created": created}
 
@@ -152,12 +147,10 @@ def register(
         """The parts of a held issue as a model drafts them, each a complete issue to edit before splitting.
         502 when the issue cannot be read or the model cannot draft them, saying what to do."""
         goal, link = await held_open(goal_id, body.ref)
-        try:
+        with inbound.reading(body.ref, "Try Split again"):
             issue = await goal_tracker(tracker, goal).read(body.ref)
             titles = list(((link.get("sizing") or {}).get("split")) or [])
             drafts, model, cost = await splits.draft(issue, titles)
-        except TrackerError as err:
-            raise HTTPException(status_code=502, detail=f"could not read {body.ref}: {err}. Try Split again") from err
         events.emit(
             "split_drafted",
             {"goal_id": goal_id, "ref": body.ref, "parts": len(drafts), "model": model, "usd_cost": cost},

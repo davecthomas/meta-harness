@@ -12,10 +12,12 @@ for the few refusals that are about the request itself, such as an unknown key.
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, HTTPException
 
 from meta_harness import auth, errors, owners
 from meta_harness.work import Work
@@ -108,3 +110,16 @@ def found[T](row: T | None, what: str) -> T:
     if row is None:
         raise Missing(f"no such {what}")
     return row
+
+
+@contextmanager
+def reading(what: str, do: str) -> Iterator[None]:
+    """A route's read of something another service or system holds. A failure answers 502 "could not read
+    <what>: <why>." and then what to do, so no route words that again. The person's own refusal
+    and a setting to fix pass through as they are."""
+    try:
+        yield
+    except (errors.YoursToFix, errors.SettingError, HTTPException):
+        raise
+    except Exception as err:
+        raise errors.OutsideError(f"could not read {what}: {err}.", do) from err

@@ -29,6 +29,9 @@ class SplitRefused(errors.NotNow):
         super().__init__(detail)
         self.status = status
 
+    def answers(self) -> int:
+        return self.status
+
 
 async def split_issue(
     goal: dict,
