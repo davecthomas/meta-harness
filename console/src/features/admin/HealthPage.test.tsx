@@ -274,7 +274,7 @@ test("Needs you's File an issue says why when the planner refuses, beside the bu
   );
   fireEvent.click(screen.getByRole("button", { name: "File an issue" }));
   expect(await screen.findByText(/a dismissal needs a reason/)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open System health" }).getAttribute("href")).toBe("/sysadmin/health");
+  expect(screen.getByRole("link", { name: "Open Muxxy Health" }).getAttribute("href")).toBe("/sysadmin/health");
 });
 
 test("Fix it on a filed row starts a goal on its issue, and a fixing row links to its goal", async () => {
@@ -317,7 +317,7 @@ test("Needs you's Fix it starts a goal for the problem it names, and says why wh
   );
   fireEvent.click(screen.getByRole("button", { name: "Fix it" }));
   expect(await screen.findByText(/a dismissal needs a reason/)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open System health" }).getAttribute("href")).toBe("/sysadmin/health");
+  expect(screen.getByRole("link", { name: "Open Muxxy Health" }).getAttribute("href")).toBe("/sysadmin/health");
 });
 
 test("a row names the goal that holds its issue and the goal that ended without a fix", async () => {
