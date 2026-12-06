@@ -385,7 +385,36 @@ export function GoalPage() {
     <>
       <PageHeader
         title={<TitleField {...editable} />}
-        description={
+        actions={
+          <>
+            <RunningTimer goal={goal} />
+            {doing && <Group gap={6} aria-live="polite"><Loader size={14} /><Text size="sm">{doing}</Text></Group>}
+            {phone ? (
+              <Group gap="sm" wrap="wrap" justify="flex-end">
+                {buttons.slice(0, PHONE_BUTTONS).map((b) => b.node)}
+                {buttons.length > PHONE_BUTTONS && (
+                  <Menu position="bottom-end" withinPortal>
+                    <Menu.Target>
+                      <ActionIcon variant="default" size={44} aria-label="More" title="More"><IconDots size={20} /></ActionIcon>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      {buttons.slice(PHONE_BUTTONS).map((b) => (
+                        <Menu.Item key={b.key} leftSection={b.icon} onClick={b.run ?? (() => hidden.current[b.key]?.querySelector("button")?.click())}>{b.label}</Menu.Item>
+                      ))}
+                    </Menu.Dropdown>
+                  </Menu>
+                )}
+                {/* A button with a dialog of its own stays mounted here, out of sight, so its dialog survives the menu closing. */}
+                {buttons.slice(PHONE_BUTTONS).filter((b) => b.own).map((b) => (
+                  <div key={b.key} hidden ref={(el) => { hidden.current[b.key] = el; }}>{b.node}</div>
+                ))}
+              </Group>
+            ) : (
+              buttons.map((b) => b.node)
+            )}
+          </>
+        }
+      />
           <Stack gap={6}>
             {/* Named, so it is told apart from the narrative under it: this is what the goal is for. */}
             <Text
@@ -421,37 +450,6 @@ export function GoalPage() {
             )}
             <Group gap="xs"><StatusBadge status={goalBadge(goal)} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
           </Stack>
-        }
-        actions={
-          <>
-            <RunningTimer goal={goal} />
-            {doing && <Group gap={6} aria-live="polite"><Loader size={14} /><Text size="sm">{doing}</Text></Group>}
-            {phone ? (
-              <Group gap="sm" wrap="wrap" justify="flex-end">
-                {buttons.slice(0, PHONE_BUTTONS).map((b) => b.node)}
-                {buttons.length > PHONE_BUTTONS && (
-                  <Menu position="bottom-end" withinPortal>
-                    <Menu.Target>
-                      <ActionIcon variant="default" size={44} aria-label="More" title="More"><IconDots size={20} /></ActionIcon>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      {buttons.slice(PHONE_BUTTONS).map((b) => (
-                        <Menu.Item key={b.key} leftSection={b.icon} onClick={b.run ?? (() => hidden.current[b.key]?.querySelector("button")?.click())}>{b.label}</Menu.Item>
-                      ))}
-                    </Menu.Dropdown>
-                  </Menu>
-                )}
-                {/* A button with a dialog of its own stays mounted here, out of sight, so its dialog survives the menu closing. */}
-                {buttons.slice(PHONE_BUTTONS).filter((b) => b.own).map((b) => (
-                  <div key={b.key} hidden ref={(el) => { hidden.current[b.key] = el; }}>{b.node}</div>
-                ))}
-              </Group>
-            ) : (
-              buttons.map((b) => b.node)
-            )}
-          </>
-        }
-      />
       <ErrorAlert error={error} />
       <BudgetAlert goal={goal} onResumed={() => void act(async () => undefined)} />
       <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
