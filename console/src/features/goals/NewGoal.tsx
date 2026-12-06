@@ -342,6 +342,9 @@ export function NewGoal() {
         ? spec ? specName(spec) : ""
         : statement.trim().slice(0, 90);
   const planned = source !== "issues" || plansEvery;
+  // The main button names what pressing it sets going: at a level that approves its own plan, the build too.
+  const builds = planned && approvesItself(autonomy) && !planOnly;
+  const startLabel = !planned ? "Save and start" : builds ? "Save, plan, and build" : "Save and plan";
   const runsAnswer = `${planned && planOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${planned && reviews ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}`}`;
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
@@ -834,7 +837,7 @@ export function NewGoal() {
             <Stack gap="xs" maw={960}>
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
                 {planned && approvesItself(autonomy)
-                  ? `Save and plan starts the planner. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${planOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
+                  ? `${startLabel} starts the planner. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${planOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
                   : planned
                   ? `Save and plan starts the planner. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`
                   : "Save and start begins work on the goal's issues now. Save stores the goal, and nothing runs until you start it."}
@@ -861,7 +864,7 @@ export function NewGoal() {
                   Save
                 </Button>
                 <Button type="submit" variant="filled" leftSection={<IconPlayerPlay size={16} />} loading={saving === true} disabled={saving === false || !!lacking} onClick={() => (start.current = true)}>
-                  {planned ? "Save and plan" : "Save and start"}
+                  {startLabel}
                 </Button>
               </Group>
             </Stack>

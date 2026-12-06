@@ -409,6 +409,25 @@ test("the autonomy chosen last time is where a new goal starts, and this goal's 
   await waitFor(() => expect(put[0]).toMatchObject({ planner: { autonomy: "full", auto_merge: true } }));
 });
 
+test.each([
+  [false, "Save, plan, and build"],
+  [true, "Save and plan"],
+])("at YOLO the main button says it builds too, unless the goal only plans: plan only %s", async (planOnly, label) => {
+  const created: Record<string, unknown>[] = [];
+  const mine = { planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: true, autonomy: "yolo" }, appearance: "system", notifications: false };
+  stub(created, [], (url, init) => (url === "/v1/me/settings" ? respond(init?.method === "PUT" ? JSON.parse(String(init.body)) : mine) : null));
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  if (planOnly) fireEvent.click(screen.getByRole("checkbox", { name: PLAN_ONLY }));
+  await next(3);
+
+  expect(await screen.findByRole("button", { name: label })).toBeTruthy();
+  expect(screen.getByTestId("plan-note").textContent?.startsWith(`${label} starts the planner`)).toBe(true);
+});
+
 // A tracker whose goals can name a parent, as Jira's can, and its project.
 const PARENTS = {
   default: "jira",
