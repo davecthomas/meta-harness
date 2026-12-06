@@ -332,7 +332,7 @@ def test_a_jira_issue_is_told_how_its_task_goes_once_per_change_and_done_closes_
     assert _unsigned(jira.told) == [
         ("branch", ref, tree),
         ("link", ref, pr),
-        ("comment", ref, f"The task opened a pull request, and its review is under way. {where}"),
+        ("comment", ref, f"A pull request is open: {pr}. Muxxy is reviewing it."),
     ]
     assert sweep()["told"] == [] and len(jira.told) == 3, "told once"
 
@@ -408,8 +408,12 @@ def test_what_a_task_tells_its_issue():
     assert told_for(working).key == "in_progress", "the first word is that work started, pull request or not"
     opened = told_for(working, "in_progress")
     assert (opened.key, opened.status) == (f"pr_open:{pr}", None), "a new pull request is said, and In Progress stays"
-    assert "Branch: mh/t-1. Pull request: " + pr in opened.comment
+    assert opened.comment == f"A pull request is open: {pr}. Muxxy is reviewing it."
     assert told_for(working, opened.key) is None, "said once"
+    merged = told_for({**working, "status": "closed"}, opened.key)
+    assert (merged.status, merged.comment.split(".")[0]) == ("done", "Done: the pull request merged"), (
+        "merged by Muxxy: the open comment, then Done, no In Review between"
+    )
     restarted = told_for({**working, "pr_url": "https://github.com/o/r/pull/10"}, opened.key)
     assert restarted.key == "pr_open:https://github.com/o/r/pull/10", "a new pull request after a restart is said too"
     again = told_for(working, f"in_review:ready:{pr}")
