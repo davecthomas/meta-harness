@@ -47,7 +47,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from psycopg.rows import dict_row
-from meta_harness import charter, db, outbound, retrying
+from meta_harness import charter, db, outbound
 from meta_harness.health import rules, spend, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
@@ -56,8 +56,8 @@ from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.provenance import ISSUE, Provenance
 from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Source, TrackerError, scheme_of
 from meta_harness import errors
-from meta_harness import environment
 from meta_harness import work
+from meta_harness import ai
 
 log = logging.getLogger("meta_harness.health")
 
@@ -387,42 +387,21 @@ async def structured(
             answered what is not JSON, or the model did not finish.
     """
     config = settings()
-    if config.get("engine") == "none":
-        raise FilingError(
-            "the health_issue job has no model, so nothing can be written. Pick one under AI models", sent=False
-        )
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise FilingError(f"set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment. {again}", sent=False)
-    body = {
-        "engine": config["engine"],
-        "model": config["model"],
-        "system_prompt": writing_rules.after(charter.after(system)),
-        "prompt": shown,
-        "response_schema": schema,
-        "max_response_tokens": int(config["max_response_tokens"]),
-    }
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured",
-                json=body,
-                headers={"Authorization": f"Bearer {key}", "X-MH-Job": "health_issue"},
-            )
-        except httpx.HTTPError as err:
-            raise FilingError(f"the HTTP Gateway is unreachable: {err}. {again}") from err
-    if response.status_code != 200:
-        raise FilingError(f"the HTTP Gateway answered {response.status_code}: {response.text}. {again}")
     try:
-        result = response.json()
-    except ValueError as err:
-        raise FilingError(f"the HTTP Gateway answered with what is not JSON: {err}. {again}") from err
-    data = result.get("data") if isinstance(result, dict) else None
-    if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        finish = result.get("finish_reason") if isinstance(result, dict) else None
-        raise FilingError(f"the model did not finish ({finish}). {again}")
-    return data, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0")
+        answer = await ai.ask(
+            work.current(),
+            "health_issue",
+            f"{config.get('engine')}:{config.get('model')}",
+            writing_rules.after(charter.after(system)),
+            shown,
+            schema,
+            max_tokens=int(config["max_response_tokens"]),
+            transport=transport,
+        )
+    except errors.MuxxyError as err:
+        # One error for every way the call fails (meta_harness/ai.py), said as this feature's with what to do.
+        raise FilingError(ai.then(err, again), sent=getattr(err, "sent", True)) from err
+    return answer.data, answer.model, answer.usd
 
 
 def body(problem: dict[str, Any], drafted: Draft, named: dict[str, str] | None = None) -> str:

@@ -20,6 +20,16 @@ from meta_harness.run_service import writing
 
 from .test_filing import HEALTH, TITLE, TOKEN, Emitted, Tracker, _seed
 from .test_store import NOW, conn, migrated  # noqa: F401
+from meta_harness import work
+
+
+@pytest.fixture(autouse=True)
+def named_work():
+    """The work these tests call the model for is named, as the pass or the request that calls it in a service
+    names it: a call that names nobody is refused (meta_harness/ai.py)."""
+    with work.Work.for_deployment("a test").run():
+        yield
+
 
 pytestmark = pytest.mark.db
 

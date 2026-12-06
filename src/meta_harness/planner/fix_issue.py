@@ -37,7 +37,8 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from meta_harness import charter, db, outbound, retrying
+from meta_harness import passes
+from meta_harness import charter, db, outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import copies, issue_fix, repos, sizing, store
 from meta_harness.planner.sweep import goal_tracker
@@ -45,9 +46,8 @@ from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import ISSUE, Provenance
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError, check_section
-from meta_harness.said import capped
 from meta_harness import errors
-from meta_harness import environment
+from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -208,30 +208,20 @@ async def draft_fix(
             marked part empty.
     """
     config = settings()
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise FixError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
-    body = {
-        "engine": config["engine"],
-        "model": config["model"],
-        "system_prompt": writing_rules.after(charter.after(SYSTEM_PROMPT)),
-        "prompt": fix_prompt(issue, parts, known_paths, checks, int(config["body_chars"])),
-        "response_schema": FIX_SCHEMA,
-        "max_response_tokens": int(config["max_response_tokens"]),
-    }
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "write"}
-            )
-        except httpx.HTTPError as err:
-            raise FixError(f"the HTTP Gateway is unreachable: {err}. Try Fix with AI again") from err
-    if response.status_code != 200:
-        raise FixError(
-            f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}. Try Fix with AI again"
+    try:
+        answer = await ai.ask(
+            work.current(),
+            "write",
+            f"{config['engine']}:{config['model']}",
+            writing_rules.after(charter.after(SYSTEM_PROMPT)),
+            fix_prompt(issue, parts, known_paths, checks, int(config["body_chars"])),
+            FIX_SCHEMA,
+            max_tokens=int(config["max_response_tokens"]),
+            transport=transport,
         )
-    result = response.json()
+    except errors.MuxxyError as err:
+        raise FixError(ai.then(err, "Try Fix with AI again.")) from err
+    result = answer.raw
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise FixError(f"the model did not finish ({result.get('finish_reason')}). Try Fix with AI again")
@@ -371,10 +361,7 @@ def register(
             }
         paths = await asyncio.to_thread(known_paths, goal_id, issue.repo or link["repo"], body.ref)
         checks = repos.settings(issue.repo or link["repo"]).default_checks
-        try:
-            drafts, model, cost = await draft_fix(issue, parts, paths, checks)
-        except FixError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        drafts, model, cost = await draft_fix(issue, parts, paths, checks)
         events.emit(
             "issue_fix_drafted",
             {"goal_id": goal_id, "ref": body.ref, "parts": list(drafts), "model": model, "usd_cost": cost},
@@ -446,7 +433,7 @@ def register(
         await asyncio.to_thread(issue_fix.clear, goal_id, body.ref)
         sized, error = await size_again(goal, link, body.ref)
         if goal["status"] == "active":
-            asyncio.create_task(swept(goal))
+            passes.once("sweep of one goal", swept(goal))
         return {"goal_id": goal_id, "ref": body.ref, "added": added, "sizing": sized, "sizing_error": error}
 
     def written(added: list[str]) -> str:

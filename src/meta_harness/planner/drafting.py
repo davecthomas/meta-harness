@@ -19,13 +19,12 @@ from typing import Any
 
 import httpx
 
-from meta_harness import retrying, said
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
-from meta_harness import environment
+from meta_harness import ai, work
 
 PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
 MODALITIES = ("fix", "feature")
@@ -181,28 +180,20 @@ async def _structured(
 ) -> tuple[dict, dict]:
     """One /v1/structured call on goal_drafting's model. Returns (the data, the whole result)."""
     config = settings()
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise DraftError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
-    body = {
-        "engine": config["engine"],
-        "model": config["model"],
-        "system_prompt": writing_rules.after(charter.after(system_prompt)),
-        "prompt": prompt,
-        "response_schema": schema,
-        "max_response_tokens": int(config["max_response_tokens"]),
-    }
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "write"}
-            )
-        except httpx.HTTPError as err:
-            raise DraftError(f"the HTTP Gateway is unreachable: {err}") from err
-    if response.status_code != 200:
-        raise DraftError(f"the HTTP Gateway answered {response.status_code}: {said.capped(response.text)}")
-    result = response.json()
+    try:
+        answer = await ai.ask(
+            work.current(),
+            "write",
+            f"{config['engine']}:{config['model']}",
+            writing_rules.after(charter.after(system_prompt)),
+            prompt,
+            schema,
+            max_tokens=int(config["max_response_tokens"]),
+            transport=transport,
+        )
+    except errors.MuxxyError as err:
+        raise DraftError(str(err)) from err
+    result = answer.raw
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise DraftError(f"the model did not finish ({result.get('finish_reason')})")

@@ -91,7 +91,7 @@ a budget decision and one description written from two. The recorded answers wil
 
 | Area | File | Change |
 |---|---|---|
-| Embedding a text | new `planner/embeddings.py` | One call to `/v1/embeddings`, on a client built with `retrying.async_transport()` |
+| Embedding a text | `ai.embed` (`src/meta_harness/ai.py`) | One call to `/v1/embeddings`, on a client built with `retrying.async_transport()` |
 | Finding similar goals | new `planner/similar_goals.py` | The stored embeddings, the comparison, and `POST /v1/goals/similar`, which takes a description and returns the rows |
 | Recording an answer | `planner/similar_goals.py` | `POST /v1/goals/similar/answer` |
 | Keeping a goal's embedding | `planner/service.py` | One call after an operator creates a goal or changes its description. The planner logs a failure, and the save still works |
@@ -149,7 +149,7 @@ model calls.
 
 | Part | State |
 |---|---|
-| The comparison, `POST /v1/goals/similar` | Built (`planner/similar_goals.py`, `planner/embeddings.py`) |
+| The comparison, `POST /v1/goals/similar` | Built (`planner/similar_goals.py`, `ai.embed`) |
 | The panel and the question at save | Built (`console/src/features/goals/SimilarGoals.tsx`) |
 | The record of each answer | Built: `goal_similarity_judged`, and `GET /v1/goals/similar/shown` |
 | The Performance table | Built (`console/src/features/performance/SimilarShown.tsx`) |

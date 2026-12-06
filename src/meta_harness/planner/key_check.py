@@ -7,8 +7,9 @@ key can repeat part of it.
 
 import httpx
 
-from meta_harness import retrying, user_keys
+from meta_harness import user_keys
 from meta_harness import errors
+from meta_harness import remote
 
 TIMEOUT_SECONDS = 15.0
 
@@ -47,10 +48,13 @@ async def check(provider: str, key: str, transport: httpx.AsyncBaseTransport | N
     """
     name = user_keys.NAMES[provider]
     url, headers = _request(provider, key)
+    status = 200
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=retrying.async_transport(transport)) as client:
-            status = (await client.get(url, headers=headers)).status_code
-    except httpx.HTTPError:
+        async with remote.connect("model provider", transport=transport, timeout=TIMEOUT_SECONDS) as provider_api:
+            await provider_api.get(url, headers=headers)
+    except remote.Refused as err:
+        status = err.status
+    except remote.Unreachable:
         raise Unchecked(f"{name} could not be reached to check the key, so it was not saved. Save it again") from None
     if status in REFUSALS[provider]:
         raise Refused(f"{name} refused this key, so it was not saved. Paste the whole key again, or get a new one")

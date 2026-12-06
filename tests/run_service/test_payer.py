@@ -9,6 +9,7 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness import user_keys
 from meta_harness.planner import client as planner_client
+from meta_harness import remote
 from meta_harness.run_service import activities, run_grants
 from meta_harness.tasks.client import TaskApiError
 
@@ -61,7 +62,7 @@ def test_a_grant_carries_the_profile_only_when_one_pays(monkeypatch):
         return httpx.Response(200, json={"created": True})
 
     monkeypatch.setattr(
-        run_grants, "_client", lambda: httpx.AsyncClient(base_url="http://gw", transport=httpx.MockTransport(gateway))
+        run_grants, "_client", lambda: remote.connect("gateway", "http://gw", transport=httpx.MockTransport(gateway))
     )
     terms = dict(
         run_id="r", engine="claude", model="m", spend_limit_usd="1.00", ttl_seconds=60, workflow_id="w", tags={}

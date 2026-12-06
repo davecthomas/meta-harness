@@ -74,6 +74,10 @@ def _never(request: httpx.Request) -> bool:
     return False
 
 
+# The default: a request that may have been acted on is not sent again.
+never = _never
+
+
 def always(request: httpx.Request) -> bool:
     """For a client whose POSTs only read, or carry their own id so a repeat changes nothing."""
     return True

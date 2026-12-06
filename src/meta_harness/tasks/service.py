@@ -20,14 +20,14 @@ import logging
 
 import psycopg
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from meta_harness import inbound
 from meta_harness import said, shown
 from meta_harness.health import schedule as health_schedule
 from meta_harness import auth, budget_request, db, local_repos, owners
@@ -35,23 +35,10 @@ from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
 from meta_harness.said import capped
-from meta_harness import work
+from meta_harness.events.client import Events
 
 
-class Events(Protocol):
-    def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str: ...
-
-    def read(
-        self, from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str
-    ) -> dict[str, Any]: ...
-
-
-@dataclass
-class Caller:
-    label: str
-    service: bool
-    # Who the audit events name: the key's label, or for a service key (the console) the operator it acts for.
-    actor: str = ""
+Caller = inbound.Caller
 
 
 class TaskIn(BaseModel):
@@ -317,24 +304,9 @@ def create_app(
                 ),
             )
 
-    async def caller(
-        key: str = Depends(auth.bearer),
-        actor: str | None = Header(default=None, alias="X-MH-Actor"),
-        role: str | None = Header(default=None, alias="X-MH-Role"),
-        for_user: str | None = Header(default=None, alias=owners.FOR_USER),
-        for_admin: str | None = Header(default=None, alias=owners.FOR_ADMIN),
-    ) -> Caller:
-        """Who is calling. A console user the edge names, or one a service calls for, is held to the tasks of
-        their own goals from here on (owners.py). It is a coroutine so that naming them holds for the handler."""
-        if label := auth.label_for(key, services):
-            auth.not_system(actor)
-            auth.not_system(for_user)
-            work.Work.from_request(actor, role, for_user, for_admin).begin()
-            return Caller(label, service=True, actor=actor or label)
-        if label := auth.label_for(key, callers):
-            work.Work.from_request(None).begin()
-            return Caller(label, service=False, actor=label)
-        raise HTTPException(status_code=401, detail="unknown API key")
+    # Who is calling (meta_harness/inbound.py): a console user the edge names, or one a service calls for, is
+    # held to the tasks of their own goals from here on.
+    caller = inbound.identify(services, callers)
 
     def service_only(
         who: Caller = Depends(caller), role: str | None = Header(default=None, alias="X-MH-Role")
@@ -416,16 +388,13 @@ def create_app(
                     ),
                 )
         renewed = None
-        try:
-            with app.state.pool.connection() as conn:
-                new = store.NewTask(**body.model_dump())
-                task, created = store.create(conn, who.label, new, internal=who.service)
-                # The issue has a task already. One that ended with no pull request is made over from what
-                # is submitted now, for a control-plane service (the planner taking the issue in again).
-                if not created and who.service:
-                    renewed = store.renew(conn, task["id"], new, who.actor)
-        except store.TaskError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            new = store.NewTask(**body.model_dump())
+            task, created = store.create(conn, who.label, new, internal=who.service)
+            # The issue has a task already. One that ended with no pull request is made over from what
+            # is submitted now, for a control-plane service (the planner taking the issue in again).
+            if not created and who.service:
+                renewed = store.renew(conn, task["id"], new, who.actor)
         if renewed:
             task, previous = renewed
             emit_status(task, previous, who.actor)
@@ -1042,8 +1011,6 @@ def create_app(
                 return store.set_name(conn, task_id, body.name)
         except store.NotFound as err:
             raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
 
     @app.post("/v1/tasks/{task_id}/status")
     def set_status(task_id: str, body: StatusIn, who: Caller = Depends(service_only)) -> dict:

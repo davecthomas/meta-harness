@@ -56,6 +56,11 @@ is. Its Classes section lists the main classes.
   those. A new Google Cloud role the deploy needs goes in the platform stack
   in a pull request before the one that uses it.
 - Code names no model and no harness profile: they live in `config/`.
+- A service calls an AI model through `ai.ask` (`src/meta_harness/ai.py`) and nothing else. It takes the `Work`
+  the call is for, refuses work that named nobody to pay, checks the spend limits (`src/meta_harness/spend.py`),
+  makes the call under the payer's keys and records its cost. A feature builds no gateway request and holds no
+  spend limit of its own: a limit is a rule registered with `spend.limit`. `tests/test_ai.py` lists the files
+  still to move, and the list only shrinks.
 - A transient failure is retried before anything reports it. Every HTTP client
   is built with `retrying.transport()` or `retrying.async_transport()`
   (`src/meta_harness/retrying.py`): exponential backoff with jitter, a bounded
@@ -63,6 +68,10 @@ is. Its Classes section lists the main classes.
   failure as an error. A request that may have been acted on is repeated only
   when that is harmless. The console's `call` does the same. A test fails a
   client built without it. Never report a transient failure after one try.
+- A call to another system over HTTP goes through `remote.connect` (`src/meta_harness/remote.py`): it returns the
+  answer's data or raises `remote.Unreachable` or `remote.Refused`, which name the system. New code builds no
+  `httpx` client and reads no status code; `tests/test_remote.py` lists the files still to move, and the list
+  only shrinks.
 - The environment is read in one module, `src/meta_harness/environment.py`, where each setting is declared once
   with its default. Code calls the declaration (`environment.GATEWAY_URL()`). `tests/test_environment.py` fails
   another module that reads `os.environ`.
@@ -80,6 +89,13 @@ is. Its Classes section lists the main classes.
 - Who a piece of work is for, who pays for it and who it acts as on the code host are said with a `Work`
   (`src/meta_harness/work.py`): `Work.from_request`, `Work.for_goal`, `Work.for_task`, `Work.as_user` or
   `Work.for_deployment`, then `run()`. Nothing else sets those values; `tests/test_work.py` fails code that does.
+- Background work is started with `passes.every` (a service's repeating work) or `passes.once` (work behind a
+  request), and a part of a turn that must not stop the rest runs in `passes.part` (`src/meta_harness/passes.py`).
+  Each is named, runs as the deployment's own work or the request's, and a failure is recorded and logged under
+  its name. No service writes its own loop or calls `asyncio.create_task`; `tests/test_passes.py` lists the files
+  still to move, and the list only shrinks.
+- `db.connect` reuses the connections given back to it, and leaving its `with` block gives one back. Code opens
+  no connection another way: a block that opened its own ran the host out of ports.
 - Every text written for people to a tracker or the code host goes through
   `outbound.prepare` (`src/meta_harness/outbound/`): it redacts credentials
   when the task policy turns that on, runs

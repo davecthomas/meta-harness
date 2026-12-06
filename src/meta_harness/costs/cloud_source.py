@@ -22,7 +22,7 @@ from decimal import Decimal
 
 import httpx
 
-from meta_harness import retrying, said
+from meta_harness import remote, retrying, said
 import psycopg
 
 from meta_harness.costs import store
@@ -87,36 +87,39 @@ def harvest(conn: psycopg.Connection, today: date, transport: httpx.BaseTranspor
         return 0
     first = first_day(today)
     project = name.split(".", 1)[0]
-    with httpx.Client(timeout=60, transport=retrying.transport(transport, safe=retrying.always)) as http:
-        headers = {"Authorization": f"Bearer {_token(http)}"}
+    with remote.connect_sync("google cloud", transport=transport, repeat=retrying.always, timeout=60) as cloud:
+        headers = remote.bearer(_token(cloud))
         if name.count(".") == 1:
-            name = _export_table(http, headers, name)
-        return _read(conn, http, headers, project, name, first, today)
+            name = _export_table(cloud, headers, name)
+        return _read(conn, cloud, headers, project, name, first, today)
 
 
-def _token(http: httpx.Client) -> str:
+def _token(cloud: remote.SyncRemote) -> str:
     try:
-        token = http.get(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
-    except httpx.HTTPError as err:
-        raise CloudCostError(f"no Google credentials here (the metadata server is unreachable: {err})") from err
-    if token.status_code != 200:
-        raise CloudCostError(f"the metadata server gave no token ({token.status_code})")
-    return token.json()["access_token"]
+        token = cloud.get(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
+    except remote.Unreachable as err:
+        raise CloudCostError("no Google credentials here: the metadata server did not answer") from err
+    except remote.Refused as err:
+        raise CloudCostError(f"the metadata server gave no token ({err.status})") from err
+    return token["access_token"]
 
 
-def _export_table(http: httpx.Client, headers: dict, dataset: str) -> str:
+def _export_table(cloud: remote.SyncRemote, headers: dict, dataset: str) -> str:
     """The standard usage cost export's table in the dataset, else the detailed export's.
 
     Raises:
         NoExportTable: The dataset holds neither.
     """
     project, name = dataset.split(".")
-    listed = http.get(TABLES_URL.format(project=project, dataset=name), headers=headers, params={"maxResults": 1000})
-    if listed.status_code != 200:
-        raise CloudCostError(
-            f"BigQuery would not list {dataset}'s tables ({listed.status_code}): {said.capped(listed.text)}"
+    try:
+        listed = cloud.get(
+            TABLES_URL.format(project=project, dataset=name), headers=headers, params={"maxResults": 1000}
         )
-    tables = [t["tableReference"]["tableId"] for t in listed.json().get("tables") or []]
+    except remote.Refused as err:
+        raise CloudCostError(
+            f"BigQuery would not list {dataset}'s tables ({err.status}): {said.capped(err.detail)}"
+        ) from err
+    tables = [t["tableReference"]["tableId"] for t in (listed or {}).get("tables") or []]
     for prefix in EXPORT_PREFIXES:
         found = sorted(t for t in tables if t.startswith(prefix))
         if found:
@@ -129,21 +132,27 @@ def _export_table(http: httpx.Client, headers: dict, dataset: str) -> str:
 
 
 def _read(
-    conn: psycopg.Connection, http: httpx.Client, headers: dict, project: str, name: str, first: date, today: date
+    conn: psycopg.Connection,
+    cloud: remote.SyncRemote,
+    headers: dict,
+    project: str,
+    name: str,
+    first: date,
+    today: date,
 ) -> int:
     query = (
         "SELECT FORMAT_DATE('%F', DATE(usage_start_time)) AS day, service.description AS service, "
         "SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS usd "
         f"FROM `{name}` WHERE DATE(usage_start_time) >= '{first.isoformat()}' GROUP BY day, service"
     )
-    response = http.post(
-        QUERY_URL.format(project=project),
-        json={"query": query, "useLegacySql": False, "timeoutMs": 50000, "maxResults": 10000},
-        headers=headers,
-    )
-    if response.status_code != 200:
-        raise CloudCostError(f"BigQuery answered {response.status_code}: {said.capped(response.text)}")
-    body = response.json()
+    try:
+        body = cloud.post(
+            QUERY_URL.format(project=project),
+            json={"query": query, "useLegacySql": False, "timeoutMs": 50000, "maxResults": 10000},
+            headers=headers,
+        )
+    except remote.Refused as err:
+        raise CloudCostError(f"BigQuery answered {err.status}: {said.capped(err.detail)}") from err
     if not body.get("jobComplete", True):
         raise CloudCostError("the billing query did not finish in time; the next read tries again")
     costs = []

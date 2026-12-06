@@ -184,21 +184,15 @@ def register(
     facts: Callable[[], dict[str, dict]] = dict,
 ) -> Callable[[], Any]:
     """Adds the cost routes. admin answers whether the caller is one. facts gives each task's issue labels and
-    pull request outcome, {task id: {"labels": [...], "outcome": ...}}. Returns the harvest loop to start."""
+    pull request outcome, {task id: {"labels": [...], "outcome": ...}}. Returns one turn of the harvest, for the service to repeat."""
 
     warned: dict[str, tuple[str, float]] = {}
 
     def harvest_now() -> dict[str, Any]:
         return harvest_all(events, tasks, goal, warned)
 
-    async def harvest_forever() -> None:
-        every = harvest_seconds()
-        while every > 0:
-            try:
-                await asyncio.to_thread(harvest_now)
-            except Exception as err:  # noqa: BLE001 - one failed harvest must not stop the next
-                log.warning("cost harvest failed: %s", err)
-            await asyncio.sleep(every)
+    async def harvest_turn() -> None:
+        await asyncio.to_thread(harvest_now)
 
     @app.post("/v1/costs/harvest")
     def harvest(who: str = Depends(operator), is_admin: bool = Depends(admin)) -> dict:
@@ -356,4 +350,4 @@ def register(
             "scope": "all" if is_admin else "own",
         }
 
-    return harvest_forever
+    return harvest_turn

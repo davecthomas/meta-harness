@@ -244,8 +244,6 @@ def register(
                 store.dismiss(conn, signature, body.held_for, body.reason, who)
             except store.NotFound:
                 raise HTTPException(status_code=404, detail=_gone(signature)) from None
-            except store.Refused as err:
-                raise HTTPException(status_code=409, detail=str(err)) from None
         return {"signature": signature, "state": rules.DISMISSED}
 
     @app.post("/v1/sysadmin/health/{signature}/undismiss", dependencies=[Depends(auth.admin_only)])
@@ -257,8 +255,6 @@ def register(
                 store.undismiss(conn, signature, _outage(), lines, suggestions)
             except store.NotFound:
                 raise HTTPException(status_code=404, detail=_gone(signature)) from None
-            except store.Refused as err:
-                raise HTTPException(status_code=409, detail=str(err)) from None
         return {"signature": signature}
 
     @app.put("/v1/sysadmin/health/{signature}/kind", dependencies=[Depends(auth.admin_only)])

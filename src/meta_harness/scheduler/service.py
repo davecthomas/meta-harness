@@ -22,16 +22,18 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from typing import Literal
 
 from pydantic import BaseModel
 
+from meta_harness import inbound
+from meta_harness import passes
 from meta_harness import said
 from meta_harness import auth, fallback
 from meta_harness.scheduler import admission as admission_module
 from meta_harness.scheduler.admission import Admission
-from meta_harness import environment
+from meta_harness import clients
 
 log = logging.getLogger("meta_harness.scheduler")
 
@@ -54,40 +56,32 @@ def create_app(
     services = service_keys if service_keys is not None else auth.keys_from_env("MH_SERVICE_KEYS")
     state = {"passes": 0, "last_error": None}
 
-    async def admit_forever() -> None:
-        while True:
-            try:
-                result = await admission.pass_once()
-                state["passes"] += 1
-                state["last_error"] = None
-                if result.started:
-                    log.info("admitted %s", ", ".join(result.started))
-                if result.canceled:
-                    log.info("canceled %s", ", ".join(result.canceled))
-            except Exception as err:  # noqa: BLE001 - one failed pass must not stop admission
-                state["last_error"] = str(err)
-                log.warning("admission pass failed: %s", err)
-            await asyncio.sleep(every)
+    async def admit_turn() -> None:
+        try:
+            result = await admission.pass_once()
+        except Exception as err:
+            state["last_error"] = str(err)
+            raise
+        state["passes"] += 1
+        state["last_error"] = None
+        if result.started:
+            log.info("admitted %s", ", ".join(result.started))
+        if result.canceled:
+            log.info("canceled %s", ", ".join(result.canceled))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        loop = asyncio.create_task(admit_forever()) if every > 0 else None
+        loop = passes.every("admission", every, admit_turn) if every > 0 else None
         try:
             yield
         finally:
-            if loop:
-                loop.cancel()
+            passes.stop(loop)
 
     app = FastAPI(title="meta-harness scheduler", lifespan=lifespan)
     said.install_scrubber(app)
 
-    def operator(key: str = Depends(auth.bearer), actor: str | None = Header(default=None, alias="X-MH-Actor")) -> str:
-        if label := auth.label_for(key, operators):
-            return label
-        if label := auth.label_for(key, services):
-            auth.not_system(actor)
-            return actor or label
-        raise HTTPException(status_code=401, detail="unknown API key")
+    async def operator(who: inbound.Caller = Depends(inbound.identify(services, operators))) -> str:
+        return who.actor
 
     @app.get("/health")
     def health() -> dict:
@@ -127,9 +121,8 @@ async def start_run_task(task_id: str) -> None:
     """Starts the task's RunTask workflow. One that already exists counts as started. A task an operator sent
     back to the queue (retries above 0) may start another after its earlier one ended."""
     from meta_harness.run_service import start
-    from meta_harness.tasks.client import TaskClient
 
-    task = await asyncio.to_thread(lambda: TaskClient(api_key=environment.MH_SERVICE_KEY()).get(task_id))
+    task = await asyncio.to_thread(lambda: clients.tasks().get(task_id))
     try:
         await start.start(task_id, again=int(task.get("retries") or 0) > 0)
     except start.AlreadyStarted:

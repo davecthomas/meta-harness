@@ -1,0 +1,233 @@
+"""Every HTTP call Muxxy makes to another system (docs/specs/service-classes/04-outbound-http.md).
+
+A caller names the system, says where it is and how to sign the call, and gets a `Remote`. A call on it returns
+the answer's data, or raises one error that names the system: `Unreachable` when no answer came, `Refused` when
+the system answered with a failure. No caller builds an `httpx` client, picks a timeout, reads a status code or
+catches an `httpx` error. A caller for whom a status is the answer (a 404 that means "none") reads
+`Refused.status`.
+
+Each system's timeout and retry policy are one row of `SYSTEMS`. Retries, their log lines and the outage record
+are the retry transport's (retrying.py), which every `Remote` is built on.
+
+    async with remote.connect("gateway", url, auth=remote.bearer(key)) as gateway:
+        answer = await gateway.post("/v1/structured", json=body)
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from meta_harness import errors, retrying, said
+
+
+@dataclass(frozen=True)
+class System:
+    """What every call to one system shares: what a person calls it, how long a call may take, how it retries."""
+
+    says: str
+    timeout: float = 30.0
+    policy: retrying.Policy = retrying.DEFAULT
+
+
+SYSTEMS: dict[str, System] = {
+    "gateway": System("the HTTP Gateway", 60.0),
+    "github": System("GitHub", 30.0),
+    "github status": System("GitHub's status page", 10.0, retrying.QUICK),
+    "jira": System("Jira", 30.0),
+    "google cloud": System("Google Cloud", 30.0),
+    "model provider": System("the model provider", 15.0),
+    "tasks": System("Muxxy's task service", 30.0, retrying.THROUGH_RESTART),
+    "planner": System("Muxxy's planner", 30.0, retrying.THROUGH_RESTART),
+    "events": System("Muxxy's event service", 10.0, retrying.THROUGH_RESTART),
+    "harness": System("the run's sandbox", 30.0),
+}
+
+
+class Unreachable(errors.OutsideError):
+    """The system gave no answer: the call could not connect, or timed out, after its retries."""
+
+    def __init__(self, system: str, where: str) -> None:
+        # The call, for a log line. A person's text never carries a method or a path.
+        self.system, self.where = system, where
+        super().__init__(f"{SYSTEMS[system].says} did not answer.", "Try again in a minute.")
+
+
+class Refused(errors.OutsideError):
+    """The system answered with a failure. `status` and `detail` are its answer, for a caller that reads them."""
+
+    retried = False
+
+    def __init__(self, system: str, where: str, status: int, detail: str) -> None:
+        self.system, self.where, self.status, self.detail = system, where, status, detail
+        told = f": {said.capped(detail)}" if detail else ""
+        super().__init__(f"{SYSTEMS[system].says} answered {status}{told}")
+
+
+def bearer(token: str) -> dict[str, str]:
+    """The header that signs a call with a bearer token."""
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _detail(response: httpx.Response) -> str:
+    """What a failed answer says of itself: its `detail` or `message` when it is JSON with one, else its text."""
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text.strip()
+    if isinstance(body, dict):
+        found = body.get("detail") or body.get("message") or body.get("error")
+        if isinstance(found, str):
+            return found
+        if isinstance(found, dict) and isinstance(found.get("message"), str):
+            return found["message"]
+    return response.text.strip()
+
+
+def _data(system: str, response: httpx.Response) -> Any:
+    where = f"{response.request.method} {response.request.url.path}"
+    if response.status_code >= 400:
+        raise Refused(system, where, response.status_code, _detail(response))
+    if response.status_code == 204 or not response.content:
+        return None
+    try:
+        return response.json()
+    except ValueError:
+        return response.text
+
+
+class Remote:
+    """One system, called asynchronously. Use it in an `async with`, or call `aclose` when done."""
+
+    def __init__(self, system: str, http: httpx.AsyncClient) -> None:
+        self.system = system
+        self.http = http
+
+    async def call(self, method: str, path: str, **kwargs: Any) -> Any:
+        """One call: the answer's data (parsed JSON, text when it is not JSON, None when it is empty).
+
+        Raises:
+            Unreachable: No answer came.
+            Refused: The system answered 400 or above.
+        """
+        try:
+            response = await self.http.request(method, path, **kwargs)
+        except httpx.HTTPError as err:
+            raise Unreachable(self.system, f"{method} {httpx.URL(path).path}") from err
+        return _data(self.system, response)
+
+    async def get(self, path: str, **kwargs: Any) -> Any:
+        return await self.call("GET", path, **kwargs)
+
+    async def post(self, path: str, **kwargs: Any) -> Any:
+        return await self.call("POST", path, **kwargs)
+
+    async def put(self, path: str, **kwargs: Any) -> Any:
+        return await self.call("PUT", path, **kwargs)
+
+    async def patch(self, path: str, **kwargs: Any) -> Any:
+        return await self.call("PATCH", path, **kwargs)
+
+    async def delete(self, path: str, **kwargs: Any) -> Any:
+        return await self.call("DELETE", path, **kwargs)
+
+    async def aclose(self) -> None:
+        await self.http.aclose()
+
+    async def __aenter__(self) -> Remote:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.aclose()
+
+
+class SyncRemote:
+    """One system, called from code that does not await. Use it in a `with`, or call `close` when done."""
+
+    def __init__(self, system: str, http: httpx.Client) -> None:
+        self.system = system
+        self.http = http
+
+    def call(self, method: str, path: str, **kwargs: Any) -> Any:
+        """One call, as `Remote.call`."""
+        try:
+            response = self.http.request(method, path, **kwargs)
+        except httpx.HTTPError as err:
+            raise Unreachable(self.system, f"{method} {httpx.URL(path).path}") from err
+        return _data(self.system, response)
+
+    def get(self, path: str, **kwargs: Any) -> Any:
+        return self.call("GET", path, **kwargs)
+
+    def post(self, path: str, **kwargs: Any) -> Any:
+        return self.call("POST", path, **kwargs)
+
+    def put(self, path: str, **kwargs: Any) -> Any:
+        return self.call("PUT", path, **kwargs)
+
+    def patch(self, path: str, **kwargs: Any) -> Any:
+        return self.call("PATCH", path, **kwargs)
+
+    def delete(self, path: str, **kwargs: Any) -> Any:
+        return self.call("DELETE", path, **kwargs)
+
+    def close(self) -> None:
+        self.http.close()
+
+    def __enter__(self) -> SyncRemote:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def connect(
+    system: str,
+    base_url: str = "",
+    auth: dict[str, str] | None = None,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    repeat: retrying.Safe | None = None,
+    timeout: float | None = None,
+    policy: retrying.Policy | None = None,
+) -> Remote:
+    """A `Remote` for one system.
+
+    base_url, auth: where it is and the headers that sign a call, which the caller knows: an installation's
+        token, a connection's host, a run's address.
+    transport: a test's stand-in for the network.
+    repeat: says a request that may have been acted on is harmless to send again (retrying.always for a read
+        sent as a POST).
+    timeout, policy: for the one call that differs from its system's row, such as a long model call.
+    """
+    row = SYSTEMS[system]
+    http = httpx.AsyncClient(
+        transport=retrying.async_transport(transport, policy or row.policy, repeat or retrying.never),
+        base_url=base_url.rstrip("/"),
+        headers=auth or {},
+        timeout=timeout or row.timeout,
+    )
+    return Remote(system, http)
+
+
+def connect_sync(
+    system: str,
+    base_url: str = "",
+    auth: dict[str, str] | None = None,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    repeat: retrying.Safe | None = None,
+    timeout: float | None = None,
+    policy: retrying.Policy | None = None,
+) -> SyncRemote:
+    """A `SyncRemote` for one system, as `connect`."""
+    row = SYSTEMS[system]
+    http = httpx.Client(
+        transport=retrying.transport(transport, policy or row.policy, repeat or retrying.never),
+        base_url=base_url.rstrip("/"),
+        headers=auth or {},
+        timeout=timeout or row.timeout,
+    )
+    return SyncRemote(system, http)

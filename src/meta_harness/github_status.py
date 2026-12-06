@@ -15,7 +15,7 @@ import time
 
 import httpx
 
-from meta_harness import retrying
+from meta_harness import remote
 
 log = logging.getLogger("meta_harness.github_status")
 
@@ -55,14 +55,9 @@ def forget() -> None:
 
 async def _components(transport: httpx.AsyncBaseTransport | None) -> dict[str, str]:
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(5.0, connect=3.0),
-            transport=retrying.async_transport(transport, policy=retrying.QUICK),
-        ) as http:
-            response = await http.get(COMPONENTS_URL)
-        response.raise_for_status()
-        listed = response.json().get("components") or []
-    except (httpx.HTTPError, ValueError, AttributeError) as err:
+        async with remote.connect("github status", transport=transport, timeout=5.0) as page:
+            listed = (await page.get(COMPONENTS_URL)).get("components") or []
+    except (remote.Unreachable, remote.Refused, AttributeError) as err:
         log.warning("GitHub's status page could not be read, so GitHub is taken as up; it is read again: %s", err)
         return {}
     found: dict[str, str] = {}

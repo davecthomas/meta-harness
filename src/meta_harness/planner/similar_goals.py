@@ -24,7 +24,8 @@ from pydantic import BaseModel, Field
 
 from meta_harness import db, owners
 from meta_harness.config import kinds
-from meta_harness.planner import embeddings, planning
+from meta_harness.planner import planning
+from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -133,7 +134,7 @@ async def similar(
     off, and nothing was compared. besides: a goal left out, the one being edited.
 
     Raises:
-        embeddings.EmbeddingError: The texts could not be embedded.
+        ai.AiError: The texts could not be embedded.
     """
     config = settings()
     model = str(config.get("model") or "")
@@ -144,10 +145,9 @@ async def similar(
     goals = [g for g in await asyncio.to_thread(open_goals) if g["id"] != besides]
     if not goals:
         return {**none, "checked": True}
-    engine, _, name = model.partition(":")
     # A goal's vector is made the first time it is compared, and again when its description or the model changed.
     stale = [g for g in goals if g["vector"] is None or g["model"] != model or g["text_hash"] != _hash(_text(g))]
-    made = await embeddings.embed([text, *(_text(g) for g in stale)], engine, name, transport)
+    made = await ai.embed(work.current(), "embed", model, [text, *(_text(g) for g in stale)], transport=transport)
     mine = made[0]
     for goal, vector in zip(stale, made[1:], strict=True):
         goal["vector"] = vector
@@ -191,10 +191,7 @@ def register(
     async def find_similar(body: SimilarIn, who: str = Depends(operator)) -> dict:
         """The open goals close to this description, the closest first. Each one shown is recorded. 502 says
         why the check could not run; the goal can still be saved."""
-        try:
-            found = await similar(body.description, transport, body.besides)
-        except embeddings.EmbeddingError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        found = await similar(body.description, transport, body.besides)
         for goal in found["goals"]:
             _record(events, who, goal["goal_id"], goal["score"], "shown", found)
         return found

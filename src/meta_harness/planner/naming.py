@@ -19,13 +19,13 @@ from typing import Any
 
 import httpx
 
-from meta_harness import owners, retrying, said, user_keys
+from meta_harness import owners, user_keys
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import updates
 from meta_harness.tasks import store as task_store
 from meta_harness import errors
-from meta_harness import environment
 from meta_harness import work
+from meta_harness import ai
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -80,33 +80,21 @@ async def write(
 ) -> tuple[dict[str, str], str, str]:
     """One model call that names a batch of tasks."""
     model = updates.settings()["model"]
-    engine, _, name = model.partition(":")
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise NamingError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
     shown = {"tasks": [{"id": t["id"], "title": t["title"]} for t in batch], "names_taken": taken}
-    body = {
-        "engine": engine,
-        "model": name,
-        "system_prompt": writing_rules.after(PROMPT),
-        "prompt": f"--- tasks ---\n{json.dumps(shown, indent=1)}\n--- end of tasks ---",
-        "response_schema": SCHEMA,
-        "max_response_tokens": 60 * len(batch) + 200,
-    }
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "report"}
-            )
-        except httpx.HTTPError as err:
-            raise NamingError(f"the HTTP Gateway is unreachable: {err}") from err
-    if response.status_code != 200:
-        raise NamingError(f"the HTTP Gateway answered {response.status_code}: {said.capped(response.text)}")
-    result = response.json()
-    data = result.get("data")
-    if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise NamingError(f"the model did not finish ({result.get('finish_reason')})")
+    try:
+        answer = await ai.ask(
+            work.current(),
+            "report",
+            model,
+            writing_rules.after(PROMPT),
+            f"--- tasks ---\n{json.dumps(shown, indent=1)}\n--- end of tasks ---",
+            SCHEMA,
+            max_tokens=60 * len(batch) + 200,
+            transport=transport,
+        )
+    except errors.MuxxyError as err:
+        raise NamingError(str(err)) from err
+    data, result = answer.data, {"usd_cost": answer.usd}
     asked = {t["id"] for t in batch}
     names = {str(n.get("id")): str(n.get("name") or "") for n in data.get("names") or [] if n.get("id") in asked}
     return names, model, str(result.get("usd_cost") or "0")

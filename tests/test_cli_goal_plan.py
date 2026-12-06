@@ -7,6 +7,7 @@ from click.testing import CliRunner
 from meta_harness import cli
 from meta_harness.planner import client as planner_client
 from meta_harness.tasks.client import TaskApiError
+from meta_harness import remote
 
 CHECKS = "Do it.\n\n## Acceptance checks\n\n- `make test`\n"
 
@@ -172,6 +173,8 @@ def test_client_plan_requests_the_goal_plan():
         return httpx.Response(200, json=_shown(None))
 
     goals = planner_client.GoalsClient(base_url="http://planner.test", api_key="k")
-    goals.http = httpx.Client(base_url="http://planner.test", transport=httpx.MockTransport(handler))
+    goals.http = remote.SyncRemote(
+        "planner", httpx.Client(base_url="http://planner.test", transport=httpx.MockTransport(handler))
+    )
     assert goals.plan("g-1") == _shown(None)
     assert seen == [("GET", "/v1/goals/g-1/plan")]

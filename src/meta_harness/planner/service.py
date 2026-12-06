@@ -52,6 +52,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from meta_harness import inbound
+from meta_harness import passes
 from meta_harness import said
 from meta_harness import fallback, outbound
 from meta_harness import charter
@@ -162,6 +164,7 @@ from meta_harness import work
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
+from meta_harness import spend
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -698,102 +701,83 @@ def create_app(
             found = [u for u in users.list_users(conn) if u["role"] == "admin" and u["status"] != "deprovisioned"]
         return [u["email"] for u in sorted(found, key=lambda u: str(u.get("invited_at") or ""))]
 
-    async def sweep_forever() -> None:
-        followed_up_at: float | None = None
-        alerts_read_at: float | None = None
-        while True:
-            await each(await listed(swept_goals, "sweep"), sweep_one, "sweep")
-            # System health: each problem the services logged, kept with its kind and priority (meta_harness/health).
-            await asyncio.to_thread(health_sweep)
-            # While no assignee is picked, the sysadmin's own tracker account is found by email.
-            await health_settings.match_assignee(tracker, sysadmin_emails)
-            # Then what System health files on its own, and what each filed issue is told (health/filing.py).
-            await health_filing.sweep(tracker, events)
-            # A goal no sweep covers, a met one most of all, keeps its issues' labels and its canceled tasks'
-            # pull request ends true for costs by label and by outcome, less often.
-            now = asyncio.get_running_loop().time()
-            if followed_up_at is None or now - followed_up_at >= FOLLOW_UP_SECONDS:
-                followed_up_at = now
-                await each(await listed(followed_up_goals, "follow-up"), follow_up_one, "follow-up")
-                # The canceled tasks of no goal, which no goal's sweep lists.
-                try:
-                    # Tasks of no goal: the deployment's own work, which its keys pay for.
-                    with work.current().paid_by(None).run():
-                        await follow_up_goalless(tasks, events, host)
-                except Exception as err:  # noqa: BLE001 - logged; the next follow-up tries again
-                    log.error("planner: the follow-up of tasks of no goal failed: %s: %s", type(err).__name__, err)
+    sweep_state: dict[str, float | None] = {"followed_up_at": None, "alerts_read_at": None}
 
-            # Each registered repo's open security alerts become issues, once a day.
-            if alerts_read_at is None or now - alerts_read_at >= security_alerts.EVERY_SECONDS:
-                alerts_read_at = now
-                try:
-                    # The deployment's own work: the GitHub App, never a user's token.
-                    with work.Work.for_deployment("security alerts").run():
-                        await security_alerts.file_all(tracker, events)
-                except Exception as err:  # noqa: BLE001 - logged; the next day's read tries again
-                    log.error("planner: the read of security alerts failed: %s: %s", type(err).__name__, err)
+    async def sweep_turn() -> None:
+        """One turn of the planner's sweep, which `passes.every` repeats."""
+        followed_up_at, alerts_read_at = sweep_state["followed_up_at"], sweep_state["alerts_read_at"]
+        await each(await listed(swept_goals, "sweep"), sweep_one, "sweep")
+        # System health: each problem the services logged, kept with its kind and priority (meta_harness/health).
+        await asyncio.to_thread(health_sweep)
+        # While no assignee is picked, the sysadmin's own tracker account is found by email.
+        await health_settings.match_assignee(tracker, sysadmin_emails)
+        # Then what System health files on its own, and what each filed issue is told (health/filing.py).
+        await health_filing.sweep(tracker, events)
+        # A goal no sweep covers, a met one most of all, keeps its issues' labels and its canceled tasks'
+        # pull request ends true for costs by label and by outcome, less often.
+        now = asyncio.get_running_loop().time()
+        if followed_up_at is None or now - followed_up_at >= FOLLOW_UP_SECONDS:
+            followed_up_at = sweep_state["followed_up_at"] = now
+            await each(await listed(followed_up_goals, "follow-up"), follow_up_one, "follow-up")
+            # The canceled tasks of no goal, which no goal's sweep lists.
+            # Tasks of no goal: the deployment's own work, which its keys pay for.
+            await passes.part("follow-up of tasks of no goal", lambda: follow_up_goalless(tasks, events, host))
 
-            # A planning goal's ended planning task becomes its plan.
-            async def collect(goal: dict) -> None:
-                # One that waits for its owner to choose issues is looked at again: their statuses, or the
-                # goal's autonomy, may have changed since.
-                if await asyncio.to_thread(ready.waits_for_choice, goal["id"]):
-                    if await asyncio.to_thread(ready_api.waits_to_plan, goal):
-                        await plan_one(goal, owners.owner_of(goal) or "planner")
-                        return
-                await planning.collect(
-                    goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete
+        # Each registered repo's open security alerts become issues, once a day.
+        if alerts_read_at is None or now - alerts_read_at >= security_alerts.EVERY_SECONDS:
+            alerts_read_at = sweep_state["alerts_read_at"] = now
+            # The deployment's own work: the GitHub App, never a user's token.
+            await passes.part("security alerts", lambda: security_alerts.file_all(tracker, events))
+
+        # A planning goal's ended planning task becomes its plan.
+        async def collect(goal: dict) -> None:
+            # One that waits for its owner to choose issues is looked at again: their statuses, or the
+            # goal's autonomy, may have changed since.
+            if await asyncio.to_thread(ready.waits_for_choice, goal["id"]):
+                if await asyncio.to_thread(ready_api.waits_to_plan, goal):
+                    await plan_one(goal, owners.owner_of(goal) or "planner")
+                    return
+            await planning.collect(
+                goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete
+            )
+            await suggest(goal)
+            await review(goal)
+            # A yolo goal takes its plan's recommended step itself (planner/yolo.py).
+            if goal.get("autonomy") == yolo.YOLO:
+                fresh = await asyncio.to_thread(load, goal["id"])
+                seen = await asyncio.to_thread(app.state.plan_shown, fresh)
+                await yolo.step(
+                    fresh,
+                    seen["plan"],
+                    seen["asks"],
+                    app.state.press_plan,
+                    events,
+                    lambda plan: app.state.plan_has_sound(fresh["id"], plan),
                 )
-                await suggest(goal)
-                await review(goal)
-                # A yolo goal takes its plan's recommended step itself (planner/yolo.py).
-                if goal.get("autonomy") == yolo.YOLO:
-                    fresh = await asyncio.to_thread(load, goal["id"])
-                    seen = await asyncio.to_thread(app.state.plan_shown, fresh)
-                    await yolo.step(
-                        fresh,
-                        seen["plan"],
-                        seen["asks"],
-                        app.state.press_plan,
-                        events,
-                        lambda plan: app.state.plan_has_sound(fresh["id"], plan),
-                    )
 
-            await each(await listed(planning_goals, "plans"), collect, "collecting of its plan")
-            await update_goals()
-            await refresh_overview()
-            # Tasks with no short name yet get one. A failure leaves them showing their titles.
-            try:
-                await naming.name_unnamed(tasks, events, namer)
-            except Exception as err:  # noqa: BLE001 - logged; the next pass names them
-                log.error(
-                    "planner: the naming of tasks failed: %s: %s. The next pass tries again", type(err).__name__, err
-                )
-            await asyncio.sleep(interval)
+        await each(await listed(planning_goals, "plans"), collect, "collecting of its plan")
+        await update_goals()
+        await refresh_overview()
+        # Tasks with no short name yet get one. A failure leaves them showing their titles.
+        await passes.part("naming of tasks", lambda: naming.name_unnamed(tasks, events, namer))
 
     supervisor = Supervisor(tasks, events, workflows or TemporalWorkflows(), host)
     supervise_seconds = supervisor_seconds()
 
-    async def supervise_forever() -> None:
-        """Every MH_SUPERVISOR_SECONDS: look at every open task, and move the ones no one has. What a pass
-        found is kept for GET /v1/supervisor, and a pass that fails is logged and said there, never dropped:
-        the supervisor is what notices the rest, so its own trouble has to show."""
-        while True:
-            started = datetime.now(UTC)
-            try:
-                found = await supervisor.pass_once()
-                app.state.supervised = {"at": started.isoformat(), "error": None, **asdict(found)}
-                for error in found.errors:
-                    log.warning("supervisor: %s", error)
-            except Exception as err:  # noqa: BLE001 - the next pass tries again; this one is on the record
-                log.error("supervisor: the pass failed: %s: %s", type(err).__name__, err)
-                last = getattr(app.state, "supervised", None) or {}
-                app.state.supervised = {
-                    **last,
-                    "failed_at": started.isoformat(),
-                    "error": f"the pass failed: {err}",
-                }
-            await asyncio.sleep(supervise_seconds)
+    async def supervise_turn() -> None:
+        """Every MH_SUPERVISOR_SECONDS: look at every open task, and move the ones no one has. What a turn found
+        is kept for GET /v1/supervisor, and a turn that fails is said there and recorded by `passes`, never
+        dropped: the supervisor is what notices the rest, so its own trouble has to show."""
+        started = datetime.now(UTC)
+        try:
+            found = await supervisor.pass_once()
+        except Exception as err:
+            last = getattr(app.state, "supervised", None) or {}
+            app.state.supervised = {**last, "failed_at": started.isoformat(), "error": f"the pass failed: {err}"}
+            raise
+        app.state.supervised = {"at": started.isoformat(), "error": None, **asdict(found)}
+        for error in found.errors:
+            log.warning("supervisor: %s", error)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -801,29 +785,25 @@ def create_app(
         if config_store.from_database():
             await asyncio.to_thread(add_shipped_configuration, app.state.pool, events)
         await asyncio.to_thread(end_orphaned_approvals)
-        loop = asyncio.create_task(sweep_forever()) if interval > 0 else None
-        titling = asyncio.create_task(title_untitled()) if interval > 0 else None
-        # The cost sources, harvested beside the sweeps: off wherever the sweeps are (tests).
-        harvesting = asyncio.create_task(app.state.harvest_costs()) if interval > 0 else None
-        # The supervisor runs beside the sweeps, and is off wherever they are (tests).
-        supervising = asyncio.create_task(supervise_forever()) if interval > 0 and supervise_seconds > 0 else None
+        # The planner's own passes, off wherever the sweeps are (tests). Each is named, and a turn that fails is
+        # recorded and logged under its name while the next still runs (meta_harness/passes.py).
+        started: list[asyncio.Task | None] = []
+        if interval > 0:
+            started.append(passes.every("sweep", interval, sweep_turn))
+            started.append(passes.once("titling of goals", title_untitled()))
+            if costs_api.harvest_seconds() > 0:
+                started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
+            if supervise_seconds > 0:
+                started.append(passes.every("supervisor", supervise_seconds, supervise_turn))
         # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
         # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
         health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))
-        health_lists = asyncio.create_task(health_settings.check_lists(tracker)) if interval > 0 else None
+        if interval > 0:
+            started.append(passes.once("check of System health's lists", health_settings.check_lists(tracker)))
         try:
             yield
         finally:
-            if loop:
-                loop.cancel()
-            if titling:
-                titling.cancel()
-            if harvesting:
-                harvesting.cancel()
-            if supervising:
-                supervising.cancel()
-            if health_lists:
-                health_lists.cancel()
+            passes.stop(*started)
             app.state.pool.close()
 
     def end_orphaned_approvals() -> None:
@@ -872,22 +852,11 @@ def create_app(
     app.state.title_untitled = title_untitled
 
     async def operator_async(
-        key: str = Depends(auth.bearer),
-        actor: str | None = Header(default=None, alias="X-MH-Actor"),
-        role: str | None = Header(default=None, alias="X-MH-Role"),
+        who: inbound.Caller = Depends(inbound.identify(services, operators, always_a_user=True)),
     ) -> str:
-        """Who is acting: the operator key's label, or for a service key (the console) the operator it names.
-
-        A console user the edge names is held to their own goals from here on (owners.py). It is a coroutine so
-        that naming them holds for the handler: a plain function would run in a thread of its own."""
-        if label := auth.label_for(key, operators):
-            work.Work.from_request(None).begin()
-            return label
-        if label := auth.label_for(key, services):
-            auth.not_system(actor)
-            work.Work.from_request(actor, role if role is not None else "").begin()
-            return actor or label
-        raise HTTPException(status_code=401, detail="unknown API key")
+        """Who is acting: the operator key's label, or for a service key (the console) the operator it names. A
+        console user the edge names is held to their own goals from here on (meta_harness/inbound.py)."""
+        return who.actor
 
     operator = cast(Callable[..., str], operator_async)
 
@@ -951,6 +920,7 @@ def create_app(
     costs_api.check_settings()
     planning.check_settings()
     plan_review.check_settings()
+    spend.check_settings()
     health_summary.check_settings()
     github_user.check_settings()
     overview.check_settings()
@@ -1278,11 +1248,8 @@ def create_app(
         """The files the task's pull request changes against its base, with their patches, and its head commit.
         Served here with run service code, as the configuration API is, until the run service has an HTTP API."""
         _, repo, number = await task_pull(task_id)
-        try:
-            pull = await code_host.read_pull_request(repo, number)
-            files = await code_host.pull_request_files(repo, number)
-        except code_host.CodeHostError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        pull = await code_host.read_pull_request(repo, number)
+        files = await code_host.pull_request_files(repo, number)
         return {"repo": repo, "number": number, "head_sha": pull.head_sha, "state": pull.state, "files": files}
 
     # How long each of a repo's checks took on its default branch's newest commit, kept a while: what a wait for
@@ -1344,16 +1311,13 @@ def create_app(
         `usual_seconds` how long the wait usually is: the slowest of these checks'. 404 for a task with no pull request,
         502 when the code host cannot be read."""
         _, repo, number = await task_pull(task_id)
-        try:
-            pull = await code_host.read_pull_request(repo, number)
-            sha = pull.merge_sha or pull.head_sha
-            checks = await code_host.check_details(repo, sha) if sha else []
-            # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
-            # own wait counts it.
-            if pull.merge_sha and checks:
-                checks = await merge_checks.judged(repo, pull.merge_sha, checks)
-        except code_host.CodeHostError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        pull = await code_host.read_pull_request(repo, number)
+        sha = pull.merge_sha or pull.head_sha
+        checks = await code_host.check_details(repo, sha) if sha else []
+        # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
+        # own wait counts it.
+        if pull.merge_sha and checks:
+            checks = await merge_checks.judged(repo, pull.merge_sha, checks)
         usual = await usual_seconds(repo)
         for check in checks:
             check["usual_seconds"] = usual.get(check["name"])
@@ -1780,10 +1744,7 @@ def create_app(
         if body.refs:
             wanted = set(body.refs)
             issues = [i for i in issues if i.ref in wanted]
-        try:
-            drafted = await draft(said, issues)
-        except drafting.DraftError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        drafted = await draft(said, issues)
         events.emit(
             "goal_drafted",
             {
@@ -1934,18 +1895,15 @@ def create_app(
         }
         # Only a goal that is planned can stop at its plan: one that takes its issues as they are has none.
         fields["plan_only"] = bool(body.plan_only and fields["planned"])
-        try:
-            with app.state.pool.connection() as conn:
-                goal = store.create(conn, who, store.NewGoal(**{**fields, "repos": names}))
-                if body.autonomy in ("ask", "yolo"):
-                    goal, _ = store.update(conn, goal["id"], autonomy=body.autonomy)
-                held = store.add_refs(conn, goal["id"], pairs)
-                if loaded is not None:
-                    specs.save(conn, goal["id"], loaded[0], loaded[1], who)
-                if planned and not goal["label"]:
-                    goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
-        except store.GoalError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            goal = store.create(conn, who, store.NewGoal(**{**fields, "repos": names}))
+            if body.autonomy in ("ask", "yolo"):
+                goal, _ = store.update(conn, goal["id"], autonomy=body.autonomy)
+            held = store.add_refs(conn, goal["id"], pairs)
+            if loaded is not None:
+                specs.save(conn, goal["id"], loaded[0], loaded[1], who)
+            if planned and not goal["label"]:
+                goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
         # A goal acts as the operator who created it, once they have connected GitHub: its work on GitHub then
         # uses their access. With no connection it uses the GitHub App, as before.
         if await asyncio.to_thread(acting.connected, who):
@@ -1977,13 +1935,13 @@ def create_app(
         for ref in held:
             events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
         if goal["status"] == "active":
-            asyncio.create_task(sweep_one(goal))
+            passes.once("sweep of one goal", sweep_one(goal))
         if goal["status"] == "planning":
             # Before the answer goes back, so the goal it shows already names its planning task.
             await plan_one(goal, who)
             goal = await asyncio.to_thread(load, goal["id"])
         if not goal["title"]:
-            asyncio.create_task(title_one(goal))
+            passes.once("titling of a goal", title_one(goal))
         return goal
 
     @app.get("/v1/goals")
@@ -2118,7 +2076,7 @@ def create_app(
                 finally:
                     app.state.updates_writing.discard(goal_id)
 
-            task = asyncio.create_task(rewrite())
+            task = passes.once("rewrite of a goal's update", rewrite())
             app.state.update_tasks.add(task)
             task.add_done_callback(app.state.update_tasks.discard)
         written = await asyncio.to_thread(updates.latest, goal_id)
@@ -2294,7 +2252,7 @@ def create_app(
             raise HTTPException(status_code=409, detail=f"the goal is {goal['status']}: reopen it first")
         added = await asyncio.to_thread(add, goal, who, body.refs)
         if added and goal["status"] == "active":
-            asyncio.create_task(sweep_one(goal))
+            passes.once("sweep of one goal", sweep_one(goal))
         return {"goal_id": goal_id, "added": added}
 
     @app.delete("/v1/goals/{goal_id}/issues/{ref:path}")
@@ -2380,11 +2338,8 @@ def create_app(
             raise HTTPException(status_code=422, detail=why)
         # Turning merging on without naming a level moves the goal to full, so that is checked too.
         mode_allowed(fields.get("autonomy") or ("full" if fields.get("auto_merge") else None))
-        try:
-            # A bad budget is the request's fault (422), not a clash with the goal's state.
-            store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
-        except store.GoalError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        # A bad budget is the request's fault (422), not a clash with the goal's state.
+        store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
         if "repos" in fields:
             fields["repos"] = await goal_repos(fields["repos"], who)
         goal = await asyncio.to_thread(lambda: change(goal_id, who, **fields))
@@ -2412,6 +2367,9 @@ def create_app(
             "last_pass": app.state.supervised,
             "sweeps_failing": failing,
             "late": supervisor_late(app.state.supervised, supervise_seconds),
+            # Each background pass of this service: when it last ran and why it last failed (passes.py). The
+            # deployment's own, so an admin reads them.
+            "passes": passes.statuses() if owners.asking() is None or owners.asking_admin() else [],
             # The words for a failed pass, with `until` the next pass's time (said.py).
             "said": plain_words.supervisor_failed(
                 (app.state.supervised or {}).get("error"),
@@ -2503,7 +2461,7 @@ def create_app(
             # builds too.
             goal = await asyncio.to_thread(change, goal_id, who, plan_only=False)
         if "started_at" in changed:
-            asyncio.create_task(sweep_one(goal))
+            passes.once("sweep of one goal", sweep_one(goal))
         return goal
 
     @app.post("/v1/goals/{goal_id}/cancel")
@@ -2545,7 +2503,7 @@ def create_app(
     async def reopen(goal_id: str, who: str = Depends(operator)) -> dict:
         """Make a met or canceled goal active again, and take in its label's open issues at once."""
         goal = await asyncio.to_thread(move, goal_id, who, "active", {"met", "canceled", "active"})
-        asyncio.create_task(sweep_one(goal))
+        passes.once("sweep of one goal", sweep_one(goal))
         return goal
 
     @app.post("/v1/goals/{goal_id}/sweep")
@@ -2569,7 +2527,7 @@ def create_app(
             await sweep_one(goal)
             await update_goals([goal])
 
-        asyncio.create_task(start())
+        passes.once("start of a goal", start())
 
     async def plan_again(goal_id: str, who: str) -> dict:
         """A planned goal that is under way goes back to planning: its running tasks go on, and the scheduler
@@ -2648,7 +2606,7 @@ def create_app(
     async def health_goal_started(goal: dict, who: str) -> None:
         """Sets a sysadmin goal Fix it started going, as POST /v1/goals does a goal a person creates."""
         if goal["status"] == "active":
-            asyncio.create_task(sweep_one(goal))
+            passes.once("sweep of one goal", sweep_one(goal))
         elif goal["status"] == "planning":
             # Planned as its owner's work, not the sysadmin's who pressed Fix it.
             await plan_one(goal, owners.owner_of(goal) or "planner")

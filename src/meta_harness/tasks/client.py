@@ -7,11 +7,10 @@ import builtins
 from collections.abc import Callable
 from typing import Any
 
-import httpx
 
-from meta_harness import owners, retrying
+from meta_harness import owners
 from meta_harness import errors
-from meta_harness import environment
+from meta_harness import environment, remote
 
 DEFAULT_URL = "http://127.0.0.1:8302"
 # The most tasks one page of the Task API lists.
@@ -29,25 +28,16 @@ class TaskClient:
     def __init__(self, base_url: str | None = None, api_key: str | None = None, timeout: float = 30.0) -> None:
         self.base_url = (base_url or (environment.MH_TASKS_URL() or DEFAULT_URL)).rstrip("/")
         key = api_key or environment.MH_TASK_API_KEY()
-        self.http = httpx.Client(
-            base_url=self.base_url,
-            timeout=timeout,
-            headers={"Authorization": f"Bearer {key}"},
-            transport=retrying.transport(),
-        )
+        self.http = remote.connect_sync("tasks", self.base_url, remote.bearer(key), timeout=timeout)
 
     def _call(self, method: str, path: str, actor: str | None = None, **kwargs: Any) -> Any:
         # The console user this call is made for goes with it, so the task service answers with their tasks
         # only (owners.for_headers). A service's own work names nobody and reads every task.
         headers = {**owners.for_headers(), **({"X-MH-Actor": actor} if actor else {})}
-        response = self.http.request(method, path, headers=headers or None, **kwargs)
-        if response.status_code >= 400:
-            try:
-                detail = response.json().get("detail", response.text)
-            except ValueError:
-                detail = response.text
-            raise TaskApiError(response.status_code, str(detail))
-        return response.json()
+        try:
+            return self.http.call(method, path, headers=headers or None, **kwargs)
+        except remote.Refused as err:
+            raise TaskApiError(err.status, err.detail) from err
 
     def create(self, **task: Any) -> dict:
         return self._call("POST", "/v1/tasks", json=task)

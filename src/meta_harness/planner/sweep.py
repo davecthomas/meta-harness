@@ -81,7 +81,7 @@ requests watched as often (follow_up_goalless).
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Protocol
 
 from meta_harness import db, outside
 from meta_harness.config import store as config_store
@@ -107,6 +107,7 @@ from meta_harness.run_service import code_host
 from meta_harness.run_service.code_host import CheckRun, CodeHostError, PullRequest
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import work
+from meta_harness.events.client import Events
 
 TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs"}
 # A goal's task in one of these still has work to do, or waits for it: the goal is not met.
@@ -120,10 +121,6 @@ WORKFLOW_FILES = f"{code_host.WORKFLOWS_DIR}/"
 FOLLOW_UP_SECONDS = 3600.0
 
 log = logging.getLogger("meta_harness.planner")
-
-
-class Events(Protocol):
-    def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str: ...
 
 
 class CodeHost(Protocol):

@@ -80,8 +80,8 @@ from meta_harness.run_service import (
 from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import workflow_changes
-from meta_harness import environment
 from meta_harness import work
+from meta_harness import clients
 from meta_harness.run_service.shared import (
     DeliverRequest,
     INLINE_TEMPLATE,
@@ -640,10 +640,7 @@ async def _goal_provenance(goal_id: str) -> bool | None:
     planner that cannot be read leaves it to the configuration too, so a header never stops a publish."""
     if not goal_id:
         return None
-    from meta_harness.planner.client import GoalsClient
-
-    key = environment.MH_SERVICE_KEY()
-    if not key:
+    if not clients.has_key():
         activity.logger.warning(
             "publish: MH_SERVICE_KEY is not set, so goal %s's provenance setting is not read; the configuration "
             "decides",
@@ -653,7 +650,7 @@ async def _goal_provenance(goal_id: str) -> bool | None:
         )
         return None
     try:
-        goal = await asyncio.to_thread(lambda: GoalsClient(api_key=key).get(goal_id))
+        goal = await asyncio.to_thread(lambda: clients.planner().get(goal_id))
     except Exception as err:  # noqa: BLE001 - the configuration decides when the planner does not answer
         activity.logger.error("publish: could not read goal %s's provenance setting from the planner: %s", goal_id, err)
         return None
@@ -932,16 +929,14 @@ async def _who_pays(task_id: str) -> dict | None:
     """What the planner answers about who a task's runs are for: `{owner, profile_id, models, providers}`. None
     when nobody is asked: users' keys are turned off, the task is of no goal, or no planner key is set, as in a
     run service on its own. The deployment's keys and tiers then apply (docs/specs/multi-user.md)."""
-    from meta_harness.planner.client import GoalsClient
     from meta_harness.tasks.client import TaskApiError
 
     from meta_harness import user_keys
 
-    key = environment.MH_SERVICE_KEY()
-    if not user_keys.enabled() or not task_id or not key:
+    if not user_keys.enabled() or not task_id or not clients.has_key():
         return None
     try:
-        answer = await asyncio.to_thread(lambda: GoalsClient(api_key=key).payer(task_id))
+        answer = await asyncio.to_thread(lambda: clients.planner().payer(task_id))
     except TaskApiError as err:
         if err.status == 409:
             # The goal's owner has set no model key: another try meets the same answer.
@@ -2235,16 +2230,13 @@ async def _branch_of(ref: str, run_id: str) -> str:
 async def leaves_it_to_review(goal_id: str) -> bool:
     """Whether the goal's level leaves what a person would approve to a security review: Assertive and YOLO,
     read when it is needed, so a change of level applies at once. Never for a task of no goal."""
-    from meta_harness.planner.client import GoalsClient
     from meta_harness.planner.store import MERGES_ITSELF
 
     if not goal_id:
         return False
-    key = environment.MH_SERVICE_KEY()
-    if not key:
-        raise ApplicationError("set MH_SERVICE_KEY in the worker's environment", type="HarnessConfigError")
+    planner = clients.planner(strict=True)
     try:
-        goal = await asyncio.to_thread(lambda: GoalsClient(api_key=key).get(goal_id))
+        goal = await asyncio.to_thread(lambda: planner.get(goal_id))
     except Exception as err:  # noqa: BLE001 - an unreachable planner is retried by the activity's policy
         raise ApplicationError(
             f"could not read goal {goal_id} from the planner: {err}", type="PlannerUnavailable"
@@ -2367,13 +2359,9 @@ async def keep_security_review(request: SecurityVerdict) -> SecurityResult:
 @activity.defn
 async def goal_auto_merge(goal_id: str) -> bool:
     """Whether the goal merges its clean pull requests, read when the merge is due, so a change applies at once."""
-    from meta_harness.planner.client import GoalsClient
-
-    key = environment.MH_SERVICE_KEY()
-    if not key:
-        raise ApplicationError("set MH_SERVICE_KEY in the worker's environment", type="HarnessConfigError")
+    planner = clients.planner(strict=True)
     try:
-        goal = await asyncio.to_thread(lambda: GoalsClient(api_key=key).get(goal_id))
+        goal = await asyncio.to_thread(lambda: planner.get(goal_id))
     except Exception as err:  # noqa: BLE001 - an unreachable planner is retried by the activity's policy
         raise ApplicationError(
             f"could not read goal {goal_id} from the planner: {err}", type="PlannerUnavailable"

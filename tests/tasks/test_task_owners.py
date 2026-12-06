@@ -134,6 +134,8 @@ def test_a_service_calling_for_a_user_gets_that_users_tasks_only(api):  # noqa: 
 def test_the_clients_carry_the_asking_user_and_nothing_for_a_services_own_work(monkeypatch):
     import httpx
 
+    from meta_harness import remote
+
     from meta_harness.events.client import EventClient
     from meta_harness.tasks.client import TaskClient
 
@@ -144,7 +146,9 @@ def test_the_clients_carry_the_asking_user_and_nothing_for_a_services_own_work(m
         return httpx.Response(200, json={"events": [], "id": "t-1"})
 
     tasks = TaskClient(base_url="http://tasks.test", api_key="k")
-    tasks.http = httpx.Client(base_url="http://tasks.test", transport=httpx.MockTransport(answer))
+    tasks.http = remote.SyncRemote(
+        "tasks", httpx.Client(base_url="http://tasks.test", transport=httpx.MockTransport(answer))
+    )
     reader = EventClient(base_url="http://events.test")
     reader.http = httpx.Client(base_url="http://events.test", transport=httpx.MockTransport(answer))
 

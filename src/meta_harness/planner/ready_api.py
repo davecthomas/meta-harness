@@ -11,6 +11,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from meta_harness import passes
 from meta_harness import db
 from meta_harness.planner import plans, ready, store
 
@@ -73,6 +74,6 @@ def register(
         if await asyncio.to_thread(waits_to_plan, goal):
             planned = await plan(goal, who)
         elif goal["status"] == "active":
-            asyncio.create_task(swept(goal))
+            passes.once("sweep of one goal", swept(goal))
         # planned: false when no open issue is left to plan over, so the goal went back to not started.
         return {"goal_id": goal_id, "included": body.include, "left_out": body.leave_out, "planned": planned}

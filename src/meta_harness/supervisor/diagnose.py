@@ -10,16 +10,15 @@ the task's own, as before. Each call is a `failure_diagnosed` event, whose cost 
 
 import json
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 import httpx
 
-from meta_harness import retrying, said
+from meta_harness import said
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.supervisor.failures import PERMANENT, TRANSIENT
 from meta_harness import errors
-from meta_harness import environment
+from meta_harness import ai, work
 
 SCHEMA = {
     "type": "object",
@@ -56,28 +55,20 @@ async def diagnose(reason: str, transport: httpx.AsyncBaseTransport | None = Non
 
     model = updates.settings()["model"]
     engine, _, name = model.partition(":")
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise DiagnoseError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
-    body = {
-        "engine": engine,
-        "model": name,
-        "system_prompt": writing_rules.after(charter.after(PROMPT)),
-        "prompt": f"--- failure ---\n{json.dumps(said.capped(reason))}\n--- end of failure ---",
-        "response_schema": SCHEMA,
-        "max_response_tokens": 200,
-    }
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "report"}
-            )
-        except httpx.HTTPError as err:
-            raise DiagnoseError(f"the HTTP Gateway is unreachable: {err}") from err
-    if response.status_code != 200:
-        raise DiagnoseError(f"the HTTP Gateway answered {response.status_code}: {said.capped(response.text)}")
-    result: dict[str, Any] = response.json()
+    try:
+        answer = await ai.ask(
+            work.current(),
+            "report",
+            f"{engine}:{name}",
+            writing_rules.after(charter.after(PROMPT)),
+            f"--- failure ---\n{json.dumps(said.capped(reason))}\n--- end of failure ---",
+            SCHEMA,
+            max_tokens=200,
+            transport=transport,
+        )
+    except errors.MuxxyError as err:
+        raise DiagnoseError(str(err)) from err
+    result = answer.raw
     data = result.get("data")
     if (
         result.get("finish_reason") != "complete"

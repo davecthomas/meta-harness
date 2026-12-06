@@ -10,7 +10,6 @@ The sound is sent on and never stored. Nothing is recorded as spend: the gateway
 transcription, and no dollar cost.
 """
 
-import base64
 from collections.abc import Callable
 from typing import Any
 
@@ -20,13 +19,13 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from meta_harness import retrying, said, user_keys
 from meta_harness import errors
 from meta_harness import environment
-from meta_harness import work
+from meta_harness import ai, remote, work
 
 # The longest recording the console takes, and the most sound one call may carry: two minutes of speech is well
 # under a megabyte as browsers record it.
 MAX_SECONDS = 120
 MAX_BYTES = 8 * 1024 * 1024
-ENGINES_PATH, HEARD_PATH = "/v1/transcriptions/engines", "/v1/transcriptions"
+ENGINES_PATH, HEARD_PATH = "/v1/transcriptions/engines", ai.HEARD
 
 
 class SpeechError(errors.OutsideError, RuntimeError):
@@ -55,11 +54,11 @@ async def engines(transport: httpx.AsyncBaseTransport | None = None) -> dict[str
         SpeechError: The gateway is not set up, could not be reached, or refused the call.
     """
     try:
-        names, mine = _listed(await _ask(transport))
+        names, mine = await _ask(transport)
     except user_keys.NoKeys:
         # The caller has no key at all. The list is still read, as the deployment, to say which keys turn it on.
         with work.current().paid_by(None).run():
-            names, mine = _listed(await _ask(transport))[0], []
+            names, mine = (await _ask(transport))[0], []
     return {
         "enabled": bool(mine),
         "providers": [{"provider": engine, "name": _name(engine), "set": engine in mine} for engine in names],
@@ -67,29 +66,26 @@ async def engines(transport: httpx.AsyncBaseTransport | None = None) -> dict[str
     }
 
 
-async def _ask(transport: httpx.AsyncBaseTransport | None) -> httpx.Response:
+async def _ask(transport: httpx.AsyncBaseTransport | None) -> tuple[list[str], list[str]]:
+    """The providers with speech to text, and those the caller has a key for."""
     url, key = _gateway()
     try:
-        async with httpx.AsyncClient(timeout=10, transport=retrying.async_transport(transport, retrying.QUICK)) as http:
-            return await http.get(f"{url}{ENGINES_PATH}", headers={"Authorization": f"Bearer {key}"})
-    except httpx.HTTPError as err:
+        async with remote.connect(
+            "gateway", url, remote.bearer(key), transport=transport, timeout=10, policy=retrying.QUICK
+        ) as gateway:
+            body = await gateway.get(ENGINES_PATH)
+    except remote.Unreachable as err:
+        raise SpeechError("the HTTP Gateway is unreachable, so speech to text is off for now. Try again") from err
+    except remote.Refused as err:
+        if err.status == 404:
+            # A gateway from before speech to text: no microphone is offered.
+            return [], []
         raise SpeechError(
-            f"the HTTP Gateway is unreachable, so speech to text is off for now: {err}. Try again"
+            f"the HTTP Gateway answered {err.status} when asked which models take speech: "
+            f"{said.capped(err.detail)}. Try again"
         ) from err
-
-
-def _listed(answer: httpx.Response) -> tuple[list[str], list[str]]:
-    if answer.status_code == 404:
-        # A gateway from before speech to text: no microphone is offered.
-        return [], []
-    if answer.status_code != 200:
-        raise SpeechError(
-            f"the HTTP Gateway answered {answer.status_code} when asked which models take speech: "
-            f"{said.capped(answer.text)}. Try again"
-        )
-    body = answer.json()
-    names = [str(engine) for engine in body.get("engines") or []]
-    return names, [str(engine) for engine in body.get("available") or [] if engine in names]
+    names = [str(engine) for engine in (body or {}).get("engines") or []]
+    return names, [str(engine) for engine in (body or {}).get("available") or [] if engine in names]
 
 
 async def heard(audio: bytes, mime_type: str, transport: httpx.AsyncBaseTransport | None = None) -> str:
@@ -99,29 +95,16 @@ async def heard(audio: bytes, mime_type: str, transport: httpx.AsyncBaseTranspor
         SpeechError: The gateway is not set up, could not be reached, or no provider could write it.
         user_keys.NoKeys: The caller has set no model key.
     """
-    url, key = _gateway()
-    body = {"audio_base64": base64.b64encode(audio).decode("ascii"), "mime_type": mime_type}
+    _gateway()
     try:
-        # Sent once: the gateway has already tried each provider, and a second try is paid for again.
-        async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-            answer = await http.post(f"{url}{HEARD_PATH}", json=body, headers={"Authorization": f"Bearer {key}"})
-    except httpx.HTTPError as err:
-        raise SpeechError(f"the HTTP Gateway is unreachable, so nothing was written: {err}. Try again") from err
-    if answer.status_code == 200:
-        return str(answer.json().get("text") or "").strip()
-    detail = _why(answer)
-    if answer.status_code == 400:
-        raise SpeechError(f"the recording could not be used: {detail}. Record it again, or type it")
-    raise SpeechError(f"no model could write what was said: {detail}. Try again, or type it")
-
-
-def _why(answer: httpx.Response) -> str:
-    """The gateway's own reason, as a sentence's worth of text."""
-    try:
-        found = answer.json().get("detail")
-    except (ValueError, AttributeError):
-        found = None
-    return said.capped(found if isinstance(found, str) and found else f"the HTTP Gateway answered {answer.status_code}")
+        return await ai.hear(work.current(), audio, mime_type, transport=transport)
+    except ai.AiError as err:
+        if err.status is None:
+            raise SpeechError("the HTTP Gateway is unreachable, so nothing was written. Try again") from err
+        detail = said.capped(err.detail or f"the HTTP Gateway answered {err.status}")
+        if err.status == 400:
+            raise SpeechError(f"the recording could not be used: {detail}. Record it again, or type it") from err
+        raise SpeechError(f"no model could write what was said: {detail}. Try again, or type it") from err
 
 
 def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -130,10 +113,7 @@ def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncB
     @app.get("/v1/me/speech")
     async def my_speech(who: str = Depends(operator)) -> dict:
         """Whether the caller can speak into a field, and the providers whose key turns that on."""
-        try:
-            return await engines(transport)
-        except SpeechError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        return await engines(transport)
 
     @app.post("/v1/me/speech")
     async def write_speech(request: Request, who: str = Depends(operator)) -> dict:
@@ -154,7 +134,4 @@ def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncB
                 status_code=413,
                 detail=f"the recording is too long: at most {MAX_SECONDS // 60} minutes. Record a shorter one",
             )
-        try:
-            return {"text": await heard(audio, mime_type, transport)}
-        except SpeechError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        return {"text": await heard(audio, mime_type, transport)}

@@ -29,6 +29,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from meta_harness import passes
 from meta_harness import db
 from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import fix_issue, sizing, splits, store
@@ -119,7 +120,7 @@ def register(
 
     def sweep_if_active(goal: dict) -> None:
         if goal["status"] == "active":
-            asyncio.create_task(swept(goal))
+            passes.once("sweep of one goal", swept(goal))
 
     @app.post("/v1/goals/{goal_id}/issues/run-anyway")
     async def run_anyway(goal_id: str, body: HeldIn, who: str = Depends(operator)) -> dict:
@@ -170,8 +171,6 @@ def register(
             drafts, model, cost = await splits.draft(issue, titles)
         except TrackerError as err:
             raise HTTPException(status_code=502, detail=f"could not read {body.ref}: {err}. Try Split again") from err
-        except splits.SplitError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
         events.emit(
             "split_drafted",
             {"goal_id": goal_id, "ref": body.ref, "parts": len(drafts), "model": model, "usd_cost": cost},

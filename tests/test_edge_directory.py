@@ -244,4 +244,8 @@ def test_the_edges_read_of_the_users_outlasts_a_planner_restart():
     from meta_harness.edge import directory
 
     assert retrying.THROUGH_RESTART.deadline_seconds >= 10 and retrying.THROUGH_RESTART.attempts >= 5
-    assert "THROUGH_RESTART" in open(directory.__file__).read()
+    from meta_harness import remote
+
+    # The edge calls the planner through remote.connect, whose row for the planner holds that policy.
+    assert remote.SYSTEMS["planner"].policy is retrying.THROUGH_RESTART
+    assert 'remote.connect_sync(\n                "planner"' in open(directory.__file__).read()

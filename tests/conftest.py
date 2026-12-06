@@ -91,6 +91,17 @@ def no_retry_waits(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def spend_in_memory(monkeypatch):
+    """What model calls cost is kept in memory, so a test of a feature that calls a model needs no database
+    (meta_harness.spend.Memory). The tests of the ledger itself put the real one back."""
+    from meta_harness import spend
+
+    kept = spend.Memory()
+    monkeypatch.setattr(spend, "ledger", kept)
+    return kept
+
+
+@pytest.fixture(autouse=True)
 def outside_systems_up(monkeypatch):
     """Tests start with every outside system up and nothing observed (meta_harness.outside): no test reads
     GitHub's status page. A test of an outage puts a system down itself."""

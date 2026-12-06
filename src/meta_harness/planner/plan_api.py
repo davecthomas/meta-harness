@@ -38,7 +38,6 @@ from meta_harness.planner import (
     suggestions,
 )
 from meta_harness.planner.sweep import goal_tracker
-from meta_harness.trackers.base import TrackerError
 from meta_harness.trackers.own import SCHEME as OWN
 
 log = logging.getLogger("meta_harness.planner")
@@ -313,10 +312,7 @@ def register(
                         plans.dismiss_gap(conn, goal_id, latest["version"], gap, who)
 
         await asyncio.to_thread(answered)
-        try:
-            await planning.start(goal, tasks, events, who, note=note, issues=await issues_of(goal))
-        except (planning.PlanError, TrackerError) as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        await planning.start(goal, tasks, events, who, note=note, issues=await issues_of(goal))
         return await asyncio.to_thread(shown, load(goal_id))
 
     @app.post("/v1/goals/{goal_id}/suggestion/accept")
@@ -366,12 +362,9 @@ def register(
             raise HTTPException(
                 status_code=409, detail="the review has no open problem to fix. Approve the plan, or plan again"
             )
-        try:
-            await planning.start(
-                goal, tasks, events, who, note=plan_review.revision_note(still), issues=await issues_of(goal)
-            )
-        except (planning.PlanError, TrackerError) as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        await planning.start(
+            goal, tasks, events, who, note=plan_review.revision_note(still), issues=await issues_of(goal)
+        )
         ids = [f["id"] for f in still]
         await asyncio.to_thread(plan_review.settle, goal_id, ids, plan_review.REVISED)
         events.emit(

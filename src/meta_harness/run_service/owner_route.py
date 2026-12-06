@@ -20,6 +20,7 @@ import httpx
 from meta_harness import retrying, user_keys
 from meta_harness import errors
 from meta_harness import environment
+from meta_harness import remote
 
 ROUTE_SECONDS = 30.0
 # How hard a route is tried: a task waits on it, and the activity's own retries follow.
@@ -79,22 +80,22 @@ async def classify(
     body: dict[str, Any] = {"router": router, "prompt": prompt}
     if provider_options:
         body["provider_options"] = provider_options
-    headers = {"Authorization": f"Bearer {key}", user_keys.PROFILE_HEADER: profile_id}
-    # A classification changes nothing, so asking again after a lost answer is harmless.
-    async with httpx.AsyncClient(
-        timeout=ROUTE_SECONDS, transport=retrying.async_transport(transport, POLICY, safe=lambda _: True)
-    ) as http:
-        try:
-            answer = await http.post(f"{url}/v1/route", json=body, headers=headers)
-        except httpx.HTTPError as err:
-            raise RouteError(f"the HTTP Gateway could not be reached to route the task: {err}", True) from err
-    if answer.status_code != 200:
-        retryable = answer.status_code >= 500 or answer.status_code == 429
-        said = answer.text
-        if answer.status_code == 404:
-            said = "it has no /v1/route: deploy ai-api-unified-http 1.37.0 or later (deploy/vm/gateway.ref)"
-        raise RouteError(f"the HTTP Gateway answered {answer.status_code} to the route: {said}", retryable)
-    found = answer.json()
+    headers = {**remote.bearer(key), user_keys.PROFILE_HEADER: profile_id}
+    try:
+        # A classification changes nothing, so asking again after a lost answer is harmless.
+        async with remote.connect(
+            "gateway", url, headers, transport=transport, timeout=ROUTE_SECONDS, policy=POLICY, repeat=retrying.always
+        ) as gateway:
+            found = await gateway.post("/v1/route", json=body)
+    except remote.Unreachable as err:
+        raise RouteError("the HTTP Gateway could not be reached to route the task", True) from err
+    except remote.Refused as err:
+        retryable = err.status >= 500 or err.status == 429
+        told = err.detail
+        if err.status == 404:
+            told = "it has no /v1/route: deploy ai-api-unified-http 1.37.0 or later (deploy/vm/gateway.ref)"
+        raise RouteError(f"the HTTP Gateway answered {err.status} to the route: {told}", retryable) from err
+    found = found if isinstance(found, dict) else {}
     candidates = []
     for pair in found.get("candidates") or []:
         engine, _, model = str(pair).partition(":")

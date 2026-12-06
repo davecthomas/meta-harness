@@ -1,6 +1,7 @@
 """The writing rules: one block, from the writing skill, in every prompt whose answer a person reads."""
 
 import asyncio
+import ast
 import re
 from pathlib import Path
 
@@ -57,25 +58,27 @@ def test_the_rules_setting_is_checked_at_startup_and_a_bad_one_is_named(monkeypa
 
 
 def test_every_model_call_made_here_ends_its_system_prompt_with_the_rules():
-    """A control-plane model call goes to the HTTP Gateway's /v1/structured, and a person reads what each
-    one writes: an update, a goal, a split's parts, a name, a reason. A new one that leaves the rules out
-    fails here."""
-    callers = [
-        path
-        for path in sorted(SRC.rglob("*.py"))
-        # user_keys.py names the path, to add the payer's profile to a call another module makes.
-        if "/v1/structured" in path.read_text(encoding="utf-8") and path.name not in ("fake_gateway.py", "user_keys.py")
-    ]
-    assert len(callers) >= 8
-    for path in callers:
+    """A control-plane model call goes through ai.ask, and a person reads what each one writes: an update, a
+    goal, a split's parts, a name, a reason. A new one that leaves the rules out fails here."""
+    calls = 0
+    for path in sorted(SRC.rglob("*.py")):
         text = path.read_text(encoding="utf-8")
-        sent = re.findall(r'"system_prompt": (.*),\n', text)
-        assert sent, f"{path.name} posts to /v1/structured with no system prompt"
-        for value in sent:
-            assert value.startswith("writing_rules.after("), (
-                f'{path.name} sends "system_prompt": {value}, without the writing rules: wrap it in '
-                "`writing_rules.after(...)` (meta_harness.outbound.rules)"
+        for node in ast.walk(ast.parse(text)) if "ai.ask(" in text else ():
+            if not (isinstance(node, ast.Call) and ast.unparse(node.func) == "ai.ask"):
+                continue
+            calls += 1
+            system = ast.unparse(node.args[3])
+            # A caller that passes a request it built says its system prompt where it builds it.
+            built = re.findall(r'"system_prompt": (.*),\n', text)
+            for value in built if not system.startswith("writing_rules.after(") else [system]:
+                assert value.startswith("writing_rules.after("), (
+                    f"{path.name} asks a model with the system prompt {value}, without the writing rules: wrap "
+                    "it in `writing_rules.after(...)` (meta_harness.outbound.rules)"
+                )
+            assert system.startswith("writing_rules.after(") or built, (
+                f"{path.name}:{node.lineno} names no system prompt"
             )
+    assert calls >= 12
 
 
 def test_each_run_prompt_that_writes_for_people_carries_the_rules(monkeypatch):

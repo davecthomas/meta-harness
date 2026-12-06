@@ -63,6 +63,7 @@ from meta_harness.supervisor.rules import (
 from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import work
+from meta_harness.events.client import Events
 
 log = logging.getLogger("meta_harness.supervisor")
 
@@ -90,12 +91,6 @@ MISSING_WAITS = ("checks_missing_waiting",)
 # (rules: failure_unread), or the goal's owner has no model key to ask it with (rules: needs_model_key).
 UNREAD = "unread"
 NO_KEY = "no_key"
-
-
-class Events(Protocol):
-    def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str: ...
-
-    def read(self, from_position: int = 0, limit: int = 500, **filters: str) -> dict[str, Any]: ...
 
 
 class Workflows(Protocol):

@@ -45,6 +45,7 @@ from meta_harness.events.client import stable_event_id
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import narratives, overview, specs, updates
 from meta_harness import errors
+from meta_harness import passes
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -337,7 +338,7 @@ class NextSteps:
             if under_way is None or under_way.done():
                 prompt = f"--- facts ---\n{json.dumps(found, indent=1, default=str)}\n--- end of facts ---"
                 self._asked[goal_id] = digest
-                self._writing[goal_id] = asyncio.create_task(self._write(goal_id, digest, prompt))
+                self._writing[goal_id] = passes.once("writing of next steps", self._write(goal_id, digest, prompt))
             return shown | {"stale": bool(kept), "writing": True}
         if kept:
             return shown | {"stale": True, "why": why}

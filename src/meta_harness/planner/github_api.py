@@ -180,11 +180,8 @@ def register(
                 detail="this sign-in was not started from your console session, or it was already used. "
                 "Press Connect GitHub to start again",
             )
-        try:
-            got = await github_user.exchange(config, body.code, transport)
-            login = await github_user.login_of(got["token"], transport)
-        except github_user.GitHubUserError as err:
-            raise HTTPException(status_code=502, detail=str(err)) from err
+        got = await github_user.exchange(config, body.code, transport)
+        login = await github_user.login_of(got["token"], transport)
         with db.connect(autocommit=True) as conn:
             conn.execute(
                 "UPDATE planner.github_connection SET login = %s, token = %s, scopes = %s, state = 'connected', "

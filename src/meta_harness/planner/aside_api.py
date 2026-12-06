@@ -15,6 +15,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
+from meta_harness import passes
 from meta_harness import db
 from meta_harness.planner import store
 from meta_harness.tasks.client import TaskApiError
@@ -125,5 +126,5 @@ def register(
         await asyncio.to_thread(_set, body.ref, goal_id, None)
         if (await asyncio.to_thread(load, goal_id))["status"] == "met":
             goal = await asyncio.to_thread(move, goal_id, who, "active", {"met"})
-        asyncio.create_task(swept(goal))
+        passes.once("sweep of one goal", swept(goal))
         return {"goal_id": goal_id, "ref": body.ref, "did": did, "reopened": was_met}

@@ -266,12 +266,9 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
     @app.put("/v1/admin/invite-domains", dependencies=[Depends(auth.admin_only)])
     def set_invite_domains(body: DomainsIn, who: str = Depends(operator)) -> dict:
         """Replace the domains a user may be invited from. Users already invited keep their access."""
-        try:
-            with app.state.pool.connection() as conn:
-                before = domains(conn)
-                now = set_domains(conn, body.domains)
-        except UserError as err:
-            raise HTTPException(status_code=422, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            before = domains(conn)
+            now = set_domains(conn, body.domains)
         if now != before:
             events.emit("invite_domains_changed", {"from": before, "to": now}, actor=who)
         return {"domains": now}

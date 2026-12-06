@@ -46,16 +46,15 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
-from meta_harness import db, outbound, owners, retrying
+from meta_harness import db, outbound, owners
 from meta_harness import said as plain_words
-from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import actions, drafting, planning, store, updates, voice
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
 from meta_harness import errors
-from meta_harness import environment
 from meta_harness import work
+from meta_harness import ai
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -576,24 +575,21 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
 
 
 async def _structured(body: dict[str, Any], transport: httpx.AsyncBaseTransport | None) -> dict[str, Any]:
-    """One call to the HTTP Gateway's /v1/structured, and its answer when the model finished."""
-    url = environment.GATEWAY_URL().rstrip("/")
-    key = environment.GATEWAY_API_KEY()
-    if not (url and key):
-        raise OverviewError("set GATEWAY_URL and GATEWAY_API_KEY in the planner's environment")
-    async with httpx.AsyncClient(timeout=60, transport=retrying.async_transport(transport)) as http:
-        try:
-            response = await http.post(
-                f"{url}/v1/structured", json=body, headers={"Authorization": f"Bearer {key}", "X-MH-Job": "report"}
-            )
-        except httpx.HTTPError as err:
-            raise OverviewError(f"the HTTP Gateway is unreachable: {err}") from err
-    if response.status_code != 200:
-        raise OverviewError(f"the HTTP Gateway answered {response.status_code}: {capped(response.text)}")
-    result = response.json()
-    if result.get("finish_reason") != "complete" or not isinstance(result.get("data"), dict):
-        raise OverviewError(f"the model did not finish ({result.get('finish_reason')})")
-    return result
+    """One model call for the Overview (meta_harness/ai.py), and its answer when the model finished."""
+    try:
+        answer = await ai.ask(
+            work.current(),
+            "report",
+            f"{body['engine']}:{body['model']}",
+            body["system_prompt"],
+            body["prompt"],
+            body["response_schema"],
+            max_tokens=body["max_response_tokens"],
+            transport=transport,
+        )
+    except errors.MuxxyError as err:
+        raise OverviewError(str(err)) from err
+    return answer.raw
 
 
 async def answer_question(
