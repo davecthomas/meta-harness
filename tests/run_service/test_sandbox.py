@@ -1,7 +1,9 @@
 """What a per-run sandbox can reach on the host: its workspace, and its git directory read-only."""
 
+import re
 from pathlib import Path
 
+from meta_harness import environment
 from meta_harness.run_service import sandbox
 
 
@@ -302,3 +304,9 @@ def test_a_failed_sandbox_call_gives_a_reason_with_no_exception_class_name(monke
 
     assert "Boom" not in str(caught.value)
     assert "HTTPError" not in str(caught.value)
+
+
+def test_the_default_postgres_image_is_pinned_to_a_digest(monkeypatch):
+    monkeypatch.delenv("MH_SANDBOX_POSTGRES_IMAGE", raising=False)
+
+    assert re.fullmatch(r"postgres:16-alpine@sha256:[0-9a-f]{64}", environment.MH_SANDBOX_POSTGRES_IMAGE())
