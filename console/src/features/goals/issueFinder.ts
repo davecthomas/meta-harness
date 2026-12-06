@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { call, query } from "../../client";
 import { errorText } from "../../components/ReadFailed";
 import { sourceQuery, type IssueSource } from "../trackers/api";
+import { holderName } from "./holder";
 
 export interface FoundIssue {
   ref: string;
@@ -42,6 +43,31 @@ export const finder = {
   find: (keys: string[], repos: string[], source?: IssueSource) =>
     call<{ found: FoundKey[] }>(`${BASE}/find` + query({ keys: keys.join(","), ...of(repos, source) })),
 };
+
+// What a paste of keys comes to, checked as the picker checks one: the issues a goal can take, by the key they
+// were read by, and why each other key gives none. An issue held by another goal can't be taken; goalId is the
+// goal being added to, whose own issues can.
+export interface ReadKeys {
+  found: FoundKey[];
+  taken: { key: string; issue: FoundIssue }[];
+  why: string[];
+}
+
+export async function readKeys(keys: string[], repos: string[], source?: IssueSource, goalId?: string): Promise<ReadKeys> {
+  try {
+    const { found } = await finder.find(keys, repos, source);
+    const taken: ReadKeys["taken"] = [];
+    const why: string[] = [];
+    for (const { key, issue, why: reason } of found) {
+      if (!issue || reason) why.push(reason || `${key} was not found`);
+      else if (issue.held_by && issue.held_by !== goalId) why.push(`${key} is already in ${holderName(issue.held_by)}`);
+      else taken.push({ key, issue });
+    }
+    return { found, taken, why };
+  } catch (err) {
+    return { found: [], taken: [], why: [`${keys.join(", ")} could not be read: ${errorText(err)}. Paste them again.`] };
+  }
+}
 
 // The lists read since the page loaded, so opening the picker again shows one at once and reads it again
 // behind it. At most KEPT_MOST are kept.

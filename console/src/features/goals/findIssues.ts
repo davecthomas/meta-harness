@@ -33,6 +33,41 @@ export function keysIn(text: string): string[] {
   return parts.length && parts.every((part) => KEY.test(part)) ? [...new Set(parts)] : [];
 }
 
+// The keys written among other words, by the same pattern: VL-12, jira:VL-12, o/r#12. In a sentence a bare number
+// is a number, and a Jira key is written in capitals, so "3 bugs" and "utf-8" are no keys.
+const EDGE = /^[("'[]+|[)"'\].,;:!?]+$/g;
+export function keysAmong(text: string): string[] {
+  const parts = text.split(/[\s,]+/).map((part) => part.replace(EDGE, ""));
+  const lowercase = (part: string) => /^(?:jira:)?[A-Za-z][A-Za-z0-9_]+-\d+$/.test(part) && /[a-z]/.test(part.replace(/^jira:/, ""));
+  const found = parts.filter((part) => KEY.test(part) && !/^#?\d+$/.test(part) && !lowercase(part));
+  return [...new Set(found)];
+}
+
+// The keys a description holds: every part when it is nothing but keys, else the keys among its words.
+export const keysInText = (text: string): string[] => {
+  const only = keysIn(text);
+  return only.length ? only : keysAmong(text);
+};
+
+// The text with these keys taken out, and the commas and spaces they leave behind tidied away.
+export function withoutKeys(text: string, keys: string[]): string {
+  if (!keys.length) return text;
+  const escaped = keys.map((key) => key.replace(/[.*+?^${}()|[\]\\/#]/g, "\\$&"));
+  // A key with the comma that follows it, as in a list of them.
+  const key = new RegExp(`(^|[\\s,(\\["'])(?:${escaped.join("|")})(?:[ \\t]*,)?(?=$|[\\s,.;:!?)\\]"'])`, "g");
+  return text
+    .replace(key, "$1")
+    .replace(/\(\s*\)|\[\s*\]/g, "")
+    .replace(/[ \t]*,(?:[ \t]*,)+/g, ",")
+    .replace(/(^|\n)[ \t]*,[ \t]*/g, "$1")
+    .replace(/[ \t]*,[ \t]*(?=[.;:!?]|\n|$)/g, "")
+    .replace(/[ \t]+([.,;:!?])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+(?=\n|$)/g, "")
+    .replace(/(^|\n)[ \t]+/g, "$1")
+    .trim();
+}
+
 // How many letters apart two words are, counting a swapped pair as one; stops once past most.
 function apart(a: string, b: string, most: number): number {
   if (Math.abs(a.length - b.length) > most) return most + 1;

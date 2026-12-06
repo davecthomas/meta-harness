@@ -7,7 +7,7 @@ import { errorText } from "../../components/ReadFailed";
 import { FixIssue, fixable, withSizing } from "./FixIssue";
 import { SizingDoubts, gapText } from "./sizing";
 import { close, index, keyOf, keysIn, match } from "./findIssues";
-import { PAUSE_MS, finder, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
+import { PAUSE_MS, finder, readKeys, useDescriptions, useOpenIssues, type FoundIssue, type FoundKey } from "./issueFinder";
 import { holderLabel, holderName, isSystemHolder } from "./holder";
 
 const PAGE = 50;
@@ -182,17 +182,10 @@ export function IssuesPicker(props: {
     setAdding(true);
     setRefused([]);
     try {
-      const { found } = await finder.find(pasted, available, props.source);
+      const { found, taken, why } = await readKeys(pasted, available, props.source, props.goalId);
       keep(found);
-      const why: string[] = [];
-      for (const { key, issue, why: reason } of found) {
-        if (!issue || reason) why.push(reason || `${key} was not found`);
-        else if (!free(issue)) why.push(`${key} is already in ${holderName(issue.held_by ?? "")}`);
-        else if (!labeled.has(issue.ref)) toggle(issue.ref, true);
-      }
+      taken.filter(({ issue }) => !labeled.has(issue.ref)).forEach(({ issue }) => toggle(issue.ref, true));
       setRefused(why);
-    } catch (err) {
-      setRefused([`${pasted.join(", ")} could not be read: ${errorText(err)}. Paste them again.`]);
     } finally {
       setAdding(false);
     }
