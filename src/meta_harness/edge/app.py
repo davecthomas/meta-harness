@@ -444,6 +444,7 @@ def create_app(
                 request.url.path,
                 response.status_code,
                 meaning,
+                extra={"problem": "setup"},
             )
         return response
 
