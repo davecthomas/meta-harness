@@ -804,3 +804,19 @@ test("a card's buttons come in the planner's order, the recommended one filled, 
   // Reading the logs is no move: it is a link with the technical details, never a button beside the moves.
   expect(within(card).queryByRole("button", { name: "Open logs" })).toBeNull();
 });
+
+test("a setup card draws one button to where it is fixed: a settings page, or a page outside Muxxy", async () => {
+  const setup: Partial<HealthProblem> = { kind: "setup", priority: "normal", state: "seen", buttons: ["open_fix", "dismiss", "open_logs"], recommended: "open_fix", why_first: "" };
+  serve([], () => ({ ...LIST, problems: [
+    problem({ ...setup, signature: "sig-in", fix_at: "config:system_health", open_fix: { label: "Open the settings", to: "/config?kind=system_health" } }),
+    problem({ ...setup, signature: "sig-out", fix_at: "https://console.cloud.google.com/billing/export", open_fix: { label: "Open the page", href: "https://console.cloud.google.com/billing/export" } }),
+  ] }));
+  draw();
+  const cards = await screen.findAllByTestId("health-problem");
+  const inside = within(cards[0]).getByRole("link", { name: "Open the settings" });
+  expect(inside.getAttribute("href")).toBe("/config?kind=system_health");
+  expect(inside.getAttribute("data-variant")).toBe("filled");
+  const outside = within(cards[1]).getByRole("link", { name: "Open the page" });
+  expect(outside.getAttribute("href")).toBe("https://console.cloud.google.com/billing/export");
+  expect(outside.getAttribute("target")).toBe("_blank");
+});

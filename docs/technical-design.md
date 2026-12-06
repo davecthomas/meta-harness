@@ -1539,6 +1539,11 @@ the base. A new digest needs a new approval. Changes over 100,000 characters are
 shows every file as text. `tasks/workflow_changes.py` makes hidden characters visible. Local repos run no workflows,
 so they need no approval before a push.
 
+The change also covers what the changed workflows run: local scripts a step names, and the files of each local
+action loaded with `uses: ./`. Each is shown with its diff from the base, to the approver and in the security
+review's prompt. The digest includes those files' modes and contents, so a later change to one holds the push until
+it is approved again. Only one level is read: a script that calls another script does not add that one.
+
 - The person must be able to see the task. Their approval names the digest they saw. An API key or service can't
   approve. After a day without approval, the task fails with nothing pushed. Runs outside the Task API can't wait, so
   their push is refused.
@@ -2191,7 +2196,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   fails a class outside the family.
 - **System health** (`health/`): version 2 of `service_problem` also says where the
   problem was logged, what its log call says it means (`extra={"problem": "setup"}`) and the tasks and goals it named.
-  Version 4 lets that mark say `outside`.
+  Version 5 lets that mark say `outside`.
   Version 3's signature (24 hex digits) includes the file the log call is in, with the older logger-and-template
   signature (16) as `template_signature`. A row keyed by an older one moves whole to its new signature before each
   ingest (`store.resign`), merging with a row already there; a version 2 event is kept under the signature version
@@ -2216,6 +2221,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   `high.spread` tasks or goals in the last day (3), or went `high.hours` hours with no hour free of it (6), or while
   a line marked `defect` named a task in the last day, which it stopped. One the setting lines made high falls only
   after a day under all of them, so it never flaps.
+  A `setup` call also names where it is fixed, `extra={"problem": "setup", "fix_at": ...}`: `config:<kind>` (a
+  console settings page), `github_app` (the GitHub App's permissions page) or an https address outside Muxxy.
+  Version 4 of `service_problem` carries it, the row keeps it in `health_problem.fix_at`, and the card draws one
+  button for it, first and recommended (`health/destination.py`). A setup problem that names none keeps its card.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing

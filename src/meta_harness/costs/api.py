@@ -38,6 +38,8 @@ log = logging.getLogger("meta_harness.costs")
 HARVEST_SETTING = "MH_COSTS_HARVEST_SECONDS"
 DEFAULT_HARVEST_SECONDS = 300.0
 MAX_DAYS = 400
+# Where the sysadmin turns the billing export on, for the Health card's button (problems.FIX_AT).
+BILLING_EXPORT_PAGE = "https://console.cloud.google.com/billing/export"
 TOP_TASKS = 10
 # Below this, what was spent in the span before is too little for a percentage change to mean anything: from
 # a cent to $100 is not a "1,000,000% rise", it is new spending.
@@ -126,7 +128,12 @@ def harvest_all(
                     # A billing export with no table yet is the sysadmin's to set up (docs/technical-design.md).
                     # Its own words, so it is its own problem: one line for both marks let a later failure of
                     # another kind unmark it.
-                    log.warning("%s costs wait for their billing export: %s", source, err, extra={"problem": "setup"})
+                    log.warning(
+                        "%s costs wait for their billing export: %s",
+                        source,
+                        err,
+                        extra={"problem": "setup", "fix_at": BILLING_EXPORT_PAGE},
+                    )
                 elif warn:
                     # Most often the event service or BigQuery failing; a harvest of Muxxy's own rows rarely does.
                     log.warning("could not harvest %s costs: %s", source, err, extra={"problem": "outside"})

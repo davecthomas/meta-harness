@@ -405,7 +405,7 @@ REGISTRY: list[EventType] = [
             ],
         ),
     ),
-    # The same, whose mark may say outside: another system failed or did not answer (problems.MARKS).
+    # The same, with where a setup problem is fixed (problems.py FIX_AT), which the Health card draws as a button.
     EventType(
         "service_problem",
         4,
@@ -420,7 +420,42 @@ REGISTRY: list[EventType] = [
                 "logger": {"type": "string"},
                 "path": {"type": "string"},
                 "line": {"type": "integer"},
+                "mark": {"enum": ["setup", "work", "defect"]},
+                "fix_at": {"type": "string"},
+                "named": {"type": "array", "items": {"type": "string"}},
+                "held_since": {"type": "string"},
+            },
+            [
+                "service",
+                "level",
+                "signature",
+                "template_signature",
+                "message",
+                "count",
+                "logger",
+                "path",
+                "line",
+                "named",
+            ],
+        ),
+    ),
+    # The same, whose mark may say outside: another system failed or did not answer (problems.MARKS).
+    EventType(
+        "service_problem",
+        5,
+        _object(
+            {
+                "service": {"type": "string"},
+                "level": {"type": "string"},
+                "signature": {"type": "string"},
+                "template_signature": {"type": "string"},
+                "message": {"type": "string"},
+                "count": {"type": "integer"},
+                "logger": {"type": "string"},
+                "path": {"type": "string"},
+                "line": {"type": "integer"},
                 "mark": {"enum": ["setup", "work", "defect", "outside"]},
+                "fix_at": {"type": "string"},
                 "named": {"type": "array", "items": {"type": "string"}},
                 "held_since": {"type": "string"},
             },

@@ -22,7 +22,8 @@ a restart, a deploy included, sends each problem again at its next record.
 Version 2 of the event also says where the problem was logged (its logger, file and line), the kind its log
 call marked it with, if any (`extra={"problem": "setup"}`), and the task and goal ids its message named. System
 health (meta_harness/health) keeps each problem for a week from these, and works out its kind and priority.
-Version 3's signature includes the file, and `template_signature` is the version 2 signature (the logger and the
+Version 4 adds `fix_at`, where a setup problem is fixed (`extra={"problem": "setup", "fix_at":
+"config:system_health"}`), which the Health card draws as a button. Version 3's signature includes the file, and `template_signature` is the version 2 signature (the logger and the
 message template alone), which an issue System health filed before version 3 names.
 
 A service calls `install` once at startup. Nothing here raises: a problem that cannot be reported is dropped,
@@ -58,8 +59,11 @@ DEFECT, OUTSIDE, SETUP, WORK, PERSON = "defect", "outside", "setup", "work", "pe
 MARKS = (SETUP, WORK, DEFECT, OUTSIDE, PERSON)
 # A task's or a goal's id in a message: what the problem is about.
 NAMED = re.compile(r"\b[tg]-[0-9a-f]{12}\b")
-# The event's version whose signature includes the file that logged the problem.
-VERSION = 4
+# Where a setup problem is fixed, as `extra={"problem": "setup", "fix_at": ...}`: a console settings page
+# (`config:<kind>`), the GitHub App's permissions page, or a page outside Muxxy (an https address).
+FIX_AT = re.compile(r"^(config:[a-z][a-z_]*|github_app|https://\S+)$")
+# The event's version whose mark may say outside, beside where a setup problem is fixed (`fix_at`).
+VERSION = 5
 
 
 def where(record: logging.LogRecord) -> str:
@@ -140,6 +144,15 @@ def mark(record: logging.LogRecord) -> str | None:
     if found is None and isinstance(record.exc_info, tuple) and isinstance(record.exc_info[1], Exception):
         found = DEFECT
     return found if found in MARKS else None
+
+
+def fix_at(record: logging.LogRecord) -> str | None:
+    """Where the log call said its setup problem is fixed, or None when it named none, or the problem is not a
+    setup one, or the destination is not one of FIX_AT's."""
+    found = getattr(record, "fix_at", None)
+    if mark(record) != "setup" or not isinstance(found, str):
+        return None
+    return found if FIX_AT.match(found) else None
 
 
 def template_signature(record: logging.LogRecord) -> str:
@@ -226,6 +239,7 @@ class Reporter(logging.Handler):
             self._sending.now = True
             try:
                 marked = mark(record)
+                fixed_at = fix_at(record)
                 self._emit(
                     EVENT,
                     {
@@ -239,6 +253,7 @@ class Reporter(logging.Handler):
                         "path": where(record),
                         "line": record.lineno,
                         **({"mark": marked} if marked else {}),
+                        **({"fix_at": fixed_at} if fixed_at else {}),
                         "named": sorted(named | held_named),
                         # When the first held record happened: the held part of `count` is counted then.
                         **({"held_since": _iso(held_since)} if waiting and held_since is not None else {}),

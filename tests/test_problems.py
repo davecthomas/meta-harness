@@ -143,7 +143,7 @@ def test_version_2_says_where_it_was_logged_its_mark_and_the_tasks_and_goals_it_
     reporter.emit(record)
 
     payload, fields = sent[0]
-    assert fields["schema_version"] == problems.VERSION == 4
+    assert fields["schema_version"] == problems.VERSION == 5
     assert payload["logger"] == "meta_harness.planner"
     assert (payload["path"], payload["line"]) == ("src/meta_harness/planner/updates.py", 42)
     assert payload["mark"] == "setup"

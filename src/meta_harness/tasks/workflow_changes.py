@@ -3,7 +3,8 @@
 GitHub runs a changed workflow as soon as its branch is pushed, before any review, and it can read the repo's
 secrets. So the push itself asks (`run_service/code_host.py`): it keeps the change here and pushes nothing
 until a person approved that exact change. The digest names the files' paths, modes and contents, so an
-approval never covers what a later run changed.
+approval never covers what a later run changed. It also names the repo files those workflows run, so a script
+they call cannot change after approval.
 """
 
 import unicodedata
