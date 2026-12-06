@@ -112,7 +112,10 @@ test("an issue set aside is not among the ones that need someone", () => {
 
 test("a held issue's row says the planner's sentence, which names the button beside it, and the button keeps its whole label", () => {
   serve();
-  const said = { text: "This issue joined the goal after its plan was approved. Press Add to plan, or plan the goal again.", raw: "", kind: "held_after_plan", wordings: {}, until: null, refs: [] };
+  const text = "This issue joined the goal after its plan was approved. Press Add to plan, or plan the goal again.";
+  // The planner serves the hold's sentence at every voice.
+  const wordings = new Proxy({}, { get: () => text }) as Record<string, string>;
+  const said = { text, raw: "it joined the goal after its plan was approved (Run anyway)", kind: "held_after_plan", wordings, until: null, refs: [] };
   const old = { ...LATE, set_aside: "it joined the goal after its plan was approved, so the plan does not cover it. Add it to the plan as it is (Run anyway), or plan the goal again", held_said: said };
   show("active", [old]);
   open();
