@@ -3,7 +3,7 @@
 The run service runs a repo's standing checks on each commit of its base once, and records how each ended
 (`base_check_ran`, run_service/base_checks.py). Every run and review is told what fails there, which stops
 each one proving it again and fixes nothing. So the goal whose task found the failure gets one fix task for
-the repo (docs/specs/base-checks.md):
+the repo (docs/technical-design.md):
 
     POST /v1/goals/{id}/base-fix    start the fix task an operator was asked about
     POST /v1/goals/{id}/base-rerun  run the code host's failed checks on the base again

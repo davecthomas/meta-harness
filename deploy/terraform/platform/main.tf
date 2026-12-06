@@ -437,7 +437,7 @@ resource "google_firebase_hosting_site" "console" {
   depends_on = [google_firebase_project.this]
 }
 
-# The console's Octofusion addresses (docs/specs/octofusion-web-addresses.md): the home site, which serves the
+# The console's addresses (docs/technical-design.md, Edge and sign-in): the home site, which serves the
 # console beside console_site until that one redirects to it, and the sites that only redirect to it. Made
 # here so their names are held; the release stack says what each serves.
 resource "google_firebase_hosting_site" "home" {

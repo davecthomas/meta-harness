@@ -1,4 +1,4 @@
--- System health's filing (VL-15203, docs/specs/system-health.md): the issue a problem is filed as, and what the
+-- System health's filing (VL-15203, docs/technical-design.md): the issue a problem is filed as, and what the
 -- issue was last told. issue_ref is the tracker's ref, issue_url where a person reads it. noted holds the
 -- priority and counts the issue last carried, at noted_at, so a comment is posted only when they changed by half
 -- or more, at most once a day. filing_tried_at is when an automatic filing last failed, so a failing tracker is

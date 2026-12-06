@@ -2617,7 +2617,7 @@ UNKNOWN_ERROR = "run_error"
 
 def _own_outcome(kind: str) -> bool:
     """Whether a task's failure of this kind is that task's own outcome, which System health counts as work
-    (docs/specs/system-health.md). An error of no known kind may be Muxxy's bug, and a system that is down is an
+    (docs/technical-design.md). An error of no known kind may be Muxxy's bug, and a system that is down is an
     outage: neither is the task's own, so the rules decide those."""
     return kind not in (UNKNOWN_ERROR, "run_system_down")
 

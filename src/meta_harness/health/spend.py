@@ -1,4 +1,4 @@
-"""What System health's own model calls cost, outside any goal (docs/specs/system-health.md, Automatic start).
+"""What System health's own model calls cost, outside any goal (docs/technical-design.md, Automatic start).
 
 Each issue draft is recorded when it is paid for, whether or not its issue is ever filed; a draft that failed is
 recorded as FAILED_DRAFT_USD, since the gateway gives no cost for it; and the writing pass over a drafted title and

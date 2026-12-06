@@ -331,7 +331,7 @@ def create_app(
                     # the workflow's log can.
                     log.error("task %s failed (was %s): %s", task["id"], previous, task["status_reason"])
                 else:
-                    # A task's own outcome is work (docs/specs/system-health.md).
+                    # A task's own outcome is work (docs/technical-design.md).
                     log.warning(
                         "task %s is %s (was %s): %s",
                         task["id"],

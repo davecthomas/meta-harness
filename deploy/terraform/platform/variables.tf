@@ -75,7 +75,7 @@ variable "secrets" {
     # App as before. All three or none.
     "MH_GITHUB_OAUTH_CLIENT_ID", "MH_GITHUB_OAUTH_CLIENT_SECRET", "MH_GITHUB_TOKEN_KEY",
     # TypeSafe's key, for Jev, the router's second classifier when OpenAI's cannot answer
-    # (docs/specs/classifier-fallback.md). A deployment key: the classifier routes every user's tasks.
+    # (docs/technical-design.md). A deployment key: the classifier routes every user's tasks.
     "TYPESAFE_API_KEY",
   ]
 }
@@ -86,7 +86,7 @@ variable "console_site" {
 }
 
 variable "console_home_site" {
-  description = "The Firebase Hosting site of the console's Octofusion address, https://<console_home_site>.web.app (docs/specs/octofusion-web-addresses.md): its home until 2026-11-24, and since then a redirect to Muxxy's. Unique across Firebase: the plan fails, naming it, when it is taken."
+  description = "The Firebase Hosting site of the console's earlier address, https://<console_home_site>.web.app (docs/technical-design.md, Edge and sign-in): its home until 2026-11-24, and since then a redirect to Muxxy's. Unique across Firebase: the plan fails, naming it, when it is taken."
   type        = string
   default     = "octofusion-ai"
   validation {

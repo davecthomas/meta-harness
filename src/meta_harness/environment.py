@@ -1,4 +1,4 @@
-"""Every setting Muxxy reads from its environment, declared once (docs/specs/service-classes/02-settings.md).
+"""Every setting Muxxy reads from its environment, declared once (docs/technical-design.md).
 
 A setting has one name and one default, here. Code reads it by calling its declaration, `environment.GATEWAY_URL()`,
 at the moment it needs the value, so a test that changes the environment sees the change. No other module reads

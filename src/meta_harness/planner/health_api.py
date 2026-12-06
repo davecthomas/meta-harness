@@ -12,7 +12,7 @@
                                                       give it back to the rules with none
 
 The problems are the deployment's, so only a sysadmin reads or changes them: the edge lets only a sysadmin reach
-/v1/sysadmin, and admin_only holds the same rule here (docs/specs/system-health.md).
+/v1/sysadmin, and admin_only holds the same rule here (docs/technical-design.md).
 """
 
 import asyncio

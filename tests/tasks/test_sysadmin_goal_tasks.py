@@ -1,5 +1,5 @@
 """A sysadmin goal's tasks are a sysadmin's alone: no other user reads them through any route of the task
-service (docs/specs/system-health.md, owners.py)."""
+service (docs/technical-design.md, owners.py)."""
 
 import re
 import uuid

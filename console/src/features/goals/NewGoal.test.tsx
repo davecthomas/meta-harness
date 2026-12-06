@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { NewGoal } from "./NewGoal";
 import { theme } from "../../theme";
 
-// The New goal page, one decision at a time (docs/specs/new-goal-progressive.md).
+// The New goal page, one decision at a time (docs/technical-design.md).
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));

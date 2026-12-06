@@ -1,4 +1,4 @@
--- System health's verification, second part (VL-15206, docs/specs/system-health.md).
+-- System health's verification, second part (VL-15206, docs/technical-design.md).
 -- fix_tries and fix_error: how many times in a row the tracker or the code host refused a fix's next step for good,
 -- and what it said; past a bound the step goes on without them and the row says so.
 ALTER TABLE health_problem ADD COLUMN fix_tries integer NOT NULL DEFAULT 0;

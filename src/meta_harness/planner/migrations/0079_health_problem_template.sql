@@ -1,4 +1,4 @@
--- System health (VL-15223, docs/specs/system-health.md, Signatures): a problem's signature includes the file its
+-- System health (VL-15223, docs/technical-design.md, Signatures): a problem's signature includes the file its
 -- log call is in, from service_problem version 3 (24 hex digits; the older ones have 16). template_signature is the
 -- signature without the file (the logger and the message template), which every row had as its signature before,
 -- and which an issue filed then names. The planner's ingest moves each older row to its new signature, with its

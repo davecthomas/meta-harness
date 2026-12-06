@@ -255,7 +255,7 @@ umask 077
   anthropic_key=$(secret ANTHROPIC_API_KEY)
   openai_key=$(secret OPENAI_API_KEY)
   gemini_key=$(secret GOOGLE_GEMINI_API_KEY)
-  # Jev's key, for the router's second classifier (docs/specs/classifier-fallback.md). Optional: with none, the
+  # Jev's key, for the router's second classifier (docs/technical-design.md). Optional: with none, the
   # router skips Jev.
   typesafe_key=$(optional_secret TYPESAFE_API_KEY)
   echo "ANTHROPIC_API_KEY=$anthropic_key"

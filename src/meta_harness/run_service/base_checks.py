@@ -2,14 +2,14 @@
 
 A run that met a failing check had to work out whether its own change broke it. Seven pull requests in a row
 met the same three failing tests, each showed they failed without its change, and each went on
-(docs/specs/base-checks.md). So a repo's standing checks, its registry entry's `default_checks`, are run on
+(docs/technical-design.md). So a repo's standing checks, its registry entry's `default_checks`, are run on
 the untouched base once for each commit of it, and the result is kept (`run_service.base_check`).
 
     known_base_checks   what is kept for the base's newest commit: read before a task's first run, so the
                         run's prompt lists what already fails
                         When nothing is kept and the code host's own checks all passed that commit, the
                         standing checks are kept as passing and the sandbox runs nothing
-                        (docs/specs/work-with-repo-ci.md)
+                        (docs/technical-design.md)
     run_base_checks     runs the checks that have no result yet, in a sandbox of their own, beside the task's
                         first run; the task's reviews wait for it
 

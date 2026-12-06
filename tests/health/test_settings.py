@@ -1,6 +1,6 @@
 """The sysadmin's System health settings: the shipped file passes, a bad safe value falls back, and any other
 turns System health off with its reason, never stopping the planner, except a bad level, which stops it
-(docs/specs/system-health.md, The settings)."""
+(docs/technical-design.md, The settings)."""
 
 import asyncio
 import json

@@ -1,4 +1,4 @@
-"""A few plain sentences on a problem that needs Muxxy (docs/specs/system-health.md, Summaries).
+"""A few plain sentences on a problem that needs Muxxy (docs/technical-design.md, Summaries).
 
 Every problem that is not dismissed, of any kind (store.summarized), gets a summary: two or
 three short sentences in plain words on what broke and who or what it affects. What happens next is code's

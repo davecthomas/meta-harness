@@ -37,9 +37,9 @@ inside the interface is the implementer's.
 
 | # | Class | Pattern | Built on | Pages |
 |---|---|---|---|---|
-| 1 | [Errors](service-classes/01-errors.md) | Class hierarchy, a translator at each edge | nothing | 0.4 |
-| 2 | [Settings](service-classes/02-settings.md) | One typed, declared object per service | 1 | 0.3 |
-| 3 | [Work context](service-classes/03-work-context.md) | Required value object, named constructors | 1 | 0.4 |
+| 1 | Errors (built: [design](../technical-design.md#errors-and-costs)) | Class hierarchy, a translator at each edge | nothing | 0.4 |
+| 2 | Settings (built: [design](../technical-design.md#configuration-and-secrets)) | One typed, declared object per service | 1 | 0.3 |
+| 3 | Work context (built: [design](../technical-design.md#accounts-github-access-and-keys)) | Required value object, named constructors | 1 | 0.4 |
 | 4 | [Outbound HTTP](service-classes/04-outbound-http.md) | Client factory over the retry transport | 1, 2 | 0.4 |
 | 5 | [Database access](service-classes/05-database.md) | Row-level security, one session helper | 1, 2, 3 | 0.4 |
 | 6 | [Calls between services](service-classes/06-service-clients.md) | Thin typed clients | 1 to 4 | 0.3 |

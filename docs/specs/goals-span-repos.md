@@ -165,7 +165,7 @@ With no GitHub connection, panel 3 shows "Connect GitHub" in place of any contro
 can still write a goal that needs nothing from GitHub until planning (an upload, a description); "Save and plan"
 then asks for the connection.
 
-`docs/specs/new-goal-progressive.md` said "Repositories come before the tracker: every source needs them". This
+The New goal flow (`docs/technical-design.md`, Creating a goal) said "Repositories come before the tracker: every source needs them". This
 spec replaces that decision.
 
 ### Other screens

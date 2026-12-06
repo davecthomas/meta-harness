@@ -5,7 +5,7 @@ import { call } from "../../client";
 import { SectionTitle, when } from "../../components/ui";
 
 // Each goal New goal showed as similar to one being written, with its score and what the operator said of it
-// (docs/specs/similar-goals.md). It is what the cut-off is set from: where "same work" and "different" part is
+// (docs/technical-design.md). It is what the cut-off is set from: where "same work" and "different" part is
 // the number to use.
 
 export interface ShownRow {

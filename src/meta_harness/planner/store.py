@@ -48,7 +48,7 @@ AUTONOMY = ("ask", "standard", "full", "yolo")
 # The levels at which a pull request that passed its checks and review is merged with nobody asked.
 MERGES_ITSELF = ("full", "yolo")
 # What a sysadmin goal takes from the system, which no change to the goal sets: its budget, the task policy's
-# max_goal_usd and a hard cap, and its repo, the one the deployment runs from (docs/specs/system-health.md). Its
+# max_goal_usd and a hard cap, and its repo, the one the deployment runs from (docs/technical-design.md). Its
 # level, and so its merging, changes as any goal's does.
 SYSADMIN_SET = frozenset({"max_usd", "budget_mode", "budget_overage_percent", "repos"})
 # picked: an operator picked the issue for the goal by ref; false for one its label's sweep took in.

@@ -3,7 +3,7 @@
 New goal sends the description as it is written. It is embedded and compared, by cosine similarity, with each
 open goal's description; the closest few at or above the cut-off are shown, each with what the operator can do
 about it. Nothing here blocks a goal from being saved. Every goal shown and every answer is recorded
-(`goal_similarity_judged`), so the cut-off can be set from what operators said (docs/specs/similar-goals.md).
+(`goal_similarity_judged`), so the cut-off can be set from what operators said (docs/technical-design.md).
 """
 
 from __future__ import annotations

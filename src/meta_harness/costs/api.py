@@ -123,7 +123,7 @@ def harvest_all(
             except Exception as err:  # noqa: BLE001 - one source's failure is its own
                 warn = _warn_now(source, str(err), warned, clock())
                 if warn and isinstance(err, cloud_source.NoExportTable):
-                    # A billing export with no table yet is the sysadmin's to set up (docs/specs/system-health.md).
+                    # A billing export with no table yet is the sysadmin's to set up (docs/technical-design.md).
                     # Its own words, so it is its own problem: one line for both marks let a later failure of
                     # another kind unmark it.
                     log.warning("%s costs wait for their billing export: %s", source, err, extra={"problem": "setup"})

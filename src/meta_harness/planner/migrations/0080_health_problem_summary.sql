@@ -1,4 +1,4 @@
--- System health's summaries (VL-15232, docs/specs/system-health.md, Summaries): a few plain sentences on a defect or
+-- System health's summaries (VL-15232, docs/technical-design.md, Summaries): a few plain sentences on a defect or
 -- outage that needs Muxxy, written by the health_issue job, shown on its Health page card and in its issue.
 -- summary: the text, through the writing pass. summary_at: when it was written. summary_basis: what it was written
 -- from (kind, priority, times it came back after a fix, the newest message's template), which says when it is

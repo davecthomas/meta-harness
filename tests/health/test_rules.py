@@ -1,4 +1,4 @@
-"""A logged problem's kind and priority (docs/specs/system-health.md, VL-15200)."""
+"""A logged problem's kind and priority (docs/technical-design.md, VL-15200)."""
 
 from datetime import UTC, datetime, timedelta
 

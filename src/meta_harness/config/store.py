@@ -155,7 +155,7 @@ def add_shipped(conn: psycopg.Connection) -> list[dict[str, Any]]:
 
 # The spend limits by issue size the task policy shipped with until 2026-12-05, and the note of the version
 # that raised them. A medium task's $8.00 was spent by one stronger model's run, and a task held for it waited
-# on a person for a few cents (docs/specs/stuck-tasks.md).
+# on a person for a few cents (docs/technical-design.md).
 SIZE_LIMITS_BEFORE = {"small": "3.00", "medium": "8.00", "large": "20.00"}
 SIZE_LIMITS_RAISED = "raised the spend limits by size that were still the earlier shipped ones"
 
@@ -529,7 +529,7 @@ def _fewer_system_slots(slots: int) -> None:
         f"Set System health tasks in the task policy (Configuration), lowering Parallel tasks so the two fit "
         f"{SANDBOXES_ENV}, then restart the scheduler"
     )
-    # A setting left out is the sysadmin's to fix, not a defect (docs/specs/system-health.md).
+    # A setting left out is the sysadmin's to fix, not a defect (docs/technical-design.md).
     log.error(
         "the task policy names no system_parallel and its max_parallel leaves room for %d of the %d system health "
         "task slots: using %d. %s",

@@ -4,7 +4,7 @@
 # file), so a vulnerable package is refused where it comes in. Everything here also runs each night and on
 # demand, since an advisory is published against code that has not changed: a night's failure is the repo's to
 # fix, and it holds no unrelated pull request. CodeQL and the sandbox image's scan report to the repo's code
-# scanning alerts (docs/specs/work-with-repo-ci.md).
+# scanning alerts (docs/technical-design.md).
 
 name: security
 

@@ -171,9 +171,12 @@ first versions.
 - `system_health` holds the sysadmin's System health settings (`health/settings.py`). Its first version is
   `config/system_health.json`, fitted to the deployment so it passes the save's check. The planner falls back on a bad
   `suggestions`, `file_issues` or `high.*`. Any other bad value turns System health off, and Needs you names it. The
-  planner never stops for one, since it serves the page that fixes it. After startup it checks the issue type and
-  the assignee against the tracker's lists, and a name they lack turns System health off too. An empty project,
-  issue type, repo or assignee keeps it off until set.
+  planner never stops for one, since it serves the page that fixes it, except a bad `level`: that could merge work
+  nobody chose to merge, so it stops the planner at startup, naming it. After startup it checks the issue type and
+  the assignee against the tracker's lists, and a name they lack turns System health off too. While no assignee is
+  picked, issues go to the sysadmin's own tracker account, matched by email (`settings.match_assignee`). An empty
+  project or issue type, no match for the assignee, or a deployment whose own repo is not registered keeps it off
+  until set.
 
 ## ai-api-unified
 
@@ -193,7 +196,10 @@ ai-api-unified does that work, so Muxxy's workflows and its pi client have no co
 - **Routing that survives a provider outage.** The shipped classifiers are OpenAI Decisions, Jev and Claude Haiku, in
   that order. Each uses a different provider, and the library refuses two on the same one. If a classifier fails,
   times out, refuses or names no known tier, the next one tries. If none picks a tier, the default tier is used. Muxxy
-  records which classifier decided, and what classifying cost.
+  records which classifier decided, and what classifying cost. The order is `router.classifier` in
+  `config/models.json`: its engine first, then its `fallbacks`, each with an engine, a model and an optional
+  `timeout_seconds` (Jev's is 3). Admins change the order on the console's Router tiers page (`TiersView.tsx`). The
+  `task_routed` event and the `run_service.routing_decision` row name the deciding classifier as `classifier`.
 - **One format for agent work on every provider.** It converts turns, tool calls and results, structured answers,
   thinking levels and prompt-cache settings. A conversation stays with one provider family. The next candidate starts
   a new session.
@@ -508,6 +514,15 @@ the issue, the person and what to do.
 The edge is the only way into Muxxy for users. It runs on Cloud Run, serves the console, and forwards API requests to
 the services on the private VM. Firebase Hosting gives it a web address. Its container runs as a non-root user (UID 10001) that can read the app and writes nothing.
 
+The console's home is `https://<console_next_site>.web.app`, which is muxxy.web.app. The platform stack holds every
+console site as a `google_firebase_hosting_site`, and `deploy/platform_guard.py` refuses a plan that deletes or
+replaces one. The release stack says what each site serves. The home site sends every path to the edge.
+`console_site`, `console_home_site` and each of `console_redirect_sites` answer every path with a 301 to the home
+address, path and query kept, so old links and bookmarks still work. Only one address serves the console, because a
+browser keeps a sign-in session for one address. `MH_CONSOLE_ORIGIN` lists the home address and `console_home_site`'s,
+so a page opened before the move can still save. A new site name must be a free `<name>.web.app`, and the Google
+sign-in web client must list it as an authorized JavaScript origin (`deploy/README.md`).
+
 **Why Muxxy uses them.** The VM has no public address. The edge checks who is asking before a request reaches the VM.
 
 **What they add:**
@@ -543,6 +558,25 @@ sandbox, and holds no service key.
 tell whether a change worked, it says so and asks the user to check. A dropped stream resumes from the last event.
 Closing the browser stops nothing.
 
+**Brand.** The browser tab, the header, the footer and the web app manifest name the console Muxxy. `npm run brand`
+(`console/scripts/build-brand.mjs`) builds the shipped artwork from `console/brand/source/`: the symbol, the
+horizontal lockup and the splash's name and tagline in `console/src/brand/`, and the browser icons and
+`site.webmanifest` in `console/public/`. It optimizes at path precision 2 and never redraws or recolors. It fails when
+the symbol reaches 40,000 bytes, the lockup 120,000 or a splash file 60,000, and when a file loses its title or a fill
+leaves the brand's colors. The output is committed and the build is deterministic, so CI and the sandbox's checks run
+it and fail on any diff. The header shows the lockup 53 pixels tall (`brand/sizes.ts`), or the symbol alone on a
+phone, and links to the Overview. Every page, sign-in included, ends with a footer (`components/Footer.tsx`) holding
+the lockup, the tagline, the version and deployed commit, and links to GitHub, Privacy and Terms. The tagline, "The
+Open Meta-Harness for Converting Ideas to Deployed Code, at Scale", is the one place the console says
+"meta-harness". `tests/outbound/test_product_name.py` fails any other console or service string that says it.
+
+**Splash.** The sign-in screen and the Help page open with the animated octopus (`brand/Splash.tsx`,
+`brand/octopus.ts`). Its arms move, then settle into a slow sway as the name and the tagline appear. One field of
+motion moves every point of the paths along each arm's centerline, so the color layers stay in register and the
+drawing at rest is the symbol. Its eyes follow the pointer, and a click near it swipes an arm or makes it ink. It
+plays each time its screen opens, and draws only while it is on screen and its tab is showing. With reduced motion on,
+nothing moves. The sign-in card works from the first paint.
+
 **When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
 rule (`finished` in `console/src/features/goals/splits.ts`). An issue with a task is Done only when the task has ended
 as done. After its pull request merges, a task that is `running` or `taken_over` stays in Running while it waits for the
@@ -558,6 +592,15 @@ paused with the goal, and a task that holds for the pause is Queued, never Runni
 Running column Paused: it holds only runs finishing their step. Every unfinished card in a paused goal is labeled
 Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board.py`). Its card says how its parts stand and names each that needs you. It offers that part's
 need (`need_ref`). The progress figure counts the parts and leaves the split issue out.
+
+**The Repos page** (`console/src/features/repos`) lists each repo with an open goal or a registry entry, a failing
+base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
+checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks
+usually take, the checks rerun in the last seven days, the repo's goals, tasks and pull requests, and the last change
+that went live. It asks the code host only for the checks' usual times, which it keeps ten minutes. The Activity tab
+shows each repo's pull requests from `GET /v1/activity`, and the Settings tab holds the repositories' configuration.
+The sidebar counts the repos whose base fails. New goal and a goal's fields show the same base marker beside each
+repo (`RepoMarker.tsx`).
 
 ## Google Cloud
 
@@ -632,7 +675,7 @@ it goes on without a person, and which known problems it must prevent.
 11. **Work with each repo's own checks and deploy.** They say what the repo's owners count as good and as live. Muxxy reads what they already say before it runs anything
     itself, and repeats nothing they will run. It shows where each change stands on its path to live, and counts a change
     done when the repo's own process says it is live. What they find that no task covers becomes work
-    (`docs/specs/work-with-repo-ci.md`).
+    ([Failures on the base](#failures-on-the-base), [After the merge](#after-the-merge), [Console](#console)).
 12. **A stop caused by a system outside Muxxy waits for it. It asks nobody and spends nothing.** GitHub Actions, the
     code host, a model provider, the tracker and Muxxy's own Temporal and database are named in one registry
     (`outside.py`). A task stopped by one that is down has the owner `outside` at every level. It is told so in one
@@ -722,11 +765,15 @@ Each rule prevents a known way for work to stop or be wasted:
   fail. A reviewer checks any claim that a check already failed on the base.
 - **End waits that can never succeed,** such as a hold for a budget that cannot be raised, or for a run whose pull
   request a person already merged on the code host. A canceled goal asks for nothing.
-- **Stop sending back a task that is not converging** (docs/specs/stuck-tasks.md). A task has a turn limit for all
-  its runs by its issue's size (the task policy's `max_turns_by_size`: 100, 200 and 400). Past it the Task Manager
-  makes no stronger retry, further fix rounds or start-over. Its start-over keeps what the task spent, and
-  needs room for one more run. A remedy the Task API refuses three times in a row for a task gives way to the next
-  step, and is logged as a Muxxy defect for System health.
+- **Stop sending back a task that is not converging.** A task has a turn limit for all its runs by its issue's size
+  (the task policy's `max_turns_by_size`: 100, 200 and 400). The count covers the runs since a person last sent the
+  task back or started it over, and a run that reported no turns counts as 80 (`supervisor/loop.py`,
+  `UNREPORTED_TURNS`). Past the limit the Task Manager makes no stronger retry, further fix rounds or start-over. Its
+  start-over keeps what the task spent, and needs room for one more run. A remedy the Task API refuses with a 4xx
+  answer three times in a row for a task, within two hours, gives way (`supervisor/ledger.py`, `gave_way`); a 409 or a
+  5xx answer does not count. A refused `raise_limit` leaves the hold to be ended or to the person. A refused
+  `fix_again` or `retry_stronger` leads to a start-over, and a refused `start_over` to a set-aside or an ask. The
+  refusal is logged once as a Muxxy defect for System health. After two hours the remedy may be tried again.
 - **Find the limits first.** An issue that changes a workflow file is held at intake unless its goal's access may push
   that change. If a run changes nothing, another model checks whether the work is already there.
 - **Keep each ask small and consistent.** One action handles many stuck tasks. Each page has one sentence for a
@@ -783,6 +830,13 @@ kind and its code, as `deploy/type_ratchet.py` matches a type error. A case the 
 that removes another. A listed case that is gone fails until the change deletes its line. The test exempts
 `from_words` in `supervisor/failures.py` by name, as the one function that may match a reason's words.
 
+The writing pass ends with `said.checked` (`run_service/writing.py`), whatever came before it: a sentence that still
+breaks the rule is left out. A console text with nothing left serves `said.not_plain`, which says so, with the text as
+written under Details. A post to a tracker or a code host with nothing left is withheld, and `post_withheld` records
+the text as written for admins (`outbound/stages.py`). Every service's app installs `said.install_scrubber`: it logs
+an `HTTPException`'s detail as raised and answers with the internals taken out, keeping the last sentence, the remedy,
+whole. In tests, a fixture in `tests/conftest.py` fails a test whose error answer breaks the rule.
+
 ### One charter for every model
 
 Every model that decides something gets the charter (`config/charter.txt`, `src/meta_harness/charter.py`) before the
@@ -819,6 +873,39 @@ Each goal records its source once, when it's created (`planner.goal.source`), an
 list. It can name a label, a specification or its epic, `prompt`, `picked issues` and `assigned issues`. A
 specification or prompt replaces the label. The source never holds the prompt's text, and later edits don't change it.
 A goal from before this field has a source only if it has a saved specification. Otherwise, it's null.
+
+New goal (`console/src/features/goals/NewGoal.tsx`) asks one thing at a time, in four panels. Each opens once the one
+before is answered. An answered panel folds to its answer, with a pencil to change it. The open panel and the source
+are in the address (`?step=`, `?from=`), so Back steps back one panel. Nothing is saved until a Save button is
+pressed, and leaving with answers given asks first.
+
+1. What the goal starts from: issues that already exist, a spec or an epic, or a description.
+2. Its repositories and issue tracker. With one repo registered, it starts chosen. The tracker starts as the default,
+   with its `goal_defaults`. Issues need a real tracker. A spec or a description may use the built-in one, which keeps
+   the planned tasks in Muxxy.
+3. What the goal is made of: a label with its open issues listed, issues picked by hand, or the tracker's assigned
+   issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. A planned goal
+   can be set to plan only. A tracker with parents offers to create an epic for the planned issues.
+4. How it runs: the autonomy level (the user's last choice), adversarial plan review for a planned goal and the
+   budget (the user's planner default). More holds priority, parallel tasks, allowed overage (10%, once there is a
+   budget) and, for a spec or a description, the label for the issues it creates.
+
+The title is never asked for. Muxxy writes the title and description from the issues or the spec as soon as they are
+chosen, and a described goal gets its title from its description on Continue. Text the operator wrote is never
+written over. Choosing another source clears panel 3. A sentence above the buttons says what each Save button does
+next.
+
+While the description is written, New goal shows the open goals most like it, so the same work is not planned twice
+(`planner/similar_goals.py`, `goals/SimilarGoals.tsx`). Two seconds after typing stops, when the description has 40
+characters or more, `POST /v1/goals/similar` embeds it through `ai.embed` and compares it by cosine similarity with
+each goal that is planning, active, paused, stalled or budget exhausted. A goal's vector is kept in
+`planner.goal_embedding`, and is made again when the goal's text or the model changes. Up to `most` goals (3) at or
+above `cutoff` (0.70) show under the description, each with its score, Open it and Not a duplicate. Saving while a
+row shows asks once whether the closest goal is the same work. Nothing blocks the save, and a check that fails says
+so in one line. Each goal shown and each answer is a `goal_similarity_judged` event, without the description's text.
+The Performance page lists them (`GET /v1/goals/similar/shown`, `SimilarShown.tsx`), so an admin can set the cut-off
+from the answers. The settings are the planning configuration's `similar_goals`: `enabled`, `model`, `cutoff` and
+`most`. A bad value, or no model, stops the planner at startup. The model is the AI models job "Find similar goals".
 
 ### Autonomy and approval
 
@@ -867,6 +954,13 @@ can't be approved. Those reasons go back to the planning model, so they name its
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
+**Open questions.** The plan's gaps show in its decision box, above the buttons (`PlanPage.tsx`, `OpenQuestions`).
+Fine as planned takes a gap out of the newest version's gaps and records who did it, and when, in `dismissed_gaps`
+(`POST /v1/goals/{id}/plan/gaps/dismiss`, `plans.dismiss_gap`). A fix the planner suggested only for dismissed gaps
+is dismissed with them (`suggestions.dismiss_gap`). Change it opens a field, and Send to the planner plans again with
+the note "About <gap>: <answer>", up to one planning run's limit. When the planner offered answers (`gap_choices`),
+each is a button: the first settles the question as planned, and any other plans again with that answer.
+
 **Splitting.** `planner/split_rule.py` holds one rule for the planner, the sizer and a Split draft. Work is too
 large for one task only when one run can't finish it or one review can't check it. The same edit across many files
 is one change. An issue becomes at most `max_split_parts` tasks, 8 by default, and a plan that splits one into more
@@ -889,8 +983,16 @@ created at `ask` or `yolo`.
 - The planner revises the plan for blocking findings, then the reviewer looks again. `adversarial_review.max_rounds`
   caps automatic reviews, at two by default. An operator's edit restarts that count.
 - Each review can spend `adversarial_review.max_usd`, or else the planning run's `max_usd`.
+- The plan API serves that limit as `review_usd` (`planner/plan_api.py`). The plan's decision names it on the button
+  that starts a review, "Review this plan (up to $4)" or "Review again (up to $4)" (`planner/actions.py`). When the
+  limit cannot be read, the button has no figure.
 - A review that records nothing is `canceled` or `failed`, never clean. **Neither blocks approval, including by
   YOLO.**
+- While a review runs, the plan's decision has no button and links Approve now (`actions.plan_decision`). Approving
+  the plan or saving an edit cancels the running review (`plan_review.cancel`, called from `plan_api.stop_review`).
+  The review keeps the findings it recorded, and its state reads `canceled`. Those findings do not block approving an
+  edited version, and the plan offers a review of the new version up to the review's spend limit. Planning again
+  leaves a running review alone.
 
 ### Approving the plan
 
@@ -1118,6 +1220,10 @@ accept a new key before it replaces an old one.
 - Every model call to the gateway names who pays: a goal's owner (`work.Work.for_goal`), the console user asking,
   or the deployment (`work.Work.for_deployment`, or a service's own request). `user_keys.stamp` refuses a call that names
   nobody (`NoPayer`), so a path that forgets the owner fails instead of billing the deployment.
+- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. Only
+  `Work.from_request`, `Work.for_goal`, `Work.for_task` (in an activity), `Work.as_user` and
+  `Work.for_deployment(reason)` make one. `work.run()` is the only code that sets those values, and
+  `tests/test_work.py` fails code that sets them another way. A workflow holds ids, never a `Work`.
 
 ### Needs and reports
 
@@ -1426,6 +1532,11 @@ request makes the fix, in a new clone.
   what its fix run said it changed (`run_service/earlier_rounds.py`). It keeps those changes. A start over's first
   run (`repo-task-v4`) is told what ended the last try: the last review's findings, and the files a security review
   refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
+- **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
+  its last error line, cut to 4,000 characters, for at most five checks (`code_host.failed_job_log`,
+  `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary.
+- **Tests in a run:** a task's run tests the files it changed and each acceptance check. The repo's own checks run
+  the whole suite on the pull request (`repo-task-v4`).
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found.
 - **Reviewers:** they're tried in order, leaving out any missing profile and the model of every run that committed
@@ -1473,6 +1584,17 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
 - **Sandbox checks:** a repo's `default_checks` run once on each base commit, beside the first run. Reviews wait for
   them. Known failures don't block a pull request, but new ones do. If a goal owner's checks differ from the repo's,
   Muxxy keeps their results separately (`run_service/base_checks.py`).
+- **What a run is told:** before a task's first run, `known_base_checks` reads what is kept for the base's newest
+  commit, in the `base_check` table keyed by repo, commit and command, with the last 2,000 characters of output.
+  `run_base_checks` runs the missing ones in a sandbox of their own, and records each as a `base_check_ran` event.
+  One task claims a check, and another task on that commit reads its result. A check that runs longer than
+  `MH_BASE_CHECK_SECONDS` (1200) counts as failing. The run's prompt lists each failing check with the end of its
+  output and tells the run to leave it alone (`said_to_run`). The review's prompt says a failure the base has too does
+  not hold the pull request (`said_to_review`). The workflow takes this path behind `workflow.patched("base-checks")`.
+- **The code host's word:** before the sandbox runs a base commit's standing checks, Muxxy reads that commit's
+  code-host checks. When at least one ran, none is still running and none failed, it keeps the standing checks as
+  passing and the sandbox runs nothing (`base_checks.host_passed`). Muxxy takes the host's word only for a passing
+  base. A failing one still runs in the sandbox, whose output the fix needs.
 - **Code-host checks:** when repair is on, failed GitHub Actions jobs rerun up to `remedies.rerun_checks`. They rerun
   only on the base's newest commit, because an older deploy could replace newer code. One row per commit prevents
   duplicate reruns (`run_service/base_repair.py`).
@@ -1510,6 +1632,11 @@ If Muxxy can't work out the owner, or repair is off, this task owns the failure.
 `inherited`. If the deploy check is inherited, the change isn't live. If the deploy was skipped, the task doesn't say
 that its change is live.
 
+The **deploy check** is the merge commit's check that says a change is live. A repo's registry entry names it as
+`deploy_check`, and a user may set their own for a repo (`overrides.py`). With none named, it is the one check whose
+name contains "deploy". When two checks match, there is none (`repos.found_deploy_check`). Once it ends, the last
+step of the task's path reads "Live" or "The deploy failed" (`activities._live`, `console/src/features/tasks/path.ts`).
+
 - **Closed:** the task closes if checks pass, only inherited failures remain, or no checks appear within five minutes.
 - **Fix:** if a failure that this task owns has output, a fix starts from the base on a new branch. Its pull request
   needs the same review, approvals, merge and checks. If it doesn't merge, the task ends with that result. If a fix
@@ -1532,8 +1659,11 @@ it closes the task. Closing it without a merge cancels the task.
   It doesn't redact personal data (`outbound/credentials.py`).
 - **Provenance:** posts, except titles, and code-host commits record where they came from. Run records use only
   control-plane data (`run_service/provenance.py`, `run_service/run_provenance.py`).
-- **Security alerts:** Muxxy files high and critical ones as issues, but starts no fix unasked
-  (`planner/security_alerts.py`).
+- **Security alerts:** once a day the planner reads each registered repo's open code scanning and dependency
+  alerts. It files each new high or critical one once, as an issue in the repo's tracker with no goal's label, at
+  most ten per repo in a pass (`planner/security_alerts.py`, `planner.security_alert`). An operator takes one into a
+  goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two kinds are read apart: a kind
+  the GitHub App lacks the grant for is logged with the grant to give, and the other kind is still filed.
 
 [Deployment](#deployment) covers versions and Temporal patches.
 
@@ -1652,8 +1782,13 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 - **Global limit:** `max_parallel` (12 as shipped) limits running users' tasks, but smoke tasks are exempt. A task
   waiting for it has the hold `system_parallel`, a name older than the system slots.
 - **System slots:** a sysadmin goal's task (`audience` sysadmin) runs only in the task policy's `system_parallel`
-  slots (2 as shipped, 0 turns them off), and every other task only in the `max_parallel` slots. Neither lane takes
-  the other's free slot. A sysadmin goal's task waiting for one has the hold `system_lane`. Both lanes share the path
+  slots (2 as shipped, 0 turns them off), and every other task only in the `max_parallel` slots. A user's task never takes a
+  system slot. In the System health schedule's off-hours window (`health/schedule.py`, 7 PM to 5 AM US Central as
+  shipped), a sysadmin goal's task may also take a slot no user's task holds, after every user's task that waits. In
+  the quiet window (midnight to 4 AM), while no user's task runs, a sysadmin goal's own `max_parallel` is lifted too.
+  A schedule that cannot be read opens no window. A sysadmin goal's task waiting for one has the hold `system_lane`. Users take turns for a free slot:
+  the next task is the first waiting task of the user with the fewest tasks running or already picked
+  (`admission.fair_order`), so one user's queue of twenty does not delay another's one. Both lanes share the path
   locks. A task whose goal cannot be read waits (`goal_unread`), and a running one counts against both lanes. No
   task but smoke starts while both lanes' slots together are in use.
 - **The VM's ceiling:** `max_parallel`, and with it a saved `system_parallel`, above `MH_MAX_SANDBOXES` (14 in
@@ -1979,16 +2114,32 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 - **Errors:** every error says what to do. `problems.py` reports the same error, or the same warning that isn't a
   retry, at most once an hour. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the
   Health page.
-- **System health** (`health/`, docs/specs/system-health.md): version 2 of `service_problem` also says where the
+- **Error kinds** (`errors.py`): every error class derives from a kind, by who can fix it. `YoursToFix` (the person
+  changes the request) answers 422, or 404 for `NotThere` and 409 for `NotNow`, and is never retried. `SettingError`
+  (an admin or the user fixes a setting) answers 409, is never retried and marks a `setup` problem. `OutsideError`
+  (another system failed) answers 502 and leaves its kind to the health rules. `Fault` (Muxxy is wrong) answers 500
+  and marks a defect. `errors.answer` turns one into the API's answer, and `run_service/errors_interceptor.py` turns
+  one into an activity's `ApplicationError`, keeping the type string recorded histories know. `tests/test_errors.py`
+  fails a class outside the family.
+- **System health** (`health/`): version 2 of `service_problem` also says where the
   problem was logged, the kind its log call marked (`extra={"problem": "setup"}`) and the tasks and goals it named.
   Version 3's signature (24 hex digits) includes the file the log call is in, with the older logger-and-template
   signature (16) as `template_signature`. A row keyed by an older one moves whole to its new signature before each
   ingest (`store.resign`), merging with a row already there; a version 2 event is kept under the signature version
   3 sends for it; a row another file makes for the same template takes the moved row's lasting choices; a call
   naming an older signature acts on the row moved from it (`store.current`). Rolling back past this change files
-  duplicates (docs/specs/system-health.md, Signatures).
+  duplicates, since the older code keys rows and finds issues by the template signature again: fix forward.
   Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
   out each problem's kind (outage, setup, work, defect) and a defect's priority (`health/rules.py`).
+  A log call that knows its kind marks it (`extra={"problem": "setup"}` or `"work"`), and the mark wins, except a
+  `work` mark on a problem that named 10 or more tasks or goals in a week, which is a defect. One log line has one
+  mark, since a problem's mark is its newest sighting's (`tests/health/test_marks.py`). Otherwise an outside system's
+  outage behind it makes it `outage`, and an unmarked warning that names a task or goal in every sighting, fewer than
+  3 different ones in a week, is `work`. Every other problem is a `defect`, every unmarked error included. A defect is
+  high while it happened `high.per_day` times in the last day (20), named `high.spread` tasks or goals in the last
+  day (3), or went `high.hours` hours with no hour free of it (6), or while the scheduler or the run service logged
+  it at ERROR in the last day. One the setting lines made high falls only after a day under all of them, so it never
+  flaps.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing
@@ -2053,8 +2204,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   row is kept past its quiet week while fixing, fix merged or regressed, and a verified one for the week after it was
   verified; a fix merged or regressed one may be dismissed. `health_problem_changed` records each move. With `auto_start` high, each pass
   (`health/starting.py`, after filing) starts a goal on each filed high defect whose row offers Fix it, the one filed
-  longest ago first, while fewer than `starts_per_day` started on their own in the last 24 hours
-  (`planner.health_auto_start`), the month's spend leaves room under `monthly_budget` for one more goal's budget and
+  longest ago first, while the month's spend leaves room under `monthly_budget` for one more goal's budget and
   overage, the model costs' last harvest neither failed nor is over two harvests old, and the kill switch is off and
   the scheduler not draining. The month's spend is, for each sysadmin goal open or changed this UTC month, the larger
   of its harvested costs and what the planner recorded it spent; the System line's other costs; what open goals may
@@ -2082,11 +2232,14 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   Its owner and creator are `system`, a name the users' store and the edge refuse to any person. Its source is
   `system_health` and the problem's signature, and its page shows that problem's row above the board
   (`health_problem` on the goal's read). The deployment's keys pay for it. Its spend records the operator `system`,
-  so it counts toward no user, and User statistics shows it on its own line, System. It takes its repo, budget,
-  autonomy, tracker, project and assignee from the System health settings, and is refused while they are off. Its
-  autonomy is `ask` or `standard`, and its own `auto_merge` stays off: `store.update` refuses `full`, `yolo` and
-  `auto_merge`, which let a model approve a workflow change. Whether its pull request merges by itself is the
-  System health setting `auto_merge`, read when the pull request is ready to merge. No API key and no caller may be
+  so it counts toward no user, and User statistics shows it on its own line, System. It takes its repo
+  (`settings.own_repo`) and its budget (the task policy's `max_goal_usd`, mode `block`) from the system, and its
+  level, tracker, project and assignee from the System health settings, and is refused while they are off. Its level
+  is the setting `level` (`ask`, `standard`, `full` or `yolo`), and it merges by itself at the levels any goal does
+  (`store.MERGES_ITSELF`). At `full` and `yolo` a workflow-file change goes to another model's security review, as for
+  any goal. `store.update` refuses its budget and repo (`SYSADMIN_SET`). A fix's pull request merges only in the
+  schedule's off-hours window (`schedule.merge_opens`), whoever asks, and the task API and the run say when it opens.
+  No API key and no caller may be
   named `system`. A list that names the goal holding an issue names a sysadmin goal as `system` to anyone but a
   sysadmin, and the console says "a System health goal" there.
 - **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the
@@ -2198,6 +2351,9 @@ Each repo needs branch protection with required checks. Each gateway provider ke
 - **Settings:** check each one at startup. Use a default for a bad value only when that's safe, and report it
   (`fallback.py`). Stop if there's no default, or the default could cost money, widen access, change the model or hide
   a mistake. If you aren't sure, stop.
+- **Environment:** `environment.py` declares each setting Muxxy reads from its environment once, with its default,
+  and code calls the declaration (`environment.GATEWAY_URL()`) when it needs the value. `environment.for_child`
+  builds a child process's environment. `tests/test_environment.py` fails any other module that reads `os.environ`.
 - **Saved configuration:** [Muxxy's services](#muxxys-services) has the rules.
 - **Secrets:** Terraform creates the session key, but never sees outside secrets' values. At each boot and update,
   `boot.sh` writes the VM's secrets to files. A required secret can't be missing, empty or unreadable. An optional one
@@ -2234,6 +2390,12 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
   the multi-platform index's, so builds work on amd64 and arm64. To update a pin, change the tag and take the new
   digest from `docker buildx imagetools inspect name:tag`. Use the top-level `Digest:` line, not a platform's.
   `tests/test_deploy.py` fails if an outside image lacks a tag or digest.
+- **This repo's own checks:** `control-plane.yml` runs the tests across the runner's cores. On a pull request it
+  posts the coverage of the changed lines, and fails only on a type error the change adds (`deploy/type_ratchet.py`).
+  `security.yml` runs `pip-audit` and `npm audit` at high severity on a pull request that changes what is installed,
+  and runs them, CodeQL and a scan of the sandbox image each night. The workflows download the Temporal CLI at a
+  fixed version and check its hash. Dependabot opens weekly pull requests for minor and patch versions
+  (`.github/dependabot.yml`).
 
 ### Updates and rollback
 

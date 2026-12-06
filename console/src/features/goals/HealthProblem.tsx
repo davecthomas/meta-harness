@@ -4,7 +4,7 @@ import { Said } from "../../components/Said";
 import { StateLabel } from "../../components/StateLabel";
 import { when } from "../../components/ui";
 
-// Where the problem stands, in words (docs/specs/system-health.md, State).
+// Where the problem stands, in words (docs/technical-design.md, State).
 const STATE: Record<string, string> = {
   seen: "seen",
   suggested: "suggested for a fix",

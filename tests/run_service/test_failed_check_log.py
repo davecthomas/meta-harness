@@ -1,4 +1,4 @@
-"""A fix run reads the failed check's own log, up to where it failed (docs/specs/work-with-repo-ci.md)."""
+"""A fix run reads the failed check's own log, up to where it failed (docs/technical-design.md)."""
 
 import httpx
 

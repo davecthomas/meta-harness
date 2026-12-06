@@ -1,5 +1,5 @@
 """Sysadmin goals: made by Muxxy's own code for a problem it logged, owned by `system`, and seen only by a
-sysadmin (docs/specs/system-health.md, owners.py, health/goals.py)."""
+sysadmin (docs/technical-design.md, owners.py, health/goals.py)."""
 
 import re
 import uuid

@@ -14,7 +14,7 @@ Only a console user is held to it: a request the edge forwards for a signed-in p
 Sharing a goal later is one more clause in `may_see`: no caller changes.
 
 A sysadmin goal (`audience` sysadmin) is Muxxy's own: made by its code to fix a problem it logged, and owned by
-`system`, a name no console user can have (docs/specs/system-health.md). Only a sysadmin sees it, its tasks,
+`system`, a name no console user can have (docs/technical-design.md). Only a sysadmin sees it, its tasks,
 events and costs: an admin is the sysadmin. `may_see`, `goal_clause` and `event_clause` say so, and every list
 follows from them.
 """

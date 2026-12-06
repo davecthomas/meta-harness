@@ -1,4 +1,4 @@
--- System health's verification (VL-15206, docs/specs/system-health.md): the fix a sysadmin goal merged, the deploy
+-- System health's verification (VL-15206, docs/technical-design.md): the fix a sysadmin goal merged, the deploy
 -- that holds it and when 24 quiet hours after it verified the fix, or when the problem came back after it.
 -- fix_sha, fix_pr_url, fix_task_id, fix_repo, fix_merged_at: the merge, set as the problem moves to fix merged.
 ALTER TABLE health_problem ADD COLUMN fix_sha text;

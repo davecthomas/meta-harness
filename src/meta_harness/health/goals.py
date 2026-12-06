@@ -1,4 +1,4 @@
-"""Sysadmin goals: the goals Muxxy makes to fix a problem it logged (docs/specs/system-health.md).
+"""Sysadmin goals: the goals Muxxy makes to fix a problem it logged (docs/technical-design.md).
 
 A sysadmin goal holds one issue, the problem's, picked by ref. Its owner is `system`, a name no console user can
 have, and its audience is `sysadmin`, so only a sysadmin sees it, its tasks, events and costs (owners.py). The

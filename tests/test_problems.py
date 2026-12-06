@@ -115,7 +115,7 @@ def test_the_days_problems_are_one_entry_each_newest_first_and_an_old_one_is_ove
 
 def test_a_reported_problem_is_no_need_and_is_listed_on_the_health_page():
     """A log line is a fact about the deployment: the Health page lists it, and Needs you asks only for decisions
-    (docs/specs/system-health.md). tests/planner/test_needs.py serves one and finds no need for it."""
+    (docs/technical-design.md). tests/planner/test_needs.py serves one and finds no need for it."""
     import inspect
 
     from meta_harness.planner import actions, health_api, needs

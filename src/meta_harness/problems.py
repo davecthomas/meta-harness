@@ -49,7 +49,7 @@ RETRY = re.compile(r"trying again in|try \d+ of \d+|; retrying|will retry|is tri
 # Loggers whose records are never sent: the event client's own (it would report its own failure to report), and
 # libraries that log at warning for what is not this deployment's to fix.
 SKIPPED = ("meta_harness.events", "meta_harness.problems", "httpx", "httpcore", "asyncio", "uvicorn.access")
-# The kinds a log call may mark its problem with, as `extra={"problem": kind}` (docs/specs/system-health.md).
+# The kinds a log call may mark its problem with, as `extra={"problem": kind}` (docs/technical-design.md).
 MARKS = ("setup", "work", "defect")
 # A task's or a goal's id in a message: what the problem is about.
 NAMED = re.compile(r"\b[tg]-[0-9a-f]{12}\b")
