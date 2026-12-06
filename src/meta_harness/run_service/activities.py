@@ -874,9 +874,10 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
     except Exception as err:  # noqa: BLE001 - the run goes on without it
         activity.logger.warning("%s could not read the repository's guidance: %s", tag, err, extra={"problem": "work"})
         return ""
+    asked = await _ask_to_write(tag, request, found)
     if not found.files:
         print(f"{tag} the repository has no AGENTS.md or CLAUDE.md at {found.base[:12]}", flush=True)
-        return await _ask_to_add(tag, request)
+        return asked
     print(
         f"{tag} the run follows {', '.join(f['path'] for f in found.files)} at {found.base[:12]}"
         + (f", leaving out {', '.join(found.left_out)}" if found.left_out else "")
@@ -895,14 +896,18 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
             )
         except Exception as err:  # noqa: BLE001 - the run's guidance is still sent; only its record is missing
             activity.logger.warning("%s could not record the run's guidance: %s", tag, err, extra={"problem": "work"})
-    return found.text
+    return f"{found.text}\n\n{asked}" if asked else found.text
 
 
-async def _ask_to_add(tag: str, request: HarnessRequest) -> str:
-    """What a coding run in a repo with no AGENTS.md is asked: to add one, when its task holds the repo's claim."""
+async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
+    """What a coding run is asked to write into AGENTS.md, when its task holds the repo's claim: the file itself
+    when the repo has none, and the rules the planner learned there (planner/lessons.py)."""
     from meta_harness.run_service import guidance
 
     if not request.adds_guidance or not request.task_id:
+        return ""
+    waiting = await _waiting_rules(tag, request.repo, found.root_blob, found.root_text)
+    if found.files and not waiting:
         return ""
     try:
         claimed = await asyncio.to_thread(guidance.claim, request.repo, request.task_id, request.run_id)
@@ -912,10 +917,41 @@ async def _ask_to_add(tag: str, request: HarnessRequest) -> str:
         )
         return ""
     if not claimed:
-        print(f"{tag} another task is adding {request.repo}'s AGENTS.md", flush=True)
+        print(f"{tag} another task is writing {request.repo}'s AGENTS.md", flush=True)
         return ""
-    print(f"{tag} the run adds an AGENTS.md to {request.repo}", flush=True)
-    return guidance.ADD
+    rules: list[str] = []
+    if waiting:
+        try:
+            taken = await asyncio.to_thread(
+                lambda: clients.planner().repo_guidance_take(request.repo, request.task_id, [r["id"] for r in waiting])
+            )
+            rules = [str(r["text"]) for r in taken]
+        except Exception as err:  # noqa: BLE001 - a later coding run is given them
+            activity.logger.warning(
+                "%s could not take %s's waiting rules: %s", tag, request.repo, err, extra={"problem": "work"}
+            )
+    if found.files and not rules:
+        return ""
+    print(
+        f"{tag} the run writes {request.repo}'s AGENTS.md"
+        + (f", adding {len(rules)} learned rule{'s' if len(rules) != 1 else ''}" if rules else ""),
+        flush=True,
+    )
+    return guidance.write_ask(not found.files, rules)
+
+
+async def _waiting_rules(tag: str, repo: str, blob: str, text: str) -> list[dict]:
+    """Tells the planner the repo's AGENTS.md as this coding run read it, and returns the rules waiting to go in.
+    None when no planner is set, as in a run service on its own, or it cannot be reached."""
+    if not clients.has_key():
+        return []
+    try:
+        return await asyncio.to_thread(lambda: clients.planner().repo_guidance_seen(repo, blob, text))
+    except Exception as err:  # noqa: BLE001 - the run goes on; the next coding run tells it again
+        activity.logger.warning(
+            "%s could not tell the planner %s's AGENTS.md: %s", tag, repo, err, extra={"problem": "work"}
+        )
+        return []
 
 
 async def _clone(

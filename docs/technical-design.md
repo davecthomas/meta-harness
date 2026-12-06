@@ -1778,6 +1778,16 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
 - Muxxy asks a coding run in a repo with no `AGENTS.md` or `CLAUDE.md` at its root to add a short `AGENTS.md` and
   name it in its summary. It asks one task per repo: the first claims the repo in `guidance_writer`, and its later
   runs keep the claim. A claim lapses after a day, for a pull request that never merged.
+- Muxxy learns rules from its work (`planner/lessons.py`). Each coding run tells the planner the root file it read
+  (`POST /v1/repo-guidance/seen`, kept in `planner.repo_guidance`) and gets the rules waiting to go in. A run whose
+  task holds the claim takes them (`POST /v1/repo-guidance/take`) and adds them, listing them in its summary.
+- An hourly pass, `repo lessons`, learns once a day per repo. It sends the day's review findings and a person's
+  messages to the repo's tasks to the `lessons` model, which names candidate rules and cites the evidence for each.
+  A candidate cited in 3 events across 2 tasks becomes a rule (`planner.repo_rule`). The goal with most of the
+  evidence pays.
+- The same pass checks the rules Muxxy added when the file changes or a task that proposed rules merges, once a run
+  has read the file since. The model says which rules the file still says. Muxxy keeps those, reworded or not, and
+  removes the rest for good. A task that ends without merging gives its rules back.
 
 ### Sandbox rules
 

@@ -41,6 +41,15 @@ class GoalsClient:
         """Whose keys pay for a task's runs: `{owner, profile_id}`. 409 when the goal's owner has set no key."""
         return self._call("GET", "/v1/payer", params={"task_id": task_id})
 
+    def repo_guidance_seen(self, repo: str, blob: str, text: str) -> list[dict]:
+        """Keeps the repo's AGENTS.md as a coding run read it; returns the rules waiting to go into it."""
+        return self._call("POST", "/v1/repo-guidance/seen", json={"repo": repo, "blob": blob, "text": text})["rules"]
+
+    def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
+        """Proposes waiting rules with the task whose run adds them; returns the ones it took."""
+        body = {"repo": repo, "task_id": task_id, "ids": ids}
+        return self._call("POST", "/v1/repo-guidance/take", json=body)["rules"]
+
     def issues(self, goal_id: str) -> list[dict]:
         """Each of the goal's issues with its task status, pull request URL, pull request state and checks."""
         return self._call("GET", f"/v1/goals/{goal_id}/issues")["issues"]

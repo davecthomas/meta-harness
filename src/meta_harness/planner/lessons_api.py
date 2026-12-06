@@ -1,0 +1,50 @@
+"""The routes the run service calls to give a coding run the rules waiting to go into its repo's AGENTS.md
+(planner/lessons.py, docs/specs/repo-guidance.md).
+
+    POST /v1/repo-guidance/seen   keep the repo's AGENTS.md as a coding run read it; returns the waiting rules
+    POST /v1/repo-guidance/take   propose waiting rules with the task whose run adds them
+
+Only a control-plane service may call them: a person's token is refused.
+"""
+
+import asyncio
+from collections.abc import Callable
+
+from fastapi import Depends, FastAPI
+from pydantic import BaseModel, Field
+
+from meta_harness import inbound, owners
+from meta_harness.planner import lessons
+
+
+class SeenIn(BaseModel):
+    repo: str = Field(min_length=1, max_length=300)
+    blob: str = Field(default="", max_length=64)
+    text: str = Field(default="", max_length=40_000)
+
+
+class TakeIn(BaseModel):
+    repo: str = Field(min_length=1, max_length=300)
+    task_id: str = Field(min_length=1, max_length=200)
+    ids: list[int] = Field(max_length=100)
+
+
+def _service_only() -> None:
+    if owners.asking() is not None:
+        raise inbound.NotAllowed("only a control-plane service may ask this")
+
+
+def register(app: FastAPI, operator: Callable[..., str]) -> None:
+    @app.post("/v1/repo-guidance/seen")
+    async def seen(body: SeenIn, who: str = Depends(operator)) -> dict:
+        """Keeps the repo's root AGENTS.md as a coding run read it at its base commit, and returns the rules
+        waiting to go into it: `{rules: [{id, text}]}`."""
+        _service_only()
+        return {"rules": await asyncio.to_thread(lessons.seen, body.repo, body.blob, body.text)}
+
+    @app.post("/v1/repo-guidance/take")
+    async def take(body: TakeIn, who: str = Depends(operator)) -> dict:
+        """Proposes these waiting rules with the task whose run adds them to AGENTS.md: `{rules: [{id, text}]}`,
+        the ones no other task took first."""
+        _service_only()
+        return {"rules": await asyncio.to_thread(lessons.take, body.repo, body.task_id, body.ids)}

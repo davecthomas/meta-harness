@@ -1,6 +1,6 @@
 # Every run follows the repo's AGENTS.md
 
-Status: asked for by the owner on 2026-12-06 (VL-15294). Muxxy has build steps 1 and 2.
+Status: asked for by the owner on 2026-12-06 (VL-15294). Built.
 
 ## Requirements
 

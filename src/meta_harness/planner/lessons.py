@@ -1,0 +1,389 @@
+"""Rules Muxxy learns about a repo from its work, written into the repo's AGENTS.md (docs/specs/repo-guidance.md,
+Learning rules).
+
+Once a day for each repo, a planner pass reads what the day's work said about it: each review's findings and each
+message a person sent a running task. A small model turns that evidence into candidate rules, or says which kept
+candidate new evidence supports. A candidate seen in 3 events across 2 tasks becomes a rule. The next coding run in
+the repo whose task holds the repo's claim (run_service/guidance.py) is asked to add it to AGENTS.md, and the rule
+is proposed with that task.
+
+The file is the person's. When the repo's AGENTS.md changes, or a task that proposed rules has merged, the same
+pass asks the model which rules the file still says. A rule it says is kept, reworded or not. A rule it no longer
+says is removed: it never goes to a run again, and the model sees it as removed so it is never learned again. A
+task that ended without merging gives its rules back, for the next coding run.
+
+The run service tells the planner the repo's AGENTS.md as each coding run read it, at its base commit, so this
+module reads no file from the code host.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from functools import cache
+from typing import Any
+
+from meta_harness import ai, db, errors, work
+from meta_harness.planner import sizing, store
+
+log = logging.getLogger("meta_harness.planner")
+
+# How often the pass looks, and how often a repo's evidence is learned from.
+EVERY_SECONDS = 60 * 60.0
+LEARN_EVERY = timedelta(hours=24)
+# A candidate becomes a rule once seen in this many events across this many tasks.
+MIN_EVENTS = 3
+MIN_TASKS = 2
+# The most new candidates one pass takes for a repo, and the most evidence items it sends.
+MAX_NEW = 3
+MAX_ITEMS = 60
+# How many events one read returns; the reads go on until one returns fewer.
+READ_PAGE = 1000
+EVIDENCE_TYPES = "review_submitted,operator_message"
+# A task in one of these has ended without its pull request merging: the rules it proposed go back.
+UNMERGED = ("failed", "canceled")
+
+LEARN_SYSTEM = (
+    "You read what reviews and people said about pull requests in one repository, and find the rules the "
+    "repository wants that its AGENTS.md does not say yet. A rule is one short imperative sentence an agent can "
+    "follow on its next change, such as 'Run `ruff format` before finishing'. Say a rule only when two or more "
+    "evidence items from different tasks support it. Say none for one task's quirk, for a rule the AGENTS.md "
+    "already says, and for a rule like one listed as removed: a person took those out. When new evidence supports "
+    "a kept candidate, cite it under that candidate instead of writing it again. Cite evidence by item number."
+)
+LEARN_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "supports": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "integer"}, "items": {"type": "array", "items": {"type": "integer"}}},
+                "required": ["id", "items"],
+            },
+        },
+        "new": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}, "items": {"type": "array", "items": {"type": "integer"}}},
+                "required": ["text", "items"],
+            },
+        },
+    },
+    "required": ["supports", "new"],
+}
+KEEP_SYSTEM = (
+    "You read a repository's AGENTS.md and a list of rules. For each rule, say whether the file still says it, "
+    "in any words. A rule the file says in other words is still said. A rule the file leaves out is not."
+)
+KEEP_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"said": {"type": "array", "items": {"type": "integer"}}},
+    "required": ["said"],
+}
+
+# One structured model call: (work, system, prompt, schema) -> the answer's data.
+Ask = Callable[[work.Work, str, str, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+@cache
+def _filed() -> dict[str, Any]:
+    return json.loads(sizing.PLANNER_CONFIG_PATH.read_text(encoding="utf-8"))["lessons"]
+
+
+def settings() -> dict[str, Any]:
+    """config/planner.json's lessons, with the model the AI models configuration names for the write job."""
+    from meta_harness.config import ai_models
+
+    return ai_models.with_model("write", _filed())
+
+
+def check_settings() -> None:
+    """Raises RuntimeError naming what is wrong with config/planner.json's lessons."""
+    name = sizing.PLANNER_CONFIG_PATH.name
+    try:
+        config = settings()
+    except (OSError, ValueError, KeyError) as err:
+        raise RuntimeError(f"{name}: no lessons settings ({err})") from err
+    for key in ("engine", "model"):
+        if not isinstance(config.get(key), str) or not config[key]:
+            raise RuntimeError(f"{name}: lessons.{key} must name one")
+    for key in ("max_response_tokens", "item_chars"):
+        value = config.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise RuntimeError(f"{name}: lessons.{key} must be a positive whole number")
+
+
+async def _ask(asking: work.Work, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
+    config = settings()
+    answer = await ai.ask(
+        asking,
+        "write",
+        f"{config['engine']}:{config['model']}",
+        system,
+        prompt,
+        schema,
+        max_tokens=int(config["max_response_tokens"]),
+        purpose="lessons",
+    )
+    data = answer.raw.get("data")
+    if answer.raw.get("finish_reason") != "complete" or not isinstance(data, dict):
+        raise RuntimeError(f"the model did not finish ({answer.raw.get('finish_reason')})")
+    return data
+
+
+def _session() -> Any:
+    return db.session(work.Work.for_deployment("the rules Muxxy learns for a repo's AGENTS.md"), autocommit=True)
+
+
+def seen(repo: str, blob: str, text: str) -> list[dict[str, Any]]:
+    """Keeps the repo's AGENTS.md as a coding run read it, and returns the rules waiting to go into it."""
+    with _session() as conn:
+        conn.execute(
+            "INSERT INTO planner.repo_guidance (repo, blob, text) VALUES (%s, %s, %s) ON CONFLICT (repo) DO UPDATE "
+            "SET blob = EXCLUDED.blob, text = EXCLUDED.text, seen_at = now()",
+            (repo, blob, text),
+        )
+        rows = conn.execute(
+            "SELECT id, text FROM planner.repo_rule WHERE repo = %s AND status = 'rule' ORDER BY id", (repo,)
+        ).fetchall()
+    return [{"id": row[0], "text": row[1]} for row in rows]
+
+
+def take(repo: str, task_id: str, ids: list[int]) -> list[dict[str, Any]]:
+    """Proposes these waiting rules with the task whose run adds them to AGENTS.md. Returns the ones it took: a
+    rule another task took first is not taken twice."""
+    with _session() as conn:
+        rows = conn.execute(
+            "UPDATE planner.repo_rule SET status = 'proposed', proposed_task = %s, updated_at = now() "
+            "WHERE repo = %s AND id = ANY(%s) AND status = 'rule' RETURNING id, text",
+            (task_id, repo, ids),
+        ).fetchall()
+    return [{"id": row[0], "text": row[1]} for row in sorted(rows)]
+
+
+def _rules(conn: Any, repo: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT id, text, status, events, tasks, proposed_task FROM planner.repo_rule WHERE repo = %s ORDER BY id",
+        (repo,),
+    ).fetchall()
+    keys = ("id", "text", "status", "events", "tasks", "proposed_task")
+    return [dict(zip(keys, row, strict=True)) for row in rows]
+
+
+def _evidence(events: Any, since: datetime) -> list[dict[str, Any]]:
+    """Each review finding and each message to a task since then: {task_id, kind, text}."""
+    found: list[dict[str, Any]] = []
+    position = 0
+    while True:
+        page = events.read(position, READ_PAGE, event_type=EVIDENCE_TYPES, since=since.isoformat()).get("events") or []
+        for event in page:
+            position = max(position, int(event.get("position") or 0))
+            task_id = str(event.get("task_id") or "")
+            data = event.get("payload") or {}
+            if not task_id:
+                continue
+            if event.get("event_type") == "operator_message" and str(data.get("text") or "").strip():
+                found.append({"task_id": task_id, "kind": "a person's message to the task", "text": data["text"]})
+            for finding in data.get("findings") or [] if event.get("event_type") == "review_submitted" else []:
+                body = str((finding or {}).get("body") or "").strip()
+                if body:
+                    where = str(finding.get("path") or "")
+                    found.append(
+                        {"task_id": task_id, "kind": "a review finding", "text": f"{where}: {body}" if where else body}
+                    )
+        if len(page) < READ_PAGE:
+            return found
+
+
+def _learn_prompt(guidance: str, rules: list[dict[str, Any]], items: list[dict[str, Any]], chars: int) -> str:
+    kept = [{"id": r["id"], "rule": r["text"]} for r in rules if r["status"] != "removed"]
+    removed = [r["text"] for r in rules if r["status"] == "removed"]
+    listed = [
+        {"item": n, "task": item["task_id"], "kind": item["kind"], "text": item["text"][:chars]}
+        for n, item in enumerate(items, start=1)
+    ]
+    return "\n".join(
+        [
+            "--- the repository's AGENTS.md ---",
+            guidance.strip() or "(none)",
+            "--- end ---",
+            "Kept candidates and rules:",
+            json.dumps(kept, indent=1),
+            "Removed by a person, never to say again:",
+            json.dumps(removed, indent=1),
+            "Evidence:",
+            json.dumps(listed, indent=1),
+        ]
+    )
+
+
+def _apply(conn: Any, repo: str, goal_id: str, answer: dict[str, Any], items: list[dict], rules: list[dict]) -> None:
+    """Counts the evidence the model cited under each candidate, adds its new ones, and makes a rule of each
+    candidate seen often enough. Item numbers it made up are ignored, and a removed rule never comes back."""
+
+    def cited(numbers: Any) -> list[dict[str, Any]]:
+        return [items[n - 1] for n in dict.fromkeys(numbers or []) if isinstance(n, int) and 1 <= n <= len(items)]
+
+    removed = {r["text"].strip().lower() for r in rules if r["status"] == "removed"}
+    known = {r["id"] for r in rules if r["status"] != "removed"}
+    for support in answer.get("supports") or []:
+        found = cited(support.get("items"))
+        if support.get("id") in known and found:
+            conn.execute(
+                "UPDATE planner.repo_rule SET events = events + %s, tasks = ARRAY(SELECT DISTINCT unnest(tasks || "
+                "%s::text[])), updated_at = now() WHERE id = %s",
+                (len(found), [i["task_id"] for i in found], support["id"]),
+            )
+    for new in (answer.get("new") or [])[:MAX_NEW]:
+        text = " ".join(str(new.get("text") or "").split())[:500]
+        found = cited(new.get("items"))
+        if not text or not found or text.lower() in removed:
+            continue
+        conn.execute(
+            "INSERT INTO planner.repo_rule (repo, text, events, tasks, goal_id) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (repo, text) DO NOTHING",
+            (repo, text, len(found), sorted({i["task_id"] for i in found}), goal_id),
+        )
+    conn.execute(
+        "UPDATE planner.repo_rule SET status = 'rule', updated_at = now() WHERE repo = %s AND status = 'candidate' "
+        "AND events >= %s AND cardinality(tasks) >= %s",
+        (repo, MIN_EVENTS, MIN_TASKS),
+    )
+
+
+async def learn(events: Any, tasks: Any, ask: Ask = _ask, now: datetime | None = None) -> None:
+    """Learns from the day's work in each repo a coding run has read, once a day per repo. The goal whose tasks
+    gave most of a repo's evidence pays for its call."""
+    now = now or datetime.now(UTC)
+    with _session() as conn:
+        due = conn.execute(
+            "SELECT repo, text, learned_at FROM planner.repo_guidance WHERE learned_at IS NULL OR learned_at < %s",
+            (now - LEARN_EVERY,),
+        ).fetchall()
+    if not due:
+        return
+    oldest = min((row[2] or now - LEARN_EVERY) for row in due)
+    items = await asyncio.to_thread(_evidence, events, oldest)
+    owners: dict[str, dict[str, Any]] = {}
+    for item in items:
+        if item["task_id"] not in owners:
+            try:
+                owners[item["task_id"]] = await asyncio.to_thread(tasks.get, item["task_id"])
+            except Exception as err:  # noqa: BLE001 - a task that cannot be read gives no evidence
+                log.warning("lessons: task %s could not be read: %s", item["task_id"], err, extra={"problem": "work"})
+                owners[item["task_id"]] = {}
+    config = settings()
+    for repo, guidance, learned_at in due:
+        mine = [i for i in items if str(owners[i["task_id"]].get("repo") or "").lower() == repo.lower()][-MAX_ITEMS:]
+        if len({i["task_id"] for i in mine}) >= MIN_TASKS:
+            goals = [str(owners[i["task_id"]].get("goal_id") or "") for i in mine]
+            goal_id = max(set(goals), key=goals.count)
+            try:
+                await _learn_repo(repo, guidance, goal_id, mine, ask, int(config["item_chars"]))
+            except Exception as err:  # noqa: BLE001 - the repo is tried again next pass; the others go on
+                log.warning("lessons: could not learn from %s's work: %s", repo, err, extra={"problem": "work"})
+                continue
+        with _session() as conn:
+            conn.execute("UPDATE planner.repo_guidance SET learned_at = %s WHERE repo = %s", (now, repo))
+
+
+async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict], ask: Ask, chars: int) -> None:
+    with _session() as conn:
+        rules = _rules(conn, repo)
+        goal = store.get(conn, goal_id) if goal_id else None
+    if goal is None:
+        log.warning("lessons: %s's evidence names no goal to pay for it", repo, extra={"problem": "work"})
+        return
+    with work.Work.for_goal(goal).run():
+        answer = await ask(work.current(), LEARN_SYSTEM, _learn_prompt(guidance, rules, items, chars), LEARN_SCHEMA)
+    with _session() as conn:
+        _apply(conn, repo, goal_id, answer, items, rules)
+
+
+async def check_kept(tasks: Any, ask: Ask = _ask) -> None:
+    """Marks each rule Muxxy added kept or removed, by what the repo's AGENTS.md says now. Asked when the file
+    changed since the last check, or when a task that proposed rules has merged."""
+    with _session() as conn:
+        repos = conn.execute(
+            "SELECT g.repo, g.blob, g.text, g.checked_blob, g.seen_at FROM planner.repo_guidance g WHERE EXISTS (SELECT 1 FROM "
+            "planner.repo_rule r WHERE r.repo = g.repo AND r.status IN ('proposed', 'kept'))"
+        ).fetchall()
+    for repo, blob, text, checked, seen_at in repos:
+        try:
+            await _check_repo(repo, blob, text, checked, seen_at, tasks, ask)
+        except Exception as err:  # noqa: BLE001 - checked again next pass
+            log.warning("lessons: could not check %s's AGENTS.md: %s", repo, err, extra={"problem": "work"})
+
+
+async def _check_repo(
+    repo: str, blob: str, text: str, checked: str | None, seen_at: datetime, tasks: Any, ask: Ask
+) -> None:
+    """Judges the repo's kept rules, and the rules of each merged task once a coding run has read the file since
+    that merge: a copy read before it cannot hold the task's lines yet."""
+    with _session() as conn:
+        rules = [r for r in _rules(conn, repo) if r["status"] in ("proposed", "kept")]
+    merged: list[dict[str, Any]] = []
+    for rule in [r for r in rules if r["status"] == "proposed"]:
+        task = await asyncio.to_thread(tasks.get, rule["proposed_task"]) or {}
+        status = str(task.get("status") or "")
+        if status in UNMERGED:
+            with _session() as conn:
+                conn.execute(
+                    "UPDATE planner.repo_rule SET status = 'rule', proposed_task = NULL, updated_at = now() "
+                    "WHERE id = %s AND status = 'proposed'",
+                    (rule["id"],),
+                )
+        elif status == "closed" and _after(seen_at, task.get("updated_at")):
+            merged.append(rule)
+    judged = [r for r in rules if r["status"] == "kept"] + merged
+    if not judged or (blob == checked and not merged):
+        return
+    goal_id = next((r for r in _goal_rows(repo) if r), "")
+    with _session() as conn:
+        goal = store.get(conn, goal_id) if goal_id else None
+    asking = work.Work.for_goal(goal) if goal else work.Work.for_deployment("checking the rules in a repo's AGENTS.md")
+    listed = json.dumps([{"id": r["id"], "rule": r["text"]} for r in judged], indent=1)
+    prompt = f"--- AGENTS.md ---\n{text.strip() or '(none)'}\n--- end ---\nRules:\n{listed}"
+    with asking.run():
+        answer = await ask(work.current(), KEEP_SYSTEM, prompt, KEEP_SCHEMA)
+    said = {n for n in answer.get("said") or [] if isinstance(n, int)}
+    with _session() as conn:
+        for rule in judged:
+            status = "kept" if rule["id"] in said else "removed"
+            conn.execute(
+                "UPDATE planner.repo_rule SET status = %s, updated_at = now() WHERE id = %s", (status, rule["id"])
+            )
+        conn.execute("UPDATE planner.repo_guidance SET checked_blob = %s WHERE repo = %s", (blob, repo))
+
+
+def _after(seen_at: datetime, ended: Any) -> bool:
+    """Whether the file was read after the task ended."""
+    try:
+        at = datetime.fromisoformat(str(ended))
+    except ValueError:
+        return False
+    return seen_at > (at if at.tzinfo else at.replace(tzinfo=UTC))
+
+
+def _goal_rows(repo: str) -> list[str]:
+    """The goals whose work taught the repo's rules, newest rule first: the first pays for the check."""
+    with _session() as conn:
+        rows = conn.execute(
+            "SELECT goal_id FROM planner.repo_rule WHERE repo = %s AND goal_id IS NOT NULL ORDER BY updated_at DESC",
+            (repo,),
+        ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+async def turn(events: Any, tasks: Any) -> None:
+    """One pass: learn from each repo's day of work, then check the rules Muxxy added."""
+    try:
+        await learn(events, tasks)
+    except errors.MuxxyError as err:
+        log.warning("lessons: the day's evidence could not be read: %s", err, extra={"problem": "work"})
+    await check_kept(tasks)

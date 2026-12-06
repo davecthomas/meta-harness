@@ -40,6 +40,25 @@ ADD = (
     "summary.\n"
     "--- end of the repository's guidance ---"
 )
+
+
+def write_ask(missing: bool, rules: list[str]) -> str:
+    """What a coding run is asked to write into AGENTS.md: the file itself when the repo has none, and the rules
+    Muxxy learned from earlier work there."""
+    if not rules:
+        return ADD if missing else ""
+    lines = [ADD.removesuffix("--- end of the repository's guidance ---").rstrip()] if missing else []
+    if not missing:
+        lines.append("--- rules to add to the repository's AGENTS.md ---")
+    lines += [
+        "Muxxy learned these rules from earlier work in this repository. Add each one to AGENTS.md in your change, "
+        "in the file's own words and style, where it fits. List the rules you added in your summary.",
+        *(f"- {rule}" for rule in rules),
+        "--- end of the repository's guidance ---",
+    ]
+    return "\n".join(lines)
+
+
 # How long a task keeps the claim to add a repo's AGENTS.md, when its pull request has not merged it yet.
 CLAIM_HOURS = 24
 
@@ -72,6 +91,9 @@ class Guidance:
     left_out: list[str] = field(default_factory=list)
     cut: list[str] = field(default_factory=list)
     text: str = ""
+    # The root file as read, for the planner's check of the rules Muxxy added to it. Empty when there is none.
+    root_blob: str = ""
+    root_text: str = ""
 
     def record(self, run_id: str) -> dict:
         """The run_guidance event's payload: what the run was given, so anyone can see it afterwards."""
@@ -135,6 +157,8 @@ async def read(git: Git, prompt: str) -> Guidance:
             found.cut.append(path)
         room -= len(data)
         texts[path] = data.decode(errors="ignore")
+        if path == root:
+            found.root_blob, found.root_text = blobs[path], texts[path]
     # Written root first, then from the folder farthest from the task's paths to the nearest, so the file that
     # speaks for the nearest folder comes last.
     order = sorted(texts, key=lambda path: (path != root, path.count("/")))

@@ -6,7 +6,8 @@ import uuid
 import pytest
 
 from meta_harness import db, migrations
-from meta_harness.run_service import guidance
+from meta_harness.run_service import activities, guidance
+from meta_harness.run_service.shared import Candidate, HarnessRequest
 from meta_harness.run_service.security_review import TEMPLATE as SECURITY_TEMPLATE
 from meta_harness.run_service.workflows import REPO_TEMPLATE, adds_guidance
 
@@ -64,3 +65,43 @@ def test_only_a_coding_run_adds_the_file(repo, kind, template, adds):
 def test_the_ask_says_what_the_file_holds_and_to_name_it():
     assert "Add a short AGENTS.md" in guidance.ADD
     assert "Name the new file in your summary" in guidance.ADD
+
+
+class Planner:
+    """The planner's repo guidance routes: one rule waits, and a take hands it to the first task."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple] = []
+
+    def repo_guidance_seen(self, repo: str, blob: str, text: str) -> list[dict]:
+        self.seen.append((repo, blob, text))
+        return [{"id": 7, "text": "Run make check."}]
+
+    def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
+        return [{"id": 7, "text": "Run make check."}] if ids == [7] else []
+
+
+def _coding_run(adds: bool = True) -> HarnessRequest:
+    candidate = Candidate(label="x", profile_name="pi-lean", engine="claude", model="m", profile={})
+    return HarnessRequest(
+        run_id="t-1:run-1", prompt="p", candidate=candidate, repo="o/r", task_id="t-1", adds_guidance=adds
+    )
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(monkeypatch, claimed):
+    planner = Planner()
+    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
+    monkeypatch.setattr(activities.clients, "planner", lambda: planner)
+    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id: claimed)
+    found = guidance.Guidance(base="b", files=[{"path": "AGENTS.md", "blob": "x"}], root_blob="x", root_text="# Rules")
+
+    asked = await activities._ask_to_write("[t]", _coding_run(), found)
+
+    assert planner.seen == [("o/r", "x", "# Rules")], "the planner is told the file the run read"
+    assert ("- Run make check." in asked) is claimed
+
+
+async def test_a_run_that_adds_nothing_does_not_tell_the_planner(monkeypatch):
+    monkeypatch.setattr(activities.clients, "planner", lambda: pytest.fail("not asked"))
+    assert await activities._ask_to_write("[t]", _coding_run(adds=False), guidance.Guidance()) == ""
