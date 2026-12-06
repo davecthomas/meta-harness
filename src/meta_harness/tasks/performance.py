@@ -25,7 +25,7 @@ events each time (tasks/reviewers.py reads them the same way).
 """
 
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from statistics import median
 from typing import Any
@@ -39,6 +39,19 @@ def _at(time_utc: Any) -> datetime | None:
         return datetime.fromisoformat(str(time_utc).replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+def first_record(events: list[dict]) -> str | None:
+    """The date (UTC) of the earliest event the page reads, or None with no event."""
+    times = [at for at in (_at(e.get("time_utc")) for e in events) if at]
+    if not times:
+        return None
+    return (
+        min(t if t.tzinfo else t.replace(tzinfo=timezone.utc) for t in times)
+        .astimezone(timezone.utc)
+        .date()
+        .isoformat()
+    )
 
 
 def _usd(value: Any) -> Decimal:
