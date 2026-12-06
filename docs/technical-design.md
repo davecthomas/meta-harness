@@ -1362,6 +1362,12 @@ These control spending and base repair:
   nothing, and each task's limit is `max_task_usd`. If the policy can't be read, Muxxy uses `block` and the default
   ceilings.
 - **`merge_wait_minutes`:** 0 turns off base repair. Any higher value turns it on. Merges never wait for it.
+- **Run folders:** the worker deletes `runs/<task>` (`run_service/run_folders.py`) once the task has ended and nothing
+  in the folder has changed for `closed_run_days` (2, closed or canceled), `failed_run_days` (7) or
+  `egress_check_run_days` (2, the egress check's folders). A bad value falls back to its default
+  (`fallback.py`) and is reported. A task that is queued, blocked, running, taken over, ready or review_unresolved
+  keeps its folder. Each pass logs an error problem when the data disk is below 15% free, naming the space left and
+  the largest run folders. A run's own disk limit is unchanged (VL-14411).
 
 ## Run lifecycle
 

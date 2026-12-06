@@ -23,7 +23,7 @@ from temporalio.worker import Worker
 
 from meta_harness import charter, fallback, local_repos
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.run_service import events, provenance_headers, routing
+from meta_harness.run_service import events, provenance_headers, routing, run_folders
 from meta_harness import logs
 from meta_harness.logs import JournalFormatter
 from meta_harness.run_service.activities import (
@@ -185,7 +185,9 @@ async def main() -> None:
         loop.add_signal_handler(signum, stop.set)
     async with worker:
         print(f"[worker] polling task queue {TASK_QUEUE} on {TEMPORAL_ADDRESS}", flush=True)
+        sweeping = asyncio.create_task(run_folders.loop())
         await stop.wait()
+        sweeping.cancel()
         print("[worker] shutting down", flush=True)
     # Send the events still in the outbox before the process ends.
     events.close()
