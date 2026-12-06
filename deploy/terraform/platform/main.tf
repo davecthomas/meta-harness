@@ -358,10 +358,12 @@ import {
   id = "projects/${var.project}/secrets/TYPESAFE_API_KEY"
 }
 
-# The Google Cloud bill, which the billing account's standard usage cost export writes here daily. Turning the
-# export on is the billing account's setting, made once in the console (Billing, Billing export); Google then
+# Where the billing account's usage cost export may write the Google Cloud bill. Turning the export on is the
+# billing account's setting (Billing, Billing export), and an account sends it to one dataset only: one that
+# already exports elsewhere shares a view instead (deploy/README.md, Cloud costs). With the export here, Google
 # creates the table gcp_billing_export_v1_<billing account> in this dataset. The VM's cost service reads it
-# (src/meta_harness/costs/cloud_source.py): it lists the dataset's tables and runs queries.
+# (src/meta_harness/costs/cloud_source.py): it lists the dataset's tables, and it runs its queries in this
+# project wherever the table or view is.
 resource "google_bigquery_dataset" "billing_export" {
   dataset_id  = "billing_export"
   location    = "US"

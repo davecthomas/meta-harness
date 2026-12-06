@@ -4,6 +4,7 @@ The series math runs alone. The harvests and the API run against Postgres with f
 the Task API and BigQuery: no model, no Google Cloud.
 """
 
+import json
 import logging
 import uuid
 from datetime import date
@@ -20,6 +21,8 @@ from meta_harness.costs import cloud_source, model_source, series, store
 from meta_harness.planner.service import create_app
 
 OPERATOR = {"Authorization": "Bearer op-key"}
+# The deployment's own project, whose rows of a shared billing account's bill are its costs.
+OWN_PROJECT = "muxxy-prod"
 SERVICE = {"Authorization": "Bearer svc-key"}
 
 
@@ -253,6 +256,7 @@ def test_cloud_cost_is_read_from_the_billing_export_and_restated_days_replace_wh
         rows = [{"f": [{"v": d}, {"v": s}, {"v": u}]} for d, s, u in bill]
         return httpx.Response(200, json={"jobComplete": True, "rows": rows})
 
+    monkeypatch.setenv(cloud_source.PROJECT_SETTING, OWN_PROJECT)
     with db.connect(autocommit=True) as conn:
         assert cloud_source.harvest(conn, date(2026, 11, 11), httpx.MockTransport(bigquery)) == 0, "no export named"
         monkeypatch.setenv(cloud_source.SETTING, "billing-proj.billing.gcp_billing_export_v1_ABC")
@@ -282,6 +286,7 @@ def test_named_by_its_dataset_the_export_table_is_found_in_it(clean, monkeypatch
         )
 
     monkeypatch.setenv(cloud_source.SETTING, "meta-harness-prod.billing_export")
+    monkeypatch.setenv(cloud_source.PROJECT_SETTING, OWN_PROJECT)
     with db.connect(autocommit=True) as conn:
         with pytest.raises(cloud_source.CloudCostError, match="has no billing export table") as missing:
             cloud_source.harvest(conn, date(2026, 11, 11), httpx.MockTransport(bigquery))
@@ -363,9 +368,90 @@ def test_a_dataset_holding_only_the_detailed_export_table_resolves_to_it(clean, 
     asked: list[str] = []
     tables = ["some_other_table", "gcp_billing_export_resource_v1_ABC"]
     monkeypatch.setenv(cloud_source.SETTING, "meta-harness-prod.billing_export")
+    monkeypatch.setenv(cloud_source.PROJECT_SETTING, OWN_PROJECT)
     with db.connect(autocommit=True) as conn:
         assert cloud_source.harvest(conn, date(2026, 11, 11), _bigquery_with(tables, asked)) == 1
     assert "FROM `meta-harness-prod.billing_export.gcp_billing_export_resource_v1_ABC`" in asked[0]
+
+
+def _bigquery_recording(tables: list[str], requests: list[tuple[str, str, dict]]):
+    """A fake BigQuery that records each request as (method, path, body) and answers one day's cost."""
+
+    def bigquery(request: httpx.Request) -> httpx.Response:
+        if "metadata" in request.url.host:
+            return httpx.Response(200, json={"access_token": "t"})
+        body = json.loads(request.content) if request.content else {}
+        requests.append((request.method, request.url.path, body))
+        if request.method == "GET":
+            return httpx.Response(200, json={"tables": [{"tableReference": {"tableId": t}} for t in tables]})
+        return httpx.Response(
+            200, json={"jobComplete": True, "rows": [{"f": [{"v": "2026-11-10"}, {"v": "Cloud Run"}, {"v": "0.3"}]}]}
+        )
+
+    return httpx.MockTransport(bigquery)
+
+
+def _parameters(body: dict) -> dict[str, str]:
+    return {p["name"]: p["parameterValue"]["value"] for p in body["queryParameters"]}
+
+
+def test_the_query_keeps_only_the_deployments_own_project_of_a_shared_billing_account(clean, monkeypatch):
+    """A usage cost export holds every project on the billing account: only this deployment's rows are its costs."""
+    requests: list[tuple[str, str, dict]] = []
+    monkeypatch.setenv(cloud_source.SETTING, f"{OWN_PROJECT}.billing_export.gcp_billing_export_v1_ABC")
+    monkeypatch.setenv(cloud_source.PROJECT_SETTING, OWN_PROJECT)
+    with db.connect(autocommit=True) as conn:
+        assert cloud_source.harvest(conn, date(2026, 11, 11), _bigquery_recording([], requests)) == 1
+
+    [(method, path, body)] = requests
+    assert method == "POST" and path == f"/bigquery/v2/projects/{OWN_PROJECT}/queries"
+    assert "project.id = @project" in body["query"] and body["parameterMode"] == "NAMED"
+    assert _parameters(body) == {"project": OWN_PROJECT, "first": "2026-10-01"}
+    assert "'" not in body["query"].split("WHERE", 1)[1], "values go in as parameters, never into the query's text"
+
+
+def test_a_view_in_another_project_is_queried_from_the_deployments_project(clean, monkeypatch):
+    """The billing team shares a view of this deployment's costs from its own project. The VM may run queries
+    only in its own project, so the query runs there and reads the view across projects."""
+    requests: list[tuple[str, str, dict]] = []
+    monkeypatch.setenv(cloud_source.SETTING, "billing-team.shared_costs.muxxy_costs")
+    monkeypatch.setenv(cloud_source.PROJECT_SETTING, OWN_PROJECT)
+    with db.connect(autocommit=True) as conn:
+        assert cloud_source.harvest(conn, date(2026, 11, 11), _bigquery_recording([], requests)) == 1
+
+    [(method, path, body)] = requests
+    assert method == "POST" and path == f"/bigquery/v2/projects/{OWN_PROJECT}/queries"
+    assert "FROM `billing-team.shared_costs.muxxy_costs`" in body["query"]
+    assert _parameters(body)["project"] == OWN_PROJECT
+
+    # Named by its dataset in the other project: the tables are listed there, and the query still runs here.
+    requests.clear()
+    monkeypatch.setenv(cloud_source.SETTING, "billing-team.billing_export")
+    with db.connect(autocommit=True) as conn:
+        cloud_source.harvest(conn, date(2026, 11, 11), _bigquery_recording(["gcp_billing_export_v1_ABC"], requests))
+    assert [(m, p) for m, p, _ in requests] == [
+        ("GET", "/bigquery/v2/projects/billing-team/datasets/billing_export/tables"),
+        ("POST", f"/bigquery/v2/projects/{OWN_PROJECT}/queries"),
+    ]
+    assert "FROM `billing-team.billing_export.gcp_billing_export_v1_ABC`" in requests[1][2]["query"]
+
+
+def test_a_named_export_without_the_deployments_project_stops_the_service_naming_it(monkeypatch):
+    monkeypatch.delenv(cloud_source.SETTING, raising=False)
+    monkeypatch.delenv(cloud_source.PROJECT_SETTING, raising=False)
+    costs_api.check_settings()  # no export named: no project needed
+
+    monkeypatch.setenv(cloud_source.SETTING, "billing-team.shared_costs.muxxy_costs")
+    with pytest.raises(RuntimeError, match="MH_PROJECT is not set") as unset:
+        costs_api.check_settings()
+    assert "Set MH_PROJECT to the deployment's project id" in str(unset.value)
+
+    monkeypatch.setenv(cloud_source.PROJECT_SETTING, "Not A Project")
+    with pytest.raises(RuntimeError, match="MH_PROJECT is 'Not A Project', not a project id"):
+        costs_api.check_settings()
+
+    monkeypatch.setenv(cloud_source.PROJECT_SETTING, OWN_PROJECT)
+    costs_api.check_settings()
 
 
 def test_a_missing_export_table_is_warned_of_once_an_hour_and_again_at_once_after_a_read(clean, monkeypatch, caplog):
@@ -374,6 +460,7 @@ def test_a_missing_export_table_is_warned_of_once_an_hour_and_again_at_once_afte
     real = cloud_source.harvest
     monkeypatch.setattr(cloud_source, "harvest", lambda conn, today: real(conn, today, _bigquery_with(tables, asked)))
     monkeypatch.setenv(cloud_source.SETTING, "meta-harness-prod.billing_export")
+    monkeypatch.setenv(cloud_source.PROJECT_SETTING, OWN_PROJECT)
     clock = [1000.0]
     warned: dict[str, tuple[str, float]] = {}
 

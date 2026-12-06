@@ -93,6 +93,37 @@ The second reads the token from the clipboard, so it is never typed or
 shown. With no value in either, the deployment has no Jira sign-in, and
 Configuration, Issue trackers says which is missing.
 
+## Cloud costs
+
+The Performance page's Google Cloud costs come from the billing account's
+usage cost export in BigQuery (`src/meta_harness/costs/cloud_source.py`).
+The export holds every project on the billing account; the cost service keeps
+the rows of the deployment's own project and runs its queries in that
+project. The VM's service account (`mh-vm-sa@<project>.iam.gserviceaccount.com`)
+may run queries there and read the project's `billing_export` dataset; the
+platform stack grants both. The export needs the BigQuery API, which the
+stack turns on, and no other.
+
+A billing account sends each type of export to one dataset only, so what the
+billing team does depends on where the account's usage cost export goes now:
+
+| Where the export goes | What the billing team does | What the deployment sets |
+|---|---|---|
+| Nowhere yet | In Billing, Billing export, turns on Standard usage cost (or Detailed usage cost) to the dataset `billing_export` in the deployment's project. Google creates the table within a day. The dataset then holds every project's costs on the account. | Nothing: this is the default. |
+| Another dataset (the company's own export) | Leaves the export where it is. Creates a view in its own project that keeps the deployment's rows, `SELECT * FROM <export table> WHERE project.id = '<project>'`, authorizes the view on the export's dataset (Sharing, Authorize views), and grants the VM's service account BigQuery Data Viewer on the view. | The secret `MH_BILLING_EXPORT_TABLE`, as `<their project>.<dataset>.<view>`. |
+| Another dataset, readable as it is | Grants the VM's service account BigQuery Data Viewer on the export's dataset. The VM can then read every project's costs on the account; the page still shows only the deployment's. | The secret `MH_BILLING_EXPORT_TABLE`, as `<their project>.<dataset>`, or the export's table in it. |
+
+A view keeps the export's columns the query reads: `usage_start_time`,
+`service.description`, `cost`, `credits` and `project.id`. Give the secret its
+value, then deploy:
+
+    printf '%s' 'billing-project.shared_costs.muxxy_costs' | gcloud secrets versions add MH_BILLING_EXPORT_TABLE --data-file=- --project <project>
+
+With no value in it, the VM reads `<project>.billing_export`. A value that is
+not `<project>.<dataset>` or `<project>.<dataset>.<table or view>` stops the
+planner at startup, naming the setting, as does a deployment that names an
+export but not its own project (`MH_PROJECT`, which the VM sets).
+
 ## What stays out of the repo
 
 The repo is public, so nothing that identifies a person or an account is in
