@@ -78,6 +78,10 @@ def main(origin: str) -> None:
         plan = shown.get("plan")
         if plan and plan.get("invalid"):
             stop(f"the plan cannot be approved: {plan['invalid']}")
+        # The planning task saves its drafts one at a time, so a plan has drafts before the task ends, and the
+        # planner refuses an approval until it has (409 "still drafting"). The plan is done once no task drafts it.
+        if shown.get("planning_task_id"):
+            return None
         return plan if plan and plan.get("drafts") else None
 
     plan = wait("the planning task's plan", PLAN_SECONDS, planned)
