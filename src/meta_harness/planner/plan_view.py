@@ -85,7 +85,10 @@ def glance(goal: dict, plan: dict, by_size: dict[str, str], parallel: int | None
         "repos": sorted({d["repo"] for d in drafts if d.get("repo")}),
         "may_spend_usd": None if unsized or not drafts else str(may_spend.quantize(Decimal("0.01"))),
         "budget_usd": None if goal.get("max_usd") is None else str(goal["max_usd"]),
-        "can_start": min(waiting_for_nothing, parallel) if parallel else waiting_for_nothing,
+        # Only while the plan is being decided: once the goal is past planning its tasks say what runs.
+        "can_start": (min(waiting_for_nothing, parallel) if parallel else waiting_for_nothing)
+        if goal.get("status") == "planning"
+        else None,
         "open_questions": len(plan.get("gaps") or []),
         "unsized": unsized,
     }

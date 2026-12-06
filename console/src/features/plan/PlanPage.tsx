@@ -31,6 +31,7 @@ const STATE_NAMES: Record<PlanAsk["state"], string> = {
   asks: "Needs your answer",
   ready: "Ready to approve",
   approved: "Approved",
+  not_approved: "Not approved",
 };
 const STATE_COLORS: Partial<Record<PlanAsk["state"], string>> = { ready: "teal", approved: "teal", cannot_approve: "red", asks: "orange", incomplete: "yellow", fix_waiting: "yellow", choosing: "yellow" };
 
@@ -116,7 +117,7 @@ export function Glance({ glance }: { glance: PlanGlance }) {
   const parts = [
     `${glance.tasks} task${glance.tasks === 1 ? "" : "s"}${glance.unsized ? ` (${glance.unsized} with no size yet)` : ""} in ${repos}`,
     known ? `may spend up to ${dollars(glance.may_spend_usd)}${budget}` : `the spend limit shows once every task has a size${glance.budget_usd ? `; your budget is ${dollars(glance.budget_usd)}` : ""}`,
-    `${glance.can_start} can start right away`,
+    ...(glance.can_start === null ? [] : [`${glance.can_start} can start right away`]),
   ];
   return (
     <Text size="sm" c={over ? "red" : "dimmed"} data-testid="plan-glance">{parts.join(" · ")}</Text>
