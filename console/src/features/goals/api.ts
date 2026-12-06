@@ -258,6 +258,8 @@ export interface IssueProgress {
   lifted_by?: string | null;
   held_buttons?: HeldButton[];
   held_said?: Served | null;
+  // What its run_anyway button says, named by the planner from its hold (planner/actions.py, RUN_LABELS).
+  run_label?: string | null;
   // The status it is in, the one its project needs, what the goal's owner chose for it, and whether it stays
   // where it is for that.
   tracker_status?: string | null;

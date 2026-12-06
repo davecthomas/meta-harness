@@ -1047,7 +1047,7 @@ def served(
 # what lifts it (planner/actions.py LIFTS). The hold's recorded reason names authors, paths and errors for the log,
 # and is served only as `raw`, which a page shows under Details. tests/planner/test_lifts.py fails a hold missing here.
 HELD: dict[str, Kind] = {
-    "size": Kind("Muxxy judged this issue too large for one pull request.", "Split it, or run it as one task."),
+    "size": Kind("Muxxy judged this issue too large for one pull request.", "Press Split, or Run as one task."),
     "gaps": Kind("This issue lacks parts its goal asks every issue to have.", "Edit the issue to add them."),
     "access": Kind(
         "This issue changes a workflow file, and Muxxy may not change one in its repo.",
@@ -1056,14 +1056,14 @@ HELD: dict[str, Kind] = {
     "outside": Kind("This issue waits on a system outside Muxxy.", "It starts once that system answers."),
     "reread": Kind(
         "Its author, who has no write access, changed this issue after it was read.",
-        "Read it again, then press Run anyway.",
+        "Read it again, then press Run as written.",
     ),
-    "outsider": Kind("Someone without write access opened this issue.", "Read it, then press Run anyway."),
+    "outsider": Kind("Someone without write access opened this issue.", "Read it, then press Run as written."),
     "no_repo": Kind("This issue does not say which of the goal's repos it is for.", "Edit the issue to name its repo."),
-    "copy": Kind("This issue is the same work as another issue in its goal.", "Remove the copy, or press Run anyway."),
+    "copy": Kind("This issue is the same work as another issue in its goal.", "Remove the copy, or press Run it too."),
     "after_plan": Kind(
         "This issue joined the goal after its plan was approved.",
-        "Press Run anyway to add it to the plan, or plan the goal again.",
+        "Press Add to plan, or plan the goal again.",
     ),
     "split": Kind("This issue was split into smaller issues.", "Its parts do its work, so nothing is needed here."),
     "by_plan": Kind("The plan split this issue into tasks.", "Its parts do its work, so nothing is needed here."),

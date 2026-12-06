@@ -347,7 +347,7 @@ def test_each_row_serves_the_one_status_its_card_node_and_table_row_show():
     [
         ({"task_id": "t1", "task_status": "failed"}, "Run again"),
         ({"held_reason": "it joined the goal after its plan was approved", "held_kind": "after_plan"}, "Add to plan"),
-        ({"held_reason": "it is a copy of #2", "held_kind": "copy"}, "Run as written"),
+        ({"held_reason": "it is a copy of #2", "held_kind": "copy"}, "Run it too"),
     ],
 )
 def test_a_set_aside_issue_s_button_names_what_it_does(fields, label):

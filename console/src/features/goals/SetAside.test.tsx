@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -45,16 +45,14 @@ test("each issue set aside is listed with why, and a stopped task is tried again
   expect(sent).toEqual([{ url: "/v1/goals/g-1/set-aside/retry", body: { ref: "github:o/r#1" } }]);
 });
 
-test("an issue held for a person says why before it runs, and that it reopens the goal", async () => {
+test("an issue held for a person runs on one press: its row already says why", async () => {
   const sent = serve();
   show("met");
   open();
+  expect(screen.getByText("It is the same work as #1.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Run as written: Copied one" }));
-  const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByText(/It is the same work as #1\..*This reopens the goal\./)).toBeTruthy();
-  expect(sent).toEqual([]);
-  fireEvent.click(dialog.getByRole("button", { name: "Run it" }));
-  await waitFor(() => expect(sent.length).toBe(1));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/goals/g-1/set-aside/retry", body: { ref: "github:o/r#2" } }]));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("each button names what it does, by why its issue was set aside", () => {
@@ -108,4 +106,19 @@ test("the list starts folded under its count, and a click opens and closes it", 
 
 test("an issue set aside is not among the ones that need someone", () => {
   expect(leftUnfinished([STUCK, { ...STUCK, set_aside: null }])).toEqual([{ ...STUCK, set_aside: null }]);
+});
+
+test("a held issue's row says the planner's sentence, which names the button beside it, and the button keeps its whole label", () => {
+  serve();
+  const text = "This issue joined the goal after its plan was approved. Press Add to plan, or plan the goal again.";
+  // The planner serves the hold's sentence at every voice.
+  const wordings = new Proxy({}, { get: () => text }) as Record<string, string>;
+  const said = { text, raw: "it joined the goal after its plan was approved (Run anyway)", kind: "held_after_plan", wordings, until: null, refs: [] };
+  const old = { ...LATE, set_aside: "it joined the goal after its plan was approved, so the plan does not cover it. Add it to the plan as it is (Run anyway), or plan the goal again", held_said: said };
+  show("active", [old]);
+  open();
+  expect(screen.getByText(/Press Add to plan, or plan the goal again\./)).toBeTruthy();
+  expect(screen.queryByText(/Run anyway/)).toBeNull();
+  const button = screen.getByRole("button", { name: "Add to plan: Late one" });
+  expect(button.style.flexShrink).toBe("0");
 });

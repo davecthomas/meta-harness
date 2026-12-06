@@ -957,7 +957,7 @@ def test_an_outsiders_issue_changed_after_an_operator_read_it_waits_to_be_read_a
     assert "service key" not in _task(tasks, ref)["description"]
     held = _shown(client, goal)[ref]["held_reason"]
     assert held.startswith("mallory, who has no write access") and "changed it after an operator read it." in held
-    assert "then use Run anyway" in held
+    assert "then press Run as written" in held
 
 
 def test_an_issue_that_changes_a_workflow_file_is_held_until_its_goals_access_may_push_one(world, monkeypatch):
@@ -1042,7 +1042,7 @@ def test_a_copy_of_an_issue_the_goal_already_has_is_held_naming_the_first_and_ma
     assert sorted(swept["held"]) == sorted([copy, third]) and _task(tasks, copy) is None and _task(tasks, third) is None
     held = _shown(client, goal)[copy]["held_reason"]
     assert held.startswith(f"it is the same work as #{tracker.issues[first].number}, which this goal already has")
-    assert "Remove this copy from the goal, or use Run anyway if both are meant" in held
+    assert "Remove this copy from the goal, or press Run it too if both are meant" in held
 
     # The same on the next sweep: the first is the original however often the goal is swept.
     again = _sweep(client, goal)
@@ -1093,7 +1093,7 @@ def test_an_outsiders_issue_waits_for_an_operator_and_its_task_carries_no_hidden
     assert swept["held"] == [ref] and _task(tasks, ref) is None
     assert sizer.calls == [], "an outsider's text is not sent to the sizer either"
     held = _shown(client, goal)[ref]["held_reason"]
-    assert held.startswith("opened by mallory, who has no write access") and "then use Run anyway" in held
+    assert held.startswith("opened by mallory, who has no write access") and "then press Run as written" in held
 
     ran = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": ref}, headers=OPERATOR)
     assert ran.status_code == 200, ran.text
