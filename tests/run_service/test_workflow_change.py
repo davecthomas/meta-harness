@@ -246,3 +246,16 @@ async def test_why_an_access_may_not_change_workflows_names_what_to_do(monkeypat
         with work.current().acting("dave@example.test").run():
             why = await code_host.why_no_workflows("o/r")
         assert (why == "") if not expected else expected in why
+
+
+async def test_a_local_action_change_is_held_like_a_workflow_change(origin, run_dir, access, monkeypatch):  # noqa: F811
+    action = ".github/actions/setup/action.yml"
+    workspace, _ = await _clone(origin, run_dir, monkeypatch)
+    _write(workspace, action, "name: setup\nruns:\n  using: composite\n")
+    person = Person()
+
+    with pytest.raises(code_host.ApprovalNeeded):
+        await _publish(origin, run_dir, person)
+    assert _branches(origin) == ["main"] and access.asked == []
+    assert person.asked[0].files == [action]
+    assert f"+++ b/{action}" in person.asked[0].diff
