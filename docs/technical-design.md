@@ -1044,10 +1044,11 @@ or again if another approval was running. Any other refusal leaves the plan for 
 
 ### Picking issues
 
-Pick issues finds issues by key or text. It loads a list of open issues once when it opens, without their
-descriptions, and keeps it while the console is open. The console matches keys and titles itself
-(`features/goals/findIssues.ts`). For Jira, the planner also keeps this list for each site, account and project, and
-the Label field uses it too. After 10 minutes, the planner still shows the kept list and reads the project again in the
+Pick issues finds issues by key or text. Its table lists what matches the typed or pasted text, and with nothing typed,
+the goal's own issues, the issues picked and those its label takes. It loads a list of open issues once when it opens,
+without their descriptions, and keeps it while the console is open. The console matches keys and titles itself
+(`features/goals/findIssues.ts`). For Jira, the planner also keeps this list for each site, account and project, and the
+Label field uses it too. After 10 minutes, the planner still shows the kept list and reads the project again in the
 background. If that fails, the picker says why and how old the list is (`JiraTracker.open_listing`).
 
 Descriptions are searched 300 ms after typing stops. Jira searches its own. For the other trackers, the planner reads
