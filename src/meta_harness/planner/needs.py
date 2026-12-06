@@ -237,6 +237,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
 
             with db.connect(autocommit=True) as conn:
                 rows = health_store.listed(conn)
+            health_now = None
             try:
                 health_now = health_settings.current()
                 how, auto = health_filing.mode(health_now), health_now.auto_start
@@ -248,7 +249,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             slots = health_fixing.slots_refusal() or ""
             # What a fix may spend, said in the ask whose button starts one; none while the settings stop a start.
             most = ""
-            if how != health_filing.OFF and not health_fixing.refusal(health_now):
+            if health_now is not None and how != health_filing.OFF and not health_fixing.refusal(health_now):
                 from meta_harness.health import starting as health_starting
 
                 most = f"up to ${health_starting.ceiling():,.0f}"
