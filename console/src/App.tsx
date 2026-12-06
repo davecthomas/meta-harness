@@ -38,6 +38,7 @@ import { AdminProvider } from "./components/Role";
 import { loadTrackers } from "./features/trackers/refs";
 import { KillSwitchBanner, KillSwitchButton } from "./components/KillSwitch";
 import { OutsideNotice } from "./components/Outside";
+import { NavResizeHandle, useNavWidth } from "./components/NavResize";
 import { TreeItem } from "./components/NavTree";
 import { NewVersion } from "./components/NewVersion";
 import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./components/ViewAs";
@@ -123,6 +124,7 @@ export function App() {
   const [opened, { toggle, close }] = useDisclosure();
   // On a wide screen the menu can be hidden, for more room on the page; the choice is kept for next time.
   const [hidden, setHidden] = useState(() => readHidden());
+  const [navWidth, setNavWidth] = useNavWidth();
   const toggleMenu = useCallback(() => setHidden((was) => keepHidden(!was)), []);
   // The key by its place on the keyboard, so the shortcut works whatever character a layout puts there.
   useHotkeys([["mod+backslash", toggleMenu, { usePhysicalKeys: true }]]);
@@ -201,7 +203,7 @@ export function App() {
   if (signIn) return <SignIn onSignedIn={signedIn} expired={expired} />;
 
   return (
-    <AppShell header={{ height: HEADER_HEIGHT + (view === "user" ? VIEW_BANNER_HEIGHT : 0) }} navbar={{ width: 300, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
+    <AppShell header={{ height: HEADER_HEIGHT + (view === "user" ? VIEW_BANNER_HEIGHT : 0) }} navbar={{ width: navWidth, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
       <AppShell.Header>
         {view === "user" && <ViewAsBanner />}
         <Group h={HEADER_HEIGHT} px="md" justify="space-between" wrap="nowrap">
@@ -225,6 +227,7 @@ export function App() {
       </AppShell.Header>
 
       <AppShell.Navbar p="sm">
+        <NavResizeHandle width={navWidth} onChange={setNavWidth} />
         <AppShell.Section grow component={ScrollArea}>
           {navItems(admin, "Operate").map((item) => (
             <Fragment key={item.to}>
