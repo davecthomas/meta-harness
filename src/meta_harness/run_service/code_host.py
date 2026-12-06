@@ -186,15 +186,16 @@ async def workflow_change(git_dir: Path, workspace: Path, base: str, commit: str
     the files' modes and contents as git stores them. The text shown is never left out as binary: a
     `.gitattributes` in the run's own workspace could ask for that, and hide the change it is approved by.
     """
-    span, where = f"{base}...{commit}", f":(top,literal){WORKFLOWS_DIR}"
-    raw = await _git(git_dir, workspace, "diff", "--raw", "--no-abbrev", "--no-renames", span, "--", where)
+    span = f"{base}...{commit}"
+    where = [f":(top,literal){d}" for d in (WORKFLOWS_DIR, ACTIONS_DIR)]
+    raw = await _git(git_dir, workspace, "diff", "--raw", "--no-abbrev", "--no-renames", span, "--", *where)
     if not raw:
         return None
     shown = ("--text", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color")
     return WorkflowChange(
         digest=hashlib.sha256(raw.encode()).hexdigest(),
         files=[line.split("\t", 1)[1] for line in raw.splitlines()],
-        diff=await _git(git_dir, workspace, "diff", *shown, span, "--", where),
+        diff=await _git(git_dir, workspace, "diff", *shown, span, "--", *where),
     )
 
 
@@ -206,6 +207,8 @@ def apps() -> GitHubApps:
 
 # Where a repo's workflow files are. GitHub runs a changed one as soon as it is pushed, with the repo's secrets.
 WORKFLOWS_DIR = ".github/workflows"
+# Local actions a workflow loads with `uses: ./`. A change here runs as a workflow change does.
+ACTIONS_DIR = ".github/actions"
 # What GitHub answers a push that changes one: from an App without the permission, and from a person's
 # connection without the scope.
 WORKFLOW_PUSH_REFUSED = re.compile(r"without `workflows?` (permission|scope)")
