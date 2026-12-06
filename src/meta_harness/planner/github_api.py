@@ -13,6 +13,7 @@ return that does not carry it is refused, so nobody can attach their GitHub acco
 Each connection is one row of `planner.github_connection`, with the token encrypted (github_user.py).
 """
 
+from meta_harness import errors
 import logging
 import secrets
 from collections.abc import Callable
@@ -148,7 +149,7 @@ def register(
     def config_or_409() -> github_user.Settings:
         config = github_user.settings()
         if config is None:
-            raise HTTPException(status_code=409, detail=OFF)
+            raise errors.NotNow(OFF)
         return config
 
     @app.get("/v1/github/connection")
@@ -175,10 +176,9 @@ def register(
         config = config_or_409()
         row = row_of(who)
         if not row or not row["nonce"] or not secrets.compare_digest(str(row["nonce"]), body.state):
-            raise HTTPException(
-                status_code=409,
-                detail="this sign-in was not started from your console session, or it was already used. "
-                "Press Connect GitHub to start again",
+            raise errors.NotNow(
+                "this sign-in was not started from your console session, or it was already used. "
+                "Press Connect GitHub to start again"
             )
         got = await github_user.exchange(config, body.code, transport)
         login = await github_user.login_of(got["token"], transport)
@@ -200,16 +200,15 @@ def register(
 
         row = row_of(who)
         if not row or row["state"] != "connected":
-            raise HTTPException(status_code=409, detail="you have not connected GitHub. Connect it in Settings")
+            raise errors.NotNow("you have not connected GitHub. Connect it in Settings")
         try:
             known = {o["name"].lower(): o["name"] for o in (await reach.reachable(who, transport=transport))["owners"]}
         except github_user.GitHubUserError as err:
             raise HTTPException(status_code=409 if err.reconnect else 502, detail=str(err)) from err
         unknown = sorted(name for name in body.owners if name.lower() not in known)
         if unknown:
-            raise HTTPException(
-                status_code=422,
-                detail=f"your GitHub connection reaches no repo of {', '.join(unknown)}. Pick from the list",
+            raise errors.YoursToFix(
+                f"your GitHub connection reaches no repo of {', '.join(unknown)}. Pick from the list"
             )
         chosen = sorted({known[name.lower()] for name in body.owners})
         with db.connect(autocommit=True) as conn:

@@ -280,18 +280,14 @@ def register(
         """The open goal and its link for ref. 404 when the goal does not hold it, 409 when it is not open."""
         goal = load(goal_id)
         if goal["status"] in ("met", "canceled"):
-            raise HTTPException(status_code=409, detail=f"the goal is {goal['status']}: reopen it first")
+            raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         with db.connect(autocommit=True) as conn:
             link = store.link(conn, ref)
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
-            raise HTTPException(
-                status_code=404,
-                detail=f"{ref} is not one of this goal's issues. Reload the page to see the issues it has",
-            )
+            raise errors.NotThere(f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
         if link["state"] != "open":
-            raise HTTPException(
-                status_code=409,
-                detail=f"{ref} is {link['state']}, and only an open issue can be changed. Reopen it in its tracker first",
+            raise errors.NotNow(
+                f"{ref} is {link['state']}, and only an open issue can be changed. Reopen it in its tracker first"
             )
         return goal, link
 
@@ -321,9 +317,8 @@ def register(
         except (TrackerError, ValueError) as err:
             raise HTTPException(status_code=502, detail=f"could not read {ref}: {err}. Try again") from err
         if issue.state != "open":
-            raise HTTPException(
-                status_code=409,
-                detail=f"{ref} is closed, and only an open issue can be changed. Reopen it in its tracker first",
+            raise errors.NotNow(
+                f"{ref} is closed, and only an open issue can be changed. Reopen it in its tracker first"
             )
         return issue
 
@@ -335,13 +330,12 @@ def register(
         parts = marked_parts(link.get("sizing"))
         kept = await asyncio.to_thread(issue_fix.kept, goal_id, body.ref)
         if not parts and not (kept and not body.fresh):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Muxxy found nothing missing or unclear in {body.ref}, so there is nothing to fix. Reload the page",
+            raise errors.NotNow(
+                f"Muxxy found nothing missing or unclear in {body.ref}, so there is nothing to fix. Reload the page"
             )
         if why := await running(link):
             later = "Its kept draft is offered once the task ends" if kept else "Fix with AI once the task ends"
-            raise HTTPException(status_code=409, detail=f"{why}. {later}")
+            raise errors.NotNow(f"{why}. {later}")
         issue = await open_issue(goal, body.ref)
         if kept and not body.fresh:
             return {
@@ -388,7 +382,7 @@ def register(
         """Write each part the operator accepted to the issue, label it as the meta-harness's and size it again."""
         goal, link = await asyncio.to_thread(held_link, goal_id, body.ref)
         if len({p.part for p in body.parts}) != len(body.parts):
-            raise HTTPException(status_code=422, detail="each part may be given once")
+            raise errors.YoursToFix("each part may be given once")
         try:
             for given in body.parts:
                 section_text(given.part, given.text)
@@ -397,11 +391,8 @@ def register(
         if why := await running(link):
             parts = [{"part": p.part, "text": p.text} for p in body.parts]
             await asyncio.to_thread(issue_fix.keep, goal_id, body.ref, parts, who)
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"{why}. The draft is kept: once the task ends, Fix with AI offers it again and you can accept it"
-                ),
+            raise errors.NotNow(
+                f"{why}. The draft is kept: once the task ends, Fix with AI offers it again and you can accept it"
             )
         issue = await open_issue(goal, body.ref)
         sections: list[tuple[str, str]] = []

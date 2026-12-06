@@ -1121,7 +1121,7 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
         when the limit resets, and calls no model."""
         question = body.question.strip()
         if not question:
-            raise HTTPException(status_code=422, detail="the question is empty. Type a question, then ask")
+            raise errors.YoursToFix("the question is empty. Type a question, then ask")
         try:
             looked = _when(body.since) if body.since else None
         except ValueError as err:

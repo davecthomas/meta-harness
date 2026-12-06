@@ -154,7 +154,7 @@ def _persona(name: str) -> dict[str, str]:
     found = (settings().get("personas") or {}).get(name)
     if not found:
         known = ", ".join(p["id"] for p in personas()) or "none are set up"
-        raise HTTPException(status_code=422, detail=f"no reader {name!r}: choose one of {known}")
+        raise errors.YoursToFix(f"no reader {name!r}: choose one of {known}")
     return found
 
 

@@ -19,6 +19,8 @@ The routes are registered on the planner's app and the loop runs in its process,
 does, until the cost service has a process of its own.
 """
 
+from meta_harness import inbound
+from meta_harness import errors
 import asyncio
 import logging
 import threading
@@ -197,7 +199,7 @@ def register(
     @app.post("/v1/costs/harvest")
     def harvest(who: str = Depends(operator), is_admin: bool = Depends(admin)) -> dict:
         if not is_admin:
-            raise HTTPException(status_code=403, detail=f"{who} is not an admin")
+            raise inbound.NotAllowed(f"{who} is not an admin")
         return {"harvested": harvest_now()}
 
     @app.get("/v1/costs/goals")
@@ -213,7 +215,7 @@ def register(
         last = end or datetime.now(UTC).date()
         first = start or last - timedelta(days=29)
         if first > last or (last - first).days > MAX_DAYS:
-            raise HTTPException(status_code=422, detail=f"give a span of 1 to {MAX_DAYS} days")
+            raise errors.YoursToFix(f"give a span of 1 to {MAX_DAYS} days")
         with db.connect(autocommit=True) as conn:
             rows = store.by_goal(conn, first, last, None if is_admin else who)
         found: dict[str, dict] = {}
@@ -261,7 +263,7 @@ def register(
         last = end or datetime.now(UTC).date()
         first = start or last - timedelta(days=29)
         if first > last or (last - first).days > MAX_DAYS:
-            raise HTTPException(status_code=422, detail=f"give a span of 1 to {MAX_DAYS} days")
+            raise errors.YoursToFix(f"give a span of 1 to {MAX_DAYS} days")
         given = {
             "source": source,
             "kind": kind,
@@ -283,7 +285,7 @@ def register(
             if value
         }
         if unknown := set(wanted.get("outcome", [])) - set(OUTCOMES):
-            raise HTTPException(status_code=422, detail=f"outcome is one of {', '.join(OUTCOMES)}, not {unknown}")
+            raise errors.YoursToFix(f"outcome is one of {', '.join(OUTCOMES)}, not {unknown}")
         needed = bool(wanted) or group_by in TASK_FACTS
         known: dict[str, dict] = {}
         # The cloud bill is no task's: it has no label and no outcome to offer.

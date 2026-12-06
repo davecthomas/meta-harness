@@ -73,12 +73,23 @@ LINK_COLUMNS = (
 )
 
 
-class GoalError(errors.YoursToFix, ValueError):
-    """A request the planner refuses. The message says why."""
+class GoalError(errors.NotNow, ValueError):
+    """A request the planner refuses as the goal stands. The message says why."""
+
+
+class Invalid(GoalError):
+    """A goal that cannot be created as it was sent: the sender changes it."""
+
+    answers_with = 422
 
 
 class NotFound(errors.NotThere, LookupError):
-    pass
+    """No goal has that id, or it is not the caller's to see. `ref` is what was asked for; `says` is the answer
+    when what is missing is something else, such as one of a goal's issues."""
+
+    def __init__(self, ref: object = "", says: str = "no such goal") -> None:
+        super().__init__(says)
+        self.ref = ref
 
 
 @dataclass
@@ -127,21 +138,21 @@ def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = N
     """Refuses a budget no goal may have: an unknown or warn-only mode, a negative overage, or one above the
     most one goal may spend. Raises GoalError saying what to do."""
     if mode is not None and mode not in budget.MODES:
-        raise GoalError(f"budget_mode {mode!r} is not one of {list(budget.MODES)}")
+        raise Invalid(f"budget_mode {mode!r} is not one of {list(budget.MODES)}")
     if mode == "warn":
-        raise GoalError(
+        raise Invalid(
             "`budget_mode` `warn` is not taken: every goal's budget stops its spending, so a goal cannot run on past "
             "it. Use block, and set a budget the work fits in"
         )
     ceiling = config_store.goal_spend_ceiling()
     if max_usd is not None and Decimal(str(max_usd)) > ceiling:
-        raise GoalError(
+        raise Invalid(
             f"a budget of ${Decimal(str(max_usd)):.2f} is above ${ceiling:.2f}, the most one goal may spend. Set "
             "one at or below it, or raise max_goal_usd in the task policy (Admin, Configuration) if the goal "
             "needs more"
         )
     if overage_percent is not None and overage_percent < 0:
-        raise GoalError("budget_overage_percent must be 0 or more")
+        raise Invalid("budget_overage_percent must be 0 or more")
 
 
 def new_goal_id() -> str:
@@ -150,11 +161,11 @@ def new_goal_id() -> str:
 
 def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
     if goal.modality not in MODALITIES:
-        raise GoalError(f"modality {goal.modality!r} is not one of {sorted(MODALITIES)}")
+        raise Invalid(f"modality {goal.modality!r} is not one of {sorted(MODALITIES)}")
     if goal.modality not in BUILT_MODALITIES:
-        raise GoalError(f"the {goal.modality} modality needs phases, which are not built yet; use fix or feature")
+        raise Invalid(f"the {goal.modality} modality needs phases, which are not built yet; use fix or feature")
     if goal.audience not in (None, owners.SYSADMIN):
-        raise GoalError(f"audience {goal.audience!r} is not {owners.SYSADMIN!r}; leave it out for a person's goal")
+        raise Invalid(f"audience {goal.audience!r} is not {owners.SYSADMIN!r}; leave it out for a person's goal")
     check_budget(goal.budget_mode, goal.budget_overage_percent, goal.max_usd)
     planned = goal.planned or goal.modality in PLANNED_MODALITIES
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -522,7 +533,7 @@ def drop_ref(conn: psycopg.Connection, goal_id: str, ref: str) -> str | None:
             (ref, goal_id),
         ).fetchone()
         if row is None:
-            raise NotFound(ref)
+            raise NotFound(ref, f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
         conn.execute("UPDATE planner.issue_link SET dropped = true, last_seen_at = now() WHERE ref = %s", (ref,))
         return row[0]
 
@@ -789,7 +800,7 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
         )
         row = cur.fetchone()
         if row is None or row["dropped"]:
-            raise NotFound(ref)
+            raise NotFound(ref, f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
         if row["state"] != "open":
             raise GoalError(f"{ref} is {row['state']}: only an open issue becomes a task")
         if not row["held_reason"] or row["task_id"]:

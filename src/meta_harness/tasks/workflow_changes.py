@@ -18,7 +18,7 @@ from meta_harness import errors
 MAX_DIFF_CHARS = 100_000
 
 
-class ChangeError(errors.OutsideError, RuntimeError):
+class ChangeError(errors.NotNow, RuntimeError):
     """An approval that cannot be given. The message says what to do."""
 
 

@@ -8,6 +8,7 @@ about it. Nothing here blocks a goal from being saved. Every goal shown and ever
 
 from __future__ import annotations
 
+from meta_harness import errors
 import asyncio
 import hashlib
 import json
@@ -18,7 +19,7 @@ from collections.abc import Callable
 from typing import Any, LiteralString, cast
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
@@ -201,11 +202,11 @@ def register(
         """What the operator said of a goal they were shown."""
         if body.answer not in ANSWERS or body.answer == "shown":
             allowed = ", ".join(f"`{a}`" for a in ANSWERS if a != "shown")
-            raise HTTPException(status_code=422, detail=f"`answer` must be one of {allowed}")
+            raise errors.YoursToFix(f"`answer` must be one of {allowed}")
         # An answer is about a goal the user was shown, which is one of their own: one about any other goal
         # would put an event in that goal's history.
         if not _sees(body.goal_id):
-            raise HTTPException(status_code=404, detail="no such goal. Reload New goal and answer again")
+            raise errors.NotThere("no such goal. Reload New goal and answer again")
         config = settings()
         now = {"cutoff": float(config["cutoff"]), "model": str(config.get("model") or "")}
         _record(events, who, body.goal_id, body.score, body.answer, now, body.new_goal_id)

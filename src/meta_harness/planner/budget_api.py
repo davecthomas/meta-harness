@@ -11,6 +11,7 @@ raised the budget, switched it to `warn`, or cleared it.
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
+from meta_harness import errors
 import asyncio
 from decimal import Decimal
 from typing import Any, Callable
@@ -148,18 +149,12 @@ def register(
         was worked out."""
         goal = await asyncio.to_thread(load, goal_id)
         if goal.get("budget_policy") == "track":
-            raise HTTPException(
-                status_code=409, detail="the budget policy only tracks spend, so no goal is stopped: nothing to resume"
-            )
+            raise errors.NotNow("the budget policy only tracks spend, so no goal is stopped: nothing to resume")
         if goal.get("max_usd") is None:
-            raise HTTPException(
-                status_code=409,
-                detail="the goal has no budget, so nothing stops it for what it has spent: nothing to resume",
-            )
+            raise errors.NotNow("the goal has no budget, so nothing stops it for what it has spent: nothing to resume")
         if goal["status"] not in ("active", "budget_exhausted"):
-            raise HTTPException(
-                status_code=409,
-                detail=f"the goal is {goal['status']}, not stopped by its budget, so there is nothing to resume",
+            raise errors.NotNow(
+                f"the goal is {goal['status']}, not stopped by its budget, so there is nothing to resume"
             )
         try:
             found = await asyncio.to_thread(figures, goal, tasks, events)
@@ -170,18 +165,12 @@ def register(
         spent, old = found["spent"], Decimal(goal["max_usd"])
         mode, percent = goal["budget_mode"], goal["budget_overage_percent"]
         if budget.state(old, mode, percent, spent, goal["status"]) == "ok":
-            raise HTTPException(
-                status_code=409,
-                detail=f"the goal has spent {usd(spent)} of its {usd(old)} budget: nothing to resume",
-            )
+            raise errors.NotNow(f"the goal has spent {usd(spent)} of its {usd(old)} budget: nothing to resume")
         add = body.add_usd if body else None
         target = body.to_usd if body else None
         if target is not None:
             if target <= old:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"the goal's budget is already {usd(old)}, so {usd(target)} is not a raise",
-                )
+                raise errors.NotNow(f"the goal's budget is already {usd(old)}, so {usd(target)} is not a raise")
             new, how = target, f"set to the {usd(target)} asked for"
         elif add is not None:
             new, how = old + add, f"{usd(old)} plus the {usd(add)} asked for"
@@ -191,21 +180,17 @@ def register(
         ceiling = Decimal(goal.get("budget_ceiling") or config_store.goal_spend_ceiling())
         if new > ceiling:
             if old >= ceiling:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        f"the goal's budget is already {usd(old)}, the most one goal may spend. Raise that amount "
-                        "in the task policy (Configuration, Task policy) if it needs more, or start a new goal "
-                        "for the work left"
-                    ),
+                raise errors.NotNow(
+                    f"the goal's budget is already {usd(old)}, the most one goal may spend. Raise that amount "
+                    "in the task policy (Configuration, Task policy) if it needs more, or start a new goal "
+                    "for the work left"
                 )
             new, how = ceiling, f"{how}, held to {usd(ceiling)}, the most one goal may spend"
         line = budget.block_at(new, mode, percent)
         if spent >= line:
-            raise HTTPException(
-                status_code=409,
-                detail=f"a budget of {usd(new)} stops the goal at {usd(line)}, and it has already spent {usd(spent)}. "
-                "Set a higher budget",
+            raise errors.NotNow(
+                f"a budget of {usd(new)} stops the goal at {usd(line)}, and it has already spent {usd(spent)}. "
+                "Set a higher budget"
             )
         fields: dict[str, Any] = {"max_usd": new}
         if goal["status"] == "budget_exhausted":

@@ -14,6 +14,7 @@ writing pass runs on it before the operator reads it. Its cost is a planning cos
 A model that fails after its retries answers 502 with what to do; the form keeps what was typed.
 """
 
+from meta_harness import errors
 import asyncio
 from collections.abc import Awaitable
 from dataclasses import dataclass
@@ -138,9 +139,8 @@ def register(
         specification that cannot be read, 502 when the model fails; both say what to do."""
         spec = body.spec
         if (spec.text is None) == (spec.ref is None):
-            raise HTTPException(
-                status_code=422,
-                detail="a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two",
+            raise errors.YoursToFix(
+                "a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two"
             )
         if spec.text is not None:
             name, text = (spec.name or "the specification").strip(), spec.text
@@ -148,9 +148,8 @@ def register(
             issue = await read_issue(spec.ref, body.tracker, body.repos, body.tracker_settings, who)
             name, text = f"{spec.ref}: {issue.title}", issue.body or ""
         if not text.strip():
-            raise HTTPException(
-                status_code=422,
-                detail=f"{name} has nothing to draft from: write the specification there, or write the title and description yourself",
+            raise errors.YoursToFix(
+                f"{name} has nothing to draft from: write the specification there, or write the title and description yourself"
             )
         try:
             made = await write(name, text)

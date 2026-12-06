@@ -371,10 +371,9 @@ def register(
             kept = await asyncio.to_thread(stored, goal_id)
             chosen = next((s for s in (kept or {}).get("steps") or [] if s["id"] == step), None)
             if chosen is None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="that next step is no longer suggested: the goal has changed since. Reload the page "
-                    "to see the steps suggested now",
+                raise errors.NotNow(
+                    "that next step is no longer suggested: the goal has changed since. Reload the page "
+                    "to see the steps suggested now"
                 )
             made = await start(fields_for(goal, chosen), who)
             await asyncio.to_thread(_record_origin, made["id"], goal_id, step)

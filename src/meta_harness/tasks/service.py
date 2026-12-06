@@ -15,6 +15,7 @@ services use a service key (MH_SERVICE_KEYS), which may also create review and
 fix tasks and set any task's status. Each change appends an event.
 """
 
+from meta_harness import errors
 import json
 import logging
 
@@ -296,12 +297,9 @@ def create_app(
 
         ceiling = config_store.task_spend_ceiling()
         if max_usd is not None and max_usd > ceiling:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"max_usd {max_usd} is above ${ceiling:.2f}, the most one task may spend "
-                    "(the task policy's max_task_usd). Set a lower limit, or have a sysadmin raise max_task_usd"
-                ),
+            raise errors.YoursToFix(
+                f"max_usd {max_usd} is above ${ceiling:.2f}, the most one task may spend "
+                "(the task policy's max_task_usd). Set a lower limit, or have a sysadmin raise max_task_usd"
             )
 
     # Who is calling (meta_harness/inbound.py): a console user the edge names, or one a service calls for, is
@@ -315,12 +313,12 @@ def create_app(
         user's role on everything it forwards (X-MH-Role), which no service does: a request that carries a role
         came from a browser, and is refused here whether or not the edge's own list of such calls has it."""
         if not who.service or role is not None:
-            raise HTTPException(status_code=403, detail="only a control-plane service may do this")
+            raise inbound.NotAllowed("only a control-plane service may do this")
         return who
 
     def visible(task: dict, who: Caller) -> dict:
         if not who.service and task["caller"] != who.label:
-            raise HTTPException(status_code=404, detail="no such task")
+            raise errors.NotThere("no such task")
         return task
 
     def emit_status(task: dict, previous: str, actor: str) -> None:
@@ -365,27 +363,21 @@ def create_app(
         within_ceiling(body.max_usd)
         # The run service clones and pushes to a local repo on its host, so only a vouched-for path is taken.
         if local_repos.is_local(body.repo) and not local_repos.allowed(body.repo):
-            raise HTTPException(status_code=422, detail=local_repos.refusal(body.repo))
+            raise errors.YoursToFix(local_repos.refusal(body.repo))
         if not who.service:
             # A caller's key is not the planner's. It names a repo only from the registry, the deployment's own
             # list of where it works, and it puts no task into a goal: a goal's budget and limits are its own.
             from meta_harness.planner import repos
 
             if not local_repos.is_local(body.repo) and repos.get(body.repo) is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"{body.repo} is not in the repo registry. Add it on the console's Repos page, or name "
-                        "one that is there"
-                    ),
+                raise errors.YoursToFix(
+                    f"{body.repo} is not in the repo registry. Add it on the console's Repos page, or name "
+                    "one that is there"
                 )
             if body.goal_id:
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        "goal_id is the planner's to set. Leave it out; to add work to a goal, give its issue "
-                        "the goal's label"
-                    ),
+                raise errors.YoursToFix(
+                    "goal_id is the planner's to set. Leave it out; to add work to a goal, give its issue "
+                    "the goal's label"
                 )
         renewed = None
         with app.state.pool.connection() as conn:
@@ -447,12 +439,9 @@ def create_app(
         owner = None if who.service else who.label
         with app.state.pool.connection() as conn:
             if external_ref is not None:
-                try:
-                    found = store.find(conn, owner, external_ref)
-                    shown.mark(conn, [found])
-                    return found
-                except store.NotFound as err:
-                    raise HTTPException(status_code=404, detail="no such task") from err
+                found = store.find(conn, owner, external_ref)
+                shown.mark(conn, [found])
+                return found
             statuses = status.split(",") if status else None
             tasks, total = store.list_tasks(
                 conn, owner, statuses, goal_id, limit, offset, pr, q, waiting, smoke, has_it
@@ -482,36 +471,26 @@ def create_app(
 
     @app.get("/v1/tasks/{task_id}")
     def read(task_id: str, who: Caller = Depends(caller)) -> dict:
-        try:
-            with app.state.pool.connection() as conn:
-                task = visible(store.get(conn, task_id), who)
-                # Why the scheduler holds a queued task, from the scheduler's own record of it.
-                task["held"] = holds.get(conn, task_id) if task["status"] == "queued" else None
-                task["starts"] = _starts(task)
-                # Who has the task, from the supervisor's own record of it.
-                level = shown.goal_autonomies(conn, [str(task.get("goal_id") or "")]).get(
-                    str(task.get("goal_id") or "")
-                )
-                _at_level(task, level)
-                task["standing"] = moves.served(standing.get(conn, task_id, level), task, level)
-                task["budget_request"] = requested(task)
-                shown.mark(conn, [task])
-            task["retry"] = retry_coming(task)
-            return task
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
+        with app.state.pool.connection() as conn:
+            task = visible(store.get(conn, task_id), who)
+            # Why the scheduler holds a queued task, from the scheduler's own record of it.
+            task["held"] = holds.get(conn, task_id) if task["status"] == "queued" else None
+            task["starts"] = _starts(task)
+            # Who has the task, from the supervisor's own record of it.
+            level = shown.goal_autonomies(conn, [str(task.get("goal_id") or "")]).get(str(task.get("goal_id") or ""))
+            _at_level(task, level)
+            task["standing"] = moves.served(standing.get(conn, task_id, level), task, level)
+            task["budget_request"] = requested(task)
+            shown.mark(conn, [task])
+        task["retry"] = retry_coming(task)
+        return task
 
     @app.post("/v1/tasks/{task_id}/cancel")
     def cancel(task_id: str, body: CancelIn | None = None, who: Caller = Depends(caller)) -> dict:
         reason = (body or CancelIn()).reason
-        try:
-            with app.state.pool.connection() as conn:
-                visible(store.get(conn, task_id), who)
-                task, previous = store.request_cancel(conn, task_id, reason)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            task, previous = store.request_cancel(conn, task_id, reason)
         if task["status"] == "canceled":
             emit_status(task, previous, who.actor)
         else:
@@ -522,35 +501,25 @@ def create_app(
     def attempts(task_id: str, body: AttemptsIn, who: Caller = Depends(caller)) -> dict:
         """Run a task that has not started as several attempts at once, on its tier's candidates, for the operator
         to compare and pick one."""
-        try:
-            with app.state.pool.connection() as conn:
-                visible(store.get(conn, task_id), who)
-                return store.set_attempts(conn, task_id, body.count)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            return store.set_attempts(conn, task_id, body.count)
 
     @app.post("/v1/tasks/{task_id}/messages", status_code=202)
     def message(task_id: str, body: MessageIn, who: Caller = Depends(caller)) -> dict:
         """An operator's message to a running task, or stop after the current turn. The scheduler hands it to the
         task's RunTask workflow, which gives it to the run in progress."""
         if body.when == "budget":
-            raise HTTPException(status_code=422, detail="answer a budget hold with POST /v1/tasks/{id}/budget")
+            raise errors.YoursToFix("answer a budget hold with POST /v1/tasks/{id}/budget")
         if body.when == "review":
-            raise HTTPException(status_code=422, detail="answer a held review with POST /v1/tasks/{id}/reviews/...")
+            raise errors.YoursToFix("answer a held review with POST /v1/tasks/{id}/reviews/...")
         if body.when not in ("stop", "pause", "resume") and not body.text.strip():
-            raise HTTPException(status_code=422, detail="a message needs text")
+            raise errors.YoursToFix("a message needs text")
         if body.when == "choose" and not body.text.strip().isdigit():
-            raise HTTPException(status_code=422, detail="choose names the attempt's number")
-        try:
-            with app.state.pool.connection() as conn:
-                visible(store.get(conn, task_id), who)
-                queued = store.add_message(conn, task_id, body.text.strip(), body.when, who.actor)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+            raise errors.YoursToFix("choose names the attempt's number")
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            queued = store.add_message(conn, task_id, body.text.strip(), body.when, who.actor)
         if queued["deliver"] == "choose":
             events.emit(
                 "attempt_chosen",
@@ -572,21 +541,13 @@ def create_app(
         # the approval of a held change. A service acting for itself, under its own name or none, has /drive,
         # which carries the spend over and leaves the security review in place.
         if who.service and owners.asking() is None:
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    f"{action} is a person's move, and {who.actor!r} is a service. "
-                    "Send the task back with `POST /v1/tasks/{id}/drive`"
-                ),
+            raise inbound.NotAllowed(
+                f"{action} is a person's move, and {who.actor!r} is a service. "
+                "Send the task back with `POST /v1/tasks/{id}/drive`"
             )
-        try:
-            with app.state.pool.connection() as conn:
-                visible(store.get(conn, task_id), who)
-                task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
         emit_status(task, previous, who.actor)
         if action == "restart":
             restarted = {"max_usd": task["max_usd"], "retries": task["retries"], "pr_url": task.get("pr_url") or ""}
@@ -619,32 +580,21 @@ def create_app(
         """Ask for a ready or review_unresolved task's pull request to be merged: through the merge queue, as an
         auto-merge would, whatever its goal's auto_merge says, then the wait for the merge commit's checks. A
         System health fix merges only in off hours (health/schedule.py), whoever asks."""
-        try:
-            with app.state.pool.connection() as conn:
-                task = visible(store.get(conn, task_id), who)
-                opens = health_schedule.merge_opens(_goal_audience(conn, task.get("goal_id")))
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
+        with app.state.pool.connection() as conn:
+            task = visible(store.get(conn, task_id), who)
+            opens = health_schedule.merge_opens(_goal_audience(conn, task.get("goal_id")))
         if opens:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"a System health fix merges only in off hours, so its deploy lands outside work hours. Muxxy "
-                    f"merges this one at {opens}. To merge it now, change the schedule under Configuration, "
-                    "System health"
-                ),
+            raise errors.NotNow(
+                f"a System health fix merges only in off hours, so its deploy lands outside work hours. Muxxy "
+                f"merges this one at {opens}. To merge it now, change the schedule under Configuration, "
+                "System health"
             )
         return requeue(task_id, "merge", None, who)
 
     def review_word(task_id: str, word: str, who: Caller) -> dict:
-        try:
-            with app.state.pool.connection() as conn:
-                visible(store.get(conn, task_id), who)
-                return store.review_word(conn, task_id, word, who.actor)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            return store.review_word(conn, task_id, word, who.actor)
 
     @app.post("/v1/tasks/{task_id}/reviews/{round_no}/findings/{finding}/dismiss", status_code=202)
     def dismiss_finding(
@@ -653,7 +603,7 @@ def create_app(
         """Dismiss one finding (numbered from 1) of the review a task holds for an operator, with why: the fix
         run is not asked for it. With every finding dismissed, the round counts as clean."""
         if finding < 1:
-            raise HTTPException(status_code=422, detail="findings are numbered from 1")
+            raise errors.YoursToFix("findings are numbered from 1")
         reason = " ".join(body.reason.split())
         task = review_word(task_id, f"dismiss:{round_no}:{finding}:{reason}", who)
         dismissed = {"round": round_no, "finding": finding, "reason": reason}
@@ -661,14 +611,9 @@ def create_app(
         return task
 
     def operator_review(task_id: str, who: Caller, change, event: str, payload: dict) -> dict:
-        try:
-            with app.state.pool.connection() as conn:
-                visible(store.get(conn, task_id), who)
-                task = change(conn)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            task = change(conn)
         events.emit(event, payload, task_id=task_id, actor=who.actor)
         return task
 
@@ -698,14 +643,11 @@ def create_app(
         agent's findings they keep (numbered from 1) and their own. With none of either the round is clean;
         otherwise the fix run is asked for them. Posted on the pull request under the operator's name."""
         if body.verdict == "clean" and (body.keep or body.findings):
-            raise HTTPException(
-                status_code=422,
-                detail="a clean verdict cannot keep or add a finding. Remove the findings, or choose changes",
+            raise errors.YoursToFix(
+                "a clean verdict cannot keep or add a finding. Remove the findings, or choose changes"
             )
         if body.verdict == "changes" and not (body.keep or body.findings):
-            raise HTTPException(
-                status_code=422, detail="a changes verdict needs at least one finding. Keep or add one, or choose clean"
-            )
+            raise errors.YoursToFix("a changes verdict needs at least one finding. Keep or add one, or choose clean")
         word = "verdict:" + json.dumps(
             {"keep": sorted(set(body.keep)), "findings": [f.model_dump(exclude_none=True) for f in body.findings]}
         )
@@ -731,14 +673,9 @@ def create_app(
         """An operator's answer to a task held for budget: raise its spend limit (or carry on, when its goal's
         budget was raised) or end it. The scheduler hands the answer to the task's workflow."""
         within_ceiling(body.max_usd)
-        try:
-            with app.state.pool.connection() as conn:
-                visible(store.get(conn, task_id), who)
-                task = store.decide_budget(conn, task_id, body.action, body.max_usd, who.actor)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            task = store.decide_budget(conn, task_id, body.action, body.max_usd, who.actor)
         decided = {"action": body.action, "max_usd": str(body.max_usd) if body.max_usd is not None else None}
         events.emit("budget_decision", decided, task_id=task_id, actor=who.actor)
         return task
@@ -747,14 +684,11 @@ def create_app(
     def workflow_change(task_id: str, who: Caller = Depends(caller)) -> dict:
         """The change to the repo's workflow files that the task's push waits with: its digest, the files and
         the whole change. 404 when it waits with none."""
-        try:
-            with app.state.pool.connection() as conn:
-                visible(store.get(conn, task_id), who)
-                change = workflow_changes.waiting(conn, task_id)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            change = workflow_changes.waiting(conn, task_id)
         if change is None:
-            raise HTTPException(status_code=404, detail="the task has no workflow change waiting for approval")
+            raise errors.NotThere("the task has no workflow change waiting for approval")
         return change
 
     @app.post("/v1/tasks/{task_id}/workflow-change/approve", status_code=202)
@@ -764,20 +698,13 @@ def create_app(
         the changed workflow runs with the repo's secrets. 409 when the task waits with another change."""
         person = owners.asking()
         if not who.service or not person:
-            raise HTTPException(
-                status_code=403,
-                detail="only a person signed in to the console can approve a workflow change. Approve it on the "
-                "task's page",
+            raise inbound.NotAllowed(
+                "only a person signed in to the console can approve a workflow change. Approve it on the task's page"
             )
-        try:
-            with app.state.pool.connection() as conn:
-                visible(store.get(conn, task_id), who)
-                change = workflow_changes.approve(conn, task_id, body.digest, person)
-                task = store.get(conn, task_id)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except workflow_changes.ChangeError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            change = workflow_changes.approve(conn, task_id, body.digest, person)
+            task = store.get(conn, task_id)
         approved = {"digest": body.digest, "files": change["files"]}
         events.emit("workflow_change_approved", approved, task_id=task_id, actor=person)
         return task
@@ -797,11 +724,8 @@ def create_app(
     @app.get("/v1/tasks/{task_id}/reviews")
     def task_reviews(task_id: str, who: Caller = Depends(caller)) -> dict:
         """The task's review rounds on its pull request, oldest first, each with what came next."""
-        try:
-            with app.state.pool.connection() as conn:
-                task = visible(store.get(conn, task_id), who)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
+        with app.state.pool.connection() as conn:
+            task = visible(store.get(conn, task_id), who)
         try:
             recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(reviews.REVIEW_EVENT_TYPES))["events"]
         except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
@@ -827,7 +751,7 @@ def create_app(
             end = last or until.date()
             start = first or end - timedelta(days=days - 1)
             if start > end or (end - start).days > 365:
-                raise HTTPException(status_code=422, detail="give a span of 1 to 366 days, from on or before to")
+                raise errors.YoursToFix("give a span of 1 to 366 days, from on or before to")
             since = datetime.combine(start, datetime.min.time(), timezone.utc)
             until = datetime.combine(end + timedelta(days=1), datetime.min.time(), timezone.utc)
         try:
@@ -864,7 +788,7 @@ def create_app(
         average and median, the range's own, and a trend line (tasks/performance.py, series). The tasks are the
         same as GET /v1/performance takes for the range."""
         if first > last or (last - first).days > 365:
-            raise HTTPException(status_code=422, detail="give a span of 1 to 366 days, from on or before to")
+            raise errors.YoursToFix("give a span of 1 to 366 days, from on or before to")
         since = datetime.combine(first, datetime.min.time(), timezone.utc)
         until = datetime.combine(last + timedelta(days=1), datetime.min.time(), timezone.utc)
         try:
@@ -905,11 +829,8 @@ def create_app(
     def task_spend(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Where the task's money went: each of its runs with its kind, turns, tokens and cost, oldest first,
         and their totals against the task's spend limit."""
-        try:
-            with app.state.pool.connection() as conn:
-                task = visible(store.get(conn, task_id), who)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
+        with app.state.pool.connection() as conn:
+            task = visible(store.get(conn, task_id), who)
         try:
             recorded = events.read(0, 5000, task_id=task_id, event_type=",".join(spend.SPEND_EVENT_TYPES))["events"]
         except Exception as err:  # noqa: BLE001 - the event service is the caller's 502
@@ -928,15 +849,11 @@ def create_app(
     def clear(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Take a ready or review_unresolved task off the list: closed when its pull request merged, as the
         merge's recorded event shows, else canceled. The pull request on GitHub is left as it is."""
-        try:
-            with app.state.pool.connection() as conn:
-                task = visible(store.get(conn, task_id), who)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
+        with app.state.pool.connection() as conn:
+            task = visible(store.get(conn, task_id), who)
         if task["status"] not in CLEARABLE:
-            raise HTTPException(
-                status_code=409,
-                detail=f"the task is {task['status']}, and only a task waiting at its pull request can be cleared. Reload the page",
+            raise errors.NotNow(
+                f"the task is {task['status']}, and only a task waiting at its pull request can be cleared. Reload the page"
             )
         number = (task.get("pr_url") or "").rstrip("/").rsplit("/", 1)[-1] or "?"
         try:
@@ -957,13 +874,8 @@ def create_app(
         """The supervisor's move for a running or admitted task that has no RunTask workflow behind it: back
         to the queue for a new workflow, canceled when it was asked to cancel, or failed once it has been
         recovered too often. 409 for a task in any other status."""
-        try:
-            with app.state.pool.connection() as conn:
-                task, previous = store.recover(conn, task_id, body.why, body.spent_usd)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            task, previous = store.recover(conn, task_id, body.why, body.spent_usd)
         emit_status(task, previous, who.actor)
         events.emit(
             "task_recovered",
@@ -985,15 +897,10 @@ def create_app(
         """The supervisor's move for a ready or review_unresolved task it can move on: back to the queue for
         its pull request's merge, or through its review loop, with what it spent carried over. 409 for a task
         in any other status, one with no pull request, or one already sent back as often as allowed."""
-        try:
-            with app.state.pool.connection() as conn:
-                task, previous = store.drive(
-                    conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity
-                )
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            task, previous = store.drive(
+                conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity
+            )
         emit_status(task, previous, who.actor)
         events.emit(
             "task_driven",
@@ -1006,24 +913,16 @@ def create_app(
     @app.post("/v1/tasks/{task_id}/name")
     def set_name(task_id: str, body: NameIn, who: Caller = Depends(service_only)) -> dict:
         """Give a task its short name: the planner's, once it has written one."""
-        try:
-            with app.state.pool.connection() as conn:
-                return store.set_name(conn, task_id, body.name)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
+        with app.state.pool.connection() as conn:
+            return store.set_name(conn, task_id, body.name)
 
     @app.post("/v1/tasks/{task_id}/status")
     def set_status(task_id: str, body: StatusIn, who: Caller = Depends(service_only)) -> dict:
         settable = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts"}
         fields = {k: v for k, v in body.model_dump().items() if k in settable and v is not None}
-        try:
-            with app.state.pool.connection() as conn:
-                before = store.get(conn, task_id)
-                task, previous = store.set_status(conn, task_id, body.status, body.reason, **fields)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such task") from err
-        except store.TaskError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            before = store.get(conn, task_id)
+            task, previous = store.set_status(conn, task_id, body.status, body.reason, **fields)
         emit_status(task, previous, who.actor)
         if task["waiting_on"] == "budget" and before.get("waiting_on") != "budget":
             log.warning("task %s is held for budget: %s", task_id, task["status_reason"])

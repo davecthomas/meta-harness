@@ -399,23 +399,14 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         or canceled goal, or one whose status moved while the statement was saved."""
         goal = load(goal_id)
         if goal["status"] in ENDED:
-            raise HTTPException(status_code=409, detail=f"the goal is {goal['status']}: reopen it to change it")
+            raise errors.NotNow(f"the goal is {goal['status']}: reopen it to change it")
         statement = body.statement.strip()
         if not statement:
-            raise HTTPException(
-                status_code=422, detail="the statement is empty. Write the goal's statement, then accept"
-            )
-        try:
-            with db.connect(autocommit=True) as conn:
-                saved, changed = store.update(conn, goal_id, only_if=goal["status"], statement=statement)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such goal") from err
-        except store.GoalError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+            raise errors.YoursToFix("the statement is empty. Write the goal's statement, then accept")
+        with db.connect(autocommit=True) as conn:
+            saved, changed = store.update(conn, goal_id, only_if=goal["status"], statement=statement)
         if not changed and saved.get("statement") != statement:
-            raise HTTPException(
-                status_code=409, detail=f"the goal became {saved['status']} meanwhile: look at it, then accept again"
-            )
+            raise errors.NotNow(f"the goal became {saved['status']} meanwhile: look at it, then accept again")
         if changed:
             events.emit(
                 "goal_changed",

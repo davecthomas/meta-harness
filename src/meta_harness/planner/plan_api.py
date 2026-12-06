@@ -11,6 +11,7 @@
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
+from meta_harness import errors
 import asyncio
 import logging
 from decimal import Decimal
@@ -153,10 +154,9 @@ def register(
     def planning_goal(goal_id: str) -> dict:
         goal = load(goal_id)
         if goal["status"] != "planning":
-            raise HTTPException(
-                status_code=409,
-                detail=f"the goal is {goal['status']}, and its plan can be changed only while the goal is planning. "
-                "Reload the page",
+            raise errors.NotNow(
+                f"the goal is {goal['status']}, and its plan can be changed only while the goal is planning. "
+                "Reload the page"
             )
         return goal
 
@@ -268,9 +268,7 @@ def register(
     def save_plan(goal_id: str, body: PlanIn, who: str = Depends(operator)) -> dict:
         goal = planning_goal(goal_id)
         if goal.get("plan_task_id"):
-            raise HTTPException(
-                status_code=409, detail="the planning task is still drafting: wait for it, or cancel it"
-            )
+            raise errors.NotNow("the planning task is still drafting: wait for it, or cancel it")
         items = [i.model_dump() for i in body.items] if body.items is not None else None
         planning.edit(goal, [d.model_dump() for d in body.drafts], who, events, items)
         # The review read the version before the edit: its findings are kept, and it stops spending.
@@ -288,15 +286,9 @@ def register(
             goal = await plan_again(goal_id, who)
         elif goal["status"] != "planning":
             why = "it was never planned" if goal["status"] in ("active", "stalled") else f"it is {goal['status']}"
-            raise HTTPException(
-                status_code=409,
-                detail=f"this goal cannot be planned again: {why}. Reload the page to see what it can do now",
-            )
+            raise errors.NotNow(f"this goal cannot be planned again: {why}. Reload the page to see what it can do now")
         if goal.get("plan_task_id"):
-            raise HTTPException(
-                status_code=409,
-                detail="a planning task is already drafting this goal's plan: wait for it, then look again",
-            )
+            raise errors.NotNow("a planning task is already drafting this goal's plan: wait for it, then look again")
         note = (body.note.strip() if body else "") or None
 
         def answered() -> None:
@@ -320,13 +312,8 @@ def register(
         """Make the planner's suggested fix the goal's next plan version, for the operator to approve."""
         goal = planning_goal(goal_id)
         if goal.get("plan_task_id"):
-            raise HTTPException(
-                status_code=409, detail="a planning task is drafting a new plan: wait for it, then look again"
-            )
-        try:
-            suggestions.accept(goal, who, events)
-        except suggestions.SuggestionError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+            raise errors.NotNow("a planning task is drafting a new plan: wait for it, then look again")
+        suggestions.accept(goal, who, events)
         return shown(load(goal_id))
 
     @app.post("/v1/goals/{goal_id}/plan/review")
@@ -336,15 +323,11 @@ def register(
         goal = planning_goal(goal_id)
         with db.connect(autocommit=True) as conn:
             plan = plans.latest(conn, goal_id)
-        try:
-            started = await plan_review.maybe_start(goal, plan, tasks, events, asked_by=who)
-        except plan_review.ReviewError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        started = await plan_review.maybe_start(goal, plan, tasks, events, asked_by=who)
         if started is None:
-            raise HTTPException(
-                status_code=409,
-                detail="this version of the plan cannot be reviewed now: it is being written, it cannot be "
-                "approved yet, or it was reviewed already. Change the plan, or plan again, and ask then",
+            raise errors.NotNow(
+                "this version of the plan cannot be reviewed now: it is being written, it cannot be "
+                "approved yet, or it was reviewed already. Change the plan, or plan again, and ask then"
             )
         return shown(load(goal_id))
 
@@ -354,14 +337,10 @@ def register(
         plan's next version, which changes only what the findings name."""
         goal = planning_goal(goal_id)
         if goal.get("plan_task_id"):
-            raise HTTPException(
-                status_code=409, detail="a planning task is drafting a new plan: wait for it, then look again"
-            )
+            raise errors.NotNow("a planning task is drafting a new plan: wait for it, then look again")
         still = plan_review.open_blocking(goal_id)
         if not still:
-            raise HTTPException(
-                status_code=409, detail="the review has no open problem to fix. Approve the plan, or plan again"
-            )
+            raise errors.NotNow("the review has no open problem to fix. Approve the plan, or plan again")
         await planning.start(
             goal, tasks, events, who, note=plan_review.revision_note(still), issues=await issues_of(goal)
         )
@@ -380,9 +359,7 @@ def register(
         """Say a review's finding is not a problem: it stops asking, and the plan's history keeps who said so."""
         goal = planning_goal(goal_id)
         if not plan_review.settle(goal_id, [finding_id], plan_review.DISMISSED):
-            raise HTTPException(
-                status_code=404, detail=f"the plan's review has no open finding {finding_id}. Reload the plan"
-            )
+            raise errors.NotThere(f"the plan's review has no open finding {finding_id}. Reload the plan")
         events.emit(
             "plan_findings_settled",
             {"goal_id": goal_id, "findings": [finding_id], "how": "dismissed"},
@@ -399,15 +376,10 @@ def register(
         with db.connect(autocommit=True) as conn:
             latest = plans.latest(conn, goal_id)
         if latest is None or latest["version"] != body.version:
-            raise HTTPException(
-                status_code=409,
-                detail=f"version {body.version} is not the plan's newest: reload the plan and look again",
-            )
+            raise errors.NotNow(f"version {body.version} is not the plan's newest: reload the plan and look again")
         held, fix_left = suggestions.dismiss_gap(goal_id, body.version, body.gap, who)
         if not held:
-            raise HTTPException(
-                status_code=404, detail=f"version {body.version} of the plan has no such open question. Reload the plan"
-            )
+            raise errors.NotThere(f"version {body.version} of the plan has no such open question. Reload the plan")
         events.emit(
             "plan_gap_dismissed",
             {"goal_id": goal_id, "version": body.version, "gap": body.gap},
@@ -445,13 +417,8 @@ def register(
         """Put back the plan the planner's applied fix replaced: a person can always decide differently."""
         goal = planning_goal(goal_id)
         if goal.get("plan_task_id"):
-            raise HTTPException(
-                status_code=409, detail="a planning task is drafting a new plan: wait for it, then look again"
-            )
-        try:
-            plan = suggestions.undo(goal, who)
-        except suggestions.SuggestionError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+            raise errors.NotNow("a planning task is drafting a new plan: wait for it, then look again")
+        plan = suggestions.undo(goal, who)
         planning.emit_saved(events, plan, who)
         return shown(load(goal_id))
 
@@ -459,10 +426,7 @@ def register(
     def dismiss_suggestion(goal_id: str, who: str = Depends(operator)) -> dict:
         """Leave the planner's suggested fix behind: the current plan stands."""
         goal = planning_goal(goal_id)
-        try:
-            suggestions.dismiss(goal)
-        except suggestions.SuggestionError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        suggestions.dismiss(goal)
         events.emit("plan_fix_dismissed", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return shown(goal)
 
@@ -471,7 +435,7 @@ def register(
         goal = planning_goal(goal_id)
         track = body.track if body else True
         if goal.get("plan_task_id"):
-            raise HTTPException(status_code=409, detail="the planning task is still drafting: wait for its plan")
+            raise errors.NotNow("the planning task is still drafting: wait for its plan")
 
         def latest() -> dict | None:
             with db.connect(autocommit=True) as conn:
@@ -479,12 +443,9 @@ def register(
 
         if open_guard := plans.guard_gaps(await asyncio.to_thread(latest)):
             # A task that loosens a check, a limit or a guard runs only once a person has answered for it.
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "a planned task would remove or loosen a check, a limit or a review. Answer the plan's question "
-                    f"about it on the Plan tab first: {open_guard[0]}"
-                ),
+            raise errors.NotNow(
+                "a planned task would remove or loosen a check, a limit or a review. Answer the plan's question "
+                f"about it on the Plan tab first: {open_guard[0]}"
             )
         if not goal["label"]:
             # The plan's issues carry the goal's own label, so its sweep and the operator both find them.
@@ -525,12 +486,9 @@ def register(
         # One approval at a time. It writes each new task to the tracker, which outlasts a browser's wait, and
         # an operator who saw no answer pressed again: each press created every issue once more.
         if not await asyncio.to_thread(claim):
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "this plan is being approved already: its tasks are being created now, and the goal's page "
-                    "shows each as it appears. Nothing more is needed"
-                ),
+            raise errors.NotNow(
+                "this plan is being approved already: its tasks are being created now, and the goal's page "
+                "shows each as it appears. Nothing more is needed"
             )
         renewing = asyncio.create_task(alive())
         # Recorded, so every page showing the goal reads it again now: an approval runs for minutes, and a
@@ -597,9 +555,7 @@ def register(
             plan = plans.latest(conn, goal_id)
         found = sound_part(goal_id, plan) if plan else None
         if found is None:
-            raise HTTPException(
-                status_code=409, detail="no part of the plan is free of its open problems. Fix them, or plan again"
-            )
+            raise errors.NotNow("no part of the plan is free of its open problems. Fix them, or plan again")
         with db.connect(autocommit=True) as conn:
             sound.keep(conn, goal_id, found.left_out)
         planning.edit(goal, found.drafts, who, events, found.items)

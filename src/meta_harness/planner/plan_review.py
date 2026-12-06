@@ -55,7 +55,7 @@ _KIND = re.compile(r"^\s*\[(\w+)\]\s*")
 _CHANGE = re.compile(r"\n?\s*Change:\s*", re.IGNORECASE)
 
 
-class ReviewError(errors.OutsideError, RuntimeError):
+class ReviewError(errors.NotNow, RuntimeError):
     """The review cannot be done as asked. The message says why and what to do, for the operator."""
 
 

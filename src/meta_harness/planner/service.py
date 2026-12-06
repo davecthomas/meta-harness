@@ -35,6 +35,7 @@ their end (sweep.follow_up_goal), and so are the canceled tasks of no goal
 (sweep.follow_up_goalless).
 """
 
+from meta_harness import errors
 import asyncio
 import dataclasses
 import functools
@@ -861,11 +862,8 @@ def create_app(
     operator = cast(Callable[..., str], operator_async)
 
     def load(goal_id: str) -> dict:
-        try:
-            with app.state.pool.connection() as conn:
-                return store.get(conn, goal_id)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such goal") from err
+        with app.state.pool.connection() as conn:
+            return store.get(conn, goal_id)
 
     def change(goal_id: str, who: str, **fields: Any) -> dict:
         goal, _ = change_with(goal_id, who, **fields)
@@ -876,13 +874,8 @@ def create_app(
         repos let go. Returns (goal, the fields that changed with their old values). event_extra is added to
         the goal_changed payload."""
         dropped: list[str] = []
-        try:
-            with app.state.pool.connection() as conn:
-                goal, changed = store.update(conn, goal_id, dropped=dropped, **fields)
-        except store.NotFound as err:
-            raise HTTPException(status_code=404, detail="no such goal") from err
-        except store.GoalError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            goal, changed = store.update(conn, goal_id, dropped=dropped, **fields)
         if changed:
             events.emit(
                 "goal_changed",
@@ -907,9 +900,8 @@ def create_app(
         """move, returning the fields that changed with their old values, as change_with does."""
         current = load(goal_id)["status"]
         if current not in origins:
-            raise HTTPException(
-                status_code=409,
-                detail=f"the goal is {current}, so it cannot become {status}. Reload the page to see what it can do now",
+            raise errors.NotNow(
+                f"the goal is {current}, so it cannot become {status}. Reload the page to see what it can do now"
             )
         return change_with(goal_id, who, status=status)
 
@@ -950,7 +942,7 @@ def create_app(
         own_access = owners.asking() is not None and github_user.settings() is not None
         if own_access:
             if not await asyncio.to_thread(acting.connected, who):
-                raise HTTPException(status_code=409, detail=CONNECT_FIRST)
+                raise errors.NotNow(CONNECT_FIRST)
             reachable = await pushable(who)
         for name in names:
             listed = repos.get(name)
@@ -970,7 +962,7 @@ def create_app(
             else:
                 unknown.append(name)
         if unknown:
-            raise HTTPException(status_code=422, detail=unreached(unknown, who))
+            raise errors.YoursToFix(unreached(unknown, who))
         return list(dict.fromkeys(found))
 
     async def pushable(who: str, write: bool = True) -> dict[str, str]:
@@ -1006,14 +998,14 @@ def create_app(
 
             unknown = [n for n in names if spelled(n) not in theirs]
             if unknown:
-                raise HTTPException(status_code=404, detail=unreached(unknown, who).replace("push to", "read", 1))
+                raise errors.NotThere(unreached(unknown, who).replace("push to", "read", 1))
             return [theirs[spelled(n)] for n in names]
         if not names:
             return [r.name for r in repos.registry().values()]
         theirs = await pushable(who, write=False) if any(repos.get(n) is None for n in names) else {}
         unknown = [n for n in names if repos.get(n) is None and n.lower() not in theirs]
         if unknown:
-            raise HTTPException(status_code=404, detail=unreached(unknown, who).replace("push to", "read", 1))
+            raise errors.NotThere(unreached(unknown, who).replace("push to", "read", 1))
         return [repos.get(n).name if repos.get(n) else theirs[n.lower()] for n in names]
 
     def unreached(names: list[str], who: str) -> str:
@@ -1060,17 +1052,14 @@ def create_app(
                 ref = f"github:{allowed[repo.lower()]}#{parse_ref(ref)[1]}"
             pairs.append((ref, allowed[repo.lower()]))
         if wrong:
-            raise HTTPException(status_code=422, detail="; ".join(wrong))
+            raise errors.YoursToFix("; ".join(wrong))
         return pairs
 
     def add(goal: dict, who: str, refs: list[str]) -> list[str]:
         """Hold refs for the goal, and record each one held as issue_added. 409 for a ref another goal holds."""
         pairs = checked_refs(refs, goal["repos"], goal.get("tracker") or "github", goal.get("tracker_settings"))
-        try:
-            with app.state.pool.connection() as conn:
-                added = store.add_refs(conn, goal["id"], pairs)
-        except store.GoalError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        with app.state.pool.connection() as conn:
+            added = store.add_refs(conn, goal["id"], pairs)
         for ref in added:
             events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
         return added
@@ -1084,7 +1073,7 @@ def create_app(
         except ValueError:
             parsed = None
         if not isinstance(parsed, dict):
-            raise HTTPException(status_code=422, detail='settings is a JSON object, such as {"project": "PROJ"}')
+            raise errors.YoursToFix('settings is a JSON object, such as {"project": "PROJ"}')
         return parsed
 
     def tracker_named(scheme: str | None):
@@ -1095,10 +1084,9 @@ def create_app(
         chosen = scheme or tracker_registry.default()
         if tracker_registry.settings(chosen) is None:
             set_up = ", ".join(sorted(tracker_registry.document().get("trackers") or {})) or "none"
-            raise HTTPException(
-                status_code=422,
-                detail=f"the tracker {chosen!r} is not set up (set up: {set_up}). Set it up under Configuration, "
-                "Issue trackers, or choose one of those.",
+            raise errors.YoursToFix(
+                f"the tracker {chosen!r} is not set up (set up: {set_up}). Set it up under Configuration, "
+                "Issue trackers, or choose one of those."
             )
         try:
             return tracker.named(chosen)
@@ -1113,7 +1101,7 @@ def create_app(
             return chosen
         spec = tracker_registry.spec(getattr(chosen, "scheme", ""))
         if spec and (reasons := spec.check_goal(dict(settings or {}))):
-            raise HTTPException(status_code=422, detail="; ".join(reasons))
+            raise errors.YoursToFix("; ".join(reasons))
         return chosen.bound(Source(tuple(names), dict(settings or {})))
 
     async def open_issues(
@@ -1192,7 +1180,7 @@ def create_app(
         except TaskApiError as err:
             raise HTTPException(status_code=404 if err.status == 404 else 502, detail=str(err)) from err
         if not task.get("pr_url"):
-            raise HTTPException(status_code=404, detail="the task has no pull request")
+            raise restart_checks_api.NoPullRequest()
         try:
             repo, number = code_host.pr_number(task["pr_url"])
         except code_host.CodeHostError as err:
@@ -1425,7 +1413,7 @@ def create_app(
         mine = body.overrides.model_dump(mode="json")
         reasons = overrides.check(mine, *sysadmin_defaults(), config_store.current_document("tiers"))
         if reasons:
-            raise HTTPException(status_code=422, detail=". ".join(reasons))
+            raise errors.YoursToFix(". ".join(reasons))
 
         def write() -> tuple[dict, dict]:
             with app.state.pool.connection() as conn:
@@ -1718,9 +1706,8 @@ def create_app(
         and the issues it read in `refs`, for the goal to hold as picked issues."""
         labels = list(dict.fromkeys([name.strip() for name in [*body.labels, body.label or ""] if name.strip()]))
         if not labels and not body.refs:
-            raise HTTPException(
-                status_code=422,
-                detail="name the label to draft from, in label or labels, or the issues picked by hand, in refs",
+            raise errors.YoursToFix(
+                "name the label to draft from, in label or labels, or the issues picked by hand, in refs"
             )
         names = await readable(body.repos, who)
         # Each ref is one of the goal's repos' or of the sysadmin's Jira projects, checked before any read.
@@ -1773,15 +1760,12 @@ def create_app(
         if spec is None:
             return None
         if (spec.text is None) == (spec.ref is None):
-            raise HTTPException(
-                status_code=422,
-                detail="a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two",
+            raise errors.YoursToFix(
+                "a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two"
             )
         if spec.text is not None:
             if not spec.name:
-                raise HTTPException(
-                    status_code=422, detail="a specification sent as text needs a name: its file name will do"
-                )
+                raise errors.YoursToFix("a specification sent as text needs a name: its file name will do")
             return spec.name.strip(), spec.text
         # The issue is one of the goal's own: of its Jira project, or of a repo it names. Any other was read
         # with the deployment's account and saved as the goal's specification, whoever could see it.
@@ -1798,9 +1782,8 @@ def create_app(
                 ),
             ) from err
         if not (issue.body or "").strip():
-            raise HTTPException(
-                status_code=422,
-                detail=f"{spec.ref} has no description to plan from: write the specification there, or load it as a file",
+            raise errors.YoursToFix(
+                f"{spec.ref} has no description to plan from: write the specification there, or load it as a file"
             )
         # The issue is where the plan's tasks go, unless the goal names another parent, when its tracker takes one.
         under = {"parent": issue.ref, **body.tracker_settings}
@@ -1829,12 +1812,9 @@ def create_app(
         """Refuses a level of autonomy the sysadmin does not offer (the task policy's autonomy_modes)."""
         offered = kinds.autonomy_modes(config_store.current_document("task_policy"))
         if mode is not None and mode not in offered:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"{mode} is not a level this deployment offers. Pick one of {', '.join(offered)}, or have a "
-                    "sysadmin allow it under Configuration, Task policy"
-                ),
+            raise errors.YoursToFix(
+                f"{mode} is not a level this deployment offers. Pick one of {', '.join(offered)}, or have a "
+                "sysadmin allow it under Configuration, Task policy"
             )
 
     @app.post("/v1/goals", status_code=201)
@@ -1844,9 +1824,8 @@ def create_app(
         names = await goal_repos(body.repos, who)
         # A console user's own keys pay for their goal's model calls: with none set, the goal could not run.
         if owners.asking() is not None and await asyncio.to_thread(user_keys_api.standing, who) == user_keys_api.NONE:
-            raise HTTPException(
-                status_code=409,
-                detail=f"add a model key first: your keys pay for the goal's model calls. {user_keys_api.ADD_A_KEY}",
+            raise errors.NotNow(
+                f"add a model key first: your keys pay for the goal's model calls. {user_keys_api.ADD_A_KEY}"
             )
         # A goal with a specification is planned from it, whatever else it takes in.
         planned = body.modality in store.PLANNED_MODALITIES or body.spec is not None
@@ -1863,19 +1842,17 @@ def create_app(
             body.tracker_settings = {**defaults, **body.tracker_settings}
         assigned = bool(spec and spec.takes_assigned(body.tracker_settings))
         if chosen_tracker == tracker_registry.OWN.scheme and not planned:
-            raise HTTPException(
-                status_code=422,
-                detail="a goal with no issue tracker has no issues to start from, so it has to be planned from its "
-                "description. Choose to plan it from the description, or choose a tracker for the goal",
+            raise errors.YoursToFix(
+                "a goal with no issue tracker has no issues to start from, so it has to be planned from its "
+                "description. Choose to plan it from the description, or choose a tracker for the goal"
             )
         if not body.label and not body.refs and not planned and not assigned:
-            raise HTTPException(
-                status_code=422,
-                detail="a goal needs issues to work on: give it a label, or pick the issues yourself. Where its "
-                "tracker supports it, the goal can also take the issues assigned to Muxxy",
+            raise errors.YoursToFix(
+                "a goal needs issues to work on: give it a label, or pick the issues yourself. Where its "
+                "tracker supports it, the goal can also take the issues assigned to Muxxy"
             )
         if why := parallel_reason(body.max_parallel):
-            raise HTTPException(status_code=422, detail=why)
+            raise errors.YoursToFix(why)
         # One tracker for all the goal's issues: the one it names, else the default, fixed from here on.
         scheme = getattr(tracker_named(body.tracker), "scheme", "") or None
         # What the tracker asks of a goal is checked before the goal exists: a Jira goal names its project.
@@ -2114,9 +2091,8 @@ def create_app(
         """Has the planner write an update now, whether or not anything has changed since its last."""
         goal = await asyncio.to_thread(load, goal_id)
         if not updates.settings()["enabled"]:
-            raise HTTPException(
-                status_code=409,
-                detail="the planner's updates are off: turn them on in Configuration, Planning, then ask again",
+            raise errors.NotNow(
+                "the planner's updates are off: turn them on in Configuration, Planning, then ask again"
             )
         try:
             written = await updates.write(goal, tasks, events, update_writer, asked=True)
@@ -2249,7 +2225,7 @@ def create_app(
         """Hold issues for the goal by ref. An active goal takes them in at once."""
         goal = await asyncio.to_thread(load, goal_id)
         if goal["status"] in ("met", "canceled"):
-            raise HTTPException(status_code=409, detail=f"the goal is {goal['status']}: reopen it first")
+            raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         added = await asyncio.to_thread(add, goal, who, body.refs)
         if added and goal["status"] == "active":
             passes.once("sweep of one goal", sweep_one(goal))
@@ -2270,10 +2246,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             link = store.link(conn, ref)
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
-            raise HTTPException(
-                status_code=404,
-                detail=f"{ref} is not one of this goal's issues. Reload the page to see the issues it has",
-            )
+            raise errors.NotThere(f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
         ended = None
         if link["task_id"]:
             try:
@@ -2284,13 +2257,10 @@ def create_app(
                 ) from err
             live = task["status"] in ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
             if live and task.get("pr_url") and not force:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        f"its task {task['id']} has pull request {task['pr_url']} open and waiting to merge. Removing the "
-                        "issue cancels the task and leaves the pull request open. Reload the page, then remove "
-                        "it again"
-                    ),
+                raise errors.NotNow(
+                    f"its task {task['id']} has pull request {task['pr_url']} open and waiting to merge. Removing the "
+                    "issue cancels the task and leaves the pull request open. Reload the page, then remove "
+                    "it again"
                 )
             if live:
                 try:
@@ -2300,14 +2270,8 @@ def create_app(
                         status_code=502, detail=f"could not cancel the issue's task: {err}. Try again"
                     ) from err
                 ended = task["id"]
-        try:
-            with app.state.pool.connection() as conn:
-                store.drop_ref(conn, goal_id, ref)
-        except store.NotFound as err:
-            raise HTTPException(
-                status_code=404,
-                detail=f"{ref} is not one of this goal's issues. Reload the page to see the issues it has",
-            ) from err
+        with app.state.pool.connection() as conn:
+            store.drop_ref(conn, goal_id, ref)
         events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return {"goal_id": goal_id, "dropped": ref, "task_canceled": ended}
 
@@ -2335,7 +2299,7 @@ def create_app(
             if clearable in body.model_fields_set:
                 fields[clearable] = getattr(body, clearable)
         if "max_parallel" in fields and (why := parallel_reason(body.max_parallel)):
-            raise HTTPException(status_code=422, detail=why)
+            raise errors.YoursToFix(why)
         # Turning merging on without naming a level moves the goal to full, so that is checked too.
         mode_allowed(fields.get("autonomy") or ("full" if fields.get("auto_merge") else None))
         # A bad budget is the request's fault (422), not a clash with the goal's state.
@@ -2446,9 +2410,8 @@ def create_app(
                     if goal["label"]
                     else "Pick issues"
                 )
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"the goal has no open issue to plan yet. {where} with Add issues, then start it again",
+                raise errors.NotNow(
+                    f"the goal has no open issue to plan yet. {where} with Add issues, then start it again"
                 )
             return await asyncio.to_thread(load, goal_id)
         goal, changed = await asyncio.to_thread(
@@ -2510,7 +2473,7 @@ def create_app(
     async def sweep_now(goal_id: str, who: str = Depends(operator)) -> dict:
         goal = await asyncio.to_thread(load, goal_id)
         if goal["status"] not in ("active", "budget_exhausted"):
-            raise HTTPException(status_code=409, detail=f"the goal is {goal['status']}")
+            raise errors.NotNow(f"the goal is {goal['status']}")
         return asdict(await sweep_one(goal))
 
     async def activate(goal_id: str, who: str) -> None:

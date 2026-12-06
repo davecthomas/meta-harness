@@ -15,13 +15,14 @@ The page is drawn here, once, so the console's preview and the public page canno
 before any of it is drawn, and a link may only lead to an http, https or mailto address.
 """
 
+from meta_harness import errors
 import html
 import re
 from collections.abc import Callable
 from typing import Any
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
@@ -197,7 +198,7 @@ def document(name: str, body: str, saved_at: str | None = None) -> str:
 def _known(name: str) -> str:
     """The page's name, or a 404 that names the pages there are."""
     if name not in PAGES:
-        raise HTTPException(status_code=404, detail=f"there is no page {name!r}: the pages are {', '.join(PAGES)}")
+        raise errors.NotThere(f"there is no page {name!r}: the pages are {', '.join(PAGES)}")
     return name
 
 
@@ -233,10 +234,7 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
         """Save a page's text. Visitors see it from the next time they open the page."""
         _known(name)
         if not body.body.strip():
-            raise HTTPException(
-                status_code=422,
-                detail="the page is empty: write its text, or go back to the text Muxxy ships with",
-            )
+            raise errors.YoursToFix("the page is empty: write its text, or go back to the text Muxxy ships with")
         with app.state.pool.connection() as conn:
             conn.execute(
                 "INSERT INTO planner.public_page (name, body, saved_by) VALUES (%s, %s, %s) "

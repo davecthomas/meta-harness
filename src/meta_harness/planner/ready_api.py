@@ -5,10 +5,11 @@
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
+from meta_harness import errors
 import asyncio
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import passes
@@ -48,22 +49,19 @@ def register(
         that waits for this to be planned is planned now. Leaving every one out is an answer too."""
         goal = load(goal_id)
         if goal["status"] in ("met", "canceled"):
-            raise HTTPException(status_code=409, detail=f"the goal is {goal['status']}: reopen it first")
+            raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         choices = {ref: ready.INCLUDE for ref in body.include}
         if any(ref in choices for ref in body.leave_out):
-            raise HTTPException(status_code=422, detail="an issue is either included or left out: choose one for each")
+            raise errors.YoursToFix("an issue is either included or left out: choose one for each")
         choices |= {ref: ready.LEAVE_OUT for ref in body.leave_out}
         if not choices:
-            raise HTTPException(status_code=422, detail="choose to include or leave out at least one issue")
+            raise errors.YoursToFix("choose to include or leave out at least one issue")
 
         def save() -> None:
             with db.connect(autocommit=True) as conn:
                 store.choose_statuses(conn, goal_id, choices)
 
-        try:
-            await asyncio.to_thread(save)
-        except store.GoalError as err:
-            raise HTTPException(status_code=409, detail=str(err)) from err
+        await asyncio.to_thread(save)
         events.emit(
             "issue_statuses_chosen",
             {"goal_id": goal_id, "included": body.include, "left_out": body.leave_out},

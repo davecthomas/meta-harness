@@ -14,6 +14,7 @@ user's goal with 404. While GitHub Actions is down the button does nothing usefu
 sentence about the outage, and the task goes on waiting for Actions.
 """
 
+from meta_harness import errors
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
@@ -28,6 +29,13 @@ from meta_harness.supervisor import ledger
 log = logging.getLogger("meta_harness.planner")
 
 EVENT = "pull_request_checks_restarted"
+
+
+class NoPullRequest(errors.NotThere):
+    """The task has no pull request, so a route about its pull request has nothing to read."""
+
+    def __init__(self) -> None:
+        super().__init__("the task has no pull request")
 
 
 def register(
@@ -48,23 +56,19 @@ def register(
         502 when the code host did not answer."""
         try:
             task, repo, number = await task_pull(task_id)
-        except HTTPException as err:
-            if err.status_code == 404 and "no pull request" in str(err.detail):
-                raise HTTPException(
-                    status_code=409,
-                    detail="the task has no open pull request, so it has no checks to restart. Retry the task "
-                    "instead, from its page",
-                ) from err
-            raise
+        except NoPullRequest as err:
+            raise errors.NotNow(
+                "the task has no open pull request, so it has no checks to restart.",
+                "Retry the task instead, from its page",
+            ) from err
         if (await outside.health()).is_down("github_actions"):
-            raise HTTPException(status_code=409, detail=outside.says("github_actions"))
+            raise errors.NotNow(outside.says("github_actions"))
         try:
             pull = await host.read_pull_request(repo, number)
             if pull.state not in ("open", "draft"):
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"pull request #{number} is {pull.state}, so it has no checks to restart. Reload the "
-                    "task's page to see where it stands",
+                raise errors.NotNow(
+                    f"pull request #{number} is {pull.state}, so it has no checks to restart. Reload the "
+                    "task's page to see where it stands"
                 )
             await host.restart_checks(repo, number)
         except code_host.CodeHostError as err:

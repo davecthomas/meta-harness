@@ -18,13 +18,14 @@ is the word (`actions.waits_on_operator`). Each item has what it asks (`asks`), 
 one sentence on why (`what`), the action a page offers for it, and the goal and task it concerns.
 """
 
+from meta_harness import inbound
 import asyncio
 import logging
 import threading
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, outside, owners
@@ -374,7 +375,5 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
         """Marks these informing items read for the sysadmin asking, so they leave their Inbox. Only a sysadmin,
         whom they are served to, may: the same rule as serving them."""
         if not owners.asking_admin():
-            raise HTTPException(
-                status_code=403, detail="only a sysadmin may mark these read; sign in as a sysadmin to do it"
-            )
+            raise inbound.NotAllowed("only a sysadmin may mark these read; sign in as a sysadmin to do it")
         return {"read": informs.mark_read(who.strip().lower(), body.keys)}

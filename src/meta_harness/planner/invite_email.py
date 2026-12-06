@@ -14,12 +14,13 @@ they sign in. {button}, on a line of its own, is where the Sign in button goes: 
 Any other name in braces is refused at save, so a typing slip does not reach a new user as "{invitor}".
 """
 
+from meta_harness import errors
 import re
 from collections.abc import Callable
 from typing import Any
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
@@ -99,7 +100,7 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
         """Save the invite email's subject and body. The next invite sent uses them."""
         reasons = check(body.subject, body.body)
         if reasons:
-            raise HTTPException(status_code=422, detail=". ".join(reasons))
+            raise errors.YoursToFix(". ".join(reasons))
         with app.state.pool.connection() as conn:
             conn.execute(
                 "INSERT INTO planner.invite_email (subject, body, saved_by) VALUES (%s, %s, %s) "

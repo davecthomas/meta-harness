@@ -70,12 +70,22 @@ MAX_RESTART_RETRIES = 5
 MAX_RECOVERIES = 3
 
 
-class TaskError(errors.YoursToFix, ValueError):
-    """A request the task service refuses. The message says why."""
+class TaskError(errors.NotNow, ValueError):
+    """A request the task service refuses as the task stands. The message says why."""
+
+
+class Invalid(TaskError):
+    """A task that cannot be created as it was sent: the sender changes it."""
+
+    answers_with = 422
 
 
 class NotFound(errors.NotThere, LookupError):
-    pass
+    """No task has that id or reference, or it is not the caller's to see. `ref` is what was asked for."""
+
+    def __init__(self, ref: object = "") -> None:
+        super().__init__("no such task")
+        self.ref = ref
 
 
 @dataclass
@@ -103,17 +113,17 @@ def new_task_id() -> str:
 
 def check(task: NewTask, *, internal: bool) -> None:
     if task.task_type not in TASK_TYPES:
-        raise TaskError(f"task_type {task.task_type!r} is not one of {sorted(TASK_TYPES)}")
+        raise Invalid(f"task_type {task.task_type!r} is not one of {sorted(TASK_TYPES)}")
     if task.task_type in (INTERNAL_TASK_TYPES | SERVICE_TASK_TYPES) and not internal:
-        raise TaskError(f"only Muxxy creates {task.task_type} tasks")
+        raise Invalid(f"only Muxxy creates {task.task_type} tasks")
     if task.task_type in INTERNAL_TASK_TYPES and not task.parent_task_id:
-        raise TaskError(f"a {task.task_type} task needs parent_task_id")
+        raise Invalid(f"a {task.task_type} task needs parent_task_id")
     if task.complexity is not None and task.complexity not in COMPLEXITIES:
-        raise TaskError(f"complexity {task.complexity!r} is not one of {sorted(COMPLEXITIES)}")
+        raise Invalid(f"complexity {task.complexity!r} is not one of {sorted(COMPLEXITIES)}")
     # The planner may make a goal's issue with no checks a task: its issue was sized and runs with the gap shown.
     checkless_goal_task = internal and task.goal_id is not None
     if not task.acceptance_checks and task.task_type not in CHECKLESS_TASK_TYPES and not checkless_goal_task:
-        raise TaskError(f"a {task.task_type} task needs at least one acceptance check")
+        raise Invalid(f"a {task.task_type} task needs at least one acceptance check")
 
 
 def create(conn: psycopg.Connection, caller: str, task: NewTask, *, internal: bool = False) -> tuple[dict, bool]:
@@ -161,11 +171,9 @@ def clean_name(name: str) -> str:
     is empty or too long to stand where an id did."""
     cleaned = " ".join(str(name or "").replace('"', "").replace("`", "").split()).strip(" .:;,")
     if not cleaned:
-        raise TaskError("a task's name needs at least one word; send two to four that say what the task does")
+        raise Invalid("a task's name needs at least one word; send two to four that say what the task does")
     if len(cleaned.split()) > NAME_WORDS or len(cleaned) > NAME_CHARS:
-        raise TaskError(
-            f"the name {cleaned!r} is too long: send at most {NAME_WORDS} words and {NAME_CHARS} characters"
-        )
+        raise Invalid(f"the name {cleaned!r} is too long: send at most {NAME_WORDS} words and {NAME_CHARS} characters")
     return cleaned
 
 
