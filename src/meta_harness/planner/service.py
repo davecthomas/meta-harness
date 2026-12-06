@@ -2040,6 +2040,14 @@ def create_app(
                 try:
                     await updates.write(goal, tasks, events, update_writer, asked=True)
                     app.state.update_errors.pop(goal_id, None)
+                except updates.UpdateLimitReached as err:
+                    log.warning(
+                        "goal %s: its update was not written after the goal moved: %s",
+                        goal_id,
+                        err,
+                        extra={"problem": "setup"},
+                    )
+                    app.state.update_errors[goal_id] = str(err)
                 except updates.UpdateError as err:
                     log.error("goal %s: its update could not be written after the goal moved: %s", goal_id, err)
                     app.state.update_errors[goal_id] = str(err)

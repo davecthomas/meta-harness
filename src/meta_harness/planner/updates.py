@@ -166,6 +166,11 @@ class UpdateError(errors.OutsideError, RuntimeError):
     """An update could not be written. The message says why."""
 
 
+class UpdateLimitReached(errors.SettingError):
+    """The goal has had all the updates the configuration allows. A person raises the limit to have more, so
+    Muxxy Health shows it as a setting to change, never as a fault in Muxxy."""
+
+
 @dataclass
 class Written:
     headline: str
@@ -601,9 +606,9 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
             return None
     if before and before["number"] >= int(config["max_per_goal"]):
         if asked:
-            raise UpdateError(
-                f"this goal has had its {config['max_per_goal']} updates. Raise Most updates a goal may have, under "
-                "Configuration, Planning, to have more written"
+            raise UpdateLimitReached(
+                f"this goal has had its {config['max_per_goal']} updates.",
+                "Raise Most updates a goal may have, under Configuration, Planning, to have more written",
             )
         return None
     written = await (writer or write_update)(found, before)

@@ -193,7 +193,8 @@ def test_two_updates_keep_their_distance_and_a_goal_has_only_its_share(world, mo
     asked = client.post(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR)
     assert asked.status_code == 200 and asked.json()["update"]["number"] == 3, "one asked for is written at once"
     refused = client.post(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR)
-    assert refused.status_code == 502 and "Raise Most updates a goal may have" in refused.json()["detail"]
+    # A setting a person raises, so the answer is a 409 that says where, never a 502 from another system.
+    assert refused.status_code == 409 and "Raise Most updates a goal may have" in refused.json()["detail"]
     assert len(writer.calls) == 3
 
 
@@ -598,3 +599,28 @@ def test_a_goal_that_has_had_its_updates_is_not_asked_for_one_on_every_read_of_i
     assert shown["capped"] is True
     assert shown["says"]["capped"]["text"].startswith("This goal has had its 1 updates, so I write no more for it.")
     assert set(shown["says"]) == set(plain_words.UPDATES)
+
+
+def test_a_goal_at_its_update_limit_is_logged_as_a_setting_to_change_not_an_error(world, at_once, monkeypatch, caplog):
+    """Production logged one goal's limit as an error 60 times in a week, and Muxxy Health listed it as a high
+    defect. The limit is a setting a person raises: a warning marked setup, so Health offers the setting."""
+    client, events, tasks, writer = world
+    goal = _feature(client)
+    _write(goal, tasks, events, writer)
+    shipped = updates.settings
+    monkeypatch.setattr(updates, "settings", lambda: {**shipped(), "max_per_goal": 1})
+    # Past the check that skips a capped goal, as a goal reaching its limit between the check and the write does.
+    monkeypatch.setattr(updates, "at_cap", lambda goal_id: False)
+    at = f"/v1/goals/{goal['id']}/updates"
+    _planned(client, events, tasks, goal, [draft("store")])
+    said = "its update was not written after the goal moved"
+    with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
+        for _ in range(100):
+            client.get(at, headers=OPERATOR)
+            if any(said in r.getMessage() for r in caplog.records):
+                break
+            time.sleep(0.02)
+    limit = [r for r in caplog.records if said in r.getMessage()]
+    assert limit and all(r.levelno == logging.WARNING and r.problem == "setup" for r in limit)
+    assert "Raise Most updates a goal may have" in limit[0].getMessage()
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR and goal["id"] in r.getMessage()]
