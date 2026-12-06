@@ -5,15 +5,17 @@ Status: asked for by the owner on 2026-12-06 (VL-15293). Not built.
 ## Requirements
 
 1. Every page meets WCAG 2.2 level AA in both themes, the sysadmin pages included.
-2. A person can run Muxxy by voice alone. They can open every operator page, hear what it shows, hear what needs
-   them, and press every button that acts on a goal, a plan, a task or a need.
-3. A spoken command gets a spoken answer. Every answer also goes to a live region, so a screen reader hears it.
+2. By voice, a person can open every page, hear what it shows and what needs them, and press every button that
+   acts on a goal, a plan, a task or a Needs you item. Settings, Configuration and the sysadmin pages open by
+   voice, and the person sets their fields by hand.
+3. Each answer is heard once. A spoken command's answer is spoken by the browser. A pressed or typed command's
+   answer goes to a live region, which a screen reader reads.
 4. A command does exactly what one press of its button does. A button that asks first asks the same question aloud.
 5. A phrase that matches a command runs at once, with no model call. Any other phrase goes to a small model, which
    picks from the commands the person can run on the open page.
 6. Voice, the command palette and the keyboard shortcuts read one list of commands.
-7. CI fails a page that breaks WCAG A or AA, or has no command, summary or `h1`. A VoiceOver test runs the main
-   flows by voice.
+7. CI fails a page that breaks a WCAG A or AA rule `axe` checks, or has no command, summary or `h1`. A VoiceOver
+   test runs the main flows.
 
 ## What voice covers
 
@@ -22,6 +24,7 @@ Status: asked for by the owner on 2026-12-06 (VL-15293). Not built.
 | Opening every page, goal, plan and task | Settings and Configuration fields |
 | Hearing a page's summary, a list, and what needs you | Text fields: they take dictation with their microphones, as they do now |
 | Every button on a goal, a plan, a task and each Needs you item | Sysadmin page actions: Logs filters, Health decisions, Users (build step 5) |
+| "Fix a setting" from Needs you, which opens the setting | Changing the setting itself |
 | Yes, no, a number, stop, repeat | Dragging and resizing |
 
 ## Commands
@@ -41,12 +44,14 @@ Status: asked for by the owner on 2026-12-06 (VL-15293). Not built.
 
 | Say | Opens |
 |---|---|
-| "Overview", "Goals", "Tasks", "Performance", "Settings", "Help" | `/`, `/goals`, `/tasks`, `/performance`, `/settings`, `/help` |
+| "Overview", "Goals", "Tasks", "Repos", "Performance", "Settings", "Help" | `/`, `/goals`, `/tasks`, `/repos`, `/performance`, `/settings`, `/help` |
 | "Open the build goal" | `/goals/{id}`, found through `GET /v1/search` |
 | "Open the plan" | `/goals/{id}/plan` |
 | "Open the task that waits", "Open the login task" | `/tasks/{id}` |
 | "Go back" | the page before |
-| Admins: "Configuration", "Logs", "Muxxy Health", "Users", "Deploys" | `/config`, `/sysadmin/logs`, `/sysadmin/health`, `/sysadmin/users`, `/sysadmin/deploys` |
+| Admins: "Configuration", "Repositories", "Issue trackers" | `/config`, `/config?kind=repos`, `/config?kind=trackers` |
+| Admins: "User statistics", "Users", "Privacy and terms", "Deploys" | `/sysadmin`, `/sysadmin/users`, `/sysadmin/pages`, `/sysadmin/deploys` |
+| Admins: "Muxxy Health", "Logs", "Audit", "Reviewer findings", "Google Cloud" | `/sysadmin/health`, `/sysadmin/logs`, `/sysadmin/audit`, `/sysadmin/reviewers`, `/sysadmin/cloud` |
 
 **Act on a goal or its plan**
 
@@ -56,7 +61,7 @@ Status: asked for by the owner on 2026-12-06 (VL-15293). Not built.
 | "Approve the plan" | Approves it | `POST /v1/goals/{id}/approve` |
 | "Plan again" | Asks for a new plan | `POST /v1/goals/{id}/replan` |
 | "Pause the goal", "Resume the goal" | Pauses or resumes it | `POST /v1/goals/{id}/pause`, `/resume` |
-| "Raise the budget to 50 dollars" | Raises it and resumes the goal | `POST /v1/goals/{id}/resume-budget` |
+| "Raise the budget to 50 dollars", "Add 20 dollars" | Raises it to, or by, the amount said, and resumes the goal | `POST /v1/goals/{id}/resume-budget` with `to_usd` or `add_usd` |
 | "Cancel the goal" | Says what canceling does, then asks | `GET /v1/goals/{id}/cancel-effects`, `POST /v1/goals/{id}/cancel` |
 
 **Act on a task**
@@ -66,7 +71,7 @@ Status: asked for by the owner on 2026-12-06 (VL-15293). Not built.
 | "Merge it" | Asks, then merges the task's pull request | `POST /v1/tasks/{id}/merge` |
 | "Retry the task" | Starts it again | `POST /v1/tasks/{id}/restart` |
 | "Cancel the task" | Asks, then cancels it | `POST /v1/tasks/{id}/cancel` |
-| "Tell the task to keep the old API" | Sends the words to the running task, as the steer box does | `POST /v1/tasks/{id}/messages` |
+| "Tell the task to keep the old API" | Sends the words after "tell the task", as said, to the running task | `POST /v1/tasks/{id}/messages` |
 | "Approve the workflow change" | Approves it | `POST /v1/tasks/{id}/workflow-change/approve` |
 
 **Needs you**
@@ -80,6 +85,10 @@ item's `NeedButton`. When two items share a button, Muxxy asks which: "The plan 
 
 "Yes", "No", "One", "Two", "Three", "Stop", "Repeat".
 
+**Commands that carry words or numbers.** A command can end in a slot: an amount ("to 50 dollars", "20 dollars")
+or the words for a task. The console cuts the slot from the phrase itself. When the model picks the command, it
+picks only the command, and never writes or changes a slot's words.
+
 ## How it works
 
 1. The person presses the header's microphone, labeled "Talk to Muxxy", or presses ⌘. or Ctrl+.
@@ -92,7 +101,8 @@ item's `NeedButton`. When two items share a button, Muxxy asks which: "The plan 
    model picks one and fills its arguments. The planner checks the pick (below).
 6. The console runs the command's handler, the same one its button runs. A button that asks first asks aloud, and
    "yes" or a press answers.
-7. Muxxy says what happened through the browser's own voice, and shows it under the microphone.
+7. Muxxy says what happened through the browser's own voice, and shows it under the microphone. It sends nothing to
+   the live region for a spoken command, so a screen reader does not read the answer a second time.
 
 When Muxxy is unsure, it says the three closest commands, numbered, and the person says a number. When it hears
 nothing it can run, it says what it heard and what they can say instead.
@@ -127,7 +137,9 @@ Measured on production on 2026-12-06, on Overview, a goal's page, Tasks and Perf
 - **One `h1` per page**, naming the page or the goal or task it shows, with heading levels in order under it.
 - **A title per page**: "Speed up the build · Goal · Muxxy", "Tasks · Muxxy".
 - **A skip link** to the main content, first in the tab order.
-- **On opening a page**, focus moves to its `h1`, and a polite live region says the page's summary.
+- **On moving to another page** inside the console, focus moves to its `h1`, and the screen reader reads it. The
+  summary waits until the person asks ("Where am I?"), so the two never speak at once. On a page's first load,
+  focus stays at the top, so the skip link comes first.
 - **One live region in the app shell** says each change in the planner's words: a new need, a task that ended, a
   goal that was met. It reads the change signal every page already follows (`useData`, `changed`).
 - **Contrast of 4.5:1** for text in both themes. The light theme's primary blue changes in `theme.ts`, for every use
@@ -150,9 +162,10 @@ becomes one registry that the palette, the shortcuts and voice read.
   changes anything, and what it runs.
 - Voice finds a named goal or task through the search the palette runs now.
 
-**Page summaries.** Each page declares a summary of a sentence or two, built in code from the page's data and never
-written by a model. A goal's page says its title, state, task counts and what waits. Tasks says how many run and
-how many wait. A list page says its count.
+**Page summaries.** The server writes each page's summary of a sentence or two from recorded facts, with the rest
+of the text it serves (`docs/specs/what-muxxy-says.md`), never through a model. The console reads it and writes no
+summary of its own. A goal's page says its title, state, task counts and what waits. Tasks says how many run and how
+many wait. A list page says its count.
 
 **The check on a model's pick.** The planner calls the model through `ai.ask` with `Work.from_request`, so the
 person's key pays, as for speech. Before the console sees the pick, the planner checks that the command is one the
@@ -180,14 +193,20 @@ drives Muxxy, such as a chat client or another agent.
 ## Keeping it
 
 - **Automated checks.** The console's page tests run `axe-core` (through `vitest-axe`) on each page, in both themes,
-  and fail on any WCAG A or AA violation. A lint rule (`eslint-plugin-jsx-a11y`) fails an icon button with no label,
-  an image with no text, and a clickable element that is not a button or link.
+  and fail on any WCAG A or AA rule it checks, target size (2.5.8) among them. A lint rule
+  (`eslint-plugin-jsx-a11y`) fails an icon button with no label, an image with no text, and a clickable element that
+  is not a button or link.
+- **What `axe` leaves out.** A Playwright test tabs through each page and fails when the focused element is hidden
+  under the header, a menu or a dialog (focus not obscured, 2.4.11). A person checks the rest of WCAG 2.2 AA, listed
+  in the design doc, before each build step ships.
 - **The registry test** fails a page with no command, summary or `h1`, a command with no example phrase, and two
   commands with the same phrase.
-- **VoiceOver in CI.** A Playwright test drives VoiceOver on a macOS runner through Guidepup
-  (`@guidepup/playwright`), against the console with a fake planner. It signs in, hears what needs the person,
-  approves a plan, and opens and decides a stopped task. A runner has no microphone, so it types each command into
-  the command path. It fails when VoiceOver does not say the expected answer.
+- **Commands in CI.** On the Ubuntu runners every check uses today, a Playwright test sends each command's phrase
+  into the command path, against the console with a fake planner. It checks the command chosen, the call made, the
+  answer, and what the live region holds.
+- **VoiceOver in CI.** One job runs on a GitHub macOS runner, since Guidepup (`@guidepup/playwright`) drives
+  VoiceOver only on a Mac. It signs in, hears what needs the person, approves a plan, and opens and decides a stopped
+  task. A runner has no microphone, so it types each command. Speech to text keeps its own tests.
 
 ## Privacy and cost
 
@@ -207,7 +226,8 @@ is free and stays on the device.
 
 ## Done when
 
-- `axe` finds no WCAG A or AA violation on any page, in either theme.
+- No page breaks a WCAG A or AA rule that `axe` checks, in either theme, and the focus test
+  passes.
 - The VoiceOver test signs in, hears what needs the person, approves a plan, and opens and decides a stopped task,
   by voice commands alone.
 - Every command in the tables above runs by voice and answers in words.
