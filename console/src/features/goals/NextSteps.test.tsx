@@ -15,7 +15,7 @@ function read(more: Partial<NextStepsRead> = {}): NextStepsRead {
 }
 
 // The panel over a fake API. answer: what each GET answers, by its address. Returns what was asked.
-function show(answer: (url: string, n: number) => unknown, props: { ended: boolean; planning?: boolean }) {
+function show(answer: (url: string, n: number) => unknown, props: { ended: boolean; planning?: boolean; autonomy?: "ask" | "standard" | "full" | "yolo" }) {
   const asked: { url: string; method: string }[] = [];
   let gets = 0;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -90,4 +90,13 @@ test("nothing is shown when next steps are turned off and there are none", async
   const asked = show(() => read({ enabled: false }), { ended: true });
   await waitFor(() => expect(asked.length).toBe(1));
   expect(screen.queryByTestId("next-steps")).toBeNull();
+});
+
+test("under a goal that approves its own plan, a goal started here is said to approve its plan itself", async () => {
+  show(() => read({ steps: [STEP], written_at: "2026-11-23T10:00:00Z" }), { ended: true, autonomy: "yolo" });
+
+  await screen.findByTestId("next-step");
+  const says = screen.getByTestId("next-steps-says").textContent ?? "";
+  expect(says).toContain("At YOLO it approves the plan itself and starts the tasks.");
+  expect(says).not.toContain("until you approve");
 });
