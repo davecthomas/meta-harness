@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ActionIcon, Anchor, Button, Divider, Group, Indicator, Popover, Stack, Text, Tooltip } from "@mantine/core";
 import { IconInbox } from "@tabler/icons-react";
-import { api, type Task } from "../api";
+import { api, goalTitle, type Task } from "../api";
+import { goalsApi } from "../features/goals/api";
+import { mayNotify, newlyMet, showNotice } from "./browserNotice";
 import { NEEDS_YOU_POLL_MS, readInforms, reloadNeeds, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
 import { ActionButton } from "./ActionButton";
 import { AwayNeedButton } from "../features/goals/needActions";
@@ -37,16 +39,35 @@ export function Inbox() {
   const told = useRef<Set<string> | null>(null);
   const [allInforms, setAllInforms] = useState(false);
   const notify = useRef(false);
+  const metSeen = useRef<Set<string> | null>(null);
+  const navigate = useNavigate();
+  // Opens what a notification is about: an outside address in a new tab, an in-app path in this one.
+  const open = (to: string) => (/^https?:/.test(to) ? void window.open(to, "_blank", "noopener") : navigate(to));
+
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     api.settings().then((s) => (notify.current = s.notifications), () => (notify.current = false));
     const read = async () => {
       try {
-        const [events, running] = await Promise.all([api.recentEvents(["run_prompt", "attempt_finished"], 500), api.tasks({ statuses: ["running"] }, 0, 200)]);
+        const [events, running] = await Promise.all([api.recentEvents(["run_prompt", "attempt_finished", "goal_met"], 500), api.tasks({ statuses: ["running"] }, 0, 200)]);
         const byId = new Map(running.items.map((t) => [t.id, t]));
+        const met = newlyMet(events, metSeen.current);
+        metSeen.current = met.seen;
+        if (mayNotify(notify.current)) for (const id of met.fresh) void tellMet(id);
         setReviews(reviewNotes(reviewsInProgress(events).flatMap((review) => (byId.has(review.task_id) ? [{ review, task: byId.get(review.task_id)! }] : []))));
       } catch {
         // The reviews are an extra: each task's page shows its own. What needs the operator says when it fails.
+      }
+    };
+    // A met goal the person can read: its title says which. A goal that cannot be read is not theirs to hear of.
+    const tellMet = async (id: string) => {
+      try {
+        const goal = await goalsApi.goal(id);
+        showNotice(`Goal met: ${goalTitle(goal)}`, `goal_met:${id}`, openRef.current, `/goals/${id}`);
+      } catch {
+        // No notice: the goal is out of reach.
       }
     };
     void read();
@@ -58,8 +79,8 @@ export function Inbox() {
   // only for what needs them, never for a review an agent started.
   useEffect(() => {
     if (!items) return;
-    if (seen.current && notify.current && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      for (const item of items) if (!seen.current.has(item.key)) new Notification("Muxxy", { body: `${item.action}: ${item.title}`, tag: item.key });
+    if (seen.current && mayNotify(notify.current)) {
+      for (const item of items) if (!seen.current.has(item.key)) showNotice(`${item.action}: ${item.title}`, item.key, open, item.to);
     }
     seen.current = new Set(items.map((i) => i.key));
   }, [items]);
@@ -67,8 +88,8 @@ export function Inbox() {
   // The same for each new item that informs, which the planner serves to a sysadmin alone.
   useEffect(() => {
     if (items === null) return;
-    if (told.current && notify.current && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      for (const item of informs) if (!told.current.has(item.key)) new Notification("Muxxy", { body: item.title, tag: item.key });
+    if (told.current && mayNotify(notify.current)) {
+      for (const item of informs) if (!told.current.has(item.key)) showNotice(item.title, item.key, open, item.href || item.to);
     }
     told.current = new Set([...(told.current ?? []), ...informs.map((i) => i.key)]);
   }, [items, informs]);
