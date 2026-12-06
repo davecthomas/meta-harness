@@ -60,6 +60,8 @@ export interface PerformanceSeries {
 export interface Performance {
   since: string;
   until: string;
+  // The date (YYYY-MM-DD, UTC) of the first record; null with none.
+  first_record?: string | null;
   tasks: number;
   merged: number;
   cost_per_task: Both;
