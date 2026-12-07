@@ -110,7 +110,7 @@ function answer(world: World, url: URL): unknown {
   if (path === "/v1/version") return { version: "1.0.0", commit: "abc1234" };
   // The planner serves held work apart from what needs a person (needs.py): in an outage, every need here is
   // about held work, so it is served as waiting, with the system that holds it.
-  if (path === "/v1/needs") return world === "outage" ? { needs: [], waiting: needs(world).map((n) => ({ ...n, key: `waiting:${n.key}`, asks: "", held_by: SYSTEM })) } : { needs: needs(world) };
+  if (path === `/v1/needs`) return world === "outage" ? { needs: [], waiting: needs(world).map((n) => ({ ...n, key: `waiting:${n.key}`, asks: "", held_by: SYSTEM })) } : { needs: needs(world) };
   if (path === "/v1/me/settings") return { appearance: "light", notifications: false, planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: false }, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null } } };
   if (path === "/v1/me/defaults") return { voice: { tone: "casual", detail: "low" }, budgets: {}, planning: {}, max_task_usd: "100.00" };
   if (path === "/v1/me/keys") return { enabled: true, keys: [{ provider: "anthropic", name: "Anthropic", set: true, needed: true, hint: "", set_at: NOW }] };
@@ -121,7 +121,7 @@ function answer(world: World, url: URL): unknown {
   if (path === "/v1/tasks") {
     const statuses = (q.get("status") ?? "").split(",").filter(Boolean);
     const has = q.get("has_it");
-    const found = all.filter((t) => (!statuses.length || statuses.includes(t.status)) && (!has || t.standing.owner === has) && (!q.get("goal_id") || t.goal_id === q.get("goal_id")));
+    const found = all.filter((t) => (!statuses.length || statuses.some((s) => s === t.status)) && (!has || has === t.standing["owner"]) && (!q.get("goal_id") || t.goal_id === q.get("goal_id")));
     return { tasks: found, total: found.length };
   }
   const task = /^\/v1\/tasks\/(t-\d)$/.exec(path);
