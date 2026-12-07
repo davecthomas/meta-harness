@@ -31,30 +31,58 @@ class CodeHostError(errors.OutsideError, RuntimeError):
         self.status = status
 
 
-class GrantMissing(errors.SettingError, CodeHostError):
+class CodeHostSettingError(errors.SettingError, CodeHostError):
+    """The code host refused for a setting a person changes: an App's permission or repos, a repo's own setting, a
+    person's GitHub connection. A setting error, so Muxxy Health shows it as setup with where it is fixed; still a
+    CodeHostError, so every caller that goes on past a failed call to the code host goes on past this one
+    (docs/specs/no-plan-no-start.md). said: what GitHub answered, kept apart from the remedy."""
+
+    def __init__(self, message: str, said: str = "", status: int | None = 403, fix_at: str | None = None) -> None:
+        super().__init__(message, retryable=False, status=status)
+        self.said = said or message
+        if fix_at:
+            self.fix_at = fix_at
+
+
+class GrantMissing(CodeHostSettingError):
     """The GitHub App lacks a permission the call needs, and a sysadmin grants it. A setting error, so Muxxy Health
     shows it as setup with its place to fix; still a CodeHostError, so every caller that goes on past a failed call
     to the code host goes on past this one (docs/specs/no-plan-no-start.md)."""
 
     fix_at = "github_app"
 
-    def __init__(self, said: str, permissions: dict[str, str] | None = None) -> None:
+    def __init__(self, said: str, permissions: dict[str, str] | None = None, status: int | None = 403) -> None:
         wanted = ", ".join(f"{name}: {level}" for name, level in (permissions or {}).items())
         super().__init__(
             f"the GitHub App lacks a permission{f' ({wanted})' if wanted else ''}: {said}. A sysadmin grants it in "
             "the GitHub App's settings, then accepts the new permissions on its installation",
-            retryable=False,
-            status=403,
+            said,
+            status,
         )
         self.permissions = dict(permissions or {})
 
 
-class AlertsOff(errors.SettingError, CodeHostError):
-    """GitHub refused a read of a kind of security alert for a setting of the repo's or the App's: the alerts are
-    turned off, or the App lacks their grant. said: GitHub's answer; remedy: what the sysadmin does."""
+class RepoNotInstalled(CodeHostSettingError):
+    """The GitHub App's installation does not include the repo. A sysadmin adds it to the installation's
+    repository access, or removes it from Muxxy's repos."""
 
-    def __init__(self, said: str, remedy: str) -> None:
-        super().__init__(f"{said}. {remedy}", retryable=False, status=403)
+    fix_at = "github_app"
+
+    def __init__(self, said: str, status: int | None = 422) -> None:
+        super().__init__(
+            f"the GitHub App's installation does not include the repo: {said}. A sysadmin adds the repo under the "
+            "installation's Repository access on GitHub, or removes it from Muxxy's repos",
+            said,
+            status,
+        )
+
+
+class AlertsOff(CodeHostSettingError):
+    """GitHub refused a read of a kind of security alert for a setting of the repo's or the App's: the alerts are
+    turned off, or the App lacks their grant. said: GitHub's answer; remedy: what the sysadmin does; fix_at: where."""
+
+    def __init__(self, said: str, remedy: str, fix_at: str) -> None:
+        super().__init__(f"{said}. {remedy}", said, 403, fix_at)
 
 
 class AlertsPartlyRead(CodeHostError):

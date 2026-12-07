@@ -63,8 +63,8 @@ class TrackerSettingError(errors.SettingError, TrackerError):
     setting error, so Muxxy Health shows it as setup; still a TrackerError, so every caller that goes on past a
     failed tracker call goes on past this one (docs/specs/no-plan-no-start.md)."""
 
-    def __init__(self, message: str, fix_at: str | None = None) -> None:
-        super().__init__(message, retryable=False)
+    def __init__(self, message: str, fix_at: str | None = None, status: int | None = None) -> None:
+        super().__init__(message, retryable=False, status=status)
         if fix_at:
             self.fix_at = fix_at
 

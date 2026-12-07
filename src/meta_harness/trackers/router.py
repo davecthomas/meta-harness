@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import cast
 
 from meta_harness.trackers import registry
-from meta_harness.trackers.base import DONE, Issue, MakesEpics, Source, Tracker, TrackerError, scheme_of
+from meta_harness.trackers.base import DONE, Issue, MakesEpics, Source, Tracker, TrackerSettingError, scheme_of
 from meta_harness.trackers.own import SCHEME as OWN
 
 
@@ -158,11 +158,11 @@ class Trackers:
         adapter = self.adapters.get(scheme)
         if adapter is None:
             supported = ", ".join(sorted(self.adapters)) or "none"
-            raise TrackerError(
+            raise TrackerSettingError(
                 f"{what or 'this'} names the tracker {scheme or '(none)'!r}, which Muxxy does not "
                 f"support (supported: {supported}). Choose one of those under Configuration, Issue trackers, "
                 "or for the goal.",
-                retryable=False,
+                fix_at="config:trackers",
             )
         return adapter
 

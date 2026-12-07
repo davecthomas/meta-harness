@@ -190,3 +190,60 @@ def test_the_app_lacking_a_permission_is_a_missing_grant_and_anything_else_a_cod
     assert isinstance(found, GrantMissing) is missing
     if missing:
         assert "security_events: read" in str(found) and found.fix_at == "github_app"
+
+
+@pytest.mark.parametrize(
+    "said, kind",
+    [
+        ('{"message":"The permissions requested are not granted to this installation."}', "GrantMissing"),
+        (
+            '{"message":"There is at least one repository that does not exist or is not accessible to the parent '
+            'installation."}',
+            "RepoNotInstalled",
+        ),
+        ('{"message":"API rate limit exceeded"}', "CodeHostError"),
+    ],
+)
+async def test_the_code_hosts_app_call_raises_the_setting_it_lacks(monkeypatch, said, kind):
+    """The real call path (GitHub._github), with GitHub's status kept: the App lacking a permission and its
+    installation lacking the repo are settings; a rate limit is an outage."""
+    from meta_harness import code_hosts
+    from meta_harness.code_hosts import github as adapter
+    from meta_harness.github_app import GitHubAppError
+
+    class Apps:
+        async def call(self, repo, permissions, method, path, **kwargs):
+            raise GitHubAppError(f"GitHub POST /app/installations/9/access_tokens answered 422: {said}", False, 422)
+
+    monkeypatch.setattr(adapter, "apps", lambda: Apps())
+    with pytest.raises(code_hosts.CodeHostError) as raised:
+        await code_hosts.of()._github("o/r", {"contents": "read"}, "GET", "/repos/o/r")
+    assert type(raised.value).__name__ == kind and raised.value.status == 422
+    assert problems.mark(_record(raised.value)) == ("outside" if kind == "CodeHostError" else "setup")
+
+
+def test_a_setting_error_a_handler_wrapped_still_says_setup_and_answers_as_a_setting():
+    """Approving a plan for a Jira goal with no project wraps the tracker's error as a refused plan, an outage.
+    The setting under it still decides: System health shows setup, and the API answers with its remedy, never as
+    an outage to try again."""
+    from meta_harness.planner.planning import PlanError
+    from meta_harness.trackers import TrackerSettingError
+
+    try:
+        try:
+            raise TrackerSettingError("no Jira project is named: choose it when creating the goal")
+        except TrackerSettingError as err:
+            raise PlanError(f"the plan was refused: {err}. Approve again to carry on") from err
+    except PlanError as wrapped:
+        assert problems.mark(_record(wrapped)) == "setup"
+        under = errors.deciding(wrapped)
+        assert under.answers() < 500 and under.kind == errors.SETTING and "Approve again" not in str(under)
+    # An outage wrapped stays an outage.
+    outage = errors.OutsideError("Jira did not answer")
+    assert errors.deciding(outage) is outage
+
+
+def test_a_person_the_tracker_cannot_assign_is_a_setting():
+    from meta_harness.trackers.base import unknown_person
+
+    assert isinstance(unknown_person("jira:VL-1", "ana", "the project's people"), errors.SettingError)

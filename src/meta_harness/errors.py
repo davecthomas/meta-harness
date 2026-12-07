@@ -13,7 +13,7 @@ imports reach it.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -127,6 +127,23 @@ def body(err: MuxxyError, detail: str) -> dict[str, Any]:
     return {"detail": detail, "kind": err.kind, "error": err.code()}
 
 
+def deciding(err: BaseException) -> BaseException:
+    """The error that says what a failure means: a setting error a handler wrapped as an outage or a fault (`raise
+    ... from err`), else the error itself. A missing setting is what failed, however a handler on its way up wrapped
+    it: wrapped, it would show as an outage and tell the person to try again, which fails the same way. A person's
+    refused request says more than anything under it, and stays as it is."""
+    if isinstance(err, (YoursToFix, SettingError)):
+        return err
+    found = err.__cause__
+    for _ in range(10):
+        if found is None or isinstance(found, YoursToFix):
+            break
+        if isinstance(found, SettingError):
+            return found
+        found = found.__cause__
+    return err
+
+
 async def answer(request: Request, err: Exception) -> JSONResponse:
     """The API edge's translator: an error of the family that reached the edge answers with its kind's status
     and its text with the internals taken out."""
@@ -135,6 +152,7 @@ async def answer(request: Request, err: Exception) -> JSONResponse:
     from meta_harness import said
 
     assert isinstance(err, MuxxyError)
+    err = cast(MuxxyError, deciding(err))
     text = str(err)
     level = logging.ERROR if err.kind == FAULT else logging.WARNING
     status = err.answers()
@@ -152,7 +170,7 @@ def carried(record: logging.LogRecord) -> MuxxyError | None:
     if not isinstance(found, MuxxyError):
         args = record.args if isinstance(record.args, tuple) else ()
         found = next((a for a in args if isinstance(a, MuxxyError)), None)
-    return found
+    return cast(MuxxyError, deciding(found)) if found is not None else None
 
 
 def problem_of(record: logging.LogRecord) -> str | None:

@@ -6,7 +6,7 @@ import json
 import httpx
 import pytest
 
-from meta_harness.trackers import DONE, IN_PROGRESS, IN_REVIEW, TODO, Source, TrackerError
+from meta_harness.trackers import DONE, IN_PROGRESS, IN_REVIEW, TODO, Source, TrackerError, TrackerSettingError
 from meta_harness.trackers.jira import JiraTracker, Site, check_goal, markdown, repo_for
 
 pytestmark = pytest.mark.usefixtures("unchecked_text")
@@ -100,7 +100,7 @@ async def test_an_issue_is_read_with_what_blocks_it_and_done_is_closed():
     assert (await alone.read("jira:VL-7")).repo == ""
     with pytest.raises(ValueError, match="a Jira issue's repo is its goal's"):
         alone.repo_of("jira:VL-7")
-    with pytest.raises(TrackerError, match="no Jira project is named: a goal that uses Jira names its project"):
+    with pytest.raises(TrackerSettingError, match="no Jira project is named: a goal that uses Jira names its project"):
         await alone.list_open("o/r", None)
 
 

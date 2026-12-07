@@ -50,13 +50,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from meta_harness import acting, github_app, local_repos, outbound, remote
+from meta_harness import acting, errors, github_app, local_repos, outbound, remote
 from meta_harness import work as _work
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
 from meta_harness.code_hosts.base import (
     CodeHostError,
+    CodeHostSettingError,
     GrantMissing,
+    RepoNotInstalled,
     AlertsOff,
     AlertsPartlyRead,
     Ticket,
@@ -91,7 +93,9 @@ READ_ACTIONS = {"actions": "read"}
 READ_CODE_ALERTS = {"security_events": "read"}
 READ_DEPENDENCY_ALERTS = {"vulnerability_alerts": "read"}
 # How GitHub says an installation lacks a permission, as a 422 to a token or an alerts read.
-NOT_GRANTED = re.compile(r"permissions requested are not granted|not accessible by integration|not accessible to", re.I)
+NOT_GRANTED = re.compile(r"permissions requested are not granted|not accessible by integration", re.I)
+# How GitHub says a repo is not among those the App's installation may reach, as a 422 to a token.
+NOT_INSTALLED = re.compile(r"not accessible to the parent installation", re.I)
 # How GitHub says a kind of security alert is turned off for a repo, as a 403 to an alerts read.
 ALERTS_OFF = re.compile(r"disabled|advanced security|not enabled", re.I)
 # How GitHub says a 403 is its rate limit: an outage that passes, never a grant to give.
@@ -117,11 +121,16 @@ CHECK_SUMMARY_CHARS = 2000
 
 def app_failed(err: GitHubAppError, permissions: dict[str, str]) -> CodeHostError:
     """The error for a call the GitHub App made and GitHub refused or failed: GrantMissing when GitHub says the App
-    lacks the permission, which a sysadmin grants; else a CodeHostError, an outage or a bug."""
+    lacks the permission, RepoNotInstalled when its installation lacks the repo, both settings a sysadmin changes;
+    else a CodeHostError, an outage or a bug. Each keeps GitHub's status."""
     said = str(err)
+    if isinstance(err, errors.SettingError):
+        return CodeHostSettingError(said, status=err.status)
     refused = (err.status in (403, 422) or REFUSED_POST.match(said)) and not RATE_LIMITED.search(said)
     if refused and NOT_GRANTED.search(said):
-        return GrantMissing(said, permissions)
+        return GrantMissing(said, permissions, err.status)
+    if refused and NOT_INSTALLED.search(said):
+        return RepoNotInstalled(said, err.status)
     return CodeHostError(said, retryable=err.retryable, status=err.status)
 
 
@@ -833,10 +842,11 @@ class GitHub:
                 )
             if why := await self.why_no_workflows(repo):
                 # Said before anyone is asked: approving a change that cannot be pushed helps nobody.
-                raise CodeHostError(
+                # A permission a person gives: the App's, or their own GitHub connection's.
+                raise CodeHostSettingError(
                     f"the run changed {', '.join(change.files)}, and Muxxy may not change a workflow file: {why}. "
                     "Then retry the task",
-                    retryable=False,
+                    fix_at=None if self.acts_as else "github_app",
                 )
             if not await approved(change):
                 raise ApprovalNeeded(change, branch, base)
@@ -1219,21 +1229,25 @@ class GitHub:
                     continue
                 said = str(err)
                 if isinstance(err, GrantMissing):
-                    err = AlertsOff(said, f'Grant the GitHub App "{grant}" on it')
+                    err = AlertsOff(err.said, f'Grant the GitHub App "{grant}" on it', "github_app")
                 elif err.status == 403 and not RATE_LIMITED.search(said) and not REFUSED_POST.match(said):
                     # Any other refusal of the read itself is the repo's setting or the App's grant. A refused token
                     # request is not: the installation may be suspended, an outage of its own.
-                    off = ALERTS_OFF.search(said)
-                    either = f'Grant the GitHub App "{grant}", or turn those alerts on for the repo'
-                    err = AlertsOff(said, "Turn those alerts on for the repo" if off else either)
-                if isinstance(err, AlertsOff):
-                    # A setting: the error says so. The other kind and the other repos are still read.
+                    if ALERTS_OFF.search(said):
+                        # Turned on in the repo's own security settings.
+                        where_on = f"https://github.com/{repo}/settings/security_analysis"
+                        err = AlertsOff(said, "Turn those alerts on for the repo", where_on)
+                    else:
+                        either = f'Grant the GitHub App "{grant}", or turn those alerts on for the repo'
+                        err = AlertsOff(said, either, "github_app")
+                if isinstance(err, CodeHostSettingError):
+                    # A setting: the error says so, and where it is fixed. The other kind and repos are still read.
                     log.warning(
                         "the %s alerts of %s could not be read: %s",
                         kind.replace("_", " "),
                         repo,
                         err,
-                        extra={"problem": "setup", "fix_at": "github_app"},
+                        extra={"problem": "setup"},
                     )
                     continue
                 failed.append((kind, err))

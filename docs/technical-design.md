@@ -1834,10 +1834,12 @@ it closes the task. Closing it without a merge cancels the task.
   goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two kinds are read apart: a kind
   the GitHub App lacks the grant for is logged with the grant to give, and the other kind is still filed. A refused
   token request that names no missing grant is an outage, reported and read again the next day.
-  A missing setting is raised as a setting error that is also its system's error: `code_hosts.GrantMissing`
-  (a `CodeHostError`, raised wherever the GitHub App is refused for a permission it lacks) and
-  `trackers.TrackerSettingError` (a `TrackerError`: a Jira goal with no project, a pick-up status its
-  workflow cannot reach, an assignee Jira cannot assign). System health shows each as setup, and every
+  A missing setting is raised as a setting error that is also its system's error:
+  `code_hosts.CodeHostSettingError` (a `CodeHostError`: the GitHub App lacking a permission, `GrantMissing`, or
+  the repo, `RepoNotInstalled`, the App not configured, alerts turned off, a workflow push not allowed) and
+  `trackers.TrackerSettingError` (a `TrackerError`: Jira's site, sign-in, project, statuses, epic type and
+  assignees, a label it cannot take, a tracker Muxxy does not support, and the GitHub tracker's App refusals).
+  Each keeps the system's status and names where it is fixed. System health shows each as setup, and every
   caller that goes on past a failed call to that system goes on past it.
 
 [Deployment](#deployment) covers versions and Temporal patches.
@@ -2359,8 +2361,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   a `person` problem, which is never sent. `SettingError` (an admin or the user fixes a setting) answers 409, is never
   retried and marks a `setup` problem. `OutsideError` (another system failed) answers 502 and marks an `outside`
   problem. `Fault` (Muxxy is wrong) answers 500 and marks a defect. `errors.answer` turns one into the API's answer, and `run_service/errors_interceptor.py` turns
-  one into an activity's `ApplicationError`, keeping the type string recorded histories know. `tests/test_errors.py`
-  fails a class outside the family.
+  one into an activity's `ApplicationError`, keeping the type string recorded histories know. A setting error a
+  handler wrapped as an outage or a fault (`raise ... from err`) still decides (`errors.deciding`): the API, the
+  activity and System health read the setting, never "try again". `tests/test_errors.py` fails a class outside the
+  family.
 - **System health** (`health/`): version 2 of `service_problem` also says where the
   problem was logged, what its log call says it means (`extra={"problem": "setup"}`) and the tasks and goals it named.
   Version 5 lets that mark say `outside`.

@@ -17,6 +17,7 @@ from meta_harness import errors
 def as_activity(err: errors.MuxxyError) -> ApplicationError:
     """The failure an activity ends with for an error of the family: its text, its type as histories know it,
     and no retry for a kind that a retry cannot help."""
+    err = errors.deciding(err)  # type: ignore[assignment]
     return ApplicationError(str(err), type=err.code(), non_retryable=err.retried is False)
 
 
