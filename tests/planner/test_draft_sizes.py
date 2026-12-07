@@ -259,7 +259,7 @@ def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_siz
         assert time.monotonic() < deadline, shown["decision"]["says"]
         time.sleep(0.02)
         shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
-    assert planning.step(goal["id"]) == {"step": "sizing", "sized": 1, "of": 2}
+    assert planning.step(goal["id"]) == {"step": "sizing", "sized": 1, "of": 2, "wrote": True}
 
     client.portal.call(release.set)
     while not shown["plan"]:

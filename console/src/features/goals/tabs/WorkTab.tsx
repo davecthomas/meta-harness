@@ -227,7 +227,9 @@ export function WorkTab(props: GoalTabProps) {
       ) : status === "not_started" ? (
         <Empty>No tasks yet. They appear when the goal starts.</Empty>
       ) : goal.status === "planning" ? (
-        <Empty>Muxxy is planning this goal. Its tasks appear here once you approve the plan.</Empty>
+        // What comes once the plan is approved, as the planner says it (said.awaited): who approves it, and whether
+        // approving builds anything.
+        <Empty>{goal.awaited ? <Said served={goal.awaited.tasks} /> : "Muxxy is planning this goal."}</Empty>
       ) : goal.ended ? (
         <Empty>The goal ended before it had any tasks.</Empty>
       ) : goal.tracker === "mh" ? (

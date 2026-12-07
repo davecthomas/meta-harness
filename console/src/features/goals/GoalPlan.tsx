@@ -511,8 +511,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       )}
       {drafting && (
         // What the planner is doing is the decision's sentence (planner/actions.py): the run writing the plan, or
-        // the step Muxxy is on once it ended. On the Plan tab the decision bar above says it.
-        <Alert color="blue" mb="md" title={embedded ? undefined : shown.decision?.says} data-testid="plan-drafting">
+        // the step Muxxy is on once it ended. On the Plan tab the decision bar above says it, except for a YOLO
+        // goal's quiet plan, which has no decision bar (yolo.for_page).
+        <Alert color="blue" mb="md" title={embedded && !shown.decision?.quiet ? undefined : shown.decision?.says} data-testid="plan-drafting">
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">

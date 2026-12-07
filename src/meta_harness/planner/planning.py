@@ -446,7 +446,8 @@ _steps: dict[str, dict[str, Any]] = {}
 
 def step(goal_id: str) -> dict[str, Any] | None:
     """The step under way in collecting the goal's plan: {"step": "reading"}, {"step": "sizing", "sized", "of"}
-    or {"step": "writing"}. None when no collecting of it is under way."""
+    or {"step": "writing"}, each with `wrote`: whether the run finished its plan, or failed, was canceled or
+    stopped at a limit. None when no collecting of it is under way."""
     found = _steps.get(goal_id)
     return dict(found) if found else None
 
@@ -549,7 +550,7 @@ async def _collect(
         return None
     if task["status"] not in ENDED:
         return None
-    _steps[goal["id"]] = {"step": "reading"}
+    _steps[goal["id"]] = {"step": "reading", "wrote": task["status"] == "closed" and not stopped_at(task)}
 
     def issues_given() -> list[dict[str, Any]]:
         with db.session(autocommit=True) as conn:
@@ -570,7 +571,7 @@ async def _collect(
     complete = bool(drafts) and complete_of is not None and bool(await complete_of(goal))
     held_to = {**goal, "strict_issues": True} if complete else goal
     if drafts and sizer is not None:
-        _steps[goal["id"]] = {"step": "sizing", "sized": 0, "of": len(drafts)}
+        _steps[goal["id"]].update(step="sizing", sized=0, of=len(drafts))
 
     def sized(count: int) -> None:
         _steps[goal["id"]]["sized"] = count
@@ -579,7 +580,7 @@ async def _collect(
     drafts = draft_sizes.with_sizes(goal, drafts) if sizer is not None else drafts
     invalid = [*invalid, *draft_sizes.reasons(oversized)]
     invalid_facts.update(draft_sizes.facts(oversized))
-    _steps[goal["id"]] = {"step": "writing"}
+    _steps[goal["id"]].update(step="writing")
     drafts, summary, gaps, gap_choices = await plain_plan(goal["id"], drafts, summary, gaps, gap_choices, events)
 
     def save() -> dict | None:
@@ -606,6 +607,8 @@ async def _collect(
             return plan
 
     plan = await asyncio.to_thread(save)
+    # Saved: the Plan tab shows the plan, and a run started next (to resize or carry on) is the one to describe.
+    _steps.pop(goal["id"], None)
     if plan is None:
         return None
     emit_saved(events, plan, "planner")

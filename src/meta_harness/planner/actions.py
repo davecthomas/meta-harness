@@ -281,9 +281,12 @@ def _count(n: int, word: str) -> str:
 
 def _collecting(step: dict | None, written: str) -> str | None:
     """What Muxxy does with an ended planning run before the plan is saved (planning.step), for the Plan tab;
-    None when nothing is under way. written: the sentence that says the run has ended."""
+    None when nothing is under way. written: the sentence for a run that finished its plan. A run that failed,
+    was canceled or stopped at a limit has ended without finishing it."""
     if not step:
         return None
+    if not step.get("wrote", True):
+        written = "The planner task has ended."
     if step.get("step") == "sizing":
         return f"{written} Muxxy has sized {step.get('sized', 0)} of its {_count(int(step.get('of') or 0), 'task')}."
     if step.get("step") == "writing":

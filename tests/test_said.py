@@ -193,7 +193,14 @@ def test_a_goal_is_served_the_sentences_for_its_wait_with_the_next_sweep_as_unti
     # Only a goal whose plan waits for approval is told to approve it (VL-15336).
     assert "approve the plan" not in waits["tasks"]["text"]
     planning = s.awaited(swept, 3600, planning=True)["tasks"]
-    assert planning["kind"] == "goal_plan_awaited" and "when you approve the plan" in planning["text"]
+    assert planning["kind"] == "goal_plan_awaited" and "once you approve the plan" in planning["text"]
+    # A YOLO goal's plan is approved by Muxxy, and a goal that only plans gets issues and builds nothing.
+    yolo = s.awaited(swept, 3600, planning=True, approves_itself=True)["tasks"]
+    assert yolo["kind"] == "goal_plan_awaited_yolo" and "you approve" not in yolo["text"]
+    only = s.awaited(swept, 3600, planning=True, plan_only=True, approves_itself=True)["tasks"]
+    assert only["kind"] == "goal_plan_only_awaited" and "Build this plan" in only["text"]
+    for told in (yolo, only):
+        assert s.refused(told["text"]) == [] and s.leaks(told["text"]) == [] and told.get("until") is None
     # Approving the plan sweeps the goal at once: no sweep's time is promised for its tasks (VL-15420).
     assert "UTC" not in planning["text"] and planning.get("until") is None
     assert all("UTC" not in text for text in (planning.get("wordings") or {}).values())

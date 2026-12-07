@@ -557,7 +557,14 @@ KINDS: dict[str, Kind] = {
     ),
     # --- What a goal's page says of work it waits for (served with the goal: `awaited`) ---
     "goal_tasks_awaited": Kind("The goal has no tasks yet.", "Muxxy makes its tasks at {sweep}."),
-    "goal_plan_awaited": Kind("The goal has no tasks yet.", "Muxxy makes its tasks when you approve the plan."),
+    "goal_plan_awaited": Kind("Muxxy is planning this goal.", "Its tasks appear here once you approve the plan."),
+    "goal_plan_awaited_yolo": Kind(
+        "Muxxy is planning this goal.", "It approves the plan itself, and then its tasks appear here."
+    ),
+    "goal_plan_only_awaited": Kind(
+        "Muxxy is planning this goal.",
+        "Approving the plan writes its issues, and nothing is built until you choose Build this plan.",
+    ),
     "goal_issues_awaited": Kind(
         "Muxxy picks up an issue for this goal at {sweep}.",
         "Press Check for new issues now to read the goal's issues right away.",
@@ -565,7 +572,15 @@ KINDS: dict[str, Kind] = {
 }
 
 # The kinds a goal is served with, which no workflow or rule records.
-GOAL_KINDS = frozenset({"goal_tasks_awaited", "goal_plan_awaited", "goal_issues_awaited"})
+GOAL_KINDS = frozenset(
+    {
+        "goal_tasks_awaited",
+        "goal_plan_awaited",
+        "goal_plan_awaited_yolo",
+        "goal_plan_only_awaited",
+        "goal_issues_awaited",
+    }
+)
 
 # The kinds the Task Manager records (supervisor/rules.py), and those a task's run records (run_service/workflows.py).
 RUN_KINDS = frozenset(list(KINDS)[list(KINDS).index("run_started") :]) - GOAL_KINDS
@@ -1362,11 +1377,26 @@ def supervisor_failed(raw: str | None, failed_at: str | None, every_seconds: flo
     return served(raw, "supervisor_check_failed", {"at": f"{nxt:%H:%M} UTC", "until": nxt.isoformat()})
 
 
-def awaited(swept_at: str | None, interval: float, planning: bool = False) -> dict[str, Any]:
+def _plan_awaited(plan_only: bool, approves_itself: bool) -> str:
+    """The kind a planning goal's page says of its tasks: a goal that only plans gets issues and no tasks, and a
+    YOLO goal's plan is approved by Muxxy."""
+    if plan_only:
+        return "goal_plan_only_awaited"
+    return "goal_plan_awaited_yolo" if approves_itself else "goal_plan_awaited"
+
+
+def awaited(
+    swept_at: str | None,
+    interval: float,
+    planning: bool = False,
+    plan_only: bool = False,
+    approves_itself: bool = False,
+) -> dict[str, Any]:
     """What a goal's page says of the work it waits for: the sentences for a goal with no tasks and for one with
     no issues, each served with `until`, the time of the goal's next sweep. That is the last sweep's time plus the
     planner's interval; with no sweep yet, or no timed sweep, no time is promised. planning: the goal's plan
-    waits for approval, which only then its tasks wait on."""
+    waits for approval, which only then its tasks wait on. plan_only: approving it writes issues and builds
+    nothing. approves_itself: Muxxy approves the plan (YOLO), not the goal's owner."""
     facts: dict[str, Any] = {}
     try:
         when = datetime.fromisoformat(swept_at).astimezone(UTC) + timedelta(seconds=interval) if swept_at else None
@@ -1376,6 +1406,8 @@ def awaited(swept_at: str | None, interval: float, planning: bool = False) -> di
         facts = {"sweep": f"{when:%H:%M} UTC", "until": when.isoformat()}
     return {
         # Approving the plan sweeps the goal at once (service.activate), so its tasks wait on no sweep's time.
-        "tasks": served("", "goal_plan_awaited") if planning else served("", "goal_tasks_awaited", facts),
+        "tasks": served("", _plan_awaited(plan_only, approves_itself))
+        if planning
+        else served("", "goal_tasks_awaited", facts),
         "issues": served("", "goal_issues_awaited", facts),
     }

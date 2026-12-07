@@ -536,7 +536,7 @@ test("a goal being planned has no narrative yet, and its Work tab says Muxxy is 
   expect(screen.getByText("Goal summary")).toBeTruthy();
   expect(asked.some((url) => url.includes("/narrative"))).toBe(false);
   // The Work tab was empty while a goal planned: it showed only the specification's line (VL-15420).
-  expect(screen.getByText("Muxxy is planning this goal. Its tasks appear here once you approve the plan.")).toBeTruthy();
+  expect(screen.getByText("Muxxy is planning this goal.")).toBeTruthy();
   expect(screen.queryByText(/No tasks yet/)).toBeNull();
 });
 

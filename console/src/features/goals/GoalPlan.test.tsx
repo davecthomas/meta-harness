@@ -640,3 +640,20 @@ test("on the Plan tab the drafting note has no title of its own: the decision ba
   expect(drafting.textContent).not.toContain("The planner task is writing the plan.");
   expect(within(drafting).getByRole("link", { name: "Open the planner task" })).toBeTruthy();
 });
+
+test("a YOLO goal's quiet plan has no decision bar, so its drafting note on the Plan tab says what Muxxy is doing", async () => {
+  const said = "The new version is written. Muxxy has sized 1 of its 3 tasks.";
+  vi.stubGlobal("fetch", () => {
+    const shown = served(planned({}, { planning_task_id: "t-plan-2" } as Partial<Plan>));
+    return Promise.resolve(new Response(JSON.stringify({ ...shown, decision: { ...shown.decision!, says: said, quiet: true } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalPlan goal={GOAL} embedded onApproved={() => undefined} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+
+  expect(within(await screen.findByTestId("plan-drafting")).getByText(said)).toBeTruthy();
+});
