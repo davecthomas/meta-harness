@@ -2739,11 +2739,14 @@ A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal
 **Releases.** Each commit runs from a release of its own, `/opt/meta-harness-releases/<commit>`: a worktree of the
 clone at `/opt/meta-harness`, with its own virtual environment. The units start from `/opt/meta-harness-current`, a
 link to the running release. A process keeps the tree it started from until it restarts, so old code never reads a
-new commit's files. `boot.sh` makes the release and moves the link before it restarts anything, so a boot that fails
-earlier leaves the running release as it was. The worker and the images unit start Python from the release's own
-path: Python finds its packages through the path it was started by. Each release is in git's `safe.directory`, so
-System health can read its origin remote. An update keeps the running release and the one it replaced, and removes
-the rest (`deploy/vm/services.sh`).
+new commit's files. An update makes the release first and moves the link once its migrations ran, before it
+restarts anything, so an update that fails earlier leaves the running release as it was. A release is marked ready
+only once its environment installed in full. The commit an update replaces, and rolls back to, is the one the link
+names. The worker and the images unit start Python from the release's own path: Python finds its packages through
+the path it was started by. Each release is in git's `safe.directory`, so System health can read its origin
+remote. An update keeps the running release and the one it replaced, and removes the rest
+(`deploy/vm/services.sh`). A command run by hand on the VM runs from `/opt/meta-harness-current`: the clone's own
+environment is no longer updated.
 
 **When a deploy replaces the egress proxy.** Once the worker has restarted, `update_services` restarts `mh-egress`
 when the proxy code (`samples/temporal-run-task/egress-proxy`), its unit or `samples/temporal-run-task/Makefile`

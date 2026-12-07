@@ -76,18 +76,28 @@ distrust() {
 }
 
 # prepare_release: makes REL, the release of the commit MH has checked out, once. A release a failed try left
-# half made is made again; a ready one is used as it is.
-prepare_release() {
+# half made is made again; a ready one is used as it is. It fails at its first step that fails, with or without
+# errexit (a rollback runs with none), and marks the release ready last. In a subshell of its own, so its files
+# are readable by the services whatever umask its caller has (the secrets' 077).
+prepare_release() (
+  umask 022
   if ready "$REL"; then
     log "the release $REL is ready"
-    return 0
+    exit 0
   fi
-  remove_release "$REL"
-  install -d -o mh -g mh "$RELEASES"
-  sudo -u mh -H git -C "$MH" worktree add -q --detach --force "$REL" "$(git -C "$MH" rev-parse HEAD)"
-  trust "$REL"
-  sudo -u mh -H bash -c "cd $REL && /usr/local/bin/uv sync --frozen --no-dev -q"
+  remove_release "$REL" || exit 1
+  install -d -o mh -g mh "$RELEASES" || exit 1
+  sudo -u mh -H git -C "$MH" worktree add -q --detach --force "$REL" "$(git -C "$MH" rev-parse HEAD)" || exit 1
+  trust "$REL" || exit 1
+  sudo -u mh -H bash -c "cd $REL && /usr/local/bin/uv sync --frozen --no-dev -q" || exit 1
   sudo -u mh -H touch "$REL/$READY"
+)
+
+# running_commit: the commit whose release the units run, read from the link. Fails before releases. The clone can
+# name a commit that never ran: an update that failed before its rollback was set left it checked out.
+running_commit() {
+  [ -L "$CURRENT" ] || return 1
+  basename "$(readlink -f "$CURRENT")"
 }
 
 # remove_release DIR: takes DIR out of the clone's worktrees and off the disk.
@@ -215,6 +225,9 @@ retire_egress() {
 update_services() {
   systemctl start mh-postgres mh-temporal
   apply_migrations
+  # Units start from this commit's release from here on. Not before the migrations: a unit that crashed and
+  # restarted then would run code a rollback does not restart.
+  use_release "$REL"
   if changed images samples/temporal-run-task/Makefile samples/temporal-run-task/egress-proxy deploy/vm/units/mh-images.service; then
     log "the sandbox images changed: rebuilding (running sandboxes keep their images)"
     restart mh-images
@@ -250,6 +263,8 @@ rollback() {
   [ "$BASH_SUBSHELL" -eq 0 ] || exit 1
   trap - ERR
   set +e
+  # The update may have failed while the secrets' 077 held: what the rollback writes, the services read.
+  umask 022
   if [ -z "$PREVIOUS" ]; then
     log "the update failed, and there is no previous commit to roll back to"
     exit 4
@@ -265,7 +280,10 @@ rollback() {
   if ready "$back" || runs_from_releases; then
     # Its release is kept, so this only moves the link; one that is gone is made again.
     REL=$back
-    prepare_release
+    if ! prepare_release; then
+      log "the release of $PREVIOUS could not be made, so the units stay on $(readlink -f "$CURRENT"): deploy again to replace it"
+      exit 4
+    fi
     use_release "$back"
   else
     # A commit from before releases ran its units from the clone.

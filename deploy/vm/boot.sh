@@ -127,6 +127,8 @@ PREVIOUS=${MH_PREVIOUS_COMMIT:-}
 GW_PREVIOUS=$(git -C "$GW" rev-parse HEAD 2>/dev/null || true)
 # shellcheck source=deploy/vm/services.sh
 source "$(dirname "${BASH_SOURCE[0]}")/services.sh"
+# The commit the units run, once they run from releases: the clone's can be one that never ran.
+PREVIOUS=$(running_commit) || PREVIOUS=${MH_PREVIOUS_COMMIT:-}
 # From here on, a failed update goes back to the commit it replaced. A boot has nothing to go back to.
 [ "$MODE" = boot ] || trap rollback ERR
 
@@ -311,8 +313,11 @@ log "host firewall"
 "$MH/deploy/vm/host-firewall.sh"
 
 log "systemd units"
-# From here on, a unit that starts runs this commit's release.
-use_release "$REL"
+# A boot starts every unit on this commit's release. An update moves the link once its migrations ran
+# (update_services); the first update to releases has no link yet, and the new units need one.
+if [ "$MODE" = boot ] || [ ! -L "$CURRENT" ]; then
+  use_release "$REL"
+fi
 install_units
 systemctl enable mh-postgres mh-temporal mh-gateway mh-images mh-egress mh-migrate \
   mh-events mh-tasks mh-planner mh-scheduler mh-worker
