@@ -10,7 +10,8 @@
     "lint": "eslint src",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
-    "brand": "node scripts/build-brand.mjs"
+    "brand": "node scripts/build-brand.mjs",
+    "test:browser": "playwright test"
   },
   "dependencies": {
     "@mantine/core": "9.8.3",
@@ -22,6 +23,8 @@
     "react-router-dom": "7.18.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
     "@resvg/resvg-wasm": "2.6.2",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
