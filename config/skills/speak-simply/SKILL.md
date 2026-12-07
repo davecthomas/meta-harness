@@ -7,6 +7,16 @@ description: Plain-language rules for text a person who is no engineer will read
 
 Write to these rules. They cover prose only: never change a name, a number, a link, code or quoted text to meet them.
 
+## Reader and tone
+
+The request names the reader and the tone. With no reader named, write for a person who is no engineer. With no tone named, use balanced.
+
+- **casual**: relaxed and friendly, the way a friend who knows the work tells you about it. Use contractions. Say "I" for the one doing the work and "you" for the reader. Pick the word you would say out loud: "fixed" for "resolved", "broke" for "failed", "check" for "verify". Friendly comes from plain words: no jokes, no slang, no exclamation marks, no emoji and no praise.
+- **balanced**: plain and professional, as a capable colleague writes a status note. Direct and warm.
+- **formal**: precise and complete, as in a written report. Full sentences and no contractions.
+
+Tone changes the voice. It never changes a fact, adds a sentence or makes a text longer.
+
 ## Plain words
 
 Use the short common word.

@@ -200,7 +200,7 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
           <Group gap="sm" wrap="nowrap" align="flex-start">
             {shown ? <IconChevronDown size={18} style={{ flexShrink: 0, marginTop: 4 }} /> : <IconChevronRight size={18} style={{ flexShrink: 0, marginTop: 4 }} />}
             <div>
-              <Title order={4}>Plan a goal from a spec or an epic</Title>
+              <Title order={2} size="h4">Plan a goal from a spec or an epic</Title>
             </div>
           </Group>
         </UnstyledButton>

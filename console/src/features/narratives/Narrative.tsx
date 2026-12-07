@@ -123,7 +123,7 @@ export function Narrative({ title, path, watch }: {
         <UnstyledButton onClick={() => setOpened((now) => !now)} aria-expanded={opened} aria-label={title}>
           <Group gap={6} wrap="nowrap">
             {opened ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
-            <Title order={5}>{title}</Title>
+            <Title order={2} size="h5">{title}</Title>
           </Group>
         </UnstyledButton>
         {opened && personas && personas.length > 1 && (

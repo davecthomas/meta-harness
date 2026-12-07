@@ -69,3 +69,9 @@ async def test_retried_local_task_keeps_its_recorded_branch(monkeypatch: pytest.
     assert await activities._task_branch(request, "t-1") == "mh/VL-15005-t-1"
     (tmp_path / "pull-request.md").write_text("# t\n\nbase: main\nhead: mh/t-1 at abc\n\nb\n", encoding="utf-8")
     assert await activities._task_branch(request, "t-1") == "mh/t-1"
+
+
+def test_the_commit_subject_is_the_pull_requests_prepared_title() -> None:
+    assert activities._commit_message(_request(JIRA), "Export one file per day").startswith(
+        "Export one file per day\n\nRun "
+    )

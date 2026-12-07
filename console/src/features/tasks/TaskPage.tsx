@@ -33,7 +33,7 @@ import { useWorkChanged } from "../goals/goalSync";
 import { describe, fold, type Line, type TileFacts } from "../../terminal";
 import { Terminal } from "../../components/Terminal";
 import { SideScroll } from "../../components/SideScroll";
-import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusBadge } from "../../components/ui";
+import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusBadge, usePageTitle } from "../../components/ui";
 import { statusLabel } from "../../components/status";
 import { sayServed } from "../../said";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
@@ -275,8 +275,9 @@ export function TaskPage() {
     });
   };
 
+  usePageTitle(task ? (task.task_type === "plan" ? ((task.external_ref ?? "").startsWith("plan-review") ? PLAN_REVIEW_TASK : PLANNER_TASK) : taskName(task)) : null, "Task");
   if (!task && missing) return <NoSuchRecord kind="task" id={taskId} />;
-  if (!task) return error ? <ErrorAlert error={error} /> : <Center h={240}><Loader /></Center>;
+  if (!task) return error ? <><PageHeader title="Task" /><ErrorAlert error={error} /></> : <Center h={240}><Loader /></Center>;
   const status = facts.status ?? task.status;
   // As every list shows it (shownStatus.ts). The page's event stream can be a moment ahead of the task it last
   // read: until the read catches up, it shows the new status as it is.

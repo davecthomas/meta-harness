@@ -9,7 +9,7 @@ import { ReviewsInProgress } from "../tasks/reviewing";
 import { ResumeBudget, budgetOf, spentOf } from "../goals/budget";
 import { WaitsOnOutside } from "../../components/Outside";
 import { useInfinite } from "../../hooks";
-import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, when } from "../../components/ui";
+import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, when, usePageTitle } from "../../components/ui";
 import { FAILED_NEEDS, FailureGroups, groupFailures } from "../tasks/FailureGroups";
 import { RetryAll, retryAllPlan } from "../tasks/Remedies";
 import { AwayNeedButton } from "../goals/needActions";
@@ -27,6 +27,7 @@ import { StatGrid, StatTile } from "../../components/StatTile";
 const OPEN_GOALS = ["planning", "active", "paused", "stalled", "budget_exhausted"];
 
 export function Overview() {
+  usePageTitle("Overview");
   // Counted up by each action taken here, so the list rereads.
   const [acted, setActed] = useState(0);
   // What needs the operator: the one list, which the header's inbox counts too (needsYou.ts).

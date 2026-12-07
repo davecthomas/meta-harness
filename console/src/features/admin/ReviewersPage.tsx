@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, SegmentedControl, Table, Text, Tooltip } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
-import { DataTable, Empty, ErrorAlert, PageHeader } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { usd } from "../../money";
 import { candidateName } from "../tasks/path";
@@ -28,6 +28,7 @@ function fixedShare(row: ReviewerRow): string {
 }
 
 export function ReviewersPage() {
+  usePageTitle("Reviewer findings");
   const [days, setDays] = useState("30");
   const [rows, setRows] = useState<ReviewerRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);

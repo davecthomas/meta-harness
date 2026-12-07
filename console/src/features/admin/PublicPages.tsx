@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Anchor, Button, Group, Paper, SimpleGrid, Stack, Tabs, Text, Textarea } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { call } from "../../client";
-import { ErrorAlert, PageHeader } from "../../components/ui";
+import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { errorText } from "../../components/ReadFailed";
 import { ActionButton } from "../../components/ActionButton";
 
@@ -32,6 +32,7 @@ export const pagesApi = {
 export const PREVIEW_WAIT_MS = 400;
 
 export function PublicPagesPage() {
+  usePageTitle("Privacy and terms");
   const [pages, setPages] = useState<PublicPage[] | null>(null);
   const [limit, setLimit] = useState(20000);
   const [error, setError] = useState<string | null>(null);

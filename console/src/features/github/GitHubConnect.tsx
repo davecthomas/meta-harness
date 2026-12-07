@@ -4,7 +4,7 @@ import { Alert, Anchor, Button, Group, Loader, MultiSelect, Paper, Stack, Text, 
 import { IconBrandGithub } from "@tabler/icons-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type GitHubConnection, type Reachable } from "../../api";
-import { ErrorAlert, PageHeader } from "../../components/ui";
+import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 
 // Where the operator was when they pressed Connect, kept across the trip to GitHub and back.
 const RETURN_TO = "mh:github-return-to";
@@ -79,7 +79,7 @@ export function GitHubSection() {
   };
   return (
     <Paper p="md" withBorder maw={720} mb="lg" id="github" data-testid="github-section">
-      <Title order={4} mb="sm">GitHub</Title>
+      <Title order={2} size="h4" mb="sm">GitHub</Title>
       <Text size="sm" c="dimmed" mb="md">A goal you create works in any repo you can push to.</Text>
       <ErrorAlert error={error?.error ?? null} remedy={retry(error)} />
       {!found && !error && <Loader size="sm" />}
@@ -174,6 +174,7 @@ function Owners({ chosen, onSaved }: { chosen: string[]; onSaved: (found: GitHub
 // Where GitHub sends the browser back after the operator consents: the code and state are handed to the
 // service with the console's own session, so the connection is this operator's. Then on to where they were.
 export function GitHubConnected() {
+  usePageTitle("Connecting GitHub");
   const [search] = useSearchParams();
   const navigate = useNavigate();
   const [error, setError] = useState<Error | null>(null);

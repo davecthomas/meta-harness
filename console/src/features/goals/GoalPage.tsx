@@ -25,7 +25,7 @@ import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
 import { useEventStream } from "../../hooks";
-import { ErrorAlert, PageHeader, StatusBadge, usePhone } from "../../components/ui";
+import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
 import { afterFailedChange } from "../../client";
 import { sayEach } from "./sayEach";
 
@@ -260,9 +260,7 @@ export function GoalPage() {
   });
   useEffect(() => () => clearTimeout(pending.current), []);
 
-  useEffect(() => {
-    if (goal) document.title = `${goalTitle(goal)} · Muxxy`;
-  }, [goal]);
+  usePageTitle(goal ? goalTitle(goal) : null, "Goal");
 
   // What a phone's menu item is doing until the service answers: its menu closes on the click, so the header
   // says it in the button's place.
@@ -316,7 +314,7 @@ export function GoalPage() {
   const issues = useMemo(() => goal?.issues ?? [], [goal]);
 
   if (!goal && missing) return <NoSuchRecord kind="goal" id={goalId} />;
-  if (!goal) return error ? <ErrorAlert error={error} /> : <Center h={240}><Loader /></Center>;
+  if (!goal) return error ? <><PageHeader title="Goal" /><ErrorAlert error={error} /></> : <Center h={240}><Loader /></Center>;
   const open = !goal.ended;
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !open, save: saveField };

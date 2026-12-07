@@ -168,7 +168,7 @@ export function WorkReport() {
     <Paper withBorder p="md" mb="lg" data-testid="work-report">
       <Stack gap="xs">
         <Group justify="space-between" align="baseline">
-          <Title order={4}>Report on all goals</Title>
+          <Title order={2} size="h4">Report on all goals</Title>
           {report && <Text size="xs" c="dimmed" data-testid="work-report-written">Written {when(report.written_at)}</Text>}
         </Group>
         {failed && <Text size="sm" c="red" role="alert">Could not refresh the report: {failed}.{report ? " The last report is still shown below." : ""}</Text>}

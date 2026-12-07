@@ -28,6 +28,7 @@ Before any of this, the prompt that asks a model for such a text carries the wri
 deslop stage's rewrite rarely has to run.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -44,6 +45,11 @@ SOURCES = (GENERATED, FIXED, PERSON)
 # title, which carries no provenance line.
 BODY, COMMENT, TITLE = "body", "comment", "title"
 KINDS = (BODY, COMMENT, TITLE)
+# Who reads it, which decides the one skill the writing pass cleans it with (run_service/writing.py): an
+# engineer reads an issue, a pull request or a review, with its technical terms; an operator reads Muxxy's own
+# pages, in plain words and their own tone of voice.
+ENGINEER, OPERATOR = "engineer", "operator"
+READERS = (ENGINEER, OPERATOR)
 
 log = logging.getLogger(__name__)
 
@@ -60,12 +66,15 @@ class Context:
     # Redact credentials whatever the task policy says: for a text made from what the services logged, which can
     # hold a token (System health's issues, health/filing.py).
     redact: bool = False
+    # Who reads the text. A tracker's and a code host's readers are engineers.
+    reader: str = ENGINEER
 
     def __post_init__(self) -> None:
         for value, known, what in (
             (self.destination, DESTINATIONS, "destination"),
             (self.kind, KINDS, "kind"),
             (self.source, SOURCES, "source"),
+            (self.reader, READERS, "reader"),
         ):
             if value not in known:
                 raise ValueError(f"an outbound text's {what} must be one of {', '.join(known)}, not {value!r}")
@@ -160,6 +169,34 @@ async def for_tracker(text: str, where: str, kind: str, source: str, provenance:
     """`prepare` for a text going to a tracker. where: the issue's ref, or the tracker's scheme. The kind and
     the source are always named: a default would let a model's text skip the writing pass unnoticed."""
     return await prepare(text, Context(destination_of(where), kind, source, provenance))
+
+
+def for_console(kind: str = COMMENT, redact: bool = False) -> Context:
+    """The context of a text a model wrote for Muxxy's own pages, which an operator reads."""
+    return Context(OWN, kind, GENERATED, redact=redact, reader=OPERATOR)
+
+
+# How many texts `plain` sends through the writing pass at once.
+PLAIN_AT_ONCE = 6
+
+
+async def plain(texts: list[str], kind: str = COMMENT, reader: str = OPERATOR) -> list[Checked | str]:
+    """Texts a model wrote that Muxxy shows on its own pages before anything posts them, after the writing
+    pass, in order. A text the pass leaves nothing of comes back as the model wrote it: what the page shows is
+    never lost. kind: TITLE for a name or a title, which stays on one line. reader: ENGINEER for the words of
+    an issue to be, which an engineer or an agent works from."""
+    # A plan's tasks come many at once: a few at a time, each scan its own process.
+    gate = asyncio.Semaphore(PLAIN_AT_ONCE)
+    where = Context(OWN, kind, GENERATED, reader=reader)
+
+    async def one(text: str) -> Checked | str:
+        async with gate:
+            try:
+                return await prepare(text, where)
+            except Blocked:
+                return text
+
+    return list(await asyncio.gather(*(one(text) for text in texts)))
 
 
 def require(text: str, what: str, destination: str, title: bool = False) -> None:
