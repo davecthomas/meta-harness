@@ -39,6 +39,14 @@ SCHEMA = {
 }
 
 
+def system() -> prompts.Prompt:
+    """What the model is told: whose failure it was, as one of the two kinds the code reads back."""
+    kinds = (TRANSIENT, PERMANENT)
+    return prompts.render(
+        "diagnose-failure", transient=prompts.one_of(TRANSIENT, kinds), permanent=prompts.one_of(PERMANENT, kinds)
+    )
+
+
 def prompt(reason: str) -> prompts.Prompt:
     """The failure reason the model reads, quoted as JSON so nothing in it reads as the prompt's own text."""
     return prompts.render("diagnose-failure-input", reason=json.dumps(said.capped(reason)))
@@ -62,7 +70,7 @@ async def diagnose(reason: str, transport: httpx.AsyncBaseTransport | None = Non
             work.current(),
             "report",
             f"{engine}:{name}",
-            writing_rules.after(charter.after(prompts.render("diagnose-failure"))),
+            writing_rules.after(charter.after(system())),
             prompt(reason),
             SCHEMA,
             max_tokens=200,

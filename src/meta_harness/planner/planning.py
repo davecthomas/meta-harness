@@ -89,6 +89,9 @@ PROMPTS = (
     "plan-goal-waits",
     "plan-continue",
     "plan-withheld",
+    "plan-goal-spec",
+    "plan-goal-spec-cut",
+    "plan-goal-stuck",
 )
 
 
@@ -166,6 +169,9 @@ def check_prompts(config: dict[str, Any]) -> None:
     try:
         for policy in ("track", "block"):
             filled(config, policy, goal, "n", previous, many)
+        # The specification's block, cut, and the stuck tasks' block.
+        long_spec = {"name": "s.md", "text": "x" * (int(config.get("spec_chars", specs.PROMPT_CHARS)) + 1)}
+        filled(config, "track", goal, None, None, [], spec=long_spec, stuck=[("o/r", "s", "w")])
         _issues([], True, config)
         _issues([], False, config)
         continue_note()

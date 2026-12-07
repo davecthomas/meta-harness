@@ -115,6 +115,12 @@ def system() -> prompts.Prompt:
     return prompts.render("next-steps", max_steps=str(MAX_STEPS), voice=narratives.voiced())
 
 
+def _prompt_key() -> str:
+    """The prompt's part of a goal's steps key: its text with no voice, so the steps stored before the prompt moved
+    to config/prompts keep their key, and a change to the prompt writes them again."""
+    return hashlib.sha256(prompts.render("next-steps", max_steps=str(MAX_STEPS), voice="").text.encode()).hexdigest()
+
+
 # What starts a goal: (its fields, who asked) to the goal created.
 Starter = Callable[[dict[str, Any], str], Awaitable[dict]]
 
@@ -289,8 +295,8 @@ class NextSteps:
             return shown
         found = await asyncio.to_thread(_facts, goal, self.tasks, self.events, begun)
         digest = narratives._key(
-            # The prompt's file too: steps written under an earlier prompt are written again under this one.
-            system().digest,
+            # The prompt too: steps written under an earlier prompt are written again under this one.
+            _prompt_key(),
             updates.digest(found),
             goal["statement"],
             hashlib.sha256(str(found.get("specification") or "").encode()).hexdigest(),

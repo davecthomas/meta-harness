@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import inbound
 from meta_harness import said, shown
-from meta_harness import auth, budget_request, db, local_repos, owners
+from meta_harness import auth, budget_request, db, local_repos, owners, prompts
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks import leaderboard, performance, reviewers, reviews, spend, store, workflow_changes
@@ -263,6 +263,8 @@ def create_app(
     if not callers and not services:
         raise RuntimeError("set MH_TASK_API_KEYS or MH_SERVICE_KEYS: the Task API refuses to run without keys")
     local_repos.check_settings()
+    # The supervisor runs here, and asks a model with a prompt from config/prompts.
+    prompts.check_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

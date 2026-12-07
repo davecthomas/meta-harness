@@ -1,0 +1,1 @@
+Split one issue into at most $parts tasks. Fewer is better: each task is a pull request with its own checks and review. A task of a line or two joins the task beside it.

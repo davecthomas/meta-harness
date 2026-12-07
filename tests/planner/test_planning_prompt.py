@@ -78,20 +78,21 @@ def test_the_planners_startup_fills_every_planning_prompt(monkeypatch):
     filled = []
     render = prompts.render
 
-    def recorded(name: str, **values: str) -> prompts.Prompt:
+    def recorded(name: str, /, **values: str) -> prompts.Prompt:
         filled.append(name)
         return render(name, **values)
 
     monkeypatch.setattr(prompts, "render", recorded)
     planning.check_prompts(planning.settings())
 
-    assert set(filled) == set(planning.PROMPTS)
+    # The voice and the split rule it holds are filled too, from files of their own.
+    assert set(planning.PROMPTS) <= set(filled)
 
 
 def test_a_planning_prompt_that_cannot_be_filled_stops_the_planner(monkeypatch):
     render = prompts.render
 
-    def broken(name: str, **values: str) -> prompts.Prompt:
+    def broken(name: str, /, **values: str) -> prompts.Prompt:
         if name == "plan-goal-issues-cut":
             raise prompts.PromptError("plan-goal-issues-cut needs a value it did not get: shown")
         return render(name, **values)

@@ -10,7 +10,7 @@ import pytest
 import meta_harness
 from meta_harness import prompts
 from meta_harness.health import filing, summary
-from meta_harness.planner import overview, planning
+from meta_harness.planner import overview, planning, split_rule, voice
 from meta_harness.run_service import activities, security_review
 from meta_harness.run_service.prompt_activities import LOOP_TEMPLATES
 from meta_harness.run_service.shared import DEFAULT_TEMPLATE
@@ -94,6 +94,8 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         *LOOP_TEMPLATES.values(),
         *planning.PROMPTS,
         *overview.PROMPTS,
+        *voice.PROMPTS,
+        *split_rule.PROMPTS,
         *_named_in_code(),
     }
 

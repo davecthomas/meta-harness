@@ -172,7 +172,7 @@ def voiced(writing: str) -> str:
     length its detail allows this kind of writing (config/prompts/overview-*-length-*.txt). writing: `report` or
     `answer`."""
     config = planning.settings()
-    said = voice.instructions(config, "update").split(" Length: ")[0]
+    said = voice.tone_and_detail(config)
     return f"{said} {prompts.render(f'overview-{writing}-length-{voice.of(config)["detail"]}').text}"
 
 

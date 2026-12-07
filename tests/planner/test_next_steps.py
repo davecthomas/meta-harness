@@ -223,6 +223,7 @@ def test_what_a_goal_left_for_later_is_where_next_steps_come_from_and_a_new_prom
 
     first = next_steps.system()
     monkeypatch.setattr(next_steps, "system", lambda: replace(first, text=first.text + " A change.", digest="changed"))
+    monkeypatch.setattr(next_steps, "_prompt_key", lambda: "changed")
     client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
     _read(client, goal["id"])
 

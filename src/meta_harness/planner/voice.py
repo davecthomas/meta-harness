@@ -14,50 +14,20 @@ task's own description, which an agent works from, stays as exact as the work ne
 
 from typing import Any
 
+from meta_harness import prompts
+
 TONES = ("casual", "balanced", "formal")
 DETAILS = ("low", "medium", "high")
 DEFAULT = {"tone": "casual", "detail": "low"}
 
-_TONE = {
-    "casual": (
-        "Tone: friendly and casual, the way a trusted colleague gives a quick update in person. Short, everyday "
-        "words. Say 'I' for yourself and 'you' for the operator. No jargon, no formality, no hype and no praise."
-    ),
-    "balanced": (
-        "Tone: plain and professional, as a capable colleague writes in a status note. Direct and warm, with no "
-        "filler, no hype and no praise."
-    ),
-    "formal": "Tone: formal and precise, as in a written report. Complete sentences, no contractions, no praise.",
-}
-_DETAIL = {
-    "low": (
-        "Technical detail: as little as possible. Do not name files, paths, functions, routes, commands, branches "
-        "or tools, and give no implementation detail. Say what is being done in terms of what the operator will "
-        "be able to do or see when it is done. Raise only what the operator needs to know to trust the work or "
-        "must decide; leave out assumptions and risks that need nothing from them."
-    ),
-    "medium": (
-        "Technical detail: moderate. Name the part of the product a change touches and the approach in a phrase, "
-        "but not files, functions or commands unless the operator must act on one."
-    ),
-    "high": (
-        "Technical detail: full. Name the files, functions, routes and commands that matter, and state each "
-        "assumption and risk."
-    ),
-}
-# How long each kind of writing may be at each level of detail.
-_LENGTH = {
-    "update": {
-        "low": "Length: a headline of under ten words and a body of one or two short sentences.",
-        "medium": "Length: a headline of under twelve words and a body of two or three sentences.",
-        "high": "Length: a headline of under fifteen words and a body of up to five sentences.",
-    },
-    "plan": {
-        "low": "Length: a summary of two or three short sentences, and at most three gaps of one short sentence each.",
-        "medium": "Length: a summary of up to four sentences, and each gap in a sentence.",
-        "high": "Length: a summary of up to six sentences, and each gap in a sentence or two.",
-    },
-}
+# The kinds of writing whose length the voice sets: an update on a goal's page, and a plan's summary and gaps.
+WRITINGS = ("update", "plan")
+# Its text, in config/prompts: a file for each tone, each detail, and each length of each kind of writing.
+PROMPTS = (
+    *(f"voice-tone-{tone}" for tone in TONES),
+    *(f"voice-detail-{detail}" for detail in DETAILS),
+    *(f"voice-length-{writing}-{detail}" for writing in WRITINGS for detail in DETAILS),
+)
 
 
 def of(planning: dict[str, Any]) -> dict[str, str]:
@@ -84,8 +54,16 @@ def check(document: dict[str, Any]) -> list[str]:
     return reasons
 
 
+def tone_and_detail(planning: dict[str, Any]) -> str:
+    """What a model is told about the planner's tone and how much technical detail it shares, with no length."""
+    voice = of(planning)
+    return " ".join(
+        [prompts.render(f"voice-tone-{voice['tone']}").text, prompts.render(f"voice-detail-{voice['detail']}").text]
+    )
+
+
 def instructions(planning: dict[str, Any], writing: str) -> str:
     """What a model is told about how to write for the operator. writing: `update`, for an update on a goal's
     page, or `plan`, for a plan's summary and gaps."""
-    voice = of(planning)
-    return " ".join([_TONE[voice["tone"]], _DETAIL[voice["detail"]], _LENGTH[writing][voice["detail"]]])
+    length = prompts.render(f"voice-length-{writing}-{of(planning)['detail']}").text
+    return f"{tone_and_detail(planning)} {length}"

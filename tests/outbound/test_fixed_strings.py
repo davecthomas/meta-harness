@@ -29,8 +29,6 @@ MIN_WORDS = 3
 MODEL_NAME = re.compile(r"prompt|schema", re.IGNORECASE)
 # The other top-level names whose strings a model reads and no person does, by file. "*" is the whole file.
 MODEL_FACING: dict[str, set[str]] = {
-    # The voice instructions, which end the planner's prompts.
-    "planner/voice.py": {"*"},
     # The parts of a review or fix run's prompt.
     "run_service/activities.py": {"_previous", "_requested", "_checks_rule", "_findings", "_prepare_repo_task"},
     # The paths and version rules a run's prompt states.
@@ -170,7 +168,6 @@ def test_the_scan_finds_a_planted_string_and_leaves_model_facing_text_and_names_
     assert '"robust"' in found[0] and '"seamless"' in found[1]
 
     scanned = {(file, text) for file, _, text in python_strings()}
-    assert not any(file.endswith("planner/voice.py") for file, _ in scanned)
 
     assert all(prompts.source("goal-update")[:40] not in text for _, text in scanned)
     assert any("Try again" in text for _, text in scanned), "an error's remedy is a string for people"
