@@ -203,20 +203,11 @@ async def _structured(
 
 async def cleaned(title: str, *texts: str) -> list[str]:
     """A model's title and texts for a goal after the writing pass, in order: the console shows them, and a
-    goal's title names its epic and its issues. Raises DraftError when the pass left nothing of one."""
-    try:
-        return [
-            str(made).strip()
-            for made in await asyncio.gather(
-                outbound.prepare(title, outbound.Context(outbound.OWN, outbound.TITLE, outbound.GENERATED)),
-                *(
-                    outbound.prepare(t, outbound.Context(outbound.OWN, outbound.BODY, outbound.GENERATED))
-                    for t in texts
-                ),
-            )
-        ]
-    except outbound.Blocked as err:
-        raise DraftError(f"what the model wrote could not be shown: {err}") from err
+    goal's title names its epic and its issues. A text the pass leaves nothing of stays as the model wrote it."""
+    [made], bodies = await asyncio.gather(
+        outbound.plain([title], outbound.TITLE), outbound.plain(list(texts), outbound.BODY)
+    )
+    return [str(new).strip() or old for new, old in zip([made, *bodies], [title, *texts], strict=True)]
 
 
 async def title_goal(statement: str, transport: httpx.AsyncBaseTransport | None = None) -> Title:

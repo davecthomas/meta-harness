@@ -488,11 +488,14 @@ async def plain_plan(
     own = [g for g in gaps if g not in broad and not g.startswith(plans.GUARD_GAP)]
     if not drafts and not summary and not own:
         return drafts, summary, gaps, choices
-    titles, bodies = await asyncio.gather(
+    # A task's words become an issue, which an engineer or an agent works from. The summary and the gaps are
+    # for the operator, on the Plan tab.
+    titles, bodies, shown = await asyncio.gather(
         outbound.plain([d["title"] for d in drafts], outbound.TITLE),
-        outbound.plain([*(d["body"] for d in drafts), summary, *own], outbound.BODY),
+        outbound.plain([d["body"] for d in drafts], outbound.BODY, outbound.ENGINEER),
+        outbound.plain([summary, *own], outbound.BODY),
     )
-    made = [*titles, *bodies]
+    made = [*titles, *bodies, *shown]
     # Recorded as an issue's texts: the event's kinds are fixed, and a plan's tasks become issues.
     looked = outbound.writing_outcomes([m for m in made if isinstance(m, outbound.Checked)])
     if payload := writing.record("issue", looked, goal_id=goal_id):
@@ -907,7 +910,9 @@ async def approve(
             # approved by whom, it came from. The lines added here are fixed, so the whole goes out as composed.
             signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], task=plan.get("task_id") or "", by=who)
             text = await outbound.for_tracker(text, where, outbound.BODY, outbound.FIXED, provenance=signed)
-            title = await outbound.for_tracker(draft["title"], where, outbound.TITLE, outbound.GENERATED)
+            # The title had its writing pass when the plan was saved (plain_plan), and a person may have edited
+            # it since: it is filed as it stands.
+            title = await outbound.for_tracker(draft["title"], where, outbound.TITLE, outbound.FIXED)
             issue = await writer.create_issue(draft["repo"], title, text, labels, **under)
             ref = issue.ref or ref_for(draft["repo"], issue.number)
             created[draft["draft_id"]] = ref

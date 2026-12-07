@@ -154,7 +154,7 @@ def host(monkeypatch):
             seen["description"] = seen["description"].rstrip() + f"\n\n## {heading}\n\n{text.strip()}\n"
         return seen["description"]
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         seen["checked"].append(list(texts))
         return [None for _ in texts]
 
@@ -335,7 +335,7 @@ async def test_a_retry_after_the_label_request_failed_records_the_summary_the_fi
 async def test_a_retry_reads_back_the_run_s_words_as_the_first_attempt_s_writing_pass_left_them(host, monkeypatch):
     rewrite = "Fixed the save path.\n\n## Notes\n\nuv run pytest -q passes."
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [writing.Outcome(text=rewrite, findings=1, rewritten=True, kept=True)]
 
     monkeypatch.setattr(writing, "check_all", check_all)
@@ -352,7 +352,7 @@ async def test_a_retry_reads_back_the_run_s_words_as_the_first_attempt_s_writing
 async def test_a_fix_round_s_retry_records_the_section_its_first_attempt_posted(host, monkeypatch):
     rewrites = iter(["Moved the check into save().", "The check now lives in save()."])
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [writing.Outcome(text=next(rewrites), findings=1, rewritten=True, kept=True)]
 
     monkeypatch.setattr(writing, "check_all", check_all)

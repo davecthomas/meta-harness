@@ -559,7 +559,7 @@ async def maybe_start(
 async def _say(texts: list[str]) -> list[str]:
     """Each text through the writing pass, which ends with `said.checked`. A text the outbound pipeline stops
     comes back empty."""
-    where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+    where = outbound.for_console()
 
     async def one(text: str) -> str:
         try:

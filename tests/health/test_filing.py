@@ -160,7 +160,7 @@ def offline(monkeypatch):
     """No writing pass, the task policy's redaction off, and a gateway address the fake answers at."""
     passed: list[str] = []
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         passed.extend(texts)
         return [None for _ in texts]
 

@@ -33,7 +33,7 @@ def no_pass(monkeypatch):
     """The writing pass, recorded and not run: each text it is given, returned as it was."""
     seen: list[str] = []
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         seen.extend(texts)
         return [writing.Outcome(text=t) for t in texts]
 
@@ -64,7 +64,7 @@ def test_only_model_written_text_goes_through_the_writing_pass_its_titles_includ
 
 
 def _rewrites_to(monkeypatch, written: str) -> None:
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [writing.Outcome(text=written, before=t, findings=1, rewritten=True, kept=True) for t in texts]
 
     monkeypatch.setattr(writing, "check_all", check_all)
@@ -88,7 +88,7 @@ def test_a_title_the_rewrite_breaks_into_lines_or_empties_stays_as_the_model_wro
 
 
 def test_plain_gives_texts_for_muxxys_pages_and_a_blocked_one_as_written(monkeypatch):
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [
             writing.Outcome(text="", before=t, kept=True, emptied=True)
             if t == "all slop"
@@ -104,7 +104,7 @@ def test_plain_gives_texts_for_muxxys_pages_and_a_blocked_one_as_written(monkeyp
 
 
 def test_the_writing_pass_rewrite_is_what_is_posted_and_its_outcome_rides_on_the_text(monkeypatch):
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [writing.Outcome(text="Plain words.", before=texts[0], findings=2, rewritten=True, kept=True)]
 
     monkeypatch.setattr(writing, "check_all", check_all)

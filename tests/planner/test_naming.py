@@ -147,7 +147,7 @@ def test_a_short_name_goes_through_the_writing_pass_like_a_title(monkeypatch):
     monkeypatch.setenv("GATEWAY_API_KEY", "k")
     monkeypatch.setattr(naming.updates, "settings", lambda: {"model": "claude:test-model"})
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [writing.Outcome(text=t.replace("Robust ", ""), before=t, kept=True) for t in texts]
 
     monkeypatch.setattr(writing, "check_all", check_all)

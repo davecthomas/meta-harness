@@ -468,7 +468,7 @@ def test_an_approved_drafts_body_goes_through_the_writing_pass_before_it_becomes
     plain = "The export writes one file per day.\n\n## Acceptance checks\n\n- make test"
     _planned(client, events, tasks, goal, [draft("store", body=sloppy), draft("api", ("store",))])
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [
             writing.Outcome(text=plain, findings=2, rewritten=True, kept=True, before=text, usd_cost="0.002")
             if text == sloppy
@@ -501,7 +501,7 @@ def test_the_plan_tab_shows_the_planning_runs_words_after_the_writing_pass(world
     client, events, _, tasks = world
     goal = _feature(client)
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [
             writing.Outcome(text=t.replace("robust ", ""), before=t, findings=1, rewritten=True, kept=True)
             if "robust" in t
@@ -523,7 +523,7 @@ def test_a_rewritten_gap_keeps_its_choices_and_a_guard_question_and_a_path_gap_k
     from meta_harness.planner import planning, plans
     from meta_harness.run_service import writing
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [writing.Outcome(text=t.replace("robust ", ""), before=t, kept="robust" in t) for t in texts]
 
     monkeypatch.setattr(writing, "check_all", check_all)

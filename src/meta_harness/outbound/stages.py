@@ -82,8 +82,8 @@ class Redact(Stage):
 
 class Deslop(Stage):
     """The writing pass, for text a model wrote, its titles included: a title becomes an issue's name, a pull
-    request's and its commit's subject, and people read it first. A title's rewrite keeps its numbers, code
-    spans and names like any text's, and stays one line."""
+    request's and its commit's subject, and people read it first. The text's reader decides the one skill that
+    cleans it. A title's rewrite keeps its numbers, code spans and names like any text's, and stays one line."""
 
     name = "deslop"
 
@@ -92,7 +92,7 @@ class Deslop(Stage):
 
     async def run(self, text: str, context: Context) -> Result:
         # check_all keeps the pass's time limit: a text it does not finish in time goes on as it was.
-        [outcome] = await writing.check_all([text])
+        [outcome] = await writing.check_all([text], reader=context.reader, short=context.kind == TITLE)
         if outcome is None:
             return Result(text)
         if context.kind == TITLE:

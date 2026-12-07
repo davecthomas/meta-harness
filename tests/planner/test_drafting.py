@@ -152,7 +152,7 @@ async def test_a_drafted_goals_words_and_a_models_title_go_through_the_writing_p
 
     seen: list[str] = []
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         seen.extend(texts)
         return [writing.Outcome(text=t.replace("every", "each"), before=t, kept=True) for t in texts]
 

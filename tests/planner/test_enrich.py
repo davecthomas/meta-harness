@@ -99,7 +99,7 @@ def world(monkeypatch):
         saved.append(fields)
         return dict(goal), before
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         outcomes = []
         for text in texts:
             cleaned = text.replace("really ", "")

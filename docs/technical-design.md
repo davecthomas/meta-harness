@@ -1756,6 +1756,13 @@ it closes the task. Closing it without a merge cancels the task.
 - **Posting:** text for trackers and code hosts goes through `outbound.prepare`. Adapters accept only its `Checked`
   result (`outbound/__init__.py`). If credential redaction fails, nothing is posted. If another stage fails, such as
   the writing pass, the text continues unchanged (`run_service/writing.py`).
+- **One skill per text:** the writing pass cleans each text with one locked skill, chosen by who reads it
+  (`run_service/writing.py`). An engineer's text (an issue, a pull request, a review, a comment) runs no-ai-slop2:
+  its scanner decides with no model whether the text needs it, and the model runs the skill on the findings. An
+  operator's text, on Muxxy's own pages, runs speak-simply in the operator's tone (`voice.tone`), which the skill's
+  own Reader and tone section describes. A title or a name runs no-ai-slop2 whoever reads it. The model gets the
+  skill's own file. The pass drops a rewrite that loses a fact; a failed call, or one that leaves findings, gets one
+  more try. `writing_pass.daily_max_usd` caps a day's rewrites.
 - **Model-written text:** every text a model writes for people goes through the writing pass where Muxxy receives
   it, so each page and post shows the same words. That covers titles, which stay on one line. It also covers goal
   drafts and titles, a planning run's tasks, summary and gaps, plan fix suggestions and review summaries, split

@@ -229,7 +229,7 @@ async def draft_fix(
     drafts = {part: text for part in parts if (text := draft_text(part, data))}
     # The outcome is prose the operator reads and accepts; the checks and the paths are code and stay exact.
     if outcome := drafts.get("testable_outcome"):
-        [plain] = await outbound.plain([outcome])
+        [plain] = await outbound.plain([outcome], reader=outbound.ENGINEER)
         drafts["testable_outcome"] = " ".join(str(plain).split()) or outcome
     if not drafts:
         raise FixError("the model drafted none of the parts. Try Fix with AI again, or write them in the tracker")

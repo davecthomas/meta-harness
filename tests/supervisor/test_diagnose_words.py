@@ -15,7 +15,7 @@ def test_a_diagnosis_why_is_said_after_the_writing_pass(monkeypatch):
     monkeypatch.setenv("GATEWAY_API_KEY", "k")
     monkeypatch.setattr(updates, "settings", lambda: {"model": "claude:test-model"})
 
-    async def check_all(texts, transport=None):
+    async def check_all(texts, transport=None, **how):
         return [writing.Outcome(text="The host was down.", before=t, kept=True) for t in texts]
 
     monkeypatch.setattr(writing, "check_all", check_all)

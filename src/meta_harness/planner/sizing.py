@@ -317,7 +317,7 @@ async def _written(sized: Sized) -> Sized:
     """The sizing's reasons, through the writing pass, which ends with `said.checked`: a sentence with a commit
     hash or a prediction is left out, and a reason with nothing left is dropped. A reason the outbound pipeline
     stops is dropped too. Doubts' reasons are model-written and go through it as well."""
-    where = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.GENERATED)
+    where = outbound.for_console()
 
     async def one(text: str) -> str:
         try:

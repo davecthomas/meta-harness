@@ -395,9 +395,16 @@ async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict],
     with work.Work.for_goal(goal).run():
         answer = await ask(work.current(), LEARN_SYSTEM, _learn_prompt(guidance, rules, items, chars), LEARN_SCHEMA)
         # A new rule's words go into the repo's AGENTS.md, where people and agents read them.
-        new = [n for n in answer.get("new") or [] if isinstance(n, dict)]
-        plain = await outbound.plain([" ".join(str(n.get("text") or "").split()) for n in new])
-        answer["new"] = [{**n, "text": str(p).strip() or n.get("text")} for n, p in zip(new, plain, strict=True)]
+        # A rule a person removed is matched by the words the model gave, so that check comes first.
+        removed = {r["text"].strip().lower() for r in rules if r["status"] == "removed"}
+        new = [
+            {**n, "text": " ".join(str(n.get("text") or "").split())[:500]}
+            for n in (answer.get("new") or [])[:MAX_NEW]
+            if isinstance(n, dict)
+        ]
+        new = [n for n in new if n["text"] and n["text"].lower() not in removed]
+        plain = await outbound.plain([n["text"] for n in new], reader=outbound.ENGINEER)
+        answer["new"] = [{**n, "text": str(p).strip() or n["text"]} for n, p in zip(new, plain, strict=True)]
     with _session() as conn:
         _apply(conn, repo, goal_id, answer, items, rules)
 

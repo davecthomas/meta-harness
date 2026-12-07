@@ -1,23 +1,26 @@
-"""The writing pass: the control plane's last look at text it is about to post for people to read.
+"""The writing pass: the control plane's last look at text it is about to show or post for people to read.
 
-A run is told to apply its writing skill to its own summary, review or drafts
-as it writes them. This pass checks the result once more, after the run, and
-needs no run: a pull request description, a review's summary and findings, a
-comment, an issue a plan drafted, a title, and each text a model writes for
-Muxxy's own pages (outbound.plain).
+Each text is cleaned by one skill, chosen by who reads it (`skill_for`):
 
-    1. The text goes through the writing skill's scanner, the script the shipped
-       skill holds (the skill is locked), run here with no model.
-    2. Text with findings gets one rewrite on the model `config/planner.json`'s
-       `writing_pass` names, through the HTTP Gateway.
-    3. The rewrite is kept only when it has no findings left and keeps every
-       heading, link, code span, code block and number of the original.
-       Otherwise it is dropped and the original is posted.
+    engineers   An issue, a pull request description, a review, a comment. The writing skill
+                (`writing_pass.skill`, no-ai-slop2) takes out the habits that mark text as model-written
+                and keeps the technical terms and the voice.
+    operators   Text on Muxxy's own pages. The plain-language skill (`writing_pass.plain_skill`,
+                speak-simply) rewrites it in plain words, in the reader's tone of voice.
+    short text  A title, a commit's subject, a name. The writing skill, whoever reads it.
 
-The pass never stops a post: a scanner that cannot run, a HTTP Gateway that
-does not answer, or a rewrite that fails its checks all leave the original
-text, with the reason in the outcome. The task policy's `writing_pass: false`
-turns the pass off. Only future text goes through it; nothing posted is changed.
+    1. For the writing skill, the skill's own scanner script runs here, with no model. A text with no
+       finding is done.
+    2. Otherwise one model call runs the skill: the model is given the shipped skill's own file (both
+       skills are locked) and, for the writing skill, the scan's report.
+    3. The result is kept when it lost no heading, link, code span, code block, number or name of the
+       original and, for the writing skill, has fewer findings than before. With findings left, or after a
+       failed call, the pass tries once more.
+
+The pass never stops a post: a scanner that cannot run, a HTTP Gateway that does not answer, or a rewrite
+that fails its checks all leave the original text, with the reason in the outcome. The task policy's
+`writing_pass: false` turns the pass off, and `writing_pass.daily_max_usd` caps what a day's rewrites may
+cost. Only future text goes through it; nothing posted is changed.
 """
 
 import asyncio
@@ -27,6 +30,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -53,14 +57,30 @@ REWRITE_SECONDS = 45
 # texts not yet done are posted as they were.
 PASS_SECONDS = 70
 
-REWRITE_SYSTEM_PROMPT = (
-    "You edit text that software is about to post on a code host for people to read: a pull request "
-    "description, a code review, an issue or a comment. A checker found the listed wording problems in it. "
-    "Rewrite the text so that none of them remains, in plain words and short sentences. Keep the meaning and "
-    "every fact. Keep every heading, link, code span, code block, number, file path and name exactly as it is, "
-    "and keep the Markdown structure. A finding that counts a sentence's words quotes the sentence: make it two "
-    "sentences, or cut a clause, so that no sentence you leave has more than 25 words. Change nothing the "
-    "findings do not require. Add nothing: no preface, no closing remark. Return the whole text."
+# How often the pass asks for a rewrite of one text, and how long after the first ask a second may still start.
+TRIES = 2
+SECOND_TRY_BY = 30
+# Who reads a text, which decides the skill that cleans it.
+ENGINEER, OPERATOR = "engineer", "operator"
+
+# What the model is told around the skill it runs. The rules for the words are the skill's own file.
+JOB = (
+    "You clean up one text that Muxxy, a software service, is about to show or post for people to read. Run the "
+    "skill below on the text. Skip the skill's report: return only the text as the skill leaves it, whole."
+)
+SCANNED = (
+    "The skill's scan has run, and its report comes before the text. A decided hit is a finding: fix it. "
+    "A candidate is yours to confirm by the skill's own test, then fix or leave. A finding that counts "
+    "a sentence's words quotes the sentence: make it two sentences, or cut a clause, so that no sentence you "
+    "leave has more than 25 words."
+)
+SHORT = "The text is a title or a name: return one line, no longer than it was, with no full stop at its end."
+READER = "The reader runs their work in Muxxy and may be no engineer. Tone: {tone}."
+KEEP = (
+    "Keep the meaning and every fact. Keep every heading, link, code span, code block, number, file path and "
+    "name exactly as it is, and keep the Markdown structure. Keep each line that starts with Paths, Depends on, "
+    "Closes, Fixes or Resolves, and each line under an Acceptance checks heading, exactly as it is. Add "
+    "nothing: no preface and no closing remark."
 )
 REWRITE_SCHEMA = {
     "type": "object",
@@ -85,8 +105,11 @@ class Outcome:
     categories: dict[str, int] = field(default_factory=dict)
     rewritten: bool = False
     kept: bool = False
-    # Why the text was left as it was: empty when it had no findings, or its rewrite was kept.
+    # Why the text was left as it was, or what a kept rewrite still has: empty for a text that needed nothing
+    # and for one its skill left clean.
     reason: str = ""
+    # The skill that cleaned it, or would have.
+    skill: str = ""
     model: str = ""
     usd_cost: str = "0"
     before: str = ""
@@ -117,6 +140,7 @@ def record(kind: str, outcomes: list[Outcome | None], **extra: Any) -> dict[str,
         "model": next((outcome.model for outcome in looked if outcome.model), ""),
         "usd_cost": str(cost),
         "changes": [{"before": outcome.before, "after": outcome.text} for outcome in looked if outcome.kept],
+        "skills": sorted({outcome.skill for outcome in looked if outcome.skill}),
         **extra,
     }
 
@@ -142,13 +166,23 @@ def check_settings() -> None:
         raise RuntimeError(f"{CONFIG_PATH.name}: no writing_pass settings ({err})") from err
     if not isinstance(config, dict):
         raise RuntimeError(f"{CONFIG_PATH.name}: writing_pass must be an object")
-    for key in ("skill", "scanner", "rules", "engine", "model"):
+    for key in ("skill", "plain_skill", "scanner", "rules", "engine", "model"):
         if not isinstance(config.get(key), str) or not config[key]:
             raise RuntimeError(f"{CONFIG_PATH.name}: writing_pass.{key} must name one")
     names = config.get("names", [])
     if not isinstance(names, list) or not all(isinstance(name, str) and name.strip() for name in names):
         raise RuntimeError(
             f"{CONFIG_PATH.name}: writing_pass.names must be a list of names the scanner should not count as findings; use [] for none"
+        )
+    # Nothing spends without a limit: a day's rewrites have a cap, and the file says what it is.
+    try:
+        capped = Decimal(str(config.get("daily_max_usd"))) > 0
+    except ArithmeticError:
+        capped = False
+    if not capped:
+        raise RuntimeError(
+            f'{CONFIG_PATH.name}: writing_pass.daily_max_usd must be an amount above 0, such as "20.00": the '
+            "most a day's rewrites may cost"
         )
     tokens = config.get("max_response_tokens")
     if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens <= 0:
@@ -162,6 +196,45 @@ def enabled() -> bool:
         return config_store.current_document("task_policy").get("writing_pass") is not False
     except Exception:  # noqa: BLE001 - an unreadable policy must not fail a post
         return True
+
+
+def skill_for(reader: str, short: bool) -> str:
+    """The one skill that cleans a text: the plain-language skill for an operator's reading, the writing skill
+    for an engineer's and for any title or name, which is too short to carry a tone."""
+    config = settings()
+    return config["plain_skill"] if reader == OPERATOR and not short else config["skill"]
+
+
+def skill_text(name: str) -> str:
+    """A shipped skill's own file, without its frontmatter: what the model is given to run. Never the stored
+    copy: the control plane puts this in a prompt, so a pull request decides what it says (the skill is locked)."""
+    from meta_harness.config import skills
+
+    path = skills.skills_dir() / name / "SKILL.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as err:
+        raise WritingError(f"the shipped skill {name} could not be read: {err}") from err
+    return re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.DOTALL).strip()
+
+
+def tone() -> str:
+    """The tone of voice of the person the work is for (the planning configuration's `voice`, or their own)."""
+    from meta_harness import overrides
+    from meta_harness.planner import voice
+
+    try:
+        return voice.of(overrides.planning(config_store.current_document("planning")))["tone"]
+    except Exception:  # noqa: BLE001 - a voice that cannot be read is the shipped one
+        return voice.DEFAULT["tone"]
+
+
+def system_prompt(reader: str = ENGINEER, short: bool = False) -> str:
+    """What the model that cleans a text is told: its job, what the text must keep, and the skill to run."""
+    skill = skill_for(reader, short)
+    scanned = skill == settings()["skill"]
+    said = [JOB, *([SCANNED] if scanned else [READER.format(tone=tone())]), *([SHORT] if short else []), KEEP]
+    return f'{" ".join(said)}\n\n<skill name="{skill}">\n{skill_text(skill)}\n</skill>'
 
 
 def scanner_source() -> str:
@@ -257,10 +330,30 @@ def read_back_lines(text: str) -> set[int]:
     return found
 
 
+# The most candidates the model is shown: the scanner's first ones, which is its order of weight.
+MAX_CANDIDATES = 30
+
+
+def scanned(text: str, source: str | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """One scan of a text: its findings (the scanner's decided hits), and the candidates a reader confirms by
+    the skill's own tests. Neither holds a hit on a line a rewrite must keep, or a word that is a name here."""
+    kept, named = read_back_lines(text), names()
+    report = scan(text, source)
+    maybe = [
+        hit
+        for hit in report.get("hits") or []
+        if isinstance(hit, dict)
+        and not hit.get("decides")
+        and not hit.get("in_unterminated_region")
+        and hit.get("line") not in kept
+        and str(hit.get("match") or "").strip().lower() not in named
+    ]
+    return [hit for hit in decided(report) if hit.get("line") not in kept], maybe[:MAX_CANDIDATES]
+
+
 def findings(text: str, source: str | None = None) -> list[dict[str, Any]]:
     """The scanner's findings in a text: its decided hits, but for those on a line a rewrite must keep."""
-    kept = read_back_lines(text)
-    return [hit for hit in decided(scan(text, source)) if hit.get("line") not in kept]
+    return scanned(text, source)[0]
 
 
 def kept_parts(text: str) -> dict[str, Counter]:
@@ -325,31 +418,43 @@ def long_sentences(text: str, hits: list[dict[str, Any]]) -> dict[int, str]:
     return found
 
 
-def _prompt(text: str, hits: list[dict[str, Any]]) -> str:
+def _prompt(text: str, hits: list[dict[str, Any]], maybe: list[dict[str, Any]] | None = None) -> str:
+    """What the model is given beside the skill: the scan's report when the skill has one, then the text."""
     sentences = long_sentences(text, hits)
-    lines = ["--- findings ---"]
-    for place, hit in enumerate(hits):
-        fix = f" Fix: {hit['fix']}." if hit.get("fix") else ""
-        which = f' The sentence: "{sentences[place]}"' if place in sentences else ""
-        lines.append(f'line {hit.get("line")}: "{hit.get("match")}" ({hit.get("category_name")}).{fix}{which}')
-    return "\n".join([*lines, "--- end of findings ---", "--- text ---", text, "--- end of text ---"])
+    lines = []
+    if hits:
+        lines.append("--- findings ---")
+        for place, hit in enumerate(hits):
+            fix = f" Fix: {hit['fix']}." if hit.get("fix") else ""
+            which = f' The sentence: "{sentences[place]}"' if place in sentences else ""
+            lines.append(f'line {hit.get("line")}: "{hit.get("match")}" ({hit.get("category_name")}).{fix}{which}')
+        lines.append("--- end of findings ---")
+    if maybe:
+        lines.append("--- candidates ---")
+        lines += [f'line {hit.get("line")}: "{hit.get("match")}" ({hit.get("category_name")}).' for hit in maybe]
+        lines.append("--- end of candidates ---")
+    return "\n".join([*lines, "--- text ---", text, "--- end of text ---"])
 
 
 async def rewrite(
-    text: str, hits: list[dict[str, Any]], transport: httpx.AsyncBaseTransport | None = None
+    text: str,
+    hits: list[dict[str, Any]],
+    transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    maybe: list[dict[str, Any]] | None = None,
+    reader: str = ENGINEER,
+    short: bool = False,
 ) -> tuple[str, str]:
-    """One model call that rewrites text to clear the findings. Returns (the rewrite, what the call cost)."""
-    # Here, not at the top: the rules module reads this one's settings.
-    from meta_harness.outbound import rules as writing_rules
-
+    """One model call that runs the text's skill on it. hits, maybe: the scan's findings and candidates, for the
+    writing skill. Returns (the text as the skill left it, what the call cost)."""
     config = settings()
     try:
         answer = await ai.ask(
             work.current(),
             "clean_up",
             f"{config['engine']}:{config['model']}",
-            writing_rules.after(REWRITE_SYSTEM_PROMPT),
-            _prompt(text, hits),
+            system_prompt(reader, short),
+            _prompt(text, hits, maybe),
             REWRITE_SCHEMA,
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
@@ -410,44 +515,73 @@ def limit_spent() -> bool:
         return False
 
 
-async def check(text: str, transport: httpx.AsyncBaseTransport | None = None) -> Outcome | None:
-    """Run the pass on one text, ending with `said.checked`. Returns None when the pass is off or the text is empty: nothing to record.
-    Never raises: whatever goes wrong, the outcome carries the original text and the reason."""
+async def check(
+    text: str, transport: httpx.AsyncBaseTransport | None = None, *, reader: str = ENGINEER, short: bool = False
+) -> Outcome | None:
+    """Run the pass on one text, ending with `said.checked`. reader: who reads it. short: it is a title or a
+    name. Returns None when the pass is off or the text is empty: nothing to record. Never raises: whatever
+    goes wrong, the outcome carries the original text and the reason."""
     if not text.strip() or not enabled():
         return None
-    return _checked(await _rewritten(text, transport))
+    return _checked(await _rewritten(text, transport, reader, short))
 
 
-async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None) -> Outcome:
-    """The scan and the rewrite, before the last step."""
+async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, reader: str, short: bool) -> Outcome:
+    """The text after its skill, before the last step."""
     outcome = Outcome(text=text)
     try:
-        source = await asyncio.to_thread(scanner_source)
-        hits = await asyncio.to_thread(findings, text, source)
-        outcome.findings = len(hits)
-        outcome.categories = dict(Counter(str(hit.get("category_name") or hit.get("category")) for hit in hits))
-        if not hits:
-            return outcome
+        config = settings()
+        outcome.skill = skill_for(reader, short)
+        checks = outcome.skill == config["skill"]
+        hits: list[dict[str, Any]] = []
+        maybe: list[dict[str, Any]] = []
+        source = None
+        if checks:
+            # The writing skill's scanner decides, with no model, whether the text needs the skill at all.
+            source = await asyncio.to_thread(scanner_source)
+            hits, maybe = await asyncio.to_thread(scanned, text, source)
+            outcome.findings = len(hits)
+            outcome.categories = dict(Counter(str(hit.get("category_name") or hit.get("category")) for hit in hits))
+            if not hits:
+                return outcome
         if len(text) > MAX_REWRITE_CHARS:
             outcome.reason = f"the text is over {MAX_REWRITE_CHARS} characters, too long to rewrite"
             return outcome
         if await asyncio.to_thread(limit_spent):
             outcome.reason = "the daily limit for rewrites is spent, so the text was not rewritten"
             return outcome
-        config = settings()
         outcome.model = f"{config['engine']}:{config['model']}"
-        written, outcome.usd_cost = await rewrite(text, hits, transport)
-        outcome.rewritten = True
-        left = await asyncio.to_thread(findings, written, source)
-        outcome.findings_after = len(left)
-        if left:
-            # Which ones, so a record of dropped rewrites shows what the model could not clear.
-            named = ", ".join(dict.fromkeys(str(hit.get("match"))[:40] for hit in left[:3]))
-            outcome.reason = f"the rewrite still has {len(left)} of the scanner's findings ({named})"
-        elif reason := lost(text, written):
-            outcome.reason = reason
-        else:
-            outcome.before, outcome.text, outcome.kept = text, written, True
+        started, cost, best, left = time.monotonic(), Decimal(0), text, hits
+        for attempt in range(TRIES):
+            # A second try starts only while there is time to finish it inside the post's own limit.
+            if attempt and time.monotonic() - started > SECOND_TRY_BY:
+                break
+            try:
+                written, usd = await rewrite(best, left, transport, maybe=maybe, reader=reader, short=short)
+            except WritingError as err:
+                outcome.reason = str(err)
+                continue
+            outcome.rewritten, cost = True, cost + Decimal(usd or "0")
+            if reason := lost(text, written):
+                outcome.reason = reason
+                continue
+            if not checks:
+                best, outcome.reason = written, ""
+                break
+            after = await asyncio.to_thread(findings, written, source)
+            outcome.findings_after = len(after)
+            if len(after) < len(left):
+                # Fewer findings and nothing lost is a better text, whether or not it is a clean one yet.
+                best, left, maybe = written, after, []
+            if not after:
+                outcome.reason = ""
+                break
+            # Which ones, so a record shows what the model could not clear.
+            named = ", ".join(dict.fromkeys(str(hit.get("match"))[:40] for hit in after[:3]))
+            outcome.reason = f"the rewrite still has {len(after)} of the scanner's findings ({named})"
+        outcome.usd_cost = str(cost)
+        if best != text:
+            outcome.before, outcome.text, outcome.kept = text, best, True
     except WritingError as err:
         outcome.reason = str(err)
     except Exception as err:  # noqa: BLE001 - the pass never stops a post
@@ -457,10 +591,16 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None) -> O
     return outcome
 
 
-async def check_all(texts: list[str], transport: httpx.AsyncBaseTransport | None = None) -> list[Outcome | None]:
+async def check_all(
+    texts: list[str],
+    transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    reader: str = ENGINEER,
+    short: bool = False,
+) -> list[Outcome | None]:
     """Run the pass on the texts of one post, at once, within PASS_SECONDS in all. A text the pass did not
     finish in time is posted as it was, and its outcome says so."""
-    jobs = [asyncio.ensure_future(check(text, transport)) for text in texts]
+    jobs = [asyncio.ensure_future(check(text, transport, reader=reader, short=short)) for text in texts]
     if not jobs:
         return []
     _, late = await asyncio.wait(jobs, timeout=PASS_SECONDS)
